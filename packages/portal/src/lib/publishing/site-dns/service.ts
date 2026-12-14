@@ -15,6 +15,7 @@ import {
   type SiteDnsState, type SiteDnsStatus, type SiteMember,
 } from '@typeroll/shared';
 import { getStore } from '../../datastore';
+import { accessDecisions } from '../../access-provider';
 import { rateLimit } from '../../rate-limit';
 import { cloudflareClient } from '../cloudflare-oauth';
 import { ConnectionError, getConnection } from '../connections';
@@ -612,10 +613,28 @@ export interface SiteDnsAccessEntry {
   since: string | null;
 }
 
-/** Owners and administrators of the organization, and site members with `dns`. */
+/** Owners and administrators of the organization, and site members with `dns` (with a provider: who holds `dns`). */
 export async function listSiteDnsAccess(ref: SiteRef): Promise<SiteDnsAccessEntry[]> {
   assertRef(ref);
   const store = getStore();
+  const decisions = accessDecisions();
+  if (!decisions.managesMembership) {
+    // An external provider decides: whoever holds `dns` in the Site's group (its default group without
+    // access_group) may act; owners and administrators among them manage, anyone else edits (access.ts).
+    const site = await store.getDoc<Site>(paths.site(ref.orgId, ref.siteId));
+    const group = typeof site?.access_group === 'string' && site.access_group ? site.access_group : '';
+    const [organization, inGroup] = await Promise.all([decisions.organizationPeople(ref.orgId), decisions.organizationPeople(ref.orgId, { group })]);
+    const roles = new Map(organization.map(person => [person.user_id, person.role]));
+    return inGroup.filter(person => person.group?.capabilities.includes('typeroll.site.dns')).map(person => {
+      const role = person.group?.internal ? roles.get(person.user_id) ?? person.role : null;
+      const manages = !!role && roleCanManageOrganization(role);
+      return {
+        user_id: person.user_id, email: person.email, display_name: person.display_name, level: manages ? 'manage' as const : 'edit' as const,
+        source: person.group?.internal ? 'organization_role' as const : 'site_member' as const,
+        role: role ?? (person.group?.internal ? 'member' : 'external'), since: null,
+      };
+    });
+  }
   const members = await store.listDocs<Member>(paths.members(ref.orgId));
   const siteMembers = await store.listDocs<SiteMember>(paths.siteMembers(ref.orgId, ref.siteId));
   return [

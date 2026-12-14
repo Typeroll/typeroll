@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
-import { paths, type Organization, type Member } from '@typeroll/shared';
+import { paths, type Organization } from '@typeroll/shared';
 import { getStore } from './datastore';
+import { accessDecisions } from './access-provider';
 import { organizationAccessPolicy } from './organization-access';
 import { sendApplicationEmail, type MailScope } from './email/delivery';
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -28,10 +29,13 @@ export async function deliverAccessNotice(orgId: string, endsAt: string, daysBef
   if (now >= nextStage) return;
   const scope = accessNoticeSender();
   if (!scope) throw new Error('Organization access notice sender is not configured');
-  const members = await store.listDocs<Member>(paths.members(orgId));
+  // The Organization's people as access decides them: Core's members, or an external provider's.
+  const members = await accessDecisions().organizationPeople(orgId);
   for (const member of members) {
-    if (!['owner', 'admin'].includes(member.role) || !member.email || !Number.isFinite(Date.parse(member.joined_at)) || Date.parse(member.joined_at) > due) continue;
-    const id = hash(JSON.stringify([orgId, endsAt, daysBefore, member.id]));
+    if (!member.role || !['owner', 'admin'].includes(member.role) || !member.email) continue;
+    // Someone who joined after the reminder was due does not get it; an external provider does not say when.
+    if (member.joined_at !== null && (!Number.isFinite(Date.parse(member.joined_at)) || Date.parse(member.joined_at) > due)) continue;
+    const id = hash(JSON.stringify([orgId, endsAt, daysBefore, member.user_id]));
     const path = `${paths.org(orgId)}/service_access_notices/${id}`;
     const subject = daysBefore ? `Your Typeroll trial ends in ${daysBefore === 1 ? 'one day' : 'seven days'}` : 'Your Typeroll trial has ended';
     const text = `Organization: ${orgId}\n\nEditing, previews, publishing and new form submissions ${daysBefore ? 'stop' : 'stopped'} at ${endsAt}. No payment is taken automatically.\n\nYour published static websites remain online on your hosting account. Read and export your content until ${org.service_access.initial_period.read_until}.\n\nView access: ${new URL('/app/settings/access', process.env.PORTAL_PUBLIC_URL || policy.contact_url).href}\nSubscription contact: ${policy.contact_url}`;

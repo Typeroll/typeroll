@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { paths, type Form } from '@typeroll/shared';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../../lib/api-auth';
+import { requireApiSiteCapability } from '../../../../../../../lib/site-authority';
 import { getStore } from '../../../../../../../lib/datastore';
 import { type IntakeRecord, IntakeError } from '../../../../../../../lib/forms/extension-intake';
 import { dispatchIntakeNotifications, intakeNoticeStatus } from '../../../../../../../lib/forms/intake-notifications';
@@ -12,6 +13,9 @@ const handle: APIRoute = async ({ request, params }) => {
   const ctx = guard.value, store = getStore();
   if (ctx.extensionIdentity && !ctx.extensionIdentity.scopes.includes('forms:intake:read')) return apiError('Private questionnaire read permission required', 403);
   if (!ctx.extensionIdentity && ctx.permission !== 'admin') return apiError('Administrator access required', 403);
+  // Answers are personal data: the `forms` capability too (an external access provider grants it explicitly).
+  const forms = requireApiSiteCapability(ctx, 'forms');
+  if (!forms.ok) return forms.response;
   const form = await store.getDoc<Form>(`${paths.forms(ctx.orgId, ctx.siteId)}/${params.formId}`);
   const installation = form?.target?.installation_id;
   if (!form || !installation || ctx.extensionIdentity && ctx.extensionIdentity.installationId !== installation) return apiError('Form not found', 404);

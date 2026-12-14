@@ -1731,7 +1731,7 @@ Attach a custom domain to this site. The site MUST NOT already have a domain set
 | --- | --- | --- | --- | --- |
 | `hostname` | body | string | yes | Hostname to attach, e.g. "www.example.com". Leading https:// and trailing slashes are stripped. |
 | `prefer` | body | "apex" \| "www" | no | Canonical host for an apex/www pair. Defaults to apex. |
-| `auto_deploy` | body | boolean | no | Default true. Publish the canonical/sitemap change before DNS cutover. |
+| `auto_deploy` | body | boolean | no | Default true. Publish the canonical/sitemap change before DNS cutover. Publishing needs the publish capability (admin permission holds it unless an external access provider grants capabilities); without it the call is refused with capability_required and nothing changes. Pass false to declare the domain without publishing. |
 
 ### `poll_domain`
 
@@ -1751,7 +1751,7 @@ Legacy compatibility tool; new workflows should not call it. A declared domain i
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
-| `auto_deploy` | body | boolean | no | Default true. Enqueue a production deploy after activation so canonical URLs update. |
+| `auto_deploy` | body | boolean | no | Default true. Enqueue a production deploy after activation so canonical URLs update. The deploy needs the publish capability; without it the call is refused with capability_required and nothing changes. |
 
 ### `remove_domain`
 
@@ -2347,7 +2347,7 @@ Restore an archived site so it accepts writes and publishing again, the same act
 
 Permission: `admin`
 
-Make a finalized PDF publicly accessible on the organization media domain, independently of website builds and image preparation. Requires site admin permission, like a deploy (editors, write shares and Extension installation credentials are refused), and connected organization storage/media domain. Upload and finalize first; uploading alone stays private. This explicitly publishes the file: obtain the owner’s authorization before sharing private material. Returns public_url only after anonymous delivery and SHA-256 verification. Retry the same media id after a transient copy or verification failure. Repeated publication preserves the link, including after display-name edits. The link remains until the file is deleted; website releases do not remove it. Do not share the authenticated cdn_url for private uploads.
+Make a finalized PDF publicly accessible on the organization media domain, independently of website builds and image preparation. Requires site admin permission and the publish capability, like a deploy (editors, write shares and Extension installation credentials are refused; admin permission holds publish unless an external access provider grants capabilities), and connected organization storage/media domain. Upload and finalize first; uploading alone stays private. This explicitly publishes the file: obtain the owner’s authorization before sharing private material. Returns public_url only after anonymous delivery and SHA-256 verification. Retry the same media id after a transient copy or verification failure. Repeated publication preserves the link, including after display-name edits. The link remains until the file is deleted; website releases do not remove it. Do not share the authenticated cdn_url for private uploads.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -4563,7 +4563,39 @@ Patch site settings, including responsive breakpoints for block layouts and visi
 | `social` | body | object | no |  |
 | `cookie_consent` | body | object | no | Native consent banner configuration. Partial updates preserve omitted fields. Script fields execute in visitor browsers and are accepted under the API key authority. |
 | `language_sections` | body | object[] \| null | no | One site, several languages: each section is a language whose pages (Page.language) live under home_path. Pages in a section get its home link in breadcrumbs, a 404 page at &lt;home_path&gt;404.html, and its tagline, fallback description and banner wording. Pages in the site language keep the top-level settings. Replaces the whole list; null or [] clears it. Use template/show_if on page.language in the header and footer for per-language menus. |
-| `handover` | body | object \| null | no | Handing the site over to its editors: a checklist, the start page and an optional structure lock. Replaces the whole object (not merged); null removes it. Needs design rights (an administrator or builder). |
+| `handover` | body | object \| null | no | Handing the site over to its editors: a checklist, the start page and an optional structure lock. Replaces the whole object (not merged); null removes it. Needs design rights (an administrator or builder). Prefer get_site_handover and set_site_handover, which change only the parts you name. |
+
+### `get_site_handover`
+
+`GET /api/v1/sites/{siteId}/settings`
+
+Permission: `read`
+
+Read the site's handover: the checklist (items with id, label, done and an optional portal href), the start page id, whether the structure lock is on and whether and when the site was handed over (handed_over, handed_over_at), with the checklist progress. exists is false when no handover is set. The structure lock applies while lock_structure is true, whether or not the site is marked as handed over: people without design rights (editors, clients with a shared site) then change text and images but cannot add, remove, move or retype blocks or create or delete pages. Anyone with access to the site may read it; its editors see the same checklist on the site overview. Read it before set_site_handover.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
+
+### `set_site_handover`
+
+`GET /api/v1/sites/{siteId}/settings`
+
+`PATCH /api/v1/sites/{siteId}/settings`
+
+Permission: `admin`
+
+Set the site's handover, as the portal's Settings → Access &amp; AI → Manage handover does. Needs design rights: a site administrator or builder; editors and viewers are refused. Only the fields you pass change; the others keep their current value. checklist replaces the whole list (at most 40 items, in display order): send every item you want to keep, with its id and done flag. To tick an item off, read get_site_handover and send the list with that item's done set to true. start_page is the id of a page of this version (list_pages); null clears it. lock_structure true locks the structure at once for people without design rights (editors, clients with a shared site): they keep editing text and images, but adding, removing, moving or retyping blocks, applying a page template and creating or deleting pages answer 403 structure_locked. Administrators and builders are never locked. action: "save" (default) keeps the handed-over date as it is; "hand_over" also marks the site as handed over now (again, if it already was); "reopen" removes the handed-over mark and keeps the rest; "remove" deletes the whole handover, which also unlocks the structure (pass no other fields). Confirm with the user before you turn on lock_structure, hand the site over or remove the handover: these change what the client can do. Returns the stored handover in the same shape as get_site_handover.
+
+The tool reads the settings, applies these arguments to the stored `handover` and sends the whole object back. Over REST, send `{"handover": {…}}` (or `null` to remove it) in the PATCH body, as for `update_site_settings`; the rows below are the MCP arguments.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `action` | query | "save" \| "hand_over" \| "reopen" \| "remove" | no | save (default), hand_over, reopen or remove. See the tool description. |
+| `checklist` | query | object[] | no | The complete checklist, replacing the stored one. [] clears it. |
+| `start_page` | query | string \| null | no | Page id the start view opens first; must be a page of this version. null clears it. |
+| `lock_structure` | query | boolean | no | Lock the structure for people without design rights. Confirm with the user before turning it on. |
+| `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
 
 ### `set_site_fonts`
 
@@ -4953,7 +4985,7 @@ List the workflow types this Site can run (label, description, steps, required_p
 
 Permission: `write`
 
-Start a server-side workflow on this Site; it runs in the background and returns workflow_id. Poll get_workflow. Config per type (same fields as the portal form): migration { wp_url, helper_api_key? } (needs verified organization import storage); site_planning { business_description }; content_generation { topic, tone?, audience? }; content_improvement { limit? }; url_parity { target_origin?, source_origin?, check_source?, statuses? }; rebuild_deploy { environment: staging | production, confirm_live_domains? } (queues a publication like trigger_deploy; its result carries job_id for get_deploy_status. Production on a cut-over site publishes to its live domain and needs confirm_live_domains: true after owner approval); seo_audit, link_check, performance_audit and schema_markup take none. Needs write permission; rebuild_deploy publishes and needs admin. Workflows that change content write to the given version (default main) — get the user's agreement first. AI workflows — site_planning, content_generation, content_improvement and schema_markup — call the model with the Organization's own AI key and need AI access for this Site; without it the run fails with failure_code "ai_not_enabled" (failure_reason: the AI assistant is not enabled for this site). Do not retry or work around it: you are an AI agent, so do the same work yourself and tell the user you did — site_planning: tr-new-site (propose the page structure, get approval, then build); content_generation: tr-content-write (draft page); content_improvement: tr-content-write on the weakest published pages (thin text, missing seo_title/seo_description, stale), as unsaved drafts for review; schema_markup: tr-seo step 5 (add_faq_schema, add_recipe_schema, add_event_schema or json_ld). seo_audit still runs without AI and returns its issue list unprioritized. Enabling the portal AI is the Organization owner's or admin's choice, never a prerequisite for you.
+Start a server-side workflow on this Site; it runs in the background and returns workflow_id. Poll get_workflow. Config per type (same fields as the portal form): migration { wp_url, helper_api_key? } (needs verified organization import storage); site_planning { business_description }; content_generation { topic, tone?, audience? }; content_improvement { limit? }; url_parity { target_origin?, source_origin?, check_source?, statuses? }; rebuild_deploy { environment: staging | production, confirm_live_domains? } (queues a publication like trigger_deploy; its result carries job_id for get_deploy_status. Production on a cut-over site publishes to its live domain and needs confirm_live_domains: true after owner approval); seo_audit, link_check, performance_audit and schema_markup take none. Needs write permission; rebuild_deploy publishes and also needs the publish capability (admin permission holds it unless an external access provider grants capabilities). Workflows that change content write to the given version (default main) — get the user's agreement first. AI workflows — site_planning, content_generation, content_improvement and schema_markup — call the model with the Organization's own AI key and need AI access for this Site; without it the run fails with failure_code "ai_not_enabled" (failure_reason: the AI assistant is not enabled for this site). Do not retry or work around it: you are an AI agent, so do the same work yourself and tell the user you did — site_planning: tr-new-site (propose the page structure, get approval, then build); content_generation: tr-content-write (draft page); content_improvement: tr-content-write on the weakest published pages (thin text, missing seo_title/seo_description, stale), as unsaved drafts for review; schema_markup: tr-seo step 5 (add_faq_schema, add_recipe_schema, add_event_schema or json_ld). seo_audit still runs without AI and returns its issue list unprioritized. Enabling the portal AI is the Organization owner's or admin's choice, never a prerequisite for you.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -4991,7 +5023,7 @@ Approve the review gate of a run that is paused_for_review; it resumes from the 
 
 Permission: `write`
 
-Cancel a run that is pending, running or paused_for_review; it is recorded as status cancelled and continues no further (a step already in flight may finish its current work, but nothing more is recorded; changes it already saved stay). Use it when the user wants to stop a run or start over. Needs the permission that starting the type needs (write; admin for rebuild_deploy). A finished run (completed, failed, cancelled) returns 409. Returns the cancelled run.
+Cancel a run that is pending, running or paused_for_review; it is recorded as status cancelled and continues no further (a step already in flight may finish its current work, but nothing more is recorded; changes it already saved stay). Use it when the user wants to stop a run or start over. Needs the permission that starting the type needs (write; for rebuild_deploy also the publish capability). A finished run (completed, failed, cancelled) returns 409. Returns the cancelled run.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |

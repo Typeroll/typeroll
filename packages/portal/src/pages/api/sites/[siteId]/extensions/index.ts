@@ -14,6 +14,7 @@ import { extensionBlockTypeId, provisionExtensionBlocks } from '../../../../../l
 import { extensionIssuer } from '../../../../../lib/extensions/auth';
 import { trustedExtensionIssuerId } from '../../../../../lib/extensions/trust-pairing';
 import { resolveExtensionVersion } from '../../../../../lib/extensions/resolution';
+import { granterCapabilities } from '../../../../../lib/site-authority';
 
 export const GET: APIRoute = async ({ request, cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -100,10 +101,12 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
       config: body.config && typeof body.config === 'object' && !Array.isArray(body.config)
         ? body.config as Record<string, unknown>
         : {},
+      // Scopes reaching forms or publishing need the installer to hold them (lib/extensions/scope-capabilities.ts).
+      granterCapabilities: granterCapabilities(guard.value),
     });
     return json({ installation: { ...installation, private_config: undefined, secret_config_enc: undefined } }, 201);
   } catch (error) {
-    if (error instanceof ExtensionRegistryError) return json({ error: error.message }, error.status);
+    if (error instanceof ExtensionRegistryError) return json({ error: error.message, ...(error.code ? { code: error.code } : {}), ...error.details }, error.status);
     return json({ error: 'Failed to install Extension' }, 500);
   }
 };

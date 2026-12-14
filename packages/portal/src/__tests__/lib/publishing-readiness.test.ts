@@ -15,7 +15,7 @@ import { workPath } from '../../lib/scheduling/index';
 import { generatedCloudflareNames } from '../../lib/publishing/cloudflare-account-claims';
 import { POST as deployUi } from '../../pages/api/sites/[siteId]/deploy';
 import { POST as deployApi } from '../../pages/api/v1/sites/[siteId]/deploy';
-vi.mock('../../lib/access', async original => ({ ...await original<typeof import('../../lib/access')>(), requireSiteAccess: async () => ({ ok: true, value: { owner_org_id: 'org', site: { id: 'site' }, versionId: 'main', session: {} } }), requirePermission: () => ({ ok: true }) }));
+vi.mock('../../lib/access', async original => ({ ...await original<typeof import('../../lib/access')>(), requireSiteAccess: async () => ({ ok: true, value: { owner_org_id: 'org', site: { id: 'site' }, versionId: 'main', permission: 'admin', session: {} } }), requirePermission: () => ({ ok: true }) }));
 vi.mock('../../lib/api-auth', async original => ({ ...await original<typeof import('../../lib/api-auth')>(), requireApiKey: async (request: Request) => ({ ok: true, value: { request, keyPrefix: 'synthetic', path: '/deploy', orgId: 'org', siteId: 'site', versionId: 'main', permission: 'admin' } }) }));
 async function engine(provider: 'cloudflare' | 'github' = 'cloudflare', extra = {}) {
   await getStore().setDoc(enginePath('org', provider), { provider, state: 'ready', enabled: true });

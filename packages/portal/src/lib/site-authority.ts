@@ -13,7 +13,9 @@
 //     submissions;
 //   - a site member holds exactly the capabilities they were given;
 //   - an Extension installation credential follows its permission, as above:
-//     its scopes already decide what it reaches.
+//     its scopes already decide what it reaches. An installation granted
+//     while an external access provider decides holds no capability its
+//     granter lacked (lib/extensions/scope-capabilities.ts).
 //
 // Other agents build on this: DNS record editing gates on canManageSiteDns,
 // publishing on `publish`. Add a capability to SITE_CAPABILITIES (shared) and
@@ -23,6 +25,7 @@ import { SITE_CAPABILITIES, type SharePermission, type SiteCapability, type Site
 import { json, requirePermission, type GuardResult, type SiteContext } from './access';
 import { withApiIdentity, type ApiContext } from './api-auth';
 import { capabilityRefusal } from './site-member-surface';
+import { externalAccessActive } from './access-provider';
 
 /** How a caller reached a site. */
 export type SiteAccessKind = 'organization' | 'share' | 'site_member' | 'key' | 'extension';
@@ -33,6 +36,8 @@ export interface SiteAuthority {
   access: SiteAccessKind;
   permission: SharePermission;
   site_member?: SiteMemberGrant | null;
+  /** Granted by an external access provider (lib/access-provider): exactly these, whatever the permission. */
+  granted_capabilities?: SiteCapability[] | null;
 }
 
 const ALL: ReadonlySet<SiteCapability> = new Set(SITE_CAPABILITIES);
@@ -41,6 +46,7 @@ const FORMS_ONLY: ReadonlySet<SiteCapability> = new Set(['forms']);
 /** The capabilities a caller holds on the site. */
 export function siteCapabilities(authority: SiteAuthority): ReadonlySet<SiteCapability> {
   if (authority.access === 'site_member') return new Set(authority.site_member?.capabilities ?? []);
+  if (authority.granted_capabilities) return new Set(authority.granted_capabilities);
   if (authority.permission === 'admin') return ALL;
   return FORMS_ONLY;
 }
@@ -58,6 +64,19 @@ export function canManageSiteDns(authority: SiteAuthority): boolean {
 export function canPublishSite(authority: SiteAuthority): boolean {
   return hasSiteCapability(authority, 'publish');
 }
+
+/**
+ * The refusal of a change that would also publish (a domain declared or
+ * activated with auto_deploy, a file published to the live media host) when
+ * the caller does not hold `publish`. Admin permission alone is not enough
+ * once an access provider grants capabilities separately. The change is
+ * refused, never carried out without its publication.
+ */
+export function publishRequiredRefusal(message: string): ReturnType<typeof capabilityRefusal> {
+  return { ...capabilityRefusal('publish'), error: message };
+}
+
+export const DOMAIN_AUTO_DEPLOY_REFUSAL = 'This also publishes the site (auto_deploy), which needs the publish capability on the site. Send auto_deploy: false to change the domain without publishing, and let someone who can publish deploy it.';
 
 /**
  * The built-in AI assistant and the workflows that call the organization's
@@ -101,7 +120,22 @@ export function requireApiSiteCapability(ctx: ApiContext, capability: SiteCapabi
 }
 
 /** The SiteAuthority of an API caller. */
-export function apiSiteAuthority(ctx: Pick<ApiContext, 'access' | 'permission' | 'siteMember' | 'extensionIdentity'>): SiteAuthority {
+export function apiSiteAuthority(ctx: Pick<ApiContext, 'access' | 'permission' | 'siteMember' | 'extensionIdentity' | 'grantedCapabilities'>): SiteAuthority {
   const access: SiteAccessKind = ctx.extensionIdentity ? 'extension' : ctx.access ?? 'key';
-  return { access, permission: ctx.permission, site_member: ctx.siteMember ?? null };
+  // An installation granted while an access provider decided never uses a capability its granter lacked
+  // (lib/extensions/scope-capabilities.ts); one granted before keeps what its permission gives.
+  const installer = ctx.extensionIdentity?.capabilities;
+  const granted = installer
+    ? [...siteCapabilities({ access, permission: ctx.permission })].filter(capability => installer.includes(capability))
+    : ctx.grantedCapabilities ?? null;
+  return { access, permission: ctx.permission, site_member: ctx.siteMember ?? null, granted_capabilities: granted };
+}
+
+/**
+ * The capabilities a person or key grants with an Extension installation's
+ * scopes: what they hold on the site while an external access provider
+ * decides access, null with built-in access (lib/extensions/scope-capabilities.ts).
+ */
+export function granterCapabilities(authority: SiteAuthority): SiteCapability[] | null {
+  return externalAccessActive() ? [...siteCapabilities(authority)] : null;
 }

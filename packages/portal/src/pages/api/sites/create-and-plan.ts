@@ -3,6 +3,7 @@
 
 import type { APIRoute } from 'astro';
 import { requireFullSession } from '../../../lib/access';
+import { authorizeSiteCreation } from '../../../lib/access-provider/site-creation';
 import { createSiteWithWorkflow, parseSiteWorkflowRequest, SiteWorkflowInputError } from '../../../lib/workflows/create-site';
 import { AI_SETTINGS_PATH, AiNotEnabledError } from '../../../lib/ai/organization-ai';
 import { privateJson } from '../../../lib/ai/http';
@@ -11,6 +12,8 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
   const guard = await requireFullSession(cookies);
   if (!guard.ok) return guard.response;
   const session = guard.value;
+  const creation = await authorizeSiteCreation(session.userId, session.orgId);
+  if (!creation.ok) return creation.response;
 
   const form = await request.formData();
   let parsed;
@@ -26,7 +29,7 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
   }
 
   try {
-    const { siteId, workflowId } = await createSiteWithWorkflow({ orgId: session.orgId, request: parsed, createdBy: session.userId });
+    const { siteId, workflowId } = await createSiteWithWorkflow({ orgId: session.orgId, request: parsed, createdBy: session.userId, accessGroup: creation.value });
     return redirect(`/app/sites/${siteId}/workflows/${workflowId}`);
   } catch (error) {
     // Refused before anything was created; the New site page explains it too.

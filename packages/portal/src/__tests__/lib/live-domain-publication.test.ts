@@ -14,7 +14,7 @@ const enqueue = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock('../../lib/deploy/queue', async original => ({ ...await original<typeof import('../../lib/deploy/queue')>(), getDeployQueue: () => ({ enqueue }) }));
 // Publishing setup has its own coverage; these tests start from a ready site.
 vi.mock('../../lib/publishing/readiness', async original => ({ ...await original<typeof import('../../lib/publishing/readiness')>(), publishingReadiness: async () => ({ ready: true, mode: 'customer_git', required: [] }) }));
-vi.mock('../../lib/access', async original => ({ ...await original<typeof import('../../lib/access')>(), requireSiteAccess: async () => ({ ok: true, value: { owner_org_id: 'org', site: { id: 'site' }, versionId: 'main', session: { email: 'owner@example.com' } } }), requirePermission: () => ({ ok: true }) }));
+vi.mock('../../lib/access', async original => ({ ...await original<typeof import('../../lib/access')>(), requireSiteAccess: async () => ({ ok: true, value: { owner_org_id: 'org', site: { id: 'site' }, versionId: 'main', permission: 'admin', session: { email: 'owner@example.com' } } }), requirePermission: () => ({ ok: true }) }));
 vi.mock('../../lib/api-auth', async original => ({ ...await original<typeof import('../../lib/api-auth')>(), requireApiKey: async (request: Request) => ({ ok: true, value: { request, keyPrefix: 'synthetic', path: '/deploy', orgId: 'org', siteId: 'site', versionId: 'main', permission: 'admin' } }) }));
 
 const { POST: deployApi } = await import('../../pages/api/v1/sites/[siteId]/deploy');

@@ -37,7 +37,7 @@
 
 import { isDeepStrictEqual } from 'node:util';
 import {
-  paths, type Member, type Site, type SiteMember, type SiteTransferHold, type SiteTransferSubmissions, type SiteTransferVerification,
+  paths, type Site, type SiteMember, type SiteTransferHold, type SiteTransferSubmissions, type SiteTransferVerification,
 } from '@typeroll/shared';
 import { getDocuments, getStore } from '../datastore';
 import { HeadObjectCommand, S3ServiceError, type S3Client } from '../net/s3';
@@ -47,7 +47,7 @@ import { backupPartOf } from './backup';
 import { forgetCopiedObject, readCopiedObject } from './media';
 import { privatePrefix, recordObjects, sameLocation, type BucketLocation } from './media-sources';
 import { isFormsSigningConfigured, signFormToken, verifyFormToken } from '../forms-signing';
-import { SiteTransferError } from './core';
+import { SiteTransferError, organizationPeopleIndex } from './core';
 import { collectionHandling } from './registry';
 import { checkSubmissionsExport } from './submissions-export';
 import { relativePath, rewriteDocument, targetPath, type TransferIds } from './transform';
@@ -66,12 +66,9 @@ export interface CompareContext {
 }
 
 export async function compareContext(ids: TransferIds, submissions: SiteTransferSubmissions): Promise<CompareContext> {
-  const members = await getStore().listDocs<Member>(paths.members(ids.toOrg));
-  return {
-    ids, submissions,
-    orgUsers: new Set(members.map(member => member.id)),
-    orgEmails: new Set(members.map(member => (member.email ?? '').trim().toLowerCase()).filter(Boolean)),
-  };
+  // Core's members, or an external access provider's people of the target (lib/access-provider).
+  const people = await organizationPeopleIndex(ids.toOrg);
+  return { ids, submissions, orgUsers: people.users, orgEmails: people.emails };
 }
 
 /** The fields the transfer changes on purpose after the copy, left out of the comparison. */

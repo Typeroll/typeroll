@@ -5,6 +5,8 @@
 //     `manage` (records, CAA, enabling DNS, protection rules). Their member
 //     role is read as it is, whether or not the organization enforces roles;
 //   - site members with the `dns` capability: `edit` (records except CAA);
+//   - with an external access provider, other people it grants `dns` on the
+//     site (its group): `edit` as well;
 //   - organization and site API keys of the owning organization: `view`
 //     only. Changes need a person, so every change has a name in the log;
 //   - shares, other organization members, site members without `dns` and
@@ -19,6 +21,7 @@ import { apiError, isApiSiteOwner, type ApiContext } from '../../api-auth';
 import { getStore } from '../../datastore';
 import { requireApiSiteCapability, requireSiteCapability } from '../../site-authority';
 import { readSiteMember } from '../../site-member-access';
+import { accessDecisions } from '../../access-provider';
 
 export interface SiteDnsActor {
   kind: 'org_member' | 'site_member' | 'key' | 'platform_admin';
@@ -37,7 +40,12 @@ export interface SiteDnsActor {
 const SHARE_REFUSED = 'DNS records are managed by the organization that owns this site and by people it gives DNS access. A shared site does not include DNS.';
 const ROLE_REFUSED = 'Only owners and administrators of the organization, and people given DNS access to this site, manage its DNS records.';
 
-async function member(orgId: string, userId: string): Promise<Member | null> {
+async function member(orgId: string, userId: string): Promise<Pick<Member, 'role' | 'email'> | null> {
+  // With an external access provider the role is the provider's (lib/access-provider); it keeps no address here.
+  if (!accessDecisions().managesMembership) {
+    const role = await accessDecisions().organizationRole(userId, orgId);
+    return role ? { role, email: undefined as unknown as string } : null;
+  }
   return getStore().getDoc<Member>(`${paths.members(orgId)}/${userId}`);
 }
 
@@ -53,6 +61,10 @@ export async function sessionDnsActor(ctx: SiteContext): Promise<GuardResult<Sit
   const own = await member(ctx.owner_org_id, userId);
   if (own && roleCanManageOrganization(own.role)) {
     return { ok: true, value: { kind: 'org_member', id: userId, email: own.email ?? ctx.session.email ?? null, level: 'manage', person: true, canConfigure: true, via: 'portal' } };
+  }
+  // The provider granted `dns` on this Site (checked above): records, like a site member given DNS access.
+  if (!accessDecisions().managesMembership) {
+    return { ok: true, value: { kind: 'org_member', id: userId, email: ctx.session.email ?? null, level: 'edit', person: true, canConfigure: false, via: 'portal' } };
   }
   return { ok: false, response: json({ error: ROLE_REFUSED, code: 'dns_role_required' }, 403) };
 }
@@ -71,7 +83,13 @@ export async function apiDnsActor(ctx: ApiContext): Promise<GuardResult<SiteDnsA
   if (!await isApiSiteOwner(ctx)) return refuse(SHARE_REFUSED, 'dns_share_not_allowed');
   if (ctx.personalUserId) {
     const own = await member(ctx.orgId, ctx.personalUserId);
-    if (!own || !roleCanManageOrganization(own.role)) return refuse(ROLE_REFUSED, 'dns_role_required');
+    if (!own || !roleCanManageOrganization(own.role)) {
+      // The provider granted `dns` on this Site (checked above): records, like a site member given DNS access.
+      if (!accessDecisions().managesMembership) {
+        return { ok: true, value: { kind: 'org_member', id: ctx.personalUserId, email: null, level: 'edit', person: true, canConfigure: false, via: 'api' } };
+      }
+      return refuse(ROLE_REFUSED, 'dns_role_required');
+    }
     return { ok: true, value: { kind: 'org_member', id: ctx.personalUserId, email: own.email ?? null, level: 'manage', person: true, canConfigure: true, via: 'api' } };
   }
   return { ok: true, value: { kind: 'key', id: `api_key:${ctx.keyPrefix}`, email: null, level: 'view', person: false, canConfigure: false, via: 'api' } };

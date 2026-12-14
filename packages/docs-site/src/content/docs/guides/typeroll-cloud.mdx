@@ -55,16 +55,17 @@ kept and work again once the address is confirmed.
 
 When **Continue with GitHub** is shown, you can sign in with your GitHub
 account instead of a password. Typeroll asks GitHub only for your email
-address and public profile, never for repository access. GitHub addresses
-are not confirmed for Typeroll, so a new GitHub sign-in also confirms its
-email address on the **Check your email** page.
+address and public profile, never for repository access. From Core 0.3.128,
+GitHub sign-in creates a new account only when GitHub has verified your email
+address; verify it on GitHub first if Typeroll says it has not.
 
 If your GitHub email address already has a Typeroll password account and
 GitHub has verified the address, GitHub sign-in links to that account. If that
 account never confirmed its email address, for example because someone else
 signed up with your address, GitHub sign-in takes it over from Core 0.3.67: the
-unconfirmed password is removed, its sessions and personal API tokens end, and
-the address counts as confirmed. Set a new password later with **Forgot
+unconfirmed password and, from Core 0.3.128, any other sign-in linked to it are
+removed, its sessions and personal API tokens end, and the address counts as
+confirmed. Set a new password later with **Forgot
 password?** if you want one. If you used Google before, choose **Forgot
 password?** first.
 

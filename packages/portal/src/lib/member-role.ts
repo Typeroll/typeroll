@@ -24,6 +24,7 @@
 import { paths, roleCanDesign } from '@typeroll/shared';
 import type { Member, MemberRole, Organization, SharePermission } from '@typeroll/shared';
 import { getStore } from './datastore';
+import { accessDecisions } from './access-provider';
 
 /**
  * Role → site permission. 'owner' and 'admin' both map to full authority;
@@ -56,7 +57,12 @@ export interface OwnerOrgAccess {
  * "a verified user without an org claim is rejected" posture. It cannot
  * strand anyone who didn't opt in, because opting in is the org's own act.
  */
-export async function resolveOwnerOrgAccess(
+export function resolveOwnerOrgAccess(orgId: string, userId: string): Promise<OwnerOrgAccess> {
+  return accessDecisions().organizationAccess(orgId, userId);
+}
+
+/** Built-in resolveOwnerOrgAccess: the member role, when the Organization enforces roles. */
+export async function builtInResolveOwnerOrgAccess(
   orgId: string,
   userId: string,
 ): Promise<OwnerOrgAccess> {

@@ -2,8 +2,9 @@
 import MarketingLayout from '../layouts/MarketingLayout.astro';
 import LoginForm from '../components/LoginForm.tsx';
 import { isDevAuthEnabled, isAccountSignInConfigured, getSessionIdentity } from '../lib/auth';
-import { githubSignInConfigured } from '../lib/identity/portal-auth';
+import { githubSignInConfigured, oidcSignInConfig, passwordSignInConfig } from '../lib/identity/portal-auth';
 import { oauthErrorMessage } from '../lib/auth-errors';
+import { AccessProviderFailure } from '../lib/access-provider/errors';
 import { safeReturnPath } from '../lib/return-path';
 
 // If already signed in, send where they need to go.
@@ -11,7 +12,12 @@ import { safeReturnPath } from '../lib/return-path';
 // sessions (no org yet) go to onboarding; full sessions go to the app,
 // or back to the application page that asked them to sign in again.
 const next = safeReturnPath(Astro.url.searchParams.get('next'));
-const session = await getSessionIdentity(Astro.cookies);
+// A session whose access an external access provider cannot check (it asks
+// for a new sign-in) stays here, on the sign-in form, instead of looping.
+const session = await getSessionIdentity(Astro.cookies).catch(error => {
+  if (error instanceof AccessProviderFailure) return null;
+  throw error;
+});
 if (session && !session.emailVerified) return Astro.redirect(`/verify-email${next ? `?next=${encodeURIComponent(next)}` : ''}`);
 if (session) return Astro.redirect(session.orgId ? next ?? '/app' : next?.startsWith('/onboarding') || next?.startsWith('/join/') ? next : `/onboarding${next ? `?next=${encodeURIComponent(next)}` : ''}`);
 
@@ -20,7 +26,13 @@ const initialMode = Astro.url.searchParams.get('mode') === 'signup' ? 'signup' :
 const accountsReady = isAccountSignInConfigured();
 const devAuthEnabled = isDevAuthEnabled();
 const githubSignIn = accountsReady && githubSignInConfigured();
-const initialError = oauthErrorMessage(Astro.url.searchParams.get('error'));
+const oidc = accountsReady ? oidcSignInConfig() : null;
+// OIDC_SIGNIN_SIGNUP=on adds "Create an account with …" (prompt=create at the provider).
+const externalSignIn = oidc ? { providerId: oidc.providerId, name: oidc.name, signUp: oidc.signUp === true } : null;
+const password = passwordSignInConfig();
+// The OIDC button's error page names its provider; GitHub's does not.
+const failedProvider = externalSignIn && Astro.url.searchParams.get('provider') === externalSignIn.providerId ? externalSignIn.name : 'GitHub';
+const initialError = oauthErrorMessage(Astro.url.searchParams.get('error'), { provider: failedProvider, passwordSignIn: password.signIn });
 ---
 <MarketingLayout title="Sign in — Typeroll">
   <section class="container--narrow" style="padding: 4rem 1.5rem;">
@@ -28,7 +40,7 @@ const initialError = oauthErrorMessage(Astro.url.searchParams.get('error'));
       <h1 style="font-size: 1.5rem;">Welcome to Typeroll</h1>
       {accountsReady ? (
         <>
-          <LoginForm client:load next={next} initialMode={initialMode} githubSignIn={githubSignIn} initialError={initialError} />
+          <LoginForm client:load next={next} initialMode={initialMode} githubSignIn={githubSignIn} externalSignIn={externalSignIn} passwordSignIn={password.signIn} passwordSignUp={password.signUp} initialError={initialError} />
         </>
       ) : devAuthEnabled ? (
         <>

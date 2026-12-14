@@ -18,6 +18,7 @@
 import type { APIRoute } from 'astro';
 import { siteKind } from '@typeroll/shared';
 import { json, requireFullSession } from '../../../lib/access';
+import { authorizeSiteCreation } from '../../../lib/access-provider/site-creation';
 import { createSite } from '../../../lib/site-create';
 import { parseNewSiteKind, parseNewSiteOptions, SiteIdTakenError } from '../../../lib/site-create-input';
 import { loadNewSiteSource, parseNewSiteFrom, parseNewSiteImportOptions, type NewSiteFrom } from '../../../lib/packages/new-site-source';
@@ -35,6 +36,8 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
   const guard = await requireFullSession(cookies);
   if (!guard.ok) return guard.response;
   const session = guard.value;
+  const creation = await authorizeSiteCreation(session.userId, session.orgId);
+  if (!creation.ok) return creation.response;
   const type = request.headers.get('content-type') ?? '';
   const isJson = type.includes('application/json');
   const acceptsJson = (request.headers.get('accept') ?? '').includes('application/json');
@@ -90,6 +93,7 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
     const { siteId, site, started_from } = await createSite({
       orgId: session.orgId, name, domain, ...(parsed.id ? { id: parsed.id } : {}), ...(parsed.language ? { language: parsed.language } : {}),
       ...(kind.kind ? { kind: kind.kind } : {}), ...(start ? { from: start } : {}), actor: session.email || session.userId,
+      accessGroup: creation.value,
     });
     if (!wantsJson) return redirect(`/app/sites/${siteId}`);
     return json({ id: siteId, url: `/app/sites/${encodeURIComponent(siteId)}`, site: { id: siteId, name: site.name, language: site.language ?? 'en', kind: siteKind(site) }, ...(started_from ? { started_from } : {}) }, 201);

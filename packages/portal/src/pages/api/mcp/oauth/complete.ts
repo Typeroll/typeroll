@@ -5,6 +5,7 @@ import { issueAuthorizationCode } from '../../../../lib/mcp-tokens';
 import { consentError, consentAudience, requestedScope } from '../../../../lib/mcp-consent';
 import { requireAuthOrigin, limitAuthRequest, readAuthBody } from '../../../../lib/auth-request';
 import { listOrganizations } from '../../../../lib/organization-session';
+import { mayCreatePersonalConnection } from '../../../../lib/personal-site-access';
 import { confirmPassword } from '../../../../lib/password-confirmation';
 import { asksForPassword } from '../../../../lib/recent-sign-in';
 import { mayApproveBuildAgent } from '../../../../lib/builds/agents';
@@ -78,6 +79,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     // Remember legacy membership before issuing an identity-bound connection.
     // The connection itself has no selected organization or inherited admin key.
     await listOrganizations(session);
+    if (!await mayCreatePersonalConnection(session.userId)) return new Response('You have no access to any Organization or Site, so this connection would reach nothing.', { status: 403 });
     const created = await createPersonalConnection(session.userId, `MCP: ${redirect.host || redirect.protocol}`);
     try {
       const { token } = await issueAuthorizationCode({ apiKey: created.token, audience: consentAudience(params, request),

@@ -1,5 +1,8 @@
 import { isPreviewHost, previewHostAllows, previewOriginConfig } from './lib/preview-origin';
 import { withAccessRequest, OrganizationAccessError } from './lib/organization-access';
+import { AccessProviderFailure, accessProviderFailureResponse } from './lib/access-provider/errors';
+import { AccessManagedExternally, managedResponse, membershipManagedResponse } from './lib/access-provider/managed';
+import { allowNavigationScript } from './lib/access-provider/navigation';
 import { requireCurrentDataSchema } from './lib/data-schema';
 import { defineMiddleware } from 'astro:middleware';
 import type { MiddlewareHandler } from 'astro';
@@ -171,7 +174,8 @@ const handleRequest = (async (context, next) => {
   }
 
   try {
-    const response = applyFramingPolicy(pathname, await withAccessRequest(context.request, next), isPreviewHost(context.url));
+    // A provider's shared navigation script may load on signed-in pages (lib/access-provider/navigation.ts).
+    const response = applyFramingPolicy(pathname, await allowNavigationScript(pathname, await withAccessRequest(context.request, next)), isPreviewHost(context.url));
     if (!isPreviewHost(context.url)) return response;
     // Preview capabilities are carried in signed URLs, never session cookies.
     const isolated = new Response(response.body, response);
@@ -192,4 +196,20 @@ const handleRequest = (async (context, next) => {
   }
 }) satisfies MiddlewareHandler;
 
-export const onRequest = defineMiddleware((context, next) => withApiRequestTiming(context.request, async () => applyNoSniff(await handleRequest(context, next))));
+/**
+ * An external access provider that cannot answer refuses the request (lib/access-provider):
+ * the session lookup, a guard or a page may be where it was first asked.
+ */
+async function refuseWhenAccessUnavailable(work: () => Promise<Response>, url: URL): Promise<Response> {
+  try {
+    // Core's own people management is off while an external provider decides access.
+    return await membershipManagedResponse(url) ?? await work();
+  } catch (error) {
+    if (error instanceof AccessProviderFailure) return accessProviderFailureResponse(error, url);
+    if (error instanceof AccessManagedExternally) return managedResponse(url);
+    throw error;
+  }
+}
+
+export const onRequest = defineMiddleware((context, next) => withApiRequestTiming(context.request, async () =>
+  applyNoSniff(await refuseWhenAccessUnavailable(() => handleRequest(context, next), context.url))));

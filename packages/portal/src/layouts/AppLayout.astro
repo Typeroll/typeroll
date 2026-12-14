@@ -1,4 +1,6 @@
 ---
+import { accessDecisions } from '../lib/access-provider';
+import { pageNavigation } from '../lib/access-provider/navigation';
 import '../styles/global.css';
 import { readOrganizationAccess } from '../lib/organization-access';
 import OrganizationAccessNotice from '../components/OrganizationAccessNotice.astro';
@@ -54,7 +56,8 @@ const organizations = siteOnly ? [] : await listOrganizations(session);
 const organizationRole = organizations.find(org => org.id === session.orgId)?.role;
 const canManagePublishing = organizationRole === 'owner' || organizationRole === 'admin';
 const canManageOrganizationPeople = canManagePublishing;
-const ownedSites = session.orgId ? await store.listDocs<Site>(paths.sites(session.orgId)) : [];
+// The organization's Sites the person may open (all of them with built-in access; lib/access-provider).
+const ownedSites = session.orgId ? await accessDecisions().visibleOrganizationSites(session.userId, session.orgId, await store.listDocs<Site>(paths.sites(session.orgId))) : [];
 const sharedSites = session.orgId ? await hydrateSharedSites(session.orgId) : [];
 // SiteSwitcher gets the union — owned first, then shared-in, then the sites
 // the person was invited to. Demo sites (an organization may have hundreds)
@@ -174,6 +177,10 @@ const siteNavigation: SidebarGroup[] = siteId ? [
   ] },
 ] : [];
 
+// A shared top navigation from an external access provider that draws one
+// (lib/access-provider/navigation.ts); null shows only the portal's own.
+const sharedNavigation = bare ? null : await pageNavigation(session.userId, { orgId: activeOwnerOrgId, site: activeContext?.site ?? null });
+
 const initials = (session.displayName ?? session.email ?? 'U')
   .split(/[\s@.]+/)
   .filter(Boolean)
@@ -196,6 +203,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
     <link rel="stylesheet" href="/fonts/fonts.css" />
   </head>
   <body class:list={[bare && 'app-body--bare']}>
+    {sharedNavigation && <div class="app-shared-nav"><Fragment set:html={sharedNavigation} /></div>}
     {bare ? (
       <main class="app-main app-main--bare">{serviceAccess && !activeSiteMember && <OrganizationAccessNotice access={serviceAccess} siteId={siteId ?? accessSiteId} />}<slot /></main>
     ) : (
@@ -386,6 +394,20 @@ const initials = (session.displayName ?? session.email ?? 'U')
 
       body {
         font-family: var(--font-sans);
+      }
+
+      /* The provider's shared navigation (its element draws itself); the fallback links until it has. */
+      .app-shared-nav {
+        display: block;
+        background: var(--sb-bg);
+        color: var(--sb-text-muted);
+        font-size: 0.875rem;
+      }
+      .app-shared-nav nav {
+        padding: 0.5rem 1rem;
+      }
+      .app-shared-nav nav a {
+        color: inherit;
       }
 
       .app-shell {

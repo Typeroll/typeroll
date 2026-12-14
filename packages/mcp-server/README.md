@@ -190,6 +190,9 @@ the full reference + concrete operation recipes.
   `list_versions`, `read_site_settings`, `update_site_settings` (admin; every
   field the portal Settings form accepts, including `default_og_image`,
   `twitter_handle`, `organization` JSON-LD and `staging_url`).
+- **Handover** — `get_site_handover` and `set_site_handover` (administrators
+  and builders): the checklist, start page and structure lock that prepare a
+  site for its editors, and marking it as handed over or reopening it.
 - **Demo sites** — `create_site` with `kind: "demo"`, `list_sites` with a
   `kind` filter, and `promote_demo_site` to make a demo an ordinary site
   (owner-organization admin, as for archiving).

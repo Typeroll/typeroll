@@ -162,7 +162,11 @@ deploy. The developer CLI and MCP tool queue that deploy by default.
 
 The effective permission is the intersection of the manifest request, the
 site administrator's grant, and the current Typeroll user's permission. The
-portal rejects unknown scopes and routes.
+portal rejects unknown scopes and routes. On a deployment with an external
+access provider, granting `submissions:read` or `forms:intake:read` also needs
+the `forms` site capability, and `deploy:request` the `publish` capability;
+the installation never uses a capability the person who granted its scopes
+lacked (see [Self-hosting](../../guides/self-hosting/#capabilities)).
 
 An installation server credential is checked against the current grant on
 every request. A scope the site administrator removes stops working at once on

@@ -19,6 +19,7 @@ import type { APIRoute } from 'astro';
 import { requireSiteAccess, json, requireOwnerPermission } from '../../../../../lib/access';
 import { apiKeyShareSummary, apiKeySummary, createApiKey, createdApiKeyResponse, listApiKeys, parseApiKeyName } from '../../../../../lib/api-keys';
 import { confirmPassword } from '../../../../../lib/password-confirmation';
+import { apiKeyCapabilities } from '../../../../../lib/access-provider';
 
 export const GET: APIRoute = async ({ cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -50,6 +51,8 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
     name: parsed.name,
     createdBy: session.email ?? 'unknown',
     createdByOrgId: owner_org_id, // owner-only above, so the minting organization
+    // With an external access provider the key holds the creator's site capabilities, never more.
+    capabilities: await apiKeyCapabilities(session.userId, owner_org_id, site),
   });
 
   // The token is shown to the user once and never returned again.

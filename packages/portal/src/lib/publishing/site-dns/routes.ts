@@ -7,6 +7,7 @@ import { paths, roleCanManageOrganization, type Member } from '@typeroll/shared'
 import { json, requireSiteAccess, type GuardResult } from '../../access';
 import { apiError, apiResponse, requireApiKey, type ApiContext } from '../../api-auth';
 import { getStore } from '../../datastore';
+import { accessDecisions } from '../../access-provider';
 import { requireApiMemberActor } from '../../member-api';
 import { requireMemberManager } from '../../member-routes';
 import { apiDnsActor, sessionDnsActor, type SiteDnsActor } from './access';
@@ -67,12 +68,21 @@ export async function readJson(request: Request): Promise<unknown> {
   try { return await request.json(); } catch { return undefined; }
 }
 
+/** The person's email for the DNS audit: their member record, or, with an external provider, their account. */
+async function actorEmail(orgId: string, userId: string): Promise<string | null> {
+  const member = await getStore().getDoc<Member>(`${paths.members(orgId)}/${userId}`);
+  if (member?.email) return member.email;
+  const decisions = accessDecisions();
+  if (decisions.managesMembership) return null;
+  return (await decisions.organizationPeople(orgId, { actingUserId: userId })).find(person => person.user_id === userId)?.email ?? null;
+}
+
 /** Organization DNS (overview, default rules) for a signed-in owner or administrator. */
 export async function sessionOrganizationDnsActor(cookies: AstroCookies, orgId: string | undefined): Promise<GuardResult<{ orgId: string; actor: SiteDnsActor }>> {
   const guard = await requireMemberManager(cookies, orgId);
   if (!guard.ok) return guard;
-  const member = await getStore().getDoc<Member>(`${paths.members(guard.value.orgId)}/${guard.value.userId}`);
-  return { ok: true, value: { orgId: guard.value.orgId, actor: { kind: 'org_member', id: guard.value.userId, email: member?.email ?? null, level: 'manage', person: true, canConfigure: true, via: 'portal' } } };
+  const email = await actorEmail(guard.value.orgId, guard.value.userId);
+  return { ok: true, value: { orgId: guard.value.orgId, actor: { kind: 'org_member', id: guard.value.userId, email, level: 'manage', person: true, canConfigure: true, via: 'portal' } } };
 }
 
 /** Organization DNS through the public API: an organization key reads; owners and administrators also change the rules. */
@@ -86,8 +96,8 @@ export async function apiOrganizationDnsActor(request: Request): Promise<GuardRe
   if (!roleCanManageOrganization(actor.role)) {
     return { ok: false, response: noStore(apiError('Only organization owners and administrators manage DNS for the organization’s sites.', 403, ctx, { code: 'dns_manage_required' })) };
   }
-  const member = await getStore().getDoc<Member>(`${paths.members(ctx.tokenOrgId)}/${actor.userId}`);
-  return { ok: true, value: { ctx, actor: { kind: 'org_member', id: actor.userId, email: member?.email ?? null, level: 'manage', person: true, canConfigure: true, via: 'api' } } };
+  const email = await actorEmail(ctx.tokenOrgId, actor.userId);
+  return { ok: true, value: { ctx, actor: { kind: 'org_member', id: actor.userId, email, level: 'manage', person: true, canConfigure: true, via: 'api' } } };
 }
 
 export { noStore };

@@ -21,5 +21,24 @@ describe('public diagnostic routes', () => {
     expect(body.template_capabilities_version).toBeTruthy();
     expect(body.mcp_version).toBeTruthy();
     expect(body).not.toHaveProperty('firebase_service_account');
+    // No signing key in tests: nothing to report, and never a private key.
+    expect(body.site_transfer_hook_signing_key).toBeNull();
+  });
+
+  it('reports only the public half of the site transfer hook signing key', async () => {
+    const pair = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']) as CryptoKeyPair;
+    const { d, x } = await crypto.subtle.exportKey('jwk', pair.privateKey);
+    const previous = process.env.SITE_TRANSFER_HOOK_SIGNING_KEY;
+    try {
+      process.env.SITE_TRANSFER_HOOK_SIGNING_KEY = JSON.stringify({ kty: 'OKP', crv: 'Ed25519', d, x, kid: 'k1' });
+      const body = await (await version({} as never)).json();
+      expect(body.site_transfer_hook_signing_key).toEqual({ kty: 'OKP', crv: 'Ed25519', x, kid: 'k1' });
+      expect(JSON.stringify(body)).not.toContain(d);
+      process.env.SITE_TRANSFER_HOOK_SIGNING_KEY = '{"kty":"OKP"}';
+      expect((await (await version({} as never)).json()).site_transfer_hook_signing_key).toBe('invalid');
+    } finally {
+      if (previous === undefined) delete process.env.SITE_TRANSFER_HOOK_SIGNING_KEY;
+      else process.env.SITE_TRANSFER_HOOK_SIGNING_KEY = previous;
+    }
   });
 });

@@ -155,6 +155,15 @@ test('accepts the forms Turnstile secret as optional on the portal and Forms', (
   assert.throws(() => validateSelfHostConfig({ account_id: 'a'.repeat(32), vars: { FORMS_TURNSTILE_SECRET_KEY: 'x' } }), /is a secret/);
 });
 
+test('keeps the OIDC sign-in client secret out of vars, beside its public settings', () => {
+  const names = secretNames({});
+  assert.ok(names.portal.optional.includes('OIDC_SIGNIN_CLIENT_SECRET'));
+  assert.ok(!names.forms.optional.includes('OIDC_SIGNIN_CLIENT_SECRET'));
+  assert.throws(() => validateSelfHostConfig({ account_id: 'a'.repeat(32), vars: { OIDC_SIGNIN_CLIENT_SECRET: 'x' } }), /is a secret/);
+  const config = validateSelfHostConfig({ ...rawConfig, vars: { OIDC_SIGNIN_ISSUER: 'https://id.example.org', OIDC_SIGNIN_CLIENT_ID: 'client', AUTH_PASSWORD_SIGNIN: 'off' } });
+  assert.equal(config.vars.OIDC_SIGNIN_CLIENT_ID, 'client');
+});
+
 test('derives EU-only portal and Forms configurations from the generated one', () => {
   const config = validateSelfHostConfig({ ...rawConfig, logpush: true, vars: { TYPEROLL_PUBLISH_GITHUB_APP_SLUG: 'my-app' } });
   const release = { source_sha: SHA, workers: { portal: { main: 'entry.mjs', migrations: generated.migrations, migration_tag: 'v1', crons: ['*/5 * * * *'], bindings: { r2_buckets: ['MIGRATION'] }, secrets_required: [] } } };

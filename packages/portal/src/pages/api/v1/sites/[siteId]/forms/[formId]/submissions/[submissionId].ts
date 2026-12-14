@@ -14,12 +14,16 @@
 
 import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../../../lib/api-auth';
+import { requireApiSiteCapability } from '../../../../../../../../lib/site-authority';
 import { deleteFormSubmission, formExists, loadSubmissionFields, readFormSubmission, setSubmissionSpam, SubmissionSpamError } from '../../../../../../../../lib/form-submissions';
 
 export const GET: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
   if (!guard.ok) return guard.response;
   const ctx = guard.value;
+  // Submissions are personal data: the `forms` capability, for every caller.
+  const forms = requireApiSiteCapability(ctx, 'forms');
+  if (!forms.ok) return forms.response;
   const { formId, submissionId } = params;
   if (!formId) return apiError('Missing formId');
   if (!submissionId) return apiError('Missing submissionId');
@@ -35,6 +39,9 @@ export const DELETE: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
   if (!guard.ok) return guard.response;
   const ctx = guard.value;
+  // Submissions are personal data: the `forms` capability, for every caller.
+  const forms = requireApiSiteCapability(ctx, 'forms');
+  if (!forms.ok) return forms.response;
   const { formId, submissionId } = params;
   if (!formId) return apiError('Missing formId');
   if (!submissionId) return apiError('Missing submissionId');
@@ -49,6 +56,9 @@ export const PATCH: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
   if (!guard.ok) return guard.response;
   const ctx = guard.value;
+  // Submissions are personal data: the `forms` capability, for every caller.
+  const forms = requireApiSiteCapability(ctx, 'forms');
+  if (!forms.ok) return forms.response;
   if (ctx.permission !== 'admin' || ctx.extensionIdentity) return apiError('Insufficient permission (admin required)', 403, ctx);
   const { formId, submissionId } = params;
   if (!formId) return apiError('Missing formId');

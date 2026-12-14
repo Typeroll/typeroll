@@ -19,6 +19,8 @@ import {
   type Member, type MemberRole,
 } from '@typeroll/shared';
 import { getStore, type ConditionalEffect } from './datastore';
+import { assertCoreManagesMembership } from './access-provider/managed';
+import { accessDecisions } from './access-provider';
 
 export class MemberError extends Error {
   constructor(message: string, readonly status: number, readonly code: string) { super(message); }
@@ -64,6 +66,8 @@ export async function listMembers(orgId: string): Promise<MemberSummary[]> {
 
 /** The acting person's member role, or null when they are not a member. */
 export async function memberRole(orgId: string, userId: string): Promise<MemberRole | null> {
+  // With an external access provider the role is the provider's (lib/access-provider).
+  if (!accessDecisions().managesMembership) return accessDecisions().organizationRole(userId, orgId);
   const member = await getStore().getDoc<Member>(memberPath(orgId, userId));
   return member && isOrganizationRole(member.role) ? member.role : null;
 }
@@ -89,6 +93,8 @@ async function anotherOwner(orgId: string, memberId: string, refusal: string): P
 
 /** Change a member's role. */
 export async function updateMemberRole(orgId: string, actor: MemberActor, memberId: string, role: unknown): Promise<MemberSummary> {
+  // Core's own people management is off while an external access provider decides access.
+  assertCoreManagesMembership();
   assertManager(actor);
   if (!isOrganizationRole(role)) throw new MemberError(`role must be one of ${ORGANIZATION_ROLES.join(', ')}`, 400, 'member_role_invalid');
   const target = await readTarget(orgId, memberId);
@@ -108,6 +114,8 @@ export async function updateMemberRole(orgId: string, actor: MemberActor, member
 
 /** Remove a member from the organization. Their invites and API keys are unaffected; their access ends at once. */
 export async function removeMember(orgId: string, actor: MemberActor, memberId: string): Promise<{ removed: true; id: string }> {
+  // Core's own people management is off while an external access provider decides access.
+  assertCoreManagesMembership();
   const target = await readTarget(orgId, memberId);
   const self = actor.userId !== undefined && actor.userId === memberId;
   // Anyone may leave (the last owner excepted); removing someone else needs a manager.

@@ -14,6 +14,7 @@ import {
 import { getStore } from './datastore';
 import { isIdSegment } from './id-segment';
 import type { SiteMemberGrant } from './site-authority';
+import { accessDecisions } from './access-provider';
 
 export interface ResolvedSiteMembership {
   ownerOrgId: string;
@@ -29,8 +30,12 @@ interface IndexEntry { owner_org_id?: unknown; site_id?: unknown }
 
 const validId = (value: unknown): value is string => typeof value === 'string' && isIdSegment(value);
 
-/** The canonical membership, or null when it is missing, malformed or names someone else. */
+/**
+ * The canonical membership, or null when it is missing, malformed or names someone else.
+ * Null with an external access provider, which keeps no site member records here.
+ */
 export async function readSiteMember(ownerOrgId: string, siteId: string, userId: string): Promise<(SiteMember & { id: string }) | null> {
+  if (!accessDecisions().managesMembership) return null;
   if (!validId(ownerOrgId) || !validId(siteId) || !validId(userId)) return null;
   const member = await getStore().getDoc<SiteMember>(paths.siteMember(ownerOrgId, siteId, userId));
   if (!member || member.user_id !== userId || member.site_id !== siteId || member.owner_org_id !== ownerOrgId) return null;
@@ -38,8 +43,13 @@ export async function readSiteMember(ownerOrgId: string, siteId: string, userId:
   return member;
 }
 
-/** A site membership of `userId` on `ownerOrgId`/`siteId`, with the site, or null. */
-export async function resolveSiteMembershipAt(userId: string, ownerOrgId: string, siteId: string): Promise<ResolvedSiteMembership | null> {
+/** A site membership of `userId` on `ownerOrgId`/`siteId`, with the site, or null (lib/access-provider decides). */
+export function resolveSiteMembershipAt(userId: string, ownerOrgId: string, siteId: string): Promise<ResolvedSiteMembership | null> {
+  return accessDecisions().memberSite(userId, siteId, ownerOrgId);
+}
+
+/** Built-in resolveSiteMembershipAt: the canonical site member record. */
+export async function builtInResolveSiteMembershipAt(userId: string, ownerOrgId: string, siteId: string): Promise<ResolvedSiteMembership | null> {
   const member = await readSiteMember(ownerOrgId, siteId, userId);
   if (!member) return null;
   const site = await getStore().getDoc<Site>(paths.site(ownerOrgId, siteId));
@@ -52,13 +62,18 @@ export async function resolveSiteMembershipAt(userId: string, ownerOrgId: string
   };
 }
 
-/** Every live site membership of a person, verified against the canonical records. */
-export async function listSiteMemberships(userId: string): Promise<ResolvedSiteMembership[]> {
+/** Every site membership of a person (lib/access-provider decides). */
+export function listSiteMemberships(userId: string): Promise<ResolvedSiteMembership[]> {
+  return accessDecisions().memberSites(userId);
+}
+
+/** Built-in listSiteMemberships: every live membership, verified against the canonical records. */
+export async function builtInListSiteMemberships(userId: string): Promise<ResolvedSiteMembership[]> {
   if (!validId(userId)) return [];
   const entries = await getStore().listDocs<IndexEntry>(paths.userSiteMemberships(userId));
   const resolved = await Promise.all(entries.map(entry =>
     validId(entry.owner_org_id) && validId(entry.site_id)
-      ? resolveSiteMembershipAt(userId, entry.owner_org_id, entry.site_id)
+      ? builtInResolveSiteMembershipAt(userId, entry.owner_org_id, entry.site_id)
       : Promise.resolve(null)));
   return resolved.filter((entry): entry is ResolvedSiteMembership => entry !== null)
     .sort((a, b) => (a.site.name ?? a.siteId).localeCompare(b.site.name ?? b.siteId) || a.ownerOrgId.localeCompare(b.ownerOrgId));
@@ -69,13 +84,18 @@ export async function listSiteMemberships(userId: string): Promise<ResolvedSiteM
  * no organization, so accepting an invite refuses a second membership with
  * the same site id (site-members.ts); with one candidate this is exact.
  */
-export async function resolveSiteMembership(userId: string, siteId: string): Promise<ResolvedSiteMembership | null> {
+export function resolveSiteMembership(userId: string, siteId: string): Promise<ResolvedSiteMembership | null> {
+  return accessDecisions().memberSite(userId, siteId);
+}
+
+/** Built-in resolveSiteMembership. */
+export async function builtInResolveSiteMembership(userId: string, siteId: string): Promise<ResolvedSiteMembership | null> {
   if (!validId(siteId) || !validId(userId)) return null;
   const entries = await getStore().listDocs<IndexEntry>(paths.userSiteMemberships(userId));
   const candidates = entries.filter(entry => entry.site_id === siteId && validId(entry.owner_org_id))
     .map(entry => entry.owner_org_id as string).sort();
   for (const ownerOrgId of candidates) {
-    const resolved = await resolveSiteMembershipAt(userId, ownerOrgId, siteId);
+    const resolved = await builtInResolveSiteMembershipAt(userId, ownerOrgId, siteId);
     if (resolved) return resolved;
   }
   return null;
@@ -84,6 +104,7 @@ export async function resolveSiteMembership(userId: string, siteId: string): Pro
 /** Whether a person has any live site membership (an organization-less person may then use the portal). */
 export async function hasSiteMemberships(userId: string): Promise<boolean> {
   if (!validId(userId)) return false;
+  if (!accessDecisions().managesMembership) return (await listSiteMemberships(userId)).length > 0;
   const entries = await getStore().listDocs<IndexEntry>(paths.userSiteMemberships(userId));
   for (const entry of entries) {
     if (validId(entry.owner_org_id) && validId(entry.site_id) && await readSiteMember(entry.owner_org_id, entry.site_id, userId)) return true;

@@ -29,8 +29,10 @@ token only once, so store it in a password manager or secret store. Writes made
 with a personal token are recorded with your user id.
 
 If you signed in more than ten minutes ago, the form asks you to confirm your
-password before it creates a token. You never have to sign in again, and an
-account that only uses GitHub sign-in is not asked. The same applies to creating an
+password before it creates a token. You never have to sign in again. An
+account without a password, one that only uses GitHub or OpenID Connect
+sign-in, is not asked, and neither is anyone when the installation has turned
+password sign-in off. The same applies to creating an
 organization or site API key. Resetting or changing your password ends every
 personal API token and AI connection created before the change, whether or not
 the change also signs out your other browser sessions. The organization and read-only

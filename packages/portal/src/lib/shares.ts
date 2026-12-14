@@ -14,6 +14,8 @@ import { getStore } from './datastore';
 import { revokeSiteKeysMintedByOrg } from './api-keys';
 import { isIdSegment } from './id-segment';
 import { rotateSitePreviewEpoch } from './preview-signing';
+import { accessDecisions } from './access-provider';
+import { assertCoreManagesMembership } from './access-provider/managed';
 
 export const SHARE_PERMISSIONS: SharePermission[] = ['read', 'write', 'admin'];
 
@@ -32,6 +34,8 @@ export async function createSiteShare(input: {
   createdBy: string;
   body: unknown;
 }): Promise<ShareResult> {
+  // Core's own people management is off while an external access provider decides access.
+  assertCoreManagesMembership();
   const body = (input.body && typeof input.body === 'object' ? input.body : {}) as {
     org_id?: unknown; org_slug?: unknown; permission?: unknown; label?: unknown;
   };
@@ -117,6 +121,22 @@ export async function revokeShare(
   siteId: string,
   shareId: string,
 ): Promise<SiteShare | null> {
+  // Core's own people management is off while an external access provider decides access.
+  assertCoreManagesMembership();
+  return endShare(ownerOrgId, siteId, shareId);
+}
+
+/**
+ * Revoke a share without the people-management check. For the platform's own
+ * clean-up (a site transfer past its commit), which must end every access
+ * the site had whether or not Core manages people on this deployment: a
+ * share left over from before a provider was bound still grants access.
+ */
+export async function endShare(
+  ownerOrgId: string,
+  siteId: string,
+  shareId: string,
+): Promise<SiteShare | null> {
   const store = getStore();
   const canonical = await store.getDoc<SiteShare>(paths.share(ownerOrgId, siteId, shareId));
   if (!canonical) return null;
@@ -144,6 +164,8 @@ export async function updateShare(
   shareId: string,
   patch: { permission?: SharePermission; label?: string },
 ): Promise<SiteShare | null> {
+  // Core's own people management is off while an external access provider decides access.
+  assertCoreManagesMembership();
   const store = getStore();
   const canonical = await store.getDoc<SiteShare>(paths.share(ownerOrgId, siteId, shareId));
   if (!canonical || canonical.revoked_at) return null;
@@ -244,6 +266,8 @@ export async function resolveTargetOrg(
 export async function hydrateSharedSites(
   orgId: string,
 ): Promise<Array<{ share: SiteShare; site: Site & { id: string } }>> {
+  // Shares are Core's own grants; with an external access provider none is in effect.
+  if (!accessDecisions().managesMembership) return [];
   const shares = await listSharedWithOrg(orgId);
   const out: Array<{ share: SiteShare; site: Site & { id: string } }> = [];
   for (const share of shares) {

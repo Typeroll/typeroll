@@ -33,6 +33,7 @@ import { signatureMatches } from './forms-secrets';
 import { isIdSegment } from './id-segment';
 import { rateLimit } from './rate-limit';
 import { readSiteMember } from './site-member-access';
+import { assertCoreManagesMembership } from './access-provider/managed';
 
 export const SITE_INVITE_DEFAULT_TTL_DAYS = 7;
 export const SITE_INVITE_MAX_TTL_DAYS = 30;
@@ -308,6 +309,8 @@ async function memberOfOrganizationByEmail(orgId: string, email: string): Promis
 export async function createSiteInvite(args: {
   ref: SiteRef; actor: SiteMemberActor; via: SiteMemberVia; body: unknown; send?: boolean; now?: number;
 }): Promise<CreatedSiteInvite> {
+  // Core's own people management is off while an external access provider decides access.
+  assertCoreManagesMembership();
   assertManager(args.actor, 'invite');
   const { ref } = args;
   const site = await readSite(ref);
@@ -360,6 +363,8 @@ async function readInvite(ref: SiteRef, inviteId: string): Promise<SiteMemberInv
 
 /** Send an active invite again: the same link, mailed again. */
 export async function resendSiteInvite(args: { ref: SiteRef; actor: SiteMemberActor; via: SiteMemberVia; inviteId: string; now?: number }): Promise<CreatedSiteInvite> {
+  // Core's own people management is off while an external access provider decides access.
+  assertCoreManagesMembership();
   assertManager(args.actor, 'invite');
   const site = await readSite(args.ref);
   assertWritable(site);
@@ -377,6 +382,8 @@ export async function resendSiteInvite(args: { ref: SiteRef; actor: SiteMemberAc
 
 /** Stop an invite link at once. Revoking a used, expired or revoked invite is refused. */
 export async function revokeSiteInvite(args: { ref: SiteRef; actor: SiteMemberActor; via: SiteMemberVia; inviteId: string; now?: number }): Promise<SiteInviteSummary> {
+  // Core's own people management is off while an external access provider decides access.
+  assertCoreManagesMembership();
   assertManager(args.actor, 'change');
   await readSite(args.ref);
   const invite = await readInvite(args.ref, args.inviteId);
@@ -418,6 +425,8 @@ export async function describeSiteInvite(token: string, now = Date.now()): Promi
  * commit. Accepting again as the same person is a no-op.
  */
 export async function acceptSiteInvite(token: string, person: { userId: string; email: string; displayName?: string | null }, now = Date.now()): Promise<{ orgId: string; siteId: string }> {
+  // Core's own people management is off while an external access provider decides access.
+  assertCoreManagesMembership();
   const verified = verifySiteInviteToken(token);
   if (!verified) throw new SiteMemberError('Invalid or expired invite.', 400, 'invite_invalid');
   const ref = { orgId: verified.orgId, siteId: verified.siteId };
@@ -480,6 +489,8 @@ async function readMember(ref: SiteRef, userId: string): Promise<SiteMember & { 
 
 /** Change a site member's role and/or capabilities. */
 export async function updateSiteMember(args: { ref: SiteRef; actor: SiteMemberActor; via: SiteMemberVia; userId: string; body: unknown; now?: number }): Promise<SiteMemberSummary> {
+  // Core's own people management is off while an external access provider decides access.
+  assertCoreManagesMembership();
   assertManager(args.actor, 'change');
   const site = await readSite(args.ref);
   assertWritable(site);
@@ -507,6 +518,8 @@ export async function updateSiteMember(args: { ref: SiteRef; actor: SiteMemberAc
  * request reads the membership again.
  */
 export async function removeSiteMember(args: { ref: SiteRef; actor: SiteMemberActor; via: SiteMemberVia; userId: string; now?: number }): Promise<{ removed: true; user_id: string }> {
+  // Core's own people management is off while an external access provider decides access.
+  assertCoreManagesMembership();
   const leaving = args.actor.kind === 'site_member' && args.actor.userId === args.userId;
   if (!leaving) assertManager(args.actor, 'change');
   await readSite(args.ref);

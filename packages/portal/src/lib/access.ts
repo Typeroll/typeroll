@@ -14,10 +14,11 @@ import { siteMemberSurface, siteMemberSurfaceRefusal } from './site-member-surfa
 
 import type { AstroCookies } from 'astro';
 import { paths, MAIN_VERSION_ID, ARCHIVED_SITE_MESSAGE, SITE_TRANSFER_FROZEN_MESSAGE, isArchivedSite, siteTransferFrozen } from '@typeroll/shared';
-import type { MemberRole, Site, SiteShare, SharePermission, SiteVersion } from '@typeroll/shared';
+import type { MemberRole, Site, SiteCapability, SiteShare, SharePermission, SiteVersion } from '@typeroll/shared';
 import { getSession, isPendingSession, type Session } from './auth';
 import { getStore } from './datastore';
 import { resolveOwnerOrgAccess, siteDesignAccess } from './member-role';
+import { accessDecisions } from './access-provider';
 import { resolveSiteMembership } from './site-member-access';
 import type { SiteMemberGrant } from './site-authority';
 
@@ -165,6 +166,12 @@ export type SiteContext = {
    */
   design: boolean;
   /**
+   * The site capabilities (publish, dns, forms) an external access provider
+   * granted (lib/access-provider). Unset with Core's built-in access, where
+   * they follow `permission` (lib/site-authority.ts).
+   */
+  granted_capabilities?: SiteCapability[];
+  /**
    * Org that owns the site. Equal to session.orgId for owned sites, otherwise
    * the share's owner_org_id. ALL datastore paths inside a site MUST be built
    * with this id — using session.orgId silently misroutes reads/writes when
@@ -241,8 +248,8 @@ export async function organizationOwnerOrAdmin(session: Session, orgId: string, 
   if (!orgId) return forbidden();
   const admin = await requireOrgAdmin(scoped);
   if (!admin.ok) return admin;
-  const member = await getStore().getDoc<{ role: string }>(`${paths.members(orgId)}/${session.userId}`);
-  if (member?.role !== 'owner' && member?.role !== 'admin') return forbidden();
+  const role = await accessDecisions().organizationRole(session.userId, orgId);
+  if (role !== 'owner' && role !== 'admin') return forbidden();
   return { ok: true, value: scoped };
 }
 
@@ -361,6 +368,8 @@ async function resolveShare(
   recipientOrgId: string,
   siteId: string,
 ): Promise<SiteShare | null> {
+  // Shares are Core's own grants; an external access provider replaces them.
+  if (!accessDecisions().managesMembership) return null;
   const store = getStore();
   const indexEntries = await store.listDocs<SiteShare>(paths.sharesWithOrg(recipientOrgId));
   const indexEntry = indexEntries.find(
@@ -450,12 +459,17 @@ async function resolveOrganizationSiteContext(
   // access, but every path-mediated read/write goes through this code path.
   const owned = await getStore().getDoc<Site & { id: string }>(paths.site(session.orgId, siteId));
   if (owned) {
-    // Owned site — authority comes from the caller's org role. Resolves to
-    // 'admin' (today's behaviour) unless the org opted into enforcement.
-    const { permission, role } = await resolveOwnerOrgAccess(session.orgId, session.userId);
+    // Owned site — authority comes from the access decisions: built in, the
+    // caller's org role ('admin', today's behaviour, unless the org opted
+    // into enforcement); with an external provider, the Site's group.
+    const grant = await accessDecisions().organizationSite(session.userId, session.orgId, { ...owned, id: siteId });
+    // No grant through the organization: the person may still be an
+    // external member of the Site's group (resolveSiteContext goes on).
+    if (!grant) return null;
     return {
-      site: owned, access: 'organization', permission, role, owner_org_id: session.orgId,
-      design: siteDesignAccess(permission, role), is_owner: true,
+      site: owned, access: 'organization', permission: grant.permission, role: grant.role, owner_org_id: session.orgId,
+      design: grant.design, is_owner: true,
+      ...(grant.capabilities ? { granted_capabilities: grant.capabilities } : {}),
     };
   }
   // Fall back to the cross-org share index. A site not owned by this org

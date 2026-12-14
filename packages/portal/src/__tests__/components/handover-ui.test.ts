@@ -93,6 +93,15 @@ describe('the site overview after a handover', () => {
     expect(document.querySelector('a[href="/app/sites/client/pages/menu"]')?.textContent).toBe('Menu');
   });
 
+  it('shows a stored link to another host as text, not as a link', () => {
+    const stored = { checklist: [{ id: 'photos', label: 'Replace the sample photos', href: '/\\evil.example' }, { id: 'domain', label: 'Connect the domain', href: '//evil.example' }] };
+    document.body.innerHTML = renderToStaticMarkup(createElement(HandoverStartView, {
+      siteId: 'client', siteName: 'Bistro', handover: stored, locked: false, startPage: null, pages: [],
+    }));
+    expect(document.querySelector('[data-checklist-item="photos"]')?.textContent).toContain('Replace the sample photos');
+    expect(document.querySelectorAll('[data-checklist-item] a')).toHaveLength(0);
+  });
+
   it('shows builders a card with the progress and a link to edit it', () => {
     document.body.innerHTML = renderToStaticMarkup(createElement(HandoverCard, { siteId: 'client', handover: { ...handover, handed_over_at: '2026-11-07T12:00:00Z' } }));
     expect(document.body.textContent).toContain('1 of 2 done');

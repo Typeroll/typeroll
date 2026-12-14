@@ -24,10 +24,11 @@
 
 import {
   SITE_TRANSFER_TTL_DAYS, isSiteTransferSubmissions, paths, roleCanManageOrganization, siteTransferPaths,
-  type Member, type Site, type SiteTransfer, type SiteTransferActor, type SiteTransferExecution, type SiteTransferHold,
+  type Site, type SiteTransfer, type SiteTransferActor, type SiteTransferExecution, type SiteTransferHold,
   type SiteTransferInventory, type SiteTransferOperatorAuthority, type SiteTransferSubmissions,
 } from '@typeroll/shared';
 import { getStore } from '../datastore';
+import { accessDecisions } from '../access-provider';
 import { isIdSegment } from '../id-segment';
 import { parseNewSiteId } from '../site-create-input';
 import { ownerPath } from '../store/sharded-store';
@@ -93,9 +94,10 @@ async function releaseActive(transfer: StoredTransfer): Promise<void> {
   if (current?.transfer_id === transfer.id) await getStore().deleteDoc(path);
 }
 
-/** Owners and administrators of an Organization, to tell about an incoming transfer. */
-async function managers(orgId: string): Promise<Array<Member & { id: string }>> {
-  return (await getStore().listDocs<Member>(paths.members(orgId))).filter(member => roleCanManageOrganization(member.role) && typeof member.email === 'string' && member.email.includes('@'));
+/** Owners and administrators of an Organization, to tell about an incoming transfer: Core's members, or an external provider's. */
+async function managers(orgId: string): Promise<Array<{ email: string }>> {
+  return (await accessDecisions().organizationPeople(orgId))
+    .filter((person): person is typeof person & { email: string } => !!person.role && roleCanManageOrganization(person.role) && typeof person.email === 'string' && person.email.includes('@'));
 }
 
 async function notifyTarget(transfer: StoredTransfer): Promise<SiteTransfer['notification']> {

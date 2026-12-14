@@ -7,6 +7,7 @@
 
 import type { APIContext, APIRoute } from 'astro';
 import { apiError, apiResponse, requireAnyApiKey } from '../api-auth';
+import { authorizeSiteCreation } from '../access-provider/site-creation';
 import { ConnectionError } from '../publishing/connections';
 import { connectionFailure } from '../publishing/http';
 import { publicUrlsFor } from '../site-public-urls';
@@ -22,6 +23,8 @@ export function createSiteWithWorkflowRoute(kind: 'migration' | 'site_planning')
     if (ctx.tokenSiteId !== null) {
       return apiError('Creating sites requires an org-scoped API key. This key is bound to a single site.', 403, ctx);
     }
+    const creation = await authorizeSiteCreation(ctx.personalUserId ?? null, ctx.tokenOrgId);
+    if (!creation.ok) return creation.response;
     let body: unknown;
     try { body = await request.json(); } catch { body = null; }
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -37,6 +40,7 @@ export function createSiteWithWorkflowRoute(kind: 'migration' | 'site_planning')
         orgId: ctx.tokenOrgId,
         request: parsed,
         createdBy: `api-key:${ctx.keyPrefix}`,
+        accessGroup: creation.value,
       });
       return apiResponse(ctx, {
         site: { id: site.id, organization_id: ctx.tokenOrgId, name: site.name, language: site.language ?? 'en', urls: publicUrlsFor(site) },

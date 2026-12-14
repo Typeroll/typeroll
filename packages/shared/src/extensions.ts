@@ -1,4 +1,5 @@
 import type { FieldDefinition, SharePermission } from './types.js';
+import type { SiteCapability } from './site-members.js';
 import { isPublicUrlHost } from './network-address.js';
 
 export {
@@ -428,6 +429,14 @@ export interface ExtensionInstallation {
   site_id: string;
   status: ExtensionInstallationStatus;
   granted_scopes: ExtensionScope[];
+  /**
+   * Site capabilities (publish, dns, forms) the person who granted the scopes
+   * held, recorded while an external access provider decides access; the
+   * installation never uses more. Absent for grants under built-in access and
+   * for installations granted before a provider was bound: their permission
+   * decides, as before.
+   */
+  capabilities?: SiteCapability[];
   public_config: Record<string, unknown>;
   private_config?: Record<string, unknown>;
   secret_config_enc?: Record<string, string>;

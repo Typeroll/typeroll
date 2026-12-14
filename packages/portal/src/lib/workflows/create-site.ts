@@ -66,13 +66,15 @@ export async function createSiteWithWorkflow(input: {
   orgId: string;
   request: SiteWorkflowRequest;
   createdBy: string;
+  /** The access group decided by authorizeSiteCreation (lib/access-provider/site-creation.ts); required with an external access provider. */
+  accessGroup?: string | null;
 }): Promise<{ siteId: string; workflowId: string; site: Site & { id: string } }> {
   const { orgId, request } = input;
   if (request.kind === 'migration') await requireImportStorage(orgId);
   if (request.kind === 'site_planning') await requireAiForNewSite(orgId);
 
   const store = getStore();
-  const { siteId, site: reservedSite } = await reserveSite(orgId, request.name, { id: request.id, language: request.language });
+  const { siteId, site: reservedSite } = await reserveSite(orgId, request.name, { id: request.id, language: request.language, accessGroup: input.accessGroup });
 
   const site: Omit<Site, 'id'> = {
     ...reservedSite,

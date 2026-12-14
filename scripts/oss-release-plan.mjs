@@ -153,6 +153,10 @@ export function buildReleaseManifest({ repositoryRoot = root, sourceSha, bundle,
     operator_api_version: readLiteral(repositoryRoot, 'packages/portal/src/lib/operator-api/contract.ts', 'OPERATOR_API_VERSION'),
     // The RPC contract a hosting service bound as SITE_HOSTING implements for sites in the `hosted` mode.
     site_hosting_version: readLiteral(repositoryRoot, 'packages/portal/src/lib/publishing/site-hosting.ts', 'SITE_HOSTING_VERSION'),
+    // The RPC contract an identity and access provider bound as ACCESS_PROVIDER implements.
+    access_provider_version: readLiteral(repositoryRoot, 'packages/portal/src/lib/access-provider/contract.ts', 'ACCESS_PROVIDER_VERSION'),
+    // The event contract a service bound as SITE_TRANSFER_HOOK receives (signed events from version 1).
+    site_transfer_hook_version: readLiteral(repositoryRoot, 'packages/portal/src/lib/site-transfer/hooks.ts', 'SITE_TRANSFER_HOOK_VERSION'),
     mcp_version: readJson(repositoryRoot, 'packages/mcp-server/package.json').version,
     recorded_at: recordedAt,
   };

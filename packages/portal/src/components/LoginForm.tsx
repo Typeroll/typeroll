@@ -9,7 +9,16 @@ interface Props {
   initialMode?: 'signin' | 'signup';
   /** Shown only when the deployment configured a GitHub OAuth App. */
   githubSignIn?: boolean;
-  /** Message for a failed GitHub sign-in (`/login?error=…`). */
+  /**
+   * The deployment's OpenID Connect provider ("Continue with …"), when configured. `signUp`
+   * (OIDC_SIGNIN_SIGNUP=on) also offers "Create an account with …" at the provider.
+   */
+  externalSignIn?: { providerId: string; name: string; signUp?: boolean } | null;
+  /** False when the deployment turned password sign-in off: no password form. */
+  passwordSignIn?: boolean;
+  /** False when the deployment turned password sign-up off. */
+  passwordSignUp?: boolean;
+  /** Message for a failed provider sign-in (`/login?error=…`). */
   initialError?: string | null;
   /** Prefilled address when a signed-in person signs in again. */
 }
@@ -42,8 +51,10 @@ function verifyEmailPath(next: string | null, sent: boolean): string {
   return `/verify-email${query ? `?${query}` : ''}`;
 }
 
-export default function LoginForm({ next = null, initialMode = 'signin', githubSignIn = false, initialError = null }: Props) {
-  const [mode, setMode] = useState<Mode>(initialMode);
+export default function LoginForm({ next = null, initialMode = 'signin', githubSignIn = false, externalSignIn = null, passwordSignIn = true, passwordSignUp = true, initialError = null }: Props) {
+  const providerSignUp = !!externalSignIn?.signUp;
+  const signUpOffered = (passwordSignIn && passwordSignUp) || providerSignUp;
+  const [mode, setMode] = useState<Mode>(signUpOffered ? initialMode : 'signin');
   const [name, setName] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [email, setEmail] = useState('');
@@ -51,6 +62,8 @@ export default function LoginForm({ next = null, initialMode = 'signin', githubS
   const [error, setError] = useState<string | null>(initialError);
   const [busy, setBusy] = useState(false);
   const [hydrated, setHydrated] = useState(false);
+  // Account creation without password sign-up happens at the provider only.
+  const showPasswordForm = passwordSignIn && (mode !== 'signup' || passwordSignUp);
 
   useEffect(() => { setHydrated(true); }, []);
 
@@ -78,6 +91,23 @@ export default function LoginForm({ next = null, initialMode = 'signin', githubS
         errorCallbackURL: `/login${next ? `?next=${encodeURIComponent(next)}` : ''}`,
       });
       if (!result.url) throw { code: 'GITHUB' };
+      window.location.href = result.url;
+    });
+  }
+
+  async function handleExternal(provider: { providerId: string }, signUp = false) {
+    await run(async () => {
+      // The error page names the provider, so /login can say which one failed.
+      const params = new URLSearchParams({ ...signUp ? { mode: 'signup' } : {}, provider: provider.providerId });
+      if (next) params.set('next', next);
+      const result = await authPost('/sign-in/social', {
+        provider: provider.providerId,
+        callbackURL: next ?? '/app',
+        errorCallbackURL: `/login?${params}`,
+        // OpenID Connect Prompt Create: the provider's sign-up page instead of its sign-in page.
+        ...signUp ? { additionalParams: { prompt: 'create' } } : {},
+      });
+      if (!result.url) throw { code: 'PROVIDER' };
       window.location.href = result.url;
     });
   }
@@ -110,43 +140,64 @@ export default function LoginForm({ next = null, initialMode = 'signin', githubS
   return (
     <div className="stack">
       <h2 style={{ fontSize: '1.125rem' }}>{mode === 'signin' ? 'Sign in' : mode === 'signup' ? 'Create your account' : 'Reset your password'}</h2>
+      {externalSignIn && mode === 'signup' && providerSignUp && (
+        <button type="button" onClick={() => handleExternal(externalSignIn, true)} disabled={busy || !hydrated} className={showPasswordForm ? 'btn btn--secondary' : 'btn'} style={{ width: '100%', justifyContent: 'center' }}>
+          Create an account with {externalSignIn.name}
+        </button>
+      )}
+      {externalSignIn && mode === 'signup' && providerSignUp && !showPasswordForm && (
+        <p className="muted text-sm">You create your account with {externalSignIn.name} and come back here signed in.</p>
+      )}
+      {externalSignIn && mode !== 'reset' && !(mode === 'signup' && providerSignUp) && (
+        <button type="button" onClick={() => handleExternal(externalSignIn)} disabled={busy || !hydrated} className={passwordSignIn ? 'btn btn--secondary' : 'btn'} style={{ width: '100%', justifyContent: 'center' }}>
+          Continue with {externalSignIn.name}
+        </button>
+      )}
       {githubSignIn && mode !== 'reset' && <>
         <button type="button" onClick={handleGithub} disabled={busy || !hydrated} className="btn btn--secondary" style={{ width: '100%', justifyContent: 'center' }}>
           Continue with GitHub
         </button>
         <p className="muted text-sm">Signing in with GitHub does not connect GitHub for publishing.</p>
+      </>}
+      {(githubSignIn || externalSignIn) && showPasswordForm && mode !== 'reset' && (
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }} aria-hidden="true">
           <div style={{ flex: 1, height: 1, background: 'var(--color-border)' }} />
           <span className="muted text-sm">or</span>
           <div style={{ flex: 1, height: 1, background: 'var(--color-border)' }} />
         </div>
-      </>}
-      <form onSubmit={handleEmail} className="stack" data-login-ready={hydrated ? 'true' : 'false'}>
-        {mode === 'signup' && <>
-          <p className="muted text-sm">First, create your personal account and confirm your email address. Next, name your organization or join one with an invitation.</p>
-          <div className="field"><label htmlFor="login-name">Your name</label><input id="login-name" autoComplete="name" value={name} onChange={e => setName(e.target.value)} required maxLength={80} disabled={busy || !hydrated} /></div>
-        </>}
-        {mode === 'reset' && <p className="muted text-sm">Request a password reset link. This also works if you previously signed in with Google using this address.</p>}
-        <div className="field">
-          <label htmlFor="login-email">Email</label>
-          <input id="login-email" type="email" disabled={busy || !hydrated} required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
-        </div>
-        {mode !== 'reset' && <div className="field">
-          <label htmlFor="login-password">Password</label>
-          <input id="login-password" type="password" disabled={busy || !hydrated} required minLength={mode === 'signup' ? 12 : undefined} maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={mode === 'signin' ? 'current-password' : 'new-password'} />
-          {mode === 'signup' && <span className="muted text-sm">Use at least 12 characters.</span>}
-        </div>}
+      )}
+      {!showPasswordForm && <>
         {notice && <p role="status">{notice}</p>}
         {error && <div role="alert" style={{ color: 'var(--color-danger)', fontSize: '0.875rem' }}>{error}</div>}
-        <button type="submit" disabled={busy || !hydrated} className="btn" style={{ width: '100%', justifyContent: 'center' }}>
-          {mode === 'signin' ? 'Sign in' : mode === 'reset' ? 'Send reset link' : 'Create account'}
-        </button>
-      </form>
-
-      <button type="button" disabled={busy || !hydrated} onClick={() => { setMode(mode === 'signin' ? 'signup' : 'signin'); setError(null); setNotice(null); }} className="btn btn--ghost" style={{ width: '100%', justifyContent: 'center' }}>
+        {!githubSignIn && !externalSignIn && <p className="muted text-sm">Sign-in is not available on this server. Ask its administrator to configure a sign-in provider.</p>}
+      </>}
+      {showPasswordForm && <>
+        <form onSubmit={handleEmail} className="stack" data-login-ready={hydrated ? 'true' : 'false'}>
+          {mode === 'signup' && <>
+            <p className="muted text-sm">First, create your personal account and confirm your email address. Next, name your organization or join one with an invitation.</p>
+            <div className="field"><label htmlFor="login-name">Your name</label><input id="login-name" autoComplete="name" value={name} onChange={e => setName(e.target.value)} required maxLength={80} disabled={busy || !hydrated} /></div>
+          </>}
+          {mode === 'reset' && <p className="muted text-sm">Request a password reset link. This also works if you previously signed in with Google using this address.</p>}
+          <div className="field">
+            <label htmlFor="login-email">Email</label>
+            <input id="login-email" type="email" disabled={busy || !hydrated} required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
+          </div>
+          {mode !== 'reset' && <div className="field">
+            <label htmlFor="login-password">Password</label>
+            <input id="login-password" type="password" disabled={busy || !hydrated} required minLength={mode === 'signup' ? 12 : undefined} maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={mode === 'signin' ? 'current-password' : 'new-password'} />
+            {mode === 'signup' && <span className="muted text-sm">Use at least 12 characters.</span>}
+          </div>}
+          {notice && <p role="status">{notice}</p>}
+          {error && <div role="alert" style={{ color: 'var(--color-danger)', fontSize: '0.875rem' }}>{error}</div>}
+          <button type="submit" disabled={busy || !hydrated} className="btn" style={{ width: '100%', justifyContent: 'center' }}>
+            {mode === 'signin' ? 'Sign in' : mode === 'reset' ? 'Send reset link' : 'Create account'}
+          </button>
+        </form>
+      </>}
+      {(signUpOffered || mode !== 'signin') && <button type="button" disabled={busy || !hydrated} onClick={() => { setMode(mode === 'signin' ? 'signup' : 'signin'); setError(null); setNotice(null); }} className="btn btn--ghost" style={{ width: '100%', justifyContent: 'center' }}>
         {mode === 'signin' ? "Need an account? Sign up" : 'Already have an account? Sign in'}
-      </button>
-      {mode === 'signin' && <button type="button" className="btn btn--ghost" disabled={busy || !hydrated} onClick={() => { setMode('reset'); setError(null); setNotice(null); }}>Forgot password?</button>}
+      </button>}
+      {passwordSignIn && mode === 'signin' && <button type="button" className="btn btn--ghost" disabled={busy || !hydrated} onClick={() => { setMode('reset'); setError(null); setNotice(null); }}>Forgot password?</button>}
     </div>
   );
 }

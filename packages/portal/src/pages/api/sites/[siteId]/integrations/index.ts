@@ -6,6 +6,7 @@ import { paths } from '@typeroll/shared';
 import { json, requireFullSession, requirePermission, requireSiteAccess } from '../../../../../lib/access';
 import { siteIntegrations } from '../../../../../lib/connectors/site';
 import { getStore } from '../../../../../lib/datastore';
+import { accessDecisions } from '../../../../../lib/access-provider';
 
 export const GET: APIRoute = async ({ cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -14,9 +15,9 @@ export const GET: APIRoute = async ({ cookies, params, locals }) => {
   if (!admin.ok) return admin.response;
   const { site, owner_org_id } = guard.value;
   const session = await requireFullSession(cookies);
-  const member = session.ok && session.value.orgId === owner_org_id
-    ? await getStore().getDoc<{ role: string }>(`${paths.members(owner_org_id)}/${session.value.userId}`) : null;
-  const result = json({ ...await siteIntegrations(owner_org_id, site.id), can_install: member?.role === 'owner' || member?.role === 'admin' });
+  const role = session.ok && session.value.orgId === owner_org_id
+    ? await accessDecisions().organizationRole(session.value.userId, owner_org_id) : null;
+  const result = json({ ...await siteIntegrations(owner_org_id, site.id), can_install: role === 'owner' || role === 'admin' });
   result.headers.set('Cache-Control', 'no-store');
   return result;
 };

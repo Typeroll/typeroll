@@ -19,6 +19,7 @@ import crypto from 'node:crypto';
 import { signatureMatches } from './forms-secrets';
 import { ASSIGNABLE_ROLES, paths, type MemberRole, type Organization } from '@typeroll/shared';
 import { getStore } from './datastore';
+import { assertCoreManagesMembership } from './access-provider/managed';
 
 const SEPARATOR = '::';
 const TOKEN_VERSION = 'v2';
@@ -197,6 +198,8 @@ export async function createInvite(args: {
   email?: string | null;
   role?: InviteRole;
 }): Promise<CreatedInvite> {
+  // Core's own people management is off while an external access provider decides access.
+  assertCoreManagesMembership();
   getSecret(); // fail before writing anything
   const inviteId = crypto.randomBytes(16).toString('base64url');
   const now = Date.now();
@@ -311,6 +314,8 @@ export async function listInvites(orgId: string) {
 
 /** Revoke an invite. Returns false when there is no such invite. */
 export async function revokeInvite(orgId: string, inviteId: string, revokedBy: InviteCreator): Promise<boolean> {
+  // Core's own people management is off while an external access provider decides access.
+  assertCoreManagesMembership();
   if (!INVITE_ID_RE.test(inviteId)) return false;
   const path = invitePaths.invite(orgId, inviteId);
   const now = new Date().toISOString();
@@ -344,6 +349,8 @@ export async function redeemInvite(
   person: { userId: string; email: string },
   join: { alreadyMember: boolean; memberPath: string; member: Record<string, unknown> },
 ): Promise<RedeemResult> {
+  // Core's own people management is off while an external access provider decides access.
+  assertCoreManagesMembership();
   const verified = verifyInviteToken(token);
   if (!verified) return INVALID;
   const store = getStore();

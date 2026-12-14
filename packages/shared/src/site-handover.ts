@@ -28,6 +28,14 @@ export interface SiteHandover {
 export const MAX_HANDOVER_ITEMS = 40;
 const ITEM_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
+/**
+ * A checklist link: a path on the portal, starting with a single `/`. Not
+ * `//host` or `/\host`, which browsers open on another host.
+ */
+export function isHandoverPortalPath(value: unknown): value is string {
+  return typeof value === 'string' && /^\/(?![/\\])[^\s]{0,500}$/.test(value);
+}
+
 /** Errors in a handover object. The settings API replaces the whole object on write. */
 export function siteHandoverErrors(input: unknown): string[] {
   if (input === null || input === undefined) return [];
@@ -51,7 +59,7 @@ export function siteHandoverErrors(input: unknown): string[] {
         else seen.add(i.id);
         if (typeof i.label !== 'string' || !i.label.trim() || i.label.length > 200) errors.push(`${where}.label must be text up to 200 characters`);
         if (i.done !== undefined && typeof i.done !== 'boolean') errors.push(`${where}.done must be true or false`);
-        if (i.href !== undefined && (typeof i.href !== 'string' || !/^\/(?!\/)[^\s]{0,500}$/.test(i.href))) errors.push(`${where}.href must be a portal path starting with /`);
+        if (i.href !== undefined && !isHandoverPortalPath(i.href)) errors.push(`${where}.href must be a portal path starting with /`);
         for (const key of Object.keys(i)) if (!['id', 'label', 'done', 'href'].includes(key)) errors.push(`${where}.${key} is not allowed`);
       });
     }

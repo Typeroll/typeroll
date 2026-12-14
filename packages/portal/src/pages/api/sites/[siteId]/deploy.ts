@@ -19,7 +19,7 @@ import { publicationTargets, requireLiveDomainConfirmation } from '../../../../l
 // (poll route, dashboard, deploy button) don't care which mode is active.
 
 import type { APIRoute } from 'astro';
-import { requireSiteAccess, json, requirePermission, requireOrganizationOwnerOrAdmin } from '../../../../lib/access';
+import { requireSiteAccess, json, requireOrganizationOwnerOrAdmin } from '../../../../lib/access';
 import { requireSiteCapability } from '../../../../lib/site-authority';
 import { getStore } from '../../../../lib/datastore';
 import { getDeployQueue } from '../../../../lib/deploy/queue';
@@ -32,10 +32,9 @@ import { publishingReadiness } from '../../../../lib/publishing/readiness';
 export const POST: APIRoute = async ({ cookies, params, request, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
   if (!guard.ok) return guard.response;
-  // Admin permission holds every capability; a site member needs `publish`.
-  const adminCheck = guard.value.access === 'site_member'
-    ? requireSiteCapability(guard.value, 'publish', { write: true })
-    : requirePermission(guard.value, 'admin');
+  // Publishing needs `publish`: admin permission holds it with built-in access; a site member, or a person an
+  // external access provider grants it, holds exactly what was granted.
+  const adminCheck = requireSiteCapability(guard.value, 'publish', { write: true });
   if (!adminCheck.ok) return adminCheck.response;
   const { session, site, versionId, owner_org_id } = guard.value;
 

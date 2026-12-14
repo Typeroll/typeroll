@@ -26,6 +26,7 @@ import { hostingMigrationRefusal } from '../publishing/hosting-migration-guard';
 import { recordObjects, sameLocation, type BucketLocation } from './media-sources';
 import { isTrustedAppDeveloper } from '../extensions/trusted-developers';
 import { siteTransferHookRequirement } from './hook-requirement';
+import { accessDecisions } from '../access-provider';
 
 export interface TransferInventoryFacts {
   /** Media and font records whose bytes are in the source Organization's own R2 bucket. */
@@ -96,6 +97,8 @@ export async function buildTransferInventory(input: {
   const unreadable = buckets.filter(bucket => !sameLocation(bucket, connectedBucket));
   const submissionCount = documents.collections.submissions ?? 0;
 
+  // With an external access provider Core's own site members and invitations decide nothing (lib/access-provider).
+  const provider = !accessDecisions().managesMembership;
   const blockers: SiteTransferBlocker[] = [];
   if (!target) blockers.push({ code: 'target_not_found', message: `There is no Organization "${input.targetOrgId}". Ask an owner of the receiving Organization for its id (Organization settings).` });
   else if (target.id === orgId) blockers.push({ code: 'same_organization', message: 'The site already belongs to this Organization.' });
@@ -136,7 +139,9 @@ export async function buildTransferInventory(input: {
   moves.push(submissions === 'follow'
     ? { kind: 'form_submissions', count: submissionCount, message: 'Forms and their existing submissions move to the target.' }
     : { kind: 'form_submissions', count: submissionCount, message: 'Forms move to the target. Existing submissions are exported for this Organization first and then deleted; the target starts with none.' });
-  if (members.length) moves.push({ kind: 'site_members', count: members.length, message: 'Site members keep their roles and capabilities. The target can remove them afterwards. Anyone who is already a member of the target Organization keeps access through that role instead.' });
+  if (members.length) moves.push({ kind: 'site_members', count: members.length, message: provider
+    ? 'Site member records move with the site but decide nothing on this deployment: its access provider decides who reaches the site in the target Organization.'
+    : 'Site members keep their roles and capabilities. The target can remove them afterwards. Anyone who is already a member of the target Organization keeps access through that role instead.' });
   if (installations.length) moves.push({ kind: 'apps', count: installations.length, name: installations.map(app => app.extension_id).sort().join(', '), message: 'App installations, their settings and credentials move with the site.' });
   if (site.publishing_mode === 'hosted') moves.push({ kind: 'hosted_site', name: site.hosting_config?.fallback_subdomain as string | undefined, message: 'The site is served by Typeroll\'s hosting service, which keeps serving it, its platform address and any custom domain on that service, now for the target.' });
   moves.push({ kind: 'integrations', message: 'Site integrations (email delivery, analytics settings) and the site\'s audit trails move with the site.' });
@@ -151,19 +156,24 @@ export async function buildTransferInventory(input: {
   stays.push(
     { kind: 'connections', message: 'Organization connections (GitHub, Cloudflare), Hosting Groups, the build engine, organization API keys and billing stay with this Organization.' },
     { kind: 'publishing_history', message: 'The backup keeps the site\'s deployment history and publishing state for this Organization; the target starts its own.' },
-    { kind: 'organization_members', message: 'Members of this Organization lose access to the site unless they are site members or members of the target.' },
+    { kind: 'organization_members', message: provider
+      ? 'People of this Organization lose access to the site unless the access provider gives them access in the target Organization.'
+      : 'Members of this Organization lose access to the site unless they are site members or members of the target.' },
   );
 
   const revoked: SiteTransferItem[] = [];
   if (activeKeys.length) revoked.push({ kind: 'site_api_keys', count: activeKeys.length, name: activeKeys.join(', '), message: 'The site\'s API keys are revoked. The target creates new ones.' });
   if (liveShares.length) revoked.push({ kind: 'shares', count: liveShares.length, name: liveShares.map(share => share.shared_with_org_id).sort().join(', '), message: 'Shares of the site with other Organizations are revoked. The target can share it again.' });
-  if (pendingInvites.length) revoked.push({ kind: 'pending_invites', count: pendingInvites.length, message: 'Pending invites stop working under this Organization; the target sends them again (same people, roles and expiry).' });
+  if (pendingInvites.length) revoked.push({ kind: 'pending_invites', count: pendingInvites.length, message: provider
+    ? 'Pending invites stop working under this Organization and are not sent again: the access provider manages people on this deployment.'
+    : 'Pending invites stop working under this Organization; the target sends them again (same people, roles and expiry).' });
   if (dns?.enabled) revoked.push({ kind: 'site_dns', name: dns.zone_name ?? undefined, message: 'The site\'s DNS management, bound to a zone through this Organization\'s Cloudflare connection, is unbound. Records already in the zone stay as they are.' });
   revoked.push({ kind: 'links_and_sessions', message: 'Preview links, MCP site selections and media upload links made for the site end; people select the site again in the target.' });
   revoked.push({ kind: 'when_revoked', message: 'Access is revoked only after the target has passed verification. Until then either Organization can cancel the transfer: the target\'s copy is deleted and the site stays here, unchanged.' });
 
   const needs: SiteTransferItem[] = [];
   if (site.publishing_mode !== 'hosted') needs.push({ kind: 'publishing', message: 'The target publishes the site with its own Hosting Group and build engine. Until it does, the source\'s deployment keeps serving the last publication.' });
+  if (provider) needs.push({ kind: 'access_group', message: 'In the target Organization the site belongs to its default access group. The target\'s access provider decides who reaches it; move it to another group there if needed.' });
   needs.push({ kind: 'forms_and_analytics', message: 'Forms, analytics and apps in the pages the source still serves keep working: their requests are forwarded to the site while the source still serves those pages, and until 30 days after the target first publishes it.' });
   needs.push({ kind: 'while_moving', message: 'While the site moves, which can take from minutes to hours for a large site, changes and publishing wait. Form posts are received and kept, and delivered to the site when it has moved (or back here if the transfer is cancelled). Typeroll continues the transfer by itself.' });
   for (const app of installations) {

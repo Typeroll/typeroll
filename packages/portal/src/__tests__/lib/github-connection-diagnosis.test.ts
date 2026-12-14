@@ -16,7 +16,7 @@ import { githubSsoUrl, ProviderError } from '../../lib/publishing/providers.mjs'
 import { GET as STATUS } from '../../pages/api/orgs/publishing/index';
 import { GET as CALLBACK } from '../../pages/api/orgs/publishing/github/callback';
 import { safeReturnPath } from '../../lib/return-path';
-import { recheckGithubDiagnosis } from '../../lib/publishing/github-recheck';
+import { changedSince, recheckGithubDiagnosis } from '../../lib/publishing/github-recheck';
 import { GET as DIAGNOSIS, POST as RECHECK } from '../../pages/api/orgs/publishing/github/diagnosis';
 import { POST as PROVIDER } from '../../pages/api/orgs/publishing/[provider]';
 
@@ -775,7 +775,8 @@ describe('Check again without a new sign-in', () => {
     await attempt(installations());
     const started = await startGithubInstallation(session);
     const grantPath = 'organizations/default/publishing_authorizations/github';
-    const ready = appView({ '/users/synthetic-owner/installation': personal });
+    // Installed on GitHub after the person started the installation here.
+    const ready = appView({ '/users/synthetic-owner/installation': { ...personal, created_at: new Date().toISOString(), updated_at: new Date().toISOString() } });
     // Within two minutes GitHub may still be returning: no note.
     expect((await recheckGithubDiagnosis(session, { person: true }, ready)).blockers.map(item => item.code)).toEqual([]);
     // Three minutes later, with the App installed on the person's own account and no callback, the Setup URL is probably missing.
@@ -795,6 +796,41 @@ describe('Check again without a new sign-in', () => {
     await call(CALLBACK, routeContext(`?state=${new URL(started.url).searchParams.get('state')}&setup_action=install&installation_id=36`, started.browser));
     await getStore().updateDoc(diagnosisPath, { rechecked_at: null });
     expect((await recheckGithubDiagnosis(session, { person: true }, ready)).blockers).toEqual([]);
+  });
+
+  it('adds no publisher note for an account that already had the App, or after a return to the Setup URL', async () => {
+    await attempt(installations());
+    await startGithubInstallation(session);
+    // Three minutes later, nothing has returned to the callback.
+    await getStore().updateDoc('organizations/default/publishing_authorizations/github', { expires_at: Date.now() + 7 * 60 * 1000 });
+    // Installed and last changed long before the installation started here: GitHub showed its settings, where Save
+    // stays disabled until something changes, so it never called the Setup URL. The Setup URL is not the cause.
+    const earlier = { ...personal, created_at: '2026-01-05T10:00:00Z', updated_at: '2026-02-01T10:00:00Z' };
+    const before = await recheckGithubDiagnosis(session, { person: true }, appView({ '/users/synthetic-owner/installation': earlier }));
+    expect(before).toMatchObject({ outcome: 'action_required', primary_action: { kind: 'sign_in', label: 'Connect @synthetic-owner' }, blockers: [] });
+    // Without times from GitHub nothing shows that the person installed anything here.
+    await getStore().updateDoc(diagnosisPath, { rechecked_at: null });
+    expect((await recheckGithubDiagnosis(session, { person: true }, appView({ '/users/synthetic-owner/installation': personal }))).blockers).toEqual([]);
+    // GitHub returned to the Setup URL without Typeroll's state and named the installation: that return proves GitHub
+    // calls the Setup URL, even though the installation started here is still pending.
+    const now = new Date().toISOString();
+    const returned = await call(CALLBACK, routeContext('?setup_action=install&installation_id=36'));
+    expect(returned.headers.get('location')).toBe('/app/settings/publishing?github=installation_returned&installation_id=36#github');
+    await getStore().updateDoc(diagnosisPath, { rechecked_at: null });
+    const hinted = await recheckGithubDiagnosis(session, { person: true, installationId: '36' },
+      appView({ '/app/installations/36': { ...personal, created_at: now, updated_at: now } }));
+    expect(hinted).toMatchObject({ outcome: 'action_required', primary_action: { kind: 'sign_in' }, installations: [expect.objectContaining({ installation_id: '36' })] });
+    expect(hinted.blockers.map(item => item.code)).not.toContain('setup_url_missing');
+    expect((await currentGithubDiagnosis('default')).blockers.map(item => item.code)).toEqual([]);
+  });
+
+  it('decides from GitHub’s installation times whether the App changed after the installation started', () => {
+    const since = Date.parse('2026-12-14T09:00:00Z');
+    expect(changedSince({ created_at: '2026-12-14T09:01:00Z' }, since)).toBe(true);
+    expect(changedSince({ created_at: '2026-01-01T00:00:00Z', updated_at: '2026-12-14T09:00:00Z' }, since)).toBe(true);
+    expect(changedSince({ created_at: '2026-01-01T00:00:00Z', updated_at: '2026-12-14T08:59:59Z' }, since)).toBe(false);
+    expect(changedSince({}, since)).toBe(false);
+    expect(changedSince({ created_at: 'not a time', updated_at: 1765702800000 }, since)).toBe(false);
   });
 
   it('re-checks a saved connection with App authority, also for API keys', async () => {
@@ -924,6 +960,26 @@ describe('The account chosen on GitHub is the one that is connected', () => {
     expect(await githubChoices(session)).toEqual([expect.objectContaining({ installation_id: '191829604', owner: 'Pulsello' })]);
     await selectGithubOrganization(session, '191829604', app());
     expect((await getConnection('default', 'github')).github).toMatchObject({ owner: 'Pulsello' });
+  });
+
+  it('keeps the accounts the sign-in showed after a hinted Check again', async () => {
+    await signIn(github({ '/user/installations?per_page=100&page=1': { installations: [moveria, typeroll, own] } }));
+    const shown = [{ login: 'Moveria-AB', type: 'Organization', origin: 'oauth' }, { login: 'Typeroll', type: 'Organization', origin: 'oauth' },
+      { login: 'bootingbots', type: 'User', origin: 'oauth' }];
+    expect((await getStore().getDoc<any>(diagnosisPath)).accounts).toEqual(shown);
+    const app = github({ '/users/bootingbots/installation': own, '/orgs/moveria-ab/installation': moveria, '/orgs/typeroll/installation': typeroll,
+      '/orgs/pulsello/installation': pulsello });
+    // A hint the person does not own (any link can carry one) changes nothing in the identity.
+    await recheckGithubDiagnosis(session, { person: true, installationId: '101' }, app);
+    expect((await getStore().getDoc<any>(diagnosisPath)).accounts).toEqual(shown);
+    // A hint the person proves they own adds that account and keeps the others.
+    await getStore().updateDoc(diagnosisPath, { rechecked_at: null });
+    await recheckGithubDiagnosis(session, { person: true, installationId: '191829604' }, app);
+    expect((await getStore().getDoc<any>(diagnosisPath)).accounts).toEqual([...shown, { login: 'Pulsello', type: 'Organization', origin: 'owned' }]);
+    // Check again without the hint still re-reads every account the sign-in showed.
+    await getStore().updateDoc(diagnosisPath, { rechecked_at: null });
+    const later = await recheckGithubDiagnosis(session, { person: true }, app);
+    expect(later.installations.map(item => item.account.login).sort()).toEqual(['Moveria-AB', 'Pulsello', 'Typeroll', 'bootingbots']);
   });
 
   it('reveals nothing about a hinted installation the person does not own', async () => {

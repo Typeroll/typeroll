@@ -69,6 +69,8 @@ export interface ApiContext {
     installationId: string; extensionId?: string; scopes: ExtensionScope[];
     /** The scope this request runs under (extensionScopeForApiRequest, or an alternative such as `site:handover`). */
     scope?: ExtensionScope;
+    /** The capabilities its granter held (ExtensionInstallation.capabilities); apiSiteAuthority intersects them. */
+    capabilities?: SiteCapability[] | null;
   };
   /**
    * Design work below admin: a personal connection of a builder in the
@@ -84,6 +86,8 @@ export interface ApiContext {
   access?: SiteAccessKind;
   /** A site member's role and capabilities (site-authority.ts). */
   siteMember?: SiteMemberGrant | null;
+  /** Site capabilities an external access provider granted (lib/access-provider); unset with built-in access. */
+  grantedCapabilities?: SiteCapability[];
 }
 
 /**
@@ -332,7 +336,10 @@ async function requireExtensionApiCredential(
       permission: extensionPermissionForScope(requiredScope),
       request,
       path: pathname,
-      extensionIdentity: { installationId, extensionId: authenticated.installation.extension_id, scopes: authenticated.scopes, scope: requiredScope },
+      extensionIdentity: {
+        installationId, extensionId: authenticated.installation.extension_id, scopes: authenticated.scopes, scope: requiredScope,
+        capabilities: Array.isArray(authenticated.installation.capabilities) ? authenticated.installation.capabilities : null,
+      },
     },
   };
 }
@@ -671,6 +678,10 @@ async function resolveApiKey(
 
   // Telemetry fire-and-forget. Failures here must NOT affect the response.
   void withoutRequestTiming(() => recordKeyUse(verified.orgId, verified.siteId, verified.prefix, clientIp(request)));
+  // A provider's grant for a person; for an organization or site key, what its creator held (api-keys.ts).
+  const grantedCapabilities = verified.personalUserId
+    ? 'capabilities' in resolved ? (resolved as { capabilities?: SiteCapability[] }).capabilities : undefined
+    : verified.capabilities;
 
   return {
     ok: true,
@@ -690,7 +701,14 @@ async function resolveApiKey(
       permission,
       design: personalGrant?.siteMember
         ? permission !== 'read' && personalGrant.siteMember.role === 'builder'
-        : siteDesignAccess(permission, (resolved as { role?: MemberRole }).role),
+        : typeof (resolved as { design?: boolean }).design === 'boolean'
+          // An external access provider's grant decides design work (lib/access-provider).
+          ? permission !== 'read' && (resolved as { design?: boolean }).design === true
+          : siteDesignAccess(permission, (resolved as { role?: MemberRole }).role),
+      ...(grantedCapabilities ? {
+        // A read-only token keeps only what reading allows.
+        grantedCapabilities: grantedCapabilities.filter(capability => !verified.readOnly || capability === 'forms'),
+      } : {}),
       request,
       path: new URL(request.url).pathname,
     },

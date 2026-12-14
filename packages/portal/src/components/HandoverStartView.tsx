@@ -8,7 +8,7 @@
 //
 // Rendered on the server (no client state); the copy is the portal's.
 
-import { handoverProgress, type SiteHandover } from '@typeroll/shared';
+import { handoverProgress, isHandoverPortalPath, type SiteHandover } from '@typeroll/shared';
 
 export interface HandoverPageLink { id: string; title: string; path?: string }
 
@@ -48,7 +48,7 @@ export function HandoverStartView({ siteId, siteName, handover, startPage, pages
             {items.map(item => (
               <li key={item.id} data-checklist-item={item.id} style={{ padding: '0.2rem 0' }}>
                 <span role="img" aria-label={item.done ? 'Done' : 'To do'}>{item.done ? '✓' : '○'}</span>{' '}
-                {item.href ? <a href={item.href}>{item.label}</a> : item.label}
+                {isHandoverPortalPath(item.href) ? <a href={item.href}>{item.label}</a> : item.label}
               </li>
             ))}
           </ul>

@@ -4,11 +4,15 @@
 
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, json } from '../../../../../../lib/access';
+import { requireSiteCapability } from '../../../../../../lib/site-authority';
 import { formExists, listFormSubmissions, spamFilter } from '../../../../../../lib/form-submissions';
 
 export const GET: APIRoute = async ({ request, cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
   if (!guard.ok) return guard.response;
+  // Submissions are personal data: the `forms` capability, for every caller.
+  const forms = requireSiteCapability(guard.value, 'forms');
+  if (!forms.ok) return forms.response;
   const { site, owner_org_id } = guard.value;
   const formId = params.formId;
   if (!formId) return json({ error: 'Missing formId' }, 400);

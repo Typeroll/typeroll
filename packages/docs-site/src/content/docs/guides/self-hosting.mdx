@@ -297,7 +297,10 @@ that has only been created is not yet a proven recovery path.
 
 ## Accounts and sign-in
 
-People sign up with an email address and password. The portal sends a
+People sign up with an email address and password, and can also sign in with
+[GitHub](#github-sign-in-optional) or an
+[OpenID Connect provider](#openid-connect-sign-in-optional) you configure. The
+portal sends a
 confirmation link through `ACCOUNT_EMAIL`; until the address is confirmed the
 account sees only **Check your email** and cannot open Organizations, Sites or
 API keys. Password reset uses the same provider.
@@ -315,6 +318,471 @@ an Organization connects for publishing and grants no repository access.
    OAuth App (not a GitHub App). Use the portal URL as the homepage URL and
    `https://<portal host>/api/auth/callback/github` as the callback URL.
 2. Put its client ID and a new client secret in `.env.self-host` and apply.
+
+From Core 0.3.128, GitHub sign-in creates an account only for an address
+GitHub has verified, and taking over an unconfirmed account follows the same
+rules as [OpenID Connect sign-in](#openid-connect-sign-in-optional).
+
+### OpenID Connect sign-in (optional)
+
+Available in Core 0.3.128 and later. People can sign in with an external
+OpenID Connect provider, for example your organization's identity provider.
+**Continue with &lt;name&gt;** appears on the sign-in page when the issuer,
+client ID and client secret are all set:
+
+| Setting                     | Where            | Default                                        |
+| --------------------------- | ---------------- | ---------------------------------------------- |
+| `OIDC_SIGNIN_ISSUER`        | `vars`           | none; the provider's issuer URL (HTTPS)        |
+| `OIDC_SIGNIN_CLIENT_ID`     | `vars`           | none                                           |
+| `OIDC_SIGNIN_CLIENT_SECRET` | `.env.self-host` | none                                           |
+| `OIDC_SIGNIN_PROVIDER_ID`   | `vars`           | `oidc`; lower-case letters, digits and hyphens |
+| `OIDC_SIGNIN_NAME`          | `vars`           | `SSO`; the name on the button                  |
+| `OIDC_SIGNIN_DISCOVERY_URL` | `vars`           | `<issuer>/.well-known/openid-configuration`    |
+| `OIDC_SIGNIN_SCOPES`        | `vars`           | none; scopes besides `openid profile email`    |
+| `OIDC_SIGNIN_RESOURCE`      | `vars`           | none; a resource indicator (HTTPS)             |
+| `OIDC_SIGNIN_SIGNUP`        | `vars`           | `off`; `on` offers account creation there      |
+
+1. Register Typeroll with the provider as a confidential web client that
+   authenticates with `client_secret_basic` and uses the authorization code
+   flow with PKCE (S256). Register this redirect URI:
+   `https://<portal host>/api/auth/callback/<provider id>`, for example
+   `https://cms.example.org/api/auth/callback/oidc`.
+2. Allow the scopes `openid profile email`. The ID token must contain `sub`,
+   `email` and `email_verified`; `name` is used when present. Scopes in
+   `OIDC_SIGNIN_SCOPES` (separated by spaces or commas, for example
+   `offline_access`) are requested as well, and `OIDC_SIGNIN_RESOURCE` is sent
+   as the RFC 8707 `resource` parameter with both the authorization and the
+   token request. Both are only needed by an
+   [external access provider](#external-access-provider).
+3. Put the issuer, client ID and, if you change them, provider ID and name in
+   `vars`, the client secret in `.env.self-host`, and apply.
+
+Typeroll reads the provider's discovery document. It must name exactly the
+configured `OIDC_SIGNIN_ISSUER` as its `issuer` (a trailing slash makes a
+different issuer), give HTTPS addresses for the authorization, token, userinfo
+and JWKS endpoints, and list the ID token signature algorithms. Otherwise the
+portal logs why and leaves the provider out; it tries again at the next
+sign-in with it. Typeroll verifies every ID token's signature against that
+JWKS with the listed algorithms (RS256, ES256 and EdDSA/Ed25519 among them),
+and checks issuer, audience, expiry and the nonce of the sign-in. Only this
+redirect flow signs in: an ID token posted to Typeroll directly is refused. An
+account belongs to the provider's `sub`, so a changed email address at the
+provider still reaches the same account. The provider's ID, access and
+refresh tokens are not stored; with an
+[external access provider](#external-access-provider) they are handed to it
+first.
+
+The provider ID is part of every stored link between a person and the
+provider. Choose it once; changing it later makes existing people new to the
+provider, who are then linked again by verified email address.
+
+**Verified addresses only.** The provider must assert `email_verified: true`:
+
+- A person who already has a Typeroll account with the same email address
+  lands in that account. With an unverified address the sign-in is refused
+  (`account_not_linked`) and the existing account is unchanged.
+- A new address creates a new account. With an unverified address no account
+  is created and the person returns to the sign-in page (`email_not_verified`).
+  Otherwise an unverified provider login could reserve someone else's address
+  and wait for its owner to confirm the account.
+- An account whose address was never confirmed in Typeroll is taken over by
+  the verified owner. Everything that led into it before is removed: its
+  password and every other GitHub or OIDC login linked to it, its sessions and
+  its personal API tokens and AI connections.
+
+If the provider cannot be reached, password sign-in and existing sessions keep
+working; the provider is tried again at the next sign-in with it.
+
+**Account creation at the provider.** With `OIDC_SIGNIN_SIGNUP=on`, people
+without an account can create one at the provider. Account creation on the
+sign-in page (**Need an account? Sign up**, `/login?mode=signup`, and the
+**Create an account** links of invitations) offers **Create an account with
+&lt;name&gt;**. It starts the same redirect flow, with state, PKCE and nonce,
+and adds `prompt=create`
+([OpenID Connect Prompt Create](https://openid.net/specs/openid-connect-prompt-create-1_0.html)):
+the provider shows its sign-up page instead of its sign-in page and returns to
+the usual callback, and the person arrives signed in. Turn it on only for a
+provider that lists `create` in `prompt_values_supported`. It is off by
+default and accepts `on`, `off`, `true`, `false`, `1` and `0`; any other value
+stops sign-in with an error. `AUTH_PASSWORD_SIGNUP` is separate: with password
+sign-up off, account creation shows only the provider.
+
+For a link from elsewhere, for example **Get started** on your marketing site,
+use `https://<portal host>/signup/provider`. It goes straight to the
+provider's sign-up page. `?next=/app/…` chooses the portal page to open
+afterwards (only portal pages are accepted). Someone already signed in goes to
+the portal; with `OIDC_SIGNIN_SIGNUP` off the link opens account creation on
+the sign-in page.
+
+Typeroll sends no other extra authorization parameters to this provider. A
+request to `/api/auth/sign-in/social` or `/api/auth/link-social` for it with
+`additionalParams` other than `{ "prompt": "create" }` with sign-up on, or any
+when linking, is refused (`AUTHORIZATION_PARAMS_NOT_ALLOWED`), so a caller
+cannot replace `OIDC_SIGNIN_RESOURCE`.
+
+### Provider-only sign-in
+
+Both switches are optional `vars`; password sign-up and sign-in stay on unless
+set to `off`. They accept `on`, `off`, `true`, `false`, `1` and `0`; any other
+value stops sign-in with an error rather than leaving passwords on:
+
+| Variable               | Effect of `off`                                                                                                     |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `AUTH_PASSWORD_SIGNUP` | No new password accounts. Existing ones sign in as before; GitHub and OIDC sign-in can still create accounts.       |
+| `AUTH_PASSWORD_SIGNIN` | No password sign-in, sign-up, reset or change: the sign-in page shows only the providers. Implies the switch above. |
+
+Existing sessions keep working when you switch password sign-in off. People
+with a password account then sign in through the provider and, with a
+verified address, land in the same account. Approving an MCP or API
+connection after a sign-in older than ten minutes no longer asks for the
+password. A person cannot unlink their last GitHub or OIDC login, since the
+password left behind no longer signs in. Configure a provider before you turn
+password sign-in off; without one, nobody can sign in.
+
+## External access provider
+
+Available in Core releases whose release manifest names
+`access_provider_version`. By default Typeroll decides who may do
+what from its own records: Organization members and roles, Site shares, site
+members and invitations. A deployment can instead let another service decide,
+for example an account system that already manages its customers'
+organizations and teams. Typeroll still owns its Sites and their content;
+the provider owns people, their Organizations, groups and permissions.
+
+The provider is a Worker with an entrypoint bound to the portal Worker as the
+service `ACCESS_PROVIDER`. Without the binding nothing changes. The
+self-hosting profile does not create the binding; a deployment that builds its
+own portal Worker configuration adds it:
+
+```toml
+services = [{ binding = "ACCESS_PROVIDER", service = "<your worker>", entrypoint = "AccessProvider" }]
+```
+
+Sign-in stays with Typeroll's session, normally through
+[OpenID Connect sign-in](#openid-connect-sign-in-optional) with the same
+service as the identity provider. Every decision about an Organization or a
+Site then goes through the provider: in the portal, the REST API and MCP
+alike, which calls the REST API.
+
+### Linking people first (`ACCESS_PROVIDER_MODE`)
+
+A bound provider decides access in the mode `enforce`, the default. Set
+`ACCESS_PROVIDER_MODE=link` on the portal Worker to bind it without handing
+over access: Typeroll then only calls `signedIn` for every OpenID Connect
+sign-in and `forget` before it removes a person's link, so the provider can
+record which of its accounts each person is. Every decision, every member,
+invitation and role screen, and Organization creation stay Typeroll's own;
+`access`, `members`, `describe` and `navigation` are not asked (no shared
+navigation is drawn), and Organizations that a
+`signedIn` answer names are not created. Switch to `enforce` (or remove the
+variable) once the provider holds everyone's access. Any other value fails
+every request while the binding exists, rather than guessing which of the two
+was meant.
+
+### The contract
+
+The entrypoint implements five methods, and optionally a sixth. Every answer is an envelope,
+`{ ok: true, value }` or `{ ok: false, error: { code, status, message,
+retryable? } }`; return refusals rather than throwing them, since an error
+crossing a service binding keeps only its message. The types are in
+`packages/portal/src/lib/access-provider/contract.ts`; the release manifest
+names the contract's version as `access_provider_version` (now `1`).
+
+| Method                | Input and answer                                                                                                                                                                                                                                                                                                                                                        |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `describe()`          | `{ api: "typeroll-access-provider", version: 1, name, manage_url }`. `name` and `manage_url` (HTTPS or `null`) appear where Typeroll points people to manage members. A refusal, or another `api` or `version`, counts as no description.                                                                                                                               |
+| `signedIn(input)`     | Called once for every OpenID Connect sign-in, before the sign-in completes: `{ user_id, provider_id, subject, email, tokens: { access_token, refresh_token, access_token_expires_at, scope } }`. Answer `{ stored: boolean, organizations? }` (see [Organizations named at sign-in](#organizations-named-at-sign-in-optional)). A refusal or failure fails the sign-in. |
+| `access({ user_id })` | The person's access: `{ organizations: [{ id, name, role, groups: [{ id, name, default, internal, capabilities }] }] }`. Answer `sign_in_required` when the person has to sign in again; any other refusal means the provider cannot answer.                                                                                                                            |
+| `members(query)`      | An Organization's people for display and email: `{ organization_id, group_id?, default_group?, acting_user_id? }`, answer `{ members: [{ user_id, subject, name, role, group? }] }`. See below.                                                                                                                                                                         |
+| `forget({ user_id })` | Typeroll is about to remove the person's link to the identity provider (that sign-in account, or the whole Typeroll account). Drop what `signedIn` recorded; answer `{ forgotten: boolean }`. Idempotent. A refusal stops the removal.                                                                                                                                  |
+| `navigation(query)`   | Optional. The shared navigation for a person on a page: `{ user_id, organization_id?, group_id? }`, answer `{ data, attributes?, fallback }`. See [Shared navigation](#shared-navigation-optional).                                                                                                                                                                     |
+
+`user_id` is Typeroll's account id. `subject` is the identity provider's
+`sub`, and `scope` is space-separated. Typeroll keeps none of the tokens it
+hands over. `access` is also asked when the person is not signing in, for
+example when their MCP connection is used without a browser, so the provider
+records who the person is at `signedIn` and answers later with its own
+credentials (or with tokens it stores itself). `forget` lets go of that
+record: otherwise whoever holds the Typeroll account after the link is removed
+could inherit the person's access.
+
+In `access`:
+
+- `id` is the Typeroll Organization ID. Organizations that do not exist in
+  this deployment are ignored; the provider maps its own ids.
+- `role` is the person's role in the Organization (`owner`, `admin`, `builder`
+  or `editor`), or `null` when the person only reaches some of its Sites. It
+  decides Organization-wide work: `owner` and `admin` administer the
+  Organization (settings, Organization API keys); the others only work in
+  Sites.
+- `groups` are the groups of Sites the person belongs to. A Site belongs to
+  the group in its `access_group` field, or to the Organization's `default`
+  group when it has none. `internal: false` marks people from outside the
+  Organization, such as a client: they are treated like
+  [site members](#site-members).
+- `capabilities` are what the person may do on the group's Sites. Unknown
+  values are ignored.
+
+Typeroll keeps an answer for 30 seconds per person in each Worker instance, so
+a change at the provider takes effect within about half a minute. Failures
+are not kept.
+
+`members` answers who to notify and who to show; it never decides access.
+Without `group_id` it lists the people with a `role` in the Organization; with
+`group_id` (a Site's group), or `default_group: true` for the default group of
+a Site without `access_group`, those holding capabilities there, each with
+`group: { internal, capabilities }`. `acting_user_id` names the person Typeroll
+asks for, when there is one. `user_id` is the Typeroll account id when the
+person has signed in here, otherwise `null`; Typeroll leaves those out. Email
+addresses come from Typeroll's own accounts (confirmed addresses only), never
+from the provider. Typeroll uses it for: trial and access notices to owners and
+administrators, incoming site transfer mail, the receiving Organization's
+people during a site transfer, the list of people who may change
+a Site's DNS, the owner check of the Organization email API, and attributing
+older API keys to their creator. Answers are kept for 30 seconds; a failure
+fails the operation.
+
+### Capabilities
+
+| Capability              | What it allows in Typeroll                                                                     |
+| ----------------------- | ---------------------------------------------------------------------------------------------- |
+| `typeroll.site.read`    | Open the Site and read its content and settings (permission `read`).                           |
+| `typeroll.site.write`   | Change content (permission `write`; includes read).                                            |
+| `typeroll.site.design`  | Design work: colours, fonts, styles, Site CSS and site fields. Needs `write`.                  |
+| `typeroll.site.publish` | Publish and rebuild (site capability `publish`).                                               |
+| `typeroll.site.dns`     | Change the Site's DNS records (site capability `dns`).                                         |
+| `typeroll.site.forms`   | Read form submissions (site capability `forms`).                                               |
+| `typeroll.site.admin`   | Administer the Site: settings, Site API keys, lifecycle (permission `admin`; includes design). |
+| `typeroll.site.create`  | Create Sites in the Organization; they join this group. Internal groups only.                  |
+
+Publishing (deploys and Rebuild & deploy), DNS records and form submissions
+(reading, deleting and erasing them with a form, and questionnaire answers)
+need their own capability, for everyone, also with `admin`: Typeroll's built-in
+rule that an administrator holds every site capability does not apply.
+Publishing needs `write` and `publish`, not `admin`. Declaring or activating a
+custom domain needs `admin`, and also `publish` while `auto_deploy` (the
+default) queues the production deploy; without `publish` the call is refused
+with `capability_required` before anything changes, and `auto_deploy: false`
+changes the domain without publishing. Publishing a PDF to the media host
+needs `admin` and `publish`. Someone who holds
+`typeroll.site.dns` changes the Site's DNS records; owners and administrators
+of the Organization who hold it also manage CAA records, enabling DNS and the
+protection rules. MCP offers each person the tools their capabilities allow. For an external group (`internal: false`), `admin`
+and `create` are ignored, and the person gets the site member role `builder`
+(write and design), `editor` (write) or `viewer` (read).
+
+How a provider derives `role` is its own decision; Typeroll only reads it. A
+provider might, for example, make the owner of its own organization `owner`,
+and give an internal member the role whose capabilities their grant in the
+default group fully covers: all of them `admin`, read, write, design, forms and
+create `builder`, anything else `editor`.
+
+A new Site is created in the creator's default group when it grants
+`typeroll.site.create`, otherwise in the first group that does; without one,
+creation is refused with `site_create_not_allowed`. A Site created with an
+Organization API key goes to the default group. A Site transferred to another
+Organization joins the receiver's default group.
+
+[Site transfers](#site-transfers) ask the provider too. Proposing needs the
+role `owner` in the sending Organization; accepting, declining, cancelling and
+continuing need `owner` or `admin` in the Organization acting, read again at
+each step. The receiving Organization's people (`members` without a group)
+take the place of its member records while the transfer runs: a site member
+who has a role there keeps access through it, so the copy drops that site
+membership, and a pending site invitation to one of their addresses is
+revoked. Typeroll's stored site members and invitations move with the Site but
+decide nothing, and pending invitations are not sent again. When the provider
+cannot answer, the transfer stops where it is with
+`access_provider_unavailable` (retryable, nothing removed from the sender) and
+continues by itself once it can.
+
+A personal API token or MCP connection can only be created by someone the
+provider gives access to at least one Organization or Site, and every use
+reaches what the person may do at that moment.
+
+An Organization or Site API key carries no person, so it cannot be asked
+about again. One created while a provider is bound holds the site
+capabilities (`publish`, `dns`, `forms`) its creator held when creating it:
+on that Site for a Site key, in the Organization's default group for an
+Organization key. Its permission stays `admin` on the Sites it reaches.
+Revoke and recreate a key to change what it holds.
+
+Extension installations follow the same rule. While a provider is bound,
+whoever grants an installation its scopes, at installation or by changing
+them later, must hold the site capability each scope reaches:
+`submissions:read` and `forms:intake:read` need `forms`, `deploy:request`
+needs `publish`. Otherwise the grant is refused with `capability_required`.
+The installation keeps the site capabilities its granter held and never uses
+more, whatever its scopes say. Changing its scopes grants them again as the
+person changing them.
+
+Credentials created before the provider was bound keep what they were given:
+Organization and Site API keys keep every site capability, and so do
+Extension installations granted before it (their scopes decide what they
+reach) and preview links. Review and revoke them when you bind a provider.
+
+The Organization's collection (templates, sections, packages) belongs to the
+whole Organization: everyone who may use it sees every entry, whichever
+group's Site it was saved from. Lists of Sites, such as the sources a new Site
+can start from, show only the Sites the person may open.
+
+### Shared navigation (optional)
+
+A provider that runs several products can draw one top navigation across
+them (a product switcher, the Organization and group, the person's account)
+at the top of Typeroll's signed-in pages. Browsers share no cookies between
+products, so Typeroll asks for the navigation server-side and renders it; the
+provider's script only draws what is already in the page. It is optional
+within contract version 1: without it Typeroll shows only its own navigation.
+
+`describe()` names the script:
+
+```json
+{
+  "navigation": {
+    "script_url": "https://accounts.example.com/nav/1.js",
+    "integrity": "sha384-…",
+    "element": "acme-nav"
+  }
+}
+```
+
+- `script_url` is `https:` (an `http:` loopback address works only while the
+  portal itself runs on one). Typeroll adds its origin to the `script-src` of
+  its signed-in pages (`/app…`) while the description names a valid script,
+  and to nothing else.
+- `integrity` is the script's Subresource Integrity value (`sha256-`,
+  `sha384-` or `sha512-` and the base64 digest). Serve each version byte for
+  byte unchanged and give a changed script a new URL.
+- `element` is the custom element the script defines: lower-case, starting
+  with a letter and containing a hyphen.
+
+For every signed-in page Typeroll calls `navigation({ user_id,
+organization_id?, group_id? })`: the page's Organization (the open Site's,
+otherwise the person's current Organization) and, with a Site open, its access
+group (its `access_group`, otherwise the Organization's default group as the
+person's `access` answer names it). The answer:
+
+| Field        | Meaning                                                                                                                                                                                                                                                                                                  |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `data`       | Any JSON (at most 64 KB) the element reads. Typeroll writes it into a `<script type="application/json">` child, with `<`, `>`, `&`, U+2028 and U+2029 escaped.                                                                                                                                           |
+| `attributes` | Optional attributes of the element, at most 20: lower-case names with hyphens (not `on…`, `style`, `id`, `class`, `slot`, `is`, `part`, `nonce`, `tabindex` or other global behaviour attributes) and text values, for example URL templates; `javascript:`, `data:` and `vbscript:` values are refused. |
+| `fallback`   | Up to 20 links `{ label, url }` with `https:` or own-origin (`/…`) addresses, rendered inside the element as a `<nav>` named after the provider. They work before the script has drawn and without JavaScript.                                                                                           |
+
+Typeroll renders, above its own navigation:
+
+```html
+<script
+  src="https://accounts.example.com/nav/1.js"
+  integrity="sha384-…"
+  crossorigin="anonymous"
+  defer
+></script>
+<acme-nav organization-url="/app/switch?organization_id={organization_id}">
+  <script type="application/json">
+    {"version":1,…}
+  </script>
+  <nav aria-label="Example Accounts">
+    <a href="/app">Typeroll</a> ·
+    <a href="https://accounts.example.com/account">Account</a>
+  </nav>
+</acme-nav>
+```
+
+`GET /app/switch?organization_id=<id>` opens Typeroll in one of the
+person's Organizations (it selects it, like the Organization switcher, and
+shows its dashboard); use it for the element's Organization and group links.
+`group_id` is accepted and not used. An Organization the person does not work
+in leaves the selection unchanged. A link from another site
+(`Sec-Fetch-Site: cross-site`), such as the provider's other products on
+their own domain, first shows a page asking the person to confirm, so another
+site cannot change the selection unnoticed; links in the navigation drawn
+inside Typeroll, and from the same site, switch at once.
+
+The navigation never holds up or fails a page. Typeroll keeps an answer for a
+minute per person, Organization and group. A refusal, a failure or an answer
+that is invalid in any part shows Typeroll's own navigation only and is asked
+again after 15 seconds; a page does not wait longer than 1.5 seconds for an
+answer, which is kept once it arrives.
+
+### Organizations named at sign-in (optional)
+
+A person who signs up at the provider usually creates an Organization there
+too, which this deployment does not have yet. `access` only counts
+Organizations that exist here, so the person would arrive with nowhere to
+work, and with a provider Typeroll's own Organization creation is switched
+off. The `signedIn` answer may therefore name the person's Organizations:
+
+```json
+{
+  "stored": true,
+  "organizations": [{ "id": "acme-studio", "name": "Acme Studio" }]
+}
+```
+
+Right after the hand-over, before the sign-in completes, Typeroll creates each
+named Organization that does not exist, with the same data as its own
+Organization creation (the name, `slug` equal to the id, the `free` plan,
+enforced roles, the trial or access period this deployment gives new
+Organizations, and the default hosting group), marked
+`created_by_access_provider: true` with `access_provider_id` set to
+`OIDC_SIGNIN_PROVIDER_ID`. It creates no members or invitations: the people
+stay with the provider, and `access` decides who may open it.
+
+- **Idempotent.** An Organization Typeroll already created for the provider is
+  left as it is, also under another name; each sign-in can name it again.
+- **Never a takeover.** An Organization that exists but was not created this
+  way (for example by a person, or before the provider was bound) is not
+  changed. Typeroll logs `access_provider_organization_refused` with its id,
+  and the sign-in continues: the provider already decides who may open every
+  Organization here, so creating a missing one is the only new power. Choose
+  ids that cannot meet existing ones, for example generated ones.
+- **Checked.** At most 20 per sign-in. An `id` has 1–128 letters, digits, `_`
+  and `-` and starts with a letter or digit (not `analytics-v1` or
+  `analytics-v2`). A `name` has 1–80 characters after trimming, without
+  control characters. Invalid entries and the ones beyond 20 are skipped
+  (`access_provider_organization_invalid`), the others created.
+- **Fails safely.** When an Organization cannot be stored, the sign-in fails
+  with `access_provider_unavailable` like a refused hand-over, and the next
+  sign-in creates what is still missing.
+
+Only with a provider bound and only for OpenID Connect sign-ins. Leave
+`organizations` out when Typeroll has every Organization already.
+
+### When the provider cannot answer
+
+Typeroll fails closed: it never falls back to its own members and roles.
+
+- `sign_in_required` (or an id Typeroll cannot use): API requests answer 401
+  `access_sign_in_required`; pages send the person to sign in again.
+- Anything else, including a thrown error or a malformed answer: API requests
+  answer 503 `access_provider_unavailable` with `Retry-After: 5`; pages show
+  **Try again in a moment**. Nothing was done.
+- A failed `signedIn` sends the person back to the sign-in page with
+  `access_provider_unavailable`, without a session.
+
+### What Typeroll switches off
+
+With a provider bound, Typeroll's own records of people no longer decide
+anything, so showing or changing them would mislead. These are switched off
+entirely, reading included, and point to the provider's `manage_url`:
+
+- Organization members and roles, Organization invitations and creating
+  Organizations: `/api/orgs/create`, `/api/orgs/invite…`,
+  `/api/orgs/<id>/members…` and `/api/v1/organization/{invites,members}…`
+  answer 409 `access_managed_externally`; the onboarding page, the join pages
+  and **Settings → Members** show **Managed elsewhere**.
+- Site members and site invitations: `/api/orgs/<id>/site-members…`,
+  `/api/v1/organization/site-members…`, `/api/site-invites…` and the
+  `members` routes of a Site, and the Site's **People** page.
+- Site shares between Organizations: the `shares` routes of a Site. Existing
+  shares no longer give access.
+
+The functions that write these records refuse as well, whoever calls them.
+Records already stored are kept unchanged and decide access again if the
+binding is removed. Removing the binding therefore changes who may do
+what, at once and without an error: make your deployment refuse to drop it
+once it has been enabled.
 
 ## Cloudflare sign-in for customer publishing
 
@@ -633,6 +1101,7 @@ errors:
 | `continueSiteTransfer`           | `{ operator, transferId }`: the next part of a transfer under way; on a completed one, the removal from the sender again.                                                                 |
 | `cancelSiteTransfer`             | `{ operator, transferId, reason }`: cancel a pending transfer, or roll back an executing one until access is revoked after the verification (`site_transfer_committed` later).            |
 | `confirmSiteTransferDomainMoved` | `{ operator, authority, transferId, domain }`: after completion, the sender's custom domains moved elsewhere (checked live); what served them is removed once the receiver has published. |
+| `getSiteTransferHookEvent`       | Feature `site_transfer_hook_events`. `{ operator, transferId, decisions? }`: the [hook event](#signed-hook-events) of a completed transfer, or one in its `hooks` step, for a repair run. |
 
 `authority` is `{ reason, evidence: { kind, reference, note? } }`, where `kind`
 is `both_parties_approval` (both approved outside Typeroll) or
@@ -715,6 +1184,84 @@ deployments that trust no app developer, are not affected.
 services = [{ binding = "SITE_TRANSFER_HOOK", service = "<your worker>", entrypoint = "SiteTransferHook" }]
 ```
 
+#### Signed hook events
+
+Optional. Only the portal can call a service through its `SITE_TRANSFER_HOOK`
+binding, so the service knows who called it. Whatever the service calls next
+does not. With
+`SITE_TRANSFER_HOOK_SIGNING_KEY` set, the portal signs every event it sends,
+and the receiver can check the transfer, both Organizations and sites and the
+installations itself, with a public key that cannot sign. Without the secret
+nothing changes and events carry no signature.
+
+The secret is a private Ed25519 key as a JWK with a `kid`:
+`{ "kty": "OKP", "crv": "Ed25519", "d": "…", "x": "…", "kid": "2026-12" }`. The
+receiver gets the same JWK without `d`. To make a key pair:
+
+```sh
+node --input-type=module -e '
+const kid = process.argv[1];
+const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+const { d, x } = await crypto.subtle.exportKey("jwk", pair.privateKey);
+console.log(JSON.stringify({ private: { kty: "OKP", crv: "Ed25519", d, x, kid }, public: { kty: "OKP", crv: "Ed25519", x, kid } }));
+' 2026-12
+```
+
+Store the private JWK as the portal secret and only the public JWK with the
+receiver. The event then has `signed_event` beside its other fields: a JWS in
+compact serialization with the header
+`{ "alg": "Ed25519", "typ": "typeroll-site-transfer-hook+jws", "kid": "…" }`
+and these claims:
+
+| Claim                          | Value                                                                                           |
+| ------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `iss`                          | The portal's Extension issuer (`PORTAL_PUBLIC_URL`'s origin), the same as the event's `issuer`. |
+| `aud`                          | `site_transfer_hook`                                                                            |
+| `iat`, `exp`                   | Signing time and expiry in seconds; `exp` is `iat` + 300.                                       |
+| `jti`                          | A random id, new on every signature.                                                            |
+| `transfer_id`, `from`, `to`    | The transfer and both sides, `{ org_id, site_id }`.                                             |
+| `installations`                | `[{ id, extension_id, developer_org_id }]`, the target site's app installations.                |
+| `step`                         | `hooks` when the transfer's own step sent it, `repair` when the operator API built it.          |
+| `decisions` (only on a repair) | `{ "<installation>": "source" \| "target" }`, as the platform administrator passed them.        |
+
+A receiver that requires signed events verifies the signature with the public
+key named by `kid`, checks `typ`, `aud`, `iss`, that `exp` is in the future and
+that `iat` is not more than a minute ahead, that `step` is `hooks` or `repair`
+and that only a `repair` carries `decisions`, and then acts on the claims, not on
+the plain fields beside them. Typeroll signs again on every call, including each
+retry, so a signed event never needs to outlive one call; inside the five
+minutes a repeated event can only repeat the same idempotent move of the same
+transfer. `lib/site-transfer/hook-signature.ts` has `verifySiteTransferHookEvent`
+for a receiver written in TypeScript.
+
+A secret that is set but not a usable Ed25519 JWK with a `kid` (including one
+whose `x` is not the public half of its `d`) fails the `hooks` step
+(`site_transfer_hook_failed`, retried) without calling the service: the portal
+never falls back to an unsigned event.
+
+`/api/version` reports the public half of the portal's key as
+`site_transfer_hook_signing_key` (`{ kty, crv, x, kid }`, `null` without the
+secret, `"invalid"` for a secret it cannot use), so a deployment can check that
+its receiver lists the key before a new version serves traffic. The release
+manifest's `site_transfer_hook_version` (1) names the event contract a
+`SITE_TRANSFER_HOOK` service receives: signed events as described here, the
+`done` or `decision_required` result, and `getSiteTransferHookEvent`.
+
+To rotate the key, add the new public JWK to the receiver's list, then replace
+the portal's secret with the new private JWK, then remove the old public JWK
+from the receiver once no transfer is in its `hooks` step.
+
+A repair run outside the transfer (for example after a hook asked for a
+decision, or for a transfer that completed before the hook was bound) gets its
+event from the operator API: `getSiteTransferHookEvent({ operator, transferId,
+decisions? })` (feature `site_transfer_hook_events`) returns
+`{ event, signed }`. `event` is Core's record of the transfer as the portal
+would send it, with the target site's installations, the portal's `issuer`,
+the decisions and, when the secret is set, `signed_event`, signed at that
+moment with `step: "repair"`. It answers 409 `site_transfer_not_completed`
+before the site is in the target, and refuses a decision for an installation the
+target site does not have.
+
 ## Settings reference
 
 The profile sets these variables on both Workers from `self-host.cloudflare.json`:
@@ -739,17 +1286,21 @@ deployed portal Worker without it fails `/api/readyz` and refuses sign-in.
 | `FORMS_HMAC_SECRET_PREVIOUS` (only while rotating `FORMS_HMAC_SECRET`; published forms, analytics and invites keep working) | portal, Forms | no       |
 | `CLOUDFLARE_API_TOKEN`                                                                                                      | portal        | no       |
 | `GITHUB_SIGNIN_CLIENT_ID`, `GITHUB_SIGNIN_CLIENT_SECRET`                                                                    | portal        | no       |
+| `OIDC_SIGNIN_CLIENT_SECRET` (with the `OIDC_SIGNIN_*` vars; see [OpenID Connect sign-in](#openid-connect-sign-in-optional)) | portal        | no       |
 | `TYPEROLL_PUBLISH_CLOUDFLARE_CLIENT_SECRET`, `TYPEROLL_PUBLISH_GITHUB_CLIENT_SECRET`, `TYPEROLL_PUBLISH_GITHUB_PRIVATE_KEY` | portal        | no       |
 | `FORMS_TURNSTILE_SECRET_KEY` (with `FORMS_TURNSTILE_SITE_KEY`; see [Form spam protection](#form-spam-protection))           | portal, Forms | no       |
 | `EXTENSION_SIGNING_PREVIOUS_PUBLIC_JWKS`, `PAGESPEED_API_KEY`, `SCRAPER_API_KEY`                                            | portal        | no       |
+| `SITE_TRANSFER_HOOK_SIGNING_KEY` (signs site transfer hook events; see [Signed hook events](#signed-hook-events))           | portal        | no       |
 | `TYPEROLL_STORE_TRANSFER_TOKEN` (only while backing up or restoring)                                                        | portal        | no       |
 
 Optional variables go in `vars` and reach both Workers:
 
-| Variable                    | Purpose                                                                                                                                   |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `FORMS_TURNSTILE_SITE_KEY`  | Site key of the installation's forms Turnstile widget; needs `FORMS_TURNSTILE_SECRET_KEY` ([Form spam protection](#form-spam-protection)) |
-| `TYPEROLL_SITE_DNS_RECORDS` | `off` turns [customer DNS records](#customer-dns-records) off; on when unset                                                              |
+| Variable                                                                                                                                                                                      | Purpose                                                                                                                                   |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `FORMS_TURNSTILE_SITE_KEY`                                                                                                                                                                    | Site key of the installation's forms Turnstile widget; needs `FORMS_TURNSTILE_SECRET_KEY` ([Form spam protection](#form-spam-protection)) |
+| `TYPEROLL_SITE_DNS_RECORDS`                                                                                                                                                                   | `off` turns [customer DNS records](#customer-dns-records) off; on when unset                                                              |
+| `OIDC_SIGNIN_ISSUER`, `OIDC_SIGNIN_CLIENT_ID`, `OIDC_SIGNIN_PROVIDER_ID`, `OIDC_SIGNIN_NAME`, `OIDC_SIGNIN_DISCOVERY_URL`, `OIDC_SIGNIN_SCOPES`, `OIDC_SIGNIN_RESOURCE`, `OIDC_SIGNIN_SIGNUP` | [OpenID Connect sign-in](#openid-connect-sign-in-optional)                                                                                |
+| `AUTH_PASSWORD_SIGNUP`, `AUTH_PASSWORD_SIGNIN`                                                                                                                                                | `off` turns password sign-up, or all password sign-in, off ([Provider-only sign-in](#provider-only-sign-in))                              |
 
 ## Isolated preview domain
 

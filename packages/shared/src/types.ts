@@ -59,6 +59,14 @@ export interface Organization {
     support_email?: string;
   };
   created_at: string;
+  /**
+   * Created by Core because an external access provider named it at sign-in
+   * (portal lib/access-provider/organizations.ts), with no members: its
+   * people are the provider's. Never set on an Organization created otherwise.
+   */
+  created_by_access_provider?: boolean;
+  /** With created_by_access_provider: the sign-in provider id (`OIDC_SIGNIN_PROVIDER_ID`) it came through. */
+  access_provider_id?: string;
 }
 
 /**
@@ -192,6 +200,13 @@ export interface Site {
   publishing_migration?: { account_id: string; project: string; website_host: string; previous_deployment_id: string; hosting_group_id: string; migrated_at: string };
   /** Omitted legacy values resolve to the organization's Default Hosting Group. */
   hosting_group_id?: string;
+  /**
+   * The access group of an external access provider that this Site belongs
+   * to (portal lib/access-provider). Unset means the Organization's default
+   * group. Written when a Site is created while a provider is in effect;
+   * Core's built-in access ignores it.
+   */
+  access_group?: string;
   /** GitHub repository with the generated source, chosen at the first Git publication; older sites keep their hash name. */
   git_repository?: string;
   /** First publication serializes assignment; moving hosting then requires migration. */
