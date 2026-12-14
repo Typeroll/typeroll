@@ -69,6 +69,8 @@ export interface ApiContext {
     installationId: string; extensionId?: string; scopes: ExtensionScope[];
     /** The scope this request runs under (extensionScopeForApiRequest, or an alternative such as `site:handover`). */
     scope?: ExtensionScope;
+    /** The capabilities its granter held (ExtensionInstallation.capabilities); apiSiteAuthority intersects them. */
+    capabilities?: SiteCapability[] | null;
   };
   /**
    * Design work below admin: a personal connection of a builder in the
@@ -334,7 +336,10 @@ async function requireExtensionApiCredential(
       permission: extensionPermissionForScope(requiredScope),
       request,
       path: pathname,
-      extensionIdentity: { installationId, extensionId: authenticated.installation.extension_id, scopes: authenticated.scopes, scope: requiredScope },
+      extensionIdentity: {
+        installationId, extensionId: authenticated.installation.extension_id, scopes: authenticated.scopes, scope: requiredScope,
+        capabilities: Array.isArray(authenticated.installation.capabilities) ? authenticated.installation.capabilities : null,
+      },
     },
   };
 }

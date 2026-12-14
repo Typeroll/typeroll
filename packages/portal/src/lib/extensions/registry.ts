@@ -14,6 +14,7 @@ import {
   type ExtensionVersion,
   type Form,
   type InstallationCredential,
+  type SiteCapability,
 } from '@typeroll/shared';
 import { getStore, generateDocId } from '../datastore';
 import { saveExtensionPublicConfig, versionedExtensionInstallation } from './version-config';
@@ -21,6 +22,7 @@ import { buildExtensionConfig } from './config';
 import { provisionExtensionBlocks } from './provision';
 import { isForwardRelease, requiresExplicitActivation, resolveExtensionVersion } from './resolution';
 import { isTrustedAppDeveloper } from './trusted-developers';
+import { grantedInstallationCapabilities } from './scope-capabilities';
 
 export class ExtensionRegistryError extends Error {
   /** `details` is returned beside the message to the caller; never secrets. */
@@ -28,6 +30,13 @@ export class ExtensionRegistryError extends Error {
     super(message);
     this.name = 'ExtensionRegistryError';
   }
+}
+
+/** The capabilities to store with a grant (scope-capabilities.ts), or a 403 for a scope the granter cannot give. */
+function grantableCapabilities(scopes: readonly ExtensionScope[], granter: readonly SiteCapability[] | null | undefined): SiteCapability[] | null {
+  const checked = grantedInstallationCapabilities(scopes, granter);
+  if (!checked.ok) throw new ExtensionRegistryError(checked.message, 403, 'capability_required', { capability: checked.capability, scope: checked.scope });
+  return checked.capabilities;
 }
 
 function randomSecret(bytes = 32): string {
@@ -528,6 +537,8 @@ export async function installExtension(args: {
   version: string;
   grantedScopes: ExtensionScope[];
   config?: Record<string, unknown>;
+  /** The installer's site capabilities while an external access provider decides access; null or absent with built-in access. */
+  granterCapabilities?: readonly SiteCapability[] | null;
 }): Promise<ExtensionInstallation & { credential_provisioning?: import('./credential-provisioning').CredentialProvisioningResult }> {
   const store = getStore();
   const extension = await store.getDoc<Extension>(paths.extension(args.developerOrgId, args.extensionId));
@@ -550,6 +561,7 @@ export async function installExtension(args: {
   // Optional scopes are never part of the install grant; a site administrator turns them on later.
   const optional = new Set(version.manifest.permissions.filter((entry) => entry.optional === true).map((entry) => entry.scope));
   const grantedScopes = args.grantedScopes.filter((scope) => !optional.has(scope));
+  const capabilities = grantableCapabilities(grantedScopes, args.granterCapabilities);
   const config = buildExtensionConfig(version.manifest.config_schema, args.config ?? {});
   if (typeof config === 'string') throw new ExtensionRegistryError(config);
   const existing = (await store.listDocs<ExtensionInstallation>(paths.extensionInstallations(args.ownerOrgId, args.siteId)))
@@ -568,6 +580,7 @@ export async function installExtension(args: {
     site_id: args.siteId,
     status: 'enabled',
     granted_scopes: [...new Set(grantedScopes)],
+    ...(capabilities ? { capabilities } : {}),
     ...config,
     installed_by: args.actorId,
     installed_at: now,
@@ -642,6 +655,8 @@ export async function updateExtensionInstallation(args: {
   config?: Record<string, unknown>;
   /** Change the version although forms post to endpoints it does not declare; their publication then fails until fixed. */
   confirmFormTargets?: boolean;
+  /** The site capabilities of the person changing the grant while an external access provider decides access; null or absent with built-in access. */
+  granterCapabilities?: readonly SiteCapability[] | null;
 }): Promise<ExtensionInstallation> {
   const store = getStore();
   const installationPath = paths.extensionInstallation(args.ownerOrgId, args.siteId, args.installationId);
@@ -696,6 +711,8 @@ export async function updateExtensionInstallation(args: {
   if (args.grantedScopes?.some((scope) => !requested.has(scope))) {
     throw new ExtensionRegistryError('Granted scopes must be requested by the manifest');
   }
+  // Changing the scopes grants them again, as the person changing them (scope-capabilities.ts).
+  const regranted = args.grantedScopes !== undefined ? grantableCapabilities(scopes, args.granterCapabilities) : null;
   current = await versionedExtensionInstallation(current, nextVersion.manifest.config_schema);
   const config = buildExtensionConfig(nextVersion.manifest.config_schema, args.config ?? {}, current);
   if (typeof config === 'string') throw new ExtensionRegistryError(config);
@@ -706,6 +723,7 @@ export async function updateExtensionInstallation(args: {
     version: nextVersionName,
     previous_version: previousVersion,
     granted_scopes: [...new Set(scopes)],
+    ...(regranted ? { capabilities: regranted } : {}),
     ...config,
     updated_at: now,
   };

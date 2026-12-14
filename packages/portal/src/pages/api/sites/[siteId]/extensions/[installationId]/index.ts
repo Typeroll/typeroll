@@ -5,6 +5,7 @@ import { getStore } from '../../../../../../lib/datastore';
 import { versionedExtensionInstallation } from '../../../../../../lib/extensions/version-config';
 import { maskExtensionConfig } from '../../../../../../lib/extensions/config';
 import { resolveExtensionVersion } from '../../../../../../lib/extensions/resolution';
+import { granterCapabilities } from '../../../../../../lib/site-authority';
 import {
   ExtensionRegistryError,
   setExtensionInstallationStatus,
@@ -81,6 +82,8 @@ export const PATCH: APIRoute = async ({ request, cookies, params, locals }) => {
         ? body.config as Record<string, unknown>
         : undefined,
       confirmFormTargets: body.confirm_form_targets === true,
+      // Changing the scopes grants them again, as this person (lib/extensions/scope-capabilities.ts).
+      granterCapabilities: granterCapabilities(guard.value),
     });
     return json({ installation: { ...installation, private_config: undefined, secret_config_enc: undefined } });
   } catch (error) {

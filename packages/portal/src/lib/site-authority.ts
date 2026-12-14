@@ -13,7 +13,9 @@
 //     submissions;
 //   - a site member holds exactly the capabilities they were given;
 //   - an Extension installation credential follows its permission, as above:
-//     its scopes already decide what it reaches.
+//     its scopes already decide what it reaches. An installation granted
+//     while an external access provider decides holds no capability its
+//     granter lacked (lib/extensions/scope-capabilities.ts).
 //
 // Other agents build on this: DNS record editing gates on canManageSiteDns,
 // publishing on `publish`. Add a capability to SITE_CAPABILITIES (shared) and
@@ -23,6 +25,7 @@ import { SITE_CAPABILITIES, type SharePermission, type SiteCapability, type Site
 import { json, requirePermission, type GuardResult, type SiteContext } from './access';
 import { withApiIdentity, type ApiContext } from './api-auth';
 import { capabilityRefusal } from './site-member-surface';
+import { externalAccessActive } from './access-provider';
 
 /** How a caller reached a site. */
 export type SiteAccessKind = 'organization' | 'share' | 'site_member' | 'key' | 'extension';
@@ -119,5 +122,20 @@ export function requireApiSiteCapability(ctx: ApiContext, capability: SiteCapabi
 /** The SiteAuthority of an API caller. */
 export function apiSiteAuthority(ctx: Pick<ApiContext, 'access' | 'permission' | 'siteMember' | 'extensionIdentity' | 'grantedCapabilities'>): SiteAuthority {
   const access: SiteAccessKind = ctx.extensionIdentity ? 'extension' : ctx.access ?? 'key';
-  return { access, permission: ctx.permission, site_member: ctx.siteMember ?? null, granted_capabilities: ctx.grantedCapabilities ?? null };
+  // An installation granted while an access provider decided never uses a capability its granter lacked
+  // (lib/extensions/scope-capabilities.ts); one granted before keeps what its permission gives.
+  const installer = ctx.extensionIdentity?.capabilities;
+  const granted = installer
+    ? [...siteCapabilities({ access, permission: ctx.permission })].filter(capability => installer.includes(capability))
+    : ctx.grantedCapabilities ?? null;
+  return { access, permission: ctx.permission, site_member: ctx.siteMember ?? null, granted_capabilities: granted };
+}
+
+/**
+ * The capabilities a person or key grants with an Extension installation's
+ * scopes: what they hold on the site while an external access provider
+ * decides access, null with built-in access (lib/extensions/scope-capabilities.ts).
+ */
+export function granterCapabilities(authority: SiteAuthority): SiteCapability[] | null {
+  return externalAccessActive() ? [...siteCapabilities(authority)] : null;
 }

@@ -607,10 +607,19 @@ on that Site for a Site key, in the Organization's default group for an
 Organization key. Its permission stays `admin` on the Sites it reaches.
 Revoke and recreate a key to change what it holds.
 
+Extension installations follow the same rule. While a provider is bound,
+whoever grants an installation its scopes, at installation or by changing
+them later, must hold the site capability each scope reaches:
+`submissions:read` and `forms:intake:read` need `forms`, `deploy:request`
+needs `publish`. Otherwise the grant is refused with `capability_required`.
+The installation keeps the site capabilities its granter held and never uses
+more, whatever its scopes say. Changing its scopes grants them again as the
+person changing them.
+
 Credentials created before the provider was bound keep what they were given:
 Organization and Site API keys keep every site capability, and so do
-Extension installation credentials (their scopes decide what they reach) and
-preview links. Review and revoke them when you bind a provider.
+Extension installations granted before it (their scopes decide what they
+reach) and preview links. Review and revoke them when you bind a provider.
 
 The Organization's collection (templates, sections, packages) belongs to the
 whole Organization: everyone who may use it sees every entry, whichever

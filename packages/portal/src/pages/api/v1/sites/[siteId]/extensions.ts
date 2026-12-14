@@ -7,6 +7,7 @@ import { maskExtensionConfig } from '../../../../../lib/extensions/config';
 import { ExtensionRegistryError, installExtension } from '../../../../../lib/extensions/registry';
 import { getStore } from '../../../../../lib/datastore';
 import { resolveExtensionVersion } from '../../../../../lib/extensions/resolution';
+import { apiSiteAuthority, granterCapabilities } from '../../../../../lib/site-authority';
 
 function canAdmin(permission: string): boolean {
   return permission === 'admin';
@@ -60,10 +61,12 @@ export const POST: APIRoute = async ({ request, params }) => {
       config: body.config && typeof body.config === 'object' && !Array.isArray(body.config)
         ? body.config as Record<string, unknown>
         : {},
+      // Scopes reaching forms or publishing need the installer to hold them (lib/extensions/scope-capabilities.ts).
+      granterCapabilities: granterCapabilities(apiSiteAuthority(guard.value)),
     });
     return withApiIdentity(guard.value, json({ installation: { ...installation, private_config: undefined, secret_config_enc: undefined } }, 201));
   } catch (error) {
-    if (error instanceof ExtensionRegistryError) return withApiIdentity(guard.value, json({ error: error.message }, error.status));
+    if (error instanceof ExtensionRegistryError) return withApiIdentity(guard.value, json({ error: error.message, ...(error.code ? { code: error.code } : {}), ...error.details }, error.status));
     return withApiIdentity(guard.value, json({ error: 'Failed to install Extension' }, 500));
   }
 };
