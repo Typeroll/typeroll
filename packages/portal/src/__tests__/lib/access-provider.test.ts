@@ -7,7 +7,7 @@ import { paths, type Site } from '@typeroll/shared';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import {
   ACCESS_PROVIDER_API, ACCESS_PROVIDER_VERSION,
-  type AccessGroup, type AccessOrganization, type AccessProviderMethods, type AccessResult, type PersonAccess,
+  type AccessGroup, type AccessMember, type AccessOrganization, type AccessProviderMethods, type AccessResult, type PersonAccess,
 } from '../../lib/access-provider/contract';
 import { externalSiteGrant, internalSiteGrant, knownCapabilities, permissionFromCapabilities } from '../../lib/access-provider/capabilities';
 import type { Session } from '../../lib/auth';
@@ -20,12 +20,15 @@ const ALL = [
 const group = (id: string, capabilities: readonly string[], extra: Partial<AccessGroup> = {}): AccessGroup =>
   ({ id, name: id, default: false, internal: true, capabilities: [...capabilities] as AccessGroup['capabilities'], ...extra });
 
-function fakeProvider(answer: (userId: string) => AccessResult<PersonAccess> | Promise<AccessResult<PersonAccess>>) {
+function fakeProvider(answer: (userId: string) => AccessResult<PersonAccess> | Promise<AccessResult<PersonAccess>>,
+  people: (query: { organization_id: string; group_id?: string }) => AccessResult<{ members: AccessMember[] }> = () => ({ ok: true, value: { members: [] } })) {
   const calls: string[] = [];
   const service: AccessProviderMethods = {
-    describe: async () => ({ api: ACCESS_PROVIDER_API, version: ACCESS_PROVIDER_VERSION, name: 'Example Accounts', manage_url: 'https://accounts.example.test/people' }),
+    describe: async () => ({ ok: true, value: { api: ACCESS_PROVIDER_API, version: ACCESS_PROVIDER_VERSION, name: 'Example Accounts', manage_url: 'https://accounts.example.test/people' } }),
     signedIn: vi.fn(async () => ({ ok: true as const, value: { stored: true } })),
     access: vi.fn(async ({ user_id }) => { calls.push(user_id); return answer(user_id); }),
+    members: vi.fn(async query => people(query)),
+    forget: vi.fn(async () => ({ ok: true as const, value: { forgotten: true } })),
   };
   return { service, calls };
 }
@@ -303,6 +306,109 @@ describe('Core\'s own people management with a provider', () => {
     const { removeMember } = await import('../../lib/members');
     await expect(createInvite({ orgId: 'acme', ttlDays: 7, createdBy: { id: 'u1' } })).rejects.toMatchObject({ code: 'access_managed_externally', status: 409 });
     await expect(removeMember('acme', { id: 'u1' } as never, 'u1')).rejects.toMatchObject({ code: 'access_managed_externally' });
+  });
+});
+
+describe('people for display and email', () => {
+  const member = (user_id: string | null, role: AccessMember['role'], extra: Partial<AccessMember> = {}): AccessMember =>
+    ({ user_id, subject: `sub-${user_id}`, name: null, role, ...extra });
+  async function accounts() {
+    const { getStore } = await import('../../lib/datastore');
+    const store = getStore();
+    await store.setDoc('auth_user/p-owner', { email: 'owner@example.test', name: 'Olive Owner', emailVerified: true });
+    await store.setDoc('auth_user/p-admin', { email: 'admin@example.test', name: 'Ada Admin', emailVerified: false });
+    await store.setDoc('auth_user/p-gone', { email: 'gone@example.test', emailVerified: true, disabled: true });
+    await store.setDoc('auth_user/p-client', { email: 'client@example.test', emailVerified: true });
+    await store.setDoc('auth_user/p-editor', { email: 'editor@example.test', emailVerified: true });
+  }
+
+  it('lists the provider\'s people with Core\'s own account emails, and leaves out who is not here', async () => {
+    await accounts();
+    const { service } = fakeProvider(() => organizations(), ({ group_id }) => ({ ok: true, value: { members: group_id ? [
+      member('p-client', null, { group: { internal: false, capabilities: ['typeroll.site.read', 'typeroll.site.dns', 'typeroll.site.admin', 'typeroll.site.create'] } }),
+      member('p-editor', 'editor', { group: { internal: true, capabilities: ['typeroll.site.read', 'typeroll.site.create'] } }),
+    ] : [
+      member('p-owner', 'owner', { email: 'spoofed@example.test' } as never),
+      member('p-admin', 'admin', { name: 'Shown Name' }),
+      member('p-gone', 'admin'),
+      member('p-missing', 'owner'),
+      member(null, 'owner'),
+      member('p-client', null),
+    ] } }));
+    await bind(service);
+    const { accessDecisions } = await import('../../lib/access-provider');
+    expect(await accessDecisions().organizationPeople('acme', { actingUserId: 'p-owner' })).toEqual([
+      { user_id: 'p-owner', email: 'owner@example.test', display_name: 'Olive Owner', role: 'owner', joined_at: null },
+      // An unconfirmed address is never mailed.
+      { user_id: 'p-admin', email: null, display_name: 'Shown Name', role: 'admin', joined_at: null },
+    ]);
+    expect(service.members).toHaveBeenCalledWith({ organization_id: 'acme', acting_user_id: 'p-owner' });
+    expect(await accessDecisions().organizationPeople('acme', { group: 'client' })).toEqual([
+      // An external member never holds `admin` or `create`, here as for access.
+      { user_id: 'p-client', email: 'client@example.test', display_name: null, role: null, joined_at: null, group: { internal: false, capabilities: ['typeroll.site.read', 'typeroll.site.dns'] } },
+      { user_id: 'p-editor', email: 'editor@example.test', display_name: null, role: 'editor', joined_at: null, group: { internal: true, capabilities: ['typeroll.site.read', 'typeroll.site.create'] } },
+    ]);
+  });
+
+  it('fails closed and never falls back to Core\'s member records', async () => {
+    const { service } = fakeProvider(() => organizations(), () => ({ ok: false, error: { code: 'provider_unavailable', status: 503, message: 'down' } }));
+    await bind(service);
+    const { accessDecisions, AccessProviderFailure } = await import('../../lib/access-provider');
+    await expect(accessDecisions().organizationPeople('acme')).rejects.toBeInstanceOf(AccessProviderFailure);
+  });
+
+  it('routes notices, transfer mail, the DNS list, the email API owner and key attribution through the provider', async () => {
+    await accounts();
+    const { service } = fakeProvider(() => organizations(), ({ group_id }) => ({ ok: true, value: { members: group_id === undefined
+      ? [member('p-owner', 'owner'), member('p-editor', 'editor')]
+      : [member('p-client', null, { group: { internal: false, capabilities: ['typeroll.site.read', 'typeroll.site.dns'] } }),
+        member('p-editor', 'editor', { group: { internal: true, capabilities: ['typeroll.site.read'] } })] } }));
+    await bind(service);
+    const { listSiteDnsAccess } = await import('../../lib/publishing/site-dns/service');
+    // Core's own member u1 (an owner record) is not listed: the provider decides.
+    expect(await listSiteDnsAccess({ orgId: 'acme', siteId: 'client-site' })).toEqual([
+      { user_id: 'p-owner', email: 'owner@example.test', display_name: 'Olive Owner', level: 'manage', source: 'organization_role', role: 'owner', since: null },
+      { user_id: 'p-client', email: 'client@example.test', display_name: null, level: 'edit', source: 'site_member', role: 'external', since: null },
+    ]);
+    expect(service.members).toHaveBeenCalledWith({ organization_id: 'acme', group_id: 'client' });
+    const { apiKeyCreatedOutsideOwner } = await import('../../lib/api-keys');
+    const { getStore } = await import('../../lib/datastore');
+    await getStore().setDoc(paths.apiKey('acme', 'main-site', 'k1'), { created_by: 'owner@example.test', key_hash: 'x', prefix: 'k1' });
+    await getStore().setDoc(paths.apiKey('acme', 'main-site', 'k2'), { created_by: 'u1@example.test', key_hash: 'y', prefix: 'k2' });
+    expect(await apiKeyCreatedOutsideOwner('acme', 'main-site', 'k1')).toBe(false);
+    expect(await apiKeyCreatedOutsideOwner('acme', 'main-site', 'k2')).toBe(true);
+  });
+});
+
+describe('forgetting a person', () => {
+  it('asks the provider and drops the cached answer; a failure stops the removal', async () => {
+    const { service, calls } = fakeProvider(() => organizations({ id: 'acme', name: 'Acme', role: 'owner', groups: [] }));
+    await bind(service);
+    const { accessDecisions, AccessProviderFailure } = await import('../../lib/access-provider');
+    await accessDecisions().organizations({ userId: 'u1' });
+    await accessDecisions().forget('u1');
+    expect(service.forget).toHaveBeenCalledWith({ user_id: 'u1' });
+    await accessDecisions().organizations({ userId: 'u1' });
+    expect(calls).toEqual(['u1', 'u1']);
+    vi.mocked(service.forget).mockResolvedValueOnce({ ok: false, error: { code: 'provider_unavailable', status: 503, message: 'down' } });
+    await expect(accessDecisions().forget('u1')).rejects.toBeInstanceOf(AccessProviderFailure);
+    const { forgetProviderPerson } = await import('../../lib/access-provider/sign-in');
+    vi.mocked(service.forget).mockRejectedValueOnce(new Error('unreachable'));
+    await expect(forgetProviderPerson('pulsello', { providerId: 'pulsello', userId: 'u1' })).rejects.toMatchObject({ body: { code: 'access_provider_unavailable' } });
+    // Another provider's account, or no provider bound, asks nothing.
+    vi.mocked(service.forget).mockClear();
+    await forgetProviderPerson('pulsello', { providerId: 'github', userId: 'u1' });
+    expect(service.forget).not.toHaveBeenCalled();
+    await forgetProviderPerson('pulsello', { id: 'u1' });
+    expect(service.forget).toHaveBeenCalledWith({ user_id: 'u1' });
+  });
+
+  it('reads the description only from a successful answer', async () => {
+    const { service } = fakeProvider(() => organizations());
+    service.describe = async () => ({ ok: false, error: { code: 'provider_unavailable', status: 503, message: 'down' } });
+    await bind(service);
+    const { accessProviderDescription } = await import('../../lib/access-provider');
+    expect(await accessProviderDescription()).toBeNull();
   });
 });
 

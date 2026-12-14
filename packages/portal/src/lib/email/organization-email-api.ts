@@ -1,6 +1,7 @@
 import type { AstroCookies } from 'astro';
-import { paths, type Member, type SiteApiKey } from '@typeroll/shared';
+import { paths, type SiteApiKey } from '@typeroll/shared';
 import { getStore } from '../datastore';
+import { accessDecisions } from '../access-provider';
 import { json, requireFullSession } from '../access';
 import { apiError, apiResponse, requireAnyApiKey, requireApiOwnerAuthority, withApiIdentity } from '../api-auth';
 import { organizationMembership } from '../organization-session';
@@ -29,8 +30,9 @@ export async function organizationEmailApiOwner(request: Request) {
   else {
     const key = await getStore().getDoc<SiteApiKey & { created_by_org_id?: string }>(paths.orgApiKey(ctx.tokenOrgId, ctx.keyPrefix));
     if (key && (!key.created_by_org_id || key.created_by_org_id === ctx.tokenOrgId)) {
-      const members = await getStore().listDocs<Member>(paths.members(ctx.tokenOrgId), { filters: [{ field: 'role', op: '==', value: 'owner' }], limit: 1000 });
-      owner = members.some(member => member.id === key.created_by || !!member.email && member.email.toLowerCase() === key.created_by?.toLowerCase());
+      // The key's creator must be an owner now, as access decides it (Core's members or an external provider's).
+      const owners = (await accessDecisions().organizationPeople(ctx.tokenOrgId)).filter(person => person.role === 'owner');
+      owner = owners.some(person => person.user_id === key.created_by || !!person.email && person.email.toLowerCase() === key.created_by?.toLowerCase());
     }
   }
   return owner ? guard : { ok: false as const, response: apiError(REFUSAL, 403) };

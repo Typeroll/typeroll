@@ -29,7 +29,7 @@ import { genericOAuth, type GenericOAuthConfig } from 'better-auth/plugins/gener
 import { createRemoteJWKSet } from 'jose';
 import { getStore, type ReadWriteStore } from '../datastore';
 import { sendAccountMail, verificationMail, passwordResetMail, existingAccountSignUpMail } from './account-mail';
-import { handOverProviderSignIn } from '../access-provider/sign-in';
+import { forgetProviderPerson, handOverProviderSignIn } from '../access-provider/sign-in';
 import { firebaseScryptParamsFromEnv, isFirebaseScryptHash, verifyFirebaseScrypt } from './firebase-scrypt';
 import { consumeRateLimit, storeAdapter, storeRateLimitStorage } from './store-adapter';
 import { reservePasswordAttempt, returnPasswordAttempt } from './password-attempts';
@@ -279,6 +279,8 @@ export function portalAuthOptions(config: PortalAuthConfig) {
           // as null too, so a new account's answer has the same keys.
           before: async (user) => ({ data: { ...user, image: user.image ?? null } }),
         },
+        // An external access provider lets go of the person before their account is deleted.
+        delete: { before: async (user) => { await forgetProviderPerson(config.oidc?.providerId, { id: user.id }); } },
       },
       account: {
         create: {
@@ -290,6 +292,8 @@ export function portalAuthOptions(config: PortalAuthConfig) {
             return { data: withoutProviderTokens(account) };
           },
         },
+        // Removing the OpenID Connect link (claimUnconfirmedAccount) first removes it at the access provider.
+        delete: { before: async (account) => { await forgetProviderPerson(config.oidc?.providerId, account); } },
         update: {
           // Every provider sign-in brings fresh tokens; none is kept (an
           // external access provider receives them first).

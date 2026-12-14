@@ -10,15 +10,16 @@
 
 import { isOrganizationRole, paths, type MemberRole, type Organization, type Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
+import { PORTAL_AUTH_PREFIX } from '../identity/constants';
 import type { OrganizationChoice } from '../organization-session';
 import type { ResolvedSiteMembership } from '../site-member-access';
 import {
   ACCESS_PROVIDER_API, ACCESS_PROVIDER_VERSION,
-  type AccessGroup, type AccessProviderDescription, type AccessProviderMethods, type AccessResult, type PersonAccess,
+  type AccessGroup, type AccessMember, type AccessProviderDescription, type AccessProviderMethods, type AccessResult, type PersonAccess,
 } from './contract';
 import { CREATE_GRANT, externalSiteGrant, internalSiteGrant, knownCapabilities } from './capabilities';
 import { AccessProviderFailure } from './errors';
-import type { AccessDecisions, OrganizationSiteGrant, SiteCreationDecision } from './index';
+import type { AccessDecisions, OrganizationPerson, OrganizationSiteGrant, SiteCreationDecision } from './index';
 
 /** How long a person's access is reused. Providers may ask for at most a minute. */
 export const ACCESS_CACHE_MS = 30_000;
@@ -39,12 +40,14 @@ type SiteDoc = Site & { id: string };
 const implementations = new WeakMap<AccessProviderMethods, AccessDecisions>();
 const cache = new Map<string, { expires: number; value: Known }>();
 const pending = new Map<string, Promise<Known>>();
+const peopleCache = new Map<string, { expires: number; value: OrganizationPerson[] }>();
 let description: { service: AccessProviderMethods; value: Promise<AccessProviderDescription | null> } | null = null;
 
 /** Tests: forget every cached answer. */
 export function _resetExternalAccessForTests(): void {
   cache.clear();
   pending.clear();
+  peopleCache.clear();
   description = null;
 }
 
@@ -53,8 +56,9 @@ export function externalAccessDescription(service: AccessProviderMethods): Promi
   if (description?.service !== service) {
     description = {
       service,
-      value: Promise.resolve().then(() => service.describe()).then(value =>
-        value?.api === ACCESS_PROVIDER_API && value.version === ACCESS_PROVIDER_VERSION ? value : null).catch(() => null),
+      value: Promise.resolve().then(() => service.describe()).then(result =>
+        result?.ok === true && result.value?.api === ACCESS_PROVIDER_API && result.value.version === ACCESS_PROVIDER_VERSION ? result.value : null)
+        .catch(() => null),
     };
   }
   return description.value;
@@ -157,7 +161,80 @@ function createExternalAccess(service: AccessProviderMethods): AccessDecisions {
       }
       return { allowed: true, group: group.id };
     },
+    organizationPeople: async (orgId, options = {}) => {
+      if (!ID.test(orgId) || (options.group && !ID.test(options.group))) return [];
+      const acting = options.actingUserId && ID.test(options.actingUserId) ? options.actingUserId : undefined;
+      // An answer read with one person's authority is theirs; without one it is shared.
+      const key = JSON.stringify([orgId, options.group ?? null, acting ?? null]);
+      const hit = peopleCache.get(key);
+      if (hit && hit.expires > Date.now()) return hit.value;
+      const value = await people(service, orgId, options.group || undefined, acting);
+      if (peopleCache.size >= CACHE_LIMIT) peopleCache.delete(peopleCache.keys().next().value!);
+      peopleCache.set(key, { expires: Date.now() + ACCESS_CACHE_MS, value });
+      return value;
+    },
+    forget: async userId => {
+      if (!ID.test(userId)) return;
+      let result: AccessResult<{ forgotten: boolean }>;
+      try {
+        result = await service.forget({ user_id: userId });
+      } catch (error) {
+        console.error(JSON.stringify({ event: 'access_provider_unreachable', error: error instanceof Error ? error.message.slice(0, 300) : 'unknown' }));
+        throw AccessProviderFailure.unavailable();
+      }
+      if (result?.ok !== true) {
+        console.error(JSON.stringify({ event: 'access_provider_refused', code: result?.ok === false ? String(result.error?.code).slice(0, 80) : 'invalid_response' }));
+        throw AccessProviderFailure.unavailable();
+      }
+      cache.delete(userId);
+      peopleCache.clear();
+    },
   };
+}
+
+/**
+ * The provider's people of an Organization, joined to accounts in this deployment. Email addresses come from
+ * Core's own accounts, never from the provider, and only for an active account with a confirmed address; people
+ * who never signed in here are left out. A failure throws, like an access question.
+ */
+async function people(service: AccessProviderMethods, orgId: string, group: string | undefined, acting: string | undefined): Promise<OrganizationPerson[]> {
+  let result: AccessResult<{ members: AccessMember[] }>;
+  try {
+    result = await service.members({ organization_id: orgId, ...(group ? { group_id: group } : {}), ...(acting ? { acting_user_id: acting } : {}) });
+  } catch (error) {
+    console.error(JSON.stringify({ event: 'access_provider_unreachable', error: error instanceof Error ? error.message.slice(0, 300) : 'unknown' }));
+    throw AccessProviderFailure.unavailable();
+  }
+  if (result?.ok !== true || !Array.isArray(result.value?.members)) {
+    console.error(JSON.stringify({ event: 'access_provider_refused', code: result?.ok === false ? String(result.error?.code).slice(0, 80) : 'invalid_response' }));
+    throw AccessProviderFailure.unavailable();
+  }
+  const seen = new Set<string>();
+  const entries = result.value.members.filter(member => member && typeof member.user_id === 'string' && ID.test(member.user_id)
+    && !seen.has(member.user_id) && seen.add(member.user_id));
+  const accounts = await Promise.all(entries.map(member =>
+    getStore().getDoc<{ email?: unknown; name?: unknown; emailVerified?: unknown; disabled?: unknown }>(`${PORTAL_AUTH_PREFIX}_user/${member.user_id}`)));
+  const out: OrganizationPerson[] = [];
+  entries.forEach((member, index) => {
+    const account = accounts[index];
+    if (!account || account.disabled === true) return;
+    const role = isOrganizationRole(member.role) ? member.role : null;
+    // Without a group the question is who has a role in the Organization itself.
+    if (group === undefined && role === null) return;
+    const name = typeof member.name === 'string' && member.name.trim() ? member.name.trim().slice(0, 200)
+      : typeof account.name === 'string' && account.name ? account.name : null;
+    const email = account.emailVerified === true && typeof account.email === 'string' && account.email.includes('@') ? account.email : null;
+    const entry: OrganizationPerson = { user_id: member.user_id!, email, display_name: name, role, joined_at: null };
+    if (group !== undefined) {
+      const internal = member.group?.internal === true;
+      // As for access: `create` and `admin` are for people who work for the Organization.
+      const capabilities = knownCapabilities(member.group?.capabilities)
+        .filter(capability => internal || (capability !== CREATE_GRANT && capability !== 'typeroll.site.admin'));
+      entry.group = { internal, capabilities };
+    }
+    out.push(entry);
+  });
+  return out;
 }
 
 /** The group a Site belongs to for this person: its own, or the Organization's default. */

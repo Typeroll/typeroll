@@ -11,7 +11,7 @@
 import { APIError } from 'better-auth/api';
 import { decryptOAuthToken } from 'better-auth/oauth2';
 import { decodeJwt } from 'jose';
-import { boundAccessProvider } from './index';
+import { accessDecisions, boundAccessProvider } from './index';
 
 export const ACCESS_PROVIDER_SIGN_IN_FAILED = 'access_provider_unavailable';
 
@@ -79,6 +79,24 @@ export async function handOverProviderSignIn(oidcProviderId: string | undefined,
   if (result?.ok !== true) {
     console.error(JSON.stringify({ event: 'access_provider_sign_in_refused', code: result?.ok === false ? String(result.error?.code).slice(0, 80) : 'invalid_response' }));
     throw failed('Your access cannot be set up right now. Try signing in again in a moment.');
+  }
+}
+
+/**
+ * Before Core removes a person's link to the OpenID Connect provider (that account, or the whole user), the bound
+ * access provider forgets the person, so their access cannot pass to whoever holds the Core account afterwards
+ * (claimUnconfirmedAccount). The removal fails when the provider cannot confirm it.
+ */
+export async function forgetProviderPerson(oidcProviderId: string | undefined, removed: { providerId?: unknown; userId?: unknown } | { id?: unknown }): Promise<void> {
+  if (!boundAccessProvider()) return;
+  const userId = 'providerId' in removed
+    ? (oidcProviderId && removed.providerId === oidcProviderId && typeof removed.userId === 'string' ? removed.userId : null)
+    : typeof (removed as { id?: unknown }).id === 'string' ? (removed as { id: string }).id : null;
+  if (!userId) return;
+  try {
+    await accessDecisions().forget(userId);
+  } catch {
+    throw failed('This account cannot be changed right now. Try again in a moment.');
   }
 }
 

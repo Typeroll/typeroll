@@ -36,8 +36,9 @@
 
 import crypto from 'node:crypto';
 import { paths } from '@typeroll/shared';
-import type { Member, SiteApiKey } from '@typeroll/shared';
+import type { SiteApiKey } from '@typeroll/shared';
 import { getStore } from './datastore';
+import { accessDecisions } from './access-provider';
 import { organizationMembership } from './organization-session';
 import { accountAllowsDelegatedAccess } from './identity/account-standing';
 
@@ -375,9 +376,10 @@ export async function recordKeyUse(
   }
 }
 
+/** Email addresses of the Organization's people, as access decides them (Core's members or an external provider's). */
 async function memberEmails(orgId: string): Promise<Set<string>> {
-  const members = await getStore().listDocs<Member>(paths.members(orgId));
-  return new Set(members.map((member) => String(member.email ?? '').trim().toLowerCase()).filter(Boolean));
+  const people = await accessDecisions().organizationPeople(orgId);
+  return new Set(people.map((person) => String(person.email ?? '').trim().toLowerCase()).filter(Boolean));
 }
 
 /**

@@ -23,7 +23,7 @@ import type { MemberRole, Site, SiteCapability, SharePermission } from '@typerol
 import type { OrganizationChoice } from '../organization-session';
 import type { ResolvedSiteMembership } from '../site-member-access';
 import type { OwnerOrgAccess } from '../member-role';
-import type { AccessProviderDescription, AccessProviderMethods } from './contract';
+import type { AccessCapability, AccessProviderDescription, AccessProviderMethods } from './contract';
 import { builtInAccess } from './built-in';
 import { externalAccess, externalAccessDescription } from './external';
 
@@ -41,6 +41,20 @@ export interface OrganizationSiteGrant {
    * (lib/site-authority.ts).
    */
   capabilities?: SiteCapability[];
+}
+
+/** A person of an Organization, for display and email. Never an access decision. */
+export interface OrganizationPerson {
+  user_id: string;
+  /** From the person's account in this deployment (or, built in, their member record). */
+  email: string | null;
+  display_name: string | null;
+  /** Their role in the Organization; null for someone who only holds capabilities in a group. */
+  role: MemberRole | null;
+  /** When they joined, where known (built in); null with an external provider. */
+  joined_at: string | null;
+  /** With a group: whether they work for the Organization there, and their capabilities in it. */
+  group?: { internal: boolean; capabilities: AccessCapability[] };
 }
 
 export type SiteCreationDecision =
@@ -74,6 +88,14 @@ export interface AccessDecisions {
   memberSite(userId: string, siteId: string, ownerOrgId?: string): Promise<ResolvedSiteMembership | null>;
   /** Whether the person (null: an Organization API key) may create a Site in `orgId`, and in which group. */
   siteCreation(userId: string | null, orgId: string): Promise<SiteCreationDecision>;
+  /**
+   * The Organization's people for display and email: without `group`, those with a role in the Organization;
+   * with `group` (a Site's `access_group`, '' for the default), those holding capabilities there. Built in,
+   * `group` is ignored. `actingUserId` is the person Core asks for, when there is one.
+   */
+  organizationPeople(orgId: string, options?: { group?: string; actingUserId?: string | null }): Promise<OrganizationPerson[]>;
+  /** Core no longer links `userId` to the provider; resolves only when the provider has let go. */
+  forget(userId: string): Promise<void>;
 }
 
 let binding: (() => AccessProviderMethods | null | undefined) | null = null;

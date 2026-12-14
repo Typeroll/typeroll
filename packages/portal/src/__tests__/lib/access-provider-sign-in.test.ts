@@ -24,7 +24,9 @@ let handed: AccessSignIn[];
 let refuse: boolean;
 
 const service: AccessProviderMethods = {
-  describe: async () => ({ api: ACCESS_PROVIDER_API, version: ACCESS_PROVIDER_VERSION, name: 'Example Accounts', manage_url: null }),
+  describe: async () => ({ ok: true, value: { api: ACCESS_PROVIDER_API, version: ACCESS_PROVIDER_VERSION, name: 'Example Accounts', manage_url: null } }),
+  members: async () => ({ ok: true, value: { members: [] } }),
+  forget: async () => ({ ok: true, value: { forgotten: true } }),
   signedIn: async input => {
     handed.push(input);
     return refuse ? { ok: false, error: { code: 'provider_unavailable', status: 503, message: 'down' } } : { ok: true, value: { stored: true } };

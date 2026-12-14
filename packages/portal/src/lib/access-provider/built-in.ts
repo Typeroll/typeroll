@@ -31,4 +31,13 @@ export const builtInAccess: AccessDecisions = {
     : builtInResolveSiteMembershipAt(userId, ownerOrgId, siteId),
   // Every member of the Organization may create a Site in it.
   siteCreation: async () => ({ allowed: true, group: null }),
+  organizationPeople: async orgId => (await getStore().listDocs<Member>(paths.members(orgId))).map(member => ({
+    user_id: member.id,
+    email: typeof member.email === 'string' && member.email ? member.email : null,
+    display_name: member.display_name ?? null,
+    role: member.role as MemberRole,
+    // A missing date stays unparsable, as the notices have always read it.
+    joined_at: member.joined_at ?? '',
+  })),
+  forget: async () => {},
 };

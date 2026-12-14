@@ -19,9 +19,16 @@
 //
 // Sign-in stays with Core (password, GitHub, or OpenID Connect sign-in,
 // lib/identity/portal-auth.ts). After a person signs in through OpenID
-// Connect, Core hands the provider tokens to `signedIn` and keeps none of
-// them; a provider that needs to act for the person later (for example when
-// the person's MCP connection is used) keeps what it needs itself.
+// Connect, Core hands the sign-in to `signedIn` and keeps none of the
+// provider's tokens. The provider records which of its accounts the person
+// is; it answers `access` later, when the person is not signing in (for
+// example when their MCP connection is used), with that record and its own
+// credentials. When Core removes that link (the OpenID Connect account or the
+// whole user is deleted), it calls `forget` first.
+//
+// `members` lists an Organization's people for display and email: who to
+// notify, who may change DNS, whose API key this is. It is not an access
+// decision; Core decides access only with `access`.
 //
 // Every value crossing the binding is plain data. Every method answers with
 // an envelope instead of throwing, because Workers RPC keeps only an error's
@@ -116,6 +123,31 @@ export interface PersonAccess {
   organizations: AccessOrganization[];
 }
 
+export interface AccessMembersQuery {
+  /** Core's Organization id. */
+  organization_id: string;
+  /**
+   * One access group: the people holding capabilities in it, with them. Without it: the people with a role
+   * in the Organization itself (owners, administrators, builders and editors).
+   */
+  group_id?: string;
+  /** The person on whose behalf Core asks, when there is one. A provider may read with that person's authority. */
+  acting_user_id?: string;
+}
+
+export interface AccessMember {
+  /** Core's user id, when the person has signed in to this deployment; null otherwise. Core leaves those out. */
+  user_id: string | null;
+  /** The person's stable account id at the provider (the ID token's `sub`). */
+  subject: string;
+  /** For display only. Core takes email addresses from its own accounts, never from here. */
+  name: string | null;
+  /** As in AccessOrganization.role. */
+  role: 'owner' | 'admin' | 'builder' | 'editor' | null;
+  /** With `group_id`: the person's place in that group. */
+  group?: { internal: boolean; capabilities: AccessCapability[] };
+}
+
 export interface AccessProviderDescription {
   api: typeof ACCESS_PROVIDER_API;
   version: number;
@@ -141,11 +173,18 @@ export type AccessResult<T> = { ok: true; value: T } | { ok: false; error: Acces
 
 /** The RPC surface of the provider's `AccessProvider` entrypoint. */
 export interface AccessProviderMethods {
-  describe(): Promise<AccessProviderDescription>;
+  describe(): Promise<AccessResult<AccessProviderDescription>>;
   /** A person signed in through the external OpenID Connect provider. Idempotent. */
   signedIn(input: AccessSignIn): Promise<AccessResult<{ stored: boolean }>>;
   /** The person's Organizations, groups and capabilities, as of now. */
   access(person: AccessPerson): Promise<AccessResult<PersonAccess>>;
+  /** An Organization's people for display and email (AccessMembersQuery), as of now. */
+  members(query: AccessMembersQuery): Promise<AccessResult<{ members: AccessMember[] }>>;
+  /**
+   * Core no longer links this user to the provider: drop what `signedIn` recorded for them, so `access` answers
+   * `sign_in_required` until they sign in again. Idempotent; Core does not remove the link unless it succeeds.
+   */
+  forget(person: AccessPerson): Promise<AccessResult<{ forgotten: boolean }>>;
 }
 
-export const ACCESS_PROVIDER_METHOD_NAMES = ['describe', 'signedIn', 'access'] as const satisfies ReadonlyArray<keyof AccessProviderMethods>;
+export const ACCESS_PROVIDER_METHOD_NAMES = ['describe', 'signedIn', 'access', 'members', 'forget'] as const satisfies ReadonlyArray<keyof AccessProviderMethods>;

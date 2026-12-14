@@ -413,7 +413,8 @@ password sign-in off; without one, nobody can sign in.
 
 ## External access provider
 
-Available in Core 0.3.128 and later. By default Typeroll decides who may do
+Available in Core releases whose release manifest names
+`access_provider_version`. By default Typeroll decides who may do
 what from its own records: Organization members and roles, Site shares, site
 members and invitations. A deployment can instead let another service decide,
 for example an account system that already manages its customers'
@@ -437,7 +438,7 @@ alike, which calls the REST API.
 
 ### The contract
 
-The entrypoint implements three methods. Every answer is an envelope,
+The entrypoint implements five methods. Every answer is an envelope,
 `{ ok: true, value }` or `{ ok: false, error: { code, status, message,
 retryable? } }`; return refusals rather than throwing them, since an error
 crossing a service binding keeps only its message. The types are in
@@ -446,15 +447,20 @@ names the contract's version as `access_provider_version` (now `1`).
 
 | Method                | Input and answer                                                                                                                                                                                                                                                       |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `describe()`          | `{ api: "typeroll-access-provider", version: 1, name, manage_url }`, returned directly. `name` and `manage_url` (HTTPS or `null`) appear where Typeroll points people to manage members. Another `api` or `version` counts as no description.                          |
+| `describe()`          | `{ api: "typeroll-access-provider", version: 1, name, manage_url }`. `name` and `manage_url` (HTTPS or `null`) appear where Typeroll points people to manage members. A refusal, or another `api` or `version`, counts as no description.                              |
 | `signedIn(input)`     | Called once for every OpenID Connect sign-in, before the sign-in completes: `{ user_id, provider_id, subject, email, tokens: { access_token, refresh_token, access_token_expires_at, scope } }`. Answer `{ stored: boolean }`. A refusal or failure fails the sign-in. |
 | `access({ user_id })` | The person's access: `{ organizations: [{ id, name, role, groups: [{ id, name, default, internal, capabilities }] }] }`. Answer `sign_in_required` when the person has to sign in again; any other refusal means the provider cannot answer.                           |
+| `members(query)`      | An Organization's people for display and email: `{ organization_id, group_id?, acting_user_id? }`, answer `{ members: [{ user_id, subject, name, role, group? }] }`. See below.                                                                                          |
+| `forget({ user_id })` | Typeroll is about to remove the person's link to the identity provider (that sign-in account, or the whole Typeroll account). Drop what `signedIn` recorded; answer `{ forgotten: boolean }`. Idempotent. A refusal stops the removal.                                  |
 
 `user_id` is Typeroll's account id. `subject` is the identity provider's
 `sub`, and `scope` is space-separated. Typeroll keeps none of the tokens it
-hands over: a provider that needs to act for the person later, for example to
-call its own API when an MCP connection is used without a browser, stores and
-refreshes them itself.
+hands over. `access` is also asked when the person is not signing in, for
+example when their MCP connection is used without a browser, so the provider
+records who the person is at `signedIn` and answers later with its own
+credentials (or with tokens it stores itself). `forget` lets go of that
+record: otherwise whoever holds the Typeroll account after the link is removed
+could inherit the person's access.
 
 In `access`:
 
@@ -477,6 +483,19 @@ Typeroll keeps an answer for 30 seconds per person in each Worker instance, so
 a change at the provider takes effect within about half a minute. Failures
 are not kept.
 
+`members` answers who to notify and who to show; it never decides access.
+Without `group_id` it lists the people with a `role` in the Organization; with
+`group_id` (a Site's group) those holding capabilities there, each with
+`group: { internal, capabilities }`. `acting_user_id` names the person Typeroll
+asks for, when there is one. `user_id` is the Typeroll account id when the
+person has signed in here, otherwise `null`; Typeroll leaves those out. Email
+addresses come from Typeroll's own accounts (confirmed addresses only), never
+from the provider. Typeroll uses it for: trial and access notices to owners and
+administrators, incoming site transfer mail, the list of people who may change
+a Site's DNS, the owner check of the Organization email API, and attributing
+older API keys to their creator. Answers are kept for 30 seconds; a failure
+fails the operation.
+
 ### Capabilities
 
 | Capability              | What it allows in Typeroll                                                                     |
@@ -495,6 +514,11 @@ Publishing, DNS and form submissions need their own capability, also with
 capability does not apply. For an external group (`internal: false`), `admin`
 and `create` are ignored, and the person gets the site member role `builder`
 (write and design), `editor` (write) or `viewer` (read).
+
+How a provider derives `role` is its own decision; Typeroll only reads it.
+Typeroll Cloud with Pulsello, for example, makes the Pulsello organization
+owner `owner`, and an internal member whose profile in the organization's
+default workspace is Typeroll's `admin`, `builder` or `editor` gets that role.
 
 A new Site is created in the creator's default group when it grants
 `typeroll.site.create`, otherwise in the first group that does; without one,
