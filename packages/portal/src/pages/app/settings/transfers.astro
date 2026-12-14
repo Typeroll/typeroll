@@ -12,6 +12,7 @@ import { getSession } from '../../../lib/auth';
 import { organizationMembership } from '../../../lib/organization-session';
 import { getSiteTransfer, listSiteTransfers } from '../../../lib/site-transfer/service';
 import { roleCanManageOrganization } from '@typeroll/shared';
+import { accessProviderDescription, externalAccessActive } from '../../../lib/access-provider';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
 const session = await getSession(Astro.cookies);
@@ -19,9 +20,13 @@ if (!session) return Astro.redirect('/login');
 const orgId = session.orgId;
 if (!orgId) return Astro.redirect('/onboarding');
 const membership = await organizationMembership(session.userId, orgId);
-if (!roleCanManageOrganization(membership?.role)) return Astro.redirect('/app/settings/members');
+const manager = roleCanManageOrganization(membership?.role);
+// Built in, others go to the members page as before. With an external access provider that page only says
+// "Managed elsewhere", so say who can act here and where roles are managed instead.
+if (!manager && !externalAccessActive()) return Astro.redirect('/app/settings/members');
+const provider = manager ? null : await accessProviderDescription();
 
-const transfers = await listSiteTransfers(orgId);
+const transfers = manager ? await listSiteTransfers(orgId) : [];
 const open = new Set(['pending', 'executing']);
 // Details (requirements, whether the site still matches) for the open ones.
 const details = new Map<string, Record<string, any>>();
@@ -56,7 +61,16 @@ const lists = (inventory: any) => [
     </div>
   </div>
 
-  {transfers.length === 0 && <section class="card" style="max-width: 860px;"><p class="muted text-sm" style="margin: 0;">No site transfers yet.</p></section>}
+  {!manager && (
+    <section class="card" style="max-width: 860px;" data-transfers-not-allowed>
+      <p style="margin: 0 0 6px;">Only owners and administrators of this Organization see and accept its site transfers.</p>
+      <p class="muted text-sm" style="margin: 0;">
+        Roles are managed in {provider?.name ?? 'your identity provider'}.
+        {provider?.manage_url && <> Ask an owner, or <a href={provider.manage_url} rel="noopener">open {provider.name}</a> to check your role.</>}
+      </p>
+    </section>
+  )}
+  {manager && transfers.length === 0 && <section class="card" style="max-width: 860px;"><p class="muted text-sm" style="margin: 0;">No site transfers yet.</p></section>}
 
   <div class="stack" style="max-width: 860px;">
     {transfers.map(transfer => {
