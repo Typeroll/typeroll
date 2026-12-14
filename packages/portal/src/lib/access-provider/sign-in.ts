@@ -8,12 +8,14 @@
 // them fails the sign-in: otherwise the person would be signed in with access
 // that cannot be checked. The provider's answer may name Organizations the
 // person works in that this deployment does not have yet; Core creates them
-// (./organizations.ts) before the sign-in completes.
+// (./organizations.ts) before the sign-in completes, but only when the
+// provider decides access (mode `enforce`): in the mode `link` Core's own
+// Organizations and members still decide, so they are left alone.
 
 import { APIError } from 'better-auth/api';
 import { decryptOAuthToken } from 'better-auth/oauth2';
 import { decodeJwt } from 'jose';
-import { linkedAccessProvider } from './index';
+import { accessProviderMode, linkedAccessProvider } from './index';
 import { externalAccess, forgetCachedAccess } from './external';
 import { ensureProviderOrganizations } from './organizations';
 
@@ -87,6 +89,11 @@ export async function handOverProviderSignIn(oidcProviderId: string | undefined,
   }
   const organizations = (result.value as { organizations?: unknown } | undefined)?.organizations;
   if (organizations === undefined) return;
+  if (accessProviderMode() !== 'enforce') {
+    // Linking only: Core's own records decide, and an Organization created here now would have no members.
+    console.warn(JSON.stringify({ event: 'access_provider_organizations_ignored', reason: 'link_mode', user_id: userId }));
+    return;
+  }
   try {
     const outcome = await ensureProviderOrganizations(oidcProviderId, userId, organizations);
     if (outcome.created.length) forgetCachedAccess(userId);

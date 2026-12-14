@@ -26,7 +26,9 @@
 // credentials. When Core removes that link (the OpenID Connect account or the
 // whole user is deleted), it calls `forget` first. `signedIn` may also name
 // Organizations the person works in that this deployment does not have yet
-// (for example after they signed up at the provider); Core creates them.
+// (for example after they signed up at the provider); Core creates them
+// when the provider decides access (ACCESS_PROVIDER_MODE `enforce`, the
+// default). In the mode `link` Core calls only `signedIn` and `forget`.
 //
 // `members` lists an Organization's people for display and email: who to
 // notify, who may change DNS, whose API key this is. It is not an access

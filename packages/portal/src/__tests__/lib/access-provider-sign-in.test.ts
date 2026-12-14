@@ -328,6 +328,20 @@ describe('Organizations named by the provider at sign-in', () => {
     expect(await organization('later-org')).toMatchObject({ name: 'Later', created_by_access_provider: true });
   });
 
+  it('creates nothing in the mode link, where Core\'s own Organizations still decide, and the sign-in continues', async () => {
+    vi.stubEnv('ACCESS_PROVIDER_MODE', 'link');
+    try {
+      answer = { stored: true, organizations: [{ id: 'linked-only', name: 'Linked only' }] };
+      const browser = new Browser(portalAuth().handler);
+      await providerSignIn(browser, { sub: 'person-26', email: 'link@example.test', email_verified: true });
+      expect(handed).toHaveLength(1);
+      expect(await sessionUser(browser)).not.toBeNull();
+      expect(await organization('linked-only')).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('creates nothing without a bound provider', async () => {
     setAccessProviderRuntime(null);
     answer = { stored: true, organizations: [{ id: 'never', name: 'Never' }] };
