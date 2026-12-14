@@ -21,6 +21,8 @@
 //                                (prompt=create at the provider; off by default)
 //   AUTH_PASSWORD_SIGNUP=off     no new password accounts
 //   AUTH_PASSWORD_SIGNIN=off     no password sign-in, sign-up, reset or change
+//   (an access provider in ACCESS_PROVIDER_MODE=enforce makes sign-in
+//   provider-only whatever these say: provider-only.ts)
 //   ACCOUNT_EMAIL                provider for confirmation and reset mail
 //   LEGACY_FIREBASE_SCRYPT       only while imported Firebase hashes remain
 
@@ -32,6 +34,8 @@ import { createRemoteJWKSet } from 'jose';
 import { getStore, type ReadWriteStore } from '../datastore';
 import { sendAccountMail, verificationMail, passwordResetMail, existingAccountSignUpMail } from './account-mail';
 import { forgetProviderPerson, handOverProviderSignIn } from '../access-provider/sign-in';
+import { boundAccessProvider } from '../access-provider';
+import { closedAuthRoute, signInModeFor, type SignInMode } from './provider-only';
 import { firebaseScryptParamsFromEnv, isFirebaseScryptHash, verifyFirebaseScrypt } from './firebase-scrypt';
 import { consumeRateLimit, storeAdapter, storeRateLimitStorage } from './store-adapter';
 import { reservePasswordAttempt, returnPasswordAttempt } from './password-attempts';
@@ -154,6 +158,30 @@ function switchedOn(name: string, value: string | undefined, fallback = true): b
   throw new Error(`${name} must be on or off`);
 }
 
+/**
+ * How people sign in here (provider-only.ts): provider-only while an external access provider decides
+ * access (ACCESS_PROVIDER_MODE=enforce), and then a misconfiguration without OpenID Connect sign-in or
+ * accounts; otherwise standard. A configuration that cannot be read counts as a misconfiguration, so it
+ * never falls back to passwords.
+ */
+export function signInMode(env: Record<string, string | undefined> = process.env): SignInMode {
+  try {
+    if (!boundAccessProvider()) return { kind: 'standard' };
+    return signInModeFor(true, isIdentityConfigured(env) ? oidcSignInConfig(env) : null);
+  } catch (error) {
+    return { kind: 'misconfigured', message: `Sign-in is unavailable: ${error instanceof Error ? error.message : 'the sign-in configuration cannot be read'}.` };
+  }
+}
+
+/** The sign-in mode of an instance configured with `oidc`; a mode that cannot be read closes sign-in. */
+function instanceSignInMode(oidc: OidcSignInConfig | undefined): SignInMode {
+  try {
+    return signInModeFor(!!boundAccessProvider(), oidc);
+  } catch (error) {
+    return { kind: 'misconfigured', message: `Sign-in is unavailable: ${error instanceof Error ? error.message : 'the sign-in configuration cannot be read'}.` };
+  }
+}
+
 /** Default scrypt for new hashes; Firebase's modified scrypt only for imported ones. */
 export async function verifyAccountPassword({ hash, password }: { hash: string; password: string }): Promise<boolean> {
   if (isFirebaseScryptHash(hash)) return verifyFirebaseScrypt(hash, password, firebaseScryptParamsFromEnv());
@@ -255,8 +283,9 @@ export function portalAuthOptions(config: PortalAuthConfig) {
     },
     // Better Auth serves this route to browsers although the portal never uses it: it would check
     // passwords outside the shared budget (password-attempts.ts). Without password sign-in
-    // (AUTH_PASSWORD_SIGNIN=off) the password routes answer 404 too; existing sessions stay.
-    disabledPaths: ['/verify-password', ...passwordSignIn ? [] : PASSWORD_PATHS],
+    // (AUTH_PASSWORD_SIGNIN=off) the password routes answer 404 too (hooks.before, after provider-only
+    // sign-in has answered them with its own refusal); existing sessions stay.
+    disabledPaths: ['/verify-password'],
     plugins: config.oidc ? [externalOidc(config.oidc, config.oidcDiscoveryTimeoutMs ?? OIDC_DISCOVERY_TIMEOUT_MS)] : [],
     rateLimit: {
       enabled: true,
@@ -325,12 +354,28 @@ export function portalAuthOptions(config: PortalAuthConfig) {
       // Changing the password checks the current one: the same budget as
       // confirming it (password-attempts.ts). Storage failure refuses.
       before: createAuthMiddleware(async ctx => {
+        // Provider-only sign-in (provider-only.ts): only the OpenID Connect provider's redirect flow and
+        // the routes of existing sessions stay open, decided on every request because the access
+        // provider is a runtime binding.
+        const mode = instanceSignInMode(config.oidc);
+        const provider = ctx.path === '/callback/:id' ? (ctx.params as { id?: unknown } | undefined)?.id : (ctx.body as { provider?: unknown } | undefined)?.provider;
+        const callbackURL = (ctx.query as { callbackURL?: unknown } | undefined)?.callbackURL;
+        const closed = closedAuthRoute(mode, { path: ctx.path, provider, callbackURL });
+        if (closed) {
+          if (closed.redirect) throw ctx.redirect(`${origin}${closed.redirect}`);
+          throw new APIError(closed.status === 503 ? 'SERVICE_UNAVAILABLE' : 'FORBIDDEN', { code: closed.code, message: closed.message });
+        }
+        if (!passwordSignIn && PASSWORD_PATHS.includes(ctx.path)) throw new APIError('NOT_FOUND');
+        if (ctx.path === '/unlink-account' && mode.kind === 'provider_only') {
+          await refuseUnlinkingLastProvider(ctx, mode.providerId);
+          return;
+        }
         // Only the redirect flow (state, PKCE and nonce) signs in or links a
         // provider account; an ID token posted on its own proves none of them.
         if ((ctx.path === '/sign-in/social' || ctx.path === '/link-social') && (ctx.body as { idToken?: unknown } | undefined)?.idToken !== undefined) {
           throw new APIError('BAD_REQUEST', { code: 'ID_TOKEN_SIGN_IN_NOT_SUPPORTED', message: 'Sign in through the provider.' });
         }
-        if (ctx.path === '/sign-in/social' || ctx.path === '/link-social') refuseAuthorizationParams(config.oidc, ctx.path, ctx.body);
+        if (ctx.path === '/sign-in/social' || ctx.path === '/link-social') refuseAuthorizationParams(config.oidc, ctx.path, ctx.body, mode.kind === 'provider_only');
         if (ctx.path === '/unlink-account' && !passwordSignIn) {
           await refuseUnlinkingLastProvider(ctx);
           return;
@@ -374,23 +419,27 @@ export function portalAuthOptions(config: PortalAuthConfig) {
 /**
  * Better Auth adds a request's `additionalParams` to the provider's authorization request, after the configured
  * ones, so a caller could replace the OpenID Connect provider's `resource` or ask for another `prompt`. For that
- * provider only `{ prompt: 'create' }` passes, and only to sign in (not to link) with OIDC_SIGNIN_SIGNUP on.
- * Other providers are unchanged.
+ * provider only two pass, and only to sign in (not to link): `{ prompt: 'create' }` with OIDC_SIGNIN_SIGNUP on,
+ * and, with provider-only sign-in only, `{ prompt: 'login' }`, which asks the person to sign in again (sent
+ * before a credential is created after an older sign-in). Other providers are unchanged.
  */
-function refuseAuthorizationParams(oidc: OidcSignInConfig | undefined, path: string, body: unknown): void {
+function refuseAuthorizationParams(oidc: OidcSignInConfig | undefined, path: string, body: unknown, providerOnly: boolean): void {
   const { provider, additionalParams } = (body ?? {}) as { provider?: unknown; additionalParams?: unknown };
   if (!oidc || provider !== oidc.providerId || additionalParams === undefined) return;
-  if (path === '/sign-in/social' && oidc.signUp && isProviderSignUp(additionalParams)) return;
+  if (path === '/sign-in/social' && oidc.signUp && isOnlyPrompt(additionalParams, PROVIDER_SIGN_UP_PARAMS.prompt)) return;
+  if (path === '/sign-in/social' && providerOnly && isOnlyPrompt(additionalParams, PROVIDER_REAUTHENTICATION_PARAMS.prompt)) return;
   throw new APIError('BAD_REQUEST', { code: 'AUTHORIZATION_PARAMS_NOT_ALLOWED', message: 'Sign in through the provider.' });
 }
 
-/** The only extra authorization parameters Core sends: account creation at the provider. */
+/** The extra authorization parameters Core sends: account creation at the provider, */
 export const PROVIDER_SIGN_UP_PARAMS = Object.freeze({ prompt: 'create' });
+/** and signing in again (OpenID Connect `prompt=login`). */
+export const PROVIDER_REAUTHENTICATION_PARAMS = Object.freeze({ prompt: 'login' });
 
-function isProviderSignUp(value: unknown): boolean {
+function isOnlyPrompt(value: unknown, prompt: string): boolean {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const entries = Object.entries(value);
-  return entries.length === 1 && entries[0]![0] === 'prompt' && entries[0]![1] === PROVIDER_SIGN_UP_PARAMS.prompt;
+  return entries.length === 1 && entries[0]![0] === 'prompt' && entries[0]![1] === prompt;
 }
 
 /** Better Auth routes that take or set a password. */
@@ -405,15 +454,18 @@ function withoutProviderTokens<T extends Record<string, unknown>>(account: T): T
 
 /**
  * Without password sign-in a password is no way in: unlinking must leave the
- * person at least one provider account, or the account is lost to them.
+ * person at least one provider account, or the account is lost to them. With
+ * provider-only sign-in that must be the `requiredProviderId` provider.
  */
-async function refuseUnlinkingLastProvider(ctx: Parameters<typeof getSessionFromCtx>[0]): Promise<void> {
+async function refuseUnlinkingLastProvider(ctx: Parameters<typeof getSessionFromCtx>[0], requiredProviderId?: string): Promise<void> {
   const current = await getSessionFromCtx(ctx);
   if (!current) throw new APIError('UNAUTHORIZED', { message: 'Sign in again.' });
   // `accountId` is the account row's id.
   const { accountId } = (ctx.body ?? {}) as { accountId?: unknown };
   const accounts = await ctx.context.internalAdapter.findAccounts(current.user.id);
-  const remaining = accounts.filter(account => account.providerId !== 'credential' && account.id !== accountId);
+  // Provider-only sign-in: only the OpenID Connect provider is a way in.
+  const remaining = accounts.filter(account => account.providerId !== 'credential' && account.id !== accountId
+    && (!requiredProviderId || account.providerId === requiredProviderId));
   if (!remaining.length) throw new APIError('BAD_REQUEST', { code: 'FAILED_TO_UNLINK_LAST_ACCOUNT', message: 'This is your only way to sign in.' });
 }
 

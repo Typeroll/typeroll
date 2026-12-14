@@ -7,7 +7,7 @@ import { requireAuthOrigin, limitAuthRequest, readAuthBody } from '../../../../l
 import { listOrganizations } from '../../../../lib/organization-session';
 import { mayCreatePersonalConnection } from '../../../../lib/personal-site-access';
 import { confirmPassword } from '../../../../lib/password-confirmation';
-import { asksForPassword } from '../../../../lib/recent-sign-in';
+import { asksForPassword, SIGN_IN_AGAIN, signInAgainPath } from '../../../../lib/recent-sign-in';
 import { mayApproveBuildAgent } from '../../../../lib/builds/agents';
 
 export const prerender = false;
@@ -46,13 +46,15 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   const refused = form.get('decision') === 'allow' ? await confirmPassword(session, form.get('password')) : null;
   if (refused) {
     const { code } = await refused.clone().json().catch(() => ({})) as { code?: string };
-    if (!asksForPassword(code)) return refused;
+    if (!asksForPassword(code) && code !== SIGN_IN_AGAIN) return refused;
     // Back to the consent page, which shows its password field and keeps the
     // chosen target (an approval must not widen to the page's default).
+    // Provider-only sign-in: there through a new sign-in at the provider.
     const target = scope === 'build_agent' ? form.get('build_agent_target') : null;
     if (buildAgentTarget(target)) params.set('build_agent_target', target!);
     return new Response(null, { status: 303, headers: {
-      Location: `/mcp/consent?${params}&confirm=${code}`, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+      Location: code === SIGN_IN_AGAIN ? signInAgainPath(`/mcp/consent?${params}`) : `/mcp/consent?${params}&confirm=${code}`,
+      'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
     } });
   }
   if (form.get('decision') === 'deny') {

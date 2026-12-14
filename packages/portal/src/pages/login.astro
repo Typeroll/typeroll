@@ -2,29 +2,64 @@
 import MarketingLayout from '../layouts/MarketingLayout.astro';
 import LoginForm from '../components/LoginForm.tsx';
 import { isDevAuthEnabled, isAccountSignInConfigured, getSessionIdentity } from '../lib/auth';
-import { githubSignInConfigured, oidcSignInConfig, passwordSignInConfig } from '../lib/identity/portal-auth';
+import { getPortalAuth, githubSignInConfigured, oidcSignInConfig, passwordSignInConfig, signInMode } from '../lib/identity/portal-auth';
 import { oauthErrorMessage } from '../lib/auth-errors';
 import { AccessProviderFailure } from '../lib/access-provider/errors';
 import { safeReturnPath } from '../lib/return-path';
+import { signInPagePath, startProviderSignIn } from '../lib/identity/provider-sign-up';
+import { providerOnlyLogin, REAUTHENTICATE_PARAM, SIGN_IN_ATTEMPT_COOKIE, signInAttemptCookie } from '../lib/identity/provider-only';
 
 // If already signed in, send where they need to go.
 // Accounts without a confirmed email go to "Check your email". Pending
 // sessions (no org yet) go to onboarding; full sessions go to the app,
 // or back to the application page that asked them to sign in again.
 const next = safeReturnPath(Astro.url.searchParams.get('next'));
+// Provider-only sign-in (lib/identity/provider-only.ts): an external access
+// provider decides access, so this page continues straight to the OpenID
+// Connect provider. It shows a page of its own only for an error, after
+// signing out (continuing would sign the person in again at once) and for a
+// misconfiguration; none of them has a password field.
+const mode = signInMode();
 // A session whose access an external access provider cannot check (it asks
 // for a new sign-in) stays here, on the sign-in form, instead of looping.
 const session = await getSessionIdentity(Astro.cookies).catch(error => {
   if (error instanceof AccessProviderFailure) return null;
   throw error;
 });
-if (session && !session.emailVerified) return Astro.redirect(`/verify-email${next ? `?next=${encodeURIComponent(next)}` : ''}`);
-if (session) return Astro.redirect(session.orgId ? next ?? '/app' : next?.startsWith('/onboarding') || next?.startsWith('/join/') ? next : `/onboarding${next ? `?next=${encodeURIComponent(next)}` : ''}`);
+// Provider-only: whether a flow this page started in the last minute came back
+// here without a session (SIGN_IN_ATTEMPT_COOKIE), and whether a form asked a
+// signed-in person to sign in again at the provider before it creates a
+// credential (lib/password-confirmation.ts).
+const attemptPending = mode.kind === 'provider_only' && Astro.cookies.get(SIGN_IN_ATTEMPT_COOKIE)?.value === '1';
+const reauthenticate = mode.kind === 'provider_only' && !!session?.emailVerified && Astro.url.searchParams.get(REAUTHENTICATE_PARAM) === '1';
+if (session?.emailVerified && attemptPending && !reauthenticate) Astro.cookies.delete(SIGN_IN_ATTEMPT_COOKIE, { path: '/login' });
+// With provider-only sign-in an unconfirmed (password) account cannot confirm
+// its address any more; signing in through the provider with that verified
+// address takes it over instead.
+if (session && !session.emailVerified && mode.kind === 'standard') return Astro.redirect(`/verify-email${next ? `?next=${encodeURIComponent(next)}` : ''}`);
+if (session?.emailVerified && !reauthenticate) return Astro.redirect(session.orgId ? next ?? '/app' : next?.startsWith('/onboarding') || next?.startsWith('/join/') ? next : `/onboarding${next ? `?next=${encodeURIComponent(next)}` : ''}`);
 
 // `?mode=signup` opens account creation directly, e.g. from a "Create an account" link.
 const initialMode = Astro.url.searchParams.get('mode') === 'signup' ? 'signup' : 'signin';
-const accountsReady = isAccountSignInConfigured();
-const devAuthEnabled = isDevAuthEnabled();
+const errorCode = Astro.url.searchParams.get('error');
+const providerOnly = providerOnlyLogin(mode, Astro.url.searchParams, { attemptPending });
+if (providerOnly) Astro.response.headers.set('Cache-Control', 'no-store');
+if (providerOnly?.kind === 'unavailable') Astro.response.status = 503;
+if (providerOnly?.kind === 'start' && mode.kind === 'provider_only') {
+  const started = await startProviderSignIn(getPortalAuth()!, oidcSignInConfig()!, Astro.request, next, {
+    signUp: providerOnly.signUp, reauthenticate: providerOnly.reauthenticate,
+  });
+  started.headers.append('set-cookie', signInAttemptCookie(Astro.url.protocol === 'https:'));
+  return started;
+}
+// A page of its own (an error, or signed out) ends the attempt: its link starts a new one.
+if (attemptPending) Astro.cookies.delete(SIGN_IN_ATTEMPT_COOKIE, { path: '/login' });
+// "Try again" keeps the sign-up choice.
+const retryPath = signInPagePath(next, initialMode === 'signup' ? { mode: 'signup' } : {});
+const providerName = mode.kind === 'provider_only' ? mode.name : '';
+
+const accountsReady = mode.kind === 'standard' && isAccountSignInConfigured();
+const devAuthEnabled = mode.kind === 'standard' && isDevAuthEnabled();
 const githubSignIn = accountsReady && githubSignInConfigured();
 const oidc = accountsReady ? oidcSignInConfig() : null;
 // OIDC_SIGNIN_SIGNUP=on adds "Create an account with …" (prompt=create at the provider).
@@ -32,35 +67,55 @@ const externalSignIn = oidc ? { providerId: oidc.providerId, name: oidc.name, si
 const password = passwordSignInConfig();
 // The OIDC button's error page names its provider; GitHub's does not.
 const failedProvider = externalSignIn && Astro.url.searchParams.get('provider') === externalSignIn.providerId ? externalSignIn.name : 'GitHub';
-const initialError = oauthErrorMessage(Astro.url.searchParams.get('error'), { provider: failedProvider, passwordSignIn: password.signIn });
+const initialError = oauthErrorMessage(errorCode, { provider: failedProvider, passwordSignIn: password.signIn });
 ---
 <MarketingLayout title="Sign in — Typeroll">
   <section class="container--narrow" style="padding: 4rem 1.5rem;">
     <div class="card stack">
-      <h1 style="font-size: 1.5rem;">Welcome to Typeroll</h1>
-      {accountsReady ? (
+      {providerOnly?.kind === 'signed_out' ? (
         <>
-          <LoginForm client:load next={next} initialMode={initialMode} githubSignIn={githubSignIn} externalSignIn={externalSignIn} passwordSignIn={password.signIn} passwordSignUp={password.signUp} initialError={initialError} />
+          <h1 style="font-size: 1.5rem;">You are signed out</h1>
+          <a class="btn" href={signInPagePath(next)} style="justify-content: center;" data-provider-sign-in>Sign in with {providerName}</a>
         </>
-      ) : devAuthEnabled ? (
+      ) : providerOnly?.kind === 'error' ? (
         <>
-          <p class="muted text-sm">
-            Sign-in is not configured on this server. Dev mode is enabled — click below to continue with a local dev session.
-          </p>
-          <form method="POST" action="/api/auth/dev-session">
-            {next && <input type="hidden" name="next" value={next} />}
-            <button type="submit" class="btn" style="width: 100%; justify-content: center;">
-              Continue as Dev User
-            </button>
-          </form>
-          <p class="muted text-sm">
-            To enable accounts, set <code>AUTH_SECRET</code> (at least 32 characters) and <code>PORTAL_PUBLIC_URL</code>.
-          </p>
+          <h1 style="font-size: 1.5rem;">Sign in with {providerName}</h1>
+          <p role="alert">{providerOnly.message}</p>
+          <a class="btn" href={retryPath} style="justify-content: center;" data-provider-sign-in>Try again</a>
+        </>
+      ) : providerOnly?.kind === 'unavailable' ? (
+        <>
+          <h1 style="font-size: 1.5rem;">Sign-in is unavailable</h1>
+          <p class="muted text-sm" role="alert" data-sign-in-error="sign_in_not_configured">{providerOnly.message}</p>
         </>
       ) : (
-        <p class="muted text-sm">
-          Sign-in is unavailable because <code>AUTH_SECRET</code> is not configured on this production server.
-        </p>
+        <>
+          <h1 style="font-size: 1.5rem;">Welcome to Typeroll</h1>
+          {accountsReady ? (
+            <>
+              <LoginForm client:load next={next} initialMode={initialMode} githubSignIn={githubSignIn} externalSignIn={externalSignIn} passwordSignIn={password.signIn} passwordSignUp={password.signUp} initialError={initialError} />
+            </>
+          ) : devAuthEnabled ? (
+            <>
+              <p class="muted text-sm">
+                Sign-in is not configured on this server. Dev mode is enabled — click below to continue with a local dev session.
+              </p>
+              <form method="POST" action="/api/auth/dev-session">
+                {next && <input type="hidden" name="next" value={next} />}
+                <button type="submit" class="btn" style="width: 100%; justify-content: center;">
+                  Continue as Dev User
+                </button>
+              </form>
+              <p class="muted text-sm">
+                To enable accounts, set <code>AUTH_SECRET</code> (at least 32 characters) and <code>PORTAL_PUBLIC_URL</code>.
+              </p>
+            </>
+          ) : (
+            <p class="muted text-sm">
+              Sign-in is unavailable because <code>AUTH_SECRET</code> is not configured on this production server.
+            </p>
+          )}
+        </>
       )}
     </div>
   </section>

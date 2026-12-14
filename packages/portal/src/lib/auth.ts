@@ -21,7 +21,7 @@
 import type { AstroCookies } from 'astro';
 import { resolveOrganizationSession, clearOrganization } from './organization-session';
 import { readE2ESessionCookie } from './e2e-auth';
-import { getPortalAuth, isIdentityConfigured } from './identity/portal-auth';
+import { getPortalAuth, isIdentityConfigured, signInMode } from './identity/portal-auth';
 import { PORTAL_COOKIE_PREFIX } from './identity/constants';
 import { isLocalE2EMode } from './local-e2e';
 
@@ -69,10 +69,11 @@ export function isAccountSignInConfigured(): boolean {
 /**
  * The development user: outside production builds, and in the production
  * Worker build only in local E2E mode (lib/local-e2e.ts), whose suite still
- * drives most specs as that user.
+ * drives most specs as that user. Never while an external access provider
+ * decides access (lib/identity/provider-only.ts).
  */
 export function isDevAuthEnabled(): boolean {
-  return (process.env.NODE_ENV !== 'production' || isLocalE2EMode()) && !isIdentityConfigured();
+  return (process.env.NODE_ENV !== 'production' || isLocalE2EMode()) && !isIdentityConfigured() && signInMode().kind === 'standard';
 }
 
 /**

@@ -3,6 +3,7 @@
 // password reset or any password change ends those already granted.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import crypto from 'node:crypto';
+import { paths } from '@typeroll/shared';
 import { setRuntimeStore, type ReadWriteStore } from '../../lib/datastore';
 import { Browser, ORIGIN, memoryStore } from '../helpers/identity';
 import { createPortalAuth, getPortalAuth, _resetPortalAuthForTests, type PortalAuth } from '../../lib/identity/portal-auth';
@@ -12,6 +13,8 @@ import { hasRecentSignIn, RECENT_SIGN_IN_MS } from '../../lib/recent-sign-in';
 import { signClientId } from '../../lib/mcp-tokens';
 import { POST as createToken } from '../../pages/api/account/api-tokens';
 import { POST as complete } from '../../pages/api/mcp/oauth/complete';
+import { setAccessProviderRuntime } from '../../lib/access-provider';
+import { ACCESS_PROVIDER_API, ACCESS_PROVIDER_VERSION, type AccessProviderMethods } from '../../lib/access-provider/contract';
 
 const { session } = vi.hoisted(() => ({ session: vi.fn() }));
 vi.mock('../../lib/auth', () => ({ getSession: session }));
@@ -37,6 +40,7 @@ afterEach(() => {
   setRuntimeStore(null);
   vi.unstubAllEnvs();
   _resetPortalAuthForTests();
+  setAccessProviderRuntime(null);
 });
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
@@ -167,6 +171,62 @@ describe('confirming the password', () => {
     expect(new URL((await approve('allow', PASSWORD)).headers.get('location')!).searchParams.get('code')).toBeTruthy();
     // Cancelling never needs a password.
     expect(new URL((await approve('deny')).headers.get('location')!).searchParams.get('error')).toBe('access_denied');
+  });
+});
+
+describe('provider-only sign-in (an access provider in enforce)', () => {
+  const stale = (userId: string) => ({ userId, email: 'person@example.test', orgId: 'org', authSource: 'account', signedInAtMs: Date.now() - RECENT_SIGN_IN_MS - 1000 });
+  const callback = 'https://client.test/callback';
+  let bound: boolean;
+  const consent = () => new URLSearchParams({ client_id: signClientId([callback]), redirect_uri: callback, state: 'opaque', code_challenge_method: 'S256',
+    code_challenge: crypto.createHash('sha256').update('v'.repeat(43)).digest('base64url') });
+  const token = (password?: string) => createToken({ request: new Request(`${ORIGIN}/api/account/api-tokens`, { method: 'POST', headers: { Origin: ORIGIN },
+    body: JSON.stringify({ name: 'Script', ...(password !== undefined ? { password } : {}) }) }), cookies: {} } as never) as Promise<Response>;
+  const approve = (password?: string) => complete({ request: new Request(`${ORIGIN}/api/mcp/oauth/complete`, { method: 'POST', headers: { Origin: ORIGIN },
+    body: new URLSearchParams({ decision: 'allow', ...Object.fromEntries(consent()), ...(password !== undefined ? { password } : {}) }) }) } as never) as Promise<Response>;
+
+  beforeEach(() => {
+    vi.stubEnv('ACCESS_PROVIDER_MODE', 'enforce');
+    vi.stubEnv('OIDC_SIGNIN_ISSUER', 'https://id.example.test');
+    vi.stubEnv('OIDC_SIGNIN_CLIENT_ID', 'synthetic-client');
+    vi.stubEnv('OIDC_SIGNIN_CLIENT_SECRET', 'synthetic-secret');
+    vi.stubEnv('OIDC_SIGNIN_NAME', 'Example ID');
+    bound = false;
+    // The provider knows the person's organization (personal connections need one).
+    const service: AccessProviderMethods = {
+      describe: async () => ({ ok: true, value: { api: ACCESS_PROVIDER_API, version: ACCESS_PROVIDER_VERSION, name: 'Example Accounts', manage_url: null } }),
+      members: async () => ({ ok: true, value: { members: [] } }),
+      forget: async () => ({ ok: true, value: { forgotten: true } }),
+      signedIn: async () => ({ ok: true, value: { stored: true } }),
+      access: async () => ({ ok: true, value: { organizations: [{ id: 'org', name: 'Org', role: 'editor', groups: [] }] } }),
+    };
+    setAccessProviderRuntime(() => bound ? service : null);
+  });
+
+  it('signs in again at the provider after an older sign-in, never with a password, before a token or a connection', async () => {
+    // A password account from before the provider decided access: its password opens nothing.
+    const { userId } = await signedUp('provider-only@example.test');
+    await store.setDoc(paths.org('org'), { id: 'org', name: 'Org', slug: 'org', plan: 'free' });
+    bound = true;
+    session.mockResolvedValue(stale(userId));
+    for (const password of [undefined, PASSWORD]) {
+      const refused = await token(password);
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toMatchObject({ code: 'sign_in_again_required', error: expect.stringContaining('Example ID') });
+      const consentRefused = await approve(password);
+      expect(consentRefused.status).toBe(303);
+      const location = new URL(consentRefused.headers.get('location')!, ORIGIN);
+      expect(location.pathname).toBe('/login');
+      expect(location.searchParams.get('reauthenticate')).toBe('1');
+      // Back to the same consent page, without the password.
+      const next = new URL(location.searchParams.get('next')!, ORIGIN);
+      expect(next.pathname).toBe('/mcp/consent');
+      expect(Object.fromEntries(next.searchParams)).toEqual(Object.fromEntries(consent()));
+    }
+    // Right after signing in again nothing is asked.
+    session.mockResolvedValue({ ...stale(userId), signedInAtMs: Date.now() });
+    expect((await token()).status).toBe(201);
+    expect(new URL((await approve()).headers.get('location')!).searchParams.get('code')).toBeTruthy();
   });
 });
 
