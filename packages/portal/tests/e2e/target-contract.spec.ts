@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 
-import { authenticatePersona, personaCredentials, type CorePersona } from './helpers/auth';
+import { authenticatePersona, personaCredentials, remoteSignInFlow, type CorePersona } from './helpers/auth';
+import { signInThroughProvider } from '../../../../scripts/lib/e2e-sign-in.mjs';
 
 const SITE_ID = 'e2e-core-site';
 const targetKind = process.env.TYPEROLL_E2E_TARGET ?? 'local';
@@ -70,6 +71,7 @@ for (const scenario of accessCases) {
 
 test('remote password login and logout use the real browser flow', async ({ page }) => {
   test.skip(targetKind === 'local', 'Local runs exercise the signed isolated persona session');
+  test.skip(await remoteSignInFlow(page.request) !== 'password', 'The target signs in through its OpenID Connect provider only');
   const credentials = personaCredentials('owner');
   await page.goto('/login');
   await page.waitForFunction(() => {
@@ -95,6 +97,25 @@ test('remote password login and logout use the real browser flow', async ({ page
   }
   await signOut.click();
   await expect(page).not.toHaveURL(/\/app(?:\/|$)/);
+});
+
+test('remote provider-only login and logout use the real browser flow', async ({ page }) => {
+  test.skip(targetKind === 'local', 'Local runs exercise the signed isolated persona session');
+  test.skip(await remoteSignInFlow(page.request) !== 'provider', 'The target signs in with passwords');
+  // /login offers no password form: it continues to the provider, whose own
+  // form the persona fills in (TYPEROLL_E2E_PROVIDER_*_SELECTOR).
+  await signInThroughProvider(page, { persona: 'owner', portalOrigin, env: process.env });
+  await expect(page).toHaveURL(/\/app(?:\/|$)/, { timeout: 20_000 });
+  const signOut = page.getByRole('button', { name: /sign out/i });
+  if ((page.viewportSize()?.width ?? 1024) < 1024) {
+    await page.getByRole('button', { name: 'Open navigation' }).click();
+    await expect(signOut).toBeInViewport();
+  }
+  await signOut.click();
+  // Signed out stays signed out: no automatic return to the provider.
+  await expect(page).toHaveURL(/\/login\?signed_out=1$/);
+  await expect(page.getByRole('heading', { name: 'You are signed out' })).toBeVisible();
+  await expect(page.locator('input[type="password"]')).toHaveCount(0);
 });
 
 test('seeded key reaches public API, Apps, and Extensions without leaking secrets', { tag: '@server' }, async ({ request }) => {

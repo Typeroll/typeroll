@@ -134,7 +134,8 @@ portal and Forms readiness, and rejects a bundle digest different from the
 expected immutable release. `npm run test:e2e -w @typeroll/portal` then runs
 the remote target contract on desktop, 390 px, and 320 px Chromium profiles.
 Set `TYPEROLL_E2E_FULL_BROWSERS=true` for the release/nightly expansion to
-desktop Firefox and WebKit. The contract verifies real password login/logout;
+desktop Firefox and WebKit. The contract verifies real login/logout (with a
+password, or through the provider on a provider-only target);
 non-mutating read, write, and admin guards for every Core persona; public REST
 reads for pages, Apps, and Extensions; authenticated hosted-MCP initialize,
 tool discovery, and a real `get_site_capabilities` call; Extension issuer/JWKS;
@@ -160,6 +161,34 @@ branch-only page change, open the signed preview, complete a dry-run deploy,
 and recursively delete the branch in a `finally` cleanup. It never merges or
 deploys to production. Keep this separate from the viewport matrix so a single
 qualification creates only one build job per target.
+
+### Provider-only sign-in targets
+
+A target where an external access provider decides access signs people in
+only through its OpenID Connect provider (self-hosting guide, *Sign-in with an
+access provider*). The harness then signs each persona in the way a person
+does: `/login` continues to the provider, the persona fills in the provider's
+own sign-in form, and the provider returns to the portal. The helper is
+`scripts/lib/e2e-sign-in.mjs` (`signInThroughProvider`), used by
+`authenticatePersona` and the target contract's login and logout check. It
+clears the browser context's cookies first (portal and provider), so a test
+can switch personas; submits the persona's password once and fails at once
+when the provider shows its password field again; checks that the session
+belongs to the persona's own account; and reports failures by persona,
+variable or error code, never with a credential or URL.
+
+| Variable | Contract |
+| --- | --- |
+| `TYPEROLL_E2E_SIGN_IN` | `auto` (default): read `sign_in.mode` from the target's public `/api/version` (`provider_only` → provider; a target without the field → password). `password` or `provider` forces the flow. |
+| `TYPEROLL_E2E_<PERSONA>_PROVIDER_PASSWORD` | Required for the provider flow: the persona's password at the provider (for example `TYPEROLL_E2E_OWNER_PROVIDER_PASSWORD`). |
+| `TYPEROLL_E2E_<PERSONA>_PROVIDER_EMAIL` | Optional: the persona's sign-in address at the provider; defaults to `TYPEROLL_E2E_<PERSONA>_EMAIL`. The provider must assert that address as verified, or Core will not link it. |
+| `TYPEROLL_E2E_PROVIDER_EMAIL_SELECTOR`, `TYPEROLL_E2E_PROVIDER_PASSWORD_SELECTOR`, `TYPEROLL_E2E_PROVIDER_SUBMIT_SELECTOR` | Optional CSS selectors of the provider's form. The defaults match common forms (`input[type="email"]`, `input[name="email"]`, `input[name="username"]`; `input[type="password"]`; `button[type="submit"]`). One page or two (address first, then password) both work, and a provider that still has a session returns at once. |
+| `TYPEROLL_E2E_PROVIDER_CONSENT_SELECTOR` | Optional: the button that approves a consent screen after sign-in. |
+
+The persona's Typeroll password variables stay in use for seeding and for
+password targets. Local runs are unaffected: they use the signed local
+session exchange and never reach a provider; the helper's own tests
+(`scripts/e2e-sign-in.test.mjs`) drive it against an in-memory provider.
 
 ## Authoring a unit test
 
