@@ -24,7 +24,9 @@
 // is; it answers `access` later, when the person is not signing in (for
 // example when their MCP connection is used), with that record and its own
 // credentials. When Core removes that link (the OpenID Connect account or the
-// whole user is deleted), it calls `forget` first.
+// whole user is deleted), it calls `forget` first. `signedIn` may also name
+// Organizations the person works in that this deployment does not have yet
+// (for example after they signed up at the provider); Core creates them.
 //
 // `members` lists an Organization's people for display and email: who to
 // notify, who may change DNS, whose API key this is. It is not an access
@@ -93,6 +95,28 @@ export interface AccessSignIn extends AccessPerson {
     /** The granted scopes, space-separated as in OAuth. */
     scope: string | null;
   };
+}
+
+/** The provider's answer to `signedIn`. */
+export interface AccessSignedIn {
+  stored: boolean;
+  /**
+   * Optional: Organizations the person works in that this deployment may not have yet, for example the one the
+   * provider created when the person signed up. Core creates each missing one right after the sign-in, idempotently,
+   * with no members (people stay with the provider), marked `created_by_access_provider`. Core never changes an
+   * Organization that already exists. At most 20; an entry with an invalid id or name is skipped.
+   */
+  organizations?: AccessNewOrganization[];
+}
+
+export interface AccessNewOrganization {
+  /**
+   * Core's Organization id, as `access` will name it: 1–128 letters, digits, `_` and `-`, starting with a letter
+   * or digit. Not `analytics-v1` or `analytics-v2`.
+   */
+  id: string;
+  /** Its name: 1–80 characters after trimming, no control characters. */
+  name: string;
 }
 
 export interface AccessGroup {
@@ -231,7 +255,7 @@ export type AccessResult<T> = { ok: true; value: T } | { ok: false; error: Acces
 export interface AccessProviderMethods {
   describe(): Promise<AccessResult<AccessProviderDescription>>;
   /** A person signed in through the external OpenID Connect provider. Idempotent. */
-  signedIn(input: AccessSignIn): Promise<AccessResult<{ stored: boolean }>>;
+  signedIn(input: AccessSignIn): Promise<AccessResult<AccessSignedIn>>;
   /** The person's Organizations, groups and capabilities, as of now. */
   access(person: AccessPerson): Promise<AccessResult<PersonAccess>>;
   /** An Organization's people for display and email (AccessMembersQuery), as of now. */

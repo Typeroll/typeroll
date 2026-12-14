@@ -59,6 +59,14 @@ export interface Organization {
     support_email?: string;
   };
   created_at: string;
+  /**
+   * Created by Core because an external access provider named it at sign-in
+   * (portal lib/access-provider/organizations.ts), with no members: its
+   * people are the provider's. Never set on an Organization created otherwise.
+   */
+  created_by_access_provider?: boolean;
+  /** With created_by_access_provider: the sign-in provider id (`OIDC_SIGNIN_PROVIDER_ID`) it came through. */
+  access_provider_id?: string;
 }
 
 /**

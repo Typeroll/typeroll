@@ -2,6 +2,12 @@
 // testable without touching Firestore.
 
 /**
+ * Ids an Organization must never have: some prefixes are signed-token
+ * namespaces (see analytics-events.ts).
+ */
+export const RESERVED_ORGANIZATION_IDS: ReadonlySet<string> = new Set(['analytics-v1', 'analytics-v2']);
+
+/**
  * Turn a human name into a URL-safe org slug.
  * Rules: lowercase, replace whitespace + non-alphanumeric runs with `-`,
  * strip leading/trailing hyphens, max 48 chars.

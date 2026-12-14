@@ -340,6 +340,7 @@ client ID and client secret are all set:
 | `OIDC_SIGNIN_DISCOVERY_URL` | `vars`           | `<issuer>/.well-known/openid-configuration`    |
 | `OIDC_SIGNIN_SCOPES`        | `vars`           | none; scopes besides `openid profile email`    |
 | `OIDC_SIGNIN_RESOURCE`      | `vars`           | none; a resource indicator (HTTPS)             |
+| `OIDC_SIGNIN_SIGNUP`        | `vars`           | `off`; `on` offers account creation there      |
 
 1. Register Typeroll with the provider as a confidential web client that
    authenticates with `client_secret_basic` and uses the authorization code
@@ -391,6 +392,33 @@ provider, who are then linked again by verified email address.
 
 If the provider cannot be reached, password sign-in and existing sessions keep
 working; the provider is tried again at the next sign-in with it.
+
+**Account creation at the provider.** With `OIDC_SIGNIN_SIGNUP=on`, people
+without an account can create one at the provider. Account creation on the
+sign-in page (**Need an account? Sign up**, `/login?mode=signup`, and the
+**Create an account** links of invitations) offers **Create an account with
+&lt;name&gt;**. It starts the same redirect flow, with state, PKCE and nonce,
+and adds `prompt=create`
+([OpenID Connect Prompt Create](https://openid.net/specs/openid-connect-prompt-create-1_0.html)):
+the provider shows its sign-up page instead of its sign-in page and returns to
+the usual callback, and the person arrives signed in. Turn it on only for a
+provider that lists `create` in `prompt_values_supported`. It is off by
+default and accepts `on`, `off`, `true`, `false`, `1` and `0`; any other value
+stops sign-in with an error. `AUTH_PASSWORD_SIGNUP` is separate: with password
+sign-up off, account creation shows only the provider.
+
+For a link from elsewhere, for example **Get started** on your marketing site,
+use `https://<portal host>/signup/provider`. It goes straight to the
+provider's sign-up page. `?next=/app/…` chooses the portal page to open
+afterwards (only portal pages are accepted). Someone already signed in goes to
+the portal; with `OIDC_SIGNIN_SIGNUP` off the link opens account creation on
+the sign-in page.
+
+Typeroll sends no other extra authorization parameters to this provider. A
+request to `/api/auth/sign-in/social` or `/api/auth/link-social` for it with
+`additionalParams` other than `{ "prompt": "create" }` with sign-up on, or any
+when linking, is refused (`AUTHORIZATION_PARAMS_NOT_ALLOWED`), so a caller
+cannot replace `OIDC_SIGNIN_RESOURCE`.
 
 ### Provider-only sign-in
 
@@ -445,14 +473,14 @@ crossing a service binding keeps only its message. The types are in
 `packages/portal/src/lib/access-provider/contract.ts`; the release manifest
 names the contract's version as `access_provider_version` (now `1`).
 
-| Method                | Input and answer                                                                                                                                                                                                                                                       |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `describe()`          | `{ api: "typeroll-access-provider", version: 1, name, manage_url }`. `name` and `manage_url` (HTTPS or `null`) appear where Typeroll points people to manage members. A refusal, or another `api` or `version`, counts as no description.                              |
-| `signedIn(input)`     | Called once for every OpenID Connect sign-in, before the sign-in completes: `{ user_id, provider_id, subject, email, tokens: { access_token, refresh_token, access_token_expires_at, scope } }`. Answer `{ stored: boolean }`. A refusal or failure fails the sign-in. |
-| `access({ user_id })` | The person's access: `{ organizations: [{ id, name, role, groups: [{ id, name, default, internal, capabilities }] }] }`. Answer `sign_in_required` when the person has to sign in again; any other refusal means the provider cannot answer.                           |
-| `members(query)`      | An Organization's people for display and email: `{ organization_id, group_id?, default_group?, acting_user_id? }`, answer `{ members: [{ user_id, subject, name, role, group? }] }`. See below.                                                                        |
-| `forget({ user_id })` | Typeroll is about to remove the person's link to the identity provider (that sign-in account, or the whole Typeroll account). Drop what `signedIn` recorded; answer `{ forgotten: boolean }`. Idempotent. A refusal stops the removal.                                 |
-| `navigation(query)`   | Optional. The shared navigation for a person on a page: `{ user_id, organization_id?, group_id? }`, answer `{ data, attributes?, fallback }`. See [Shared navigation](#shared-navigation-optional).                                                                    |
+| Method                | Input and answer                                                                                                                                                                                                                                                                                                                                                        |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `describe()`          | `{ api: "typeroll-access-provider", version: 1, name, manage_url }`. `name` and `manage_url` (HTTPS or `null`) appear where Typeroll points people to manage members. A refusal, or another `api` or `version`, counts as no description.                                                                                                                               |
+| `signedIn(input)`     | Called once for every OpenID Connect sign-in, before the sign-in completes: `{ user_id, provider_id, subject, email, tokens: { access_token, refresh_token, access_token_expires_at, scope } }`. Answer `{ stored: boolean, organizations? }` (see [Organizations named at sign-in](#organizations-named-at-sign-in-optional)). A refusal or failure fails the sign-in. |
+| `access({ user_id })` | The person's access: `{ organizations: [{ id, name, role, groups: [{ id, name, default, internal, capabilities }] }] }`. Answer `sign_in_required` when the person has to sign in again; any other refusal means the provider cannot answer.                                                                                                                            |
+| `members(query)`      | An Organization's people for display and email: `{ organization_id, group_id?, default_group?, acting_user_id? }`, answer `{ members: [{ user_id, subject, name, role, group? }] }`. See below.                                                                                                                                                                         |
+| `forget({ user_id })` | Typeroll is about to remove the person's link to the identity provider (that sign-in account, or the whole Typeroll account). Drop what `signedIn` recorded; answer `{ forgotten: boolean }`. Idempotent. A refusal stops the removal.                                                                                                                                  |
+| `navigation(query)`   | Optional. The shared navigation for a person on a page: `{ user_id, organization_id?, group_id? }`, answer `{ data, attributes?, fallback }`. See [Shared navigation](#shared-navigation-optional).                                                                                                                                                                     |
 
 `user_id` is Typeroll's account id. `subject` is the identity provider's
 `sub`, and `scope` is space-separated. Typeroll keeps none of the tokens it
@@ -642,6 +670,50 @@ minute per person, Organization and group. A refusal, a failure or an answer
 that is invalid in any part shows Typeroll's own navigation only and is asked
 again after 15 seconds; a page does not wait longer than 1.5 seconds for an
 answer, which is kept once it arrives.
+
+### Organizations named at sign-in (optional)
+
+A person who signs up at the provider usually creates an Organization there
+too, which this deployment does not have yet. `access` only counts
+Organizations that exist here, so the person would arrive with nowhere to
+work, and with a provider Typeroll's own Organization creation is switched
+off. The `signedIn` answer may therefore name the person's Organizations:
+
+```json
+{
+  "stored": true,
+  "organizations": [{ "id": "acme-studio", "name": "Acme Studio" }]
+}
+```
+
+Right after the hand-over, before the sign-in completes, Typeroll creates each
+named Organization that does not exist, with the same data as its own
+Organization creation (the name, `slug` equal to the id, the `free` plan,
+enforced roles, the trial or access period this deployment gives new
+Organizations, and the default hosting group), marked
+`created_by_access_provider: true` with `access_provider_id` set to
+`OIDC_SIGNIN_PROVIDER_ID`. It creates no members or invitations: the people
+stay with the provider, and `access` decides who may open it.
+
+- **Idempotent.** An Organization Typeroll already created for the provider is
+  left as it is, also under another name; each sign-in can name it again.
+- **Never a takeover.** An Organization that exists but was not created this
+  way (for example by a person, or before the provider was bound) is not
+  changed. Typeroll logs `access_provider_organization_refused` with its id,
+  and the sign-in continues: the provider already decides who may open every
+  Organization here, so creating a missing one is the only new power. Choose
+  ids that cannot meet existing ones, for example generated ones.
+- **Checked.** At most 20 per sign-in. An `id` has 1–128 letters, digits, `_`
+  and `-` and starts with a letter or digit (not `analytics-v1` or
+  `analytics-v2`). A `name` has 1–80 characters after trimming, without
+  control characters. Invalid entries and the ones beyond 20 are skipped
+  (`access_provider_organization_invalid`), the others created.
+- **Fails safely.** When an Organization cannot be stored, the sign-in fails
+  with `access_provider_unavailable` like a refused hand-over, and the next
+  sign-in creates what is still missing.
+
+Only with a provider bound and only for OpenID Connect sign-ins. Leave
+`organizations` out when Typeroll has every Organization already.
 
 ### When the provider cannot answer
 
@@ -1109,12 +1181,12 @@ deployed portal Worker without it fails `/api/readyz` and refuses sign-in.
 
 Optional variables go in `vars` and reach both Workers:
 
-| Variable                                                                                                                                                                | Purpose                                                                                                                                   |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `FORMS_TURNSTILE_SITE_KEY`                                                                                                                                              | Site key of the installation's forms Turnstile widget; needs `FORMS_TURNSTILE_SECRET_KEY` ([Form spam protection](#form-spam-protection)) |
-| `TYPEROLL_SITE_DNS_RECORDS`                                                                                                                                             | `off` turns [customer DNS records](#customer-dns-records) off; on when unset                                                              |
-| `OIDC_SIGNIN_ISSUER`, `OIDC_SIGNIN_CLIENT_ID`, `OIDC_SIGNIN_PROVIDER_ID`, `OIDC_SIGNIN_NAME`, `OIDC_SIGNIN_DISCOVERY_URL`, `OIDC_SIGNIN_SCOPES`, `OIDC_SIGNIN_RESOURCE` | [OpenID Connect sign-in](#openid-connect-sign-in-optional)                                                                                |
-| `AUTH_PASSWORD_SIGNUP`, `AUTH_PASSWORD_SIGNIN`                                                                                                                          | `off` turns password sign-up, or all password sign-in, off ([Provider-only sign-in](#provider-only-sign-in))                              |
+| Variable                                                                                                                                                                                      | Purpose                                                                                                                                   |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `FORMS_TURNSTILE_SITE_KEY`                                                                                                                                                                    | Site key of the installation's forms Turnstile widget; needs `FORMS_TURNSTILE_SECRET_KEY` ([Form spam protection](#form-spam-protection)) |
+| `TYPEROLL_SITE_DNS_RECORDS`                                                                                                                                                                   | `off` turns [customer DNS records](#customer-dns-records) off; on when unset                                                              |
+| `OIDC_SIGNIN_ISSUER`, `OIDC_SIGNIN_CLIENT_ID`, `OIDC_SIGNIN_PROVIDER_ID`, `OIDC_SIGNIN_NAME`, `OIDC_SIGNIN_DISCOVERY_URL`, `OIDC_SIGNIN_SCOPES`, `OIDC_SIGNIN_RESOURCE`, `OIDC_SIGNIN_SIGNUP` | [OpenID Connect sign-in](#openid-connect-sign-in-optional)                                                                                |
+| `AUTH_PASSWORD_SIGNUP`, `AUTH_PASSWORD_SIGNIN`                                                                                                                                                | `off` turns password sign-up, or all password sign-in, off ([Provider-only sign-in](#provider-only-sign-in))                              |
 
 ## Isolated preview domain
 

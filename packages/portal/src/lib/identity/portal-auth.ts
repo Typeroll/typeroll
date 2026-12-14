@@ -17,6 +17,8 @@
 //                                enable "Continue with <OIDC_SIGNIN_NAME>"
 //                                (OIDC_SIGNIN_PROVIDER_ID, OIDC_SIGNIN_DISCOVERY_URL,
 //                                OIDC_SIGNIN_SCOPES, OIDC_SIGNIN_RESOURCE)
+//   OIDC_SIGNIN_SIGNUP=on        also offer "Create an account with <name>"
+//                                (prompt=create at the provider; off by default)
 //   AUTH_PASSWORD_SIGNUP=off     no new password accounts
 //   AUTH_PASSWORD_SIGNIN=off     no password sign-in, sign-up, reset or change
 //   ACCOUNT_EMAIL                provider for confirmation and reset mail
@@ -67,6 +69,11 @@ export interface OidcSignInConfig {
   extraScopes?: string[];
   /** RFC 8707 resource indicator sent with the authorization and token requests (OIDC_SIGNIN_RESOURCE). */
   resource?: string;
+  /**
+   * OIDC_SIGNIN_SIGNUP=on: offer account creation at the provider, an authorization request with
+   * `prompt=create` (OpenID Connect Prompt Create). Off by default; set only for a provider that supports it.
+   */
+  signUp?: boolean;
 }
 
 /** Which password routes the deployment offers. Both on by default. */
@@ -118,9 +125,10 @@ export function oidcSignInConfig(env: Record<string, string | undefined> = proce
   if (extraScopes.some(scope => !OIDC_SCOPE.test(scope))) throw new Error('OIDC_SIGNIN_SCOPES must be scope names separated by spaces or commas');
   const resource = env.OIDC_SIGNIN_RESOURCE?.trim() || undefined;
   if (resource !== undefined && (!isSecureUrl(resource) || new URL(resource).hash)) throw new Error('OIDC_SIGNIN_RESOURCE must be an https URL without a fragment');
+  const signUp = switchedOn('OIDC_SIGNIN_SIGNUP', env.OIDC_SIGNIN_SIGNUP, false);
   return {
     providerId, name: env.OIDC_SIGNIN_NAME?.trim() || 'SSO', issuer, discoveryUrl, clientId, clientSecret,
-    ...(extraScopes.length ? { extraScopes } : {}), ...(resource ? { resource } : {}),
+    ...(extraScopes.length ? { extraScopes } : {}), ...(resource ? { resource } : {}), ...(signUp ? { signUp } : {}),
   };
 }
 
@@ -134,12 +142,13 @@ export function passwordSignInConfig(env: Record<string, string | undefined> = p
   return { signIn, signUp: signIn && signUp };
 }
 
-const SWITCH_ON = new Set(['', 'on', 'true', '1']);
+const SWITCH_ON = new Set(['on', 'true', '1']);
 const SWITCH_OFF = new Set(['off', 'false', '0']);
 
-/** On when unset; a misspelt value fails loudly instead of leaving the switch on. */
-function switchedOn(name: string, value: string | undefined): boolean {
+/** `fallback` when unset; a misspelt value fails loudly instead of leaving the switch as it was. */
+function switchedOn(name: string, value: string | undefined, fallback = true): boolean {
   const normalized = (value ?? '').trim().toLowerCase();
+  if (!normalized) return fallback;
   if (SWITCH_ON.has(normalized)) return true;
   if (SWITCH_OFF.has(normalized)) return false;
   throw new Error(`${name} must be on or off`);
@@ -321,6 +330,7 @@ export function portalAuthOptions(config: PortalAuthConfig) {
         if ((ctx.path === '/sign-in/social' || ctx.path === '/link-social') && (ctx.body as { idToken?: unknown } | undefined)?.idToken !== undefined) {
           throw new APIError('BAD_REQUEST', { code: 'ID_TOKEN_SIGN_IN_NOT_SUPPORTED', message: 'Sign in through the provider.' });
         }
+        if (ctx.path === '/sign-in/social' || ctx.path === '/link-social') refuseAuthorizationParams(config.oidc, ctx.path, ctx.body);
         if (ctx.path === '/unlink-account' && !passwordSignIn) {
           await refuseUnlinkingLastProvider(ctx);
           return;
@@ -359,6 +369,28 @@ export function portalAuthOptions(config: PortalAuthConfig) {
     },
     telemetry: { enabled: false },
   } satisfies BetterAuthOptions;
+}
+
+/**
+ * Better Auth adds a request's `additionalParams` to the provider's authorization request, after the configured
+ * ones, so a caller could replace the OpenID Connect provider's `resource` or ask for another `prompt`. For that
+ * provider only `{ prompt: 'create' }` passes, and only to sign in (not to link) with OIDC_SIGNIN_SIGNUP on.
+ * Other providers are unchanged.
+ */
+function refuseAuthorizationParams(oidc: OidcSignInConfig | undefined, path: string, body: unknown): void {
+  const { provider, additionalParams } = (body ?? {}) as { provider?: unknown; additionalParams?: unknown };
+  if (!oidc || provider !== oidc.providerId || additionalParams === undefined) return;
+  if (path === '/sign-in/social' && oidc.signUp && isProviderSignUp(additionalParams)) return;
+  throw new APIError('BAD_REQUEST', { code: 'AUTHORIZATION_PARAMS_NOT_ALLOWED', message: 'Sign in through the provider.' });
+}
+
+/** The only extra authorization parameters Core sends: account creation at the provider. */
+export const PROVIDER_SIGN_UP_PARAMS = Object.freeze({ prompt: 'create' });
+
+function isProviderSignUp(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const entries = Object.entries(value);
+  return entries.length === 1 && entries[0]![0] === 'prompt' && entries[0]![1] === PROVIDER_SIGN_UP_PARAMS.prompt;
 }
 
 /** Better Auth routes that take or set a password. */

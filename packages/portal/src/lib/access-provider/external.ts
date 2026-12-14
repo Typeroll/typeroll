@@ -51,6 +51,11 @@ export function _resetExternalAccessForTests(): void {
   description = null;
 }
 
+/** Ask the provider again for this person's access next time, e.g. after an Organization of theirs was created here. */
+export function forgetCachedAccess(userId: string): void {
+  cache.delete(userId);
+}
+
 /**
  * The provider's name and management address for notices, or null when it does not say. A successful answer
  * is kept for the isolate; a failure is asked again next time.

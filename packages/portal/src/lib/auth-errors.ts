@@ -28,5 +28,6 @@ export function oauthErrorMessage(code: string | null, { provider = 'GitHub', pa
   if (code === 'account_already_linked_to_different_user') return `This ${provider} account is already linked to another Typeroll account.`;
   if (code === 'email_not_found') return github ? 'GitHub did not share an email address. Add a verified email address on GitHub and try again.' : `${provider} did not share an email address. Try again, and allow access to your email address.`;
   if (code === 'access_denied') return `${provider} sign-in was cancelled.`;
+  if (code === 'provider_sign_up_unavailable') return `Account creation with ${provider} could not be started. Please try again in a moment.`;
   return `Could not sign in with ${provider}. Please try again${passwordSignIn ? ' or use your email and password' : ''}.`;
 }

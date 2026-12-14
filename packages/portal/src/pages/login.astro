@@ -27,7 +27,8 @@ const accountsReady = isAccountSignInConfigured();
 const devAuthEnabled = isDevAuthEnabled();
 const githubSignIn = accountsReady && githubSignInConfigured();
 const oidc = accountsReady ? oidcSignInConfig() : null;
-const externalSignIn = oidc ? { providerId: oidc.providerId, name: oidc.name } : null;
+// OIDC_SIGNIN_SIGNUP=on adds "Create an account with …" (prompt=create at the provider).
+const externalSignIn = oidc ? { providerId: oidc.providerId, name: oidc.name, signUp: oidc.signUp === true } : null;
 const password = passwordSignInConfig();
 // The OIDC button's error page names its provider; GitHub's does not.
 const failedProvider = externalSignIn && Astro.url.searchParams.get('provider') === externalSignIn.providerId ? externalSignIn.name : 'GitHub';

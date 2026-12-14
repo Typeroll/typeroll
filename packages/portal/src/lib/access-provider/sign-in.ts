@@ -6,12 +6,16 @@
 // a browser, so the tokens of each sign-in through the configured OpenID
 // Connect provider are handed to it first, once. A provider that cannot take
 // them fails the sign-in: otherwise the person would be signed in with access
-// that cannot be checked.
+// that cannot be checked. The provider's answer may name Organizations the
+// person works in that this deployment does not have yet; Core creates them
+// (./organizations.ts) before the sign-in completes.
 
 import { APIError } from 'better-auth/api';
 import { decryptOAuthToken } from 'better-auth/oauth2';
 import { decodeJwt } from 'jose';
 import { accessDecisions, boundAccessProvider } from './index';
+import { forgetCachedAccess } from './external';
+import { ensureProviderOrganizations } from './organizations';
 
 export const ACCESS_PROVIDER_SIGN_IN_FAILED = 'access_provider_unavailable';
 
@@ -78,6 +82,15 @@ export async function handOverProviderSignIn(oidcProviderId: string | undefined,
   }
   if (result?.ok !== true) {
     console.error(JSON.stringify({ event: 'access_provider_sign_in_refused', code: result?.ok === false ? String(result.error?.code).slice(0, 80) : 'invalid_response' }));
+    throw failed('Your access cannot be set up right now. Try signing in again in a moment.');
+  }
+  const organizations = (result.value as { organizations?: unknown } | undefined)?.organizations;
+  if (organizations === undefined) return;
+  try {
+    const outcome = await ensureProviderOrganizations(oidcProviderId, userId, organizations);
+    if (outcome.created.length) forgetCachedAccess(userId);
+  } catch (error) {
+    console.error(JSON.stringify({ event: 'access_provider_organization_failed', error: error instanceof Error ? error.message.slice(0, 300) : 'unknown' }));
     throw failed('Your access cannot be set up right now. Try signing in again in a moment.');
   }
 }

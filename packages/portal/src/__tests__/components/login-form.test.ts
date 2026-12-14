@@ -148,3 +148,40 @@ it('names the failed provider in error copy', () => {
   expect(oauthErrorMessage('email_not_verified', { provider: 'Example ID' })).toBe('Example ID has not verified your email address, so no account was created. Verify the address with Example ID and try again.');
   expect(oauthErrorMessage('server_error')).toBe('Could not sign in with GitHub. Please try again or use your email and password.');
 });
+
+it('offers account creation at the provider when provider sign-up is on, with prompt=create', async () => {
+  await mount({ externalSignIn: { providerId: 'example-id', name: 'Example ID', signUp: true }, passwordSignIn: false, next: '/app/sites' });
+  expect(container.textContent).toContain('Continue with Example ID');
+  expect(container.textContent).not.toContain('Create an account with Example ID');
+  await click('Need an account? Sign up');
+  expect(container.querySelector('h2')?.textContent).toBe('Create your account');
+  expect(container.querySelector('form')).toBeNull();
+  expect(container.textContent).not.toContain('Continue with Example ID');
+  request.mockResolvedValueOnce(reply(200, { url: 'https://id.example.test/oauth2/authorize?prompt=create', redirect: true }));
+  await click('Create an account with Example ID');
+  expect(sent()).toEqual({ url: '/api/auth/sign-in/social', body: {
+    provider: 'example-id', callbackURL: '/app/sites', errorCallbackURL: '/login?mode=signup&provider=example-id&next=%2Fapp%2Fsites',
+    additionalParams: { prompt: 'create' },
+  } });
+  expect(location.href).toBe('https://id.example.test/oauth2/authorize?prompt=create');
+});
+
+it('keeps password sign-up beside provider sign-up and hides its form when password sign-up is off', async () => {
+  await mount({ externalSignIn: { providerId: 'example-id', name: 'Example ID', signUp: true }, initialMode: 'signup' });
+  expect(container.textContent).toContain('Create an account with Example ID');
+  expect(container.querySelector('#login-name')).not.toBeNull();
+  await mount({ externalSignIn: { providerId: 'example-id', name: 'Example ID', signUp: true }, passwordSignUp: false, initialMode: 'signup' });
+  expect(container.querySelector('h2')?.textContent).toBe('Create your account');
+  expect(container.querySelector('form')).toBeNull();
+  expect(container.textContent).toContain('Create an account with Example ID');
+  await click('Already have an account? Sign in');
+  expect(container.querySelector('#login-password')).not.toBeNull();
+  expect(container.textContent).toContain('Forgot password');
+});
+
+it('offers no provider sign-up when it is off', async () => {
+  await mount({ externalSignIn: { providerId: 'example-id', name: 'Example ID' }, passwordSignIn: false, initialMode: 'signup' });
+  expect(container.textContent).not.toContain('Create an account with');
+  expect(container.textContent).not.toContain('Sign up');
+  expect(oauthErrorMessage('provider_sign_up_unavailable', { provider: 'Example ID' })).toBe('Account creation with Example ID could not be started. Please try again in a moment.');
+});
