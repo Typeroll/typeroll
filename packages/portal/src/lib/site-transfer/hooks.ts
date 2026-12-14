@@ -29,6 +29,7 @@
 // hook's name, and `attention.message` lists them unshortened.
 
 import type { SiteTransferHookDecision } from '@typeroll/shared';
+import { signSiteTransferHookEvent } from './hook-signature';
 export type { SiteTransferHookDecision };
 
 /** `status` of a hook result that needs a person's decision. */
@@ -134,20 +135,33 @@ export async function runSiteTransferHooks(event: SiteTransferEvent): Promise<st
  * entrypoint with this method, and the Worker entry registers it as the hook
  * `deployment`. The event carries the portal's Extension issuer too, so the
  * service can find records it keyed by (issuer, org, site, installation).
+ * With SITE_TRANSFER_HOOK_SIGNING_KEY set it also carries `signed_event`, the
+ * event signed by Core (hook-signature.ts), so whatever the service calls can
+ * verify the transfer and both sides itself; without the key it is absent.
  * The same rules apply as for any hook: idempotent, a throw retries, and a
  * decision is signalled by the returned value
  * (`{ status: 'decision_required', message, decisions }`), never by a throw.
  */
 export interface SiteTransferHookService {
-  siteTransferred(event: SiteTransferEvent & { issuer: string }): Promise<SiteTransferHookResult>;
+  siteTransferred(event: SiteTransferServiceEvent): Promise<SiteTransferHookResult>;
 }
 
+/** What a bound service receives: the event, the portal's issuer and, when Core signs, the signed event. */
+export type SiteTransferServiceEvent = SiteTransferEvent & { issuer: string; signed_event?: string };
+
 /** The hook that calls a bound service; does nothing while none is bound. */
-export function serviceSiteTransferHook(service: () => SiteTransferHookService | null | undefined, issuer: () => string): SiteTransferHook {
+export function serviceSiteTransferHook(
+  service: () => SiteTransferHookService | null | undefined,
+  issuer: () => string,
+  sign: typeof signSiteTransferHookEvent = signSiteTransferHookEvent,
+): SiteTransferHook {
   const hook = async (event: SiteTransferEvent): Promise<SiteTransferHookResult> => {
     const bound = service();
     if (!bound) return;
-    return bound.siteTransferred({ ...event, issuer: issuer() });
+    const iss = issuer();
+    // Signed again on every run, so a retry never sends an expired event.
+    const signed = await sign(event, { issuer: iss, step: 'hooks' });
+    return bound.siteTransferred({ ...event, issuer: iss, ...(signed ? { signed_event: signed } : {}) });
   };
   return Object.assign(hook, { active: () => Boolean(service()) });
 }

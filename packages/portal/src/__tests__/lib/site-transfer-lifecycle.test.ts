@@ -1172,3 +1172,63 @@ describe('a deployment hook that fails after the move', () => {
     expect((await finish(id)).status).toBe(200);
   });
 });
+
+describe('the hook event for an operator\'s repair run', () => {
+  const operator = { id: 'ops-1', email: 'ops@typeroll.test' };
+  const saved = { url: process.env.PORTAL_PUBLIC_URL, key: process.env.SITE_TRANSFER_HOOK_SIGNING_KEY };
+  afterEach(() => {
+    for (const [name, value] of [['PORTAL_PUBLIC_URL', saved.url], ['SITE_TRANSFER_HOOK_SIGNING_KEY', saved.key]] as const) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  });
+
+  async function keys() {
+    const pair = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']) as CryptoKeyPair;
+    const jwk = await crypto.subtle.exportKey('jwk', pair.privateKey);
+    return { signing: JSON.stringify({ kty: 'OKP', crv: 'Ed25519', d: jwk.d, x: jwk.x, kid: 'k1' }), verifying: { kty: 'OKP', crv: 'Ed25519', x: jwk.x, kid: 'k1' } };
+  }
+
+  it('is Core\'s record of a completed transfer with the target\'s installations, signed for the repair', async () => {
+    process.env.PORTAL_PUBLIC_URL = 'https://portal.test';
+    const { signing, verifying } = await keys();
+    process.env.SITE_TRANSFER_HOOK_SIGNING_KEY = signing;
+    await seed();
+    const id = await start();
+    const { createOperatorApi } = await import('../../lib/operator-api');
+    const api = createOperatorApi();
+    // Not before the site is in the target.
+    expect(await api.getSiteTransferHookEvent({ operator, transferId: id })).toMatchObject({ ok: false, status: 409, code: 'site_transfer_not_completed' });
+    expect((await finish(id)).status).toBe(200);
+
+    const result = await api.getSiteTransferHookEvent({ operator, transferId: id, decisions: { 'inst-1': 'source' } });
+    expect(result.ok).toBe(true);
+    const { event, signed } = (result as Extract<typeof result, { ok: true }>).value;
+    const installations = [{ id: 'inst-1', extension_id: 'acme-app', developer_org_id: 'acme' }];
+    expect(signed).toBe(true);
+    expect(event).toMatchObject({
+      transfer_id: id, issuer: 'https://portal.test', from: { org_id: SOURCE, site_id: SITE }, to: { org_id: TARGET, site_id: SITE },
+      installations, decisions: { 'inst-1': 'source' }, signed_event: expect.any(String),
+    });
+    const { verifySiteTransferHookEvent } = await import('../../lib/site-transfer/hook-signature');
+    expect(await verifySiteTransferHookEvent(event.signed_event, { keys: [verifying], issuer: 'https://portal.test' })).toMatchObject({
+      transfer_id: id, step: 'repair', from: { org_id: SOURCE, site_id: SITE }, to: { org_id: TARGET, site_id: SITE }, installations, decisions: { 'inst-1': 'source' },
+    });
+
+    // A decision only for an installation of the target site, and only "source" or "target".
+    await expect(api.getSiteTransferHookEvent({ operator, transferId: id, decisions: { 'inst-9': 'source' } })).rejects.toThrow('operator_api/invalid_request');
+    await expect(api.getSiteTransferHookEvent({ operator, transferId: id, decisions: { 'inst-1': 'both' as never } })).rejects.toThrow('operator_api/invalid_request');
+    await expect(api.getSiteTransferHookEvent({ operator: undefined as never, transferId: id })).rejects.toThrow('operator_api/invalid_request');
+
+    // Without a key, the same event unsigned.
+    delete process.env.SITE_TRANSFER_HOOK_SIGNING_KEY;
+    const unsigned = await createOperatorApi().getSiteTransferHookEvent({ operator, transferId: id });
+    expect(unsigned).toMatchObject({ ok: true, value: { signed: false, event: { transfer_id: id, installations } } });
+    expect((unsigned as Extract<typeof unsigned, { ok: true }>).value.event).not.toHaveProperty('signed_event');
+    expect((unsigned as Extract<typeof unsigned, { ok: true }>).value.event).not.toHaveProperty('decisions');
+  });
+
+  it('is reported as the feature site_transfer_hook_events', async () => {
+    const { createOperatorApi } = await import('../../lib/operator-api');
+    expect((await createOperatorApi().describe()).features).toContain('site_transfer_hook_events');
+  });
+});

@@ -19,15 +19,18 @@
 // the source; confirming that the source's custom domain moved (with a
 // reason and evidence) lets what served it go once the target published.
 
-import { isSiteTransferSubmissions, paths, siteTransferPaths, type Site, type SiteTransfer, type SiteTransferActor, type SiteTransferOperatorAuthority } from '@typeroll/shared';
+import { isSiteTransferSubmissions, paths, siteTransferPaths, type ExtensionInstallation, type Site, type SiteTransfer, type SiteTransferActor, type SiteTransferOperatorAuthority } from '@typeroll/shared';
+import { extensionIssuer } from '../extensions/auth';
 import { getStore, withStore, type ReadWriteStore } from '../datastore';
 import { isIdSegment } from '../id-segment';
-import { readTransfer, siteTransferFailure, transferView } from '../site-transfer/core';
+import { readTransfer, SiteTransferError, siteTransferFailure, transferView } from '../site-transfer/core';
+import { signSiteTransferHookEvent, type SiteTransferHookDecisionChoice } from '../site-transfer/hook-signature';
+import type { SiteTransferServiceEvent } from '../site-transfer/hooks';
 import {
   acceptSiteTransfer, cancelSiteTransfer, confirmSiteTransferDomainMoved, continueSiteTransfer, createSiteTransfer, describeSiteTransferForOperator, readSiteTransferInventory,
 } from '../site-transfer/service';
 import {
-  OperatorApiError, type OperatorActor, type OperatorSiteTransferAuthority, type OperatorSiteTransferResult,
+  OperatorApiError, type OperatorActor, type OperatorSiteTransferAuthority, type OperatorSiteTransferHookEvent, type OperatorSiteTransferResult,
 } from './contract';
 
 const REASON_MAX = 500;
@@ -93,8 +96,22 @@ async function ran(work: () => Promise<{ status: number; body: Record<string, un
   return { ok: false, status, code: String(body.code ?? 'site_transfer_failed'), error: String(body.error ?? 'The transfer did not run'), ...(body.details ? { details: body.details as Record<string, unknown> } : {}) };
 }
 
+/** An operator's decisions for a repair run: per installation of the target site, "source" or "target". */
+function hookDecisionsOf(value: unknown, installations: ReadonlyArray<{ id: string }>): Record<string, SiteTransferHookDecisionChoice> | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'object' || Array.isArray(value)) throw new OperatorApiError('invalid_request', 'decisions must be an object of installation id to "source" or "target"');
+  const entries = Object.entries(value as Record<string, unknown>);
+  const decisions: Record<string, SiteTransferHookDecisionChoice> = {};
+  for (const [installation, choice] of entries) {
+    if (choice !== 'source' && choice !== 'target') throw new OperatorApiError('invalid_request', 'a decision is "source" or "target"');
+    if (!installations.some(item => item.id === installation)) throw new OperatorApiError('invalid_request', `no installation ${installation} on the target site`);
+    decisions[installation] = choice;
+  }
+  return entries.length ? decisions : undefined;
+}
+
 export class OperatorSiteTransfers {
-  constructor(private readonly store?: () => ReadWriteStore) {}
+  constructor(private readonly store?: () => ReadWriteStore, private readonly env: Record<string, string | undefined> = process.env) {}
 
   private run<T>(work: () => Promise<T>): Promise<T> {
     return this.store ? withStore(this.store(), work) : work();
@@ -200,5 +217,37 @@ export class OperatorSiteTransfers {
     assertTransferId(change.transferId);
     const reason = reasonOf(change.reason);
     return this.run(() => ran(() => cancelSiteTransfer({ transferId: change.transferId, orgId: null, actor: actorOf(operator), body: { reason }, operator: true })));
+  }
+
+  /**
+   * The site transfer hook event for an operator's repair run (feature
+   * `site_transfer_hook_events`): Core's own record of a completed transfer,
+   * or one in its `hooks` step, with the target site's installations, the
+   * portal's issuer and the operator's `decisions`. With
+   * SITE_TRANSFER_HOOK_SIGNING_KEY set it carries `signed_event`, signed now
+   * (step `repair`), so a deployment that verifies hook events accepts it.
+   */
+  async getSiteTransferHookEvent(ref: { operator: OperatorActor; transferId: string; decisions?: Record<string, SiteTransferHookDecisionChoice> }) {
+    operatorOf(ref?.operator);
+    assertTransferId(ref.transferId);
+    return this.run(() => outcome(async (): Promise<OperatorSiteTransferHookEvent> => {
+      const transfer = await readTransfer(ref.transferId);
+      const inHooks = transfer.status === 'executing' && transfer.execution?.step === 'hooks';
+      if (transfer.status !== 'completed' && !inHooks) {
+        throw new SiteTransferError(`The hook runs only for a completed transfer, or one in its hooks step; this one is ${transfer.status}.`, 409, 'site_transfer_not_completed');
+      }
+      const to = { org_id: transfer.target_org_id, site_id: transfer.target_site_id ?? transfer.source_site_id };
+      const installations = (await getStore().listDocs<ExtensionInstallation>(paths.extensionInstallations(to.org_id, to.site_id)))
+        .map(app => ({ id: app.id, extension_id: app.extension_id, developer_org_id: app.developer_org_id }));
+      const decisions = hookDecisionsOf(ref.decisions, installations);
+      const issuer = extensionIssuer();
+      const event: SiteTransferServiceEvent & { decisions?: Record<string, SiteTransferHookDecisionChoice> } = {
+        transfer_id: transfer.id, from: { org_id: transfer.source_org_id, site_id: transfer.source_site_id }, to,
+        uid: transfer.execution?.uid ?? null, installations, completed_steps: [...(transfer.execution?.done ?? [])],
+        issuer, ...(decisions ? { decisions } : {}),
+      };
+      const signed = await signSiteTransferHookEvent(event, { issuer, step: 'repair', env: this.env });
+      return { event: { ...event, ...(signed ? { signed_event: signed } : {}) }, signed: Boolean(signed) };
+    }));
   }
 }
