@@ -4,7 +4,8 @@
 import { connectionFailure } from '../../../lib/publishing/http';
 import { ConnectionError } from '../../../lib/publishing/connections';
 import type { APIRoute } from 'astro';
-import { authorizeSiteCreation, requireFullSession } from '../../../lib/access';
+import { requireFullSession } from '../../../lib/access';
+import { authorizeSiteCreation } from '../../../lib/access-provider/site-creation';
 import { createSiteWithWorkflow, parseSiteWorkflowRequest, SiteWorkflowInputError } from '../../../lib/workflows/create-site';
 
 export const POST: APIRoute = async ({ request, cookies, redirect }) => {

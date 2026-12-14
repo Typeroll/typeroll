@@ -66,7 +66,7 @@ export async function createSiteWithWorkflow(input: {
   orgId: string;
   request: SiteWorkflowRequest;
   createdBy: string;
-  /** The access group decided by authorizeSiteCreation (lib/access.ts); required with an external access provider. */
+  /** The access group decided by authorizeSiteCreation (lib/access-provider/site-creation.ts); required with an external access provider. */
   accessGroup?: string | null;
 }): Promise<{ siteId: string; workflowId: string; site: Site & { id: string } }> {
   const { orgId, request } = input;

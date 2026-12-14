@@ -1,0 +1,323 @@
+// The identity and access interface (lib/access-provider): the capability
+// mapping, an external provider bound as ACCESS_PROVIDER (fail closed, short
+// cache), Core's own people management switched off, and the built-in
+// decisions when nothing is bound.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { paths, type Site } from '@typeroll/shared';
+import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
+import {
+  ACCESS_PROVIDER_API, ACCESS_PROVIDER_VERSION,
+  type AccessGroup, type AccessOrganization, type AccessProviderMethods, type AccessResult, type PersonAccess,
+} from '../../lib/access-provider/contract';
+import { externalSiteGrant, internalSiteGrant, knownCapabilities, permissionFromCapabilities } from '../../lib/access-provider/capabilities';
+import type { Session } from '../../lib/auth';
+
+const ALL = [
+  'typeroll.site.read', 'typeroll.site.write', 'typeroll.site.design', 'typeroll.site.publish',
+  'typeroll.site.dns', 'typeroll.site.forms', 'typeroll.site.admin', 'typeroll.site.create',
+] as const;
+
+const group = (id: string, capabilities: readonly string[], extra: Partial<AccessGroup> = {}): AccessGroup =>
+  ({ id, name: id, default: false, internal: true, capabilities: [...capabilities] as AccessGroup['capabilities'], ...extra });
+
+function fakeProvider(answer: (userId: string) => AccessResult<PersonAccess> | Promise<AccessResult<PersonAccess>>) {
+  const calls: string[] = [];
+  const service: AccessProviderMethods = {
+    describe: async () => ({ api: ACCESS_PROVIDER_API, version: ACCESS_PROVIDER_VERSION, name: 'Example Accounts', manage_url: 'https://accounts.example.test/people' }),
+    signedIn: vi.fn(async () => ({ ok: true as const, value: { stored: true } })),
+    access: vi.fn(async ({ user_id }) => { calls.push(user_id); return answer(user_id); }),
+  };
+  return { service, calls };
+}
+
+const organizations = (...list: AccessOrganization[]): AccessResult<PersonAccess> => ({ ok: true, value: { organizations: list } });
+
+async function bind(service: AccessProviderMethods | null) {
+  const { setAccessProviderRuntime } = await import('../../lib/access-provider');
+  const { _resetExternalAccessForTests } = await import('../../lib/access-provider/external');
+  _resetExternalAccessForTests();
+  setAccessProviderRuntime(service ? () => service : null);
+}
+
+async function seed() {
+  const { getStore } = await import('../../lib/datastore');
+  const store = getStore();
+  for (const id of ['acme', 'globex']) {
+    await store.setDoc(paths.org(id), { id, name: id.toUpperCase(), slug: id, plan: 'free' });
+  }
+  // Core's own member record says owner: with a provider it must decide nothing.
+  await store.setDoc(`${paths.members('acme')}/u1`, { id: 'u1', email: 'u1@example.test', role: 'owner', firebase_uid: 'u1', joined_at: '2026-01-01T00:00:00Z' });
+  await store.setDoc(paths.site('acme', 'main-site'), { name: 'Main site', slug: 'main-site' });
+  await store.setDoc(paths.site('acme', 'client-site'), { name: 'Client site', slug: 'client-site', access_group: 'client' });
+  await store.setDoc(paths.site('globex', 'shop'), { name: 'Shop', slug: 'shop' });
+}
+
+const session = (userId: string, orgId: string | undefined): Session => ({ userId, email: `${userId}@example.test`, orgId });
+
+beforeEach(async () => {
+  makeTmpFixtures();
+  await resetDatastore();
+  await seed();
+});
+afterEach(async () => {
+  await bind(null);
+  vi.useRealTimers();
+});
+
+describe('capability mapping', () => {
+  it('ignores unknown capabilities and keeps canonical order', () => {
+    expect(knownCapabilities(['typeroll.site.write', 'typeroll.site.read', 'other.thing', 42])).toEqual(['typeroll.site.read', 'typeroll.site.write']);
+    expect(knownCapabilities('typeroll.site.read')).toEqual([]);
+  });
+
+  it('takes the highest permission the capabilities grant', () => {
+    expect(permissionFromCapabilities([])).toBeNull();
+    expect(permissionFromCapabilities(['typeroll.site.publish'])).toBeNull();
+    expect(permissionFromCapabilities(['typeroll.site.read'])).toBe('read');
+    expect(permissionFromCapabilities(['typeroll.site.write'])).toBe('write');
+    expect(permissionFromCapabilities(['typeroll.site.read', 'typeroll.site.admin'])).toBe('admin');
+  });
+
+  it('gives an internal member exactly the site capabilities granted, design with write', () => {
+    expect(internalSiteGrant(['typeroll.site.read', 'typeroll.site.write', 'typeroll.site.forms'])).toEqual({ permission: 'write', design: false, capabilities: ['forms'] });
+    expect(internalSiteGrant(['typeroll.site.write', 'typeroll.site.design'])).toEqual({ permission: 'write', design: true, capabilities: [] });
+    expect(internalSiteGrant(['typeroll.site.read', 'typeroll.site.design'])).toEqual({ permission: 'read', design: false, capabilities: [] });
+    expect(internalSiteGrant(['typeroll.site.admin'])).toEqual({ permission: 'admin', design: true, capabilities: [] });
+    expect(internalSiteGrant([...ALL])).toEqual({ permission: 'admin', design: true, capabilities: ['publish', 'dns', 'forms'] });
+    expect(internalSiteGrant(['typeroll.site.create'])).toBeNull();
+  });
+
+  it('gives an external member a site role, never admin', () => {
+    expect(externalSiteGrant(['typeroll.site.read'])).toEqual({ role: 'viewer', permission: 'read', design: false, capabilities: [] });
+    expect(externalSiteGrant(['typeroll.site.read', 'typeroll.site.write', 'typeroll.site.publish'])).toEqual({ role: 'editor', permission: 'write', design: false, capabilities: ['publish'] });
+    expect(externalSiteGrant(['typeroll.site.write', 'typeroll.site.design'])).toMatchObject({ role: 'builder', permission: 'write', design: true });
+    expect(externalSiteGrant(['typeroll.site.admin'])).toMatchObject({ role: 'editor', permission: 'write' });
+  });
+});
+
+describe('built-in access (nothing bound)', () => {
+  it('decides from Core\'s own members, as before', async () => {
+    await bind(null);
+    const { accessDecisions } = await import('../../lib/access-provider');
+    const { resolveSiteContext } = await import('../../lib/access');
+    expect(accessDecisions()).toMatchObject({ kind: 'built-in', managesMembership: true });
+    const ctx = await resolveSiteContext(session('u1', 'acme'), 'client-site', undefined);
+    expect(ctx).toMatchObject({ access: 'organization', permission: 'admin', is_owner: true, design: true });
+    expect(ctx?.granted_capabilities).toBeUndefined();
+    expect(await accessDecisions().siteCreation('u1', 'acme')).toEqual({ allowed: true, group: null });
+  });
+});
+
+describe('external access provider', () => {
+  const acme = (groups: AccessGroup[], role: AccessOrganization['role'] = 'editor'): AccessOrganization => ({ id: 'acme', name: 'Acme', role, groups });
+
+  it('decides a Site from the capabilities of its group, not from Core\'s member record', async () => {
+    const { service } = fakeProvider(() => organizations(acme([
+      group('default', ['typeroll.site.read', 'typeroll.site.write', 'typeroll.site.forms'], { default: true }),
+      group('client', ['typeroll.site.read']),
+    ])));
+    await bind(service);
+    const { resolveSiteContext } = await import('../../lib/access');
+    const main = await resolveSiteContext(session('u1', 'acme'), 'main-site', undefined);
+    expect(main).toMatchObject({ access: 'organization', permission: 'write', role: 'editor', design: false, granted_capabilities: ['forms'], is_owner: true });
+    const client = await resolveSiteContext(session('u1', 'acme'), 'client-site', undefined);
+    expect(client).toMatchObject({ permission: 'read', granted_capabilities: [] });
+  });
+
+  it('grants site capabilities exactly as given, also to an admin', async () => {
+    const { service } = fakeProvider(() => organizations(acme([group('default', ['typeroll.site.admin'], { default: true })], 'admin')));
+    await bind(service);
+    const { resolveSiteContext } = await import('../../lib/access');
+    const { siteCapabilities } = await import('../../lib/site-authority');
+    const ctx = (await resolveSiteContext(session('u1', 'acme'), 'main-site', undefined))!;
+    expect(ctx.permission).toBe('admin');
+    expect(siteCapabilities({ permission: ctx.permission, granted_capabilities: ctx.granted_capabilities } as never).size).toBe(0);
+  });
+
+  it('hides Sites whose group the person is not in', async () => {
+    const { service } = fakeProvider(() => organizations(acme([group('default', ['typeroll.site.read'], { default: true })])));
+    await bind(service);
+    const { resolveSiteContext } = await import('../../lib/access');
+    const { accessDecisions } = await import('../../lib/access-provider');
+    expect(await resolveSiteContext(session('u1', 'acme'), 'client-site', undefined)).toBeNull();
+    const sites = [{ id: 'main-site', name: 'Main site' }, { id: 'client-site', name: 'Client site', access_group: 'client' }] as Array<Site & { id: string }>;
+    expect((await accessDecisions().visibleOrganizationSites('u1', 'acme', sites)).map(site => site.id)).toEqual(['main-site']);
+  });
+
+  it('lists only Organizations that exist here and where the person has a role', async () => {
+    const { service } = fakeProvider(() => organizations(
+      acme([group('default', ['typeroll.site.read'], { default: true })], 'owner'),
+      { id: 'globex', name: 'Globex', role: null, groups: [group('typeroll', ['typeroll.site.read'], { internal: false, default: true })] },
+      { id: 'elsewhere', name: 'Never used Typeroll', role: 'owner', groups: [] },
+      { id: '../bad', name: 'Bad', role: 'owner', groups: [] },
+    ));
+    await bind(service);
+    const { accessDecisions } = await import('../../lib/access-provider');
+    expect(await accessDecisions().organizations({ userId: 'u1' })).toEqual([{ id: 'acme', name: 'Acme', role: 'owner' }]);
+    expect(await accessDecisions().organizationAccess('acme', 'u1')).toEqual({ permission: 'admin', role: 'owner' });
+    expect(await accessDecisions().organizationAccess('globex', 'u1')).toEqual({ permission: 'read' });
+  });
+
+  it('treats an external member like a site member and strips admin and create', async () => {
+    const { service } = fakeProvider(() => organizations({
+      id: 'globex', name: 'Globex', role: null,
+      groups: [group('typeroll', [...ALL], { internal: false, default: true })],
+    }));
+    await bind(service);
+    const { resolveSiteContext } = await import('../../lib/access');
+    const { accessDecisions } = await import('../../lib/access-provider');
+    const ctx = await resolveSiteContext(session('u2', undefined), 'shop', undefined);
+    expect(ctx).toMatchObject({ access: 'site_member', permission: 'write', design: true, is_owner: false, owner_org_id: 'globex' });
+    expect(ctx?.site_member).toEqual({ role: 'builder', capabilities: ['publish', 'dns', 'forms'] });
+    expect((await accessDecisions().memberSites('u2')).map(membership => [membership.ownerOrgId, membership.siteId])).toEqual([['globex', 'shop']]);
+    expect(await accessDecisions().siteCreation('u2', 'globex')).toMatchObject({ allowed: false, code: 'site_create_not_allowed' });
+  });
+
+  it('allows Site creation in a group that grants create, the default first', async () => {
+    const { service } = fakeProvider(() => organizations(acme([
+      group('other', ['typeroll.site.read', 'typeroll.site.create']),
+      group('default', ['typeroll.site.read', 'typeroll.site.create'], { default: true }),
+    ])));
+    await bind(service);
+    const { accessDecisions } = await import('../../lib/access-provider');
+    const { authorizeSiteCreation } = await import('../../lib/access-provider/site-creation');
+    expect(await accessDecisions().siteCreation('u1', 'acme')).toEqual({ allowed: true, group: 'default' });
+    expect(await authorizeSiteCreation('u1', 'acme')).toEqual({ ok: true, value: 'default' });
+    // An Organization API key: the default group.
+    expect(await accessDecisions().siteCreation(null, 'acme')).toEqual({ allowed: true, group: null });
+  });
+
+  it('refuses Site creation without create', async () => {
+    const { service } = fakeProvider(() => organizations(acme([group('default', ['typeroll.site.admin'], { default: true })], 'owner')));
+    await bind(service);
+    const { authorizeSiteCreation } = await import('../../lib/access-provider/site-creation');
+    const refused = await authorizeSiteCreation('u1', 'acme');
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) expect(refused.response.status).toBe(403);
+  });
+
+  it('records the group on a new Site and refuses a creation nobody authorized', async () => {
+    const { service } = fakeProvider(() => organizations(acme([group('default', [...ALL], { default: true })], 'owner')));
+    await bind(service);
+    const { reserveSite } = await import('../../lib/site-create');
+    await expect(reserveSite('acme', 'Unchecked')).rejects.toThrow(/not authorized/);
+    const { site } = await reserveSite('acme', 'Checked', { accessGroup: 'client' });
+    expect(site.access_group).toBe('client');
+    const { site: plain } = await reserveSite('acme', 'Default', { accessGroup: null });
+    expect(plain.access_group).toBeUndefined();
+  });
+
+  it('fails closed when the provider cannot answer, never falling back to Core\'s members', async () => {
+    const { service } = fakeProvider(() => { throw new Error('connection reset'); });
+    await bind(service);
+    const { resolveSiteContext } = await import('../../lib/access');
+    const { AccessProviderFailure } = await import('../../lib/access-provider');
+    const error = await resolveSiteContext(session('u1', 'acme'), 'main-site', undefined).catch(failure => failure);
+    expect(error).toBeInstanceOf(AccessProviderFailure);
+    expect(error).toMatchObject({ code: 'access_provider_unavailable', status: 503 });
+  });
+
+  it('asks the person to sign in again when the provider has no usable sign-in', async () => {
+    const { service } = fakeProvider(() => ({ ok: false, error: { code: 'sign_in_required', status: 401, message: 'no tokens' } }));
+    await bind(service);
+    const { accessDecisions } = await import('../../lib/access-provider');
+    await expect(accessDecisions().organizations({ userId: 'u1' })).rejects.toMatchObject({ code: 'access_sign_in_required', status: 401 });
+  });
+
+  it('treats a malformed answer as a failure', async () => {
+    const { service } = fakeProvider(() => ({ ok: true, value: { organizations: 'all' } } as never));
+    await bind(service);
+    const { accessDecisions } = await import('../../lib/access-provider');
+    await expect(accessDecisions().organizations({ userId: 'u1' })).rejects.toMatchObject({ code: 'access_provider_unavailable' });
+  });
+
+  it('reuses an answer for 30 seconds and never caches a failure', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-14T10:00:00Z'));
+    let fail = true;
+    const { service, calls } = fakeProvider(() => {
+      if (fail) return { ok: false, error: { code: 'provider_unavailable', status: 503, message: 'down', retryable: true } };
+      return organizations(acme([group('default', ['typeroll.site.read'], { default: true })]));
+    });
+    await bind(service);
+    const { accessDecisions } = await import('../../lib/access-provider');
+    await expect(accessDecisions().organizations({ userId: 'u1' })).rejects.toMatchObject({ code: 'access_provider_unavailable' });
+    fail = false;
+    await Promise.all([accessDecisions().organizations({ userId: 'u1' }), accessDecisions().organizationRole('u1', 'acme')]);
+    await accessDecisions().organizations({ userId: 'u1' });
+    expect(calls).toEqual(['u1', 'u1']);
+    vi.setSystemTime(new Date('2026-12-14T10:00:31Z'));
+    await accessDecisions().organizations({ userId: 'u1' });
+    expect(calls).toEqual(['u1', 'u1', 'u1']);
+  });
+
+  it('refuses a personal connection for someone the provider gives nothing', async () => {
+    const { service } = fakeProvider(userId => userId === 'u1'
+      ? organizations(acme([group('default', ['typeroll.site.read'], { default: true })]))
+      : organizations());
+    await bind(service);
+    const { mayCreatePersonalConnection } = await import('../../lib/personal-site-access');
+    expect(await mayCreatePersonalConnection('u1')).toBe(true);
+    expect(await mayCreatePersonalConnection('nobody')).toBe(false);
+  });
+});
+
+describe('Core\'s own people management with a provider', () => {
+  async function withProvider() {
+    const { service } = fakeProvider(() => organizations());
+    await bind(service);
+  }
+
+  it('answers its API routes and pages with where people are managed', async () => {
+    await withProvider();
+    const { membershipManagedResponse } = await import('../../lib/access-provider/managed');
+    for (const path of [
+      '/api/orgs/create', '/api/orgs/invite', '/api/orgs/acme/members', '/api/orgs/acme/site-members/x',
+      '/api/site-invites/accept', '/api/sites/main-site/members', '/api/sites/main-site/shares/1',
+      '/api/v1/organization/invites', '/api/v1/organization/members/u1', '/api/v1/sites/main-site/shares',
+    ]) {
+      const response = await membershipManagedResponse(new URL(`https://portal.example.test${path}`));
+      expect(response?.status, path).toBe(409);
+      expect(await response!.json(), path).toEqual({
+        error: 'Members, invitations and roles are managed in Example Accounts.',
+        code: 'access_managed_externally', manage_url: 'https://accounts.example.test/people',
+      });
+    }
+    const page = await membershipManagedResponse(new URL('https://portal.example.test/app/settings/members'));
+    expect(page?.status).toBe(409);
+    expect(await page!.text()).toContain('https://accounts.example.test/people');
+    for (const path of ['/api/sites/main-site/pages', '/api/v1/sites', '/app/settings', '/app/sites/main-site']) {
+      expect(await membershipManagedResponse(new URL(`https://portal.example.test${path}`)), path).toBeNull();
+    }
+  });
+
+  it('is untouched without a provider', async () => {
+    await bind(null);
+    const { membershipManagedResponse } = await import('../../lib/access-provider/managed');
+    expect(await membershipManagedResponse(new URL('https://portal.example.test/api/orgs/acme/members'))).toBeNull();
+  });
+
+  it('refuses the writes themselves, whoever calls them', async () => {
+    await withProvider();
+    const { createInvite } = await import('../../lib/invite');
+    const { removeMember } = await import('../../lib/members');
+    await expect(createInvite({ orgId: 'acme', ttlDays: 7, createdBy: { id: 'u1' } })).rejects.toMatchObject({ code: 'access_managed_externally', status: 409 });
+    await expect(removeMember('acme', { id: 'u1' } as never, 'u1')).rejects.toMatchObject({ code: 'access_managed_externally' });
+  });
+});
+
+describe('failure responses', () => {
+  it('answers API routes with JSON and pages with a sign-in redirect or a retry page', async () => {
+    const { AccessProviderFailure, accessProviderFailureResponse } = await import('../../lib/access-provider');
+    const api = accessProviderFailureResponse(AccessProviderFailure.unavailable(), new URL('https://portal.example.test/api/v1/sites'));
+    expect(api.status).toBe(503);
+    expect(api.headers.get('Retry-After')).toBe('5');
+    expect(await api.json()).toMatchObject({ code: 'access_provider_unavailable' });
+    const signIn = accessProviderFailureResponse(AccessProviderFailure.signInRequired(), new URL('https://portal.example.test/app/sites/x?tab=1'));
+    expect(signIn.status).toBe(303);
+    expect(signIn.headers.get('Location')).toBe('/login?error=access_sign_in_required&next=%2Fapp%2Fsites%2Fx%3Ftab%3D1');
+    const page = accessProviderFailureResponse(AccessProviderFailure.unavailable(), new URL('https://portal.example.test/app'));
+    expect(page.status).toBe(503);
+    expect(await page.text()).toContain('Try again in a moment');
+  });
+});

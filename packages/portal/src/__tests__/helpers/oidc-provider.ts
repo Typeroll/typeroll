@@ -32,6 +32,8 @@ export function fakeOidcProvider(options: { issuer?: string; clientId?: string }
     /** Fields that replace the discovery document's own (a wrong issuer, an http endpoint). */
     discoveryOverrides: {} as Record<string, unknown>,
     tokenRequests: [] as Array<{ authorization: string | null; body: URLSearchParams }>,
+    /** Fields added to the token response (a refresh token, another scope). */
+    tokenOverrides: {} as Record<string, unknown>,
     discoveryRequests: 0,
   };
 
@@ -71,7 +73,7 @@ export function fakeOidcProvider(options: { issuer?: string; clientId?: string }
     if (url === `${issuer}/oauth2/token`) {
       state.tokenRequests.push({ authorization: request.headers.get('authorization'), body: new URLSearchParams(await request.text()) });
       if (!state.person) return json({ error: 'invalid_grant' }, 400);
-      return json({ access_token: 'synthetic-access-token', token_type: 'Bearer', expires_in: 300, id_token: idToken(state.person), scope: 'openid profile email' });
+      return json({ access_token: 'synthetic-access-token', token_type: 'Bearer', expires_in: 300, id_token: idToken(state.person), scope: 'openid profile email', ...state.tokenOverrides });
     }
     throw new Error(`unexpected fetch ${url}`);
   });

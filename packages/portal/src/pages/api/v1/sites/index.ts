@@ -13,7 +13,7 @@
 import type { APIRoute } from 'astro';
 import type { SiteMemberGrant } from '../../../../lib/site-authority';
 import { requireAnyApiKey, listAllowedSites, apiResponse, apiError } from '../../../../lib/api-auth';
-import { authorizeSiteCreation } from '../../../../lib/access';
+import { authorizeSiteCreation } from '../../../../lib/access-provider/site-creation';
 import { parseSiteKind, siteKind, SITE_KINDS } from '@typeroll/shared';
 import { publicUrlsFor } from '../../../../lib/site-public-urls';
 import { personalSites } from '../../../../lib/personal-site-access';

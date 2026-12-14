@@ -68,7 +68,8 @@ export async function handOverProviderSignIn(oidcProviderId: string | undefined,
         access_token: await token(account.accessToken),
         refresh_token: await token(account.refreshToken),
         access_token_expires_at: expires,
-        scope: typeof account.scope === 'string' ? account.scope : null,
+        // OAuth form (space-separated); Better Auth stores the granted scopes comma-separated.
+        scope: typeof account.scope === 'string' ? account.scope.split(/[\s,]+/).filter(Boolean).join(' ') || null : null,
       },
     });
   } catch (error) {

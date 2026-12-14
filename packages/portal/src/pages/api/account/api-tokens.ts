@@ -14,7 +14,7 @@ import type { APIRoute } from 'astro';
 import { getSession } from '../../../lib/auth';
 import { requireAuthOrigin, limitAuthRequest, readAuthBody } from '../../../lib/auth-request';
 import { createPersonalConnection, listPersonalConnections } from '../../../lib/api-keys';
-import { personalOrganizations } from '../../../lib/personal-site-access';
+import { mayCreatePersonalConnection, personalOrganizations } from '../../../lib/personal-site-access';
 import { confirmPassword } from '../../../lib/password-confirmation';
 
 const MAX_ACTIVE_TOKENS = 20;
@@ -34,6 +34,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   const refused = await confirmPassword(session, input.password);
   if (refused) return refused;
   const name = String(input.name ?? '').trim();
+  if (!await mayCreatePersonalConnection(session.userId)) return reply({ error: 'You have no access to any Organization or Site, so a token would reach nothing.', code: 'no_access' }, 403);
   if (!name || name.length > 80) return reply({ error: 'Name the token (1–80 characters), for example the script or computer that uses it.' }, 400);
   if (input.read_only !== undefined && typeof input.read_only !== 'boolean') return reply({ error: 'read_only must be true or false.' }, 400);
   const days = input.expires_in_days ?? null;

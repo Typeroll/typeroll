@@ -22,6 +22,20 @@ export interface PersonalSite {
 
 export const personalOrganizations = (userId: string) => listOrganizations({ userId, email: '', orgId: undefined });
 
+/**
+ * Whether the person may create a personal connection (an MCP connection or a
+ * personal API token). Built in, anyone signed in may: the connection reaches
+ * what the person reaches, checked on every use. With an external access
+ * provider the person must hold access somewhere (an Organization, or
+ * `typeroll.site.read` in a group), so a connection is never minted for
+ * someone the provider gives nothing.
+ */
+export async function mayCreatePersonalConnection(userId: string): Promise<boolean> {
+  const decisions = accessDecisions();
+  if (decisions.managesMembership) return true;
+  return (await decisions.organizations({ userId })).length > 0 || (await decisions.memberSites(userId)).length > 0;
+}
+
 /** Discover candidates from the index, but authorize against live membership and shares.
  * `allowedOrgIds` (an organization-restricted token) limits the organizations
  * whose membership or shares may grant access. */

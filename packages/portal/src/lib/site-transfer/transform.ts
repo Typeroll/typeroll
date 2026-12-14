@@ -108,6 +108,12 @@ export function targetSiteDocument(source: Site & { id?: string }, ids: Transfer
     for (const field of ['pending_deploy_at', 'pending_deploy_revision', 'scheduled_publish_pending_at', 'scheduled_publish_revision'] as const) delete site[field];
   }
   site.hosting_group_id = options.hostingGroupId ?? 'default';
+  // An access group belongs to the sending Organization's access provider
+  // setup; in the target the Site joins the target's default group.
+  if (typeof source.access_group === 'string' && source.access_group) {
+    delete site.access_group;
+    notes.push('The site joined the target Organization\'s default access group; move it to another group there if needed.');
+  }
   if (source.auto_deploy?.enabled) {
     site.auto_deploy = { ...source.auto_deploy, enabled: false };
     notes.push('Automatic publishing was turned off; turn it on again after publishing is set up.');

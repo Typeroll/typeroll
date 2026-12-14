@@ -338,6 +338,8 @@ client ID and client secret are all set:
 | `OIDC_SIGNIN_PROVIDER_ID`   | `vars`           | `oidc`; lower-case letters, digits and hyphens |
 | `OIDC_SIGNIN_NAME`          | `vars`           | `SSO`; the name on the button                  |
 | `OIDC_SIGNIN_DISCOVERY_URL` | `vars`           | `<issuer>/.well-known/openid-configuration`    |
+| `OIDC_SIGNIN_SCOPES`        | `vars`           | none; scopes besides `openid profile email`    |
+| `OIDC_SIGNIN_RESOURCE`      | `vars`           | none; a resource indicator (HTTPS)             |
 
 1. Register Typeroll with the provider as a confidential web client that
    authenticates with `client_secret_basic` and uses the authorization code
@@ -345,7 +347,12 @@ client ID and client secret are all set:
    `https://<portal host>/api/auth/callback/<provider id>`, for example
    `https://cms.example.org/api/auth/callback/oidc`.
 2. Allow the scopes `openid profile email`. The ID token must contain `sub`,
-   `email` and `email_verified`; `name` is used when present.
+   `email` and `email_verified`; `name` is used when present. Scopes in
+   `OIDC_SIGNIN_SCOPES` (separated by spaces or commas, for example
+   `offline_access`) are requested as well, and `OIDC_SIGNIN_RESOURCE` is sent
+   as the RFC 8707 `resource` parameter with both the authorization and the
+   token request. Both are only needed by an
+   [external access provider](#external-access-provider).
 3. Put the issuer, client ID and, if you change them, provider ID and name in
    `vars`, the client secret in `.env.self-host`, and apply.
 
@@ -360,7 +367,9 @@ and checks issuer, audience, expiry and the nonce of the sign-in. Only this
 redirect flow signs in: an ID token posted to Typeroll directly is refused. An
 account belongs to the provider's `sub`, so a changed email address at the
 provider still reaches the same account. The provider's ID, access and
-refresh tokens are not stored.
+refresh tokens are not stored; with an
+[external access provider](#external-access-provider) they are handed to it
+first.
 
 The provider ID is part of every stored link between a person and the
 provider. Choose it once; changing it later makes existing people new to the
@@ -401,6 +410,134 @@ connection after a sign-in older than ten minutes no longer asks for the
 password. A person cannot unlink their last GitHub or OIDC login, since the
 password left behind no longer signs in. Configure a provider before you turn
 password sign-in off; without one, nobody can sign in.
+
+## External access provider
+
+Available in Core 0.3.128 and later. By default Typeroll decides who may do
+what from its own records: Organization members and roles, Site shares, site
+members and invitations. A deployment can instead let another service decide,
+for example an account system that already manages its customers'
+organizations and teams. Typeroll still owns its Sites and their content;
+the provider owns people, their Organizations, groups and permissions.
+
+The provider is a Worker with an entrypoint bound to the portal Worker as the
+service `ACCESS_PROVIDER`. Without the binding nothing changes. The
+self-hosting profile does not create the binding; a deployment that builds its
+own portal Worker configuration adds it:
+
+```toml
+services = [{ binding = "ACCESS_PROVIDER", service = "<your worker>", entrypoint = "AccessProvider" }]
+```
+
+Sign-in stays with Typeroll's session, normally through
+[OpenID Connect sign-in](#openid-connect-sign-in-optional) with the same
+service as the identity provider. Every decision about an Organization or a
+Site then goes through the provider: in the portal, the REST API and MCP
+alike, which calls the REST API.
+
+### The contract
+
+The entrypoint implements three methods. Every answer is an envelope,
+`{ ok: true, value }` or `{ ok: false, error: { code, status, message,
+retryable? } }`; return refusals rather than throwing them, since an error
+crossing a service binding keeps only its message. The types are in
+`packages/portal/src/lib/access-provider/contract.ts`; the release manifest
+names the contract's version as `access_provider_version` (now `1`).
+
+| Method                | Input and answer                                                                                                                                                                                                                                                       |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `describe()`          | `{ api: "typeroll-access-provider", version: 1, name, manage_url }`, returned directly. `name` and `manage_url` (HTTPS or `null`) appear where Typeroll points people to manage members. Another `api` or `version` counts as no description.                          |
+| `signedIn(input)`     | Called once for every OpenID Connect sign-in, before the sign-in completes: `{ user_id, provider_id, subject, email, tokens: { access_token, refresh_token, access_token_expires_at, scope } }`. Answer `{ stored: boolean }`. A refusal or failure fails the sign-in. |
+| `access({ user_id })` | The person's access: `{ organizations: [{ id, name, role, groups: [{ id, name, default, internal, capabilities }] }] }`. Answer `sign_in_required` when the person has to sign in again; any other refusal means the provider cannot answer.                           |
+
+`user_id` is Typeroll's account id. `subject` is the identity provider's
+`sub`, and `scope` is space-separated. Typeroll keeps none of the tokens it
+hands over: a provider that needs to act for the person later, for example to
+call its own API when an MCP connection is used without a browser, stores and
+refreshes them itself.
+
+In `access`:
+
+- `id` is the Typeroll Organization ID. Organizations that do not exist in
+  this deployment are ignored; the provider maps its own ids.
+- `role` is the person's role in the Organization (`owner`, `admin`, `builder`
+  or `editor`), or `null` when the person only reaches some of its Sites. It
+  decides Organization-wide work: `owner` and `admin` administer the
+  Organization (settings, Organization API keys); the others only work in
+  Sites.
+- `groups` are the groups of Sites the person belongs to. A Site belongs to
+  the group in its `access_group` field, or to the Organization's `default`
+  group when it has none. `internal: false` marks people from outside the
+  Organization, such as a client: they are treated like
+  [site members](#site-members).
+- `capabilities` are what the person may do on the group's Sites. Unknown
+  values are ignored.
+
+Typeroll keeps an answer for 30 seconds per person in each Worker instance, so
+a change at the provider takes effect within about half a minute. Failures
+are not kept.
+
+### Capabilities
+
+| Capability              | What it allows in Typeroll                                                                     |
+| ----------------------- | ---------------------------------------------------------------------------------------------- |
+| `typeroll.site.read`    | Open the Site and read its content and settings (permission `read`).                           |
+| `typeroll.site.write`   | Change content (permission `write`; includes read).                                            |
+| `typeroll.site.design`  | Design work: colours, fonts, styles, Site CSS and site fields. Needs `write`.                  |
+| `typeroll.site.publish` | Publish and rebuild (site capability `publish`).                                               |
+| `typeroll.site.dns`     | Change the Site's DNS records (site capability `dns`).                                         |
+| `typeroll.site.forms`   | Read form submissions (site capability `forms`).                                               |
+| `typeroll.site.admin`   | Administer the Site: settings, Site API keys, lifecycle (permission `admin`; includes design). |
+| `typeroll.site.create`  | Create Sites in the Organization; they join this group. Internal groups only.                  |
+
+Publishing, DNS and form submissions need their own capability, also with
+`admin`: Typeroll's built-in rule that an administrator holds every site
+capability does not apply. For an external group (`internal: false`), `admin`
+and `create` are ignored, and the person gets the site member role `builder`
+(write and design), `editor` (write) or `viewer` (read).
+
+A new Site is created in the creator's default group when it grants
+`typeroll.site.create`, otherwise in the first group that does; without one,
+creation is refused with `site_create_not_allowed`. A Site created with an
+Organization API key goes to the default group. A Site transferred to another
+Organization joins the receiver's default group.
+
+A personal API token or MCP connection can only be created by someone the
+provider gives access to at least one Organization or Site, and every use
+reaches what the person may do at that moment.
+
+### When the provider cannot answer
+
+Typeroll fails closed: it never falls back to its own members and roles.
+
+- `sign_in_required` (or an id Typeroll cannot use): API requests answer 401
+  `access_sign_in_required`; pages send the person to sign in again.
+- Anything else, including a thrown error or a malformed answer: API requests
+  answer 503 `access_provider_unavailable` with `Retry-After: 5`; pages show
+  **Try again in a moment**. Nothing was done.
+- A failed `signedIn` sends the person back to the sign-in page with
+  `access_provider_unavailable`, without a session.
+
+### What Typeroll switches off
+
+With a provider bound, Typeroll's own records of people no longer decide
+anything, so showing or changing them would mislead. These are switched off
+entirely, reading included, and point to the provider's `manage_url`:
+
+- Organization members and roles, Organization invitations and creating
+  Organizations: `/api/orgs/create`, `/api/orgs/invite…`,
+  `/api/orgs/<id>/members…` and `/api/v1/organization/{invites,members}…`
+  answer 409 `access_managed_externally`; the onboarding page, the join pages
+  and **Settings → Members** show **Managed elsewhere**.
+- Site members and site invitations: `/api/orgs/<id>/site-members…`,
+  `/api/v1/organization/site-members…`, `/api/site-invites…` and the
+  `members` routes of a Site, and the Site's **People** page.
+- Site shares between Organizations: the `shares` routes of a Site. Existing
+  shares no longer give access.
+
+The functions that write these records refuse as well, whoever calls them.
+Records already stored are kept unchanged and decide access again if the
+binding is removed.
 
 ## Cloudflare sign-in for customer publishing
 
@@ -833,12 +970,12 @@ deployed portal Worker without it fails `/api/readyz` and refuses sign-in.
 
 Optional variables go in `vars` and reach both Workers:
 
-| Variable                                                                                                                  | Purpose                                                                                                                                   |
-| ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `FORMS_TURNSTILE_SITE_KEY`                                                                                                | Site key of the installation's forms Turnstile widget; needs `FORMS_TURNSTILE_SECRET_KEY` ([Form spam protection](#form-spam-protection)) |
-| `TYPEROLL_SITE_DNS_RECORDS`                                                                                               | `off` turns [customer DNS records](#customer-dns-records) off; on when unset                                                              |
-| `OIDC_SIGNIN_ISSUER`, `OIDC_SIGNIN_CLIENT_ID`, `OIDC_SIGNIN_PROVIDER_ID`, `OIDC_SIGNIN_NAME`, `OIDC_SIGNIN_DISCOVERY_URL` | [OpenID Connect sign-in](#openid-connect-sign-in-optional)                                                                                |
-| `AUTH_PASSWORD_SIGNUP`, `AUTH_PASSWORD_SIGNIN`                                                                            | `off` turns password sign-up, or all password sign-in, off ([Provider-only sign-in](#provider-only-sign-in))                              |
+| Variable                                                                                                                                                                | Purpose                                                                                                                                   |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `FORMS_TURNSTILE_SITE_KEY`                                                                                                                                              | Site key of the installation's forms Turnstile widget; needs `FORMS_TURNSTILE_SECRET_KEY` ([Form spam protection](#form-spam-protection)) |
+| `TYPEROLL_SITE_DNS_RECORDS`                                                                                                                                             | `off` turns [customer DNS records](#customer-dns-records) off; on when unset                                                              |
+| `OIDC_SIGNIN_ISSUER`, `OIDC_SIGNIN_CLIENT_ID`, `OIDC_SIGNIN_PROVIDER_ID`, `OIDC_SIGNIN_NAME`, `OIDC_SIGNIN_DISCOVERY_URL`, `OIDC_SIGNIN_SCOPES`, `OIDC_SIGNIN_RESOURCE` | [OpenID Connect sign-in](#openid-connect-sign-in-optional)                                                                                |
+| `AUTH_PASSWORD_SIGNUP`, `AUTH_PASSWORD_SIGNIN`                                                                                                                          | `off` turns password sign-up, or all password sign-in, off ([Provider-only sign-in](#provider-only-sign-in))                              |
 
 ## Isolated preview domain
 

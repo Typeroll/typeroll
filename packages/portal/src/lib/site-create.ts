@@ -69,7 +69,7 @@ export interface CreateSiteInput {
   actor?: string;
   /** Tests: the media storage an import writes through. */
   media?: PackageMediaIO;
-  /** The access group decided by authorizeSiteCreation (lib/access.ts); required with an external access provider. */
+  /** The access group decided by authorizeSiteCreation (lib/access-provider/site-creation.ts); required with an external access provider. */
   accessGroup?: string | null;
 }
 
@@ -94,7 +94,7 @@ export interface CreateSiteResult {
  */
 export async function reserveSite(orgId: string, name: string, options: { id?: string; language?: string; publishingMode?: 'hosted'; kind?: 'demo'; accessGroup?: string | null } = {}): Promise<{ siteId: string; site: Omit<Site, 'id'> }> {
   // With an external access provider the creator's permission and the Site's
-  // group were decided before (lib/access.ts → authorizeSiteCreation); a
+  // group were decided before (lib/access-provider/site-creation.ts); a
   // caller that skipped that decision creates nothing.
   if (options.accessGroup === undefined && externalAccessActive()) {
     throw new Error('Site creation was not authorized by the access provider');

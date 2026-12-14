@@ -7,7 +7,7 @@
 
 import type { APIContext, APIRoute } from 'astro';
 import { apiError, apiResponse, requireAnyApiKey } from '../api-auth';
-import { authorizeSiteCreation } from '../access';
+import { authorizeSiteCreation } from '../access-provider/site-creation';
 import { ConnectionError } from '../publishing/connections';
 import { connectionFailure } from '../publishing/http';
 import { publicUrlsFor } from '../site-public-urls';

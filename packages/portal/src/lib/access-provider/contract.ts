@@ -77,6 +77,7 @@ export interface AccessSignIn extends AccessPerson {
     refresh_token: string | null;
     /** ISO 8601, when the provider said. */
     access_token_expires_at: string | null;
+    /** The granted scopes, space-separated as in OAuth. */
     scope: string | null;
   };
 }

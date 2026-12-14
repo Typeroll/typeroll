@@ -2,7 +2,8 @@
 // POST /api/v1/sites/create-and-plan; both use lib/workflows/create-site.
 
 import type { APIRoute } from 'astro';
-import { authorizeSiteCreation, requireFullSession } from '../../../lib/access';
+import { requireFullSession } from '../../../lib/access';
+import { authorizeSiteCreation } from '../../../lib/access-provider/site-creation';
 import { createSiteWithWorkflow, parseSiteWorkflowRequest, SiteWorkflowInputError } from '../../../lib/workflows/create-site';
 import { AI_SETTINGS_PATH, AiNotEnabledError } from '../../../lib/ai/organization-ai';
 import { privateJson } from '../../../lib/ai/http';

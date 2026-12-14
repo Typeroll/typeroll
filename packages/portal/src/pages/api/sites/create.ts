@@ -17,7 +17,8 @@
 
 import type { APIRoute } from 'astro';
 import { siteKind } from '@typeroll/shared';
-import { authorizeSiteCreation, json, requireFullSession } from '../../../lib/access';
+import { json, requireFullSession } from '../../../lib/access';
+import { authorizeSiteCreation } from '../../../lib/access-provider/site-creation';
 import { createSite } from '../../../lib/site-create';
 import { parseNewSiteKind, parseNewSiteOptions, SiteIdTakenError } from '../../../lib/site-create-input';
 import { loadNewSiteSource, parseNewSiteFrom, parseNewSiteImportOptions, type NewSiteFrom } from '../../../lib/packages/new-site-source';

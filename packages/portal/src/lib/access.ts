@@ -254,18 +254,6 @@ export async function organizationOwnerOrAdmin(session: Session, orgId: string, 
 }
 
 /**
- * Whether `userId` (null: an Organization API key) may create a Site in
- * `orgId`, and the access group the Site belongs to (lib/access-provider).
- * Built in, every member may, and the Site names no group. Pass the value to
- * createSite / createSiteWithWorkflow as `accessGroup`.
- */
-export async function authorizeSiteCreation(userId: string | null, orgId: string): Promise<GuardResult<string | null>> {
-  const decision = await accessDecisions().siteCreation(userId, orgId);
-  if (!decision.allowed) return { ok: false, response: json({ error: decision.message, code: decision.code }, decision.status) };
-  return { ok: true, value: decision.group };
-}
-
-/**
  * Permission ordering — higher number = more authority. Used by
  * requirePermission to compare a context's permission against the level a
  * mutating route demands. Owner-org users always carry `'admin'` here.
