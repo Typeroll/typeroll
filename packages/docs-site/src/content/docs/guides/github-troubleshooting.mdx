@@ -243,8 +243,12 @@ client ID and secret, private key, slug, or the callback URL
 ### `setup_url_missing`
 
 GitHub did not send you back to Typeroll after an installation you started
-there. This does not block you: the card checks GitHub again when you return to
-it. The publisher sets these in the App's settings on GitHub
+there, although you installed or changed the App on an account you own. This
+does not block you: the card checks GitHub again when you return to it. If the
+App was already installed on the account and you left GitHub's settings page
+without saving, there is no note: GitHub does not send anyone back from that
+page, whatever the publisher's settings. The publisher sets
+these in the App's settings on GitHub
 (**Settings → Developer settings → GitHub Apps → the App → General**):
 
 - **Callback URL** and **Setup URL** (GitHub marks it optional; Typeroll needs

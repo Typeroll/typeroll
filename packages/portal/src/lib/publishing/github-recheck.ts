@@ -15,7 +15,8 @@
 // After a return from GitHub's installation page the check is limited to the
 // installation the person chose there (`installationId`, a hint from the URL):
 // it is explained only when the person proves they own its account, and no
-// other account is shown.
+// other account is shown. The hint never removes the accounts a sign-in
+// showed: a later check without it still re-reads them.
 
 import { ConnectionError, getConnection, type Connection } from './connections';
 import { githubConfiguration } from './github-config';
@@ -35,6 +36,11 @@ const THROTTLE_MS = 5_000;
 /** GitHub returns to the Setup URL within seconds of an installation; after this long without a callback it is likely missing. */
 export const SETUP_RETURN_GRACE_MS = 2 * 60 * 1000;
 const LOGIN = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/i;
+
+/** Whether GitHub created or updated the installation at or after `since`. A missing or unreadable time counts as unchanged. */
+export function changedSince(installation: { created_at?: unknown; updated_at?: unknown }, since: number) {
+  return [installation.created_at, installation.updated_at].some(value => typeof value === 'string' && Date.parse(value) >= since);
+}
 
 export interface GithubRecheckActor { orgId: string; userId: string }
 
@@ -169,13 +175,14 @@ async function checkIdentity(actor: GithubRecheckActor, connection: Connection, 
   });
   // A named account is explained only when the person proves they own it. Otherwise it gets one answer,
   // whether or not the App is installed there, so the check reveals nothing about another organization.
-  // After a choice on GitHub, later checks re-read only the chosen account.
-  const accounts = chosenId ? [] : [...known.values()];
+  // The identity keeps the accounts it already holds, also after a check limited to the installation chosen on
+  // GitHub: that hint comes from a URL, so it may add an account the person proves they own but never removes one.
+  const accounts = [...known.values()];
   const evaluated = evaluation.installations.filter(row => {
     const login = row.account.login.toLowerCase();
     if (visible(login)) return true;
     if (!evaluation.owned.includes(row.installation_id)) return false;
-    accounts.push({ login: row.account.login, type: row.account.type, origin: 'owned' });
+    if (!known.has(login)) accounts.push({ login: row.account.login, type: row.account.type, origin: 'owned' });
     return true;
   });
   const installations = [...evaluated, ...failures.filter(item => !evaluated.some(row => row.installation_id === item.installation_id))];
@@ -187,10 +194,16 @@ async function checkIdentity(actor: GithubRecheckActor, connection: Connection, 
   const choices = evaluation.choices.filter(choice => shown.has(choice.installation_id));
   // Nothing can be connected: the person's own next step is to choose or install on an account they own.
   if (!choices.length && !lookupFailed) blockers.push(unusableBlocker({ installations: evaluated, owned: evaluation.owned }, Boolean(chosenId)));
-  // The person installed the App on an account they own, but GitHub never returned to the callback for the
-  // installation they started here: the publisher's App probably has no Setup URL. The person can still continue.
-  const installStartedAt = evaluation.ownsAny ? await pendingGithubInstallation(actor) : null;
-  if (installStartedAt !== null && Date.now() - installStartedAt >= SETUP_RETURN_GRACE_MS) blockers.push(githubBlocker('setup_url_missing'));
+  // The person installed or changed the App on an account they own after starting the installation here, but GitHub
+  // never returned to the callback: the publisher's App probably has no Setup URL. The person can still continue.
+  // Not after a check limited to the installation chosen on GitHub: that hint comes from a return to the Setup URL.
+  // Not for an account that already had the App either: GitHub then shows the installation's settings, whose Save
+  // stays disabled until something changes, so it never returns; the card offers the sign-in for that case.
+  const installStartedAt = evaluation.ownsAny && !chosenId ? await pendingGithubInstallation(actor) : null;
+  if (installStartedAt !== null && Date.now() - installStartedAt >= SETUP_RETURN_GRACE_MS
+    && found.some(installation => evaluation.owned.includes(String(installation.id)) && changedSince(installation, installStartedAt))) {
+    blockers.push(githubBlocker('setup_url_missing'));
+  }
   const organizations = choices.filter(choice => choice.account_type !== 'User');
   const personal = choices.find(choice => choice.account_type === 'User' && !choice.account_change);
   const selectionExpiresAt = organizations.length ? await storeGithubSelection(actor, identity, connection.revision, organizations as GithubChoice[]) : null;

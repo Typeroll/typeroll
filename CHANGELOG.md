@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- GitHub: a **Check again** limited to the installation named in a return without Typeroll's state (`installation_returned` with `installation_id`, which any link can carry) replaced the accounts the person's sign-in had shown with just that one, or with none when the person did not own it. Later checks without the hint then no longer re-read those accounts. The identity now keeps them; a hinted check only adds an account the person proves they own.
+- GitHub: the `setup_url_missing` note said the publisher's App may be missing its Setup URL when that was not the cause. A check after a return to the Setup URL (the hinted check above) no longer adds it, and neither does an account that already had the App, for which GitHub never returns from its settings page. The note now needs an installation on an account the person owns that GitHub created or updated after they started the installation here (`created_at` or `updated_at`). Docs: GitHub connection troubleshooting, customer-owned publishing setup.
+
 ## 0.3.127
 
 - GitHub: Connect GitHub no longer loops when the App is already installed on the account. GitHub's installation page then shows the installation's settings, where **Save** stays disabled until something changes, so GitHub never returned to Typeroll and the card offered **Connect GitHub** again, which opened the same page. While an installation started from the card has not come back (`github_attempt.installation_started_at`), the card now says “Already installed on GitHub? Continue with GitHub to connect it.” with **Continue with GitHub** (the PKCE sign-in, which finds the installations the person owns and connects one or asks which) and a quiet **Install on another account**. The repository access question shows the same quiet link, “Typeroll is already installed on the account? Continue with GitHub”. A page restored with the browser's Back button from GitHub's page no longer stays on “Opening GitHub…”: it reads the current state again. Organization binding, PKCE, account claims, selected installations and the question before switching accounts are unchanged.
