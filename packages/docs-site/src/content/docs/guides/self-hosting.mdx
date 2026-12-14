@@ -464,6 +464,20 @@ service as the identity provider. Every decision about an Organization or a
 Site then goes through the provider: in the portal, the REST API and MCP
 alike, which calls the REST API.
 
+### Linking people first (`ACCESS_PROVIDER_MODE`)
+
+A bound provider decides access in the mode `enforce`, the default. Set
+`ACCESS_PROVIDER_MODE=link` on the portal Worker to bind it without handing
+over access: Typeroll then only calls `signedIn` for every OpenID Connect
+sign-in and `forget` before it removes a person's link, so the provider can
+record which of its accounts each person is. Every decision, every member,
+invitation and role screen, and Organization creation stay Typeroll's own;
+`access`, `members` and `describe` are not asked, and Organizations that a
+`signedIn` answer names are not created. Switch to `enforce` (or remove the
+variable) once the provider holds everyone's access. Any other value fails
+every request while the binding exists, rather than guessing which of the two
+was meant.
+
 ### The contract
 
 The entrypoint implements five methods, and optionally a sixth. Every answer is an envelope,

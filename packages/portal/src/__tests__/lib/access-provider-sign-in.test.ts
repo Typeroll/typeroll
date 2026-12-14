@@ -117,6 +117,20 @@ describe('sign-in handed to an external access provider', () => {
     expect(await sessionUser(browser)).toBeNull();
   });
 
+  it('hands over the sign-in in the mode link too, so people are linked before the provider decides access', async () => {
+    vi.stubEnv('ACCESS_PROVIDER_MODE', 'link');
+    try {
+      const auth = portalAuth();
+      const browser = new Browser(auth.handler);
+      await providerSignIn(browser, { sub: 'person-5', email: 'barbara@example.test', email_verified: true });
+      const user = (await sessionUser(browser))!;
+      expect(handed).toHaveLength(1);
+      expect(handed[0]).toMatchObject({ user_id: user.id, subject: 'person-5' });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('hands over nothing without a bound provider', async () => {
     setAccessProviderRuntime(null);
     const auth = portalAuth();
