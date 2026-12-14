@@ -82,6 +82,7 @@ import { formWritesInFlight } from '../forms/write-fence';
 import { copySiteMedia, countCopiedObjects, ensureRecordObjects, mediaClient, organizationStorage, type CopiedObject } from './media';
 import { exportSubmissionsSlice, readSubmissionsExportHeader, reconcileSubmissionsExport } from './submissions-export';
 import { runSiteTransferHooks, SiteTransferDecisionRequired, SITE_TRANSFER_DECISION_REQUIRED_CODE } from './hooks';
+import { siteTransferHookRequirement } from './hook-requirement';
 import { carryTrustedAppGrants } from './app-grants';
 import { MAX_ALLOWED_SITE_IDS } from '../extensions/allowed-site-ids';
 import { chunkedDestination } from '../packages/package-storage';
@@ -1144,6 +1145,13 @@ async function runSlice(transferId: string, options: RunOptions = {}): Promise<S
       }
       await save(run, {}, true);
       return { status: 202, body: { status: 'cancelling', transfer: transferView(await readTransfer(transferId), options.viewerOrg ?? null), message: 'The transfer is being cancelled. Typeroll continues by itself.' } };
+    }
+    // Before the point of no return, apps whose records only a deployment hook can move wait
+    // for one (lib/site-transfer/hook-requirement.ts); past it, the transfer goes on as before.
+    if (!run.execution.committed_at) {
+      const installations = await getStore().listDocs<ExtensionInstallation>(paths.extensionInstallations(run.ids.fromOrg, run.ids.fromSite));
+      const required = siteTransferHookRequirement(installations);
+      if (required) throw new SiteTransferError(`${required.message} Cancel the transfer, or continue it once the hook is enabled.`, 409, required.code, { ...required.details, retryable: false });
     }
     while (run.execution.step !== 'done') {
       if (run.execution.step === 'rollback') throw new SiteTransferError('The transfer was being rolled back without a cancellation on record. Contact support with the transfer id.', 409, 'site_transfer_rollback_unexpected');

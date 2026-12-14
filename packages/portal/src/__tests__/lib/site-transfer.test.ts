@@ -1080,7 +1080,15 @@ describe('private apps of trusted developers', () => {
       created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', ...lists,
     });
   }
-  afterEach(() => { delete process.env.TYPEROLL_TRUSTED_APP_DEVELOPER_ORGS; });
+  // The deployment's site transfer hook, as the portal Worker registers it: in effect only while a service is bound.
+  let bound: { siteTransferred: () => Promise<void> } | null = null;
+  let removeHook: (() => void) | null = null;
+  beforeEach(async () => {
+    const { registerSiteTransferHook, serviceSiteTransferHook } = await import('../../lib/site-transfer/hooks');
+    bound = { siteTransferred: async () => {} };
+    removeHook = registerSiteTransferHook('deployment', serviceSiteTransferHook(() => bound, () => 'https://portal.test'));
+  });
+  afterEach(() => { delete process.env.TYPEROLL_TRUSTED_APP_DEVELOPER_ORGS; removeHook?.(); removeHook = null; });
 
   it('moves the site grant of a trusted developer\'s private app with the site, and says so in the inventory', async () => {
     process.env.TYPEROLL_TRUSTED_APP_DEVELOPER_ORGS = 'acme';
@@ -1136,5 +1144,70 @@ describe('private apps of trusted developers', () => {
     const app = await s.getDoc<any>(APP_PATH);
     expect(app.allowed_site_ids).toEqual(['elsewhere/blog', `${TARGET}/${SITE}`]);
     expect(app.allowed_org_ids).toEqual([SOURCE]);
+  });
+
+  it('is blocked in the inventory, at proposal and at acceptance while no site transfer hook is in effect', async () => {
+    process.env.TYPEROLL_TRUSTED_APP_DEVELOPER_ORGS = 'acme';
+    await seed();
+    await seedPrivateApp({ allowed_site_ids: [`${SOURCE}/${SITE}`] });
+    const t = await tokens();
+    // Registered but not bound counts as no hook (Typeroll Cloud before the hook switch).
+    bound = null;
+    const inventory = await siteRoute('GET', t.owner, { query: { target_organization_id: TARGET } });
+    expect(inventory.status).toBe(200);
+    const blocker = inventory.json.blockers.find((item: { code: string }) => item.code === 'site_transfer_hook_required');
+    expect(blocker.message).toContain('acme-app');
+    expect(blocker.details).toEqual({ apps: [{ installation_id: 'inst-1', extension_id: 'acme-app', developer_org_id: 'acme' }] });
+    expect(inventory.json.confirm).toBeUndefined();
+    const refused = await siteRoute('POST', t.owner, { body: { target_organization_id: TARGET, submissions: 'follow', confirm_digest: inventory.json.digest } });
+    expect(refused.status).toBe(409);
+    expect(refused.json).toMatchObject({ code: 'site_transfer_blocked', details: { blockers: [expect.objectContaining({ code: 'site_transfer_hook_required' })] } });
+    // Proposed while the hook was bound, accepted after it went away: refused, nothing moved.
+    bound = { siteTransferred: async () => {} };
+    const created = await propose(t.owner);
+    bound = null;
+    const view = await readTransfer(t.towner, created.json.transfer.id);
+    const accepted = await action('accept', t.towner, created.json.transfer.id, { confirm_digest: view.json.digest });
+    expect(accepted.status).toBe(409);
+    expect(accepted.json.details.blockers).toContainEqual(expect.objectContaining({ code: 'site_transfer_hook_required' }));
+    expect(await (await store()).getDoc(paths.site(TARGET, SITE))).toBeNull();
+  });
+
+  it('waits before the point of no return when the hook goes away, and goes on past it', async () => {
+    process.env.TYPEROLL_TRUSTED_APP_DEVELOPER_ORGS = 'acme';
+    await seed();
+    await seedPrivateApp({ allowed_site_ids: [`${SOURCE}/${SITE}`] });
+    const t = await tokens();
+    const created = await propose(t.owner);
+    const id = created.json.transfer.id;
+    const { acceptSiteTransfer, continueSiteTransfer } = await import('../../lib/site-transfer/service');
+    const actor = { kind: 'org_member' as const, id: 'towner', role: 'owner' as const, via: 'api' as const };
+    expect((await acceptSiteTransfer({ transferId: id, orgId: TARGET, actor, body: { confirm_digest: created.json.transfer.digest }, run: { budget: 1 } })).status).toBe(202);
+    bound = null;
+    const waiting = await continueSiteTransfer({ transferId: id, orgId: TARGET, actor });
+    expect(waiting.status).toBe(409);
+    expect(waiting.body).toMatchObject({ code: 'site_transfer_hook_required', details: { retryable: false, apps: [expect.objectContaining({ extension_id: 'acme-app' })] } });
+    const { readTransfer: stored } = await import('../../lib/site-transfer/core');
+    expect((await stored(id)).execution!.committed_at ?? null).toBeNull();
+    // Bound again: it runs on, and once past the point of no return a missing hook no longer stops it.
+    bound = { siteTransferred: async () => {} };
+    let outcome = await continueSiteTransfer({ transferId: id, orgId: TARGET, actor, run: { budget: 1 } });
+    for (let i = 0; i < 400 && outcome.status === 202 && !(await stored(id)).execution!.committed_at; i++) outcome = await continueSiteTransfer({ transferId: id, orgId: TARGET, actor, run: { budget: 1 } });
+    expect((await stored(id)).execution!.committed_at).toBeTruthy();
+    bound = null;
+    for (let i = 0; i < 100 && (await stored(id)).status === 'executing'; i++) await continueSiteTransfer({ transferId: id, orgId: TARGET, actor });
+    expect((await stored(id)).status).toBe('completed');
+  });
+
+  it('does not affect a site without apps of trusted developers, even with no hook', async () => {
+    await seed();
+    await seedPrivateApp({ allowed_site_ids: [`${SOURCE}/${SITE}`] });
+    bound = null;
+    removeHook?.(); removeHook = null;
+    const t = await tokens();
+    const inventory = await siteRoute('GET', t.owner, { query: { target_organization_id: TARGET } });
+    expect(inventory.json.blockers).toEqual([]);
+    const created = await propose(t.owner);
+    expect((await acceptAndFinish(t.towner, created.json.transfer.id)).status).toBe(200);
   });
 });

@@ -699,6 +699,18 @@ decision is the returned `{ status: "decision_required", … }` value. Return it
 rather than throwing it: an error crossing a service binding keeps only its
 message. Without the binding the hook does nothing.
 
+A site with installations of a trusted app developer
+(`TYPEROLL_TRUSTED_APP_DEVELOPER_ORGS`) moves only while a hook is in effect:
+a hook registered with `registerSiteTransferHook`, or the `deployment` hook
+with its `SITE_TRANSFER_HOOK` service bound. Otherwise those apps' own records
+would stay behind. The inventory lists the blocker `site_transfer_hook_required`
+with the apps (`details.apps`), so proposing, accepting and the operator's
+`executeSiteTransfer` are refused (`site_transfer_blocked`). A run before the
+point of no return refuses with `site_transfer_hook_required` (not retryable;
+checked again every 30 minutes and on continue) and moves nothing more. Past the
+point of no return a transfer goes on as before. Sites without such apps, and
+deployments that trust no app developer, are not affected.
+
 ```toml
 services = [{ binding = "SITE_TRANSFER_HOOK", service = "<your worker>", entrypoint = "SiteTransferHook" }]
 ```
