@@ -40,7 +40,8 @@ const VERIFICATION_TIMEOUT_MS = 60_000;
  * the library, and the error is thrown. A concurrent change (409
  * media_revision_conflict) or a rate limit (429) is retried a few times.
  * Network, response-body and server failures retry the same finalize URL.
- * Authentication and other refusals keep the record and report the next action.
+ * Authentication and other refusals keep the record, which media lists leave
+ * out until it is finalized (lib/media/readiness.ts), and report the next action.
  */
 export async function finalizeUpload(siteId: string, upload: UploadInfo, fetchImpl: typeof fetch = fetch,
   sleep: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms))): Promise<unknown> {
@@ -50,7 +51,7 @@ export async function finalizeUpload(siteId: string, upload: UploadInfo, fetchIm
     try { response = await fetchImpl(upload.finalizeUrl, { method: 'POST', signal: AbortSignal.timeout(VERIFICATION_TIMEOUT_MS) }); }
     catch {
       if (attempt < RETRY_DELAYS_MS.length) { await sleep(RETRY_DELAYS_MS[attempt]); continue; }
-      throw new MediaFinalizeError('The upload is kept in the library, but verification could not be confirmed. Retry verification; you do not need to upload the file again.', null, 0, false, true);
+      throw new MediaFinalizeError('The upload is kept, but verification could not be confirmed. Retry verification; you do not need to upload the file again.', null, 0, false, true);
     }
     let body: { error?: string; code?: string; result?: unknown } | null = null, unreadable = false;
     try {
@@ -63,19 +64,19 @@ export async function finalizeUpload(siteId: string, upload: UploadInfo, fetchIm
     const temporary = retryable(response.status, code) || response.ok && unreadable;
     if (temporary && attempt < RETRY_DELAYS_MS.length) { await sleep(RETRY_DELAYS_MS[attempt]); continue; }
     if (response.ok && unreadable) {
-      throw new MediaFinalizeError('The upload is kept in the library, but verification could not be confirmed. Retry verification; you do not need to upload the file again.', null, response.status, false, true);
+      throw new MediaFinalizeError('The upload is kept, but verification could not be confirmed. Retry verification; you do not need to upload the file again.', null, response.status, false, true);
     }
     const reason = typeof body?.error === 'string' ? body.error : `Finalizing the upload failed (HTTP ${response.status}).`;
     const mediaId = uploadedMediaId(upload);
     if (terminalRefusal(response.status, code) && mediaId) {
       const removed = await fetchImpl(`/api/sites/${encodeURIComponent(siteId)}/media/${encodeURIComponent(mediaId)}`, { method: 'DELETE' })
         .then(result => result.ok).catch(() => false);
-      throw new MediaFinalizeError(removed ? `${reason} The file was not added.` : `${reason} Delete the file from the Media library.`, code ?? null, response.status, removed);
+      throw new MediaFinalizeError(removed ? `${reason} The file was not added.` : `${reason} The file was not added to the Media library.`, code ?? null, response.status, removed);
     }
     const advice = response.status === 401 || response.status === 403
       ? 'Sign in again with access to this site, then finish the upload.'
       : temporary ? 'Your upload has been kept. Retry verification; you do not need to upload it again.'
-        : 'Your upload has been kept in the Media library. Resolve this problem before finishing the upload.';
+        : 'The file was not added to the Media library. Resolve this problem, then upload it again.';
     throw new MediaFinalizeError(`${reason} ${advice}`, code ?? null, response.status, false, temporary);
   }
 }

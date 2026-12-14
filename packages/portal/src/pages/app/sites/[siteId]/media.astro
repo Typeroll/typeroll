@@ -6,6 +6,7 @@ import { paths } from '@typeroll/shared';
 import type { Media, Site } from '@typeroll/shared';
 import { loadSiteContext } from '../../../../lib/access';
 import { libraryFiles, mediaCountLabel } from '../../../../lib/media/library-status';
+import { listedMedia } from '../../../../lib/media/readiness';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -14,7 +15,7 @@ const siteId = site.id;
 
 const store = getStore();
 
-const media = await store.listDocs<Media>(paths.media(orgId, siteId));
+const media = listedMedia(await store.listDocs<Media>(paths.media(orgId, siteId)));
 media.sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''));
 ---
 <AppLayout title={`Media — ${site.name}`} siteId={siteId}>

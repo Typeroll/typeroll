@@ -563,7 +563,12 @@ that read and needs an organization key.
   the default provider. Read the engine status until verification finishes.
 - `check_organization_build_access` returns the exact permissions or
   qualification steps still missing. It does not enable builds. Omitting
-  `provider` checks Cloudflare.
+  `provider` checks Cloudflare. For GitHub it also confirms the generated runner
+  repository and its build workflow still exist: if either was deleted on
+  GitHub, the engine shows `setup_required` with `runner_repo_missing` or
+  `runner_workflow_missing`, and `setup_organization_build_engine` with
+  `provider: "github"` recreates it. `read_organization_build_engine` reports
+  the same, checking GitHub at most once a minute.
 - `check_organization_github_permissions` checks a connected GitHub account
   without reconnecting. It tells an update the owner can approve apart from
   permissions Typeroll has not requested yet. For a missing or failing

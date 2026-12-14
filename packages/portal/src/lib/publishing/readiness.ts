@@ -2,7 +2,7 @@ import { readOrganizationAccess } from '../organization-access';
 import { resolvePublicationVersion } from './publication-version';
 import { readBuildSelection, engineRunsCurrentRuntime, engineRuntime, engineRuntimeMessage } from '../builds/selection';
 import { readBuildEngine } from '../builds/cloudflare';
-import { readGithubEngine } from '../builds/github';
+import { readGithubEngine, GITHUB_RUNNER_MISSING_CODES } from '../builds/github';
 import { readEngineConfiguration, assertEngineConnections } from '../builds/state';
 import { siteHostingGroup } from './hosting-groups';
 import { paths, sitePublishingMode, type Site, type SitePublishingMode } from '@typeroll/shared';
@@ -76,6 +76,8 @@ async function buildEngineRequirements(orgId: string): Promise<PublishingRequire
   ]);
   const settings_url = '/app/settings/publishing#publishing-builds';
   if (!engine || engine.status !== 'ready' || !visible.enabled || visible.state !== 'ready') {
+    // A deleted generated runner says what is gone and that setup recreates it.
+    if (visible.issue && (GITHUB_RUNNER_MISSING_CODES as readonly string[]).includes(visible.issue.code)) return [{ code: visible.issue.code, message: visible.issue.message, settings_url }];
     return [{ code: 'build_setup_required', message: 'Finish build setup and verification in Publishing → Builds.', settings_url }];
   }
   if (!engine.static_verification || !engine.media_preparation || engine.publication_validation !== 1) {

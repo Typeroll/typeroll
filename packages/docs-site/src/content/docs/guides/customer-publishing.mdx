@@ -82,6 +82,15 @@ Cloudflare**; approve that permission once. No replacement R2 keys or GitHub bui
 connection is needed. Source files travel directly to customer storage and are
 verified there, regardless of the selected build provider.
 
+If the Worker is deleted in Cloudflare, Typeroll recreates it the next time an
+upload, import or migration needs it (Core 0.3.122). When Cloudflare does not
+allow that, the request answers `media_transfer_worker_missing`: select **Allow
+media transfers in Cloudflare** or **Retry media transfer setup** under
+**Publishing → Media storage** (API:
+`POST /api/v1/publishing/media-migration` with
+`{"action":"prepare_transfer","recheck":true}`; MCP:
+`retry_organization_media_migration` with `prepare_transfer: true`), then retry.
+
 ## Organization setup
 
 Open the sidebar, select the correct **Organization**, then select **Publishing**
@@ -904,6 +913,35 @@ Engines also probe the sandbox mounts a build host may stop allowing (`/proc`,
 `/dev` and `/tmp`) and fall back to a safe alternative for each, so a provider
 change of that kind does not stop builds in the first place. Anything else a
 host refuses stops the build with its cause.
+
+### A GitHub runner repository deleted on GitHub
+
+The GitHub build engine runs in a generated private repository,
+`typeroll-github-builder-…`, in the connected GitHub account. From Core 0.3.122,
+if that repository or its `.github/workflows/build.yml` is deleted on GitHub,
+the engine is no longer reported as ready:
+
+- **Refresh status** on the Builds card, `check_organization_build_access`
+  with `provider: "github"` and the status read
+  (`GET /api/v1/publishing/builds`, MCP `read_organization_build_engine`) show
+  state `setup_required` with issue `runner_repo_missing` (the repository is
+  gone or the GitHub App can no longer access it) or `runner_workflow_missing`
+  (the build workflow is gone). The status read asks GitHub at most once a
+  minute; a GitHub error it cannot interpret leaves the saved state unchanged.
+- New publications are refused with the same code, and a build that finds the
+  runner missing stops with it instead of a provider error.
+- Run GitHub build setup to recreate it: **Finish build setup** on the Builds
+  card, MCP `setup_organization_build_engine` with `provider: "github"`, or
+  `POST /api/v1/publishing/builds` with `action: "setup"` and
+  `provider: "github"`. Setup creates the repository again, publishes the
+  runner and runs the verification build; the engine is ready when it passes.
+  Site repositories and published sites are not affected.
+
+If the repository was only removed from the GitHub App's **Only select
+repositories** list, add it back instead; setup otherwise stops with
+`repository_not_selected` and names it. A GitHub 404 from these checks is never
+reported as HTTP 502. When GitHub no longer finds the publisher App installation
+itself, check and setup answer HTTP 409 with `github_resource_missing`.
 
 Independent `npm run build` runs reuse the same verified media; their process
 scheduling and time limits belong to your own build environment.

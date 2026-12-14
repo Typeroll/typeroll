@@ -2,15 +2,16 @@
 // Browser-safe; media.astro renders the first count, MediaLibrary keeps it live.
 
 import type { Media } from '@typeroll/shared';
+import { listedMedia } from './readiness';
 
 /** "1 item", "17 items". */
 export function mediaCountLabel(count: number): string {
   return `${count} item${count === 1 ? '' : 's'}`;
 }
 
-/** The files the library shows: a deleted file's forwarding entry is not one of them. */
-export function libraryFiles<T extends Pick<Media, 'replacement_media_id'>>(items: readonly T[]): T[] {
-  return items.filter(item => !item.replacement_media_id);
+/** The files the library shows: neither a deleted file's forwarding entry nor an upload that was never finalized. */
+export function libraryFiles<T extends Media>(items: readonly T[]): T[] {
+  return listedMedia(items).filter(item => !item.replacement_media_id);
 }
 
 /** GET media/preparation, as the library reads it. */

@@ -89,6 +89,16 @@ function githubRateLimit(response) {
   return { rateLimited, retryAfter: response.status >= 500 && retryAfter > 0 ? retryAfter : null };
 }
 
+/** Cloudflare answers 429 when an account or API limit is reached; Retry-After, when sent, says when to try again. */
+function cloudflareRateLimit(response) {
+  if (response.status !== 429) return {};
+  const retry = response.headers.get('retry-after');
+  let retryAfter = null;
+  if (retry && /^\d+$/.test(retry)) retryAfter = Number(retry);
+  else if (retry && Number.isFinite(Date.parse(retry))) retryAfter = Math.ceil((Date.parse(retry) - Date.now()) / 1000);
+  return { rateLimited: true, retryAfter: retryAfter && retryAfter > 0 ? retryAfter : null };
+}
+
 export class ProviderTransportError extends Error {
   constructor(provider) {
     super(`${provider} request did not complete; retry after checking resource status`);
@@ -139,7 +149,7 @@ export function createProviderClient(provider, token, fetchImpl = fetch) {
         }
         throw new ProviderError(provider, response.status, codes, { reason, operation, errorTypes, ...githubRateLimit(response), ssoUrl: response.headers.get('x-github-sso') });
       }
-      throw new ProviderError(provider, response.status, codes, { operation });
+      throw new ProviderError(provider, response.status, codes, { operation, ...cloudflareRateLimit(response) });
     }
     let data;
     try { data = await response.json(); } catch { throw new Error(`${provider} returned an invalid response`); }
