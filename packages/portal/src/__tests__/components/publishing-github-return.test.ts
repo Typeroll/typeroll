@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import PublishingGithubConnection, { type GithubPublishingData } from '../../components/PublishingGithubConnection';
-import { AUTO_RECHECK_INTERVAL_MS, headlineReason, shouldAutoRecheck, switchQuestion } from '../../components/github-return';
+import { AUTO_RECHECK_INTERVAL_MS, headlineReason, offerInstalledSignIn, shouldAutoRecheck, switchQuestion } from '../../components/github-return';
 import type { GithubBlocker, GithubConnectionDiagnosis } from '../../lib/publishing/github-diagnosis';
 
 const githubUser = { id: '78', login: 'bootingbots' };
@@ -82,6 +82,21 @@ describe('the one sentence', () => {
     expect(switchQuestion(switching, switching.primary_action)).toEqual({ installationId: '555', question: 'Switch to moveria-ab? 3 sites keep their repositories in Pulsello.',
       account: 'moveria-ab', label: 'Switch', previous: { id: '203', name: 'Pulsello' } });
     expect(switchQuestion(unusable, unusable.primary_action)).toBeNull();
+  });
+});
+
+describe('an installation that never came back', () => {
+  const started = { recheck_available: false, installation_started_at: '2026-12-13T10:00:00.000Z' };
+  const connect = { kind: 'install' as const, label: 'Connect GitHub' };
+  it('offers the sign-in while an installation started here is pending and the next step would open GitHub again', () => {
+    expect(offerInstalledSignIn({ connected: false, attempt: started, action: connect })).toBe(true);
+    expect(offerInstalledSignIn({ connected: false, attempt: started, action: null })).toBe(true);
+    expect(offerInstalledSignIn({ connected: false, attempt: started, action: { kind: 'install', label: 'Try again' } })).toBe(true);
+    expect(offerInstalledSignIn({ connected: false, attempt: { ...started, installation_started_at: null }, action: connect })).toBe(false);
+    expect(offerInstalledSignIn({ connected: false, attempt: undefined, action: connect })).toBe(false);
+    expect(offerInstalledSignIn({ connected: true, attempt: started, action: connect })).toBe(false);
+    expect(offerInstalledSignIn({ connected: false, attempt: started, action: { kind: 'sign_in', label: 'Continue on GitHub' } })).toBe(false);
+    expect(offerInstalledSignIn({ connected: false, attempt: started, action: { kind: 'retry', label: 'Try again' } })).toBe(false);
   });
 });
 
@@ -225,7 +240,9 @@ describe('GitHub card', () => {
     expect(options.map(option => [option.value, option.checked])).toEqual([['placeholder', true], ['existing', false], ['all', false]]);
     expect(container.querySelector('[data-github-access]')?.textContent).toContain('Create a placeholder repository (recommended)');
     expect(container.querySelector('[data-github-access]')?.textContent).toContain('Typeroll can reach every repository in the account.');
-    expect(visibleButtons(container)).toEqual(['Continue', 'Cancel']);
+    // A quiet way out for an account that already has the App.
+    expect(visibleButtons(container)).toEqual(['Continue', 'Cancel', 'Continue with GitHub']);
+    expect(container.querySelector('[data-github-installed]')?.textContent).toBe('Typeroll is already installed on the account? Continue with GitHub');
     expect(container.querySelector('[data-github-details]')).toBeNull();
     await click([...container.querySelectorAll('button')].find(node => node.textContent === 'Continue'));
     // Step one: GitHub's new-repository page, with what it fills in and what the person chooses there.
@@ -263,5 +280,64 @@ describe('GitHub card', () => {
   it('does not check again right after a callback that already produced a result', async () => {
     const { posts } = await render(data(notInstalled), ready, 'action_required');
     expect(posts).toEqual([]);
+  });
+
+  it('back from an installation that never returned: Continue with GitHub signs in instead of opening the same page', async () => {
+    const empty = diagnosis({ outcome: 'sign_in_required', github_user: null, primary_action: { kind: 'install', label: 'Connect GitHub' }, blockers: [], installations: [] });
+    const pending = { recheck_available: false, installation_started_at: '2026-12-13T10:00:00.000Z' };
+    const { container, posts } = await render(data(empty, { github_attempt: pending }), empty);
+    // Without a recent sign-in nothing is checked by itself.
+    expect(posts).toEqual([]);
+    expect(container.querySelector('[data-github-summary]')?.textContent).toBe('Already installed on GitHub? Continue with GitHub to connect it.');
+    expect(visibleButtons(container)).toEqual(['Continue with GitHub', 'Install on another account']);
+    expect(container.textContent).not.toMatch(clutter);
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => { posts.push({ url, body: JSON.parse(String(init?.body ?? '{}')) }); return Response.json({ authorization_url: '#github' }); }));
+    await click([...container.querySelectorAll('button')].find(node => node.textContent === 'Continue with GitHub'));
+    // The PKCE sign-in, not GitHub's installation page.
+    expect(posts).toEqual([{ url: '/api/orgs/publishing/github', body: {} }]);
+  });
+
+  it('back from an installation that never returned: Install on another account asks the access question again', async () => {
+    const empty = diagnosis({ outcome: 'sign_in_required', github_user: null, primary_action: { kind: 'install', label: 'Connect GitHub' }, blockers: [], installations: [] });
+    const { container, posts } = await render(data(empty, { github_attempt: { recheck_available: false, installation_started_at: '2026-12-13T10:00:00.000Z' } }), empty);
+    await click(container.querySelector('[data-github-install-other]'));
+    expect(container.querySelector('[data-github-summary]')?.textContent).toBe('How should Typeroll reach your repositories?');
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => { posts.push({ url, body: JSON.parse(String(init?.body ?? '{}')) }); return Response.json({ authorization_url: '#github' }); }));
+    await click(container.querySelector('[data-github-installed] button'));
+    expect(posts).toEqual([{ url: '/api/orgs/publishing/github', body: {} }]);
+  });
+
+  it('keeps a reason’s own fix and adds the quiet sign-in beside it', async () => {
+    const cancelled: GithubBlocker = { code: 'oauth_cancelled', who: 'you', message: 'GitHub sign-in was cancelled, so nothing changed.', action: { kind: 'install', label: 'Try again' } };
+    const failed = diagnosis({ outcome: 'sign_in_required', github_user: null, primary_action: cancelled.action!, blockers: [cancelled], installations: [] });
+    const { container } = await render(data(failed, { github_attempt: { recheck_available: false, installation_started_at: '2026-12-13T10:00:00.000Z' } }), failed);
+    expect(container.querySelector('[data-github-summary]')?.textContent).toBe(cancelled.message);
+    expect(visibleButtons(container)).toEqual(['Try again', 'Continue with GitHub']);
+  });
+
+  it('without a started installation the card is unchanged', async () => {
+    const empty = diagnosis({ outcome: 'sign_in_required', github_user: null, primary_action: { kind: 'install', label: 'Connect GitHub' }, blockers: [], installations: [] });
+    const { container } = await render(data(empty, { github_attempt: { recheck_available: false, installation_started_at: null } }), empty);
+    expect(visibleButtons(container)).toEqual(['Connect GitHub']);
+    expect(container.querySelector('[data-github-installed]')).toBeNull();
+  });
+
+  it('restored from the back-forward cache: leaves “Opening GitHub…” and reads the current state', async () => {
+    const empty = diagnosis({ outcome: 'sign_in_required', github_user: null, primary_action: { kind: 'install', label: 'Connect GitHub' }, blockers: [], installations: [] });
+    const { container } = await render(data(empty, { github_attempt: undefined }), empty);
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ authorization_url: '#github' })));
+    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => undefined);
+    await click([...container.querySelectorAll('button')].find(node => node.textContent === 'Connect GitHub'));
+    await click(container.querySelector('input[value="all"]'));
+    await click([...container.querySelectorAll('button')].find(node => node.textContent === 'Continue'));
+    await click(container.querySelector('[data-github-install]'));
+    expect(assign).toHaveBeenCalledWith('#github');
+    expect(container.querySelector('[data-github-install]')?.textContent).toBe('Opening GitHub…');
+    // happy-dom has no PageTransitionEvent.persisted; a browser sets it on a restore from the back-forward cache.
+    const restored = Object.defineProperty(new Event('pageshow'), 'persisted', { value: true });
+    await act(async () => { window.dispatchEvent(restored); });
+    await settle();
+    expect(visibleButtons(container)).toEqual(['Connect GitHub']);
+    assign.mockRestore();
   });
 });

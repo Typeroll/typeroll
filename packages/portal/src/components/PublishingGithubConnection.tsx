@@ -5,7 +5,7 @@ import PublishingGithubPermissions from './PublishingGithubPermissions';
 import ConnectionMenu from './ConnectionMenu';
 import type { GithubBlocker, GithubConnectionDiagnosis, GithubDiagnosisAction } from '../lib/publishing/github-diagnosis';
 import { githubRepositoryAccessOptions, type GithubRepositoryAccessMode } from '../lib/publishing/github-access-guide';
-import { detailReasons, freshReturn, headlineReason, shouldAutoRecheck, switchQuestion, type GithubAttempt } from './github-return';
+import { detailReasons, freshReturn, headlineReason, offerInstalledSignIn, shouldAutoRecheck, switchQuestion, type GithubAttempt } from './github-return';
 import './PublishingGithubConnection.css';
 
 export type GithubConnectionStatus = {
@@ -27,6 +27,8 @@ const HELP = 'https://typeroll.com/docs/guides/github-troubleshooting/';
 const CONNECT: GithubDiagnosisAction = { kind: 'install', label: 'Connect GitHub' };
 const TRY_AGAIN: GithubDiagnosisAction = { kind: 'install', label: 'Try again' };
 const CONTINUE: GithubDiagnosisAction = { kind: 'sign_in', label: 'Continue on GitHub' };
+/** Sign in to connect an installation the person already has: GitHub's page for it never returns here unless something changes. */
+const CONTINUE_INSTALLED: GithubDiagnosisAction = { kind: 'sign_in', label: 'Continue with GitHub' };
 /** The account of an installation this page already showed: the saved connection, or an account in this person's diagnosis. */
 function knownInstallationName(installationId: string, diagnosis: Pick<GithubConnectionDiagnosis, 'installations'>,
   saved: { github?: { installation_id?: string; owner: string; account_type?: 'Organization' | 'User' } | null }) {
@@ -147,6 +149,10 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
   // Name the account only when this page already showed it: the setup return's installation id alone proves nothing.
   const continueName = continueChosen ? knownInstallationName(returnedInstallation!, diagnosis, data.github) : '';
   if (continueChosen) action = continueName ? { ...CONTINUE, label: `Continue with ${continueName} on GitHub` } : CONTINUE;
+  // An installation started here never came back, probably because the account already has the App (GitHub then
+  // shows its settings, and Save stays disabled until something changes). Connect GitHub would open the same page.
+  const installStalled = !continueChosen && !choosing && offerInstalledSignIn({ connected, attempt: data.github_attempt, action });
+  if (installStalled && (!action || (action.kind === 'install' && action.label === CONNECT.label))) action = CONTINUE_INSTALLED;
   // Signing in connects the one account that can be connected: say so instead of a general line.
   const usableRows = action?.kind === 'sign_in' && !connected ? diagnosis.installations.filter(row => row.usable) : [];
   const readyAccount = usableRows.length === 1 ? (usableRows[0].account.type === 'User' ? `@${usableRows[0].account.login}` : usableRows[0].account.login) : '';
@@ -203,6 +209,19 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
     loaded.current = true;
     if (!freshReturn(returned) && autoCheck()) void recheck();
   }, [data.github_attempt]);
+  // Back to this page from GitHub's installation page with the browser's Back button: the page is restored as it was
+  // left ("Opening GitHub…"). Start over from the current state, which now knows the installation that was started.
+  const refresh = useRef(onRefresh);
+  refresh.current = onRefresh;
+  useEffect(() => {
+    const restored = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      setBusy(''); setAccess(null); setChecked(null);
+      void refresh.current().catch(() => undefined);
+    };
+    window.addEventListener('pageshow', restored);
+    return () => window.removeEventListener('pageshow', restored);
+  }, []);
   // After a fix opened on GitHub, or while the person may still be finishing there, check again when they return to this tab.
   useEffect(() => {
     const returnedToTab = () => {
@@ -258,6 +277,10 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
       setBusy(''); setSwitchingTo('');
     }
   }
+  // A quiet way out for an account that already has the App: sign in instead of opening GitHub's installation page.
+  const installedHint = <p className="github-connection__hint" data-github-installed>Typeroll is already installed on the account?{' '}
+    <button type="button" className="github-connection__link" disabled={working} onClick={() => void navigate('sign_in')}>
+      {busy === 'sign_in' ? 'Opening GitHub…' : 'Continue with GitHub'}</button></p>;
   const organizationChoice = otherOrganizations.length > 0 && <button type="button" className="btn btn--secondary" disabled={working}
     aria-expanded={choosingOrganization} onClick={() => setChoosingOrganization(value => !value)}>Choose another organization</button>;
   const organizationList = choosingOrganization && otherOrganizations.length > 0
@@ -312,6 +335,7 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
           <button type="button" className="btn" disabled={working} onClick={() => setAccess({ ...access, step: 'guide' })}>Continue</button>
           {back}
         </div>
+        {installedHint}
       </>;
     } else if (accessOption.mode === 'placeholder' && accessOption.create_url && !access.created) {
       body = <>
@@ -364,12 +388,16 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
     body = <>
       <p data-github-summary>{reason?.message ?? 'GitHub cannot be connected right now.'}</p>
       {fix && <div className="github-connection__actions">{actionControl(fix)}</div>}
+      {installStalled && available && fix?.kind !== 'sign_in' && installedHint}
     </>;
   } else {
     body = <>
       <p data-github-summary>{continueChosen ? `Confirm the account you chose on GitHub. Nothing is connected${organizationName ? ` to ${organizationName}` : ''} until you select Connect.`
-        : readyAccount ? `${readyAccount} is ready to connect.` : 'GitHub stores the source of each site.'}</p>
-      <div className="github-connection__actions">{actionControl(action ?? CONNECT)}{continueChosen && organizationChoice}</div>
+        : readyAccount ? `${readyAccount} is ready to connect.`
+        : action === CONTINUE_INSTALLED ? 'Already installed on GitHub? Continue with GitHub to connect it.' : 'GitHub stores the source of each site.'}</p>
+      <div className="github-connection__actions">{actionControl(action ?? CONNECT)}{continueChosen && organizationChoice}
+        {action === CONTINUE_INSTALLED && <button type="button" className="github-connection__link" disabled={working} data-github-install-other
+          onClick={() => setAccess({ intent: 'connect', step: 'choose', mode: 'placeholder' })}>Install on another account</button>}</div>
       {continueChosen && organizationList}
     </>;
   }
