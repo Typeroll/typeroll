@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReadWriteStore } from '../../lib/datastore';
 import { Browser, ORIGIN, memoryStore } from '../helpers/identity';
 import { OIDC_CLIENT, OIDC_ISSUER, fakeOidcProvider, type FakeOidcProvider, type OidcPerson } from '../helpers/oidc-provider';
-import { checkOidcDiscovery, createPortalAuth, oidcSignInConfig, passwordSignInConfig, type PortalAuth, type PortalAuthConfig } from '../../lib/identity/portal-auth';
+import { checkOidcDiscovery, claimUnconfirmedAccount, createPortalAuth, oidcSignInConfig, passwordSignInConfig, type PortalAuth, type PortalAuthConfig } from '../../lib/identity/portal-auth';
 import { _setAccountMailSenderForTests, type AccountMail } from '../../lib/identity/account-mail';
 
 const SECRET = 'test-auth-secret-0123456789abcdef-0123456789';
@@ -186,6 +186,21 @@ describe('external OIDC sign-in', () => {
     const back = new Browser(auth.handler, '198.51.100.67');
     await providerSignIn(back, { sub: 'attacker', email: 'claimed@example.test', email_verified: false });
     expect(await session(back)).toBeNull();
+  });
+
+  it('ends sessions and delegated credentials before removing the earlier ways in, so a failed removal leaves none of them valid', async () => {
+    await store.setDoc('auth_user/planted', { email: 'claimed@example.test', emailVerified: false });
+    const calls: string[] = [];
+    const adapter = {
+      findUserById: async () => ({ emailVerified: false }),
+      findAccounts: async () => [{ id: 'password', providerId: 'credential' }, { id: 'link', providerId: PROVIDER_ID }],
+      deleteUserSessions: async () => { calls.push('sessions'); },
+      // The access provider cannot forget the person: the removal of the provider link fails.
+      deleteAccount: async (id: string) => { calls.push(`account:${id}`); if (id === 'link') throw new Error('provider unavailable'); },
+    };
+    await expect(claimUnconfirmedAccount(adapter, () => store, 'planted')).rejects.toThrow('provider unavailable');
+    expect(calls).toEqual(['sessions', 'account:password', 'account:link']);
+    expect((await store.getDoc<{ credentialsValidAfter?: unknown }>('auth_user/planted'))?.credentialsValidAfter).toBeTruthy();
   });
 
   it('refuses an ID token posted without the redirect flow', async () => {

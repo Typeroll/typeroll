@@ -564,9 +564,12 @@ export async function claimUnconfirmedAccount(adapter: AccountAdapter, store: ()
   const user = await adapter.findUserById(userId);
   if (!user || user.emailVerified) return false;
   const accounts = await adapter.findAccounts(userId);
-  for (const account of accounts) await adapter.deleteAccount(account.id);
+  // End what the earlier ways in may have planted before removing them: a removal can fail part way
+  // (an access provider that cannot forget the person refuses it), and must not leave a session or a
+  // delegated credential of theirs valid.
   await adapter.deleteUserSessions(userId);
   if (accounts.length) await revokeDelegatedCredentials(store, userId);
+  for (const account of accounts) await adapter.deleteAccount(account.id);
   return accounts.length > 0;
 }
 
