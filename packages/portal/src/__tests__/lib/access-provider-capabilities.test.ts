@@ -7,7 +7,7 @@ import { paths, type Site } from '@typeroll/shared';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import {
   ACCESS_PROVIDER_API, ACCESS_PROVIDER_VERSION,
-  type AccessGroup, type AccessMember, type AccessMembersQuery, type AccessProviderMethods, type AccessResult, type PersonAccess,
+  type AccessGroup, type AccessMember, type AccessMembersQuery, type AccessProviderMethods, type AccessProviderDescription, type AccessResult, type PersonAccess,
 } from '../../lib/access-provider/contract';
 
 const mocks = vi.hoisted(() => ({ session: vi.fn() }));
@@ -47,7 +47,7 @@ let role: 'owner' | 'admin' | 'editor' = 'editor';
 let members: (query: AccessMembersQuery) => AccessMember[] = () => [];
 
 const service: AccessProviderMethods = {
-  describe: vi.fn(async () => ({ ok: true as const, value: { api: ACCESS_PROVIDER_API, version: ACCESS_PROVIDER_VERSION, name: 'Example Accounts', manage_url: 'https://accounts.example.test/people' } })),
+  describe: vi.fn(async (): Promise<AccessResult<AccessProviderDescription>> => ({ ok: true, value: { api: ACCESS_PROVIDER_API, version: ACCESS_PROVIDER_VERSION, name: 'Example Accounts', manage_url: 'https://accounts.example.test/people' } })),
   signedIn: vi.fn(async () => ({ ok: true as const, value: { stored: true } })),
   access: vi.fn(async (): Promise<AccessResult<PersonAccess>> => ({ ok: true, value: { organizations: [
     { id: 'acme', name: 'Acme', role, groups: [group('default', granted, { default: true })] },
