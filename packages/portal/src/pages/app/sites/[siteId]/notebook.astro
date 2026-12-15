@@ -1,0 +1,75 @@
+---
+// The Site's notebook: its brief, voice, SEO strategy and content plan, and
+// its rules, decisions, questions, sources, Page notes and log. One kind is
+// on screen at a time (?kind=), and its records are read a page at a time
+// by the island, never the whole notebook at once. Everyone with access to
+// the Site reads it; editors and up change it. Never published.
+import AppLayout from '../../../../layouts/AppLayout.astro';
+import Notebook from '../../../../components/Notebook.tsx';
+import { loadSiteContext } from '../../../../lib/access';
+import { vstore } from '../../../../lib/version-store';
+import { siteRecordTypes } from '../../../../lib/site-records/registry';
+import { readNamespaceIndex } from '../../../../lib/site-records/store';
+import { kindCopy, recordTypeView } from '../../../../components/site-records-model';
+import { NOTEBOOK_NAMESPACE, siteRecordPermits } from '@typeroll/shared';
+import '../../../../components/SiteRecords.css';
+
+const ctx = await loadSiteContext(Astro);
+if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
+const { site, versionId, owner_org_id: orgId, permission } = ctx;
+const siteId = site.id;
+const scope = { orgId, siteId };
+
+const definitions = (await siteRecordTypes(scope)).filter(definition => definition.namespace === NOTEBOOK_NAMESPACE && siteRecordPermits(permission, definition.permissions.read));
+const index = await readNamespaceIndex(scope, NOTEBOOK_NAMESPACE);
+const requested = Astro.url.searchParams.get('kind');
+const active = definitions.find(definition => definition.type === requested) ?? definitions[0]!;
+const view = recordTypeView(active, permission);
+// Pages only for a kind that names one: to choose it in the form and to name it in the list.
+const pages = active.page_link === 'none' ? undefined : (await vstore.pages(orgId, siteId, versionId))
+  .map(page => ({ id: page.id, title: page.title, path: page.path || (page.slug ? `/${page.slug}` : '/') }))
+  .sort((a, b) => a.title.localeCompare(b.title));
+
+const groups = [
+  { id: 'documents', label: 'Documents', items: definitions.filter(definition => definition.shape === 'document') },
+  { id: 'entries', label: 'Entries', items: definitions.filter(definition => definition.shape === 'entry') },
+];
+const href = (kind: string) => `/app/sites/${encodeURIComponent(siteId)}/notebook?kind=${encodeURIComponent(kind)}`;
+const copy = kindCopy(active);
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+---
+<AppLayout title={`${copy.title} — Notebook — ${site.name}`} siteId={siteId}>
+  <div class="app-header">
+    <div>
+      <h1>Notebook</h1>
+      <p class="muted text-sm" style="max-width: 720px;">
+        What people and agents need to work on <strong>{site.name}</strong>: who it is for, how it sounds, the rules the owner confirmed, what was decided and where the facts come from. The notebook belongs to the Site, is shared by all its versions and is never published.
+      </p>
+    </div>
+  </div>
+
+  <div class="notebook-layout">
+    <nav class="notebook-nav" aria-label="Notebook">
+      {groups.map(group => group.items.length > 0 && (
+        <div class="notebook-nav__group" role="group" aria-labelledby={`notebook-nav-${group.id}`}>
+          <span class="notebook-nav__label" id={`notebook-nav-${group.id}`}>{group.label}</span>
+          {group.items.map(definition => {
+            const stats = index.types[definition.type];
+            const count = definition.shape === 'entry' ? stats?.count ?? 0 : null;
+            return (
+              <a href={href(definition.type)} aria-current={definition.type === active.type ? 'page' : undefined} data-notebook-nav={definition.type}>
+                <span>{kindCopy(definition).title}</span>
+                {count !== null && <span class="notebook-nav__count" aria-label={`${count} ${count === 1 ? 'entry' : 'entries'}`}>{count}</span>}
+                {definition.shape === 'document' && !stats && <span class="notebook-nav__count">empty</span>}
+              </a>
+            );
+          })}
+        </div>
+      ))}
+    </nav>
+    <div class="notebook-content">
+      <h2>{copy.title}</h2>
+      <Notebook client:load siteId={siteId} view={view} pages={pages} />
+    </div>
+  </div>
+</AppLayout>
