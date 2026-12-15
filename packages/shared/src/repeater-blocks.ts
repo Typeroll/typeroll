@@ -85,7 +85,7 @@ const repeater: BlockType = {
     ...LIST_FILTER_VALUES_FIELDS,
     { name: 'pinned_ids', type: 'list_simple', label: 'Pinned item ids' },
     { name: 'group_by', type: 'text', label: 'Group by field' },
-    { name: 'group_sort_order', type: 'select', label: 'Group order', options: ['asc', 'desc'], default: 'asc' },
+    { name: 'group_sort_order', type: 'select', label: 'Group order', options: ['asc', 'desc'], default: 'asc', help: 'Alphabetical, or from render version 36 the order of the choices when grouping a list of Pages by a choice field. Descending reverses it.' },
     { name: 'group_heading_level', type: 'select', label: 'Group heading level', options: ['h2', 'h3', 'h4'], default: 'h2' },
     { name: 'group_title_style_id', type: 'style', label: 'Group title style', style_target: 'heading' },
     { name: 'ungrouped_label', type: 'text', label: 'Ungrouped label', default: 'Other' },

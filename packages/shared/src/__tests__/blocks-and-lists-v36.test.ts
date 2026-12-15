@@ -304,3 +304,23 @@ describe('the own filter of a backlinks or related list (render version 36)', ()
     expect(at(36)).toEqual(['Casey']);
   });
 });
+
+describe('groups of a choice field in choice order (render version 36)', () => {
+  const pages = [['a', 'Alpha', 'silver'], ['b', 'Beta', 'gold'], ['c', 'Gamma', 'bronze'], ['d', 'Delta', 'platinum']]
+    .map(([id, title, tier]) => ({ id, title, slug: id, status: 'published', content_type: 'partner', fields: { tier }, content_mode: 'blocks', blocks: [] }));
+  const pageSource = createPageSource([{ id: 'partner', name: 'partner', label_singular: 'Partner', label_plural: 'Partners', created_at: '',
+    fields: [{ name: 'tier', type: 'select', label: 'Tier', options: ['gold', 'silver', 'bronze'] }] } as never], pages as never);
+  const list = (extra: Record<string, unknown> = {}): Block => ({ id: 'g1', type: 'core/repeater', data: {
+    source_type: 'pages', content_type: 'partner', item_block: 'core/post_card', group_by: 'tier', ...extra } });
+  const groups = (html: string) => [...html.matchAll(/data-repeater-group="(\w+)"/g)].map(match => match[1]);
+
+  it('follows the choices, then other values alphabetically', () => {
+    expect(groups(render(list(), 35, { pageSource }))).toEqual(['bronze', 'gold', 'platinum', 'silver']);
+    expect(groups(render(list(), 36, { pageSource }))).toEqual(['gold', 'silver', 'bronze', 'platinum']);
+    expect(groups(render(list({ group_sort_order: 'desc' }), 36, { pageSource }))).toEqual(['platinum', 'bronze', 'silver', 'gold']);
+  });
+
+  it('stays alphabetical for a field without choices', () => {
+    expect(groups(render(list({ group_by: 'title' }), 36, { pageSource }))).toEqual(['Alpha', 'Beta', 'Delta', 'Gamma']);
+  });
+});

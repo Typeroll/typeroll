@@ -87,7 +87,7 @@ import { countBlockH1s, demoteBodyH1s, normalizePageH1s } from './page-heading-p
 import { renderFieldList } from './field-list.js';
 import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
 import { clickableCardContent } from './clickable-cards.js';
-import { BLOCK_ROOT_NAME_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, REFERENCE_LIST_FILTER_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, COMPOSED_BLOCK_LAYOUT_RENDER_VERSION, CONDITION_BINDINGS_RENDER_VERSION, EMPTY_HEADING_HIDDEN_RENDER_VERSION, EMPTY_IMAGE_HIDDEN_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { BLOCK_ROOT_NAME_RENDER_VERSION, GROUP_CHOICE_ORDER_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, REFERENCE_LIST_FILTER_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, COMPOSED_BLOCK_LAYOUT_RENDER_VERSION, CONDITION_BINDINGS_RENDER_VERSION, EMPTY_HEADING_HIDDEN_RENDER_VERSION, EMPTY_IMAGE_HIDDEN_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { FEATURED_IMAGE_ASPECTS } from './template-blocks.js';
 import { styleElementText } from './custom-css.js';
 import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, type GlobalBlockSource } from './reusable-blocks.js';
@@ -200,7 +200,7 @@ export interface RenderBlocksOptions {
    * resolve all collection sources up-front before invoking the
    * renderer.
    */
-  pageSource?: (config: {
+  pageSource?: ((config: {
     content_type?: string;
     /**
      * Return exactly these items, in this order, ignoring sort/filter. Used
@@ -217,7 +217,10 @@ export interface RenderBlocksOptions {
     order_by_filter_values?: boolean;
     pinned_ids?: string[];
     exclude_id?: string;
-  }) => Record<string, unknown>[];
+  }) => Record<string, unknown>[]) & {
+    /** The choices of a content type's choice field in their defined order (createPageSource). */
+    choiceOrder?: (contentType: string, field: string) => string[] | undefined;
+  };
   /**
    * Forms 2.0: resolver for core/form blocks. Receives the block's form_id
    * and returns the complete form markup (renderFormHtml output — the
@@ -1418,9 +1421,14 @@ function renderRepeaterItems(
   // reaches; their style field puts the chosen style class on every title.
   const titleStyle = typeof data.group_title_style_id === 'string' && STYLE_ID_PATTERN.test(data.group_title_style_id)
     ? ` ${styleClassName(data.group_title_style_id)}` : '';
+  // Render version 36: groups of a choice field follow its choices' order;
+  // values that are not choices follow, alphabetically.
+  const choiceOrder = resolveRenderVersion(options.renderVersion) >= GROUP_CHOICE_ORDER_RENDER_VERSION && typeof data.content_type === 'string' && data.content_type
+    ? options.pageSource?.choiceOrder?.(data.content_type, groupBy) : undefined;
+  const rank = (label: string) => { const index = choiceOrder?.indexOf(label) ?? -1; return index < 0 ? Infinity : index; };
   let offset = 0;
   return inView([...groups.entries()]
-    .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }) * direction)
+    .sort(([a], [b]) => (choiceOrder && rank(a) !== rank(b) ? (rank(a) < rank(b) ? -1 : 1) : a.localeCompare(b, undefined, { numeric: true })) * direction)
     .map(([label, group]) => {
       const inner = renderItems(group, offset);
       offset += group.length;

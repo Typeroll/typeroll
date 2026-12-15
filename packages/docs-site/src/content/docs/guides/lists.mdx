@@ -84,6 +84,14 @@ come first.
 This shows gold partners, then silver partners, each in alphabetical order, in
 one list. A paginated list counts its archive pages the same way.
 
+## Groups
+
+`group_by` names a field: the list shows a titled group per value, in
+alphabetical order (`group_sort_order: "desc"` reverses it). From render
+version 36, a list of Pages grouped by a choice field of its content type shows
+the groups in the order of the field's choices, so `gold`, `silver`, `bronze`
+stay in that order; values that are not choices follow alphabetically.
+
 ## Show records by date
 
 - `date_condition`: `upcoming` or `past`.

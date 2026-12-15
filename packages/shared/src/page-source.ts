@@ -19,7 +19,15 @@ export interface PageSourceConfig {
   exclude_id?: string;
 }
 /** `includeDrafts` is for previews only: a site made of drafts (a migration, a new section) shows its lists before anything is published. */
-export function createPageSource(types: ContentType[], pages: Page[], trailingSlash: TrailingSlashPolicy = 'ignore', options: { includeDrafts?: boolean } = {}): (config: PageSourceConfig) => Record<string, unknown>[] {
+/**
+ * A query over saved Pages. `choiceOrder` gives the choices of a content
+ * type's choice field in their defined order, so a list can group by them in
+ * that order; a wrapper around a page source should keep it.
+ */
+export type PageSource = ((config: PageSourceConfig) => Record<string, unknown>[]) & {
+  choiceOrder?: (contentType: string, field: string) => string[] | undefined;
+};
+export function createPageSource(types: ContentType[], pages: Page[], trailingSlash: TrailingSlashPolicy = 'ignore', options: { includeDrafts?: boolean } = {}): PageSource {
   const byType = new Map([[DEFAULT_CONTENT_TYPE.id, DEFAULT_CONTENT_TYPE], ...types.map(type => [type.id, type] as const)]);
   const listed = (page: Page) => page.status === 'published' || (options.includeDrafts === true && page.status === 'draft');
   const publicPages = pages.filter(page => listed(page) && byType.has(page.content_type ?? 'page'))
@@ -32,7 +40,11 @@ export function createPageSource(types: ContentType[], pages: Page[], trailingSl
     url: (path => path ? applyTrailingSlash(path, trailingSlash) : '')(contentPagePath(page, byType.get(page.content_type ?? 'page')!)),
   }));
   const byId = new Map(values.map(page => [page.id, page]));
-  return config => {
+  const choiceOrder = (contentType: string, field: string): string[] | undefined => {
+    const definition = byType.get(contentType)?.fields.find(candidate => candidate.name === field);
+    return definition && ['select', 'multiselect'].includes(definition.type) && definition.options?.length ? definition.options.map(String) : undefined;
+  };
+  return Object.assign((config: PageSourceConfig) => {
     let result = config.ids ? config.ids.flatMap(id => byId.has(id) ? [byId.get(id)!] : []) : values.slice();
     result = result.filter(page => (!config.content_type || page.content_type === config.content_type) && page.id !== config.exclude_id);
     const anyOf = config.filter_values?.length ? config.filter_values.map(String) : undefined;
@@ -62,5 +74,5 @@ export function createPageSource(types: ContentType[], pages: Page[], trailingSl
       result.sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity));
     }
     return config.limit && config.limit > 0 ? result.slice(0, config.limit) : result;
-  };
+  }, { choiceOrder });
 }

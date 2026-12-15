@@ -393,6 +393,7 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A post card in a list of Pages shows the Page\'s publication date: the date field defaults to date_published. Before, it defaulted to published_at, which no Page has, so the date stayed empty unless the field was set.',
       'A list of Pages can show the records with any of several values of its filter field (filter_values) and, optionally, in the order of those values (order_by_filter_values), so one list can hold, for example, gold partners followed by silver partners.',
       'A list of related Pages or backlinks applies its own filter (filter_field with filter_value or filter_values), as a list of Pages does. Before, the filter was ignored.',
+      'A list grouped by a choice field of its content type shows the groups in the order of the field\'s choices, values that are not choices after them. Before, groups were always alphabetical.',
     ],
   },
 ];
@@ -491,6 +492,13 @@ export const LIST_FILTER_VALUES_RENDER_VERSION = 36;
  * does. Before, the filter was ignored.
  */
 export const REFERENCE_LIST_FILTER_RENDER_VERSION = 36;
+
+/**
+ * Render version where a list grouped by a choice field of its content type
+ * shows the groups in the order of the field's choices (other values follow,
+ * alphabetically). Before, groups were always alphabetical.
+ */
+export const GROUP_CHOICE_ORDER_RENDER_VERSION = 36;
 
 /**
  * Render version from which a form fetches a per-page-view ticket, runs
