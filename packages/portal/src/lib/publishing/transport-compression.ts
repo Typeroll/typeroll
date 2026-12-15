@@ -335,11 +335,13 @@ export async function recheckTransportCompression(input: { orgId: string; groupI
 export async function observeTransportCompression(host: string, options: { fetchImpl?: typeof fetch; validate?: (url: URL) => Promise<unknown> } = {}): Promise<TransportCompressionObservation> {
   const url = `https://${host}/`;
   const { publicationResponse } = await import('../deploy/public-response');
+  const { createSafeFetch } = await import('../net/safe-fetch');
   try {
     const handle = await publicationResponse(new URL(url), {
       method: 'GET', headers: { 'Accept-Encoding': 'br, gzip', 'Cache-Control': 'no-cache', 'User-Agent': 'Typeroll-Publication-Check/1.0' },
       signal: AbortSignal.timeout(10_000),
-    }, options as Parameters<typeof publicationResponse>[2]);
+    }, { fetchImpl: options.fetchImpl ?? createSafeFetch({ label: 'Compression check', maxRedirects: 0, timeoutMs: 10_000, maxBytes: 8 * 1024 * 1024 }),
+      ...(options.validate ? { validate: options.validate } : {}) } as Parameters<typeof publicationResponse>[2]);
     try {
       const encoding = handle.response.headers.get('content-encoding')?.trim().toLowerCase() || null;
       return { checked_at: now(), url, content_encoding: encoding && encoding !== 'identity' ? encoding.slice(0, 32) : null, answered: handle.response.status === 200 };

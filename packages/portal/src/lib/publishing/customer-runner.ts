@@ -1310,9 +1310,10 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       await store.updateDoc(jobPath, { phase: 'verifying static redirect overflow' });
       return await waitForPublicationCondition(jobPath, 'verifying static redirect overflow');
     }
-    // One read of the live home page records whether it is sent compressed; it never fails the publication.
+    // With a verified rule, one read of the live home page confirms it is sent compressed; it never fails the publication.
+    // Any other report already says the HTML keeps no-transform and is uncompressed.
     const compressionReport = (await store.getDoc<GitJob>(jobPath))?.transport_compression as TransportCompressionReport | null | undefined;
-    if (args.versionId === 'main' && compressionReport && !compressionReport.observed) {
+    if (args.versionId === 'main' && compressionReport?.state === 'enabled' && !compressionReport.observed) {
       const observed = await measurePublicationStep('compression_prepare', () => observeTransportCompression(publication!.website_host));
       await assertLease();
       await store.updateDoc(jobPath, { transport_compression: withCompressionObservation(compressionReport, observed) });

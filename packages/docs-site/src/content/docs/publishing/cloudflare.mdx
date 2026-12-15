@@ -291,10 +291,10 @@ The deployment history, the API and MCP (`get_deploy_status`) report the result
 in `job.transport_compression`: `enabled`, `permission_required` (with the
 **Approve update** step), `unavailable`, `not_applicable` or `degraded` (code
 `rule_changed`: the rule changed between the check and the deployment going
-live), with a reason `code`. Right after a publication of the live version goes
-live, Typeroll reads its home page once and records the answer's
-`Content-Encoding` in `transport_compression.observed`; when a verified rule
-still sent it uncompressed, the message says so. The launch checklist reports
+live), with a reason `code`. When the rule was verified, Typeroll reads the home page once right after the
+publication goes live and records the answer's `Content-Encoding` in
+`transport_compression.observed`; when it still came uncompressed, the message
+says so. The launch checklist reports
 the result as `compressed_pages`. Typeroll checks the rule with each publication of
 the live version and recreates it while the connection has the permission. If
 you delete or change it while a compressed publication is live, Cloudflare's

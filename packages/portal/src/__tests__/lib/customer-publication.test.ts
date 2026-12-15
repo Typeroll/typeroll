@@ -59,7 +59,10 @@ vi.mock('../../lib/publishing/redirect-hosts', async original => ({ ...await ori
 const previousFetch = vi.hoisted(() => vi.fn());
 vi.mock('../../lib/net/safe-fetch', async original => {
   const actual = await original<any>();
-  return { ...actual, createSafeFetch: (policy: any) => policy?.label === 'Previous website address' ? ((...input: any[]) => previousFetch(...input)) as typeof fetch : actual.createSafeFetch(policy) };
+  return { ...actual, createSafeFetch: (policy: any) => policy?.label === 'Previous website address' ? ((...input: any[]) => previousFetch(...input)) as typeof fetch
+    // The one read of a compressed publication's home page after it went live.
+    : policy?.label === 'Compression check' ? (async () => new Response('<html></html>', { status: 200, headers: { 'content-encoding': 'br' } })) as typeof fetch
+    : actual.createSafeFetch(policy) };
 });
 const prefix = createHash('sha256').update('org\0site').digest('hex').slice(0, 16);
 const project = `typeroll-${prefix}`;

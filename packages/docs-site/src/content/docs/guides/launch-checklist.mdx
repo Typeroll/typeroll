@@ -376,8 +376,8 @@ Reads the last publication of the main version. HTML is sent compressed when
 Typeroll's Cloudflare Configuration Rule protects the website host, which needs
 the Config Settings permission on the Cloudflare connection. From this release
 the rule also covers the site's temporary address while it has no website host
-of its own. Right after a publication goes live, Typeroll reads the home page
-once and records its `Content-Encoding` on the publication.
+of its own. When the rule was verified, Typeroll reads the home page once right
+after the publication goes live and records its `Content-Encoding`.
 
 - **OK** when the rule is verified and the home page came compressed.
 - **Warning** when pages are sent uncompressed: the permission is missing, the
