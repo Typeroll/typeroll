@@ -2600,7 +2600,7 @@ ${ratios.map(([token, ratio]) => `${split}[data-aspect="${token}"] .block-hero-m
 /* Logos on tiles: equal white tiles, each logo whole, centred and in its own colours. */
 ${tiles} [data-block="logo_item"] { box-sizing:border-box; aspect-ratio:var(--logo-tile-aspect, 3 / 2); min-height:0; padding:var(--logo-tile-padding, 1rem); background:var(--logo-tile-background, #fff); border:1px solid var(--logo-tile-border, rgba(0, 0, 0, .08)); border-radius:var(--logo-tile-radius, .5rem); }
 ${tiles} [data-block="logo_item"] .block-logo-link { display:flex; align-items:center; justify-content:center; inline-size:100%; block-size:100%; }
-${tiles} [data-block="logo_item"] img:not(#\\#) { inline-size:100%; block-size:100%; max-inline-size:100%; max-height:none; object-fit:contain; filter:none; opacity:1; }`,
+${tiles} [data-block="logo_item"] .block-logo-link img:not(#\\#) { inline-size:100%; block-size:100%; max-inline-size:100%; max-height:none; object-fit:contain; filter:none; opacity:1; }`,
   }];
 }
 

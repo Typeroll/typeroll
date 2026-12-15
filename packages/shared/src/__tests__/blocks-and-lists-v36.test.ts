@@ -362,7 +362,7 @@ describe('logo cloud from Pages, links and tiles (render version 36)', () => {
     expect(at(cloud({ display: 'tiles' }))).toMatch(/<div data-block="repeater"[^>]*data-logo-display="tiles"/);
     expect(at(cloud({}))).not.toContain('data-logo-display');
     const css = collectBlockAssets([cloud({ display: 'tiles' })], registry, { renderVersion: 36 }).css;
-    expect(css).toContain('[data-block="repeater"][data-logo-display="tiles"] [data-block="logo_item"] img:not(#\\#) { inline-size:100%; block-size:100%; max-inline-size:100%; max-height:none; object-fit:contain; filter:none; opacity:1; }');
+    expect(css).toContain('[data-block="repeater"][data-logo-display="tiles"] [data-block="logo_item"] .block-logo-link img:not(#\\#) { inline-size:100%; block-size:100%; max-inline-size:100%; max-height:none; object-fit:contain; filter:none; opacity:1; }');
   });
 
   it('sets the columns per screen width', () => {
