@@ -405,6 +405,56 @@ export const SECTION_AFTER_BAND_RENDER_VERSION = 33;
 /** Render version from which paragraphs, lists and quotes in a component's rich text are spaced apart (BLOCKS_RUNTIME_CSS_V33 in render-blocks.ts). */
 export const COMPONENT_TEXT_SPACING_RENDER_VERSION = 33;
 
+/**
+ * Render version from which a post card's hover and taps tint its background
+ * or colour its border instead of animating an outline, its keyboard focus
+ * ring sits outside the card at rest colour, `hover_effect` chooses the
+ * feedback, and a clickable card in a grid underlines its link on hover
+ * (tier1-blocks.ts, block-defaults.ts).
+ */
+export const CARD_HOVER_RENDER_VERSION = 36;
+
+/** Render version from which a post card's image_fit contain also applies to an image inside its frame (tier1-blocks.ts). */
+export const POST_CARD_CONTAIN_RENDER_VERSION = 36;
+
+/** Render version from which a post card without a title writes no heading (tier1-blocks.ts, render-blocks.ts). */
+export const EMPTY_CARD_TITLE_RENDER_VERSION = 36;
+
+/** Render version from which a post card's meta line wraps between its items, follows the small text size and its actions sit further from the text (tier1-blocks.ts). */
+export const CARD_TEXT_RENDER_VERSION = 36;
+
+/** Render version from which a Swedish card or page date without a site date format spells out the month ("3 april 2027", render-blocks.ts). */
+export const LONG_MONTH_DATE_RENDER_VERSION = 36;
+
+/** Render version from which the xs and sm type steps never shrink below 12px and 14px on larger screens (design-tokens.ts). */
+export const SMALL_TEXT_FLOOR_RENDER_VERSION = 36;
+
+/** Render version from which headings break only between words, or inside a word that is wider than its line, without automatic hyphens (fonts.ts, block-defaults.ts). */
+export const HEADING_WRAP_RENDER_VERSION = 36;
+
+/**
+ * Render version from which spacing, wrapping and stacking defaults follow
+ * the screen or the block's own width: fluid section and container steps, a
+ * shared card padding, grid cells with a minimum card width, heroes that stack
+ * by their width, buttons that keep words whole and keep space from text,
+ * columns spaced like sections and body text without lone last words
+ * (BLOCK_DEFAULTS_V36_CSS and BLOCK_TYPE_DEFAULTS_V36 in block-defaults.ts,
+ * contentWellCss).
+ */
+export const SPACING_DEFAULTS_RENDER_VERSION = 36;
+
+/** Render version from which focus rings show after keyboard input only, not after a tap or click (input-modality.ts, contentWellCss). */
+export const KEYBOARD_FOCUS_RING_RENDER_VERSION = 36;
+
+/** Render version from which a site logo image asks for a file of its displayed width and loads first in the header, last in the footer (render-blocks.ts, seo-transform.ts). */
+export const SITE_LOGO_SIZES_RENDER_VERSION = 36;
+
+/**
+ * Attribute on a site logo image (render version 36) with the CSS height in
+ * px it is shown at. The SEO transform turns it into `sizes` and removes it.
+ */
+export const SITE_LOGO_HEIGHT_ATTRIBUTE = 'data-tr-logo-height';
+
 /** Render version from which a hero heading follows the heading role of its level, uncapped in a full-width hero (tier1-blocks.ts). */
 export const HERO_HEADING_ROLE_RENDER_VERSION = 33;
 
