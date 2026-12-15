@@ -63,7 +63,7 @@ describe('choice settings per screen width (render version 36)', () => {
 });
 
 describe('styles inside custom block types (render version 36)', () => {
-  const card: BlockType = { id: 'site/partner_card', name: 'partner_card', label: 'Partner card', category: 'content', container: false, origin: 'site', created_at: '',
+  const card: BlockType = { id: 'site/partner_card', name: 'partner_card', label: 'Partner card', category: 'content', container: false, origin: 'user', created_at: '',
     schema: [{ name: 'title', type: 'text', label: 'Title' }], template: '',
     composition: [{ id: 'card', type: 'core/post_card', data: { title: '{{props.title}}', part_styles: { title: 'loud' } }, style_overrides: { custom_css: '.inner-rule { color: red; }' } }] };
   const sites = new Map(registry);
@@ -85,7 +85,7 @@ describe('styles inside custom block types (render version 36)', () => {
 });
 
 describe('custom block types in the page and in grids (render version 36)', () => {
-  const band: BlockType = { id: 'site/band', name: 'band', label: 'Band', category: 'layout', container: false, origin: 'site', created_at: '',
+  const band: BlockType = { id: 'site/band', name: 'band', label: 'Band', category: 'layout', container: false, origin: 'user', created_at: '',
     schema: [{ name: 'title', type: 'text', label: 'Title' }], template: '',
     composition: [{ id: 'section', type: 'core/section', data: { width: 'wide' }, children: [{ id: 'h', type: 'core/heading', data: { text: '{{props.title}}' } }] }] };
   const card: BlockType = { ...band, id: 'site/card', name: 'card', composition: [{ id: 'box', type: 'core/container', data: {}, children: [{ id: 'h', type: 'core/heading', data: { text: '{{props.title}}' } }] }, { id: 'more', type: 'core/text', data: { text: 'More' } }] };
@@ -111,7 +111,7 @@ describe('custom block types in the page and in grids (render version 36)', () =
 });
 
 describe('empty bound values and conditions (render version 36)', () => {
-  const card: BlockType = { id: 'site/logo_card', name: 'logo_card', label: 'Logo card', category: 'content', container: false, origin: 'site', created_at: '',
+  const card: BlockType = { id: 'site/logo_card', name: 'logo_card', label: 'Logo card', category: 'content', container: false, origin: 'user', created_at: '',
     schema: [{ name: 'title', type: 'text', label: 'Title' }, { name: 'logo', type: 'image', label: 'Logo' }], template: '',
     composition: [
       { id: 'title', type: 'core/heading', data: { text: '{{props.title}}' } },
@@ -119,7 +119,7 @@ describe('empty bound values and conditions (render version 36)', () => {
       { id: 'when', type: 'core/show_if', data: { condition: '{{props.logo}}' }, children: [{ id: 'note', type: 'core/text', data: { text: 'Has a logo' } }] },
     ] };
   // A site's own conditional block type whose condition is its default.
-  const ifLogo: BlockType = { id: 'site/if_logo', name: 'if_logo', label: 'If logo', category: 'layout', container: 'conditional', origin: 'site', created_at: '',
+  const ifLogo: BlockType = { id: 'site/if_logo', name: 'if_logo', label: 'If logo', category: 'layout', container: 'conditional', origin: 'user', created_at: '',
     schema: [{ name: 'condition', type: 'text', label: 'Condition', default: 'item.logo' }] };
   const sites = new Map(registry);
   sites.set(card.id, card);
