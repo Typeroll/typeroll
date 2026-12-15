@@ -306,6 +306,12 @@ under `job`, so read the status from `job.status`, not the top level:
 }
 ```
 
+While the build step prepares media, `job.phase` and `job.coordinator_observed_at`
+follow `build_progress`: the phase names the same `completed` and `total` files
+(`preparing media: 1000 of 1679 files ready; continuing automatically`), then
+`building on Cloudflare` or `building on GitHub Actions` once every file is
+ready. Judge progress by that count rising, not by elapsed time.
+
 A job that failed with `job.failure.code` `media_missing` lists the referenced
 files whose copy to media storage failed in `job.failure.missing_media`; see
 [Missing media](#missing-media).
