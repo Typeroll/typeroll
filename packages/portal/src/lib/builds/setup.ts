@@ -20,6 +20,7 @@ import contractSource from './contract.mjs?raw';
 import cacheReportSource from './render-cache-report.mjs?raw';
 import assetsSource from './assets.mjs?raw';
 import diagnosticsSource from './diagnostics.mjs?raw';
+import buildBudgetSource from './build-budget.mjs?raw';
 import uploaderInstallSource from './uploader-install.mjs?raw';
 import { getStore } from '../datastore';
 import { encryptSecret } from '../secret-crypto';
@@ -39,7 +40,7 @@ import { enqueueBuild, completedBuild } from './jobs';
 import { engineSourceDigest } from './engine-source';
 
 export function cloudflareBuildFiles(origin: string, org: string, revision: string): Record<string, string> {
-  return { 'media-prepared.mjs': media_prepared, 'media-roles.mjs': media_roles, 'media-recipe.mjs': media_recipe, 'media-receipt.mjs': media_receipt, 'share-fallback.mjs': share_fallback, 'dependency-cache.mjs': dependencyCacheSource, 'dependency-cache-key.mjs': dependencyCacheKeySource, 'sandbox-cache.mjs': sandboxCacheSource, 'package-lock.json': uploaderLock, 'static-verifier.mjs': staticVerifier, 'pages-redirect-limits.mjs': pagesRedirectLimits, 'direct-upload.mjs': directUpload.replace('../../../../shared/src/pages-redirect-limits.mjs', './pages-redirect-limits.mjs'), 'assets.mjs': assetsSource, 'executor.mjs': executorSource.replaceAll('../../../../../scripts/fixtures/static-publication/', './'), 'diagnostics.mjs': diagnosticsSource, 'uploader-install.mjs': uploaderInstallSource, 'contract.mjs': contractSource, 'render-cache-report.mjs': cacheReportSource, 'engine.json': JSON.stringify({ origin, org_id: org, revision }),
+  return { 'media-prepared.mjs': media_prepared, 'media-roles.mjs': media_roles, 'media-recipe.mjs': media_recipe, 'media-receipt.mjs': media_receipt, 'share-fallback.mjs': share_fallback, 'dependency-cache.mjs': dependencyCacheSource, 'dependency-cache-key.mjs': dependencyCacheKeySource, 'sandbox-cache.mjs': sandboxCacheSource, 'package-lock.json': uploaderLock, 'static-verifier.mjs': staticVerifier, 'pages-redirect-limits.mjs': pagesRedirectLimits, 'direct-upload.mjs': directUpload.replace('../../../../shared/src/pages-redirect-limits.mjs', './pages-redirect-limits.mjs'), 'assets.mjs': assetsSource, 'executor.mjs': executorSource.replaceAll('../../../../../scripts/fixtures/static-publication/', './'), 'diagnostics.mjs': diagnosticsSource, 'build-budget.mjs': buildBudgetSource, 'uploader-install.mjs': uploaderInstallSource, 'contract.mjs': contractSource, 'render-cache-report.mjs': cacheReportSource, 'engine.json': JSON.stringify({ origin, org_id: org, revision }),
     '.node-version': BUILD_RUNTIME + '\n', 'package.json': JSON.stringify({ ...JSON.parse(uploaderPackage), scripts: { build: 'node executor.mjs', 'qualify:artifact': 'node finalize.mjs' } }),
     'finalize.mjs': "console.log('Typeroll build attempt finished. Static hosting is handled by the publication coordinator.');\n",
     'README.md': '# Typeroll shared builds\n\nGenerated source only. One runner for this organization. Site repositories and version branches remain separate. Public Worker URLs are disabled. Builds are dispatched explicitly by Typeroll.\n' };
