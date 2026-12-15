@@ -52,8 +52,7 @@ assume that a filename alone determines the production URL.
 ## Launch basics (ask early)
 
 Ask the user for these once, early in the project. Read `read_site_settings` first and ask only for
-what is missing. Each item is optional. Record a skipped item in
-`decisions.md`, so the launch check in the last step holds no surprises.
+what is missing. Each item is optional. Record a skipped item as a notebook `decision`, so the launch check in the last step holds no surprises.
 
 - **Default share image.** Ask the user to choose or create the image that
   social networks and chat apps show when a page has no image of its own:
@@ -115,7 +114,7 @@ until the candidate passes checks and the user authorizes its cutover.
 A site is not finished until this step has run. Call `read_site_readiness`
 before the production publication and again after it. For every item with the
 status `warning` or `suggestion`, either fix it with the tool its `fix` names,
-or record in `decisions.md` (or the starter's `qa/` folder) why it stays open.
+or record why it stays open as a notebook `decision` (QA evidence may stay in the starter's `qa/` folder).
 Tell the user which items remain. A missing default share image is only a
 suggestion; leave it if the user chose to skip it.
 

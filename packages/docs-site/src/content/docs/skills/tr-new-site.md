@@ -37,8 +37,7 @@ schema: counts, widths and breakpoints are not spacing steps. Pixel values are
 explicit exceptions, not the default authoring method. Configure scales in
 `design_scales`, then reuse them in role styles and blocks.
 
-Record deliberate exceptions in `decisions.md`, with source/block, reason and
-review criteria (for example white text on a photograph). Run `lint_design_tokens`
+Record deliberate exceptions as notebook decisions (`add_notebook_entry`, kind `decision`), with the source/block as scope, the reason and review criteria (for example white text on a photograph). Run `lint_design_tokens`
 before launch and after major design changes. It warns, never blocks launch.
 Use the starter's `scripts/typeroll/color_tokens.py` for an exact-match dry run;
 review the plan before applying it in a dedicated Version. Equal hex values can
@@ -179,8 +178,7 @@ OG/schema even if the header uses a different lockup.
 #### Launch basics (ask early)
 
 Ask the user for these once, early in the project. Read `read_site_settings` first and ask only for
-what is missing. Each item is optional. Record a skipped item in
-`decisions.md`, so the launch check in the last step holds no surprises.
+what is missing. Each item is optional. Record a skipped item as a notebook `decision`, so the launch check in the last step holds no surprises.
 
 - **Default share image.** Ask the user to choose or create the image that
   social networks and chat apps show when a page has no image of its own:
@@ -443,7 +441,7 @@ edits, not full-page rewrites.
 A site is not finished until this step has run. Call `read_site_readiness`
 before the production publication and again after it. For every item with the
 status `warning` or `suggestion`, either fix it with the tool its `fix` names,
-or record in `decisions.md` (or the starter's `qa/` folder) why it stays open.
+or record why it stays open as a notebook `decision` (QA evidence may stay in the starter's `qa/` folder).
 Tell the user which items remain. A missing default share image is only a
 suggestion; leave it if the user chose to skip it.
 
@@ -529,5 +527,4 @@ Use role-linked `core/heading` size `auto` or `theme`; explicit hero sizes remai
 deliberate exceptions. Do not compensate with per-card negative margins.
 Compare 375, 768 and 1280px in Site settings → Design and in a full site preview.
 After a rendering upgrade/rebuild, recheck cards, boxed headings, leading text
-and webfonts. Boxes should get their outer air from padding. Keep exceptions
-in decisions.md, and run lint_design_tokens before launch.
+and webfonts. Boxes should get their outer air from padding. Keep exceptions as notebook decisions, and run lint_design_tokens before launch.

@@ -311,7 +311,9 @@ then a one-line verdict. Rules:
   performance. Untested dimensions (commonly cross-browser, live form submit) are
   listed as CAVEATS, not silently dropped — an OK with caveats is honest; an
   unqualified "approved" off a partial pass is not.
-- Brand FIT (palette/voice matching `brand.md`) is a direction judgment, not a
+- Brand FIT (palette and tone matching the notebook's `voice` document and
+  design `rule` entries: `read_notebook_document kind: "voice"`,
+  `list_notebook_entries kind: "rule" filter: { area: "design" }`) is a direction judgment, not a
   pass/fail defect — call it out separately so the user decides direction.
 - If you fixed anything mid-review, check it on the DB-live preview, then
   re-run the affected measured dimension on the next authorized publish of the

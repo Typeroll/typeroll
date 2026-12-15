@@ -39,8 +39,7 @@ schema: counts, widths and breakpoints are not spacing steps. Pixel values are
 explicit exceptions, not the default authoring method. Configure scales in
 `design_scales`, then reuse them in role styles and blocks.
 
-Record deliberate exceptions in `decisions.md`, with source/block, reason and
-review criteria (for example white text on a photograph). Run `lint_design_tokens`
+Record deliberate exceptions as notebook decisions (`add_notebook_entry`, kind `decision`), with the source/block as scope, the reason and review criteria (for example white text on a photograph). Run `lint_design_tokens`
 before launch and after major design changes. It warns, never blocks launch.
 Use the starter's `scripts/typeroll/color_tokens.py` for an exact-match dry run;
 review the plan before applying it in a dedicated Version. Equal hex values can
@@ -279,7 +278,7 @@ never rendered.
 ## Step 6 — Custom CSS only for recorded exceptions
 
 Use `custom_css` only for what settings, scales and Styles cannot express,
-and record each rule in `decisions.md` with its reason and the block or
+and record each rule as a notebook `decision` with its reason and the block or
 page it serves. Before writing a rule, check `read_block_type` for a field,
 part or Style that does the same job. Don't override block classes with
 `!important`, restyle every heading or button in CSS, or set a hero's
@@ -342,7 +341,7 @@ must apply the negative-margin escape:
 .my-page .section.alt { background: var(--color-surface) }
 ```
 
-For an HTML-mode hero, inspect the actual `.page-content` top padding before compensating for it. Reuse its variable when available; otherwise document a measured override in `decisions.md`. Do not assume a scale step equals the shell padding. Do NOT wrap the page in `overflow-x: clip` — it cancels the bleed.
+For an HTML-mode hero, inspect the actual `.page-content` top padding before compensating for it. Reuse its variable when available; otherwise record a measured override as a notebook `decision`. Do not assume a scale step equals the shell padding. Do NOT wrap the page in `overflow-x: clip` — it cancels the bleed.
 
 ### Cards sit directly on the section bg — never on a matching bg
 
@@ -473,5 +472,4 @@ Use role-linked `core/heading` size `auto` or `theme`; explicit hero sizes remai
 deliberate exceptions. Do not compensate with per-card negative margins.
 Compare 375, 768 and 1280px in Site settings → Design and in a full site preview.
 After a rendering upgrade/rebuild, recheck cards, boxed headings, leading text
-and webfonts. Boxes should get their outer air from padding. Keep exceptions
-in decisions.md, and run lint_design_tokens before launch.
+and webfonts. Boxes should get their outer air from padding. Keep exceptions as notebook decisions, and run lint_design_tokens before launch.
