@@ -380,9 +380,19 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
   {
     version: 36, core_version: '0.3.129', title: 'Calmer card hover, fluid spacing and complete lists',
     changes: [
+      'A list grouped by a field (group_by) or with visitor filters takes its columns per screen width on every group. Before, the phone column count stayed on each group and won at every width, so a list set to one column on phones and three from tablets showed one column everywhere.',
     ],
   },
 ];
+
+/**
+ * Render version from which every root of a grouped or filtered list (one per
+ * group, inside the list's filter wrapper) takes the list's responsive column
+ * count and other per-breakpoint values. Before, only the first element got
+ * them, so the mobile value stayed inline on each list and won at every width
+ * (render-blocks.ts, repeater branch).
+ */
+export const REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION = 36;
 
 /**
  * Render version from which a form fetches a per-page-view ticket, runs

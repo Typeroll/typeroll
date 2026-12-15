@@ -87,7 +87,7 @@ import { countBlockH1s, demoteBodyH1s, normalizePageH1s } from './page-heading-p
 import { renderFieldList } from './field-list.js';
 import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
 import { clickableCardContent } from './clickable-cards.js';
-import { BLOCK_ROOT_NAME_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { BLOCK_ROOT_NAME_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { FEATURED_IMAGE_ASPECTS } from './template-blocks.js';
 import { styleElementText } from './custom-css.js';
 import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, type GlobalBlockSource } from './reusable-blocks.js';
@@ -447,10 +447,14 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
     // A gallery opens its images larger unless it says not to (render version 14).
     if (effects.renderVersion >= 14 && block.type === 'core/gallery' && compiled.flatData.lightbox !== false) Object.assign(effectAttrs, lightboxAttributes(effects.language));
     if (Object.keys(effectAttrs).length) html = injectAttrsIntoFirstTag(html, effectAttrs);
+    // Render version 36: a grouped or filtered list has a root per group inside
+    // a wrapper; each root takes the responsive settings, not the first element.
+    const everyRoot = resolveRenderVersion(options.renderVersion) >= REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION;
+    const repeaterBid = sanitizeCssId(effectiveBlock.id);
     // An explicit mobile baseline opts into the authored column map. Preserve
     // the one-column mobile default for scalar counts and maps without mobile.
     if (isResponsiveValue(effectiveBlock.data.cols) && effectiveBlock.data.cols.mobile != null && effectiveBlock.data.mobile_cols == null) {
-      html = injectAttrsIntoFirstTag(html, { 'data-responsive-cols': 'true' });
+      html = everyRoot ? injectAttrsIntoRepeaterRoots(html, repeaterBid, { 'data-responsive-cols': 'true' }) : injectAttrsIntoFirstTag(html, { 'data-responsive-cols': 'true' });
     }
     // Annotate the repeater's own root so the rendered element maps back to
     // the authored (alias) block — its looped items carry synthetic ids that
@@ -462,7 +466,7 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
       html = injectAttrsIntoFirstTag(html, { 'data-block-id': block.id, 'data-block-type': block.type });
     }
     if (compiled.hasOverrides) {
-      const taken = takeResponsiveBaselines(html, compiled.cssVars, options.renderVersion);
+      const taken = everyRoot ? takeRepeaterRootBaselines(html, repeaterBid, compiled.cssVars) : takeResponsiveBaselines(html, compiled.cssVars, options.renderVersion);
       html = taken.html;
       html += renderResponsiveStyleBlock(
         sanitizeCssId(effectiveBlock.id),
@@ -2645,6 +2649,29 @@ function injectAttrsIntoFirstTag(html: string, attrs: Record<string, string>): s
     }
     return `${open}${updated}${close}`;
   });
+}
+
+/** The opening tags of a list's own roots: one per group, wherever they sit in its markup. */
+function mapRepeaterRoots(html: string, bid: string, map: (tag: string) => string): string {
+  const own = ` data-bid="${bid}"`;
+  return html.replace(/<div data-block="repeater"(?:[^>"']|"[^"]*"|'[^']*')*>/g, tag => tag.includes(own) ? map(tag) : tag);
+}
+
+/** Render version 36: attributes for every root of a list, as injectAttrsIntoFirstTag does for one. */
+function injectAttrsIntoRepeaterRoots(html: string, bid: string, attrs: Record<string, string>): string {
+  return mapRepeaterRoots(html, bid, tag => injectAttrsIntoFirstTag(tag, attrs));
+}
+
+/** Render version 36: takeResponsiveBaselines for every root of a list. */
+function takeRepeaterRootBaselines(html: string, bid: string, cssVars: Partial<Record<Breakpoint, Record<string, string>>>): { html: string; values?: Record<string, string> } {
+  const names = [...new Set(Object.values(cssVars).flatMap(vars => Object.keys(vars ?? {})))];
+  const values: Record<string, string> = {};
+  const updated = mapRepeaterRoots(html, bid, tag => {
+    const taken = takeInlineCustomProperties(tag, names);
+    Object.assign(values, taken.values);
+    return taken.html;
+  });
+  return { html: updated, values };
 }
 
 /**
