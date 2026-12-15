@@ -533,7 +533,7 @@ site overview.
 | `custom_css_overrides`                       | Custom CSS findings from `lint_design_tokens`: heavy `!important` use, fonts not in the theme, a first-section background image set in CSS, rules on platform block classes                             |
 | `ai_crawler_zone_conflict`                   | The Cloudflare zone's AI crawler settings against the site's `ai_crawler_policy`                                                                                                                        |
 | `structured_data`                            | Page JSON-LD missing required properties (FAQPage, Article, Product, SoftwareApplication, Event, Recipe, Organization and similar) or with invalid dates or URLs                                        |
-| `compressed_pages`                           | Whether the last main publication sends HTML compressed (its `transport_compression` report, and the live home page read once after publishing)                                                         |
+| `compressed_pages`                           | Whether the last main publication sends HTML compressed (its `transport_compression` report; the home page, heaviest other page and one stylesheet or script, read once)                                |
 
 `ai_crawler_zone_conflict` reads the zone's bot settings only through the
 organization's existing Cloudflare connection, and only when its token already

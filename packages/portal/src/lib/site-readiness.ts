@@ -18,6 +18,7 @@ import { emptyRequiredFieldFindings, emptyRequiredFieldHref, emptyRequiredFieldL
 import { missingRequiredSiteFields } from './site-fields-write';
 import { vstore } from './version-store';
 import { compareZoneAiPolicy, type ZoneAiPolicyRead } from './publishing/zone-ai-policy';
+import { describeObservations, uncompressedObservations } from './publishing/transport-compression';
 import { analyticsSetupView } from './apps/analytics-setup';
 import type { AnalyticsSiteCheck } from './apps/analytics-site-check';
 
@@ -347,10 +348,19 @@ export function buildSiteReadiness(input: ReadinessInput): SiteReadinessReport {
   if (!compression) {
     items.push(item('compressed_pages', 'suggestion', 'No publication of the main version has reported whether its pages are sent compressed.', 'Publish the site; the publication reports it.'));
   } else {
-    const observedPlain = compression.observed?.answered === true && !compression.observed.content_encoding;
+    // The home page, the heaviest other page and one stylesheet or script, each read once after the publication went live.
+    const plain = uncompressedObservations(compression);
     const encoding = compression.observed?.content_encoding;
-    if (compression.state === 'enabled' && !observedPlain) {
-      items.push(item('compressed_pages', 'ok', `HTML is sent compressed on ${compression.hosts?.join(', ') ?? 'the website host'}${encoding ? ` (${encoding})` : ''}.`, 'None needed.'));
+    const others = [...(compression.observed_pages ?? []), ...(compression.observed_assets ?? [])].filter(entry => entry.answered && entry.content_encoding);
+    const alsoChecked = others.length ? ` ${others.map(entry => { try { return new URL(entry.url).pathname; } catch { return entry.url; } }).join(' and ')} came compressed too.` : '';
+    if (compression.state === 'enabled' && !plain.length) {
+      items.push(item('compressed_pages', 'ok', `HTML is sent compressed on ${compression.hosts?.join(', ') ?? 'the website host'}${encoding ? ` (${encoding})` : ''}.${alsoChecked}`, 'None needed.'));
+    } else if (compression.state === 'enabled' && !plain.some(entry => entry.kind === 'home')) {
+      // The home page came compressed, but another page or a stylesheet or script did not.
+      const which = describeObservations(plain);
+      items.push({ ...item('compressed_pages', 'warning',
+        `${which[0]!.toUpperCase()}${which.slice(1)} ${plain.length > 1 ? 'are' : 'is'} sent uncompressed, so the site takes longer to load on slow connections. ${compression.message}`,
+        'Check Cloudflare → Speed → Optimization → Content Optimization (compression) and any Compression Rule for this host, then publish again.'), code: compression.code });
     } else {
       const waiting = compression.state === 'not_applicable' && ['domain_not_active', 'dry_run'].includes(compression.code);
       const fix = compression.next_step

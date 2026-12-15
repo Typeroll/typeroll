@@ -280,6 +280,18 @@ describe('compressed_pages', () => {
     expect(byId(buildSiteReadiness(input({ transportCompression: report({ observed: { checked_at: 'x', url: 'https://www.example.com/', content_encoding: null, answered: true } }) }))).compressed_pages)
       .toMatchObject({ status: 'warning', code: 'rule_verified' });
   });
+  it('names the other page and the asset that were checked, and warns when one of them came uncompressed', () => {
+    const home = { checked_at: 'x', url: 'https://www.example.com/', content_encoding: 'br', answered: true };
+    const page = { checked_at: 'x', url: 'https://www.example.com/guide/', content_encoding: 'br', answered: true, size: 60_000 };
+    const sheet = { checked_at: 'x', url: 'https://www.example.com/_astro/site.css', content_encoding: 'br', answered: true, size: 9_000 };
+    expect(byId(buildSiteReadiness(input({ transportCompression: report({ observed: home, observed_pages: [page], observed_assets: [sheet] }) }))).compressed_pages)
+      .toMatchObject({ status: 'ok', message: 'HTML is sent compressed on www.example.com (br). /guide/ and /_astro/site.css came compressed too.' });
+    expect(byId(buildSiteReadiness(input({ transportCompression: report({ observed: home, observed_pages: [page], observed_assets: [{ ...sheet, content_encoding: null }] }) }))).compressed_pages)
+      .toMatchObject({ status: 'warning', code: 'rule_verified', message: expect.stringMatching(/^The stylesheet \/_astro\/site\.css is sent uncompressed/) });
+    // An asset that did not answer says nothing either way.
+    expect(byId(buildSiteReadiness(input({ transportCompression: report({ observed: home, observed_assets: [{ ...sheet, content_encoding: null, answered: false }] }) }))).compressed_pages)
+      .toMatchObject({ status: 'ok' });
+  });
   it('warns with the fix when pages are sent uncompressed and suggests waiting for a host that is not live', () => {
     expect(byId(buildSiteReadiness(input({ transportCompression: report({ state: 'permission_required', code: 'permission_required', message: 'Lacks Config Settings.', next_step: null }) }))).compressed_pages)
       .toMatchObject({ status: 'warning', code: 'permission_required', fix: expect.stringMatching(/Config Settings permission/) });

@@ -86,7 +86,7 @@ import { measurePublicationStep, withPublicationCoordinatorTiming } from './coor
 import { SITE_PREVIEW_TARGET, previewTargetId, publicationAddressLabel, pruneReplacedSitePreviews } from './site-preview';
 import { freezeShareMediaFallback } from './share-media-plan';
 import { checkPublicationEmbeds } from './embed-checks';
-import { observeTransportCompression, prepareTransportCompression, recheckTransportCompression, withCompressionObservation, type TransportCompressionReport } from './transport-compression';
+import { observePublicationCompression, prepareTransportCompression, publicationCompressionTargets, recheckTransportCompression, withCompressionObservation, type TransportCompressionReport } from './transport-compression';
 
 interface GitPublication extends CustomerVerification, PublicationFormProtection {
   bulk_redirects?: BulkPlanReference;
@@ -1306,13 +1306,15 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       await store.updateDoc(jobPath, { phase: 'verifying static redirect overflow' });
       return await waitForPublicationCondition(jobPath, 'verifying static redirect overflow');
     }
-    // With a verified rule, one read of the live home page confirms it is sent compressed; it never fails the publication.
-    // Any other report already says the HTML keeps no-transform and is uncompressed.
+    // With a verified rule, one read of the live home page, the heaviest other page and one own stylesheet or script
+    // (picked from this build's file list) confirms they are sent compressed; it never fails the publication.
+    // Once per publication, never repeated. Any other report already says the HTML keeps no-transform and is uncompressed.
     const compressionReport = (await store.getDoc<GitJob>(jobPath))?.transport_compression as TransportCompressionReport | null | undefined;
     if (args.versionId === 'main' && compressionReport?.state === 'enabled' && !compressionReport.observed) {
-      const observed = await measurePublicationStep('compression_prepare', () => observeTransportCompression(publication!.website_host));
+      const observation = await measurePublicationStep('compression_prepare', async () =>
+        observePublicationCompression(publication!.website_host, await publicationCompressionTargets(args.orgId, publication!.static_checks_key)));
       await assertLease();
-      await store.updateDoc(jobPath, { transport_compression: withCompressionObservation(compressionReport, observed) });
+      await store.updateDoc(jobPath, { transport_compression: withCompressionObservation(compressionReport, observation) });
     }
     // External iframes: whether each one may be shown on this host, read once. Never fails the publication.
     if (!(await store.getDoc<GitJob>(jobPath))?.embed_checks) {
