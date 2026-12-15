@@ -181,7 +181,7 @@ def parts(wanted):
     run = subprocess.run(['node', str(Path(__file__).with_name('page_part.cjs')), str(plan)], check=False)
     found = migration.read_json(answer)
     if run.returncode or found is None:
-        raise migration.StepError('The saved pages could not be opened. Install Playwright (scripts/README.md) and run again')
+        raise migration.StepError('The saved pages could not be opened in a browser, and nothing was written. Install Playwright, and Google Chrome or its Chromium (scripts/README.md); node scripts/typeroll/browser.cjs --check tests it')
     return {url: found.get(page_key(url), {}) for url in wanted}
 
 

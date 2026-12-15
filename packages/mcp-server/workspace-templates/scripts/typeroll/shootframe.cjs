@@ -1,7 +1,7 @@
 const qa = require('./browser.cjs');
 const [out, url, ...args] = process.argv.slice(2);
 (async () => {
-  const browser = await qa.chromium.launch();
+  const browser = await qa.launch();
   try {
     for (const width of qa.widths(args)) {
       const page = await browser.newPage({ viewport: { width, height: 900 } });

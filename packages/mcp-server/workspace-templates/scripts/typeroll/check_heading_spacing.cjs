@@ -1,11 +1,10 @@
 // Read-only component rhythm QA. Deliberate exceptions require visual review.
 const qa = require('./browser.cjs');
-const { chromium } = qa;
 const fs = require('node:fs');
 async function main() {
   const origin = new URL(process.argv[2]);
   if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password) throw Error('Use an http(s) origin without credentials.');
-  const browser = await chromium.launch();
+  const browser = await qa.launch();
   try {
     const page = await browser.newPage();
     let paths;

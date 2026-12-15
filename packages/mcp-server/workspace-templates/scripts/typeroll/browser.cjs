@@ -123,10 +123,37 @@ function widths(args) {
   if (values.some(w => !Number.isInteger(w) || w < 240 || w > 4000)) throw Error('Invalid viewport width');
   return values;
 }
+// Playwright's own Chromium first, then an installed Google Chrome or Microsoft Edge, so a
+// computer with only Chrome needs no browser download. Other launch errors are not hidden.
+const CHANNELS = [null, 'chrome', 'msedge'];
+const missingBrowser = error => /Executable doesn't exist|distribution '[^']+' is not found|is not found at|Looks like Playwright .* was just installed/i.test(String(error?.message || error));
+async function launch(options = {}, chromium = require('playwright').chromium) {
+  const tried = [];
+  for (const channel of CHANNELS) {
+    try { return await chromium.launch({ ...options, ...(channel ? { channel } : {}) }); }
+    catch (error) {
+      if (!missingBrowser(error)) throw error;
+      tried.push(channel || "Playwright's Chromium");
+    }
+  }
+  throw Error(`No browser found (tried ${tried.join(', ')}). Install Google Chrome, or run npx playwright install chromium (scripts/README.md).`);
+}
+// Exit 0 when a browser starts; write_pages.py asks this before it writes anything.
+async function check() {
+  const browser = await launch();
+  const name = `${browser.browserType().name()} ${browser.version()}`;
+  await browser.close();
+  console.log(name);
+}
 function fail() { console.error('QA failed; inspect the target privately. URLs and credentials are withheld.'); process.exitCode = 2; }
 module.exports = {
   // Loaded on use, so the pacing helpers also work (and test) without Playwright.
   get chromium() { return require('playwright').chromium; },
-  open, navigate, settle, inspect, screenshot, widths, fail,
+  get webkit() { return require('playwright').webkit; },
+  launch, missingBrowser, check, open, navigate, settle, inspect, screenshot, widths, fail,
   selectProfile, describeProfile, requestProfile, retryAfter, retryDelay,
 };
+if (require.main === module && process.argv[2] === '--check') check().catch(error => {
+  console.error(/Cannot find module/.test(String(error.message)) ? 'Playwright is missing: see scripts/README.md for the install commands.' : String(error.message || error).split('\n')[0]);
+  process.exitCode = 2;
+});

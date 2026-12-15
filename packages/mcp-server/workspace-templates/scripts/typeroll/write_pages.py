@@ -480,10 +480,11 @@ def run(step, chosen, apply):
         kinds = {page['type'] for page in model['pages'].values()} - {None, 'skip'}
         missing = sorted(kinds - {page['content_type'] for page in selected})
     journal = Journal()
+    # The saved pages are opened in a browser first: without one, nothing has been written yet.
+    builder = Builder(model, inventory, journal, selected)
     problems, made = ensure_types(model, apply)
     if problems:
         raise migration.StepError('\n'.join(problems))
-    builder = Builder(model, inventory, journal, selected)
     # First pass finds the files; the second builds the pages with the new addresses.
     for page in selected:
         builder.page(page)

@@ -3,12 +3,16 @@
 These optional tools supplement MCP and the platform's publication validator.
 They do not publish, change DNS, approve a launch or replace visual review.
 Python tools use the standard library except contact_sheet.py (Pillow). Browser
-tools require Node.js 22+, Playwright and its Chromium browser. From scripts/typeroll:
+tools require Node.js 22+ and Playwright. From scripts/typeroll:
 
 ```sh
 npm install --no-save --package-lock=false playwright
-npx playwright install chromium
+npx playwright install chromium   # not needed when Google Chrome or Edge is installed
 ```
+
+The tools use Playwright's Chromium when it is there, and otherwise an installed
+Google Chrome or Microsoft Edge. `node scripts/typeroll/browser.cjs --check` says
+which browser starts. `write_pages.py` opens the browser before it writes anything.
 
 Run the commands below from the **workspace root**. Inject TYPEROLL_API_KEY through
 your private credential manager. Never put it in a file or command argument.
@@ -172,7 +176,7 @@ pages/README.md and workflows/page-notes.md before first use.
 `node scripts/typeroll/check_heading_spacing.cjs https://example.com [paths.json]`
 checks opening component headings and card spacing at 375, 768 and 1280px.
 `paths.json` is an array of same-origin page paths; otherwise it reads a flat
-sitemap. Requires Playwright and its Chromium browser. Findings need visual
+sitemap. Requires Playwright and a browser (see above). Findings need visual
 review: deliberate asymmetric cards belong in decisions.md. It is a read-only
 QA helper, not a publication gate or a CSS repair tool.
 

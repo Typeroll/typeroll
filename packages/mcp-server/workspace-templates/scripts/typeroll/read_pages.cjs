@@ -132,7 +132,7 @@ async function main() {
   const plan = JSON.parse(await fs.readFile(process.argv[2], 'utf8'));
   await fs.mkdir(plan.out, { recursive: true });
   await fs.mkdir(plan.screens, { recursive: true });
-  const browser = await qa.chromium.launch();
+  const browser = await qa.launch();
   let done = 0, failed = 0;
   try {
     for (const item of plan.pages) {
@@ -162,8 +162,8 @@ async function main() {
   } finally { await browser.close(); }
 }
 if (require.main === module) main().catch(error => {
-  console.error(/Cannot find module|Executable doesn't exist/.test(String(error.message))
-    ? 'Playwright or its browser is missing: see scripts/README.md for the two install commands.' : String(error.message || error).split('\n')[0]);
+  console.error(/Cannot find module|No browser found/.test(String(error.message))
+    ? 'Playwright or a browser is missing: see scripts/README.md for the install commands.' : String(error.message || error).split('\n')[0]);
   process.exitCode = 2;
 });
 module.exports = { look };

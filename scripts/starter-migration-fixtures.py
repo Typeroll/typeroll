@@ -489,6 +489,17 @@ class Migration(unittest.TestCase):
         with self.assertRaisesRegex(migration.StepError, 'another site'):
             self.run_import(Cms(), 'prototype')
 
+    def test_without_a_browser_nothing_is_written(self):
+        self.model()
+        cms = Cms()
+        def no_browser(wanted):
+            raise migration.StepError('The saved pages could not be opened in a browser, and nothing was written')
+        with patch.object(trlib, 'call', cms), patch.object(page_source, 'parts', no_browser):
+            with self.assertRaisesRegex(migration.StepError, 'nothing was written'):
+                write_pages.run('prototype', self.PROTOTYPE, True)
+        self.assertEqual((cms.types, cms.pages), ({}, {}))
+        self.assertNotIn('create_content_type', cms.calls)
+
     def test_a_field_every_page_has_is_found_before_the_owner_is_asked(self):
         model = self.answered()
         model['types'][0]['fields'].append({'name': 'body', 'label': 'Body', 'type': 'richtext'})
