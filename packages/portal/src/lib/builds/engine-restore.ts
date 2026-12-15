@@ -16,7 +16,7 @@ import { sha256 } from './contract.mjs';
  * previous runner commit. Returns false, leaving the engine disabled, when
  * there is nothing to restore or the provider refuses.
  */
-export async function restorePreviousEngine(org: string, failed: EngineConfiguration, issue: { code: string; message: string }): Promise<boolean> {
+export async function restorePreviousEngine(org: string, failed: EngineConfiguration, issue: { code: string; message: string; next_step?: string; next_action?: 'rotate_api_token' | 'approve_permissions' }): Promise<boolean> {
   const previous = failed.previous, provider = failed.provider ?? 'cloudflare';
   if (!previous || previous.status !== 'ready' || (previous.provider ?? 'cloudflare') !== provider || !/^[a-f0-9]{40}$/.test(previous.runner_commit)) return false;
   const store = getStore(), path = engineConfigurationPath(org, provider);
@@ -38,8 +38,10 @@ export async function restorePreviousEngine(org: string, failed: EngineConfigura
     // An older engine on an outdated Node.js is back in use but cannot build this Typeroll: say so instead of "works as before".
     const outcome = engineRunsCurrentRuntime(previous) ? 'The previous engine is back in use and publishing works as before.'
       : `The previous engine is back in use, but it runs Node.js ${engineRuntime(previous)} and this Typeroll builds with Node.js ${BUILD_RUNTIME}, so publishing waits for the update.`;
-    await store.updateDoc(enginePath(org, provider), { revision: randomUUID(), state: 'ready', enabled: true, checked_at: new Date().toISOString(),
-      issue: { code: 'build_engine_update_failed', message: `The build engine update did not finish (${issue.message.replace(/\.$/, '')}). ${outcome} Run the update again from Publishing → Builds after resolving the cause.`, cause_code: issue.code } });
+    const now = new Date().toISOString();
+    await store.updateDoc(enginePath(org, provider), { revision: randomUUID(), state: 'ready', enabled: true, checked_at: now,
+      issue: { code: 'build_engine_update_failed', message: `The build engine update did not finish (${issue.message.replace(/\.$/, '')}). ${outcome} ${issue.next_step ? `${issue.next_step} Then run` : 'Run'} the update again from Publishing → Builds${issue.next_step ? '' : ' after resolving the cause'}.`,
+        cause_code: issue.code, failed_at: now, ...(issue.next_action ? { next_action: issue.next_action } : {}) } });
     console.info(JSON.stringify({ event: 'build_engine_restored', org_id: org, provider, failed_revision: failed.revision, restored_revision: previous.revision, cause: issue.code }));
     return true;
   } catch (error) {

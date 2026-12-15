@@ -6,6 +6,7 @@ import PublishingCloudflareConnection, { useCloudflareClock } from './Publishing
 import { CLOUDFLARE_STATUS, cloudflareCardState, cloudflareDiagnosisAt, fallbackCloudflareDiagnosis, readCloudflareReturn } from './cloudflare-return';
 import type { CloudflareConnectionDiagnosis } from '../lib/publishing/cloudflare-diagnosis';
 import type { CloudflarePermissionReport } from '../lib/publishing/cloudflare-capabilities';
+import type { CloudflarePermissionIssue } from '../lib/publishing/cloudflare-permission-issue';
 
 type Connection = {
   connected_at?: string | null;
@@ -13,6 +14,8 @@ type Connection = {
   auth_method?: 'api_token' | 'oauth'; media_ready?: boolean;
   github: { owner: string; account_type?: 'Organization' | 'User'; repository_creation_state?: 'ready' | 'reconnect_required' } | null;
   cloudflare: { account_id: string; account_name: string; bucket: string; public_bucket?: string } | null;
+  /** A permission a build engine or media transfer setup found missing on this connection. */
+  permission_issue?: CloudflarePermissionIssue | null;
 };
 type Connections = Omit<GithubPublishingData, 'github'> & { media_transfer?: { state: string; code?: string; message?: string }; media_migration?: { state: string; ok?: boolean; phase?: string; copied_files: number; pending_files: number; failed_files?: number; error: string | null;
     failed_media?: Array<{ site_id: string; media_id: string; filename: string; source_host?: string | null; code: string; message: string; transient?: boolean }>; failed_media_total?: number } | null; cloudflare_choices?: Array<{ id: string; name: string }>; cloudflare_diagnosis?: CloudflareConnectionDiagnosis; cloudflare_permissions?: CloudflarePermissionReport; cloudflare_setup?: { available: boolean }; github: Connection; cloudflare: Connection; encryption_available: boolean };
@@ -170,6 +173,14 @@ export default function PublishingConnections() {
     } finally { metadataGeneration.current++; setBusy(false); setDisconnecting(null); }
   }
 
+  const rotateKeys = useRef<HTMLDetailsElement>(null);
+  /** Open Rotate API and R2 keys, where a token with the missing permission replaces the current one. */
+  function openRotateKeys() {
+    if (!rotateKeys.current) return;
+    rotateKeys.current.open = true;
+    rotateKeys.current.scrollIntoView({ block: 'start', behavior: 'instant' });
+    rotateKeys.current.querySelector<HTMLInputElement>('#cf-token')?.focus({ preventScroll: true });
+  }
   const mediaBucket = data?.cloudflare.cloudflare?.bucket;
   // The card's status follows the same diagnosis as the next step inside it, including a choice that closes while the page is open.
   const cloudflareServed = data ? data.cloudflare_diagnosis && (data.cloudflare_diagnosis.outcome === 'unavailable'
@@ -183,6 +194,8 @@ export default function PublishingConnections() {
   const r2Overview = cloudflareAccount ? `https://dash.cloudflare.com/${cloudflareAccount.account_id}/r2/overview` : 'https://dash.cloudflare.com/';
   const mediaReady = Boolean(data?.cloudflare.status === 'connected' && data?.cloudflare.media_ready && mediaBucket && cloudflareAccount?.public_bucket);
   const [checkingTransfer, setCheckingTransfer] = useState(false);
+  const permissionIssue = data?.cloudflare.status === 'connected' ? data.cloudflare.permission_issue ?? null : null;
+  const missingPermissions = permissionIssue?.missing_permission_labels.join(', ');
   async function prepareTransfer(recheck = false) {
     setCheckingTransfer(true);
     try { await request('/media-migration', 'POST', { action: 'prepare_transfer', recheck }); }
@@ -223,7 +236,7 @@ export default function PublishingConnections() {
         returnedInstallation={githubInstallation}
         onRefresh={refresh} onDisconnect={() => void disconnect('github')}
         feedback={connectionFeedback?.provider === 'github' && <p ref={feedbackRef} tabIndex={-1} role={connectionFeedback.error ? 'alert' : 'status'}>{connectionFeedback.message}</p>} />
-      <PublishingCard id="cloudflare" title="Cloudflare account" state={disconnecting === 'cloudflare' ? 'waiting' : connectionFeedback?.provider === 'cloudflare' && connectionFeedback.error ? 'error' : cloudflareCardState(cloudflareView)} status={disconnecting === 'cloudflare' ? 'Disconnecting…' : connectionFeedback?.provider === 'cloudflare' && connectionFeedback.error ? 'Needs attention' : cloudflareView.outcome === 'connected' ? <>Connected to <strong>{cloudflareAccount?.account_name ?? 'Cloudflare'}</strong>{'\u00a0'}<span className="publishing-card__check" aria-hidden="true">✓</span></>
+      <PublishingCard id="cloudflare" title="Cloudflare account" state={disconnecting === 'cloudflare' ? 'waiting' : connectionFeedback?.provider === 'cloudflare' && connectionFeedback.error ? 'error' : cloudflareView.outcome === 'connected' && permissionIssue ? 'error' : cloudflareCardState(cloudflareView)} status={disconnecting === 'cloudflare' ? 'Disconnecting…' : connectionFeedback?.provider === 'cloudflare' && connectionFeedback.error ? 'Needs attention' : cloudflareView.outcome === 'connected' && permissionIssue ? <>Connected to <strong>{cloudflareAccount?.account_name ?? 'Cloudflare'}</strong> — missing {missingPermissions}</> : cloudflareView.outcome === 'connected' ? <>Connected to <strong>{cloudflareAccount?.account_name ?? 'Cloudflare'}</strong>{'\u00a0'}<span className="publishing-card__check" aria-hidden="true">✓</span></>
           : cloudflareView.outcome === 'needs_attention' ? `Connected to ${cloudflareAccount?.account_name ?? 'Cloudflare'} · Needs attention` : CLOUDFLARE_STATUS[cloudflareView.outcome]}
         actions={data.cloudflare.status === 'connected' ? <ConnectionMenu label="Cloudflare" disabled={busy || checkingMedia} busy={disconnecting === 'cloudflare'}
           items={data.cloudflare_setup?.available ? [{ label: 'Reconnect Cloudflare', onSelect: () => void reconnectCloudflare() }] : []}
@@ -232,13 +245,25 @@ export default function PublishingConnections() {
         <PublishingCloudflareConnection groupId="default" connection={data.cloudflare} diagnosis={data.cloudflare_diagnosis} choices={data.cloudflare_choices} permissions={data.cloudflare_permissions}
           available={Boolean(data.cloudflare_setup?.available)} returned={cloudflareReturn} disabled={busy || checkingMedia || disconnecting === 'cloudflare'}
           onRefresh={async () => { await refresh(); window.dispatchEvent(new Event('typeroll:publishing-connection-changed')); }} />
+        {permissionIssue && <div role="alert" className="stack" data-cloudflare-permission-issue={permissionIssue.missing_permissions.join(' ')}>
+          <strong>Missing {missingPermissions}</strong>
+          <p style={{ overflowWrap: 'anywhere' }}>{permissionIssue.message}</p>
+          <p className="muted">Observed {new Date(permissionIssue.checked_at).toLocaleString()}. It clears when a later build engine or media transfer setup can change Workers Scripts.</p>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {permissionIssue.action.kind === 'approve_permissions'
+              ? <form onSubmit={event => void submit('cloudflare', event)}><input type="hidden" name="action" value="start" /><button className="btn btn-primary" disabled={busy}>{permissionIssue.action.label}</button></form>
+              : <button type="button" className="btn btn-primary" onClick={openRotateKeys}>Rotate API and R2 keys with a token that includes {missingPermissions}</button>}
+            {mediaReady && <button type="button" className="btn" disabled={checkingTransfer} onClick={() => void prepareTransfer(true)}>{checkingTransfer ? 'Checking…' : 'Check again'}</button>}
+          </div>
+        </div>}
         {data.cloudflare.status === 'connected' && <details><summary>Let Cloudflare build from GitHub (once)</summary><ol>
           <li>Open Cloudflare → Workers &amp; Pages → Create application → Pages → Connect to Git.</li>
           <li>Select + Add account, choose the same GitHub account as above, and authorize Cloudflare’s GitHub App with All repositories.</li>
           <li>Stop at the repository list and return here. Typeroll creates each site’s repository and Pages project.</li>
         </ol></details>}
-        <details><summary>{data.cloudflare.credentials_saved && data.cloudflare.auth_method !== 'oauth' ? 'Rotate API and R2 keys' : 'Connect with API keys instead'}</summary><div className="stack">
+        <details ref={rotateKeys}><summary>{data.cloudflare.credentials_saved && data.cloudflare.auth_method !== 'oauth' ? 'Rotate API and R2 keys' : 'Connect with API keys instead'}</summary><div className="stack">
         <p>Use a Cloudflare token scoped to your account with Cloudflare Pages: Edit, Account Settings: Read, Workers R2 Storage: Edit, and Workers Scripts: Edit. Create an R2 bucket and Object Read &amp; Write credentials restricted to that bucket.</p>
+        <p>Create it as a user API token under <strong>My Profile → API Tokens</strong>. Cloudflare Workers Builds, which runs shared builds, does not accept account-owned API tokens; for shared builds on Cloudflare the token also needs Workers CI: Edit.</p>
         <details><summary>Set up Cloudflare access</summary>
           <ol>
             <li>Open your account in <a href="https://dash.cloudflare.com/" target="_blank" rel="noreferrer">Cloudflare</a>. Go to <strong>Workers &amp; Pages → Create application → Pages → Connect to Git</strong> (also called <strong>Import an existing Git repository</strong>). Use <strong>+ Add account</strong> to authorize Cloudflare’s GitHub App for the same GitHub account. Select <strong>All repositories</strong> so future sites are included. You can stop at the repository list.</li>
@@ -249,7 +274,7 @@ export default function PublishingConnections() {
           </ol>
           <p>You set this up once per organization. For sites using Git publishing, Typeroll creates the repository and Pages project at the first deployment. Finish R2 setup in Media storage below for both the private originals bucket and the public images bucket.</p>
         </details>
-        <p className="muted">Connect Cloudflare’s own GitHub App to the same GitHub account with All repositories so Cloudflare can build your sites. The account check below verifies account access and Pages visibility, and uploads, reads, and deletes a small temporary R2 object. Project creation and public media delivery are verified separately.</p>
+        <p className="muted">Connect Cloudflare’s own GitHub App to the same GitHub account with All repositories so Cloudflare can build your sites. The account check below verifies account access and Pages visibility, and uploads, reads, and deletes a small temporary R2 object. It does not test Workers Scripts: Edit: build engine and media transfer setup use it, and this card reports it if Cloudflare denies them. Project creation and public media delivery are verified separately.</p>
         {!data.encryption_available ? <p>The publisher needs to configure encrypted credential storage before you can connect.</p> :
           <form className="stack" onSubmit={(event) => void submit('cloudflare', event)} autoComplete="off">
             <div className="field"><label htmlFor="cf-account">Cloudflare Account ID</label><p id="cf-account-help" className="muted">Open <a href="https://dash.cloudflare.com/" target="_blank" rel="noreferrer">Cloudflare</a> and select your account. Use Search → Copy account ID. You can also find it in Workers &amp; Pages → Account Details → Account ID. Copy the 32-character value, not a Zone ID.</p><input aria-describedby="cf-account-help" id="cf-account" name="account_id" required pattern="[a-f0-9]{32}" maxLength={32} defaultValue={data.cloudflare.cloudflare?.account_id ?? ''} readOnly={Boolean(data.cloudflare.cloudflare)} /></div>
@@ -285,7 +310,10 @@ export default function PublishingConnections() {
               <p>{data.media_transfer.message}</p>
               {data.media_transfer.state === 'error' && (data.media_transfer.code === 'media_transfer_approval_required' && data.cloudflare.auth_method === 'oauth'
                 ? <form onSubmit={event => void submit('cloudflare', event)}><input type="hidden" name="action" value="start" /><button className="btn btn-primary" disabled={busy}>Allow media transfers in Cloudflare</button></form>
-                : <button className="btn" disabled={checkingTransfer} onClick={() => void prepareTransfer(true)}>Retry media transfer setup</button>)}
+                : <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {data.media_transfer.code === 'media_transfer_permission_required' && <button type="button" className="btn btn-primary" onClick={openRotateKeys}>Rotate API and R2 keys</button>}
+                  <button className="btn" disabled={checkingTransfer} onClick={() => void prepareTransfer(true)}>Retry media transfer setup</button>
+                </div>)}
             </div>}
 
             <details><summary>Storage details</summary><p>Private originals bucket: <strong style={{ overflowWrap: 'anywhere' }}>{mediaBucket}</strong></p>
