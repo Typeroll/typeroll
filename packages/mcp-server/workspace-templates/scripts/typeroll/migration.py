@@ -25,7 +25,7 @@ NEXT = {
     'prototype': 'make one page of every kind, python3 scripts/typeroll/write_pages.py prototype PATH ... --apply, let the owner see it, then: migration.py approve prototype "OWNER"',
     'import': 'make the other pages, then: python3 scripts/typeroll/write_pages.py all --apply',
     'compare': 'look at every new page (pages.py checked), then: python3 scripts/typeroll/verify_migration.py https://test-address.example',
-    'handover': 'python3 scripts/typeroll/migration.py handover',
+    'handover': 'python3 scripts/typeroll/content_changes.py write, read the log and complete it, then: python3 scripts/typeroll/migration.py handover',
 }
 
 
@@ -208,7 +208,12 @@ def version_warning():
 
 def handover():
     import trlib
+    import content_changes
     require('handover')
+    missing = content_changes.problems()
+    if missing:
+        raise StepError('; '.join(missing) + '. Next: content_changes.py add')
+    content_changes.write()
     report = trlib.call('get_migration_launch_report')
     imported, compared = result('import'), result('compare')
     failed_media = imported.get('failed_media') or []
@@ -220,6 +225,7 @@ def handover():
              *([f"- {item['id']}: {item['detail']}" for item in report.get('issues') or []] or ['- nothing']),
              *[f'- media not copied: {url}' for url in failed_media], '', '## Worth fixing', '',
              *([f"- {item['id']}: {item['detail']}" for item in report.get('warnings') or []] or ['- nothing']), '',
+             'What changed in the content: qa/migration/content-changes.md', '',
              'This report publishes nothing and changes no DNS. Both need the owner\'s approval.', '']
     (folder() / 'handover.md').write_text('\n'.join(lines), 'utf8')
     return ok

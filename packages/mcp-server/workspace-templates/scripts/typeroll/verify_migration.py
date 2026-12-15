@@ -13,6 +13,7 @@ Saves qa/migration/compare.json and compare.md; pages are cached privately.
 import argparse
 import concurrent.futures
 import difflib
+from html.parser import HTMLParser
 import json
 from pathlib import Path
 import re
@@ -22,6 +23,7 @@ import check_assets
 import inventory as inventory_step
 import migration
 import pacing
+import text_pictures
 from check_url_parity import fetch, origin, probe
 from compare_text import Text
 
@@ -78,6 +80,66 @@ class Seen(Text):
         self.words.append(' ')
 
 
+class Pictures(HTMLParser):
+    """The pictures of a published page: file, alt text and the link around them."""
+
+    def __init__(self, base):
+        super().__init__(convert_charrefs=True)
+        self.base, self.found, self.links = base, [], []
+
+    def handle_starttag(self, tag, attrs):
+        data = dict(attrs)
+        if tag == 'a':
+            self.links.append(data.get('href'))
+        if tag == 'source' and data.get('srcset'):
+            self.found += [{'src': urllib.parse.urljoin(self.base, item.split()[0]), 'alt': None, 'href': None} for item in data['srcset'].split(',') if item.strip()]
+        if tag == 'img':
+            src = data.get('src') or data.get('data-src') or ''
+            href = next((link for link in reversed(self.links) if link), None)
+            self.found.append({'src': urllib.parse.urljoin(self.base, src), 'alt': (data.get('alt') or '').strip(), 'href': href and urllib.parse.urljoin(self.base, href)})
+
+    def handle_endtag(self, tag):
+        if tag == 'a' and self.links:
+            self.links.pop()
+
+
+def compare_pictures(old, after, final, media):
+    """(problems, notes) about the pictures of the old page on the new one.
+    media: {'moved': {old key: new key}, 'text': {key: (picture, choice)}} from the journal and text_pictures.py."""
+    moved, text = media.get('moved') or {}, media.get('text') or {}
+    parser = Pictures(final)
+    parser.feed(after)
+    new = {}
+    for picture in parser.found:
+        key = text_pictures.media_key(picture['src'])
+        # An <img> says more than a <source> of the same picture: its alt text and link.
+        if key not in new or new[key]['alt'] is None:
+            new[key] = picture
+    problems, missing, kept_missing, done = [], [], [], set()
+    for item in old.get('outline') or []:
+        src = str(item.get('src') or '')
+        key = text_pictures.media_key(src)
+        if item.get('kind') not in ('image', 'picture') or not key or src.startswith('data:') or key in done:
+            continue
+        done.add(key)
+        shown = new.get(key) or new.get(moved.get(key))
+        listed = text.get(key)
+        if listed and listed[1] == 'text':
+            if shown:
+                problems.append(f'a picture with text is still a picture, though the owner chose text: {src}')
+        elif not shown:
+            (kept_missing if listed else missing).append(src)
+        elif listed:
+            if not shown['alt']:
+                problems.append(f'a picture with text has no alt text: {src}')
+            if not shown['href'] or text_pictures.media_key(shown['href']) not in (key, moved.get(key)):
+                problems.append(f'a picture with text does not link to its full size: {src}')
+    if kept_missing:
+        problems.insert(0, f'{len(kept_missing)} pictures with text missing, which the owner chose to keep, such as {kept_missing[0]}')
+    notes = [f'{len(missing)} pictures of the old page are not here, such as {missing[0]}'] if missing else []
+    return problems, notes
+
+
 def seen_words(source):
     parser = Seen()
     parser.feed(source)
@@ -113,7 +175,7 @@ def video_id(url):
     return found.group(1) if found else urllib.parse.urlsplit(url).path.rsplit('/', 1)[-1]
 
 
-def check_page(row, source, target, old, kind=None):
+def check_page(row, source, target, old, kind=None, media=None):
     """Everything about one old address, without a browser."""
     url = target + row['path']
     answer = probe(url, expected_page=False)
@@ -166,6 +228,10 @@ def check_page(row, source, target, old, kind=None):
             item['added_text'] = difference['added']
     if old['forms'] > page.forms:
         item['notes'].append('fewer forms than before')
+    if not item.get('redirects_to'):
+        problems, notes = compare_pictures(old, after, final, media or {})
+        item['problems'] += problems
+        item['notes'] += notes
     parser = check_assets.Assets(final)
     parser.feed(after)
     return item, parser.urls
@@ -283,10 +349,15 @@ def verify(target, browser=True, layout=True, strict_layout=False):
     # Records without pages of their own: the old address only has to lead somewhere.
     without = {entry['content_type'] for entry in model['types'] if not entry.get('own_pages', True)}
 
+    # Where every copied file went, and what the owner chose for pictures with text.
+    journal = migration.read_json(migration.private() / 'journal.json', {}).get('media', {})
+    media = {'moved': {text_pictures.media_key(url): text_pictures.media_key(row['url']) for url, row in journal.items() if row.get('url')},
+             'text': text_pictures.by_key()}
+
     def one(row):
         old = inventory_step.seen(row['url']) or {'html': '', 'videos': [], 'forms': 0}
         kind = (model['pages'].get(row['path']) or {}).get('type')
-        return check_page(row, source, target, old, 'skip' if kind in without else kind)
+        return check_page(row, source, target, old, 'skip' if kind in without else kind, media)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         results = list(pool.map(one, rows))

@@ -1,7 +1,7 @@
 const qa = require('./browser.cjs');
 const [origin, out, paths, ...args] = process.argv.slice(2);
 (async () => {
-  const browser = await qa.chromium.launch();
+  const browser = await qa.launch();
   const report = [];
   try {
     for (const route of paths.split(',')) {

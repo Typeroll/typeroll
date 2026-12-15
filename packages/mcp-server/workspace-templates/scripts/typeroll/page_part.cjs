@@ -16,7 +16,7 @@ function part(selector) {
 
 async function main() {
   const plan = JSON.parse(await fs.readFile(process.argv[2], 'utf8'));
-  const browser = await qa.chromium.launch(), result = {};
+  const browser = await qa.launch(), result = {};
   try {
     const context = await browser.newContext({ serviceWorkers: 'block', javaScriptEnabled: false });
     await context.route('**/*', route => route.abort());

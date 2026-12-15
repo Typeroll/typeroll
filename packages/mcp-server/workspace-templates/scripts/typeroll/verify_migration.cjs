@@ -308,7 +308,7 @@ async function compareSamples(browser, plan) {
 async function main() {
   const plan = JSON.parse(await fs.readFile(process.argv[2], 'utf8'));
   const found = Object.fromEntries(plan.paths.map(item => [item, []]));
-  const browser = await qa.chromium.launch();
+  const browser = await qa.launch();
   try {
     for (const width of plan.widths) {
       // The wide view covers every page; the narrow one the samples.
