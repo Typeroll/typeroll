@@ -33,6 +33,7 @@ class Cms:
     def __init__(self):
         self.pages, self.types, self.calls, self.fail_media, self.fail_create = {}, {}, [], set(), set()
         self.others, self.redirects, self.by_hand = [], {}, {}
+        self.site = {'id': 'site', 'domain': None, 'urls': {'fallback': 'https://site.pages.example'}}
 
     def copy(self, url):
         """media_fit.copy without the network: only files listed in by_hand can be copied from here."""
@@ -43,6 +44,8 @@ class Cms:
     def __call__(self, tool, args=None):
         args = args or {}
         self.calls.append(tool)
+        if tool == 'get_site':
+            return self.site
         if tool == 'get_import_readiness':
             return {'ready': True}
         if tool == 'list_content_types':
@@ -389,9 +392,29 @@ class Migration(unittest.TestCase):
         self.assertEqual((cms.redirects['/old'], cms.redirects['/Om oss/']), ('/about/', '/om-oss/'))
         self.assertEqual(write_pages.own_redirects({'source': BASE, 'urls': [{'path': '/x', 'status': 302, 'redirects_to': BASE + '/about'}]}, model), [{'from': '/x', 'to': '/about/'}])
         cms.redirects.clear()
-        with patch.object(write_pages, 'own_redirects', lambda inventory, model: [{'from': '/x/', 'to': '/bad/'}]):
+        with patch.object(write_pages, 'own_redirects', lambda inventory, model, hosts: [{'from': '/x/', 'to': '/bad/'}]):
             ok, data = self.run_import(cms, 'import')
         self.assertEqual((ok, cms.redirects, data['redirect_problems']), (False, {}, {'/x/': 'loop'}))
+
+    def test_a_redirect_to_the_sites_own_address_stays_on_the_site(self):
+        model = self.answered()
+        # The old site sends old addresses to its own domain over http, with or without www.
+        rows = [{'path': '/a', 'status': 301, 'redirects_to': 'http://Site.example.org/about'},
+                {'path': '/b', 'status': 301, 'redirects_to': 'https://www.site.example.org'},
+                {'path': '/c', 'status': 301, 'redirects_to': 'https://elsewhere.example.net/x'}]
+        inventory = {'source': 'https://old.example.com', 'urls': rows}
+        cms = Cms()
+        cms.site.update(domain='www.site.example.org', urls={'production': 'https://site.example.org/', 'nested': {'ignored': True}})
+        with patch.object(trlib, 'call', cms):
+            hosts = write_pages.own_hosts(inventory)
+        self.assertEqual(hosts, {'old.example.com', 'site.example.org'})
+        self.assertEqual(write_pages.own_redirects(inventory, model, hosts), [
+            {'from': '/a', 'to': '/about/'}, {'from': '/b', 'to': '/'}, {'from': '/c', 'to': 'https://elsewhere.example.net/x'}])
+        # Without the site's addresses only the old host counts, as before.
+        self.assertEqual(write_pages.own_redirects(inventory, model)[0], {'from': '/a', 'to': 'http://Site.example.org/about'})
+        # A site the CMS cannot describe still has the old host.
+        with patch.object(trlib, 'call', side_effect=RuntimeError('HTTP 500')):
+            self.assertEqual(write_pages.own_hosts(inventory), {'old.example.com'})
 
     def test_an_approved_type_without_pages_is_made_too(self):
         model = self.answered()

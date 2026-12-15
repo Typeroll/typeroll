@@ -251,16 +251,39 @@ def unknown_fields(blocks, cache):
     return problems
 
 
-def own_redirects(inventory, model):
-    """The old site's own redirects, aimed at where their target lives now."""
-    source = urllib.parse.urlsplit(inventory['source']).hostname or ''
+def bare_host(value):
+    """The host of an address or a domain name, without www and a closing dot."""
+    host = urllib.parse.urlsplit(value if '//' in value else '//' + value).hostname or ''
+    return host.rstrip('.').removeprefix('www.')
+
+
+def own_hosts(inventory):
+    """The addresses that are this website: the old site's, and the domains and addresses
+    the Typeroll site has. Scheme and www do not matter."""
+    hosts = {bare_host(inventory['source'])}
+    try:
+        site = trlib.call('get_site')
+    except RuntimeError:
+        site = {}
+    site = site.get('site', site) if isinstance(site, dict) else {}
+    urls = site.get('urls') if isinstance(site.get('urls'), dict) else {}
+    for value in (site.get('domain'), site.get('domain_alias'), *urls.values()):
+        if isinstance(value, str) and value.strip():
+            hosts.add(bare_host(value.strip()))
+    return hosts - {''}
+
+
+def own_redirects(inventory, model, hosts=None):
+    """The old site's own redirects, aimed at where their target lives now. A redirect to
+    the site's own address, with or without https and www, stays on the site."""
+    hosts = hosts or {bare_host(inventory['source'])}
     found = []
     for row in inventory['urls']:
         target = row.get('redirects_to')
         if row.get('status') not in (301, 302, 307, 308) or not target or not row.get('path'):
             continue
         parts = urllib.parse.urlsplit(target)
-        if (parts.hostname or source).removeprefix('www.') != source.removeprefix('www.'):
+        if parts.hostname and bare_host(target) not in hosts:
             found.append({'from': row['path'], 'to': target})
             continue
         # The target as the new site spells it, so the visitor gets one hop, not two.
@@ -504,7 +527,7 @@ def run(step, chosen, apply):
     moved = [{'from': page['path'], 'to': (model['pages'].get(page['path']) or {}).get('to') or ''}
              for page in selected if page.get('path') and page['content_type'] in without]
     redirects = [*skipped, *moved, *({'from': old, 'to': new} for old, new in sorted(builder.renamed.items()))]
-    redirects += [row for row in own_redirects(inventory, model) if row['from'] not in {known['from'] for known in redirects}]
+    redirects += [row for row in own_redirects(inventory, model, own_hosts(inventory)) if row['from'] not in {known['from'] for known in redirects}]
     ok = apply and not (refused or missing or failed_media or pending or outcome['failed'] or outcome['taken'])
     # The import makes every redirect itself; the prototype only checks them, so a problem shows early.
     redirect_problems = make_redirects(redirects, ok and step == 'import') if redirects and apply else {}
