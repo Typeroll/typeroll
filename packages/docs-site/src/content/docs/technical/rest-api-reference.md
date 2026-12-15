@@ -3211,7 +3211,7 @@ Create a reusable template. Give a display name such as "Artikel": the ID is der
 | `id` | body | string | no | Exact template ID; a taken ID returns 409 |
 | `label` | body | string | no |  |
 | `icon` | body | string | no |  |
-| `applies_to` | body | string | no |  |
+| `applies_to` | body | string | no | Which Pages may use the template: "any" (default), "page" (ordinary pages) or "content_type:&lt;content type id&gt;", such as "content_type:articles". A bare content type id is read as that type. |
 | `blocks` | body | any[] | no |  |
 | `status` | body | "draft" \| "published" | no |  |
 | `starter` | body | "blog" \| "article" \| "checklist" \| "team" \| "events" \| "products" \| "profile" \| "landing" \| "custom" | no |  |
@@ -3230,7 +3230,7 @@ Update a reusable Page template. The change is saved immediately and affects its
 | `template_id` | path | string | yes |  |
 | `label` | body | string | no |  |
 | `icon` | body | string | no |  |
-| `applies_to` | body | string | no |  |
+| `applies_to` | body | string | no | Which Pages may use the template: "any" (default), "page" (ordinary pages) or "content_type:&lt;content type id&gt;", such as "content_type:articles". A bare content type id is read as that type. |
 | `blocks` | body | any[] | no |  |
 | `status` | body | "draft" \| "published" | no |  |
 | `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |

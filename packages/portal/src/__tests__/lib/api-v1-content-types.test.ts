@@ -332,6 +332,14 @@ describe('native Page templates through the public API', () => {
     expect(templateIdFromName('???')).toBe('template');
     expect(templateIdFromName('x'.repeat(100))).toHaveLength(64);
   });
+  it('takes a content type id for applies_to and names the accepted values', async () => {
+    const created = await create({ name: 'article-shell', starter: 'custom', applies_to: 'articles' });
+    expect(created.status).toBe(200);
+    expect((await created.json()).template.applies_to).toBe('content_type:articles');
+    const refused = await detail('PATCH', { applies_to: 'Articles!' });
+    expect(refused.status).toBe(400);
+    expect((await refused.json()).error).toContain('Accepted in this version: "any", "page", "content_type:articles"');
+  });
   it('rejects malformed templates and requires authentication', async () => {
     expect((await create({ name: 'article-shell', starter: 'unknown' })).status).toBe(400);
     expect((await create({ name: 'article-shell', blocks: 'bad' })).status).toBe(400);
