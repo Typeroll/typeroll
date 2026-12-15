@@ -422,9 +422,13 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
   {
     version: 37, core_version: '0.3.130', title: 'Shared stylesheets, steady embeds and sharper logos',
     changes: [
+      'A stacked hero (centred, or a split hero shown above each other on a narrow screen or in a narrow column) keeps 1rem between its text and image instead of 2rem to 3rem, less than the space between blocks, so the next block no longer seems to belong to the hero\'s text. The hero\'s gap setting still applies.',
     ],
   },
 ];
+
+/** Render version from which a stacked hero keeps 1rem between text and image by default (BLOCK_TYPE_DEFAULTS_V37 in block-defaults.ts). */
+export const STACKED_HERO_GAP_RENDER_VERSION = 37;
 
 /** Render version from which a Heading block whose text is empty (an unset field it is bound to) renders nothing instead of an empty heading element (render-blocks.ts). */
 export const EMPTY_HEADING_HIDDEN_RENDER_VERSION = 36;

@@ -333,3 +333,18 @@ ${COLUMN} > ${HEADING_BLOCK} + ${TEXT_BLOCK} { margin-block-start:var(--heading-
   'core/navigation_links': `/* A dropdown panel has the same side padding as a wide one, so its links do not touch its edge. */
 [data-block="navigation_links"] li[data-submenu="dropdown"] > .block-nav-sub:not(.block-nav-sub--columns):where(:not(dialog *)) { padding-inline:var(--space-md,1rem); }`,
 };
+
+/**
+ * Render version 37 type defaults (STACKED_HERO_GAP_RENDER_VERSION): applied
+ * after the version 36 defaults, like them per block type.
+ */
+export const BLOCK_TYPE_DEFAULTS_V37: Record<string, string> = {
+  'core/hero': `/* A stacked hero (centred, or split while narrow) keeps its text and image closer than blocks are to each other (1rem; blocks are 1.5rem to 2rem apart). The hero's own gap setting still wins. */
+[data-block="hero"][style*="--layout:centered"] .block-hero-inner { gap:var(--hero-gap, 1rem); }
+@media (max-width: 767px) {
+  [data-block="hero"] .block-hero-inner { gap:var(--hero-gap, 1rem); }
+}
+@container (max-width: 45rem) {
+  [data-block="hero"] .block-hero-inner { gap:var(--hero-gap, 1rem); }
+}`,
+};

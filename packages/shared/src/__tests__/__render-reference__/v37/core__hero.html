@@ -165,6 +165,16 @@
   [data-block="hero"][data-stack-order="image-first"] .block-hero-text { order:2; }
 }
 
+/* core/hero defaults v37 */
+/* A stacked hero (centred, or split while narrow) keeps its text and image closer than blocks are to each other (1rem; blocks are 1.5rem to 2rem apart). The hero's own gap setting still wins. */
+[data-block="hero"][data-layout="centered"] .block-hero-inner { gap:var(--hero-gap, 1rem); }
+@media (max-width: 639px) {
+  [data-block="hero"] .block-hero-inner { gap:var(--hero-gap, 1rem); }
+}
+@container (max-width: 45rem) {
+  [data-block="hero"] .block-hero-inner { gap:var(--hero-gap, 1rem); }
+}
+
 /* block defaults */
 /* A word longer than its column wraps instead of widening the page. */
 :where([data-block]) { overflow-wrap:anywhere; }

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+Render version 37 (Shared stylesheets, steady embeds and sharper logos), from Core 0.3.130. Every change to existing output is gated to version 37; sites on version 36 or earlier render byte for byte as before and move only through the normal render version upgrade:
+
+- A stacked hero (centred, or a split hero stacked on a narrow screen or in a narrow column) keeps 1rem between its text and image instead of 2rem to 3rem, less than the space between blocks. The hero's `gap` setting still applies.
+
 ## 0.3.129
 
 Publishing and the portal:
