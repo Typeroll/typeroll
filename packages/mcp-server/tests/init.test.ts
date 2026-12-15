@@ -167,6 +167,26 @@ describe('agent-neutral workspace', () => {
     expect(requests).toBeGreaterThan(0);
     expect(confirmed.checks.find(row => row.check === 'authentication')?.status).toBe('passed');
   });
+  it('skips the connection without a key instead of failing it, and says how to check it through hosted MCP', async () => {
+    await runInit({ dir });
+    await fs.writeFile(path.join(dir, 'typeroll.json'), JSON.stringify({ ...defaultWorkspace, site_id: 'site', organization_id: 'org' }));
+    let requests = 0;
+    const report = await doctor(dir, false, {}, async () => { requests++; return Response.json({}); });
+    expect(requests).toBe(0);
+    const connection = report.checks.find(row => row.check === 'connection');
+    expect(connection?.status).toBe('not_checked');
+    expect(connection?.message).toMatch(/Skipped, not failed: no TYPEROLL_API_KEY/);
+    expect(connection?.message).toMatch(/get_site/);
+    expect(report.passed).toBe(true);
+    // An empty site_id is still required, with or without a key.
+    await fs.writeFile(path.join(dir, 'typeroll.json'), JSON.stringify(defaultWorkspace));
+    expect((await doctor(dir, false, {})).passed).toBe(false);
+    // A key that the portal refuses is a failed connection.
+    await fs.writeFile(path.join(dir, 'typeroll.json'), JSON.stringify({ ...defaultWorkspace, site_id: 'site', organization_id: 'org' }));
+    const refused = await doctor(dir, false, { TYPEROLL_API_KEY: 'secret' }, async () => new Response('{}', { status: 401 }));
+    expect(refused.passed).toBe(false);
+    expect(refused.checks.find(row => row.check === 'connection')).toMatchObject({ status: 'required', message: expect.stringMatching(/^The connection failed: portal HTTP 401/) });
+  });
   it('reports offline checks honestly and rejects environment conflicts', async () => {
     await runInit({ dir }); const report = await doctor(dir, true, {});
     expect(report.checks.find(row => row.check === 'connection')?.status).toBe('not_checked');

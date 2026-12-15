@@ -356,6 +356,13 @@ values and performs no writes, uploads or deployments. Missing setup returns a
 nonzero exit status and an actionable check. Offline mode validates local setup
 only and marks remote checks as unverified.
 
+Hosted MCP signs in with OAuth, so there is often no API key on the computer.
+Without `TYPEROLL_API_KEY`, doctor skips the connection (`not_checked`) instead of
+failing it. Check the binding through hosted MCP: call `get_site` and confirm that
+its `id`, `organization_id` and `version_id` equal `site_id`, `organization_id` and
+`version` in `typeroll.json`. A key the portal refuses is reported as a failed
+connection.
+
 Successful reads do not prove write permission, publishing readiness or app setup.
 Read the relevant readiness checks when starting those operations. The doctor
 does not fetch all app guides into your workspace; the agent loads them when needed.

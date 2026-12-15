@@ -252,6 +252,8 @@ export async function verifyWorkspaceBinding(config: Workspace, client: Typeroll
   if (site.id !== config.site_id || site.version_id !== config.version || site.organization_id !== config.organization_id) throw new Error('Portal Site, Organization or Version does not match typeroll.json. Run doctor before editing.');
 }
 
+const HOSTED_MCP_CHECK = 'Skipped, not failed: no TYPEROLL_API_KEY in this environment. With hosted MCP, check the connection there: call get_site and confirm that its id, organization_id and version_id equal site_id, organization_id and version in typeroll.json. To check it here, inject TYPEROLL_API_KEY privately and run doctor again.';
+
 export async function doctor(dir: string, offline: boolean, env: NodeJS.ProcessEnv = process.env, fetchImpl?: typeof fetch) {
   const checks: Array<{ check: string; status: 'passed' | 'required' | 'not_checked'; message: string }> = [];
   const config = await readWorkspace(dir);
@@ -260,6 +262,8 @@ export async function doctor(dir: string, offline: boolean, env: NodeJS.ProcessE
   checks.push({ check: 'ignore_entries', status: ignores.every(rule => ignore.split(/\r?\n/).includes(rule)) ? 'passed' : 'required', message: 'Checks required .gitignore entries only. Run init if missing; inspect overriding rules and already tracked files separately.' });
   if (!config.site_id) checks.push({ check: 'site', status: 'required', message: 'Create/select a Site through hosted MCP or the portal, then set site_id in typeroll.json.' });
   if (offline) checks.push({ check: 'connection', status: 'not_checked', message: 'Offline check: authentication, permissions, Version and readiness were not checked.' });
+  // Hosted MCP signs in with OAuth and needs no key here: skipping the check is not a failure.
+  else if (!env.TYPEROLL_API_KEY) checks.push({ check: 'connection', status: 'not_checked', message: HOSTED_MCP_CHECK });
   else {
     try {
       const client = workspaceClient(config, env, fetchImpl);
@@ -275,7 +279,7 @@ export async function doctor(dir: string, offline: boolean, env: NodeJS.ProcessE
       }
       checks.push({ check: 'writes_and_publishing', status: 'not_checked', message: 'Read-only doctor. No edits, media transfer, app activation or publication was attempted; check publishing/import readiness for those tasks.' });
     } catch (error) {
-      checks.push({ check: 'connection', status: 'required', message: error instanceof ApiError ? `Portal HTTP ${error.status}. Check credential scope, portal and Site/Version.` : error instanceof UntrustedPortalError ? error.message : 'Could not verify the connection. Check injected credentials, matching environment, network and Site/Version.' });
+      checks.push({ check: 'connection', status: 'required', message: error instanceof ApiError ? `The connection failed: portal HTTP ${error.status}. Check credential scope, portal and Site/Version.` : error instanceof UntrustedPortalError ? error.message : 'The connection failed. Check injected credentials, matching environment, network and Site/Version.' });
     }
   }
   return { passed: !checks.some(check => check.status === 'required'), generator_version: VERSION, checks };
