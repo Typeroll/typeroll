@@ -420,6 +420,56 @@ request to `/api/auth/sign-in/social` or `/api/auth/link-social` for it with
 when linking, is refused (`AUTHORIZATION_PARAMS_NOT_ALLOWED`), so a caller
 cannot replace `OIDC_SIGNIN_RESOURCE`.
 
+#### Signing out with the provider
+
+Available in Core releases after 0.3.128, whatever
+[access provider](#external-access-provider) mode applies, also without one.
+Signing out of Typeroll signs the person out at the provider, and so of every
+application that signs in through it; signing out at the provider, or in
+another of those applications, signs them out of Typeroll. Both follow the
+OpenID Connect standards, so any provider that implements them works.
+
+**Signing out of Typeroll**
+([RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html)).
+When a session that began at this provider signs out, Typeroll ends that
+session and then sends the browser to the provider's `end_session_endpoint`
+from its discovery document, with `client_id`, a random `state` and
+`post_logout_redirect_uri=https://<portal host>/login?signed_out=1`. Register
+that address at the provider as a post-logout redirect URI. The provider
+returns the browser to **You are signed out** with the same `state`; that page
+acts on nothing, so the state is not checked. Typeroll does not keep ID tokens
+and so sends no `id_token_hint`. Without an `end_session_endpoint` (or with one
+that is not HTTPS), sign-out ends only the Typeroll session, as do sessions
+that began with a password, with GitHub or before this release.
+
+**Signing out at the provider**
+([Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html)).
+Register `https://<portal host>/api/auth/backchannel-logout` at the provider
+as the client's `backchannel_logout_uri`. The provider posts one
+`logout_token` there as `application/x-www-form-urlencoded`, server to server,
+without a cookie or `Origin`. Typeroll accepts it only when:
+
+- it is a JWT signed with a key from the provider's `jwks_uri`, with one of
+  the algorithms in `id_token_signing_alg_values_supported`; a `typ` header,
+  when set, is `logout+jwt` or `JWT`;
+- `iss` is `OIDC_SIGNIN_ISSUER` and `aud` contains `OIDC_SIGNIN_CLIENT_ID`;
+- `iat` is at most five minutes old (60 seconds of clock skew are allowed),
+  and `exp`, when present, has not passed;
+- `jti` is present and was not seen before (a replay is refused);
+- `events` contains `http://schemas.openid.net/event/backchannel-logout`;
+- `sub`, `sid` or both are present, and `nonce` is not.
+
+With `sid`, Typeroll ends the sessions that began in that provider session
+(and belong to the person `sub` names, when it names one); it records the ID
+token's `sid` at sign-in when the provider includes one, so
+`backchannel_logout_session_required` may be on. With `sub` alone, or with a
+`sid` no session recorded, it ends every Typeroll session of the person whose
+provider account is `sub`, password sessions included. It ends nothing else:
+personal API tokens, Organization and Site API keys and MCP/OAuth connections
+stay. The answer is 200, also when no session matched, or 400 with
+`{ "error": "invalid_request", "error_description": "…" }`; without OpenID
+Connect sign-in configured the address answers 404.
+
 ### Provider-only sign-in
 
 Both switches are optional `vars`; password sign-up and sign-in stay on unless
@@ -527,15 +577,10 @@ with their password until the migration is recorded.
   until they end; there is no forced sign-out. Personal API tokens,
   Organization and Site API keys and MCP/OAuth connections, which are not
   interactive sign-ins.
-- **A new credential needs a fresh sign-in at the provider.** Creating a
-  personal API token, an Organization or Site API key, or approving an MCP
-  connection, after a sign-in older than ten minutes, asks the person to sign
-  in again at the provider instead of confirming a password: the forms and the
-  consent page go to `/login?reauthenticate=1&next=<the form>`, which sends
-  the provider `prompt=login` and returns to the form. The API answers 403
-  `sign_in_again_required`. A password the account still has is never
-  accepted for it. Typeroll does not check the ID token's `auth_time`, so the
-  provider must honour `prompt=login`.
+- **Creating credentials needs no new sign-in.** A signed-in person creates a
+  personal API token or an Organization or Site API key, or approves an MCP
+  connection, without a password and without signing in again, however long
+  ago they signed in, as with `AUTH_PASSWORD_SIGNIN=off`.
 - **People with a password account** sign in through the provider. With the
   same verified address they land in their existing account (see
   [verified addresses](#openid-connect-sign-in-optional)); an account whose
@@ -558,7 +603,9 @@ with their password until the migration is recorded.
 Typeroll has no separate operator sign-in: its operator API is a service
 binding without a session, and persona seeding (`TYPEROLL_E2E_PERSONA_SEEDING`)
 still writes test accounts that then sign in through the provider. Signing
-out ends only the Typeroll session, not the person's session at the provider.
+out also signs the person out at the provider, and the provider can end
+Typeroll sessions: see
+[Signing out with the provider](#signing-out-with-the-provider).
 
 ### The contract
 

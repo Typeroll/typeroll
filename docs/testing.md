@@ -175,7 +175,10 @@ clears the browser context's cookies first (portal and provider), so a test
 can switch personas; submits the persona's password once and fails at once
 when the provider shows its password field again; checks that the session
 belongs to the persona's own account; and reports failures by persona,
-variable or error code, never with a credential or URL.
+variable or error code, never with a credential or URL. The contract's logout
+check follows sign-out through the provider's `end_session_endpoint`, when it
+has one, back to `/login?signed_out=1`; the provider must return there without
+asking the persona to confirm.
 
 | Variable | Contract |
 | --- | --- |
