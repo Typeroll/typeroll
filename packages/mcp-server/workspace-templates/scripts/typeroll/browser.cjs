@@ -57,6 +57,8 @@ async function pace(url) {
 }
 // Say honestly what reads the site: the browser's own identity plus ours, or TYPEROLL_USER_AGENT.
 const IDENTITY = 'Typeroll-Starter/1.0 (+https://typeroll.com/docs/)';
+// The same identity as pacing.py for plain requests outside a browser.
+const userAgent = (env = process.env) => String(env.TYPEROLL_USER_AGENT ?? '').trim() || 'Mozilla/5.0 (compatible; Typeroll-Starter/1.0; +https://typeroll.com/docs/)';
 const identified = new WeakSet();
 async function identify(page, env = process.env) {
   if (identified.has(page) || typeof page.setExtraHTTPHeaders !== 'function') return;
@@ -190,7 +192,7 @@ module.exports = {
   // Loaded on use, so the pacing helpers also work (and test) without Playwright.
   get chromium() { return require('playwright').chromium; },
   get webkit() { return require('playwright').webkit; },
-  launch, missingBrowser, check, identify, open, navigate, settle, inspect, screenshot, pictures, widths, fail,
+  launch, missingBrowser, check, identify, userAgent, pace, open, navigate, settle, inspect, screenshot, pictures, widths, fail,
   selectProfile, describeProfile, requestProfile, retryAfter, retryDelay,
 };
 if (require.main === module && process.argv[2] === '--check') check().catch(error => {

@@ -30,6 +30,14 @@
   desktop widths. Prefer shared `footer_spacing` (Core 0.3.40+) and review
   `footer_spacing_zero` save warnings; record intentional edge-to-edge endings.
 - Check home title/suffix, metadata, canonical/indexing policy and JSON-LD.
+- After every publication, also to a test address, run check_delivery.cjs on
+  the published address: compression of the site's own HTML, CSS and JavaScript,
+  page weight, LCP on a slow mobile connection, the file chosen for the logo and
+  hero at 390 and 1280 px, every embed (answer, X-Frame-Options,
+  frame-ancestors, blank or not), in Chromium and in WebKit with an iPhone's
+  size. A failure or `not_checked` means the site is not ready to deliver; it
+  does not stop publication to the test address. Then open the pages with embeds
+  on a real phone.
 - Run check_url_parity.py and check_assets.py on the deployed candidate; compare
   final targets with the approved URL map and flatten accidental redirect chains.
 - On your own computer, keep the scripts' local request profile: home ISPs,

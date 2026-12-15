@@ -116,7 +116,10 @@ then `trigger_deploy` with `dry_run: true` and read `get_publication_impact`. A
 publication ships everything saved on the Site, including other people's and
 other sessions' changes; stop and ask about any change you did not make.
 Deploy saved content to the agreed protected test host, then run check_url_parity.py,
-check_assets.py and shoot_hosted.cjs. Check whole-card targets with
+check_assets.py, shoot_hosted.cjs and check_delivery.cjs. check_delivery.cjs
+checks compression, page weight, LCP on a slow phone connection, the logo and
+hero files and every embed, in Chromium and WebKit; until it passes, the site is
+not ready to deliver (scripts/README.md). Check whole-card targets with
 card-stacking-check.cjs and inspect actual desktop/mobile screenshots. Record a
 QA round and platform findings. Review on the owner's phone when possible.
 Domain preparation/cutover and production indexing follow their own explicit

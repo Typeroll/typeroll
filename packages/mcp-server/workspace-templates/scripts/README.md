@@ -97,6 +97,33 @@ node scripts/typeroll/shoot_hosted.cjs https://YOUR-TEST-HOST qa/reports/hosted 
 node scripts/typeroll/card-stacking-check.cjs https://YOUR-TEST-HOST/listing/ 390
 ```
 
+Before the site counts as done, check speed, pictures and embeds on the
+published address:
+
+```sh
+npx playwright install webkit   # once; WebKit is the engine of Safari
+node scripts/typeroll/check_delivery.cjs https://YOUR-TEST-HOST [/path,/path] [--pages N]
+```
+
+Without paths it checks the start page and the N heaviest pages of the sitemap
+(default 2). Each line states its limit and outcome, and the report is saved in
+`qa/reports/delivery/`:
+
+| Check | Limit |
+| --- | --- |
+| compression of the site's own HTML, CSS and JavaScript of 1 kB or more | `br`, `gzip` or `zstd` |
+| transferred HTML of one page | 100 kB |
+| everything a page transfers on first view at 390 px | 1600 kB |
+| LCP in Chromium at 1.6 Mbit/s, 150 ms, 4x slower processor | warns above 2.5 s, fails above 4 s |
+| file chosen for the logo and the hero picture, against the shown width | 3x at 390 px (3x screen), 2x at 1280 px; a lazy header logo warns |
+| every embed: answer, `X-Frame-Options`, `frame-ancestors` | allowed on the checked address; a list of allowed domains warns, since a test address may not be on it |
+| every embed shows something, in Chromium and in WebKit at iPhone size | not blank, a reserved height |
+
+Exit 0 means passed (warnings allowed). Exit 1 means a check failed or could not
+be run, for example without WebKit; the site is not ready to deliver, though the
+publication to the test address stands. Exit 2 means it could not start. Some
+faults only show on a real phone: open the pages with embeds there too.
+
 URL parity reads every migration inventory page and observed spelling, skips
 explicit exclusions unless --show-excluded, keeps origins/query parameters,
 detects loops and flags chains beyond a single redirect (one initial slash

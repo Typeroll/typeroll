@@ -25,7 +25,7 @@ Before you start:
   `npx @typeroll/mcp-server init . --update`.
 - Read block fields from the CMS (`read_block_type`), never from a file.
 - Stop on a blocker in `get_import_readiness` or `get_migration_readiness`.
-- Several sites at once: read `tr-migrate-multisite` first, then do one at a time.
+- Several sites: read `tr-migrate-multisite`, then do one at a time.
 
 | Step | You do | Passes when |
 | --- | --- | --- |
@@ -43,7 +43,7 @@ language: `content_changes.py add PATH KIND "WHAT"`. Rules: workflows/migration.
 
 ## 1. Inventory
 
-Saves every page as a visitor sees it, with pictures at two widths, in the ignored
+Saves every page as visitors see it, pictured at two widths, in the ignored
 `sources/private/`. Run it again to continue. See `notes`. For each part in `outside`
 (other sites, clickable maps): a Core block, the site's own block type, or ask.
 
@@ -77,7 +77,8 @@ Design first: site settings, header, footer, and a template per type
 `page_source.py PATH`, so it is exact, empty lines it marks included (HTML copy, or
 `space_after`). Start with one page of every kind:
 `write_pages.py prototype PATH PATH --apply`. Look at each preview
-(`get_preview_link`, `drafts_in_lists: true`) beside the old picture, show the owner, then `migration.py approve prototype "NAME"`.
+(`get_preview_link`, `drafts_in_lists: true`) beside the old picture, show the
+owner, then `migration.py approve prototype "NAME"`.
 
 ## 4. Import
 
@@ -87,17 +88,18 @@ under `refused`, `missing`, `failed`, `taken` and `redirect_problems`. The impor
 every redirect, the old site's own too. Never send removed pages to the home page.
 A file the library refuses is copied smaller with a shorter name (`media_fit.py`,
 needs ffmpeg); `media_why` says why when that fails too.
-`empty_fields` lists fields no page fills: read the old pages for them, or remove them.
+`empty_fields`: fields no page fills; find them on the old pages, or remove them.
 
 ## 5. Compare
 
-Look at every new page beside the old picture, at both widths, and say what you compared:
+Look at every new page beside the old picture at both widths; say what you compared:
 `pages.py checked PATH "..."`. `pages.py left` lists what remains.
 
-Publish to the test address only with the owner's permission, and read
-`get_publication_impact` first. It compares texts, addresses, headings, links, videos,
-files and pictures of every page, and the layout of samples at four widths
-(`--strict-layout` to preserve the design).
+Publish to the test address only with the owner's permission, after
+`get_publication_impact`. `verify_migration.py` compares texts, addresses, headings,
+links, videos, files and pictures, and the layout of samples at four widths
+(`--strict-layout` to preserve the design). Then run `check_delivery.cjs`: the site
+is not done until it passes.
 Look at the pictures in `qa/reports/migration/` yourself. Give the owner the log
 (`content_changes.py write`) before they review. Put a difference they accept in
 `qa/migration/accepted.json`, such as `{"/about/": ["text missing"]}`, and log it.
@@ -105,6 +107,6 @@ Run `css_report.py` and write a reason for every deviation.
 
 ## 6. Hand over
 
-Complete the content log against `compare.md` and give it to the owner.
+Complete the content log against `compare.md` for the owner.
 `handover.md` lists what stops the launch and what is worth fixing. Then run
 `read_site_readiness`. Publishing and DNS each need their own approval.
