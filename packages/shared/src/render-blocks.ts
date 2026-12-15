@@ -17,7 +17,7 @@ import { prepareStoryBlock } from './story-blocks.js';
 import { CONSENT_EMBED_CSS, consentEmbedHtml, consentEmbedScript, isConsentGatedEmbed } from './consent-embed.js';
 import { EMBED_FALLBACK_RUNTIME, embedFallbackHtml, embedRootAttributes, hasEmbedFallback } from './embed-fallback.js';
 import { datedItems, filterOptions, initiallyShown, listChoices, listItemAttributes, listView, LIST_VIEW_CSS, LIST_VIEW_RUNTIME, sectionOfEmptyList, usesListView, wrapListView, type ListView } from './list-view.js';
-import { CATEGORY_PAGES_CSS, categoryListSettings, categoryPageUrl, categoryValues, renderCategoryNav, usesCategoryPages, type CategoryListSettings, type CategoryScope } from './category-pages.js';
+import { CATEGORY_PAGES_CSS, categoryBindingValues, categoryListSettings, categoryPageUrl, categoryValues, renderCategoryNav, usesCategoryPages, type CategoryListSettings, type CategoryScope } from './category-pages.js';
 import { dependsOnPage, isLiveList, liveListAddress, liveListHash, liveListKey, LIVE_LIST_RUNTIME, MAX_LIVE_ITEMS, type RenderedLiveList } from './live-list.js';
 import { shareButtonsHtml, sharedPageUrl } from './share-blocks.js';
 import { backgroundMedia, backgroundVideoPauseButton, backgroundVideoSound, effectAssets, hoverZoom, insertAfterFirstTag, lightboxAttributes, motionAttributes, textOverMedia, type EffectContext } from './block-effects.js';
@@ -1817,6 +1817,8 @@ function resolveDottedToken(
       case 'item':       return context?.item;
       case 'props':      return context?.props;
       case 'content_type': return context?.content_type;
+      // Render version 37: only a route with category pages has this namespace.
+      case 'category':   return context?.category ? categoryBindingValues(context.category) : data[head!] as Record<string, unknown> | undefined;
       default:           return data[head!] as Record<string, unknown> | undefined;
     }
   })();
@@ -1849,6 +1851,9 @@ const STRUCTURED_BINDING_TYPES = new Set(['array', 'object', 'list', 'link', 'bo
 const INLINE_BINDING_TYPES = new Set(['text', 'textarea', 'url', 'email']);
 // `site.*` is not here: resolveAuthoredVariables expands it in the finished text.
 const INLINE_TOKEN = /(?<!\{)\{\{\s*((?:page|item|props|content_type)\.[\w.-]+)\s*\}\}(?!\})/g;
+// Render version 37: on a route with category pages (RenderContext.category) `{{category.…}}` binds too.
+const BINDING_WITH_CATEGORY = /^\s*\{\{\s*((?:page|site|item|props|content_type|category)\.[\w.-]+)\s*\}\}\s*$/;
+const INLINE_TOKEN_WITH_CATEGORY = /(?<!\{)\{\{\s*((?:page|item|props|content_type|category)\.[\w.-]+)\s*\}\}(?!\})/g;
 
 /** True when the template prints the field as markup: its tokens then resolve, escaped, when the template is filled in. */
 function isRawField(blockType: BlockType, field: FieldDefinition): boolean {
@@ -1857,9 +1862,9 @@ function isRawField(blockType: BlockType, field: FieldDefinition): boolean {
 }
 
 /** Tokens among other text. A value without a text form shows nothing. One pass: an inserted value is never read as a token. */
-function resolveInlineTokens(value: string, data: Record<string, unknown>, context: RenderContext | undefined): string {
+function resolveInlineTokens(value: string, data: Record<string, unknown>, context: RenderContext | undefined, withCategory = false): string {
   if (!value.includes('{{')) return value;
-  return value.replace(INLINE_TOKEN, (_, token: string) => {
+  return value.replace(withCategory ? INLINE_TOKEN_WITH_CATEGORY : INLINE_TOKEN, (_, token: string) => {
     const resolved = resolveDottedToken(token, data, context);
     if (resolved == null) return '';
     if (typeof resolved !== 'object') return String(resolved);
@@ -1880,12 +1885,14 @@ function resolveFieldBindings(blockType: BlockType, data: Record<string, unknown
   const context = options.context;
   // Blocks that carry their own code keep their text exactly as written.
   const inlineTokens = resolveRenderVersion(options.renderVersion) >= INLINE_BINDINGS_RENDER_VERSION && !blockType.script_fields?.length;
+  // Render version 37: `{{category.…}}` binds on a route with category pages.
+  const withCategory = Boolean(context?.category) && resolveRenderVersion(options.renderVersion) >= CATEGORY_PAGES_RENDER_VERSION;
   for (const field of blockType.schema ?? []) {
     const value = data[field.name];
     if (typeof value !== 'string') continue;
-    const match = value.match(BINDING);
+    const match = value.match(withCategory ? BINDING_WITH_CATEGORY : BINDING);
     if (!match) {
-      if (inlineTokens && INLINE_BINDING_TYPES.has(field.type) && !isRawField(blockType, field)) data[field.name] = resolveInlineTokens(value, data, context);
+      if (inlineTokens && INLINE_BINDING_TYPES.has(field.type) && !isRawField(blockType, field)) data[field.name] = resolveInlineTokens(value, data, context, withCategory);
       continue;
     }
     const resolved = resolveDottedToken(match[1]!, data, context);

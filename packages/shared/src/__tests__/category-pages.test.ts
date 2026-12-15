@@ -7,6 +7,7 @@ import {
   CATEGORY_PAGES_CSS,
   buildCoreBlockRegistry,
   categoryListSettings,
+  categoryPageMetadata,
   categoryPageUrl,
   categorySlug,
   categoryValues,
@@ -15,6 +16,7 @@ import {
   findCategoryListing,
   planCategoryRoutes,
   renderBlock,
+  renderBlocks,
   type CategoryScope,
 } from '../index.js';
 import type { Block } from '../types.js';
@@ -201,5 +203,63 @@ describe('a list with category pages', () => {
     expect(collectBlockAssets([list()], registry, { renderVersion: 37 }).css).toContain(CATEGORY_PAGES_CSS);
     expect(collectBlockAssets([list()], registry, { renderVersion: 36 }).css).not.toContain('tr-list-categor');
     expect(collectBlockAssets([list({ category_field: '' })], registry, { renderVersion: 37 }).css).not.toContain('tr-list-categor');
+  });
+});
+
+describe('{{category.*}} bindings (render version 37)', () => {
+  const heading = (text: string): Block => ({ id: 'h', type: 'core/heading', data: { text, level: 'h1' } });
+  const news = scope({ value: 'News', label: 'News', slug: 'news', page: 2, count: 7 });
+  const html = (text: string, renderVersion: number, context: Record<string, unknown> = {}) =>
+    renderBlocks([heading(text)], { registry, renderVersion, context: { page: { title: 'Posts' }, ...context } } as never);
+  const text = (out: string) => out.match(/<h1[^>]*>([\s\S]*?)<\/h1>/)?.[1]?.replace(/<[^>]+>/g, '');
+
+  it('fills a heading on a category page with the label, slug, value, count and page', () => {
+    expect(text(html('{{page.title}}: {{category.label}} ({{category.count}}, {{category.slug}}, page {{category.page}})', 37, { category: news })))
+      .toBe('Posts: News (7, news, page 2)');
+    expect(text(html('{{category.label}}', 37, { category: news }))).toBe('News');
+  });
+
+  it('is empty on the list page itself', () => {
+    expect(text(html('{{page.title}}{{category.label}}', 37, { category: scope() }))).toBe('Posts');
+  });
+
+  it('leaves the text as written without category pages or before render version 37', () => {
+    const literal = html('{{page.title}}: {{category.label}}', 37);
+    expect(text(literal)).toContain('{{category.label}}');
+    expect(html('{{page.title}}: {{category.label}}', 36, { category: news })).toBe(html('{{page.title}}: {{category.label}}', 36));
+  });
+
+  it('decides a show_if condition', () => {
+    const block = (condition: string): Block => ({ id: 'c', type: 'core/show_if', data: { condition }, children: [heading('Shown')] });
+    const render = (context: Record<string, unknown>) => renderBlocks([block('category.label')], { registry, renderVersion: 37, context } as never);
+    expect(render({ category: news })).toContain('Shown');
+    expect(render({ category: scope() })).not.toContain('Shown');
+  });
+});
+
+describe('category page titles and descriptions', () => {
+  const list = { title: 'News', seo_title: 'Latest news', seo_description: 'All our news.' };
+  const events = scope({ value: 'Events', label: 'Events', slug: 'events', page: 1, count: 3 });
+
+  it('defaults to "<list title>: <category label>", one per category', () => {
+    expect(categoryPageMetadata(list, events)).toEqual({ seo_title: 'Latest news: Events', seo_description: 'Latest news: Events' });
+    expect(categoryPageMetadata({ title: 'News' }, events)).toEqual({ seo_title: 'News: Events', seo_description: 'News: Events' });
+    const titles = ['Events', 'Guides', 'Tools'].map(label => categoryPageMetadata(list, scope({ value: label, label, slug: label.toLowerCase(), page: 1, count: 1 })).seo_title);
+    expect(new Set(titles).size).toBe(3);
+  });
+
+  it('keeps the title of the category on its later pages', () => {
+    expect(categoryPageMetadata(list, scope({ ...events.current!, page: 2 }))).toEqual(categoryPageMetadata(list, events));
+  });
+
+  it('fills in a title or description that uses category tokens, empty on the list page', () => {
+    const templated = { title: 'News', seo_title: '{{category.label}} news', seo_description: '{{category.count}} articles about {{category.label}}.' };
+    expect(categoryPageMetadata(templated, events)).toEqual({ seo_title: 'Events news', seo_description: '3 articles about Events.' });
+    expect(categoryPageMetadata(templated, scope())).toEqual({ seo_title: 'news', seo_description: 'articles about .' });
+    expect(categoryPageMetadata({ title: 'News', seo_title: '{{category.label}}' }, scope())).toEqual({ seo_title: undefined });
+  });
+
+  it('changes nothing on the list page without tokens', () => {
+    expect(categoryPageMetadata(list, scope())).toEqual({});
   });
 });

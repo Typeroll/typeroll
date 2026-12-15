@@ -17,7 +17,8 @@ const list = (id, extra) => ({ id, type: 'core/page_list', data: { content_type:
 
 // A news page lists posts with category pages per topic (a reference to term
 // Pages, two per page), a kinds page per kind (a choice with a Unicode value).
-// A real Page already has the address of one category page.
+// A real Page already has the address of one category page. The kinds page
+// names the category in its heading and meta description.
 function input(renderVersion, categories = true) {
   const opt = data => categories ? data : {};
   return {
@@ -32,7 +33,10 @@ function input(renderVersion, categories = true) {
     pages: [
       page('home', { path: '/' }),
       page('news', { blocks: [list('news-list', { paginate: 2, ...opt({ category_field: 'topic' }) })] }),
-      page('kinds', { blocks: [list('kinds-list', opt({ category_field: 'kind', category_path: 'type' }))] }),
+      page('kinds', { seo_description: 'Every {{category.label}} post ({{category.count}}).', blocks: [
+        { id: 'kinds-heading', type: 'core/heading', data: { text: 'Kinds {{category.label}}', level: 'h1' } },
+        list('kinds-list', opt({ category_field: 'kind', category_path: 'type' })),
+      ] }),
       page('taken', { path: '/news/topic/tools/' }),
       page('events', { content_type: 'topic' }), page('tools', { content_type: 'topic' }),
       post('alpha', 'events', 'Guide'), post('beta', 'events', 'Москва'), post('gamma', 'events', 'Guide'),
@@ -43,6 +47,9 @@ function input(renderVersion, categories = true) {
 }
 
 const titles = html => [...html.matchAll(/class="block-postcard-title"[^>]*>(?:<a[^>]*>)?<span>(\w+)<\/span>/g)].map(match => match[1]);
+const heading = html => html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/)?.[1].replace(/<[^>]+>/g, '').trim();
+const description = html => html.match(/<meta name="description" content="([^"]*)"/)?.[1];
+const titleOf = html => html.match(/<title>([^<]*)<\/title>/)?.[1];
 const categoryLinks = html => [...(html.match(/<nav class="tr-list-categories"[\s\S]*?<\/nav>/)?.[0] ?? '').matchAll(/href="([^"]+)"/g)].map(match => match[1]);
 
 test('a list with category pages publishes a page per value, linked, paginated and in the sitemap', async t => {
@@ -58,7 +65,8 @@ test('a list with category pages publishes a page per value, linked, paginated a
 
   const events = await read('news/topic/events/index.html');
   assert.deepEqual(titles(events), ['Alpha', 'Beta']);
-  assert.match(events, /<title>Events — News<\/title>/);
+  assert.equal(titleOf(events), 'News: Events');
+  assert.equal(description(events), 'News: Events');
   assert.match(events, /<link rel="canonical" href="https:\/\/example.invalid\/news\/topic\/events\/"/);
   assert.match(events, /<a href="\/news\/topic\/events\/page\/2\/" rel="next">/);
   assert.match(events, /aria-current="page">Events</);
@@ -67,6 +75,7 @@ test('a list with category pages publishes a page per value, linked, paginated a
   assert.deepEqual(titles(second), ['Gamma']);
   assert.match(second, /<link rel="canonical" href="https:\/\/example.invalid\/news\/topic\/events\/page\/2\/"/);
   assert.match(second, /data-page-number="2"/);
+  assert.equal(titleOf(second), 'News: Events');
 
   // A real Page keeps its address; the category page is not generated there.
   assert.match(await read('news/topic/tools/index.html'), /taken text/);
@@ -74,8 +83,18 @@ test('a list with category pages publishes a page per value, linked, paginated a
   // A choice value in another script, under the list's own address segment.
   const kinds = await read('kinds/index.html');
   assert.deepEqual(categoryLinks(kinds), ['/kinds/', '/kinds/type/guide/', '/kinds/type/%D0%BC%D0%BE%D1%81%D0%BA%D0%B2%D0%B0/']);
-  assert.deepEqual(titles(await read('kinds/type/москва/index.html')), ['Beta']);
-  assert.deepEqual(titles(await read('kinds/type/guide/index.html')), ['Alpha', 'Delta', 'Gamma']);
+  const moscow = await read('kinds/type/москва/index.html');
+  const guide = await read('kinds/type/guide/index.html');
+  assert.deepEqual(titles(moscow), ['Beta']);
+  assert.deepEqual(titles(guide), ['Alpha', 'Delta', 'Gamma']);
+  assert.equal(heading(kinds), 'Kinds');
+  assert.equal(heading(guide), 'Kinds Guide');
+  assert.equal(heading(moscow), 'Kinds Москва');
+  assert.equal(description(kinds), 'Every post ().');
+  assert.equal(description(guide), 'Every Guide post (3).');
+  assert.equal(description(moscow), 'Every Москва post (1).');
+  const pageTitles = [news, kinds, events, guide, moscow].map(titleOf);
+  assert.equal(new Set(pageTitles).size, pageTitles.length, pageTitles.join(', '));
 
   const sitemap = await read('sitemap.xml');
   for (const loc of ['/news/topic/events/', '/news/topic/events/page/2/', '/kinds/type/guide/']) assert.ok(sitemap.includes(`<loc>https://example.invalid${loc}</loc>`), loc);

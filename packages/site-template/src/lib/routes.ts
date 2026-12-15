@@ -1,6 +1,6 @@
 import { selectChangedRoutes } from './publication-route-cache.mjs';
 import { getDerivedDataUrl, getDerived, buildBacklinks, buildMenuPages, buildPageSource, getBuildNow, getSiteFields, getSnippetFiles, getAllPages, getMediaLookup, getSiteSettings, getContentTypes, getBlockTypes, getPageTemplate, getPages, pageForFacet, isHomePage, urlFor } from './content';
-import { queryDerivedSource, siteFieldClockHtml, snippetReceipt, snippetSourceFrom, pageNavigation, buildCoreBlockRegistry, composePageWithTemplate, findPaginatedListing, findCategoryListing, categoryValues, categoryPageUrl, planCategoryRoutes, facetRoutes, pageBreadcrumbs, pageContentValues } from '@typeroll/shared';
+import { queryDerivedSource, siteFieldClockHtml, snippetReceipt, snippetSourceFrom, pageNavigation, buildCoreBlockRegistry, composePageWithTemplate, findPaginatedListing, findCategoryListing, categoryValues, categoryPageMetadata, categoryPageUrl, planCategoryRoutes, facetRoutes, pageBreadcrumbs, pageContentValues } from '@typeroll/shared';
 import type { Block, CategoryListing, CategoryScope, FacetRoute, Page } from '@typeroll/shared';
 
 // A taxonomy page IS a page — synthetic Page doc, optional PageTemplate,
@@ -51,7 +51,9 @@ export async function getSiteRoutes() {
       categoryListings.push({ page, listing: categoryListing, scope: categoryScope });
       // The list page shows the links to its categories.
       const ownRoute = pageRoutes.find(route => route.props.page === page);
-      if (ownRoute) Object.assign(ownRoute.props, { category: categoryScope });
+      // `{{category.…}}` in its SEO title or description is empty on the list page itself.
+      const metadata = categoryPageMetadata(page, categoryScope);
+      if (ownRoute) Object.assign(ownRoute.props, { category: categoryScope, ...(Object.keys(metadata).length ? { page: { ...page, ...metadata } } : {}) });
     }
     const listing = findPaginatedListing(effectiveBlocks, archiveRegistry, routeSettings.render_version);
     if (!listing) continue;
@@ -71,7 +73,7 @@ export async function getSiteRoutes() {
       occupied.add(slug);
       archiveRoutes.push({
         params: { slug },
-        props: { page, breadcrumbs: pageBreadcrumbs(page, pages, routeSettings.trailing_slash ?? 'always', routeTypes.find(type => type.id === page.content_type)), pageNum: n, ...(categoryScope ? { category: categoryScope } : {}) },
+        props: { page: categoryScope ? { ...page, ...categoryPageMetadata(page, categoryScope) } : page, breadcrumbs: pageBreadcrumbs(page, pages, routeSettings.trailing_slash ?? 'always', routeTypes.find(type => type.id === page.content_type)), pageNum: n, ...(categoryScope ? { category: categoryScope } : {}) },
       });
     }
   }
@@ -113,17 +115,18 @@ export async function getSiteRoutes() {
     for (const route of planCategoryRoutes(listingPath, listing.settings, values, listing.per_page)) {
       if (reservedSlugs.has(route.route)) continue;
       reservedSlugs.add(route.route);
+      const current: CategoryScope = { ...scope, current: { value: route.value, label: route.label, slug: route.slug, page: route.page, count: route.count } };
       categoryEntries.push({
         params: { slug: route.route },
         props: {
           // The list Page in its own layout, titled by the category. Its
           // hreflang alternates name the list page, not this category.
-          page: { ...page, seo_title: `${route.label} — ${page.seo_title || page.title}`, alternates: undefined },
+          page: { ...page, ...categoryPageMetadata(page, current), alternates: undefined },
           breadcrumbs: [
             ...crumbs.map(crumb => ({ ...crumb, current: false })),
             { label: route.label, href: categoryPageUrl(scope.listing_url, listing.settings.segment, route.slug, 1, routeSettings.trailing_slash ?? 'always'), current: true },
           ],
-          category: { ...scope, current: { value: route.value, label: route.label, slug: route.slug, page: route.page } },
+          category: current,
         },
       });
     }

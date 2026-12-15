@@ -109,8 +109,14 @@ Category pages follow the policy of archive pages (`/page/2/`):
   either).
 - **Robots**: the list Page's `noindex`/`nofollow`, site-wide noindex and
   version blocking apply as on archive pages.
-- **Title**: `<category label> — <list Page SEO title>`, so category pages do
-  not repeat the list's title. The rest of the head is the list Page's.
+- **Title and description**: `<list Page SEO title>: <category label>`, so
+  no two category pages share a title or a description, unless the list
+  Page's SEO title or description uses `{{category.*}}`, which is then filled
+  in (and empty on the list page). Further pages keep the category's title.
+  The rest of the head is the list Page's.
+- **Bindings**: `{{category.label|slug|value|count|page}}` in the list Page's
+  blocks, exact or inline, from render version 37 and only with category
+  pages; partials using them render per route.
 - **Breadcrumbs**: the list Page's trail, then the category as current item.
 - No Markdown rendition (only a Page's own address has one).
 
@@ -132,7 +138,6 @@ exist, so a cached page cannot point at a route that the planner changed.
 
 ## Out of scope / follow-ups
 
-- `{{category.*}}` bindings, so a template heading can show the category name.
 - Category pages for lists in global blocks or custom block types (archive
   pagination does not look there either).
 - A publication warning when a real Page takes a category page's address.

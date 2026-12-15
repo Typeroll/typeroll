@@ -117,6 +117,8 @@ export interface CategoryRoutePlan {
   slug: string;
   /** 1-based page within the category. */
   page: number;
+  /** Records in the category. */
+  count: number;
   /** Site-relative path without leading or trailing slash, not percent-encoded (an Astro rest parameter). */
   route: string;
 }
@@ -132,7 +134,7 @@ export function planCategoryRoutes(listingPath: string, settings: CategoryListSe
   for (const value of values) {
     const pages = perPage > 0 ? Math.max(1, Math.ceil(value.count / perPage)) : 1;
     for (let page = 1; page <= pages; page++) {
-      routes.push({ value: value.value, label: value.label, slug: value.slug, page,
+      routes.push({ value: value.value, label: value.label, slug: value.slug, page, count: value.count,
         route: `${base}${settings.segment}/${value.slug}${page > 1 ? `/page/${page}` : ''}` });
     }
   }
@@ -145,8 +147,50 @@ export interface CategoryScope {
   block_id: string;
   /** The list page's own address. */
   listing_url: string;
-  /** The category this route shows; absent on the list page and its archive pages. */
-  current?: { value: string; label: string; slug: string; page: number };
+  /** The category this route shows; absent on the list page and its archive pages. `count` is its number of records. */
+  current?: { value: string; label: string; slug: string; page: number; count?: number };
+}
+
+/**
+ * The values of `{{category.*}}` on a route with category pages: label, slug,
+ * value, count and page of the category shown, and none on the list page
+ * itself (its tokens are empty there).
+ */
+export function categoryBindingValues(scope: CategoryScope): Record<string, unknown> {
+  const current = scope.current;
+  return current ? { label: current.label, slug: current.slug, value: current.value, count: current.count ?? 0, page: current.page } : {};
+}
+
+/** `{{category.…}}` among other text, as in a heading or an SEO title. */
+export const CATEGORY_TOKEN = /(?<!\{)\{\{\s*category\.([\w-]+)\s*\}\}(?!\})/g;
+
+/** Whether a text uses `{{category.…}}`. */
+export function hasCategoryTokens(value: unknown): value is string {
+  return typeof value === 'string' && new RegExp(CATEGORY_TOKEN.source).test(value);
+}
+
+/** A text with its `{{category.…}}` tokens filled in (empty on the list page), trimmed. */
+export function resolveCategoryTokens(value: string, scope: CategoryScope): string {
+  const values = categoryBindingValues(scope);
+  return value.replace(CATEGORY_TOKEN, (_match, name: string) => values[name] == null ? '' : String(values[name])).replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * The SEO title and description of a route of a Page whose list has category
+ * pages. A title or description that uses `{{category.…}}` is filled in (empty
+ * on the list page itself). On a category page, one without tokens becomes
+ * "<list title>: <category label>", so no two category pages share them; the
+ * later pages of a category keep its title, as archive pages keep the list's.
+ */
+export function categoryPageMetadata(page: { title?: string; seo_title?: string; seo_description?: string }, scope: CategoryScope): { seo_title?: string; seo_description?: string } {
+  const out: { seo_title?: string; seo_description?: string } = {};
+  const listTitle = page.seo_title && !hasCategoryTokens(page.seo_title) ? page.seo_title : String(page.title ?? '');
+  const fallback = scope.current ? `${listTitle}: ${scope.current.label}` : undefined;
+  if (hasCategoryTokens(page.seo_title)) out.seo_title = resolveCategoryTokens(page.seo_title, scope) || undefined;
+  else if (fallback) out.seo_title = fallback;
+  if (hasCategoryTokens(page.seo_description)) out.seo_description = resolveCategoryTokens(page.seo_description, scope) || undefined;
+  else if (fallback) out.seo_description = fallback;
+  return out;
 }
 
 const escape = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
