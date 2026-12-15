@@ -128,32 +128,44 @@ function look() {
     videos: [...new Set([...document.querySelectorAll('[data-tr-video]')].filter(el => !skip(el)).map(el => el.getAttribute('data-tr-video')))], outside, links, outline, html: copy.innerHTML };
 }
 
+// One page: its texts always, and pictures at two widths as far as they can be made.
+async function readPage(page, item, plan) {
+  await qa.open(page, item.url);
+  await qa.settle(page);
+  // What a person has to look at before deciding what the page is.
+  const screens = [], problems = [];
+  const shoot = async width => {
+    const result = await qa.pictures(page, path.join(plan.screens, `${item.name}-${width}.jpg`), { type: 'jpeg', quality: 60 });
+    screens.push(...result.files.map(file => path.basename(file)));
+    problems.push(...result.problems.map(text => `${width} px: ${text}`));
+  };
+  await shoot(1280);
+  const found = await page.evaluate(look);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await qa.settle(page);
+  await shoot(390);
+  const file = path.join(plan.out, `${item.key}.json`);
+  await fs.writeFile(file + '.part', JSON.stringify({ ...found, screens, ...(problems.length ? { screen_problems: problems } : {}) }));
+  await fs.rename(file + '.part', file);
+  return { screens, problems };
+}
+
 async function main() {
   const plan = JSON.parse(await fs.readFile(process.argv[2], 'utf8'));
   await fs.mkdir(plan.out, { recursive: true });
   await fs.mkdir(plan.screens, { recursive: true });
-  const browser = await qa.chromium.launch();
+  const browser = await qa.launch();
   let done = 0, failed = 0;
   try {
     for (const item of plan.pages) {
       const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
       try {
-        await qa.open(page, item.url);
-        await qa.settle(page);
-        // What a person has to look at before deciding what the page is.
-        const shot = async width => page.screenshot({ path: path.join(plan.screens, `${item.name}-${width}.jpg`), type: 'jpeg', quality: 60, fullPage: true, animations: 'disabled' });
-        await shot(1280);
-        const found = await page.evaluate(look);
-        await page.setViewportSize({ width: 390, height: 844 });
-        await qa.settle(page);
-        await shot(390);
-        const file = path.join(plan.out, `${item.key}.json`);
-        await fs.writeFile(file + '.part', JSON.stringify({ ...found, screens: [1280, 390].map(width => `${item.name}-${width}.jpg`) }));
-        await fs.rename(file + '.part', file);
+        const { problems } = await readPage(page, item, plan);
+        // Public pages of the old site, so the address may be shown.
+        if (problems.length) console.error(`Pictures cut or missing: ${new URL(item.url).pathname} (${problems[0]})`);
         done++;
       } catch (error) {
         failed++;
-        // Public pages of the old site, so the address and the reason may be shown.
         console.error(`Not read: ${new URL(item.url).pathname} (${String(error.message || error).split('\n')[0].slice(0, 160)})`);
       }
       await page.close();
@@ -162,8 +174,8 @@ async function main() {
   } finally { await browser.close(); }
 }
 if (require.main === module) main().catch(error => {
-  console.error(/Cannot find module|Executable doesn't exist/.test(String(error.message))
-    ? 'Playwright or its browser is missing: see scripts/README.md for the two install commands.' : String(error.message || error).split('\n')[0]);
+  console.error(/Cannot find module|No browser found/.test(String(error.message))
+    ? 'Playwright or a browser is missing: see scripts/README.md for the install commands.' : String(error.message || error).split('\n')[0]);
   process.exitCode = 2;
 });
-module.exports = { look };
+module.exports = { look, readPage };

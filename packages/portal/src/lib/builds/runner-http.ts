@@ -27,6 +27,7 @@ import { agentVersion } from './agent-version';
 import { runnerUsage, logRunnerUsage } from './runner-usage';
 import { assertBuildAgentActive, buildAgentPath, type BuildAgent } from './agents';
 import { wakeCompletedPublication } from './publication-wakeup';
+import { recordCheckpointPhase } from './progress-phase';
 import { restorePreviousEngine } from './engine-restore';
 import { CLOUDFLARE_ENGINE_SOURCE } from './setup';
 import { GITHUB_ENGINE_SOURCE } from './github-source';
@@ -132,6 +133,9 @@ export async function runnerRequest(request: Request, org: string, action: strin
     if (action === 'media-checkpoint') {
       if (!['publication', 'media_preparation'].includes(metadata.kind)) throw new ConnectionError('This build has no media preparation phase.', 409);
       await queue.checkpointMedia(org, key, lease, token, Number(input.cursor), input.continue_build === true, input.keep_lease === true);
+      // The publication's phase follows the saved checkpoint; the checkpoint stands even if that write does not.
+      if (metadata.kind === 'publication') await recordCheckpointPhase(org, key).catch(error =>
+        console.warn(JSON.stringify({ event: 'checkpoint_phase_not_recorded', org_id: org, task: key, error: error instanceof Error ? error.message : String(error) })));
       return privateJson({ ok: true });
     }
     if (action === 'media-access') {

@@ -1626,6 +1626,12 @@ during a healthy build. `media_continuations` counts these planned windows,
 the build stops for good (six hours after a build with media starts). Wait for
 a terminal status instead of cancelling a build whose `completed` count still
 rises. `read_organization_build_engine` lists the same split for each active job.
+While the step prepares media, `job.phase` (`preparing media: 1000 of 1679 files
+ready; continuing automatically`) and `job.coordinator_observed_at` follow the
+last saved media position, so they never show a lower count than
+`build_progress.completed`. A rerun of the same build after an engine update
+starts again from its reused media, and the phase then reports that new count.
+This works with every build engine version.
 When the site's background image preparation has stopped, a publication says so
 in `job.warnings` and `job.media_preparation` (state, `error_code`, error), since
 it then prepares the remaining images itself and takes longer. Background

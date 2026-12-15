@@ -21,6 +21,7 @@ import { unknownItemFields, unknownTreeFields } from './block-unknown-fields.js'
 import { closestFieldNames } from './closest-names.js';
 import { buildCoreBlockRegistry } from './core-blocks.js';
 import { CORE_ICON_NAMES, isUnknownIconName } from './icons.js';
+import { cssOutsideRules } from './custom-css.js';
 
 let coreRegistry: Map<string, BlockType> | undefined;
 
@@ -33,7 +34,7 @@ export interface BlockTreeWarning {
    * site's settings (consent-embed.ts); the portal adds them to tree and
    * single-block writes.
    */
-  code: 'ineffective_whole_card_link' | 'unknown_icon' | 'flow_container_background' | 'children_in_slot_block' | 'unknown_style_override' | 'heading_part_as_text' | 'field_type_mismatch' | 'unknown_field' | 'unknown_style' | 'style_target_mismatch' | 'part_style_contrast' | 'consent_embed_without_banner' | 'embed_iframe_host_blocked';
+  code: 'ineffective_whole_card_link' | 'unknown_icon' | 'flow_container_background' | 'children_in_slot_block' | 'unknown_style_override' | 'heading_part_as_text' | 'field_type_mismatch' | 'unknown_field' | 'unknown_style' | 'style_target_mismatch' | 'part_style_contrast' | 'consent_embed_without_banner' | 'embed_iframe_host_blocked' | 'custom_css_outside_rule';
   /** The block's id where it has one; a tree may be written before ids exist. */
   block_id?: string;
   /** Path to the offending key, e.g. `blocks[0].style_overrides.class`. */
@@ -88,6 +89,8 @@ export function blockTreeWarnings(value: unknown, root = 'blocks', registry?: Re
             message: `style_overrides.${key} is not a style override and will never be applied. Supported keys: ${STYLE_OVERRIDE_KEYS.join(', ')}.`,
           });
         }
+        const id = (block as { id?: unknown }).id;
+        warnings.push(...blockCustomCssWarnings(overrides, `${at}.style_overrides.custom_css`, typeof id === 'string' && id ? id : undefined));
       }
       const next = node[index + 1] as { type?: unknown } | undefined;
       const label = headingLabelHtml(block as { type?: unknown; data?: { html?: unknown } });
@@ -167,7 +170,7 @@ export function styleOverrideWarnings(
 ): BlockTreeWarning[] {
   if (!styleOverrides || typeof styleOverrides !== 'object' || Array.isArray(styleOverrides)) return [];
   const known = new Set<string>(STYLE_OVERRIDE_KEYS);
-  return Object.keys(styleOverrides)
+  return [...Object.keys(styleOverrides)
     .filter((key) => !known.has(key))
     .map((key) => ({
       code: 'unknown_style_override' as const,
@@ -175,7 +178,38 @@ export function styleOverrideWarnings(
       path: `${blockId ?? 'block'}.style_overrides.${key}`,
       key,
       message: `style_overrides.${key} is not a style override and will never be applied. Supported keys: ${STYLE_OVERRIDE_KEYS.join(', ')}.`,
-    }));
+    })), ...blockCustomCssWarnings(styleOverrides, `${blockId ?? 'block'}.style_overrides.custom_css`, blockId)];
+}
+
+/**
+ * A block's `style_overrides.custom_css` with text outside any rule, such as
+ * bare declarations (`color: red; padding: 4px`). The page gets a block's CSS
+ * as written, not scoped to the block, so browsers drop them. They are not
+ * scoped to the block automatically: that would change pages already
+ * published. The message shows the rule to write, on the block's class or
+ * anchor id where it has one.
+ */
+export function blockCustomCssWarnings(styleOverrides: unknown, path: string, blockId?: string): BlockTreeWarning[] {
+  if (!styleOverrides || typeof styleOverrides !== 'object' || Array.isArray(styleOverrides)) return [];
+  const { custom_css: css, custom_class: cls, html_id: anchor } = styleOverrides as Record<string, unknown>;
+  if (typeof css !== 'string' || !css.trim()) return [];
+  const outside = cssOutsideRules(css);
+  if (!outside.length) return [];
+  const text = outside.join('; ');
+  const sample = text.length > 80 ? `${text.slice(0, 79)}…` : text;
+  const className = typeof cls === 'string' ? cls.trim().split(/\s+/)[0] ?? '' : '';
+  const id = typeof anchor === 'string' ? anchor.trim().replace(/^#/, '') : '';
+  const selector = className ? `.${className}` : id ? `#${id}` : '';
+  const fix = selector
+    ? `Wrap it in a selector, e.g. ${selector} { ${sample}; }`
+    : `Give the block a class (style_overrides.custom_class, e.g. "my-block") and wrap it in that selector: .my-block { ${sample}; }`;
+  return [{
+    code: 'custom_css_outside_rule',
+    ...(blockId ? { block_id: blockId } : {}),
+    path,
+    key: 'custom_css',
+    message: `style_overrides.custom_css has "${sample}" outside any rule, so it never applies: a block's CSS is added to the page as written, not scoped to the block. ${fix}.`,
+  }];
 }
 
 

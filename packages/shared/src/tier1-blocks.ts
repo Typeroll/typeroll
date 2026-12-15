@@ -15,7 +15,7 @@ import { tabs } from './tabs.js';
 // They render fine standalone too.
 
 import type { BlockType, FieldDefinition } from './types.js';
-import { blockOutputForVersion, CLICKABLE_CARDS_RENDER_VERSION, HERO_HEADING_ROLE_RENDER_VERSION, HERO_IMAGE_ASPECT_RENDER_VERSION, PLAIN_CARD_HOVER_RENDER_VERSION, POST_CARD_IMAGE_DEFAULTS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, TESTIMONIAL_SEPARATOR_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, CARD_HOVER_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, HERO_HEADING_ROLE_RENDER_VERSION, HERO_IMAGE_ASPECT_RENDER_VERSION, PLAIN_CARD_HOVER_RENDER_VERSION, POST_CARD_IMAGE_DEFAULTS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, TESTIMONIAL_SEPARATOR_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION, HERO_RESPONSIVE_ASPECT_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION } from './render-version.js';
 import { CLICKABLE_CARD_CSS } from './clickable-cards.js';
 import { pixels, articleHeadingFields, focalPointFields, postCardImageSizing } from './presentation-fields.js';
 import { backgroundGradientField } from './surface-presentation.js';
@@ -1000,7 +1000,8 @@ const postCard: BlockType = {
     { name: 'image_field', type: 'text', label: 'Image field', default: 'image' },
     { name: 'image_alt', type: 'text', label: 'Image description (empty for a decorative image)' },
     { name: 'image_alt_field', type: 'text', label: 'Image alt field', default: 'image_alt' },
-    { name: 'date_field', type: 'text', label: 'Date field', default: 'published_at' },
+    // Render version 36: Pages carry date_published; published_at matched no Page, so a card in a list showed no date.
+    { name: 'date_field', type: 'text', label: 'Date field', versioned_default: { render_version: POST_CARD_DATE_FIELD_RENDER_VERSION, before: 'published_at', from: 'date_published' }, help: 'The field of the listed item that holds the card date. Pages keep their publication date in date_published. The date is shown in the page language in the site\'s date format (the site setting date_format: medium, long, numeric, iso or a pattern such as "D MMMM YYYY").' },
     { name: 'author_field', type: 'text', label: 'Author field', default: 'author' },
     { name: 'href_field', type: 'text', label: 'Link field', default: 'url' },
     { name: 'heading_level', type: 'select', label: 'Heading level', options: ['h2', 'h3', 'h4'], default: 'h3' },
@@ -1017,6 +1018,8 @@ const postCard: BlockType = {
     { name: 'show_excerpt', type: 'boolean', label: 'Show excerpt', default: true },
     { name: 'show_date', type: 'boolean', label: 'Show date', default: true },
     { name: 'show_author', type: 'boolean', label: 'Show author', default: false },
+    // From render version 36: a logo list shows the image alone; the title names the image link instead.
+    { name: 'title_display', type: 'select', label: 'Title', options: ['always', 'without_image'], option_labels: ['Always show the title', 'Only when the card has no image'], default: 'always' },
     // No stored default: contain before render version 33, cover from it, so a row of cards with portrait and landscape pictures lines up.
     { name: 'image_fit', type: 'select', label: 'Image fit', options: ['contain', 'cover'], versioned_default: { render_version: POST_CARD_IMAGE_DEFAULTS_RENDER_VERSION, before: 'contain', from: 'cover' }, responsive: true, responsive_css: { contain:'--card-image-fit:contain !important;', cover:'--card-image-fit:cover !important;' } },
     ...focalPointFields,
@@ -1069,6 +1072,12 @@ const postCard: BlockType = {
     { name: 'title_icon_color', type: 'color', label: 'Title icon color' },
     { name: 'download_style', type: 'select', label: 'Download appearance', options: ['link', 'outline'], default: 'link' },
     { name: 'appearance', type: 'select', label: 'Appearance', options: ['plain', 'card'], default: 'plain' },
+    // Render version 36: the feedback a linked card gives on hover and tap. Automatic keeps the box on a card
+    // with a panel or its own hover colours and underlines the title on a plain card.
+    { name: 'hover_effect', type: 'select', label: 'Hover effect', options: ['auto', 'none', 'underline', 'background', 'border'],
+      option_labels: ['Automatic (a card with a panel or hover colours: background and border; a plain card: underlined title)', 'None', 'Underline the title', 'Background', 'Border'],
+      default: 'auto', min_render_version: CARD_HOVER_RENDER_VERSION,
+      help: 'What a linked card shows when it is hovered or tapped. Keyboard focus always shows a focus ring.' },
   ],
   template: `<article data-block="post_card" style="--card-direction:{{layout}};--card-media-width:{{card_media_width}};--title_weight:{{title_weight}};--actions_direction:{{actions_direction}};--action_weight:{{action_weight}};--title_icon_color:{{title_icon_color}};--card-bg:{{background}};--card-border-color:{{border_color}};--actions_align:{{actions_align}};--download_weight:{{download_weight}};--download-color:{{download_color}};--card-hover-bg:{{hover_background}};--card-hover-border:{{hover_border_color}};--card-hover-fg:{{hover_color}};--download-hover-bg:{{download_hover_background}};--download-hover-fg:{{download_hover_color}};{{post_card_sizing_css}}{{post_card_download_css}}" data-title-font="{{title_font}}" data-whole="{{card_whole_link}}" data-interactive="{{card_interactive}}" data-shadow="{{shadow}}" data-download="{{download_style}}" data-fit="{{image_fit}}" data-appearance="{{appearance}}" data-aspect="{{image_aspect}}" data-img="{{show_image}}" data-exc="{{show_excerpt}}" data-date="{{show_date}}" data-author="{{show_author}}">
   {{{post_card_image_html}}}
@@ -1178,6 +1187,9 @@ const logoItem: BlockType = {
     { name: 'link', type: 'url', label: 'Link to' },
     { name: 'grayscale', type: 'boolean', label: 'Greyscale (hover to remove)', default: true },
     { ...pixels('height_px', 'Logo height (px)', 16, 240), min_render_version: 16 },
+    // Render version 36: the link's relationship and new tab, as on an Image block.
+    { name: 'link_rel', type: 'text', label: 'Link relationship (e.g. nofollow sponsored)', min_render_version: LOGO_CLOUD_SOURCES_RENDER_VERSION },
+    { name: 'new_tab', type: 'boolean', label: 'Open link in new tab', default: false, min_render_version: LOGO_CLOUD_SOURCES_RENDER_VERSION },
   ],
   template: `<div data-block="logo_item" data-grayscale="{{grayscale}}">
   <a href="{{link}}" class="block-logo-link"><img src="{{src}}" alt="{{alt}}" loading="lazy" /></a>
@@ -2461,6 +2473,8 @@ readableFrom29(mediaCard, [['letter-spacing: 0.05em; opacity: 0.7; }', 'letter-s
   }];
 }
 
+const HERO_ASPECT_RATIOS: ReadonlyArray<[string, string]> = [['21:9', '21/9'], ['16:9', '16/9'], ['4:3', '4/3'], ['1:1', '1']];
+
 // Render version 31: beside or above the text, a hero's aspect ratio shapes
 // its image, cropped by image_fit and the focal point, and the hero is as tall
 // as its content. Before, the ratio applied to the whole section: 4:3 made a
@@ -2469,7 +2483,7 @@ readableFrom29(mediaCard, [['letter-spacing: 0.05em; opacity: 0.7; }', 'letter-s
 // ratio for the whole hero.
 {
   const split = '[data-block="hero"]:not([style*="--layout:full-image"])';
-  const ratios: Array<[string, string]> = [['21:9', '21/9'], ['16:9', '16/9'], ['4:3', '4/3'], ['1:1', '1']];
+  const ratios = HERO_ASPECT_RATIOS;
   hero.render_versions = [...(hero.render_versions ?? []), {
     from: HERO_IMAGE_ASPECT_RENDER_VERSION,
     styles: `${blockOutputForVersion(hero, HERO_IMAGE_ASPECT_RENDER_VERSION - 1).styles}
@@ -2550,6 +2564,129 @@ ${plain}:has(.block-postcard-link:active) ${titleLink},
 ${plain}:has(.block-postcard-link:focus-visible) ${titleLink} { text-decoration:underline;text-underline-offset:.15em; }
 /* A zooming image clips its frame, so the image link's focus ring is drawn inside the frame. */
 [data-block="post_card"][data-hover-box="false"][data-hover-zoom] .block-postcard-media > .block-postcard-link:focus-visible { outline-offset:-2px; }`,
+  }];
+}
+
+// Render version 36: post cards, from the defaults site builders had to correct
+// on every site.
+// - One calm hover. The card's outline animated from the text colour to the
+//   hover colour (a dark flash), and the image's frame, positioned above the
+//   card, covered the inset outline. Hover and taps now tint the background
+//   and/or colour a border the card always has (transparent at rest), so the
+//   image never covers it; the outline is only the keyboard focus ring,
+//   outside the card and already in its colour at rest. hover_effect chooses
+//   the feedback; automatic is the version 34 choice (render-blocks.ts writes
+//   data-hover).
+// - image_fit contain also applies to the image inside the frame: a later
+//   default cropped it with object-fit cover, which cut logos in partner lists.
+// - A card without a title writes no empty heading.
+// - The meta line wraps between the date and the author, never inside the
+//   date, and takes the site's small text size instead of a fixed 14px; the
+//   actions sit further from the text than the text lines from each other.
+// - Titles break only between words (or inside a word wider than the card),
+//   without automatic hyphens; a download button keeps its words whole.
+{
+  const base = blockOutputForVersion(postCard, CARD_HOVER_RENDER_VERSION - 1);
+  const replace = (text: string, from: string, to: string) => {
+    if (!text.includes(from)) throw new Error(`tier1 render version 36: core/post_card lacks ${JSON.stringify(from.slice(0, 80))}`);
+    return text.replace(from, to);
+  };
+  let template = replace(base.template, ' data-hover-box="{{card_hover_box}}"', ' data-hover-box="{{card_hover_box}}" data-hover="{{card_hover}}"');
+  template = replace(template, '<{{=heading_level}} class="block-postcard-title">{{{post_card_title_html}}}</{{=heading_level}}>',
+    '{{#post_card_has_title}}<{{=heading_level}} class="block-postcard-title">{{{post_card_title_html}}}</{{=heading_level}}>{{/post_card_has_title}}');
+  let styles = replace(base.styles, '[data-block="post_card"][data-interactive="true"] { transition:background-color 160ms,color 160ms,outline-color 160ms; }',
+    '[data-block="post_card"][data-interactive="true"] { transition:background-color 160ms,color 160ms,border-color 160ms; outline-color:var(--card-hover-border); }');
+  styles = replace(styles, 'text-align:center;overflow-wrap:anywhere;color:var(--download-color,inherit); }', 'text-align:center;overflow-wrap:normal;color:var(--download-color,inherit); }');
+  // The version 34 hover rules, box and plain, give way to the rules below.
+  for (const rule of [
+    '  [data-block="post_card"][data-interactive="true"][data-hover-box="true"]:hover { background:var(--card-hover-bg);color:var(--card-hover-fg,inherit);outline:1px solid var(--card-hover-border);outline-offset:-1px; }\n',
+    '[data-block="post_card"][data-interactive="true"][data-hover-box="true"]:has(a:active),\n[data-block="post_card"][data-interactive="true"][data-hover-box="true"]:has(a:focus-visible) { background:var(--card-hover-bg);color:var(--card-hover-fg,inherit);outline:2px solid var(--card-hover-border);outline-offset:-2px; }\n',
+  ]) styles = replace(styles, rule, '');
+  const plainStart = styles.indexOf('/* A plain card draws no box:');
+  const zoomRule = '/* A zooming image clips its frame, so the image link\'s focus ring is drawn inside the frame. */';
+  const plainEnd = styles.indexOf(zoomRule);
+  if (plainStart < 0 || plainEnd < plainStart) throw new Error('tier1 render version 36: core/post_card lacks the version 34 plain card rules');
+  styles = styles.slice(0, plainStart) + styles.slice(plainEnd);
+  const card = '[data-block="post_card"][data-interactive="true"]';
+  const tint = `${card}:is([data-hover="box"],[data-hover="background"])`;
+  const frame = `${card}:is([data-hover="box"],[data-hover="border"])`;
+  const underline = `${card}[data-hover="underline"]`;
+  const titleLink = '.block-postcard-title > .block-postcard-link';
+  postCard.render_versions = [...(postCard.render_versions ?? []), {
+    from: CARD_HOVER_RENDER_VERSION,
+    template,
+    styles: `${styles}
+/* Hover and taps tint the background or colour the card's own border, which the image never covers; nothing flashes or moves. */
+${frame} { border-width:var(--border_width_px,1px); }
+@media (hover:hover) {
+  ${tint}:hover { background:var(--card-hover-bg);color:var(--card-hover-fg,inherit); }
+  ${frame}:hover { border-color:var(--card-hover-border); }
+  ${underline}:hover { color:var(--card-hover-fg,inherit); }
+  ${underline}:has(.block-postcard-link:hover) ${titleLink} { text-decoration:underline;text-underline-offset:.15em; }
+}
+${tint}:has(a:active),
+${tint}:has(a:focus-visible) { background:var(--card-hover-bg);color:var(--card-hover-fg,inherit); }
+${frame}:has(a:active),
+${frame}:has(a:focus-visible) { border-color:var(--card-hover-border); }
+${underline}:has(a:active),
+${underline}:has(a:focus-visible) { color:var(--card-hover-fg,inherit); }
+${underline}:has(.block-postcard-link:active) ${titleLink},
+${underline}:has(.block-postcard-link:focus-visible) ${titleLink} { text-decoration:underline;text-underline-offset:.15em; }
+/* The outline is only the keyboard focus ring: outside the card, so the image never covers it. */
+${card}:is([data-hover="box"],[data-hover="background"],[data-hover="border"]):has(a:focus-visible) { outline:2px solid var(--card-hover-border);outline-offset:2px; }
+/* image_fit contain keeps the whole picture, also inside the frame. */
+[data-block="post_card"][data-fit] .block-postcard-media img { object-fit:var(--card-image-fit,cover); }
+/* Titles break between words, or inside a word only when it is wider than the card, never with automatic hyphens. */
+[data-block="post_card"] .block-postcard-title { -webkit-hyphens:manual;hyphens:manual;overflow-wrap:break-word; }
+/* The meta line wraps between the date and the author, in the site's small text size; the actions sit apart from the text. */
+[data-block="post_card"] .block-postcard-meta { flex-wrap:wrap;row-gap:.25rem;font-size:var(--type-size-sm,.875rem); }
+[data-block="post_card"] .block-postcard-date { white-space:nowrap; }
+[data-block="post_card"] .block-postcard-actions:not(:empty) { margin-block-start:.35rem; }`,
+  }];
+}
+
+// Render version 36: an aspect ratio set per screen width shapes the hero's
+// image beside or above the text, like the phone value has since render
+// version 31. Before, a wider screen's ratio applied to the whole section, so
+// a split hero set to 16:9 on desktop was cut off or padded out. The ratio of
+// each width travels as --hero-aspect; a full-image hero reads it for the
+// section and a split hero for the image.
+{
+  const split = '[data-block="hero"]:not([style*="--layout:full-image"])';
+  const full = '[data-block="hero"][style*="--layout:full-image"]';
+  const ratios: Array<[string, string]> = [['auto', 'auto'], ...HERO_ASPECT_RATIOS];
+  const field = hero.schema.find(candidate => candidate.name === 'aspect_ratio');
+  if (!field?.responsive_css) throw new Error('tier1 render version 36: core/hero lacks its responsive aspect_ratio field');
+  field.responsive_css_versions = [{
+    from: HERO_RESPONSIVE_ASPECT_RENDER_VERSION,
+    css: Object.fromEntries(ratios.map(([token, ratio]) => [token, `--hero-aspect:${ratio};--hero-aspect-fit:${token === 'auto' ? 'contain' : 'var(--hero-fit, cover)'};`])),
+  }];
+  hero.render_versions = [...(hero.render_versions ?? []), {
+    from: HERO_RESPONSIVE_ASPECT_RENDER_VERSION,
+    styles: `${blockOutputForVersion(hero, HERO_RESPONSIVE_ASPECT_RENDER_VERSION - 1).styles}
+/* An aspect ratio set per screen width: the whole hero behind a full image, otherwise its image. */
+${ratios.map(([token, ratio]) => `${full}[data-aspect="${token}"] { aspect-ratio:var(--hero-aspect, ${ratio}); }`).join('\n')}
+${ratios.map(([token, ratio]) => `${split}[data-aspect="${token}"] .block-hero-media img { aspect-ratio:var(--hero-aspect, ${ratio}); object-fit:var(--hero-aspect-fit, ${token === 'auto' ? 'contain' : 'var(--hero-fit, cover)'}); object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }`).join('\n')}`,
+  }];
+}
+
+// Render version 36: a logo with a link is a link with its rel and new tab
+// (logo_html, render-blocks.ts); a logo without one is no longer an empty
+// link. In a logo cloud shown as tiles, every logo sits whole and in its own
+// colours, centred on an equal white tile.
+{
+  const base = blockOutputForVersion(logoItem, LOGO_CLOUD_SOURCES_RENDER_VERSION - 1);
+  const link = '<a href="{{link}}" class="block-logo-link"><img src="{{src}}" alt="{{alt}}" loading="lazy" /></a>';
+  if (!base.template.includes(link)) throw new Error('tier1 render version 36: core/logo_item template lacks its link');
+  const tiles = '[data-block="repeater"][data-logo-display="tiles"]';
+  logoItem.render_versions = [...(logoItem.render_versions ?? []), {
+    from: LOGO_CLOUD_SOURCES_RENDER_VERSION,
+    template: base.template.replace(link, '{{{logo_html}}}'),
+    styles: `${base.styles}
+/* Logos on tiles: equal white tiles, each logo whole, centred and in its own colours. */
+${tiles} [data-block="logo_item"] { box-sizing:border-box; aspect-ratio:var(--logo-tile-aspect, 3 / 2); min-height:0; padding:var(--logo-tile-padding, 1rem); background:var(--logo-tile-background, #fff); border:1px solid var(--logo-tile-border, rgba(0, 0, 0, .08)); border-radius:var(--logo-tile-radius, .5rem); }
+${tiles} [data-block="logo_item"] .block-logo-link { display:flex; align-items:center; justify-content:center; inline-size:100%; block-size:100%; }
+${tiles} [data-block="logo_item"] .block-logo-link img:not(#\\#) { inline-size:100%; block-size:100%; max-inline-size:100%; max-height:none; object-fit:contain; filter:none; opacity:1; }`,
   }];
 }
 

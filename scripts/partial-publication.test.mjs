@@ -256,6 +256,13 @@ test('a route depends on each live snippet it shows, as of the build date, and o
   assert.throws(() => refreshDependencies(reads.dependencies, resolvers, [], [], entry => entry), /changed/);
 });
 
+test('a tracked page source keeps the choice order of its source', () => {
+  const choiceOrder = (type, field) => type === 'partner' && field === 'tier' ? ['gold', 'silver'] : undefined;
+  const tracked = trackedPageSource(Object.assign(() => [], { choiceOrder }));
+  assert.deepEqual(tracked.choiceOrder('partner', 'tier'), ['gold', 'silver']);
+  assert.equal(trackedPageSource(() => []).choiceOrder, undefined);
+});
+
 test('recorded queries detect membership, ordering, empty results and only the visited pagination slice', async () => {
   const records = [{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }, { id: 'c', title: 'C' }];
   const source = config => records.filter(record => !config.ids || config.ids.includes(record.id));

@@ -79,6 +79,7 @@ import {
   resolveAuthoredVariables,
   STICKY_HEADER_RUNTIME_JS,
   EARLY_IMAGE_LOADING_RUNTIME_JS,
+  inputModalityRuntime,
   activeHeaderBehavior,
   withHeaderBehaviorAttribute,
   HEADER_BEHAVIOR_CSS,
@@ -163,6 +164,8 @@ export interface PreviewOptions {
   /** Connects an opaque, navigable preview document to its inert parent shell
    * for site navigation and tab-scoped Extension storage. */
   extensionPreviewBridge?: { id: string; parentOrigin: string };
+  /** Leave out the note on external embeds: a bare frame for screenshots and rendering checks shows the page only. */
+  omitEmbedHelp?: boolean;
   /** Render with this platform render version instead of the site's own,
    *  to preview an upgrade before saving it. */
   renderVersion?: number;
@@ -310,7 +313,8 @@ async function renderPreviewDocument(
   const renderCtx: RenderContext = {
     route: routeKind(identityInput),
     content_type: { ...contentType, ...pageNavigation(page, contentType, previewPages, settings.trailing_slash) },
-    backlinks: buildBacklinkIndex(contentTypes, previewPages.filter(candidate => candidate.status === 'published')),
+    // Drafts in lists (draftsInLists) count as backlinks too, as they appear in lists of Pages.
+    backlinks: buildBacklinkIndex(contentTypes, previewPages.filter(candidate => candidate.status === 'published' || (opts.draftsInLists === true && candidate.status === 'draft'))),
     page: {
       ...pageContentValues(publicContentPage(page, contentType)),
       breadcrumbs,
@@ -491,6 +495,7 @@ async function renderPreviewDocument(
     editorExtensionRuntime,
     hideExtensionPlaceholders,
     previewNavigationBridge,
+    embedHelp: opts.omitEmbedHelp !== true,
     cookieConsentHtml,
     consentPreset: Boolean(opts.consentChoice),
     robotsBlocked,
@@ -716,6 +721,8 @@ function buildHtml(args: {
   /** Hide Extension mount placeholders, as the published page does. */
   hideExtensionPlaceholders?: boolean;
   previewNavigationBridge?: string;
+  /** The preview-only note on external embeds (lib/preview-embed-help.ts). */
+  embedHelp?: boolean;
   cookieConsentHtml?: string;
   consentPreset?: boolean;
   robotsBlocked: boolean;
@@ -724,7 +731,7 @@ function buildHtml(args: {
   /** The page's identity contract on `<body>`, the same attributes the published build writes. */
   bodyAttributes?: Record<string, string>;
 }): string {
-  const { page, settings, headerHtml, footerHtml, bodyHtml, blocksBody, blockCss, blockJs, allowScripts, editorCanvasId, editorCanvasParentOrigin, editorCanvasInteractive, extensionRuntime, editorExtensionRuntime, hideExtensionPlaceholders, previewNavigationBridge, cookieConsentHtml, consentPreset, robotsBlocked, banner } = args;
+  const { page, settings, headerHtml, footerHtml, bodyHtml, blocksBody, blockCss, blockJs, allowScripts, editorCanvasId, editorCanvasParentOrigin, editorCanvasInteractive, extensionRuntime, editorExtensionRuntime, hideExtensionPlaceholders, previewNavigationBridge, embedHelp, cookieConsentHtml, consentPreset, robotsBlocked, banner } = args;
   const direction = languageDirection(page.language || settings.language || 'en');
   const siteStyles = siteStylesCss(settings.styles, { breakpoints: resolveBreakpointWidths(settings.responsive_breakpoints), colors: settings.colors ?? {}, renderVersion: resolveRenderVersion(settings.render_version) });
   const { fonts } = args;
@@ -807,10 +814,11 @@ ${banner ? renderBanner(banner) : ''}
 ${headerHtml ? withHeaderBehaviorAttribute(looksLikeSemanticTag(headerHtml, 'header') ? headerHtml : `<header class="site-header">${headerHtml}</header>`, settings.header_behavior) : ''}
 <main class="${blocksBody ? 'page-content page-content--blocks' : 'page-content'}">${bodyHtml}</main>
 ${footerHtml ? (looksLikeSemanticTag(footerHtml, 'footer') ? footerHtml : `<footer class="site-footer">${footerHtml}</footer>`) : ''}
-<script data-preview-embed-help-runtime="1">${previewEmbedHelpScript()}</script>
+${embedHelp === false ? '' : `<script data-preview-embed-help-runtime="1">${previewEmbedHelpScript(page.language || settings.language)}</script>`}
 ${previewNavigationBridge ? `<script data-preview-navigation-bridge="1">${previewNavigationBridge}</script>` : ''}
 ${allowScripts ? `<script data-sticky-header="1">${STICKY_HEADER_RUNTIME_JS}</script>` : ''}
 ${allowScripts ? `<script data-early-image-loading="1">${EARLY_IMAGE_LOADING_RUNTIME_JS}</script>` : ''}
+${allowScripts && inputModalityRuntime(renderVersion) ? `<script data-input-modality="1">${inputModalityRuntime(renderVersion)}</script>` : ''}
 ${allowScripts && activeHeaderBehavior(settings.header_behavior) === 'reveal_on_scroll_up' ? `<script data-header-behavior="1">${HEADER_BEHAVIOR_RUNTIME_JS}</script>` : ''}
 ${blockJs ? `<script data-blocks="1">(function(){var registry={};window.TyperollBlocks={register:function(id,init){registry[id]=init;},init:function(){Object.keys(registry).forEach(function(id){document.querySelectorAll('[data-block-type="'+id+'"]').forEach(function(el){try{registry[id](el,JSON.parse(el.getAttribute('data-block-data')||'{}'));}catch(e){console.error('[block init]',id,e);}});});}};${blockJs};window.TyperollBlocks.init();})();</script>` : ''}
 ${extensionRuntime ? `<script data-extension-runtime="1">${extensionRuntime}</script>` : ''}
@@ -878,9 +886,10 @@ async function resolvePreviewMediaDocument(html: string, orgId: string, siteId: 
     const media = await getStore().listDocs<import('@typeroll/shared').Media>(paths.media(orgId, siteId)).catch(() => []);
     html = resolveLibraryAltMarkers(html, buildMediaLookup(media));
   }
-  if (/<a\b[^>]*href\s*=\s*["'][^"']*(?:\.pdf(?:[?#"'])|\/api\/sites\/[^/]+\/media\/)/i.test(html)) {
+  if (/<a\b[^>]*href\s*=\s*["'][^"']*(?:\.(?:pdf|docx?|xlsx|pptx)(?:[?#"'])|\/api\/sites\/[^/]+\/media\/)/i.test(html)) {
     const { rewritePreviewFileLinks } = await import('./preview-media');
-    const media = await getStore().listDocs<import('@typeroll/shared').Media>(paths.media(orgId, siteId), { filters: [{ field: 'mime_type', op: '==', value: 'application/pdf' }] });
+    const { OFFICE_DOCUMENT_TYPES } = await import('@typeroll/shared');
+    const media = await getStore().listDocs<import('@typeroll/shared').Media>(paths.media(orgId, siteId), { filters: [{ field: 'mime_type', op: 'in', value: ['application/pdf', ...Object.keys(OFFICE_DOCUMENT_TYPES)] }] });
     const { getSiteDomains } = await import('./publishing/domain-config');
     const domains = await getSiteDomains(orgId, siteId);
     const host = domains.active?.website_host;

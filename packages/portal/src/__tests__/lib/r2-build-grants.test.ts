@@ -117,3 +117,22 @@ it('keeps retained v2 objects exact and grants the v3 summary only in the privat
     expect(legacyGrants.every(([, value]) => Object.keys(value as object).join() === 'get')).toBe(true);
   } finally { client.destroy(); }
 });
+
+it('grants an Office document as a download on the media host, and its receipt without one', async () => {
+  const client = new S3Client({ region: 'auto', endpoint: 'https://example.r2.cloudflarestorage.com', forcePathStyle: true, credentials: { accessKeyId: 'synthetic', secretAccessKey: 'synthetic' } });
+  let grant: any;
+  vi.spyOn(client, 'send').mockImplementation(async (command: any) => { grant = JSON.parse(command.input.Body.toString()); return {}; });
+  const type = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  const entry = { source_key: 'private/media/site/originals/plan.docx', public_key: 'media/site/plan.docx', public_path: '/plan.docx', sha256: 'a'.repeat(64), mime_type: type, aliases: [] };
+  const pdf = { ...entry, source_key: 'private/media/site/originals/menu.pdf', public_key: 'media/site/menu.pdf', public_path: '/menu.pdf', sha256: 'c'.repeat(64), mime_type: 'application/pdf' };
+  const manifest = { account_id: 'a'.repeat(32), site_prefix: 'media/site', original_bucket: 'private', public_bucket: 'public', entries: [entry, pdf] };
+  try {
+    await createBuildMediaGrants(client, manifest, 'b'.repeat(64));
+    const document = grant.objects[entry.public_key];
+    expect(document.headers).toEqual({ 'content-type': type, 'cache-control': 'public, max-age=31536000, immutable', 'if-none-match': '*', 'content-disposition': 'attachment' });
+    expect(new URL(document.put).searchParams.get('X-Amz-SignedHeaders')).toContain('content-disposition');
+    expect(Object.keys(grant.objects)).toHaveLength(4); // Each file and its completion receipt; no image variants.
+    expect(grant.objects[mediaReceiptKey(manifest, entry)].headers['content-disposition']).toBeUndefined();
+    expect(grant.objects[pdf.public_key].headers['content-disposition']).toBeUndefined();
+  } finally { client.destroy(); }
+});

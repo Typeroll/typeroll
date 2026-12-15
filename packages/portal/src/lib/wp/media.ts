@@ -218,6 +218,10 @@ function guessMimeType(filename: string): string {
     case 'avif': return 'image/avif';
     case 'svg':  return 'image/svg+xml';
     case 'pdf':  return 'application/pdf';
+    case 'docx': return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    case 'doc':  return 'application/msword';
+    case 'xlsx': return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    case 'pptx': return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
     case 'mp4':  return 'video/mp4';
     case 'webm': return 'video/webm';
     case 'mp3':  return 'audio/mpeg';

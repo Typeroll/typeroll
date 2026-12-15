@@ -105,6 +105,16 @@ describe('a file\'s details', () => {
     void openMediaDetail({ siteId: 'site', item: pdf, canPublishFiles: true });
     expect(visible().some(node => node.textContent === 'Publish PDF')).toBe(true);
   });
+
+  it('offers Publish file for a Word document, like a PDF', () => {
+    const word = item('plan', { filename: 'plan.docx', mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+    void openMediaDetail({ siteId: 'site', item: word, canPublishFiles: false });
+    expect(dialog().textContent).toContain('A Site administrator can publish this file.');
+    document.body.replaceChildren();
+    void openMediaDetail({ siteId: 'site', item: word, canPublishFiles: true });
+    expect(visible().some(node => node.textContent === 'Publish file')).toBe(true);
+    expect(dialog().textContent).toContain('Publish the file to give it a public address; visitors download it.');
+  });
 });
 
 describe('making a variant', () => {

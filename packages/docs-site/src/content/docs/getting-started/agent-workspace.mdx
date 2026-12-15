@@ -267,8 +267,11 @@ must pass the chosen Site/Version in its calls.
 
 Never put API keys, cookies or provider credentials in `typeroll.json`.
 Use private client settings or environment injection. `.gitignore` excludes
-`.env`, local client configurations and temporary/private output. Ignore rules
-cannot remove secrets that were already committed; inspect existing repositories.
+`.env`, local client configurations and temporary/private output. It also
+excludes common picture, video, PDF and archive files, because media belongs in
+the Typeroll media library; add a `!path` line after those rules to keep one
+file in Git. Ignore rules cannot remove secrets or files that were already
+committed; inspect existing repositories.
 
 ## Guided start
 
@@ -354,6 +357,13 @@ selected Site/Version, its Organization and capabilities. It prints no credentia
 values and performs no writes, uploads or deployments. Missing setup returns a
 nonzero exit status and an actionable check. Offline mode validates local setup
 only and marks remote checks as unverified.
+
+Hosted MCP signs in with OAuth, so there is often no API key on the computer.
+Without `TYPEROLL_API_KEY`, doctor skips the connection (`not_checked`) instead of
+failing it. Check the binding through hosted MCP: call `get_site` and confirm that
+its `id`, `organization_id` and `version_id` equal `site_id`, `organization_id` and
+`version` in `typeroll.json`. A key the portal refuses is reported as a failed
+connection.
 
 Successful reads do not prove write permission, publishing readiness or app setup.
 Read the relevant readiness checks when starting those operations. The doctor

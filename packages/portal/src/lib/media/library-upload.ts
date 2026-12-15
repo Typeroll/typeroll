@@ -1,4 +1,4 @@
-import { canonicalMediaType, UPLOAD_MAX_BYTES, UPLOADABLE_MEDIA_TYPE, unsupportedUploadReason, type Media } from '@typeroll/shared';
+import { canonicalMediaType, OFFICE_DOCUMENT_TYPES, UPLOAD_MAX_BYTES, unsupportedUploadReason, type Media } from '@typeroll/shared';
 import { finalizedMediaRecord, finalizeUpload, type UploadInfo } from './client-upload';
 import { fileImageContentProblem } from './image-content';
 
@@ -6,26 +6,34 @@ import { fileImageContentProblem } from './image-content';
 export const LIBRARY_MAX_BYTES = UPLOAD_MAX_BYTES;
 
 /**
- * What a file input offers for each kind the library takes. Audio lists the
- * extensions too: some systems give an .m4a or .mp3 no type, or another one.
+ * What a file input offers for each kind the library takes. Audio and
+ * documents list the extensions too: some systems give an .m4a, .mp3 or
+ * .docx no type, or another one.
  */
 export const LIBRARY_ACCEPT = {
   image: 'image/*',
   video: 'video/mp4,video/webm',
   pdf: 'application/pdf',
+  document: ['.docx', '.doc', '.xlsx', '.pptx', ...Object.keys(OFFICE_DOCUMENT_TYPES)].join(','),
   audio: 'audio/mpeg,audio/mp4,audio/x-m4a,audio/ogg,.mp3,.m4a,.ogg,.oga',
 } as const;
 /** Every kind the library takes. */
 export const LIBRARY_ACCEPT_ALL = Object.values(LIBRARY_ACCEPT).join(',');
 
 // The type from the extension when the browser gives none (aliases: canonicalMediaType).
-const TYPE_BY_EXTENSION: Record<string, string> = { mp3: 'audio/mpeg', m4a: 'audio/mp4', ogg: 'audio/ogg', oga: 'audio/ogg', mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', pdf: 'application/pdf' };
+const TYPE_BY_EXTENSION: Record<string, string> = {
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', ogg: 'audio/ogg', oga: 'audio/ogg', mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', pdf: 'application/pdf',
+  ...Object.fromEntries(Object.entries(OFFICE_DOCUMENT_TYPES).map(([type, extension]) => [extension, type])),
+};
+// Generic types some systems give an Office document (a .docx is a ZIP file): its extension says more.
+const GENERIC_TYPES = new Set(['application/octet-stream', 'application/zip', 'application/x-zip-compressed']);
 
-/** The type a file is uploaded as: its own, a known alias of it, or (when it has none) the one its extension names. */
+/** The type a file is uploaded as: its own, a known alias of it, or (when it has none or a generic one) the one its extension names. */
 export function uploadContentType(file: Pick<File, 'name' | 'type'>): string {
   const own = (file.type || '').toLowerCase();
-  if (own && own !== 'application/octet-stream') return canonicalMediaType(own);
   const extension = /\.([a-z0-9]{1,5})$/i.exec(file.name)?.[1]?.toLowerCase() ?? '';
+  const officeByName = Object.values(OFFICE_DOCUMENT_TYPES).includes(extension);
+  if (own && own !== 'application/octet-stream' && !(officeByName && GENERIC_TYPES.has(own))) return canonicalMediaType(own);
   return TYPE_BY_EXTENSION[extension] ?? (own || 'application/octet-stream');
 }
 
@@ -34,7 +42,9 @@ export function uploadProblem(file: Pick<File, 'name' | 'type' | 'size'>): strin
   const type = uploadContentType(file);
   // A MOV is refused by its name too: iPhones record it, and not every browser plays it.
   if (/\.(mov|qt)$/i.test(file.name)) return unsupportedUploadReason('video/quicktime', file.name);
-  if (!UPLOADABLE_MEDIA_TYPE.test(type)) return unsupportedUploadReason(type, file.name);
+  // Also refuses an Office file with macros (.docm) by its name.
+  const refused = unsupportedUploadReason(type, file.name);
+  if (refused) return refused;
   if (file.size > LIBRARY_MAX_BYTES)
     return `This file is ${(file.size / 1024 / 1024).toFixed(0)} MB; the library takes files up to 25 MB.${type.startsWith('video/') ? ' Shorten the video or export it at a lower resolution, then upload it.' : type.startsWith('audio/') ? ' Export the sound at a lower bit rate, then upload it.' : ''}`;
   return null;

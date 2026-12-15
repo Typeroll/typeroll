@@ -6,12 +6,12 @@ migration; the version bump alone does not migrate them.
 
 ## Entities
 
-| Entity | Owns |
-| --- | --- |
-| Page | Stable site-wide ID, title, slug, explicit path, body blocks or HTML, SEO, publication status, dates, custom `fields`, `content_type`, history and working copies |
-| Content type | Custom field schema, URL pattern, optional default Page template, sorting and facets |
-| Page template | Reusable block layout containing `template_content_slot` for the Page body |
-| Partial | Shared header, footer or reusable content fragment |
+| Entity        | Owns                                                                                                                                                              |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Page          | Stable site-wide ID, title, slug, explicit path, body blocks or HTML, SEO, publication status, dates, custom `fields`, `content_type`, history and working copies |
+| Content type  | Custom field schema, URL pattern, optional default Page template, sorting and facets                                                                              |
+| Page template | Reusable block layout containing `template_content_slot` for the Page body                                                                                        |
+| Partial       | Shared header, footer or reusable content fragment                                                                                                                |
 
 Articles, checklists, products and directory entries are Pages. There is one
 storage namespace, editor, API, MCP tool family and rendering path for all of them.
@@ -55,6 +55,10 @@ fields. Save/discard an existing working copy first. Removed values survive in
 revision history. Page content edits require a save; definition changes save
 immediately. Use the same `version` for every operation in a redesign.
 
+Removing a field from a content type keeps each Page's stored value for it,
+unpublished and outside link checks, so restoring the field restores the values.
+A write may not set such a value; saving `null` for it removes it from the Page.
+
 ## Migration and documentation
 
 There is no runtime compatibility layer for the removed Collections API or item
@@ -71,7 +75,6 @@ be used as current API instructions.
 Keep UI, API, MCP descriptions, bundled agent guides, `typeroll init`, native seed
 fixtures, public docs and Extension-starter integration examples aligned with this
 contract. Public HTML and agent text exports are generated from the same sources.
-
 
 Content types also own `sort_field`/`sort_dir` and optional `allowed_templates`.
 Types define content; templates define presentation. Multiple compatible Page
@@ -108,7 +111,6 @@ to H2 at render time in both preview and static output, preserving stored data.
 The shared composition step gives a known template H1 precedence; a final HTML
 pass handles duplicates introduced by custom blocks. Site chrome does not add an
 automatic page.title heading. Custom brand markup should not use H1.
-
 
 ## Typed owner answers and pending review (Core 0.2.25)
 

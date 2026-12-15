@@ -24,6 +24,8 @@ export interface BuildTask {
   /** Set once the coordinator ran the task again after handing over its artifact failed (refused or timed out). */
   artifact_upload_retried?: boolean;
   media_checkpoint_attempt?: number;
+  /** When the coordinator last accepted a media checkpoint of this step. */
+  media_checkpoint_at?: number;
   /** Background work nobody waits on. Claims take interactive work first. */
   background?: boolean;
   lease_id: string | null;
@@ -219,7 +221,7 @@ export class OrganizationBuildQueue {
       current.status === 'running' && current.identity.org_id === org && current.lease_id === lease && current.deadline > this.clock() &&
       current.lease_until > this.clock() && equalToken(token, current.token_hash) && current.media_cursor === task.media_cursor,
       { ...(retainLease ? { lease_until: this.clock() + LEASE_MS } : { status: 'queued' as const, queued_at: this.clock(), token_hash: null, lease_id: null, lease_until: 0 }),
-        media_cursor: cursor, media_checkpoint_attempt: task.attempt - (retainLease ? 1 : 0), media_batches: (task.media_batches ?? 0) + (retainLease ? 0 : 1), error_code: null, error_detail: null });
+        media_cursor: cursor, media_checkpoint_at: this.clock(), media_checkpoint_attempt: task.attempt - (retainLease ? 1 : 0), media_batches: (task.media_batches ?? 0) + (retainLease ? 0 : 1), error_code: null, error_detail: null });
     if (!won) throw rejected();
   }
   async complete(org: string, key: string, lease: string, token: string, artifact: { sha256: string; key: string; render_report?: RenderReport; seo_report?: SeoReport; build_report?: BuildReport; keep_warm?: boolean }) {

@@ -22,11 +22,13 @@ one kind says so when it is given another, next to the file, before anything
 is sent.
 
 - **Types:** JPEG, PNG, WebP, AVIF, GIF, SVG, ICO, BMP, TIFF, HEIC, JPEG XL,
-  PDF, MP4 or WebM video, and MP3, M4A or OGG audio. See
+  PDF, Word, Excel and PowerPoint documents (DOCX, DOC, XLSX, PPTX, from Core
+  0.3.129), MP4 or WebM video, and MP3, M4A or OGG audio. See
   [file names and types](../../tools/media/#file-names-and-types).
 - **Not accepted:** MOV video, the format iPhones and iPads record. Export it
   as MP4 (H.264) or WebM and upload that; on an iPhone or iPad, sharing the
-  video by mail or saving it from a video app usually makes an MP4. WAV and
+  video by mail or saving it from a video app usually makes an MP4. Office
+  files with macros (DOCM, XLSM, PPTM): save them without macros. WAV and
   other sound formats: export them as MP3, M4A or OGG. The upload says what
   works instead of only refusing the file.
 - **Size:** up to 25 MB per file. Compress a long video first.
@@ -75,7 +77,7 @@ For new files in connected Organization storage:
 | Ready                       | The original has been verified. You can select it and use its private preview.        | Not from uploading alone.            |
 | Images prepared             | Smaller image versions are ready in private storage for a future publication.         | No.                                  |
 | Website published           | Referenced files have been copied into public delivery and page references rewritten. | Yes, at the published media address. |
-| PDF published separately    | **Publish PDF** has copied and verified the file without a website build.             | Yes, at **Copy public URL**.         |
+| PDF published separately    | **Publish PDF** (**Publish file** for a document) has copied and verified the file.   | Yes, at **Copy public URL**.         |
 
 A thumbnail, a library record or an address in an API response does not prove
 that a public file exists. The private preview requires access to the Site;
@@ -132,7 +134,7 @@ publication. A name reservation prevents another file from reusing cached
 bytes; it does not keep deleted or unused media in every future website build.
 Omission from a later build does not remove an existing public R2 copy or a
 cached response. To remove a file, delete it and check the cleanup result.
-Individually published PDFs keep their separate public link until deletion.
+Individually published PDFs and documents keep their separate public link until deletion.
 For an old image URL that must remain reachable, verify its alias or redirect
 on the published site, especially after replacing or retiring the image.
 
@@ -176,12 +178,17 @@ any incomplete removal is reported for retry.
 Agents use [`publish_media_file`](../../tools/media/) after uploading and
 finalizing, with the owner's authorization to make the PDF public.
 
+From Core 0.3.129 a Word, Excel or PowerPoint document (DOCX, DOC, XLSX, PPTX)
+works the same way: its details offer **Publish file**, and its public link
+downloads the file instead of opening it in the browser. A document a page
+links to is also published with the website, like a PDF.
+
 ## Find a file
 
 The library and the picker show a thumbnail of every file: the image, a frame
 of a video (which plays without sound while you point at it), and an icon with
-the type for PDFs, audio and other files. Logos and other graphics show whole.
-Choose **Images**, **Videos**, **PDFs**, **Audio** or **Other files** to see one
+the type for PDFs, documents, audio and other files. Logos and other graphics show whole.
+Choose **Images**, **Videos**, **PDFs**, **Documents**, **Audio** or **Other files** to see one
 kind, and search by file name or description. Open a file to see it large: a
 video plays with its controls, and a PDF opens in a new tab.
 
@@ -301,7 +308,8 @@ preview media and open in a separate tab, outside the preview sandbox. Core
 preserving the requested position in the PDF. A preview
 does not require publishing the file publicly. If a PDF path cannot be matched
 to the media library, the preview explains that it is only available on the
-published website and offers that address when known.
+published website and offers that address when known. From Core 0.3.129 links
+to Word, Excel and PowerPoint documents resolve the same way.
 
 External forms may restrict embedding to the published hostname. The preview
 shows an expanded explanation before the iframe, with a separate provider

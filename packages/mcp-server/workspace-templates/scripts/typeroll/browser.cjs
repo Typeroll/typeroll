@@ -55,8 +55,21 @@ async function pace(url) {
   nextStart.set(host, start + requestProfile().interval);
   if (start > now) await sleep(start - now);
 }
+// Say honestly what reads the site: the browser's own identity plus ours, or TYPEROLL_USER_AGENT.
+const IDENTITY = 'Typeroll-Starter/1.0 (+https://typeroll.com/docs/)';
+// The same identity as pacing.py for plain requests outside a browser.
+const userAgent = (env = process.env) => String(env.TYPEROLL_USER_AGENT ?? '').trim() || 'Mozilla/5.0 (compatible; Typeroll-Starter/1.0; +https://typeroll.com/docs/)';
+const identified = new WeakSet();
+async function identify(page, env = process.env) {
+  if (identified.has(page) || typeof page.setExtraHTTPHeaders !== 'function') return;
+  const own = String(env.TYPEROLL_USER_AGENT ?? '').trim();
+  const agent = own || `${await page.evaluate(() => navigator.userAgent)} ${IDENTITY}`;
+  await page.setExtraHTTPHeaders({ 'User-Agent': agent });
+  identified.add(page);
+}
 // Paced navigation; a network error, 429 or 5xx is retried a bounded number of times with backoff.
 async function navigate(page, url, options = {}) {
+  await identify(page);
   for (let attempt = 0; ; attempt++) {
     await pace(url);
     let response, delay;
@@ -114,19 +127,75 @@ async function inspect(page) {
     scrollCoverageComplete: document.documentElement.scrollHeight <= 30000,
   }));
 }
-async function screenshot(page, file) {
+// Chromium cannot encode a picture of a very long page ("Unable to encode screenshot"; JPEG
+// also stops at 65,535 px), and then nothing is saved. A long page is pictured in parts:
+// the first part keeps the file name, the next ones get -2, -3 and so on.
+const PART_HEIGHT = 8000, MAX_PARTS = 5;
+const partName = (file, index) => index ? file.replace(/(\.[a-z]+)$/i, `-${index + 1}$1`) : file;
+async function pictures(page, file, options = {}) {
+  const { partHeight = PART_HEIGHT, maxParts = MAX_PARTS, ...shot } = options;
   await fs.mkdir(path.dirname(file), { recursive: true });
-  await page.screenshot({ path: file, fullPage: true, animations: 'disabled' });
+  const height = await page.evaluate(() => Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0));
+  const { width } = page.viewportSize();
+  const result = { files: [], height, pictured: 0, problems: [] };
+  const parts = Math.min(maxParts, Math.max(1, Math.ceil(height / partHeight)));
+  for (let index = 0; index < parts; index++) {
+    const top = index * partHeight, name = partName(file, index);
+    const clip = { x: 0, y: top, width, height: Math.max(1, Math.min(partHeight, height - top)) };
+    try {
+      // A short page is one picture as before; a long one is cut, never encoded whole.
+      await page.screenshot({ animations: 'disabled', ...shot, path: name, fullPage: true, ...(height > partHeight ? { clip } : {}) });
+      // Some Chromium builds write an empty file instead of failing.
+      if (!(await fs.stat(name)).size) { await fs.rm(name, { force: true }); throw Error('the picture is empty'); }
+      result.files.push(name);
+      result.pictured = top + clip.height;
+    } catch (error) {
+      result.problems.push(`${path.basename(name)}: ${String(error.message || error).split('\n')[0].slice(0, 160)}`);
+      break;
+    }
+  }
+  if (result.pictured < height && !result.problems.length) result.problems.push(`only the top ${result.pictured} of ${height} px is pictured; the text is complete`);
+  return result;
+}
+async function screenshot(page, file) {
+  return pictures(page, file);
 }
 function widths(args) {
-  const values = (args.length ? args : ['390', '768', '1023', '1024', '1280']).map(Number);
+  const values = (args.length ? args : ['390', '480', '640', '768', '900', '1023', '1024', '1280']).map(Number);
   if (values.some(w => !Number.isInteger(w) || w < 240 || w > 4000)) throw Error('Invalid viewport width');
   return values;
+}
+// Playwright's own Chromium first, then an installed Google Chrome or Microsoft Edge, so a
+// computer with only Chrome needs no browser download. Other launch errors are not hidden.
+const CHANNELS = [null, 'chrome', 'msedge'];
+const missingBrowser = error => /Executable doesn't exist|distribution '[^']+' is not found|is not found at|Looks like Playwright .* was just installed/i.test(String(error?.message || error));
+async function launch(options = {}, chromium = require('playwright').chromium) {
+  const tried = [];
+  for (const channel of CHANNELS) {
+    try { return await chromium.launch({ ...options, ...(channel ? { channel } : {}) }); }
+    catch (error) {
+      if (!missingBrowser(error)) throw error;
+      tried.push(channel || "Playwright's Chromium");
+    }
+  }
+  throw Error(`No browser found (tried ${tried.join(', ')}). Install Google Chrome, or run npx playwright install chromium (scripts/README.md).`);
+}
+// Exit 0 when a browser starts; write_pages.py asks this before it writes anything.
+async function check() {
+  const browser = await launch();
+  const name = `${browser.browserType().name()} ${browser.version()}`;
+  await browser.close();
+  console.log(name);
 }
 function fail() { console.error('QA failed; inspect the target privately. URLs and credentials are withheld.'); process.exitCode = 2; }
 module.exports = {
   // Loaded on use, so the pacing helpers also work (and test) without Playwright.
   get chromium() { return require('playwright').chromium; },
-  open, navigate, settle, inspect, screenshot, widths, fail,
+  get webkit() { return require('playwright').webkit; },
+  launch, missingBrowser, check, identify, userAgent, pace, open, navigate, settle, inspect, screenshot, pictures, widths, fail,
   selectProfile, describeProfile, requestProfile, retryAfter, retryDelay,
 };
+if (require.main === module && process.argv[2] === '--check') check().catch(error => {
+  console.error(/Cannot find module/.test(String(error.message)) ? 'Playwright is missing: see scripts/README.md for the install commands.' : String(error.message || error).split('\n')[0]);
+  process.exitCode = 2;
+});

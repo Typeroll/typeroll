@@ -21,7 +21,8 @@ function input(overrides: Partial<ReadinessInput> = {}, settings: Partial<SiteSe
     media: overrides.media ?? [], apps: 'apps' in overrides ? overrides.apps! : { apps: { analytics: { enabled: true, config: { beacon_token: 'token', site_tag: 'tag' } } } } as never,
     analyticsSite: 'analyticsSite' in overrides ? overrides.analyticsSite : { status: 'ok', message: 'Cloudflare has the Web Analytics site tag enabled.', next_step: 'None needed.' },
     links: overrides.links ?? { links: ['/about/', '/contact/', '/privacy/'].map(path => ({ from: 'partial:header', path })) },
-    zone: overrides.zone ?? { status: 'no_host' },
+    zone: overrides.zone ?? { status: 'no_host' }, transportCompression: 'transportCompression' in overrides ? overrides.transportCompression
+      : { state: 'enabled', code: 'rule_verified', message: 'Rule verified.', hosts: ['www.example.com'], checked_at: '2026-11-01T12:00:00Z' },
   };
 }
 const byId = (report: ReturnType<typeof buildSiteReadiness>) => Object.fromEntries(report.items.map(item => [item.id, item]));
@@ -269,3 +270,21 @@ describe('Cloudflare zone AI policy', () => {
     expect(await readZoneAiPolicy(null, [])).toEqual({ status: 'no_host' });
   });
 });
+
+describe('compressed_pages', () => {
+  const report = (extra: Record<string, unknown>) => ({ state: 'enabled', code: 'rule_verified', message: 'Rule verified.', hosts: ['www.example.com'], checked_at: '2026-12-15T00:00:00.000Z', ...extra }) as any;
+  it('is ok only when the verified rule really compressed the home page', () => {
+    expect(byId(buildSiteReadiness(input({ transportCompression: null }))).compressed_pages).toMatchObject({ status: 'suggestion' });
+    expect(byId(buildSiteReadiness(input({ transportCompression: report({ observed: { checked_at: 'x', url: 'https://www.example.com/', content_encoding: 'br', answered: true } }) }))).compressed_pages)
+      .toMatchObject({ status: 'ok', message: 'HTML is sent compressed on www.example.com (br).' });
+    expect(byId(buildSiteReadiness(input({ transportCompression: report({ observed: { checked_at: 'x', url: 'https://www.example.com/', content_encoding: null, answered: true } }) }))).compressed_pages)
+      .toMatchObject({ status: 'warning', code: 'rule_verified' });
+  });
+  it('warns with the fix when pages are sent uncompressed and suggests waiting for a host that is not live', () => {
+    expect(byId(buildSiteReadiness(input({ transportCompression: report({ state: 'permission_required', code: 'permission_required', message: 'Lacks Config Settings.', next_step: null }) }))).compressed_pages)
+      .toMatchObject({ status: 'warning', code: 'permission_required', fix: expect.stringMatching(/Config Settings permission/) });
+    expect(byId(buildSiteReadiness(input({ transportCompression: report({ state: 'not_applicable', code: 'domain_not_active', message: 'Not live.' }) }))).compressed_pages)
+      .toMatchObject({ status: 'suggestion', code: 'domain_not_active' });
+  });
+});
+

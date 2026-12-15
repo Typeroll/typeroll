@@ -28,7 +28,7 @@ export interface MediaDetailOptions {
   chooseLabel?: string;
   /** Label of the button that saves a variant. */
   variantLabel?: string;
-  /** Site administrators may publish a PDF on its own; the route checks it too. */
+  /** Site administrators may publish a PDF or document on its own; the route checks it too. */
   canPublishFiles?: boolean;
   /** Picks a file to forward a deleted one to, or to show instead of it. */
   pickReplacement?: (kind: MediaKind) => Promise<Media | null>;
@@ -202,13 +202,14 @@ export function openMediaDetail(options: MediaDetailOptions): Promise<MediaDetai
       : !readiness.selectable ? 'No verified file is available for preview or choosing.'
       : item.file_publication?.state === 'pending' ? 'The copy may already be public. Publish it again to verify its address before sharing it.'
       : kind === 'pdf' ? 'Only signed-in site members can open it. Publish the PDF to give it a public address.'
+      : kind === 'document' ? 'Only signed-in site members can open it. Publish the file to give it a public address; visitors download it.'
       : 'Only signed-in site members can open it. Publish a page that uses it to make it public.'));
-    if (kind === 'pdf' && !address && readiness.selectable) {
+    if ((kind === 'pdf' || kind === 'document') && !address && readiness.selectable) {
       if (options.canPublishFiles) {
-        const publish = button('Publish PDF');
+        const publish = button(kind === 'pdf' ? 'Publish PDF' : 'Publish file');
         publish.addEventListener('click', () => void publishFile(publish));
         where.append(publish);
-      } else if (options.canPublishFiles === false) where.append(el('small', '', 'A Site administrator can publish this PDF.'));
+      } else if (options.canPublishFiles === false) where.append(el('small', '', kind === 'pdf' ? 'A Site administrator can publish this PDF.' : 'A Site administrator can publish this file.'));
     }
     const warnings = mediaWarnings(item).map((text) => { const note = el('p', 'tr-mp__warning', text); note.setAttribute('role', 'note'); return note; });
     about.replaceChildren(largePreview(item), ...warnings, facts(item), where);
@@ -252,6 +253,7 @@ export function openMediaDetail(options: MediaDetailOptions): Promise<MediaDetai
   });
 
   async function publishFile(trigger: HTMLButtonElement) {
+    const noun = mediaKind(item) === 'pdf' ? 'PDF' : 'file';
     busy(true); trigger.disabled = true; problem.hidden = true; status.textContent = 'Publishing and verifying…';
     try {
       const response = await fetch(siteUrl(siteId, `/${encodeURIComponent(item.id)}/publish`), { method: 'POST' });
@@ -259,10 +261,10 @@ export function openMediaDetail(options: MediaDetailOptions): Promise<MediaDetai
       // Even a failed verification may have made a public copy, so the file is read again.
       const refreshed = await fetch(siteUrl(siteId, `/${encodeURIComponent(item.id)}`)).catch(() => null);
       if (refreshed?.ok) { const next = await refreshed.json() as Media; item = { ...item, file_publication: next.file_publication, source_aliases: next.source_aliases }; changed = true; drawAbout(); }
-      if (!response.ok) throw new Error(data.error || 'The PDF could not be published.');
-      status.textContent = 'The PDF is public.';
+      if (!response.ok) throw new Error(data.error || `The ${noun} could not be published.`);
+      status.textContent = `The ${noun} is public.`;
     } catch (error) {
-      status.textContent = ''; problem.textContent = error instanceof Error ? error.message : 'The PDF could not be published.'; problem.hidden = false;
+      status.textContent = ''; problem.textContent = error instanceof Error ? error.message : `The ${noun} could not be published.`; problem.hidden = false;
       trigger.disabled = false;
     } finally { busy(false); dirty(); }
   }

@@ -17,10 +17,23 @@ one. Use these only where the page does not show enough:
 | Old addresses and redirects | the owner's export; a crawl finds only some of them |
 | Text in a source repository | the project's own parser (`tr-migrate-astro` for Astro); compare with the published page |
 
-- Do not ask for a plugin when the pages are enough. If the old host refuses
-  (401, 403 or 429), ask the owner for access. Do not try to get around it.
+- Do not ask for a plugin when the pages are enough. If the old host still refuses
+  after the checks below, ask the owner for access. Do not try to get around it.
 - Platform rules: `tr-migrate-wp`, `tr-migrate-astro`, `tr-import-url` (`read_skill`).
 - Keep exports and records in the ignored `sources/private/`. They may hold personal data.
+
+## Read the old site politely
+
+- Say who is reading. The starter's tools send an honest identity
+  (`compatible; Typeroll-Starter/1.0`); set `TYPEROLL_USER_AGENT` to name your
+  team and a way to reach it. Never pose as a visitor's browser.
+- Keep a low pace (scripts/README.md) and save each page once in `sources/`;
+  read the saved copy instead of fetching it again.
+- A refusal (403, 429 or an unusual code) is not yet an answer. Change one thing
+  at a time: the identity, a longer pause, then another network such as a cloud
+  session. Note what you tried. Some firewalls refuse a bare or odd identity.
+- If it still refuses, the site is closed to tools: ask the owner. Respect
+  robots.txt, logins and any limit the owner or host sets.
 
 ## Watch out for
 

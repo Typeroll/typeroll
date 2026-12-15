@@ -1,7 +1,10 @@
 import test from 'node:test';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { validatePublication, outputDigest } from '../packages/site-template/src/lib/publication-validation.mjs';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { validatePublication, validationPublication, outputDigest } from '../packages/site-template/src/lib/publication-validation.mjs';
 import { seoReport, outputDigest as trustedDigest } from '../packages/portal/src/lib/builds/contract.mjs';
 import { robotsAllows } from '../packages/site-template/src/lib/robots-policy.mjs';
 
@@ -233,4 +236,41 @@ test('a promoted demo (no kind) is checked strictly again', () => {
     assert.equal(report.passed, false);
     assert.deepEqual(report.errors.map(issue => issue.code), ['internal_target_missing']);
   }
+});
+
+test('the validation input keeps only what the validator reads and gives the same report', () => {
+  const f = fixture();
+  const full = { ...f.publication, robots_blocked: false, site: { name: 'Example', kind: 'demo', domain: 'example.test' },
+    settings: { site_name: 'Example', colors: { primary: '#000' }, seo_review: { forbidden_markers: ['TODO'] }, external_routes: [{ path: '/docs/', owner: 'Docs' }] },
+    contentTypes: [{ id: 'company', name: 'company', fields: [{ name: 'logo', type: 'image' }], schema_field_map: { logo: 'image' } }],
+    pages: Array.from({ length: 3 }, (_, i) => ({ id: `p${i}`, blocks: [{ type: 'core/text', data: { text: 'x'.repeat(1000) } }] })), media: [{ id: 'm', url: '/m.jpg' }] };
+  const slim = validationPublication(full);
+  assert.deepEqual(Object.keys(slim).sort(), ['contentTypes', 'publication_id', 'robots_blocked', 'settings', 'site', 'site_url']);
+  assert.deepEqual(slim.site, { kind: 'demo' });
+  assert.deepEqual(slim.contentTypes, [{ id: 'company', schema_field_map: { logo: 'image' } }]);
+  assert.deepEqual(Object.keys(slim.settings).sort(), ['external_routes', 'seo_review']);
+  const configurationHash = 'c'.repeat(64);
+  assert.deepEqual(validatePublication({ ...fixture(), publication: slim, configurationHash }), validatePublication({ ...fixture(), publication: full, configurationHash }));
+});
+
+test('validation memory does not grow with the number of pages', async t => {
+  // Each page has a robots token, a finding with a block id and a title key: all
+  // were slices of the page's HTML and kept every page in memory until the end.
+  const dist = await fs.mkdtemp(path.join(os.tmpdir(), 'tr-validation-memory-'));
+  t.after(() => fs.rm(dist, { recursive: true, force: true }));
+  const filler = `<p>Innehåll på svenska ${'å'.repeat(60)}</p>`.repeat(1800); // ~150 KB of two-byte text
+  for (let i = 0; i < 500; i++) {
+    const pathname = i ? `/news/item-${i}/` : '/';
+    await fs.mkdir(path.join(dist, pathname), { recursive: true });
+    await fs.writeFile(path.join(dist, pathname, 'index.html'), html(pathname,
+      `<div data-block-id="block-with-a-long-identifier-${i}"><a href="/news/missing-${i}/">Saknas</a></div>${filler}`,
+      { robots: 'index, follow, max-image-preview:large', title: `nyhet nummer ${i} med en lång titel` }));
+  }
+  const module = new URL('../packages/site-template/src/lib/publication-validation.mjs', import.meta.url).href;
+  const script = `const { validatePublicationDirectory } = await import(${JSON.stringify(module)});
+    const report = await validatePublicationDirectory(${JSON.stringify(dist)}, { publication: { publication_id: 'p', site_url: ${JSON.stringify(origin)}, settings: {}, contentTypes: [] } });
+    console.log(JSON.stringify({ pages: report.checked_pages, errors: report.error_count }));`;
+  // About 150 MB of page text in memory at once would not fit in 64 MB.
+  const output = execFileSync(process.execPath, ['--max-old-space-size=64', '--input-type=module', '-e', script], { encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(output), { pages: 500, errors: 500 });
 });

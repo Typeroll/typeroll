@@ -3,6 +3,11 @@ export const MEDIA_RECIPE_VERSION = 'v3';
 export const MEDIA_RECIPE_VERSIONS = ['v2', MEDIA_RECIPE_VERSION];
 export const MEDIA_RASTER_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/gif'];
 export const CURRENT_RASTER_TYPES = [...MEDIA_RASTER_TYPES, 'image/apng', 'image/tiff', 'image/x-png', 'image/jpg', 'image/pjpeg'];
+/** Word, Excel and PowerPoint documents: browsers cannot show them, so the media host serves them as downloads. */
+export const DOWNLOAD_MEDIA_TYPES = Object.freeze(['application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.openxmlformats-officedocument.presentationml.presentation']);
+/** The Content-Disposition a public media object is stored with, or undefined for one a browser shows itself. */
+export const mediaContentDisposition = contentType => DOWNLOAD_MEDIA_TYPES.includes(contentType) ? 'attachment' : undefined;
 /** An absent version is a frozen legacy publication, never an implicit upgrade. */
 export function mediaRecipe(manifest) {
   const version = manifest?.media_recipe ?? 'v2';

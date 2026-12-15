@@ -27,6 +27,7 @@ const ROUTE_OVERRIDES =
   ' `route_overrides` ({ home | item | page | facet: { data_overrides } }) varies any setting of the block by route kind without duplicating it or writing site CSS, e.g. a header section with background secondary and { "home": { "data_overrides": { "background": "primary" } } }. Override keys are checked like data keys (400 `unknown_field` and `invalid_field_value`, `field_type_mismatch` warnings); a route that is not a route kind is 400.';
 
 const HTML_ID_DESCRIPTION = 'The block\'s anchor: the id on its root element, so a link to #<html_id> (e.g. "#kontakt" in a menu) scrolls to it. Letters, digits, "-" and "_". Not anchor_id, anchor or id in data.';
+const CUSTOM_CSS_DESCRIPTION = 'CSS for this block, added to the page as written and not scoped to the block, so it needs selectors: give the block a custom_class and write e.g. ".note { color: red; }". Declarations on their own ("color: red") have no effect and return a custom_css_outside_rule warning.';
 
 const blockSchema = z.object({
   id: z.string().optional().describe('Stable id. Omit to let the server generate one.'),
@@ -37,7 +38,7 @@ const blockSchema = z.object({
   style_overrides: z.object({
     spacing_before: z.string().optional(),
     spacing_after: z.string().optional(),
-    custom_css: z.string().optional(),
+    custom_css: z.string().optional().describe(CUSTOM_CSS_DESCRIPTION),
     custom_class: z.string().optional(),
     html_id: z.string().optional().describe(HTML_ID_DESCRIPTION),
   }).optional(),
@@ -149,7 +150,7 @@ export const pageBlockTools: ToolDef[] = [
       style_overrides: z.object({
         spacing_before: z.string().optional(),
         spacing_after: z.string().optional(),
-        custom_css: z.string().optional(),
+        custom_css: z.string().optional().describe(CUSTOM_CSS_DESCRIPTION),
         custom_class: z.string().optional(),
         html_id: z.string().optional().describe(HTML_ID_DESCRIPTION),
       }).optional(),

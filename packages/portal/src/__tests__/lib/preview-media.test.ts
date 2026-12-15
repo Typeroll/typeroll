@@ -258,3 +258,12 @@ describe('rewritePreviewFileLinks attribute safety', () => {
     expect(Object.keys(link!).sort()).toEqual(['data-preview-file-link', 'href', 'rel', 'target']);
   });
 });
+
+it('opens imported Word document links through private preview media, like PDFs', () => {
+  const media = [{ id: 'plan', mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', cdn_url: 'https://portal.test/api/sites/mysite/media/plan/content',
+    public_path: '/media/plan.docx', source_aliases: ['https://live.test/wp-content/uploads/plan.docx'] }] as Media[];
+  const html = rewritePreviewFileLinks('<a href="https://live.test/wp-content/uploads/plan.docx">Plan</a><a href="/preview/mysite/media/plan.docx">Plan</a>', media, '/preview/mysite');
+  expect(html.match(/href="https:\/\/portal\.test\/api\/sites\/mysite\/media\/plan\/content"/g)).toHaveLength(2);
+  const missing = rewritePreviewFileLinks('<a href="/preview/mysite/forms/missing.xlsx">Form</a>', [], '/preview/mysite');
+  expect(missing).toContain('This file could not be resolved in the preview library.');
+});

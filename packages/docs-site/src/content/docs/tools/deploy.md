@@ -306,9 +306,26 @@ under `job`, so read the status from `job.status`, not the top level:
 }
 ```
 
+While the build step prepares media, `job.phase` and `job.coordinator_observed_at`
+follow `build_progress`: the phase names the same `completed` and `total` files
+(`preparing media: 1000 of 1679 files ready; continuing automatically`), then
+`building on Cloudflare` or `building on GitHub Actions` once every file is
+ready. Judge progress by that count rising, not by elapsed time.
+
 A job that failed with `job.failure.code` `media_missing` lists the referenced
 files whose copy to media storage failed in `job.failure.missing_media`; see
 [Missing media](#missing-media).
+
+A job that failed publication validation lists every finding in
+`job.failure.validation_issues`, so a large import does not have to be fixed one
+failure message at a time. Each entry has `code`, `message`, `page_id`, `path`,
+`block_id`, `block_type` and `field` (`null` when unknown), at most 100 entries;
+`job.failure.validation_issues_total` counts them all. A build names the block,
+not its type; a dry run, which checks the saved source, also names the block
+type and the field, such as `alt` for an Image block with a link. The failure
+message still names the first finding and how many more there are. The list
+comes from the report the build already sends, so it needs no build engine
+update.
 
 ### Queued builds
 
@@ -514,6 +531,7 @@ site overview.
 | `custom_css_overrides`                       | Custom CSS findings from `lint_design_tokens`: heavy `!important` use, fonts not in the theme, a first-section background image set in CSS, rules on platform block classes                             |
 | `ai_crawler_zone_conflict`                   | The Cloudflare zone's AI crawler settings against the site's `ai_crawler_policy`                                                                                                                        |
 | `structured_data`                            | Page JSON-LD missing required properties (FAQPage, Article, Product, SoftwareApplication, Event, Recipe, Organization and similar) or with invalid dates or URLs                                        |
+| `compressed_pages`                           | Whether the last main publication sends HTML compressed (its `transport_compression` report, and the live home page read once after publishing)                                                         |
 
 `ai_crawler_zone_conflict` reads the zone's bot settings only through the
 organization's existing Cloudflare connection, and only when its token already

@@ -1,4 +1,4 @@
-import type { Media } from '@typeroll/shared';
+import { isOfficeDocumentType, type Media } from '@typeroll/shared';
 import { mediaReadiness } from './readiness';
 import { thumbnailSource } from './thumbnail-source';
 import { mediaKind, type MediaKind } from './media-search';
@@ -47,8 +47,8 @@ export interface MediaPickerOptions {
 /** What the file input offers for each kind the library takes uploads of. */
 const UPLOAD_ACCEPT: Partial<Record<MediaKind, string>> = LIBRARY_ACCEPT;
 
-const KIND_LABELS: Record<MediaKind, string> = { image: 'Images', video: 'Videos', pdf: 'PDFs', audio: 'Audio', other: 'Other files' };
-const KIND_NOUNS: Record<MediaKind, string> = { image: 'an image', video: 'a video', pdf: 'a PDF', audio: 'a sound file', other: 'a file' };
+const KIND_LABELS: Record<MediaKind, string> = { image: 'Images', video: 'Videos', pdf: 'PDFs', document: 'Documents', audio: 'Audio', other: 'Other files' };
+const KIND_NOUNS: Record<MediaKind, string> = { image: 'an image', video: 'a video', pdf: 'a PDF', document: 'a document', audio: 'a sound file', other: 'a file' };
 const DEBOUNCE_MS = 250;
 const THUMB = 240;
 
@@ -95,7 +95,7 @@ export async function openMediaUpload(options: { siteId: string; file: File; tit
   return (await openDialog({ ...options, upload: true }, true))?.[0] ?? null;
 }
 
-const fileNoun = (type: string) => type.startsWith('image/') ? 'an image' : type.startsWith('video/') ? 'a video' : type.startsWith('audio/') ? 'a sound file' : type === 'application/pdf' ? 'a PDF' : 'a file';
+const fileNoun = (type: string) => type.startsWith('image/') ? 'an image' : type.startsWith('video/') ? 'a video' : type.startsWith('audio/') ? 'a sound file' : type === 'application/pdf' ? 'a PDF' : isOfficeDocumentType(type) ? 'a document' : 'a file';
 
 function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<Media[] | null> {
   injectMediaDialogStyles();
@@ -122,7 +122,7 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
   if (kinds.length !== 1) {
     const group = el('div', 'tr-mp__kinds');
     group.setAttribute('role', 'group'); group.setAttribute('aria-label', 'Kind of file');
-    const offered = kinds.length ? kinds : ['image', 'video', 'pdf', 'audio', 'other'] as MediaKind[];
+    const offered = kinds.length ? kinds : ['image', 'video', 'pdf', 'document', 'audio', 'other'] as MediaKind[];
     const choices: [MediaKind | '', string][] = [['', 'All'], ...offered.map((value): [MediaKind, string] => [value, KIND_LABELS[value]])];
     const buttons = choices.map(([value, label]) => {
       const node = button(label);
@@ -151,7 +151,7 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
   const body = el('div', 'tr-mp__body'); body.append(library, panel);
 
   // Upload from this device: on a phone, the photo library, the camera or files.
-  const uploadKinds = (kinds.length ? kinds : ['image', 'video', 'pdf', 'audio'] as MediaKind[]).filter(value => UPLOAD_ACCEPT[value]);
+  const uploadKinds = (kinds.length ? kinds : ['image', 'video', 'pdf', 'document', 'audio'] as MediaKind[]).filter(value => UPLOAD_ACCEPT[value]);
   const fileInput = el('input');
   fileInput.type = 'file'; fileInput.hidden = true; fileInput.tabIndex = -1;
   fileInput.accept = uploadKinds.map(value => UPLOAD_ACCEPT[value]).join(',');

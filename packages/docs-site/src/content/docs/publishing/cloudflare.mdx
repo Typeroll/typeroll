@@ -237,7 +237,9 @@ four to five times larger).
 When the hosting connection has the optional **Config Settings (read, edit)**
 permission (OAuth scopes `config-settings.read` and `config-settings.write`; for
 an API token, **Zone → Config Rules → Edit**), each publication of the live
-version does this for the Site's active custom website host:
+version does this for the Site's active custom website host. While the Site
+has no website host of its own, the same applies to its temporary address under
+the Hosting Group's site address base, which is in your zone too:
 
 1. Typeroll keeps one **Configuration Rule** for the Site in the host's zone
    (Cloudflare → your domain → Rules → Configuration Rules), named
@@ -267,6 +269,15 @@ WAF rules, rate limiting, Bot Fight Mode and redirects still act on requests.
 Typeroll's own [Analytics](../../apps/analytics/) beacon is part of the HTML,
 so it keeps working.
 
+Each publication also reads every external iframe address in its Embed blocks
+once (at most 20) and records `job.embed_checks`: for each address the pages
+that use it and a `verdict`. `host_not_allowed` means the host is not an
+allowed iframe host, so the published iframe is empty; `x_frame_options` and
+`frame_ancestors` mean the embedded page refuses to be shown on this host. A
+sender that allows only your real domain refuses the temporary address too, so
+an empty iframe there is expected until the domain is live. This check never
+fails a publication and does not open a browser: test on a real phone as well.
+
 Everything else keeps `no-transform` and exact bytes: `pages.dev` addresses,
 Version addresses, previous website addresses, redirect hosts, a domain while it
 is being prepared or switched (it gets compression with the first publication
@@ -280,7 +291,11 @@ The deployment history, the API and MCP (`get_deploy_status`) report the result
 in `job.transport_compression`: `enabled`, `permission_required` (with the
 **Approve update** step), `unavailable`, `not_applicable` or `degraded` (code
 `rule_changed`: the rule changed between the check and the deployment going
-live), with a reason `code`. Typeroll checks the rule with each publication of
+live), with a reason `code`. When the rule was verified, Typeroll reads the home page once right after the
+publication goes live and records the answer's `Content-Encoding` in
+`transport_compression.observed`; when it still came uncompressed, the message
+says so. The launch checklist reports
+the result as `compressed_pages`. Typeroll checks the rule with each publication of
 the live version and recreates it while the connection has the permission. If
 you delete or change it while a compressed publication is live, Cloudflare's
 body features can change that host's HTML again until the next publication.

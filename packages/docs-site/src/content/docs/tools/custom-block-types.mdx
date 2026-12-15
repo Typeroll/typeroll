@@ -146,6 +146,17 @@ wrapped in a link:
 it rather than a text block when a value comes from a field, so the value is
 never treated as HTML.
 
+Blocks inside the composition can carry their own part styles
+(`data.part_styles`) and custom CSS (`style_overrides.custom_css`). From
+render version 36 every page that shows the block type includes them; before,
+only styles of blocks placed on the page itself were included.
+
+The blocks of a composed block type sit in one wrapper element named after
+the type. From render version 36 a type made of one section, hero or
+full-width container spans the page as that block does, and a type placed in
+a grid cell (a Grid, or a list in grid layout) fills the cell, so a row of
+cards built from it is equally tall.
+
 Composed block types can use other composed block types, four levels deep,
 never in a loop. In the editor a placed composed block is one unit: you select
 it and edit its fields.
