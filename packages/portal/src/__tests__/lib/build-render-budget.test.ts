@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { RUN_LIMITS, ARTIFACT_RESERVE_MS, DEFAULT_RENDER_MS_PER_PAGE, MIN_RENDER_PORTION, RENDER_STEP_GRACE_MS, runSafeEnd, renderStepBudget, measuredRenderRate, renderRate,
-  planRender, postRenderReserveMs, buildTimeBudget } from '../../lib/builds/build-budget.mjs';
+import { RUN_LIMITS, ARTIFACT_RESERVE_MS, DEFAULT_RENDER_MS_PER_PAGE, MIN_RENDER_PORTION, RENDER_STEP_GRACE_MS, RENDER_ESTIMATE_MARGIN, FRESH_RUN_OVERHEAD_MS, MEDIA_MATERIALIZATION_MS,
+  runSafeEnd, renderStepBudget, measuredRenderRate, renderRate, measuredPreRenderMs, freshRunOverheadMs, planRender, postRenderReserveMs, buildTimeBudget } from '../../lib/builds/build-budget.mjs';
 import { runStep, stepFailureCode, publicationPageCount, claimedRenderRate, renderBudgetWarning, artifactFailureCode, CLAIM_CAPABILITIES } from '../../lib/builds/executor.mjs';
 import { buildFailureMessage } from '../../lib/builds/failure-message';
 import { cloudflareBuildFiles } from '../../lib/builds/setup';
@@ -63,27 +63,39 @@ describe('budget arithmetic', () => {
     expect(renderStepBudget({ now, deadline: 45 * minute, runEnd: minute }).render_deadline).toBe(30_000);
   });
 
-  it('plans from the measured rate, discounting partial renders without a cache', () => {
-    expect(measuredRenderRate({ media: { rendering_ms: 656_320 } }, { total: 2051, mode: 'full' })).toEqual({ ms_per_page: 320, mode: 'full' });
+  it('trusts a measured rate only from a full render of about as many routes', () => {
+    expect(measuredRenderRate({ media: { rendering_ms: 656_320 } }, { total: 2051, mode: 'full' })).toEqual({ ms_per_page: 320, mode: 'full', routes: 2051 });
     expect(measuredRenderRate({ media: { rendering_ms: 0 } }, { total: 2051 })).toBeNull();
     expect(measuredRenderRate(undefined, { total: 1 })).toBeNull();
     expect(renderRate(null)).toEqual({ ms_per_page: DEFAULT_RENDER_MS_PER_PAGE, source: 'default' });
-    expect(renderRate({ ms_per_page: 320, mode: 'full' })).toEqual({ ms_per_page: 320, source: 'measured' });
-    expect(renderRate({ ms_per_page: 30, mode: 'partial' })).toEqual({ ms_per_page: DEFAULT_RENDER_MS_PER_PAGE, source: 'measured_partial' });
-    expect(renderRate({ ms_per_page: 30, mode: 'partial' }, { cacheAvailable: true })).toEqual({ ms_per_page: 30, source: 'measured' });
+    // A full render of at least 80 % of the routes: as measured, scaled up when the site grew.
+    expect(renderRate({ ms_per_page: 320, mode: 'full', routes: 2051 }, { pages: 2051 })).toEqual({ ms_per_page: 320, source: 'measured' });
+    expect(renderRate({ ms_per_page: 320, mode: 'full', routes: 1700 }, { pages: 2000 })).toEqual({ ms_per_page: Math.ceil(320 * 2000 / 1700), source: 'measured' });
+    expect(renderRate({ ms_per_page: 320, mode: 'full', routes: 2500 }, { pages: 2000 })).toEqual({ ms_per_page: 320, source: 'measured' });
+    // A much smaller site, or no route count (an older coordinator): never below the default.
+    expect(renderRate({ ms_per_page: 335, mode: 'full', routes: 900 }, { pages: 2043 })).toEqual({ ms_per_page: DEFAULT_RENDER_MS_PER_PAGE, source: 'measured_smaller' });
+    expect(renderRate({ ms_per_page: 335, mode: 'full' }, { pages: 2043 })).toEqual({ ms_per_page: DEFAULT_RENDER_MS_PER_PAGE, source: 'measured_smaller' });
+    expect(renderRate({ ms_per_page: 900, mode: 'full', routes: 100 }, { pages: 2043 })).toEqual({ ms_per_page: 900, source: 'measured_smaller' });
+    // A partial render reused cached pages: never below the default, with or without a cache now.
+    expect(renderRate({ ms_per_page: 30, mode: 'partial', routes: 2051 }, { pages: 2051 })).toEqual({ ms_per_page: DEFAULT_RENDER_MS_PER_PAGE, source: 'measured_partial' });
+    // The coordinator's floor after a render ran out of time.
+    expect(renderRate({ ms_per_page: 670, mode: 'full', after_timeout: true }, { pages: 2043 })).toEqual({ ms_per_page: 670, source: 'render_timeout' });
     expect(claimedRenderRate({ ms_per_page: 320, mode: 'full' })).toEqual({ ms_per_page: 320, mode: 'full' });
+    expect(claimedRenderRate({ ms_per_page: 320, mode: 'full', routes: 2051, after_timeout: true })).toEqual({ ms_per_page: 320, mode: 'full', routes: 2051, after_timeout: true });
+    expect(claimedRenderRate({ ms_per_page: 320, routes: -1, after_timeout: 'yes' })).toEqual({ ms_per_page: 320, mode: 'full' });
     expect(claimedRenderRate({ ms_per_page: -1 })).toBeNull();
   });
 
-  it('renders in one run, in portions, in a fresh run or anyway', () => {
+  it('renders in one run, in portions, in a fresh run or anyway, with a margin over the estimate', () => {
     const rate = { ms_per_page: 400, source: 'default' }, limit = RUN_LIMITS.cloudflare, base = { rate, now: 0, deadline: 45 * minute, limit };
-    expect(planRender({ ...base, pages: 100, runEnd: 18 * minute })).toMatchObject({ decision: 'render', estimate_ms: 40_000, portion: null });
-    // The 2,051-page site with 13 minutes left in its run: a portion now, the rest later.
+    expect(planRender({ ...base, pages: 100, runEnd: 18 * minute })).toMatchObject({ decision: 'render', estimate_ms: 40_000, portion: null, margin: RENDER_ESTIMATE_MARGIN,
+      required_ms: 50_000 + postRenderReserveMs(100) });
+    // The 2,051-page site with 13 minutes left in its run: a portion now, sized with the margin, the rest later.
     const batch = planRender({ ...base, pages: 2051, runEnd: 13 * minute, portions: true });
     expect(batch.decision).toBe('batch');
-    expect(batch.portion).toBe(Math.floor((10 * minute - postRenderReserveMs(2051)) / 400));
+    expect(batch.portion).toBe(Math.floor((10 * minute - postRenderReserveMs(2051)) / (400 * RENDER_ESTIMATE_MARGIN)));
     // The same site with a renderer that cannot render portions: a fresh run has more time.
-    expect(planRender({ ...base, pages: 2051, runEnd: 13 * minute })).toMatchObject({ decision: 'checkpoint' });
+    expect(planRender({ ...base, pages: 1200, runEnd: 10 * minute })).toMatchObject({ decision: 'checkpoint' });
     // Too little time for a worthwhile portion: a fresh run renders.
     expect(planRender({ ...base, pages: 2051, runEnd: 3 * minute + 5_000, portions: true })).toMatchObject({ decision: 'checkpoint' });
     // Nothing fits: warn and render anyway.
@@ -94,7 +106,43 @@ describe('budget arithmetic', () => {
     expect(planRender({ ...base, pages: 2051, remaining: 40, runEnd: 18 * minute, portions: true, batched: true })).toMatchObject({ decision: 'batch', remaining: 40, estimate_ms: 16_000 });
     expect(planRender({ ...base, pages: 10, remaining: 10, runEnd: 30_000, portions: true, batched: true }).portion).toBe(MIN_RENDER_PORTION);
     // A local agent has only the step deadline.
-    expect(planRender({ ...base, pages: 5000, runEnd: Infinity, limit: RUN_LIMITS.agent })).toMatchObject({ decision: 'render', fresh_run_ms: expect.any(Number) });
+    expect(planRender({ ...base, pages: 5000, deadline: 90 * minute, runEnd: Infinity, limit: RUN_LIMITS.agent })).toMatchObject({ decision: 'render', fresh_run_ms: expect.any(Number) });
+  });
+
+  it('does not render in one run when the estimate fits only without the margin', () => {
+    // Just under the time left: the estimate alone (700 s of 769 s) would have said `render`.
+    const base = { pages: 2000, rate: { ms_per_page: 350, source: 'measured' }, now: 0, deadline: 6 * 60 * minute, runEnd: 769_000 + ARTIFACT_RESERVE_MS, limit: RUN_LIMITS.cloudflare };
+    const plan = planRender({ ...base, portions: true });
+    expect(plan).toMatchObject({ estimate_ms: 700_000, available_ms: 769_000, decision: 'batch' });
+    expect(plan.required_ms).toBe(875_000 + postRenderReserveMs(2000));
+    // The portion leaves Astro its time with the margin: portion × rate × margin ≤ available − post-render reserve.
+    expect(plan.portion! * 350 * RENDER_ESTIMATE_MARGIN).toBeLessThanOrEqual(769_000 - postRenderReserveMs(2000));
+    // With the margin it fits.
+    expect(planRender({ ...base, pages: 1000 })).toMatchObject({ decision: 'render' });
+  });
+
+  it('batches the incident build instead of rendering it in one run', () => {
+    // Workers Builds; the executor started at 0, rendering started 191 s later with 769 s left before the artifact reserve.
+    const limit = RUN_LIMITS.cloudflare, runEnd = runSafeEnd(limit, 0), base = { pages: 2043, now: 191_000, deadline: 6 * 60 * minute, runEnd, limit, freshOverheadMs: 191_000, portions: true };
+    // The coordinator of 0.3.130 sent the rate a smaller build measured, without its routes.
+    const plan = planRender({ ...base, rate: renderRate({ ms_per_page: 335, mode: 'full' }, { pages: 2043 }) });
+    expect(plan).toMatchObject({ ms_per_page: 400, rate_source: 'measured_smaller', estimate_ms: 817_200, available_ms: 769_000, decision: 'batch', portion: 1172 });
+    // Even trusting 335 ms a page, the margin makes it a portion.
+    expect(planRender({ ...base, rate: renderRate({ ms_per_page: 335, mode: 'full', routes: 2043 }, { pages: 2043 }) })).toMatchObject({ estimate_ms: 684_405, decision: 'batch', portion: 1400 });
+    // The next run renders the remaining 871 routes in one portion and completes.
+    expect(planRender({ ...base, remaining: 871, batched: true, rate: { ms_per_page: 400, source: 'measured_smaller' } }).portion).toBeGreaterThanOrEqual(871);
+    // After a render ran out of time the coordinator's floor halves the portion.
+    expect(planRender({ ...base, batched: true, rate: renderRate({ ms_per_page: 670, mode: 'full', after_timeout: true }) })).toMatchObject({ decision: 'batch', portion: 700 });
+  });
+
+  it('estimates what a fresh run spends before rendering', () => {
+    expect(freshRunOverheadMs()).toEqual({ ms: FRESH_RUN_OVERHEAD_MS, source: 'default' });
+    expect(freshRunOverheadMs({ mediaTotal: 1680 })).toEqual({ ms: FRESH_RUN_OVERHEAD_MS + 1680 * MEDIA_MATERIALIZATION_MS, source: 'media_estimate' });
+    expect(freshRunOverheadMs({ mediaTotal: 10, measuredMs: 250_000 })).toEqual({ ms: 250_000, source: 'measured' });
+    expect(freshRunOverheadMs({ mediaTotal: 1680, measuredMs: 60_000 }).source).toBe('media_estimate');
+    expect(measuredPreRenderMs({ phases: { source: 5_000, sandbox: 10_000, dependencies: 40_000, media: 400_000, extension_assets: 1_000, rendering: 600_000 }, media: { materialization_ms: 120_000 } })).toBe(176_000);
+    expect(measuredPreRenderMs({ phases: {} })).toBeNull();
+    expect(measuredPreRenderMs(undefined)).toBeNull();
   });
 
   it('describes the budget before a build', () => {
@@ -105,6 +153,21 @@ describe('budget arithmetic', () => {
     expect(large.message).toMatch(/split over about \d+ runs/);
     expect(buildTimeBudget({ provider: 'agent', pages: 5000 })).toMatchObject({ run_limit_ms: null, fits: true });
     expect(buildTimeBudget({ provider: 'github', pages: null })).toMatchObject({ run_limit_ms: 15 * minute, fits: null, estimated_render_ms: null });
+  });
+
+  it('does not say the incident build fits one run before publishing', () => {
+    const rate = renderRate({ ms_per_page: 335, mode: 'full' }, { pages: 2043 });
+    const budget = buildTimeBudget({ provider: 'cloudflare', pages: 2043, rate, mediaTotal: 1680 });
+    // Prepared media still costs every run time before rendering: 20 − 1 − (2 + 1680 × 50 ms) − 3 minutes.
+    expect(budget).toMatchObject({ fits: false, runs: 2, pre_render_ms: 204_000, pre_render_source: 'media_estimate', render_limit_ms: 756_000, estimated_render_ms: 817_200,
+      required_render_ms: Math.ceil(817_200 * RENDER_ESTIMATE_MARGIN) + postRenderReserveMs(2043) });
+    expect(budget.message).not.toMatch(/fits one run/);
+    expect(budget.message).toMatch(/split over about 2 runs/);
+    expect(budget.message).toMatch(/copies the 1680 prepared files/);
+    // Even at the rate the smaller build measured, it does not fit with the margin.
+    expect(buildTimeBudget({ provider: 'cloudflare', pages: 2043, rate: { ms_per_page: 335, source: 'measured' }, mediaTotal: 1680 }).fits).toBe(false);
+    // The last measured preparation counts when it was longer.
+    expect(buildTimeBudget({ provider: 'cloudflare', pages: 100, preRenderMs: 300_000 })).toMatchObject({ pre_render_ms: 300_000, pre_render_source: 'measured', render_limit_ms: 11 * minute, fits: true });
   });
 
   it('counts frozen pages inline and in per-record files', () => {

@@ -409,9 +409,13 @@ export function publicationPageCount(publicationJson) {
   } catch { return 0; }
 }
 
-/** The previous build's measured rendering rate the coordinator sends with a claim, or null. */
+/**
+ * The previous build's measured rendering rate the coordinator sends with a claim, or null:
+ * with the routes it measured, or marked `after_timeout` when it is the coordinator's floor after a render ran out of time.
+ */
 export const claimedRenderRate = value => value && typeof value === 'object' && Number.isSafeInteger(value.ms_per_page) && value.ms_per_page > 0 && value.ms_per_page <= 60_000
-  ? { ms_per_page: value.ms_per_page, mode: value.mode === 'partial' ? 'partial' : 'full' } : null;
+  ? { ms_per_page: value.ms_per_page, mode: value.mode === 'partial' ? 'partial' : 'full',
+    ...(Number.isSafeInteger(value.routes) && value.routes > 0 ? { routes: value.routes } : {}), ...(value.after_timeout === true ? { after_timeout: true } : {}) } : null;
 
 /** The log line for a render that is not expected to fit even a fresh run. The estimate alone never fails a build. */
 export function renderBudgetWarning(plan, limit) {
@@ -1068,8 +1072,8 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
       // a coordinator that keeps render checkpoints and a frozen renderer that renders them.
       const checkpoints = job.kind === 'publication' && job.render_checkpoint_supported === true;
       const progress = checkpoints && Number.isSafeInteger(job.render_progress?.remaining) ? job.render_progress : null;
-      const plan = planRender({ pages: publicationPageCount(files['publication.json']), remaining: progress?.remaining ?? null,
-        rate: renderRate(claimedRenderRate(job.render_rate), { cacheAvailable: cacheTransfer === 'downloaded' }),
+      const pages = publicationPageCount(files['publication.json']);
+      const plan = planRender({ pages, remaining: progress?.remaining ?? null, rate: renderRate(claimedRenderRate(job.render_rate), { pages }),
         now: Date.now(), deadline: job.deadline, runEnd, limit: runLimit, batched: Boolean(progress),
         portions: checkpoints && job.render_batching !== false && Boolean(files['scripts/build.mjs']?.includes('TYPEROLL_RENDER_PORTION')),
         freshOverheadMs: Math.max(0, Date.now() - startedAt - mediaPreparationMs) });
