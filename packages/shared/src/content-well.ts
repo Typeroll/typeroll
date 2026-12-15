@@ -1,4 +1,5 @@
-import { PAGE_BLOCK_WIDTH_RENDER_VERSION, SECTION_AFTER_BAND_RENDER_VERSION } from './render-version.js';
+import { CARD_PADDING_V36 } from './block-defaults.js';
+import { HEADING_WRAP_RENDER_VERSION, KEYBOARD_FOCUS_RING_RENDER_VERSION, PAGE_BLOCK_WIDTH_RENDER_VERSION, SECTION_AFTER_BAND_RENDER_VERSION, SPACING_DEFAULTS_RENDER_VERSION } from './render-version.js';
 
 /** Shared geometry for static output and editor preview. Full-bleed sections
  * own their gutter; semantic sections such as field lists are ordinary content. */
@@ -167,8 +168,36 @@ function contentWellV33(css: string): string {
   return css.replace(PLAIN_SECTIONS_COLLAPSE, SECTION_AFTER_BAND_COLLAPSE);
 }
 
+/**
+ * Render version 36:
+ * - The shared card padding (--card-padding, used by post cards, testimonials,
+ *   pricing plans and audio players) follows the card's own width instead of
+ *   the screen: a percentage reads the width of the box the card sits in.
+ * - Headings in the page break between words, or inside a word only when it
+ *   is wider than its line (overflow-wrap break-word instead of anywhere).
+ * - Focus rings show after keyboard input only. The input-modality runtime
+ *   marks <html data-tr-input="pointer"> after a tap or click, and
+ *   "keyboard" after a key; while it says pointer, a focused element (moved
+ *   there by a script, such as a dialog that closes and returns focus) shows
+ *   no outline. Text fields keep theirs, and the keyboard ring is unchanged.
+ */
+const PAGE_HEADING_WRAP = ':where(.page-content) :is(h1,h2,h3,h4,h5,h6) { font-weight:600; overflow-wrap:anywhere; }';
+const POINTER_FOCUS = ':focus-visible:not(input,textarea,select,[contenteditable])';
+export const POINTER_FOCUS_RING_CSS = `/* After a tap or click, focus that a script moves shows no ring; after a key it does. Text fields keep theirs. */
+html[data-tr-input="pointer"] ${POINTER_FOCUS}, html[data-tr-input="pointer"] [data-block]:has(${POINTER_FOCUS}) { outline-color:transparent !important; }`;
+
+function contentWellV36(css: string): string {
+  if (!css.includes(PAGE_HEADING_WRAP)) throw new Error('contentWellCss: the page heading rule was not found');
+  return `${css.replace(PAGE_HEADING_WRAP, ':where(.page-content) :is(h1,h2,h3,h4,h5,h6) { font-weight:600; overflow-wrap:break-word; }')}
+/* A card's padding follows its own width: 12px on a narrow card, at most 24px. */
+:root { --card-padding:${CARD_PADDING_V36}; }
+${POINTER_FOCUS_RING_CSS}`;
+}
+if (SPACING_DEFAULTS_RENDER_VERSION !== HEADING_WRAP_RENDER_VERSION || SPACING_DEFAULTS_RENDER_VERSION !== KEYBOARD_FOCUS_RING_RENDER_VERSION) throw new Error('contentWellCss: the version 36 changes share one version');
+
 /** Preserve historical geometry; new versions consume the configurable scales. */
 export function contentWellCss(version: number): string {
+  if (version >= SPACING_DEFAULTS_RENDER_VERSION) return contentWellV36(contentWellCss(SPACING_DEFAULTS_RENDER_VERSION - 1));
   if (version >= SECTION_AFTER_BAND_RENDER_VERSION) return contentWellV33(contentWellCss(SECTION_AFTER_BAND_RENDER_VERSION - 1));
   if (version >= PAGE_BLOCK_WIDTH_RENDER_VERSION) return contentWellV31(contentWellCss(PAGE_BLOCK_WIDTH_RENDER_VERSION - 1));
   if (version < 10) return CONTENT_WELL_CSS;
