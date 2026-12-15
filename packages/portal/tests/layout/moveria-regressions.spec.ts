@@ -34,7 +34,7 @@ test('legacy prose spacing remains em-based and canonical pixel fields take prio
 
 test('a provider-blocked iframe has an explanation over it, outside the page flow', async ({ page }, info) => {
   await page.route('https://blocked.example.test/**', route => route.fulfill({ status: 200, headers: { 'Content-Security-Policy': "frame-ancestors 'none'" }, body: 'Restricted form' }));
-  await page.setContent(`<style>body{margin:8px}</style><iframe src="https://blocked.example.test/form" title="External form" style="display:block;width:300px;height:200px"></iframe><script>${previewEmbedHelpScript()}</script>`);
+  await page.setContent(`<style>body{margin:8px}</style><iframe src="https://blocked.example.test/form" title="External form" style="display:block;border:0;width:300px;height:200px"></iframe><script>${previewEmbedHelpScript()}</script>`);
   const help = page.locator('[data-preview-embed-help]');
   await expect(help.locator('summary')).toBeVisible();
   // The note does not move the embed: it keeps its published place and height.
