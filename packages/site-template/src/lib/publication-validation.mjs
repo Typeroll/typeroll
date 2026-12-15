@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createReadStream, readFileSync } from 'node:fs';
 import { externalRoutesError } from '../../../shared/src/external-routes.mjs';
+import { LINK_ISSUE_SEVERITY, POST_BUILD_LINK_CODE, linkTargetIssue } from '../../../shared/src/link-validation.mjs';
 import { robotsAllows } from './robots-policy.mjs';
 
 // Change with every change in validation semantics; never cache a prior verdict.
@@ -273,19 +274,21 @@ export function validatePublication({ files, publication, routes = [], sourceHas
       // Client-side filters and generated anchors are not new routes.
       if (!href.startsWith('#')) {
         const result = target(href, page.url);
-        const otherOwner = !result.invalid && !result.loop && !result.redirected && !result.external && !result.file ? externalRoutes.get(result.url.pathname) : undefined;
-        if (otherOwner) add('warning', 'external_route_owned_elsewhere', page, link, `Target ${result.url.pathname} is owned by ${otherOwner}; it was not checked in this artifact.`, 'Verify this exact public URL through the owning deployment.');
-        else if (demo && plannedTarget(result)) {
+        // The shared link rules decide; the report keeps its codes (POST_BUILD_LINK_CODE) and messages.
+        const owner = !result.invalid && !result.loop && !result.external && !result.file ? externalRoutes.get(result.url.pathname) : undefined;
+        const issue = linkTargetIssue(result, { demo, owner });
+        if (issue?.code === 'link_target_owned_elsewhere') add('warning', POST_BUILD_LINK_CODE[issue.code], page, link, `Target ${result.url.pathname} is owned by ${owner}; it was not checked in this artifact.`, 'Verify this exact public URL through the owning deployment.');
+        else if (issue?.code === 'link_target_planned') {
           // A demo links to pages that will be built later: one warning per planned path, not a failure.
           const planned = plannedPaths.get(result.url.pathname);
           if (planned) planned.pages.add(page.file);
           else {
-            add('warning', 'internal_target_planned', page, link, '', '');
+            add('warning', POST_BUILD_LINK_CODE[issue.code], page, link, '', '');
             plannedPaths.set(result.url.pathname, { warning: warnings.at(-1), pages: new Set([page.file]) });
           }
         }
-        else if (result.invalid || result.loop || (!result.external && !result.file)) add('error', 'internal_target_missing', page, link, `Broken internal target: ${href}`, 'Fix the link or create the intended route.');
-        else if (result.redirected) add('warning', 'internal_redirect', page, link, `Link redirects: ${href}`, 'Use the final destination where appropriate.');
+        else if (issue && LINK_ISSUE_SEVERITY[issue.code] === 'error') add('error', POST_BUILD_LINK_CODE[issue.code], page, link, `Broken internal target: ${href}`, 'Fix the link or create the intended route.');
+        else if (issue?.code === 'link_redirected') add('warning', POST_BUILD_LINK_CODE[issue.code], page, link, `Link redirects: ${href}`, 'Use the final destination where appropriate.');
       }
       const { images, name } = linkAccessibleName(link, all);
       if (images.length && !name) add('error', 'image_link_unnamed', page, link, `Image link has no accessible name: ${href}`, 'Supply meaningful image alt, image_alt_field, or a card title.');
