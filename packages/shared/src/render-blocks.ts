@@ -644,7 +644,8 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
     // The machine-readable date is always the card's own date, never block data.
     compiled.flatData.date_iso = compiled.flatData.date ?? '';
     if (resolveRenderVersion(options.renderVersion) >= 14 && compiled.flatData.date) {
-      compiled.flatData.date = formatDisplayDate(compiled.flatData.date, options.context?.page?.language ?? options.context?.site?.language, options.context?.site?.date_format);
+      const language = options.context?.page?.language ?? options.context?.site?.language;
+      compiled.flatData.date = formatDisplayDate(compiled.flatData.date, language, postCardDateFormat(options.context?.site?.date_format, language, resolveRenderVersion(options.renderVersion)));
     }
   }
   if (effectiveBlock.type === 'core/site_field') {
@@ -1984,6 +1985,18 @@ function contextString(
   const selected = item && selectedField ? item[selectedField] : undefined;
   const value = selected ?? data[valueKey];
   return typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+}
+
+/**
+ * Date format of a post card. From render version 36 a Swedish card without
+ * a site date_format writes the month in full ("3 april 2027"): the short
+ * Swedish month ("3 apr. 2027") read as an abbreviation on a card. A site
+ * date_format always wins.
+ */
+export function postCardDateFormat(siteFormat: unknown, language: unknown, renderVersion: number): unknown {
+  if (String(siteFormat ?? '').trim()) return siteFormat;
+  if (renderVersion >= LONG_MONTH_DATE_RENDER_VERSION && /^sv(-|$)/i.test(String(language ?? '').trim())) return 'long';
+  return siteFormat;
 }
 
 function preparePostCardData(
