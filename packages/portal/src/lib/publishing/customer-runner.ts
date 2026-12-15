@@ -46,7 +46,8 @@ import { probePublication } from '../deploy/availability';
 import type { EnqueueArgs, DeployRunOutcome } from '../deploy/queue';
 import { preparePagesDomain, applyPreparedTraffic, validationWindowAllowed, findZone } from './domain-provider';
 import { hostPointsAtProject, observePagesDomain, pagesDomainIssue, type PagesDomainIssue, type PagesDomainObservation } from './pages-domain-status';
-import { assertDryRunValidation, finishDryRun, publicationLanguageWarnings } from './dry-run-validation';
+import { finishDryRun, publicationLanguageWarnings } from './dry-run-validation';
+import { assertPublicationGate, publicationGate, publicationLinkReport, type PublicationGate } from './publication-link-gate';
 import { failureValidationIssues } from './validation-issues';
 import { demoPlannedLinkWarnings } from './demo-planned-links';
 import { publicationCookieReopenWarnings, publicationMenuWarnings, publicationSiteFieldWarnings, publicationSnippetWarnings, publicationGlobalBlockWarnings, publicationLiveListWarnings } from './content-preflight';
@@ -541,6 +542,8 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       const redirectHosts = args.versionId === 'main' && domains.desired.website_host === host ? domains.desired.redirect_hosts ?? [] : [];
       let frozen: Record<string, any>;
       let markupWarnings: string[] = [];
+      // A domain change republishes the last publication's content, which already passed validation.
+      let gate: PublicationGate = { errors: [], warnings: [], job: {} };
       if (job.publication_intent === 'domain_prepare') {
         if (!prior) throw new ConnectionError('The last public snapshot is missing. Publish the site before preparing domains.', 409);
         frozen = structuredClone(prior);
@@ -571,6 +574,11 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
           noindex: args.versionId !== 'main' || host === fallbackHost, coreBlockTypes: CORE_BLOCK_TYPES,
           sharedPreview: args.versionId !== 'main',
         }));
+        // The pre-build gate: before derivations, media preparation and any build, refuse what the build's
+        // validator would refuse, with every finding at once. Dry runs run the same gate.
+        gate = await measurePublicationStep('source_validate', async () => publicationGate({ frozenPages: frozen.pages ?? [],
+          links: publicationLinkReport({ host, site, resolved }) }));
+        assertPublicationGate(gate);
         // Project first: private fields, provenance and drafts must not reach a provider.
         const content = { version_id: resolved.versionId, pages: frozen.pages, content_types: frozen.contentTypes };
         const providers = await measurePublicationStep('derivation_prepare', () => derivationProvidersFor(args.orgId, args.siteId, publicRuntime.extensions));
@@ -612,8 +620,8 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       const emptyFields = publicationEmptyFields(frozen);
       // A demo's links to pages not built yet: listed here too, so a dry run (which does not build) shows them.
       const plannedWarnings = job.publication_intent === 'domain_prepare' ? [] : await demoPlannedLinkWarnings({ store, orgId: args.orgId, siteId: args.siteId, versionId: args.versionId, site, trailingSlash: frozen.settings?.trailing_slash });
-      const warnings = [...mapped.warnings, ...markupWarnings, ...plannedWarnings, ...publicationLanguageWarnings(frozen), ...publicationCookieReopenWarnings(frozen), ...publicationMenuWarnings(frozen), ...publicationSiteFieldWarnings(frozen), ...publicationGlobalBlockWarnings(frozen), ...publicationSnippetWarnings(frozen), ...publicationLiveListWarnings(frozen), ...publicationDemoMediaWarnings(mapped.sourceMedia), ...publicationPlaceholderWarnings(frozen), ...emptyFields.warnings];
-      if (warnings.length) await store.updateDoc(jobPath, { warnings, ...emptyFields.job });
+      const warnings = [...mapped.warnings, ...markupWarnings, ...plannedWarnings, ...gate.warnings, ...publicationLanguageWarnings(frozen), ...publicationCookieReopenWarnings(frozen), ...publicationMenuWarnings(frozen), ...publicationSiteFieldWarnings(frozen), ...publicationGlobalBlockWarnings(frozen), ...publicationSnippetWarnings(frozen), ...publicationLiveListWarnings(frozen), ...publicationDemoMediaWarnings(mapped.sourceMedia), ...publicationPlaceholderWarnings(frozen), ...emptyFields.warnings];
+      if (warnings.length) await store.updateDoc(jobPath, { warnings, ...emptyFields.job, ...gate.job });
       // Compare the exact media records frozen into the manifest, without a second datastore read.
       // A domain change republishes the prior content at new addresses: it keeps that fingerprint with
       // only its addresses replaced, so the next comparison has a baseline. Clearing authored noindex
@@ -704,7 +712,6 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       frozen.publication_id = digest(JSON.stringify(stable));
       if (args.dryRun) {
         await measurePublicationStep('source_tree', () => publicationSourceTree(frozen));
-        assertDryRunValidation(frozen.pages ?? []);
         await finishDryRun(store, jobPath, args, 'source verified (dry-run, no Git push)', contentCutoff);
         terminal = true; return 'ran';
       }
