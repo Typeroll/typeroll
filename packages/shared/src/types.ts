@@ -1428,6 +1428,13 @@ export interface FieldDefinition {
    * Requires `responsive: true`. See docs/responsive-blocks.md.
    */
   responsive_css?: Record<string, string>;
+  /**
+   * Core blocks only: a `responsive_css` map that replaces `responsive_css`
+   * from a render version on, so a change to the per-breakpoint declarations
+   * leaves pages published on an older version unchanged. The last entry
+   * whose `from` the render version reaches applies.
+   */
+  responsive_css_versions?: Array<{ from: number; css: Record<string, string> }>;
 }
 
 export type BlockCategory = 'layout' | 'content' | 'media' | 'custom';

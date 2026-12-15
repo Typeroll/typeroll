@@ -2611,6 +2611,7 @@ function compileResponsiveData(
     // --{field} var. The mobile baseline is still surfaced inline so the
     // block's own baseline rule handles it; only the deltas need overriding.
     if (field.responsive_css) {
+      const cssMap = [...(field.responsive_css_versions ?? [])].reverse().find(entry => version >= entry.from)?.css ?? field.responsive_css;
       let prevTok: unknown = undefined;
       for (const bp of bps) {
         const v = resolveResponsive(raw as never, bp);
@@ -2618,7 +2619,7 @@ function compileResponsiveData(
         if (bp === 'mobile') {
           flatData[field.name] = v;
         } else if (v !== prevTok) {
-          const decls = sanitizeCssDeclarations(field.responsive_css[String(v)] ?? '');
+          const decls = sanitizeCssDeclarations(cssMap[String(v)] ?? '');
           if (decls) {
             mappedCss[bp] = (mappedCss[bp] ?? '') + decls;
             hasOverrides = true;

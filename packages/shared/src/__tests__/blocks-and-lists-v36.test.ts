@@ -158,3 +158,30 @@ describe('empty bound values and conditions (render version 36)', () => {
     expect(list(36)).not.toContain('>B<');
   });
 });
+
+describe('hero aspect ratio per screen width (render version 36)', () => {
+  const hero = (layout: string): Block => ({ id: 'h1', type: 'core/hero', data: {
+    heading: 'Hi', image: '/a.jpg', layout, aspect_ratio: { mobile: 'auto', desktop: '16:9' } } });
+  const css = (version: number) => collectBlockAssets([hero('split-left')], registry, { renderVersion: version }).css;
+
+  it('set before render version 36 the wider ratio on the whole section', () => {
+    expect(render(hero('split-left'), 35)).toContain('aspect-ratio:16/9;');
+  });
+
+  it('passes the ratio as a variable that shapes a split hero\'s image', () => {
+    const html = render(hero('split-left'), 36);
+    expect(html).not.toMatch(/\{[^}]*aspect-ratio:16\/9/);
+    expect(html).toContain('--hero-aspect:16/9;--hero-aspect-fit:var(--hero-fit, cover);');
+    expect(css(36)).toContain('[data-block="hero"]:not([data-layout="full-image"])[data-aspect="auto"] .block-hero-media img { aspect-ratio:var(--hero-aspect, auto);');
+    expect(css(36)).toMatch(/\[data-block="hero"\]:not\(\[data-layout="full-image"\]\)\[data-aspect\] \{ aspect-ratio:auto; \}/);
+  });
+
+  it('keeps a full-image hero\'s ratio on the whole section', () => {
+    expect(render(hero('full-image'), 36)).toContain('--hero-aspect:16/9;');
+    expect(css(36)).toContain('[data-block="hero"][data-layout="full-image"][data-aspect="auto"] { aspect-ratio:var(--hero-aspect, auto); }');
+  });
+
+  it('keeps the CSS of older versions', () => {
+    expect(css(35)).not.toContain('--hero-aspect');
+  });
+});

@@ -387,6 +387,7 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A Heading block whose text is empty, for example bound to a field that is empty on this record, renders nothing. Before, it wrote an empty heading element.',
       'An Image block without a picture, for example bound to an empty field, renders nothing. Before, it wrote an <img> without a source, which browsers show as a broken image.',
       'A condition (Show if, and a site\'s own conditional block types) may write a value as a binding, {{props.logo}} or {{item.logo}}, and a site\'s conditional block type uses the default of its condition field. Before, such a condition was always false, so the blocks inside never showed.',
+      'A hero\'s aspect ratio set per screen width shapes its image beside or above the text, as the phone value already did, and the whole hero only behind a full image. Before, a wider screen\'s ratio applied to the whole section, so a split hero was cut off or padded out.',
     ],
   },
 ];
@@ -441,6 +442,14 @@ export const RESPONSIVE_CHOICE_RENDER_VERSION = 36;
  * (render-blocks.ts, repeater branch).
  */
 export const REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION = 36;
+
+/**
+ * Render version where a hero's aspect ratio set per screen width shapes its
+ * image beside or above the text (and the whole hero only behind a full
+ * image), as the phone value has since HERO_IMAGE_ASPECT_RENDER_VERSION.
+ * Before, a wider screen's ratio applied to the whole section.
+ */
+export const HERO_RESPONSIVE_ASPECT_RENDER_VERSION = 36;
 
 /**
  * Render version from which a form fetches a per-page-view ticket, runs

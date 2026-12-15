@@ -76,7 +76,11 @@ Images use intrinsic height and `contain` by default. `core/image` and
 accepts `image_fit` and `image_aspect`, and `core/media_card` accepts `image_fit`.
 Choose a ratio plus `cover` only when cropping is intended. Hero `full-image` is
 an explicit background-cover layout; other hero layouts preserve the complete
-image. Test at 375, 768 and 1280px with the actual artwork.
+image. A hero's `aspect_ratio` shapes its image beside or above the text and
+the whole hero only in `full-image`; from render version 36 that also holds for
+a ratio set per screen width (`{ "mobile": "auto", "desktop": "16:9" }`),
+which before applied to the whole section. Test at 375, 768 and 1280px with
+the actual artwork.
 
 Navigation uses the same CSS and JavaScript boundary: through **1023px** it is a
 collapsible menu; from **1024px** links appear inline. Without JavaScript, links

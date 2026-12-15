@@ -15,7 +15,7 @@ import { tabs } from './tabs.js';
 // They render fine standalone too.
 
 import type { BlockType, FieldDefinition } from './types.js';
-import { blockOutputForVersion, CLICKABLE_CARDS_RENDER_VERSION, HERO_HEADING_ROLE_RENDER_VERSION, HERO_IMAGE_ASPECT_RENDER_VERSION, PLAIN_CARD_HOVER_RENDER_VERSION, POST_CARD_IMAGE_DEFAULTS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, TESTIMONIAL_SEPARATOR_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, CLICKABLE_CARDS_RENDER_VERSION, HERO_HEADING_ROLE_RENDER_VERSION, HERO_IMAGE_ASPECT_RENDER_VERSION, HERO_RESPONSIVE_ASPECT_RENDER_VERSION, PLAIN_CARD_HOVER_RENDER_VERSION, POST_CARD_IMAGE_DEFAULTS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, TESTIMONIAL_SEPARATOR_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION } from './render-version.js';
 import { CLICKABLE_CARD_CSS } from './clickable-cards.js';
 import { pixels, articleHeadingFields, focalPointFields, postCardImageSizing } from './presentation-fields.js';
 import { backgroundGradientField } from './surface-presentation.js';
@@ -2461,6 +2461,8 @@ readableFrom29(mediaCard, [['letter-spacing: 0.05em; opacity: 0.7; }', 'letter-s
   }];
 }
 
+const HERO_ASPECT_RATIOS: ReadonlyArray<[string, string]> = [['21:9', '21/9'], ['16:9', '16/9'], ['4:3', '4/3'], ['1:1', '1']];
+
 // Render version 31: beside or above the text, a hero's aspect ratio shapes
 // its image, cropped by image_fit and the focal point, and the hero is as tall
 // as its content. Before, the ratio applied to the whole section: 4:3 made a
@@ -2469,7 +2471,7 @@ readableFrom29(mediaCard, [['letter-spacing: 0.05em; opacity: 0.7; }', 'letter-s
 // ratio for the whole hero.
 {
   const split = '[data-block="hero"]:not([style*="--layout:full-image"])';
-  const ratios: Array<[string, string]> = [['21:9', '21/9'], ['16:9', '16/9'], ['4:3', '4/3'], ['1:1', '1']];
+  const ratios = HERO_ASPECT_RATIOS;
   hero.render_versions = [...(hero.render_versions ?? []), {
     from: HERO_IMAGE_ASPECT_RENDER_VERSION,
     styles: `${blockOutputForVersion(hero, HERO_IMAGE_ASPECT_RENDER_VERSION - 1).styles}
@@ -2550,6 +2552,31 @@ ${plain}:has(.block-postcard-link:active) ${titleLink},
 ${plain}:has(.block-postcard-link:focus-visible) ${titleLink} { text-decoration:underline;text-underline-offset:.15em; }
 /* A zooming image clips its frame, so the image link's focus ring is drawn inside the frame. */
 [data-block="post_card"][data-hover-box="false"][data-hover-zoom] .block-postcard-media > .block-postcard-link:focus-visible { outline-offset:-2px; }`,
+  }];
+}
+
+// Render version 36: an aspect ratio set per screen width shapes the hero's
+// image beside or above the text, like the phone value has since render
+// version 31. Before, a wider screen's ratio applied to the whole section, so
+// a split hero set to 16:9 on desktop was cut off or padded out. The ratio of
+// each width travels as --hero-aspect; a full-image hero reads it for the
+// section and a split hero for the image.
+{
+  const split = '[data-block="hero"]:not([style*="--layout:full-image"])';
+  const full = '[data-block="hero"][style*="--layout:full-image"]';
+  const ratios: Array<[string, string]> = [['auto', 'auto'], ...HERO_ASPECT_RATIOS];
+  const field = hero.schema.find(candidate => candidate.name === 'aspect_ratio');
+  if (!field?.responsive_css) throw new Error('tier1 render version 36: core/hero lacks its responsive aspect_ratio field');
+  field.responsive_css_versions = [{
+    from: HERO_RESPONSIVE_ASPECT_RENDER_VERSION,
+    css: Object.fromEntries(ratios.map(([token, ratio]) => [token, `--hero-aspect:${ratio};--hero-aspect-fit:${token === 'auto' ? 'contain' : 'var(--hero-fit, cover)'};`])),
+  }];
+  hero.render_versions = [...(hero.render_versions ?? []), {
+    from: HERO_RESPONSIVE_ASPECT_RENDER_VERSION,
+    styles: `${blockOutputForVersion(hero, HERO_RESPONSIVE_ASPECT_RENDER_VERSION - 1).styles}
+/* An aspect ratio set per screen width: the whole hero behind a full image, otherwise its image. */
+${ratios.map(([token, ratio]) => `${full}[data-aspect="${token}"] { aspect-ratio:var(--hero-aspect, ${ratio}); }`).join('\n')}
+${ratios.map(([token, ratio]) => `${split}[data-aspect="${token}"] .block-hero-media img { aspect-ratio:var(--hero-aspect, ${ratio}); object-fit:var(--hero-aspect-fit, ${token === 'auto' ? 'contain' : 'var(--hero-fit, cover)'}); object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }`).join('\n')}`,
   }];
 }
 
