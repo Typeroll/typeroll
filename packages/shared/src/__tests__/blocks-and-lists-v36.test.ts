@@ -3,7 +3,7 @@
  * effect, and gaps in custom (composed) block types and lists.
  */
 import { describe, it, expect } from 'vitest';
-import { buildCoreBlockRegistry, collectBlockAssets, defaultBreakpointWidths, renderBlock } from '../index.js';
+import { buildCoreBlockRegistry, collectBlockAssets, createPageSource, defaultBreakpointWidths, findPaginatedListing, renderBlock } from '../index.js';
 import type { Block, BlockType } from '../types.js';
 
 const registry = buildCoreBlockRegistry();
@@ -248,5 +248,36 @@ describe('post card date of a listed Page (render version 36)', () => {
     const list: Block = { id: 'l1', type: 'core/page_list', data: { content_type: 'post', show_date: true } };
     expect(render(list, 35, { pageSource })).toContain('datetime=""');
     expect(render(list, 36, { pageSource })).toContain('datetime="2026-03-01"');
+  });
+});
+
+describe('several filter values and their order (render version 36)', () => {
+  const pages = [
+    { id: 'a', title: 'Alpha', tier: 'silver' }, { id: 'b', title: 'Beta', tier: 'gold' },
+    { id: 'c', title: 'Gamma', tier: 'bronze' }, { id: 'd', title: 'Delta', tier: 'gold' },
+  ];
+  const pageSource = createPageSource([{ id: 'partner', name: 'partner', label_singular: 'Partner', label_plural: 'Partners',
+    fields: [{ name: 'tier', type: 'select', label: 'Tier', options: ['gold', 'silver', 'bronze'] }], created_at: '' } as never],
+  pages.map(page => ({ id: page.id, title: page.title, slug: page.id, status: 'published', content_type: 'partner', fields: { tier: page.tier }, content_mode: 'blocks', blocks: [] })) as never);
+  const list = (extra: Record<string, unknown>): Block => ({ id: 'f1', type: 'core/repeater', data: {
+    source_type: 'pages', content_type: 'partner', item_block: 'core/post_card', filter_field: 'tier', sort_by: 'title', sort_order: 'asc', ...extra } });
+  const titles = (html: string) => [...html.matchAll(/class="block-postcard-title">(?:<a[^>]*>)?<span>(\w+)<\/span>/g)].map(match => match[1]);
+
+  it('lists Pages with any of the values', () => {
+    expect(titles(render(list({ filter_values: ['gold', 'silver'] }), 36, { pageSource }))).toEqual(['Alpha', 'Beta', 'Delta']);
+  });
+
+  it('orders them by the values, sorted within each value', () => {
+    expect(titles(render(list({ filter_values: ['gold', 'silver'], order_by_filter_values: true }), 36, { pageSource }))).toEqual(['Beta', 'Delta', 'Alpha']);
+  });
+
+  it('keeps the single filter value before render version 36', () => {
+    expect(titles(render(list({ filter_value: 'bronze', filter_values: ['gold'] }), 35, { pageSource }))).toEqual(['Gamma']);
+  });
+
+  it('counts archive pages with the values', () => {
+    const paged = list({ filter_values: ['gold'], paginate: 1 });
+    expect(findPaginatedListing([paged], registry, 36)?.filter_values).toEqual(['gold']);
+    expect(findPaginatedListing([paged], registry, 35)?.filter_values).toBeUndefined();
   });
 });

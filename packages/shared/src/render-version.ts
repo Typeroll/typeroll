@@ -391,6 +391,7 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A grid list (List, Logo cloud) takes a minimum item width (min_item_width_px): a narrow column or screen shows fewer columns once items would be narrower. Without it the default for the item block applies as before.',
       'Navigation links take a row gap (row_gap_px) apart from the gap, for links that wrap onto more rows or stand in a column.',
       'A post card in a list of Pages shows the Page\'s publication date: the date field defaults to date_published. Before, it defaulted to published_at, which no Page has, so the date stayed empty unless the field was set.',
+      'A list of Pages can show the records with any of several values of its filter field (filter_values) and, optionally, in the order of those values (order_by_filter_values), so one list can hold, for example, gold partners followed by silver partners.',
     ],
   },
 ];
@@ -475,6 +476,13 @@ export const NAVIGATION_ROW_GAP_RENDER_VERSION = 36;
  * matched no Page, so a card in a list of Pages showed no date.
  */
 export const POST_CARD_DATE_FIELD_RENDER_VERSION = 36;
+
+/**
+ * Render version where a list of Pages filters on several values of its
+ * filter field (`filter_values`, any of them) and can order its Pages by
+ * those values (`order_by_filter_values`).
+ */
+export const LIST_FILTER_VALUES_RENDER_VERSION = 36;
 
 /**
  * Render version from which a form fetches a per-page-view ticket, runs

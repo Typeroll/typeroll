@@ -8,7 +8,7 @@ import { pixels } from './presentation-fields.js';
 // with curated defaults — see `BlockType.expand_to`.
 
 import type { BlockType, FieldDefinition } from './types.js';
-import { blockOutputForVersion, EMPTY_BLOCKS_HIDDEN_RENDER_VERSION, LIST_MIN_ITEM_WIDTH_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, EMPTY_BLOCKS_HIDDEN_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, LIST_MIN_ITEM_WIDTH_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION } from './render-version.js';
 import { LIST_LIVE_FIELD } from './live-list.js';
 import { LIST_DATE_FIELDS, LIST_FILTER_FIELDS } from './list-view.js';
 import { CAROUSEL_RUNTIME, CAROUSEL_RUNTIME_V14 } from './block-media.js';
@@ -24,6 +24,14 @@ const REPEATER_EMPTY_ALIGN_CSS = `[data-block="repeater"] > .tr-repeater-empty {
 const ISO_EPOCH = '1970-01-01T00:00:00Z';
 
 // ─── The primitive ──────────────────────────────────────────────────────
+
+/** Render version 36: a list of Pages shows any of several values of its filter field, optionally in that order. */
+const LIST_FILTER_VALUES_FIELDS: FieldDefinition[] = [
+  { name: 'filter_values', type: 'list_simple', label: 'Filter values (any of)', min_render_version: LIST_FILTER_VALUES_RENDER_VERSION,
+    help: 'Pages whose filter field has any of these values. Replaces the single filter value.' },
+  { name: 'order_by_filter_values', type: 'boolean', label: 'Order by the filter values', min_render_version: LIST_FILTER_VALUES_RENDER_VERSION,
+    help: 'Pages with the first value come first, then the second, and so on; the sort orders Pages within a value. Pinned Pages still come first.' },
+];
 
 /**
  * `core/repeater` — generic looping container. Power users (and the AI
@@ -74,6 +82,7 @@ const repeater: BlockType = {
     { name: 'sort_order', type: 'select', label: 'Sort direction', options: ['', 'asc', 'desc'], default: '' },
     { name: 'filter_field', type: 'text', label: 'Filter on field' },
     { name: 'filter_value', type: 'text', label: 'Filter value' },
+    ...LIST_FILTER_VALUES_FIELDS,
     { name: 'pinned_ids', type: 'list_simple', label: 'Pinned item ids' },
     { name: 'group_by', type: 'text', label: 'Group by field' },
     { name: 'group_sort_order', type: 'select', label: 'Group order', options: ['asc', 'desc'], default: 'asc' },
@@ -468,6 +477,7 @@ const collectionList: BlockType = {
     { name: 'sort_order', type: 'select', label: 'Sort direction', options: ['', 'asc', 'desc'], default: '' },
     { name: 'filter_field', type: 'text', label: 'Filter field' },
     { name: 'filter_value', type: 'text', label: 'Filter value' },
+    ...LIST_FILTER_VALUES_FIELDS,
     { name: 'item_block', type: 'block_type_ref', label: 'Item block', default: 'core/post_card' },
     { name: 'item_overrides', type: 'object', label: 'Item field mapping', fields: [
       { name: 'title_field', type: 'text', label: 'Title field', default: 'title' },

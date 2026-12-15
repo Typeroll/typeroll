@@ -87,7 +87,7 @@ import { countBlockH1s, demoteBodyH1s, normalizePageH1s } from './page-heading-p
 import { renderFieldList } from './field-list.js';
 import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
 import { clickableCardContent } from './clickable-cards.js';
-import { BLOCK_ROOT_NAME_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, COMPOSED_BLOCK_LAYOUT_RENDER_VERSION, CONDITION_BINDINGS_RENDER_VERSION, EMPTY_HEADING_HIDDEN_RENDER_VERSION, EMPTY_IMAGE_HIDDEN_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { BLOCK_ROOT_NAME_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, COMPOSED_BLOCK_LAYOUT_RENDER_VERSION, CONDITION_BINDINGS_RENDER_VERSION, EMPTY_HEADING_HIDDEN_RENDER_VERSION, EMPTY_IMAGE_HIDDEN_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { FEATURED_IMAGE_ASPECTS } from './template-blocks.js';
 import { styleElementText } from './custom-css.js';
 import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, type GlobalBlockSource } from './reusable-blocks.js';
@@ -213,6 +213,8 @@ export interface RenderBlocksOptions {
     sort_order?: 'asc' | 'desc';
     filter_field?: string;
     filter_value?: string;
+    filter_values?: string[];
+    order_by_filter_values?: boolean;
     pinned_ids?: string[];
     exclude_id?: string;
   }) => Record<string, unknown>[];
@@ -1186,6 +1188,8 @@ function renderRepeater(
       ? data.filter_field : inherited?.field;
     let filterValue = typeof data.filter_value === 'string' && data.filter_value !== undefined
       ? data.filter_value : inherited?.value;
+    // Render version 36: several values of the filter field, any of which a Page may have.
+    const filterValues = listFilterValues(data, options.renderVersion);
     // From version 14 a list of ordinary pages with no filter and no chosen pages lists the
     // current page's children, so a section index does not list Home, Contact and every other page.
     const generic = !data.content_type || data.content_type === 'page';
@@ -1205,6 +1209,7 @@ function renderRepeater(
       sort_order: data.sort_order === 'asc' || data.sort_order === 'desc' ? data.sort_order : undefined,
       filter_field: childrenOf ? 'parent' : filterField,
       filter_value: filterValue,
+      ...(filterValues && !childrenOf && filterField === data.filter_field ? { filter_values: filterValues, ...(data.order_by_filter_values === true ? { order_by_filter_values: true } : {}) } : {}),
       pinned_ids: Array.isArray(data.pinned_ids) ? (data.pinned_ids as string[]) : undefined,
     });
     // A combination page carries more than one filter; apply the remainder
@@ -3248,6 +3253,13 @@ export function fnv1aHex(input: string): string {
   return h.toString(16).padStart(8, '0');
 }
 
+/** A list's `filter_values` from render version 36: nonempty strings, or none. */
+function listFilterValues(data: Record<string, unknown>, renderVersion: number | undefined): string[] | undefined {
+  if (resolveRenderVersion(renderVersion) < LIST_FILTER_VALUES_RENDER_VERSION || !Array.isArray(data.filter_values)) return undefined;
+  const values = data.filter_values.filter((value): value is string => typeof value === 'string' && value !== '');
+  return values.length ? values : undefined;
+}
+
 /** A collection listing with `paginate` set — what archive route
  *  generation needs from a page's block tree. */
 export interface PaginatedListing {
@@ -3257,6 +3269,7 @@ export interface PaginatedListing {
   sort_order?: 'asc' | 'desc';
   filter_field?: string;
   filter_value?: string;
+  filter_values?: string[];
 }
 
 /**
@@ -3270,6 +3283,7 @@ export interface PaginatedListing {
 export function findPaginatedListing(
   blocks: Block[],
   registry: RenderBlocksOptions['registry'],
+  renderVersion?: number,
 ): PaginatedListing | null {
   for (const b of blocks) {
     const bt = getRegistryEntry(registry, b.type);
@@ -3286,11 +3300,12 @@ export function findPaginatedListing(
         sort_order: data.sort_order === 'asc' || data.sort_order === 'desc' ? data.sort_order : undefined,
         filter_field: typeof data.filter_field === 'string' ? data.filter_field : undefined,
         filter_value: typeof data.filter_value === 'string' ? data.filter_value : undefined,
+        ...(typeof data.filter_field === 'string' && data.filter_field && listFilterValues(data, renderVersion) ? { filter_values: listFilterValues(data, renderVersion) } : {}),
       };
     }
     const nested =
-      (b.children && findPaginatedListing(b.children, registry)) ||
-      (b.slots ?? []).map((s) => findPaginatedListing(s, registry)).find(Boolean);
+      (b.children && findPaginatedListing(b.children, registry, renderVersion)) ||
+      (b.slots ?? []).map((s) => findPaginatedListing(s, registry, renderVersion)).find(Boolean);
     if (nested) return nested;
   }
   return null;
