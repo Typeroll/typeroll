@@ -208,3 +208,21 @@ describe('minimum item width of a grid list (render version 36)', () => {
     expect(render(list('core/repeater'), 36)).not.toContain('min_item_width');
   });
 });
+
+describe('row gap of navigation links (render version 36)', () => {
+  const nav = (extra: Record<string, unknown>): Block => ({ id: 'n1', type: 'core/navigation_links', data: {
+    direction: 'row', links: [{ label: 'A', href: '/a' }, { label: 'B', href: '/b' }], gap_px: 24, ...extra } });
+
+  it('sets the space between rows apart from the gap', () => {
+    const html = render(nav({ row_gap_px: 4 }), 36);
+    expect(html).toMatch(/data-block="navigation_links"[^>]*--row_gap_px:4px/);
+    expect(html).toMatch(/data-block="navigation_links"[^>]*data-row-gap-px/);
+    const css = collectBlockAssets([nav({ row_gap_px: 4 })], registry, { renderVersion: 36 }).css;
+    expect(css).toContain('[data-block="navigation_links"][data-row-gap-px] { row-gap:var(--row_gap_px); }');
+  });
+
+  it('leaves links without it, and older versions, unchanged', () => {
+    expect(render(nav({}), 36)).toBe(render(nav({}), 35));
+    expect(render(nav({ row_gap_px: 4 }), 35)).not.toContain('row_gap');
+  });
+});

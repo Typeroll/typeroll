@@ -389,6 +389,7 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A condition (Show if, and a site\'s own conditional block types) may write a value as a binding, {{props.logo}} or {{item.logo}}, and a site\'s conditional block type uses the default of its condition field. Before, such a condition was always false, so the blocks inside never showed.',
       'A hero\'s aspect ratio set per screen width shapes its image beside or above the text, as the phone value already did, and the whole hero only behind a full image. Before, a wider screen\'s ratio applied to the whole section, so a split hero was cut off or padded out.',
       'A grid list (List, Logo cloud) takes a minimum item width (min_item_width_px): a narrow column or screen shows fewer columns once items would be narrower. Without it the default for the item block applies as before.',
+      'Navigation links take a row gap (row_gap_px) apart from the gap, for links that wrap onto more rows or stand in a column.',
     ],
   },
 ];
@@ -458,6 +459,12 @@ export const HERO_RESPONSIVE_ASPECT_RENDER_VERSION = 36;
  * for its item block.
  */
 export const LIST_MIN_ITEM_WIDTH_RENDER_VERSION = 36;
+
+/**
+ * Render version where a list of navigation links takes a row gap of its
+ * own, `row_gap_px`, apart from `gap_px`.
+ */
+export const NAVIGATION_ROW_GAP_RENDER_VERSION = 36;
 
 /**
  * Render version from which a form fetches a per-page-view ticket, runs
