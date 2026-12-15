@@ -120,6 +120,12 @@ describe('block part styles over the v1 API', () => {
     expect(((await pale.json()) as { code: string }).code).toBe('part_style_contrast');
     const dark = await call(blocksRoute(), 'PATCH', blocksUrl, blocksParams, token, { block_id: 'hero', data: { background: '#111111', part_styles: { eyebrow: 'pale-text' } } });
     expect(dark.status).toBe(200);
+    // A palette colour name is measured as the site's colour, not as the white page.
+    const named = await call(blocksRoute(), 'PATCH', blocksUrl, blocksParams, token, { block_id: 'hero', data: { background: 'primary' } });
+    expect(named.status).toBe(200);
+    const light = await call(blocksRoute(), 'PATCH', blocksUrl, blocksParams, token, { block_id: 'hero', data: { background: 'surface' } });
+    expect(light.status).toBe(400);
+    expect(((await light.json()) as { code: string }).code).toBe('part_style_contrast');
     // add_block runs the same check.
     const added = await call(blocksRoute(), 'POST', blocksUrl, blocksParams, token, { block: { type: 'core/hero', data: { heading: 'Again', part_styles: { eyebrow: 'pale-text' } } } });
     expect(added.status).toBe(400);

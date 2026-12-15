@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { checkCustomCss, styleElementText } from '../index.js';
+import { checkCustomCss, cssOutsideRules, styleElementText } from '../index.js';
 
 const codes = (css: string) => checkCustomCss(css).map(p => `${p.severity}:${p.code}:${p.line}`);
 
@@ -34,6 +34,19 @@ describe('checkCustomCss', () => {
     const problems = checkCustomCss('@import url("x.css");\n.hero .block-heading-text { color: red }\n@media (min-width: 1px) { [data-block="prose"] p { margin: 0 } }\n.fine { color: red }');
     expect(problems.map(p => `${p.code}:${p.line}`)).toEqual(['import:1', 'platform_selector:2', 'platform_selector:3']);
     expect(problems[1].message).toContain('named style');
+  });
+});
+
+describe('cssOutsideRules', () => {
+  it('returns the text outside any rule, which browsers drop', () => {
+    expect(cssOutsideRules('color: red; padding: 4px')).toEqual(['color: red', 'padding: 4px']);
+    expect(cssOutsideRules('@media (min-width: 768px) { color: red; }')).toEqual(['color: red']);
+    expect(cssOutsideRules('.a { color: red; }\nmargin: 0;')).toEqual(['margin: 0']);
+  });
+
+  it('is empty when every declaration is inside a rule', () => {
+    expect(cssOutsideRules('.a { color: red; padding: 4px }\n@media (min-width: 768px) { .a { color: blue } }\n@charset "utf-8";')).toEqual([]);
+    expect(cssOutsideRules('')).toEqual([]);
   });
 });
 

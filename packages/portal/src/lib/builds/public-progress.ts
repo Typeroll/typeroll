@@ -3,14 +3,39 @@ import { getStore } from '../datastore';
 import { buildTasksPath, buildAttemptLimit, type BuildTask } from './queue';
 import { describeBuildQueue, readQueueEntries } from './queue-state';
 import { buildInputPath, type BuildInput } from './state';
+import { withBuildProgressPhase } from './progress-phase';
 
-/** Read the exact task, never expose tokens or other sites' organization activity (the queue state counts other steps by kind only). */
-export async function publicationBuildProgress(org: string, site: string, job: DeployJob) {
-  const publication = (job as DeployJob & { git_publication?: { verification_task_key?: string; build_task_key?: string } }).git_publication;
+type PublicationJob = DeployJob & { git_publication?: { verification_task_key?: string | null; build_task_key?: string | null } | null };
+
+/** The job's current build step: its verification step once it has one, else its build. Only a task of this exact job. */
+async function publicationTask(org: string, site: string, job: DeployJob) {
+  const publication = (job as PublicationJob).git_publication;
   const key = publication?.verification_task_key ?? publication?.build_task_key;
   if (!key || !/^[a-f0-9]{64}$/.test(key)) return null;
   const task = await getStore().getDoc<BuildTask>(`${buildTasksPath(org)}/${key}`);
   if (!task || task.identity.org_id !== org || task.identity.site_id !== site || task.identity.job_id !== job.id || task.identity.version_id !== job.version_id) return null;
+  return { key, task };
+}
+
+/** Read the exact task, never expose tokens or other sites' organization activity (the queue state counts other steps by kind only). */
+export async function publicationBuildProgress(org: string, site: string, job: DeployJob) {
+  const found = await publicationTask(org, site, job);
+  return found ? buildProgressOf(org, job, found.key, found.task) : null;
+}
+
+/**
+ * A status read: the job with its phase and `coordinator_observed_at` following
+ * its build step (see progress-phase.ts), and that step's progress, from one
+ * read of the task, so the two never disagree in one response.
+ */
+export async function publicationStatus<T extends DeployJob>(org: string, site: string, job: T): Promise<{ job: T; build_progress: Awaited<ReturnType<typeof publicationBuildProgress>> }> {
+  const found = await publicationTask(org, site, job);
+  if (!found) return { job, build_progress: null };
+  return { job: withBuildProgressPhase(job, found.key, found.task), build_progress: await buildProgressOf(org, job, found.key, found.task) };
+}
+
+async function buildProgressOf(org: string, job: DeployJob, key: string, task: BuildTask) {
+  const publication = (job as PublicationJob).git_publication;
   // Media preparation runs in windows of about 12 minutes. A window that ends
   // with a saved checkpoint starts the next build run from that position, so
   // `attempt` also counts these planned continuations, not only retries.

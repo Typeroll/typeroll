@@ -190,6 +190,33 @@ describe('GET /preview/{siteId}/{slug}', () => {
     expect(leafOnly.status).toBe(404);
   });
 
+  it('shows the embed note in the review frame only, in the page language, and never in frame_url', async () => {
+    const { token } = await setup();
+    await seedPage('contact', { language: 'sv', html_content: '<p>Contact body</p>' });
+    const minted = await callRoute(
+      import('../../pages/api/v1/sites/[siteId]/preview-link'),
+      'POST',
+      `http://localhost/api/v1/sites/${SITE}/preview-link`,
+      { siteId: SITE },
+      { headers: bearer(token), body: { page_id: 'contact', include_frame_url: true } },
+    );
+    const { url, frame_url } = await minted.json() as { url: string; frame_url: string };
+    const t = new URL(url).searchParams.get('t')!;
+    const { previewBridgeId } = await import('../../lib/extensions/preview-shell');
+    const render = async (address: string) => (await callRoute(
+      import('../../pages/preview/[siteId]/[...slug]'), 'GET', address, { siteId: SITE, slug: 'contact' },
+    )).text();
+
+    // The review address's shell loads its frame with the scope's stable bridge.
+    const reviewFrame = await render(`http://localhost/preview/${SITE}/contact?t=${encodeURIComponent(t)}&frame=1&bridge=${previewBridgeId(`/preview/${SITE}`, t)}`);
+    expect(reviewFrame).toContain('data-preview-embed-help-runtime');
+    expect(reviewFrame).toContain('Externt innehåll i förhandsvisningen');
+    const bare = await render(frame_url.replace(/^https?:\/\/[^/]+/, 'http://localhost'));
+    expect(bare).toContain('Contact body');
+    expect(bare).not.toContain('data-preview-embed-help-runtime');
+    expect(bare).not.toContain('Externt innehåll');
+  });
+
   it('401 with no token', async () => {
     await setup();
     await seedPage('home', {});

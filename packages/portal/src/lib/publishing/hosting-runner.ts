@@ -41,6 +41,7 @@ import { readEngineConfiguration, type BuildProvider } from '../builds/state';
 import { schedulePublication, waitForBuild, waitForPublicationCondition } from '../scheduling/continuation';
 import { DerivationError, runBuildDerivations } from './build-derivation';
 import { ConnectionError } from './connections';
+import { failureValidationIssues } from './validation-issues';
 import { derivationApps, derivationReceipt } from './preview-derivation';
 import { derivationProvidersFor, publicationConfigDigest, publicationContentDigest } from './derivation-providers';
 import { getOrganizationDomains, getSiteDomains } from './domain-config';
@@ -383,9 +384,11 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       return await waitForPublicationCondition(jobPath, failedJob?.phase ?? 'provider');
     }
     const key = failedJob?.git_publication?.build_task_key;
+    let failedReport: BuildTask['seo_report'] | null = null;
     if (key) {
       const failedTask = await store.getDoc<BuildTask>(`${buildTasksPath(args.orgId)}/${key}`);
       if (failedTask?.seo_report) await store.updateDoc(jobPath, { seo_report: failedTask.seo_report });
+      failedReport = failedTask?.seo_report ?? null;
       if (!failedJob?.git_publication?.deployed) await new OrganizationBuildQueue().cancel(args.orgId, key);
     }
     const failure = { stage: failedJob?.phase ?? 'preparing the publication',
@@ -394,6 +397,7 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       ...(error instanceof ConnectionError && error.details?.build_diagnostic ? { diagnostic: error.details.build_diagnostic } : {}),
       ...(error instanceof ConnectionError && Array.isArray(error.details?.missing_media) ? { missing_media: error.details.missing_media, missing_media_total: error.details.missing_media_total } : {}),
       ...(error instanceof ConnectionError && Array.isArray(error.details?.missing_extension_markup) ? { missing_extension_markup: error.details.missing_extension_markup } : {}),
+      ...(error instanceof ConnectionError && error.code === 'publication_validation_failed' ? failureValidationIssues(error.details, failedReport) : {}),
       ...(error instanceof ConnectionError && error.details?.cloudflare_errors ? { provider: 'Cloudflare', provider_operation: error.details.operation, http_status: error.details.http_status } : {}) };
     const internal = failure.code === 'publication_internal_error' && error instanceof Error
       ? { error_name: error.name, error_message: redactFailureText(error.message) } : {};

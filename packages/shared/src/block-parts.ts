@@ -44,7 +44,7 @@
  */
 
 import type { BreakpointWidths } from './breakpoints.js';
-import type { TextUse } from './contrast.js';
+import { parseColor, type TextUse } from './contrast.js';
 import { closestFieldNames } from './closest-names.js';
 import { BUTTON_ROLE_DEFAULT_RENDER_VERSION, LATEST_RENDER_VERSION, OWN_PALETTE_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import {
@@ -52,6 +52,7 @@ import {
   STYLE_ELEMENT_ROLES,
   STYLE_ID_PATTERN,
   STYLE_TARGETS,
+  resolveStyleColor,
   styleContrastReport,
   styleRules,
   validateSiteStyle,
@@ -460,7 +461,20 @@ export function partTextUse(part: Pick<BlockPart, 'target' | 'decorative'>): Tex
   return part.target === 'heading' || part.target === 'button' ? 'content' : 'body';
 }
 
-const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
+/**
+ * The background an instance sets behind a part (its `background_field`), as
+ * the contrast check reads it: a colour or palette name as written, and
+ * `var(--color-primary)` as `primary`. Theme colour names and the site's own
+ * colour names resolve against the site palette when measured
+ * (`resolveStyleColor`), so `primary` is checked like its hex value. Undefined
+ * when the field is empty or transparent: the part's own background applies.
+ */
+export function partInstanceBackground(part: Pick<BlockPart, 'background_field'>, data?: Record<string, unknown>): string | undefined {
+  const value = part.background_field ? data?.[part.background_field] : undefined;
+  if (typeof value !== 'string' || !value.trim() || value.trim() === 'transparent') return undefined;
+  const variable = value.trim().match(/^var\(--color-([a-z][a-z0-9-]*)\s*(?:,[^)]*)?\)$/i);
+  return variable ? variable[1].toLowerCase().replaceAll('-', '_') : value.trim();
+}
 
 /**
  * Where a part's text sits, for `styleContrastReport({ surfaces })`: the
@@ -470,8 +484,7 @@ const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 export function partContrastSurface(type: Pick<BlockType, 'id'>, part: BlockPart, data?: Record<string, unknown>): StyleContrastSurface | null {
   const use = partTextUse(part);
   if (!use) return null;
-  const instanceBackground = part.background_field ? data?.[part.background_field] : undefined;
-  const background = typeof instanceBackground === 'string' && HEX.test(instanceBackground.trim()) ? instanceBackground.trim() : part.background;
+  const background = partInstanceBackground(part, data) ?? part.background;
   return { label: blockPartRef(type.id, part.name), use, ...(part.color ? { color: part.color } : {}), ...(background ? { background } : {}) };
 }
 
@@ -595,6 +608,13 @@ export function partStyleIssues(
     const surface = options.contrast && partContrastSurface(type, part, data);
     if (surface && options.contrast) {
       if (!surface.background && options.background) surface.background = options.background;
+      // A background the check cannot measure (a colour-mix, a colour the site lacks, a translucent one) is reported, not taken for the page.
+      const own = partInstanceBackground(part, data);
+      const measurable = own && parseColor(resolveStyleColor(own, options.contrast.colors, options.contrast.renderVersion));
+      if (own && !style.base.background && (!measurable || measurable[3] < 1)) {
+        warnings.push({ ...issue, code: 'part_style_contrast', message: `${path}: contrast not checked: the block's background "${own}" is not an opaque colour whose contrast can be measured. Use a hex colour or a colour of the site palette (such as primary) to have it checked.` });
+        continue;
+      }
       const report = styleContrastReport(style, options.contrast.colors, { renderVersion: options.contrast.renderVersion, surfaces: [surface], surfacesOnly: true });
       for (const message of report.errors) errors.push({ ...issue, code: 'part_style_contrast', message: `${path}: ${message}` });
       for (const message of report.warnings) warnings.push({ ...issue, code: 'part_style_contrast', message: `${path}: ${message}` });

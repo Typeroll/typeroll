@@ -31,10 +31,23 @@ export function DeployErrorView({ error, className }: { error: CustomerDeployErr
                     {count > 1 && ' When the same link is on several pages, it is usually in a menu, header or footer.'}
                   </span>
                 )}
+                {issue.others && issue.others.length > 0 && (
+                  <details className="deploy-error-view__more">
+                    <summary>Show the other {issue.others.length} {issue.others.length === 1 ? 'page' : 'pages'}</summary>
+                    <ul>
+                      {issue.others.map(page => (
+                        <li key={page.path}>{page.href ? <a href={page.href} title="Open this page in the editor">{page.path}</a> : page.path}</li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
               </li>
             );
           })}
         </ul>
+      )}
+      {(error.unlisted ?? 0) > 0 && (
+        <p className="deploy-error-view__unlisted">{error.unlisted} more {error.unlisted === 1 ? 'problem was' : 'problems were'} found. Fix these first; the next deploy lists the rest.</p>
       )}
       {error.technical && error.technical !== error.text && (
         <details className="deploy-error-view__technical">
@@ -49,6 +62,10 @@ export function DeployErrorView({ error, className }: { error: CustomerDeployErr
         .deploy-error-view a { color: inherit; text-decoration: underline; }
         .deploy-error-view__issues { margin: 0.4rem 0 0; padding-inline-start: 1.1rem; display: grid; gap: 0.4rem; }
         .deploy-error-view__pages { display: block; margin-top: 0.15rem; opacity: 0.9; }
+        .deploy-error-view__more { margin-top: 0.15rem; }
+        .deploy-error-view__more summary { cursor: pointer; }
+        .deploy-error-view__more ul { margin: 0.25rem 0 0; padding-inline-start: 1.1rem; }
+        .deploy-error-view__unlisted { margin-top: 0.4rem !important; }
         .deploy-error-view__technical { margin-top: 0.4rem; }
         .deploy-error-view__technical summary { cursor: pointer; opacity: 0.8; }
         .deploy-error-view__technical p { margin-top: 0.35rem; }

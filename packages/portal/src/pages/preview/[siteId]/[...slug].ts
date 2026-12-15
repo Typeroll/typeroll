@@ -109,6 +109,10 @@ export const GET: APIRoute = async ({ params, request }) => {
   }
   const bridgeId = url.searchParams.get('bridge') ?? '';
   if (!editor && !/^[0-9a-f-]{36}$/i.test(bridgeId)) return plain('<h1>Invalid preview frame</h1>', 400);
+  // The review shell loads its frame with the scope's stable bridge; any other
+  // bridge is a bare frame (preview-link frame_url) for screenshots and
+  // rendering checks, which shows the page only, without preview notes.
+  const bareFrame = !editor && bridgeId.toLowerCase() !== previewBridgeId(`/preview/${siteId}`, token!);
 
   // Link rewriting: keep clicks inside /preview/{siteId}/... AND carry the
   // same ?t= so the agent's browser hops between pages without re-auth.
@@ -146,6 +150,7 @@ export const GET: APIRoute = async ({ params, request }) => {
       allowScripts: !editor,
       ...(consentChoice ? { consentChoice } : {}),
       extensionPreviewBridge: editor ? undefined : { id: bridgeId, parentOrigin },
+      omitEmbedHelp: bareFrame,
       ...(derivation.status === 'succeeded' ? { derived: { sources: derivation.derived, dataUrl: derivedDataUrl } } : {}),
     };
   const html = editor && ticket.canvas?.page_id

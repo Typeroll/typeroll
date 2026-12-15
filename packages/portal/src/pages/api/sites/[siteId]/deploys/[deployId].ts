@@ -1,4 +1,4 @@
-import { publicationBuildProgress } from '../../../../../lib/builds/public-progress';
+import { publicationStatus } from '../../../../../lib/builds/public-progress';
 import { refreshBuildFailure } from '../../../../../lib/builds/failure-status';
 import { attachBuildFailureLog } from '../../../../../lib/builds/failure-log';
 import { attachBuildPerformance } from '../../../../../lib/builds/performance';
@@ -25,5 +25,7 @@ export const GET: APIRoute = async ({ cookies, params, locals, request }) => {
   job = await attachBuildFailureLog(owner_org_id, site.id, job);
   if (['1', 'true'].includes(new URL(request.url).searchParams.get('diagnostics') ?? '')) job = await attachBuildPerformance(owner_org_id, site.id, { ...job, id: deployId });
   job = await refreshDeploymentAvailability(owner_org_id, site.id, job);
-  return json({ ...job, build_progress: await publicationBuildProgress(owner_org_id, site.id, { ...job, id: deployId }) });
+  // The phase follows the build step's saved progress, read once with build_progress.
+  const status = await publicationStatus(owner_org_id, site.id, { ...job, id: deployId });
+  return json({ ...status.job, build_progress: status.build_progress });
 };

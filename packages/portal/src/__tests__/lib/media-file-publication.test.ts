@@ -130,3 +130,20 @@ it('applies an explicitly changed PDF public path and can return to the root', a
   expect((await publishMediaFile('org','site','pdf')).public_url).toBe(url);
   expect((await getStore().getDoc<Media>(path))?.source_aliases).toContain('https://media.example.com/media/abcdefghij/documents/report.pdf');
 });
+
+it('publishes a Word document as a download with its own type', async () => {
+  const docx = Buffer.from('PK\x03\x04synthetic docx');
+  const type = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  await getStore().updateDoc(path, { filename: 'plan.docx', mime_type: type, sha256: createHash('sha256').update(docx).digest('hex'), size_bytes: docx.length,
+    storage: { provider: 'organization_r2', state: 'ready', account_id: account, bucket: 'private', key: 'private/media/abcdefghij/originals/plan.docx', generation: 'connected' } });
+  vi.mocked(safeFetch).mockImplementation(async () => new Response(docx, { headers: { 'Content-Type': type } }));
+  const result = await publishMediaFile('org', 'site', 'pdf');
+  expect(result).toMatchObject({ state: 'public', public_url: 'https://media.example.com/media/abcdefghij/plan.docx', website_build_required: false });
+  expect((copy.mock.calls[0][0] as CopyObjectCommand).input).toMatchObject({ ContentType: type, ContentDisposition: 'attachment' });
+});
+it('refuses a public copy of a document served with another type', async () => {
+  const docx = Buffer.from('PK\x03\x04synthetic docx');
+  await getStore().updateDoc(path, { filename: 'plan.docx', mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', sha256: createHash('sha256').update(docx).digest('hex'), size_bytes: docx.length });
+  vi.mocked(safeFetch).mockImplementation(async () => new Response(docx, { headers: { 'Content-Type': 'application/zip' } }));
+  await expect(publishMediaFile('org', 'site', 'pdf')).rejects.toMatchObject({ code: 'media_file_verification_pending' });
+});

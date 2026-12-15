@@ -59,7 +59,10 @@ vi.mock('../../lib/publishing/redirect-hosts', async original => ({ ...await ori
 const previousFetch = vi.hoisted(() => vi.fn());
 vi.mock('../../lib/net/safe-fetch', async original => {
   const actual = await original<any>();
-  return { ...actual, createSafeFetch: (policy: any) => policy?.label === 'Previous website address' ? ((...input: any[]) => previousFetch(...input)) as typeof fetch : actual.createSafeFetch(policy) };
+  return { ...actual, createSafeFetch: (policy: any) => policy?.label === 'Previous website address' ? ((...input: any[]) => previousFetch(...input)) as typeof fetch
+    // The one read of a compressed publication's home page after it went live.
+    : policy?.label === 'Compression check' ? (async () => new Response('<html></html>', { status: 200, headers: { 'content-encoding': 'br' } })) as typeof fetch
+    : actual.createSafeFetch(policy) };
 });
 const prefix = createHash('sha256').update('org\0site').digest('hex').slice(0, 16);
 const project = `typeroll-${prefix}`;
@@ -1040,6 +1043,8 @@ it('stops a dry run on an image link without an accessible name, as the build wo
   const job = await store.getDoc<any>(jobPath);
   expect(job).toMatchObject({ status: 'failed', failure: expect.objectContaining({ code: 'publication_validation_failed' }) });
   expect(job.error).toContain('Image link has no accessible name: /partner');
+  expect(job.failure).toMatchObject({ validation_issues_total: 1, validation_issues: [{ code: 'image_link_unnamed', message: 'Image link has no accessible name: /partner',
+    page_id: 'home', block_id: null, block_type: null, field: 'html_content' }] });
 });
 
 it('records the derivation receipt on a dry run, so it can be verified without publishing', async () => {

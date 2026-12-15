@@ -3,9 +3,14 @@ import { unnamedImageLinks } from '../../../../site-template/src/lib/publication
 import { COOKIE_CONSENT_LABEL_KEYS, cookieConsentReopenMode, lacksUiTranslation, resolveRenderVersion, type CookieConsentManageButton } from '@typeroll/shared';
 import { ConnectionError } from './connections';
 import { publicationBuildOutlook } from './build-outlook';
+import { validationIssueList, type PublicationValidationIssue } from './validation-issues';
 import type { getStore } from '../datastore';
 
-export interface DryRunValidationIssue { code: 'image_link_unnamed'; page: string; href: string; source: 'image_block' | 'html' }
+export interface DryRunValidationIssue { code: 'image_link_unnamed'; page: string; href: string; source: 'image_block' | 'html';
+  /** Where it is: the page, the block holding it (null for the page's own HTML) and the field. */
+  page_id: string | null; block_id: string | null; block_type: string | null; field: string }
+
+type BlockRef = { id: string | null; type: string } | null;
 
 /**
  * Checks a dry run can make on frozen content without rendering. They mirror
@@ -16,32 +21,44 @@ export function dryRunValidationIssues(pages: Array<Record<string, any>>): DryRu
   const issues: DryRunValidationIssue[] = [];
   for (const page of pages) {
     const label = String(page.path ?? page.url ?? page.id ?? '');
+    const pageId = typeof page.id === 'string' && page.id ? page.id : null;
+    const at = (block: BlockRef, field: string) => ({ page_id: pageId, block_id: block?.id ?? null, block_type: block?.type ?? null, field });
     const seen = new Set<unknown>();
-    const visit = (value: unknown): void => {
+    const visit = (value: unknown, block: BlockRef, field: string): void => {
       if (!value || seen.has(value)) return;
       if (typeof value === 'string') {
-        if (/<a[\s>]/i.test(value) && /<img[\s>]/i.test(value)) for (const href of unnamedImageLinks(value)) issues.push({ code: 'image_link_unnamed', page: label, href, source: 'html' });
+        if (/<a[\s>]/i.test(value) && /<img[\s>]/i.test(value)) for (const href of unnamedImageLinks(value)) issues.push({ code: 'image_link_unnamed', page: label, href, source: 'html', ...at(block, field) });
         return;
       }
       if (typeof value !== 'object') return;
       seen.add(value);
-      const block = value as Record<string, any>;
-      if (block.type === 'core/image' && block.data && typeof block.data === 'object') {
-        const link = String(block.data.link ?? '').trim();
-        if (link && !String(block.data.alt ?? '').trim()) issues.push({ code: 'image_link_unnamed', page: label, href: link, source: 'image_block' });
+      const node = value as Record<string, any>;
+      const own: BlockRef = !Array.isArray(value) && value !== page && typeof node.type === 'string' && node.type && node.data && typeof node.data === 'object'
+        ? { id: typeof node.id === 'string' && node.id ? node.id : null, type: node.type } : block;
+      if (node.type === 'core/image' && node.data && typeof node.data === 'object') {
+        const link = String(node.data.link ?? '').trim();
+        if (link && !String(node.data.alt ?? '').trim()) issues.push({ code: 'image_link_unnamed', page: label, href: link, source: 'image_block', ...at(own, 'alt') });
       }
-      for (const child of Array.isArray(value) ? value : Object.values(value)) visit(child);
+      if (Array.isArray(value)) for (const child of value) visit(child, own, field);
+      else for (const [key, child] of Object.entries(node)) visit(child, own, key);
     };
-    visit(page);
+    visit(page, null, '');
   }
   return issues;
+}
+
+/** The dry run's findings in the shape `job.failure.validation_issues` lists them. */
+export function dryRunIssueList(issues: DryRunValidationIssue[]): PublicationValidationIssue[] {
+  return issues.map(issue => ({ code: issue.code, message: `Image link has no accessible name: ${issue.href}`, page_id: issue.page_id, path: issue.page,
+    block_id: issue.block_id, block_type: issue.block_type, field: issue.field }));
 }
 
 export function assertDryRunValidation(pages: Array<Record<string, any>>) {
   const issues = dryRunValidationIssues(pages);
   if (!issues.length) return;
   const first = issues[0];
-  throw new ConnectionError(`Publication validation failed: Image link has no accessible name: ${first.href} (${first.page})${issues.length > 1 ? ` and ${issues.length - 1} more` : ''}. Supply meaningful image alt text or link text.`, 422, 'publication_validation_failed', { issues: issues.slice(0, 50) });
+  throw new ConnectionError(`Publication validation failed: Image link has no accessible name: ${first.href} (${first.page})${issues.length > 1 ? ` and ${issues.length - 1} more` : ''}. Supply meaningful image alt text or link text.`, 422, 'publication_validation_failed',
+    validationIssueList(dryRunIssueList(issues)));
 }
 
 /** Whether the banner shows a label: the reopen control's labels only with that control. */

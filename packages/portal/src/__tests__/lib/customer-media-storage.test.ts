@@ -153,6 +153,16 @@ describe('review preview images', () => {
     const original = new URL(await privateMediaReadUrl('org', 'site', 'oven', 30));
     expect(original.searchParams.get('response-cache-control')).toBe('private, no-store');
     expect(original.searchParams.get('X-Amz-Expires')).toBe('30');
+    expect(original.searchParams.get('response-content-disposition')).toBeNull();
+  });
+
+  it('signs an Office document as a download under its library name', async () => {
+    await connect();
+    const type = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    await getStore().setDoc(`${paths.media('org', 'site')}/plan`, prepared({ filename: 'reports/Verksamhetsplan 2026.docx', mime_type: type, preparation: undefined }));
+    const read = new URL(await privateMediaReadUrl('org', 'site', 'plan', 30));
+    expect(read.searchParams.get('response-content-type')).toBe(type);
+    expect(read.searchParams.get('response-content-disposition')).toBe('attachment; filename="Verksamhetsplan_2026.docx"');
   });
 
   it('gives preview images the publication\'s <picture> with prepared AVIF and WebP sources', async () => {
