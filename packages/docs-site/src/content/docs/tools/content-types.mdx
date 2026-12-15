@@ -69,6 +69,11 @@ The returned Page ID is used for every later read, edit, preview and deletion.
 use it. `change_page_content_type` reassigns a saved Page; an explicit `fields`
 object replaces its entire custom-field set, so review it before submitting.
 
+Removing a field from a type keeps each Page's value for it, so adding the
+field back restores the values. Such a value is not published, not checked by
+`check_internal_links` and cannot be set. To remove it from a Page, save
+`null` for it, for example `fields: { "old_field": null }` with `update_page`.
+
 ## URLs
 
 `route_template` can contain `{slug}` and custom field tokens, such as

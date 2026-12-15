@@ -20,7 +20,9 @@ function validateFieldValues(definitions: FieldDefinition[], incoming: unknown, 
   const allowed = new Map(definitions.map(field => [field.name, field]));
   for (const [name, value] of Object.entries(incoming)) {
     const field = allowed.get(name);
-    if (!field) return `Unknown field ${prefix}${name}`;
+    // null clears a value the content type no longer defines (a removed field).
+    if (!field && value === null && !prefix) continue;
+    if (!field) return `Unknown field ${prefix}${name}${prefix ? '' : '. The content type does not define it; send null to remove a stored value.'}`;
     if (value == null) continue;
     if (['array', 'list', 'list_simple', 'page_ref_list', 'multiselect'].includes(field.type) && !Array.isArray(value)) return `${name} must be an array`;
     if (field.type === 'number' && (typeof value !== 'number' || !Number.isFinite(value))) return `${name} must be a number`;
