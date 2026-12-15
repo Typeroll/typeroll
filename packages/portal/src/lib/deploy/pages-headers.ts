@@ -106,7 +106,7 @@ export const NO_TRANSFORM_EXTENSIONS: readonly string[] = Object.freeze([
   'jpg', 'jpeg', 'jpe', 'jfif', 'png', 'apng', 'gif', 'webp', 'avif', 'ico', 'bmp', 'tif', 'tiff', 'heic', 'heif', 'jxl',
   'mp4', 'm4v', 'webm', 'mov', 'mp3', 'm4a', 'wav', 'ogg', 'oga',
   'woff', 'woff2', 'ttf', 'otf', 'eot',
-  'pdf', 'bin',
+  'pdf', 'docx', 'doc', 'xlsx', 'pptx', 'bin',
 ]);
 /** Cloudflare Pages honors at most this many rules in a `_headers` file. */
 export const PAGES_HEADER_RULE_LIMIT = 100;

@@ -182,6 +182,39 @@ describe('part_styles data', () => {
     expect(partStyleIssues({ type: 'core/accordion', data: { part_styles: { item: 'nope' } } }, registry.get('core/accordion')!, styles).errors[0])
       .toEqual(expect.objectContaining({ code: 'unknown_style', path: 'data.part_styles.item' }));
   });
+
+  it('measures a palette colour name as the background like its hex value', () => {
+    const type = registry.get('core/media_card')!;
+    const white: SiteStyle = { id: 'white-heading', name: 'White heading', targets: ['heading'], base: { color: '#ffffff' } };
+    const palette = (primary: string, own: Record<string, string> = {}) => ({ ...colors, primary, ...own });
+    const check = (background: string, siteColors: ReturnType<typeof palette>) => partStyleIssues(
+      { id: 'card', type: 'core/media_card', data: { background, part_styles: { heading: 'white-heading' } } },
+      type, [white], { contrast: { colors: siteColors, renderVersion: LATEST_RENDER_VERSION } },
+    );
+    const dark = palette('#1e3a8a');
+    const light = palette('#fde68a');
+    // A dark primary carries white text, named or as hex; a light one does not.
+    expect(check('primary', dark)).toEqual({ errors: [], warnings: [] });
+    expect(check('#1e3a8a', dark)).toEqual({ errors: [], warnings: [] });
+    expect(check('var(--color-primary)', dark)).toEqual({ errors: [], warnings: [] });
+    expect(check('primary', light).errors).toEqual([expect.objectContaining({ code: 'part_style_contrast', path: 'data.part_styles.heading' })]);
+    expect(check('#fde68a', light).errors).toHaveLength(1);
+    // A colour of the site's own palette resolves the same way.
+    expect(check('deep_sea', palette('#fde68a', { deep_sea: '#0b1d3a' }))).toEqual({ errors: [], warnings: [] });
+    // A background that cannot be measured is not taken for the white page: a warning, not a refusal.
+    for (const unknown of ['deep_sea', 'color-mix(in srgb, #000000 40%, #ffffff)', '#ffffff80']) {
+      const issues = check(unknown, light);
+      expect(issues.errors).toEqual([]);
+      expect(issues.warnings).toEqual([expect.objectContaining({ code: 'part_style_contrast', message: expect.stringContaining('contrast not checked') })]);
+    }
+    // The tree check reads the same background.
+    const tree = (background: string, siteColors: ReturnType<typeof palette>) => treePartStyleIssues(
+      [{ id: 'card', type: 'core/media_card', data: { background, part_styles: { heading: 'white-heading' } } }],
+      registry, [white], { contrast: { colors: siteColors, renderVersion: LATEST_RENDER_VERSION } },
+    );
+    expect(tree('primary', dark)).toEqual([]);
+    expect(tree('primary', light)).toHaveLength(1);
+  });
 });
 
 describe('styles that target parts', () => {

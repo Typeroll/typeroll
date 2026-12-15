@@ -1,12 +1,12 @@
-import type { Media } from '@typeroll/shared';
+import { isOfficeDocumentType, type Media } from '@typeroll/shared';
 import { listedMedia } from './readiness';
 
 /**
  * What a media item is, for its thumbnail, the kind filter, which fields may use
  * it and the media search. Usable in the browser and on the server.
  */
-export type MediaKind = 'image' | 'video' | 'pdf' | 'audio' | 'other';
-export const MEDIA_KINDS: readonly MediaKind[] = ['image', 'video', 'pdf', 'audio', 'other'];
+export type MediaKind = 'image' | 'video' | 'pdf' | 'document' | 'audio' | 'other';
+export const MEDIA_KINDS: readonly MediaKind[] = ['image', 'video', 'pdf', 'document', 'audio', 'other'];
 
 export function mediaKind(item: Pick<Media, 'mime_type' | 'filename'>): MediaKind {
   const type = (item.mime_type ?? '').toLowerCase();
@@ -14,6 +14,8 @@ export function mediaKind(item: Pick<Media, 'mime_type' | 'filename'>): MediaKin
   if (type.startsWith('image/') || /\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|tiff?|heic|heif|jxl)$/.test(name)) return 'image';
   if (type.startsWith('video/') || /\.(mp4|m4v|webm|mov)$/.test(name)) return 'video';
   if (type === 'application/pdf' || name.endsWith('.pdf')) return 'pdf';
+  // Word, Excel and PowerPoint files: downloads, like PDFs.
+  if (isOfficeDocumentType(type) || /\.(docx?|xlsx|pptx)$/.test(name)) return 'document';
   if (type.startsWith('audio/') || /\.(mp3|wav|ogg|oga|m4a)$/.test(name)) return 'audio';
   return 'other';
 }

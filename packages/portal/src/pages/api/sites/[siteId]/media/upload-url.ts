@@ -15,7 +15,7 @@ import { getStore } from '../../../../../lib/datastore';
 import { siteMediaPrefix } from '../../../../../lib/media-keys';
 import { canonicalMediaType, paths, unsupportedUploadReason, uploadTooLargeReason } from '@typeroll/shared';
 import { usesPrivateMedia } from '../../../../../lib/publishing/media-policy';
-import { createMediaUpload, directUploadSignedHeaders, UPLOADABLE_MEDIA_TYPE } from '../../../../../lib/publishing/media-storage';
+import { createMediaUpload, directUploadSignedHeaders } from '../../../../../lib/publishing/media-storage';
 import { connectionFailure } from '../../../../../lib/publishing/http';
 import { withMediaExtension } from '../../../../../lib/media/file-types';
 import { platformSvgStaging, requiresSvgSanitization, SVG_MEDIA_TYPE } from '../../../../../lib/media/svg-media';
@@ -46,10 +46,10 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   if (size && size > MAX_SIZE) {
     return json({ error: uploadTooLargeReason(size), code: 'media_too_large' }, 413);
   }
-  if (!UPLOADABLE_MEDIA_TYPE.test(contentType)) {
-    // Say which formats work and how to get one (a phone's MOV video, say), not just the status.
-    return json({ error: unsupportedUploadReason(contentType, String(requested)), code: 'media_type_unsupported' }, 415);
-  }
+  // Say which formats work and how to get one (a phone's MOV video, say), not just the status.
+  // An Office file with macros (.docm) is refused by its name.
+  const refused = unsupportedUploadReason(contentType, String(requested));
+  if (refused) return json({ error: refused, code: 'media_type_unsupported' }, 415);
   // Static website hosts serve media by file extension: a name without the
   // type's extension gets it appended (415 for a type that cannot be published).
   let filename: string;

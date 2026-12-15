@@ -1,5 +1,5 @@
 import { usePreviewRefresh } from './hooks/usePreviewRefresh';
-import { announceSaved } from './saved-notice';
+import { announceSaved, announceSavedOnNextPage } from './saved-notice';
 import { useLastDeployedAt } from './useLastDeployedAt';
 import { changesVisualPreview } from '../lib/editor-preview-refresh';
 import { TemplateDesignFindings, type TemplateDesignFindingView } from './TemplateDesignFindings';
@@ -23,7 +23,7 @@ import PageDraftRecovery from './PageDraftRecovery';
 import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { groupBlockTemplates, importedFromLabel, templateKindLabel } from './block-template-model';
 import type { Block, BlockTemplate, BlockType, Page, PageTemplate, Breakpoint, WorkingCopy, FieldDefinition, ContentType, SiteSettings, SiteStyle } from '@typeroll/shared';
-import { resolveTemplateH1Conflict, CORE_BLOCK_TYPES, GLOBAL_BLOCK_TYPE_ID, inlineEditableTextFields, videoSourceForAddress, fieldDefaultAt, resolveResponsive, isResponsiveValue, resolveBreakpointWidths, breakpointPreviewWidth, type ResponsiveBreakpoints } from '@typeroll/shared';
+import { hasOwnPage, resolveTemplateH1Conflict, CORE_BLOCK_TYPES, GLOBAL_BLOCK_TYPE_ID, inlineEditableTextFields, videoSourceForAddress, fieldDefaultAt, resolveResponsive, isResponsiveValue, resolveBreakpointWidths, breakpointPreviewWidth, type ResponsiveBreakpoints } from '@typeroll/shared';
 import {
   DndContext, DragOverlay, useDraggable, useDroppable, type Announcements, type UniqueIdentifier,
 } from '@dnd-kit/core';
@@ -51,6 +51,7 @@ import PageContentTypePicker from './PageContentTypePicker';
 import SharingImageField from './SharingImageField';
 import './BlockPageEditor.css';
 import CustomCssEditor from './CustomCssEditor';
+import BlockCssWarnings from './BlockCssWarnings';
 import FieldInput, { EditedBlockDataContext, EditedBlockTypeContext, fieldAvailable, fieldGroup, fieldLabel, GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext, textInput, textareaInput } from './FieldInput';
 import type { GlobalBlockSummary } from './editor-context';
 import TurnIntoBlockType, { type TurnIntoBlockTypeAction } from './TurnIntoBlockType';
@@ -58,6 +59,7 @@ import { compositionFromSelection, detachComposedInstance, propCandidates } from
 import { newBlockId, replaceBlockIn } from '../lib/block-tree-ops';
 import { loadInternalPages } from './internal-pages';
 import { CollectionLibrarySection, alsoInCollection, collectionTwins, useEditorCollection } from './CollectionLibrarySection';
+import { savedLinkWarnings } from '../lib/saved-link-warnings';
 import { canInsertIntoPage, filterEntries, templateSaveKind, type CollectionEntryView, type CollectionInsertResult } from './collection-model';
 import { copiedLine, copyBlocksToClipboard, installClipboardShortcuts, pasteClipboardText, pastedLine, readBlockClipboard } from './block-clipboard';
 import { defaultPlacementKey, placementOptions, slotNames, takesChildren, type InsertTarget, type SlotTarget } from '../lib/editor-insert-placement';
@@ -180,6 +182,10 @@ function stableBlocks(blocks: readonly Block[] | undefined): string {
 
 function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, contentType, responsiveBreakpoints, siteStyles, renderVersion, siteFonts, siteColors, globalBlocks: initialGlobalBlocks = [], blockTemplates: initialTemplates = [], canManageBlockTypes = false, structureLocked = false, address = null, canWrite = true }: Props) {
   const lastDeployedAt = useLastDeployedAt(initialDeployedAt);
+  // A record without a page of its own (its content type has no URL pattern,
+  // or own_page is off) is only shown in lists: the editor shows its fields,
+  // without a canvas, address, template or SEO settings that would do nothing.
+  const recordOnly = isRecordOnly(page, contentType);
   const [globalBlocks, setGlobalBlocks] = useState(initialGlobalBlocks);
   const [blockTemplates, setBlockTemplates] = useState(initialTemplates);
   // The organization collection; null when this person may not use it.
@@ -1278,11 +1284,17 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         throw new Error(j.error ?? `Save failed (${res.status})`);
       }
       const saved = await res.json();
-      setLayoutWarnings((saved.layout_warnings ?? []).map((warning: { message: string }) => warning.message));
+      setLayoutWarnings([...(saved.layout_warnings ?? []).map((warning: { message: string }) => warning.message), ...savedLinkWarnings(saved.validation_issues)]);
       // An edit stored while the commit ran may have missed it: keep it unsaved.
       if (wcGeneration.current === generation) setHasWc(false);
       savedBlocksRef.current = stableBlocks(committedBlocks);
       setDraft((d) => ({ ...d, date_updated: new Date().toISOString() }));
+      // Turning "Has its own page" on or off changes what the editor shows: open the saved record again.
+      if (isRecordOnly(draftRef.current, contentType) !== recordOnly) {
+        if (announce) announceSavedOnNextPage({ status: draft.status, record: savedRecord });
+        window.location.reload();
+        return true;
+      }
       if (announce) announceSaved({ status: draft.status, record: savedRecord });
       setStatus('saved');
       window.setTimeout(() => setStatus('idle'), 1200);
@@ -1412,6 +1424,64 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       setError(contextError instanceof Error ? contextError.message : 'Invalid preview context');
     }
   }
+
+  if (recordOnly && contentType) return (
+    <SiteStylesContext.Provider value={siteStyles ?? []}>
+    <div ref={editorFocusRef} tabIndex={-1} className="block-editor block-editor--page block-editor--record" data-record-form="">
+      <header className="block-editor__topbar">
+        <div className="block-editor__identity">
+          <a href={`/app/sites/${siteId}/pages`} style={exitBtn} className="block-editor__exit" title="Exit editor">
+            <ArrowLeft size={14} aria-hidden="true" /> <span className="block-editor__exit-label">Exit editor</span>
+          </a>
+          <strong className="block-editor__title" title={draft.title}>{draft.title}</strong>
+          <div className="block-editor__status" role="status" data-error={status === 'error' ? 'true' : undefined}><DocStatus
+            save={status}
+            dirty={hasWc}
+            error={error}
+            pubStatus={draft.status}
+            docUpdatedAt={draft.date_updated ?? null}
+            lastDeployedAt={lastDeployedAt}
+          /></div>
+        </div>
+        <div className="block-editor__actions">
+          <button type="button" className="block-editor__save" {...saveButtonProps}>{saveButtonContent}</button>
+          {/* No preview or live link: the record has no address of its own. */}
+          <PublishMenu
+            saveInToolbar
+            siteId={siteId}
+            pubStatus={draft.status}
+            statusOptions={PAGE_STATUS_OPTIONS}
+            hasUnsaved={hasWc}
+            saving={status === 'saving'}
+            onSave={saveAll}
+            onDiscard={discardWc}
+            onStatusChange={changeStatus}
+            docUpdatedAt={draft.date_updated ?? null}
+            lastDeployedAt={lastDeployedAt}
+            previewUrl={null}
+            liveUrl={null}
+            scheduledPublishAt={draft.publish_at ?? null}
+            scheduledUnpublishAt={draft.unpublish_at ?? null}
+            onSchedule={changeSchedule}
+          />
+        </div>
+      </header>
+      <div id="block-editor-fields" className="block-editor__record">
+        <RecordForm
+          siteId={siteId}
+          page={page}
+          draft={draft}
+          contentType={contentType}
+          hasUnsaved={hasWc || status === 'saving'}
+          onChange={updateMeta}
+          beforeLeave={flushPendingDraft}
+          canWrite={canWrite}
+          structureLocked={structureLocked}
+        />
+      </div>
+    </div>
+    </SiteStylesContext.Provider>
+  );
 
   return (
     <SiteStylesContext.Provider value={siteStyles ?? []}>
@@ -2534,6 +2604,60 @@ function MetaPanel({
   );
 }
 
+/** A record that is shown only in lists, never on a page of its own. Ordinary pages never are. */
+export function isRecordOnly(page: Pick<Page, 'own_page'>, contentType: Pick<ContentType, 'id' | 'route_template'> | null | undefined): boolean {
+  return Boolean(contentType) && !hasOwnPage(page, contentType!);
+}
+
+/**
+ * The editor for a record without a page of its own: its fields, list order
+ * and page actions. Status and Save stay in the top bar. The same Page and
+ * working copy as the full editor; only the layout is reduced.
+ */
+function RecordForm({ siteId, page, draft, contentType, hasUnsaved, onChange, beforeLeave, canWrite = true, structureLocked = false }: {
+  siteId: string;
+  page: Page;
+  draft: Page;
+  contentType: ContentType;
+  hasUnsaved: boolean;
+  onChange: <K extends keyof Page>(key: K, value: Page[K]) => void;
+  beforeLeave?: () => Promise<unknown>;
+  canWrite?: boolean;
+  structureLocked?: boolean;
+}) {
+  const kind = contentType.label_singular.toLowerCase();
+  return (
+    <div className="block-editor__record-form">
+      <h2 className="block-editor__record-heading">{contentType.label_singular}</h2>
+      <p className="block-editor__record-note" role="note">
+        This {kind} has no page of its own. It appears in lists on other pages, so it has no preview, address,
+        template or SEO settings. Edit its fields here and save; its status is under <strong>Publish</strong>.
+      </p>
+      <div style={fieldGroup}>
+        <label htmlFor="block-page-title" style={fieldLabel}>Title</label>
+        <input id="block-page-title" style={textInput} value={draft.title ?? ''} onChange={(e) => onChange('title', e.target.value)} placeholder={contentType.label_singular} />
+      </div>
+      {!contentType.fields.some(field => field.name === 'excerpt') && (
+        <div style={fieldGroup}>
+          <label htmlFor="block-excerpt" style={fieldLabel}>Excerpt</label>
+          <textarea id="block-excerpt" style={{ ...textInput, minHeight: 64, resize: 'vertical' }} maxLength={1000} value={draft.excerpt ?? ''} onChange={(e) => onChange('excerpt', e.target.value)} placeholder="Short summary for listings" />
+        </div>
+      )}
+      {contentType.fields.map(field =>
+        <FieldInput key={field.name} siteId={siteId} triState field={field} value={(draft.fields ?? {})[field.name]} onChange={value => onChange('fields', { ...draft.fields, [field.name]: value })} />)}
+      {/* own_page is off on a type with a URL pattern: the record can get its page back. */}
+      {contentType.route_template && <OwnPageField value={draft.own_page} onChange={value => onChange('own_page', value)} />}
+      <label style={fieldLabel} htmlFor="page-sort-order">Order in lists</label>
+      <input id="page-sort-order" type="number" step="any" style={textInput} value={draft.sort_order ?? ''} onChange={e => onChange('sort_order', e.target.value === '' ? null : Number(e.target.value))} />
+      <p style={{ color: '#a1a1aa', fontSize: '.85rem' }}>Lower numbers come first when a list sorts by page order. Empty values come last.</p>
+      <div style={{ borderTop: '1px solid #2a2a30', paddingTop: '0.85rem' }}>
+        {!structureLocked && canWrite && <PageSettingsActions siteId={siteId} page={{ ...page, title: draft.title, status: draft.status, date_published: draft.date_published }} hasUnsaved={hasUnsaved} beforeLeave={beforeLeave} />}
+        <p>Content type: <a style={{ color: '#a5b4fc' }} href={`/app/sites/${siteId}/content-types/${contentType.name}`}>{contentType.label_singular}</a></p>
+      </div>
+    </div>
+  );
+}
+
 /** Whether the record has a page of its own or only appears in lists. */
 function OwnPageField({ value, onChange }: { value: boolean | undefined; onChange: (value: boolean) => void }) {
   return <div style={{ marginBottom: '1rem' }}>
@@ -2862,6 +2986,7 @@ function ClassAndAnchor({ block, onSave, onElement, showAnchor }: { block: Block
         <p className="block-field-help">Link to this block with <code>#{anchor || 'id'}</code>.</p>
       </div>}
       {error && <p role="alert" className="block-field-error">{error}</p>}
+      <BlockCssWarnings block={block} />
     </div>
   );
 }

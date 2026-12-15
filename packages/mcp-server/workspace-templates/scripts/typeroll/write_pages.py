@@ -27,6 +27,7 @@ import media_fit
 import migration
 import page_source
 import pages as worksheet
+import text_pictures
 import trlib
 
 PATH = re.compile(r'^/(?:[a-z0-9_-]+(?:/[a-z0-9_-]+)*)?$')
@@ -251,16 +252,39 @@ def unknown_fields(blocks, cache):
     return problems
 
 
-def own_redirects(inventory, model):
-    """The old site's own redirects, aimed at where their target lives now."""
-    source = urllib.parse.urlsplit(inventory['source']).hostname or ''
+def bare_host(value):
+    """The host of an address or a domain name, without www and a closing dot."""
+    host = urllib.parse.urlsplit(value if '//' in value else '//' + value).hostname or ''
+    return host.rstrip('.').removeprefix('www.')
+
+
+def own_hosts(inventory):
+    """The addresses that are this website: the old site's, and the domains and addresses
+    the Typeroll site has. Scheme and www do not matter."""
+    hosts = {bare_host(inventory['source'])}
+    try:
+        site = trlib.call('get_site')
+    except RuntimeError:
+        site = {}
+    site = site.get('site', site) if isinstance(site, dict) else {}
+    urls = site.get('urls') if isinstance(site.get('urls'), dict) else {}
+    for value in (site.get('domain'), site.get('domain_alias'), *urls.values()):
+        if isinstance(value, str) and value.strip():
+            hosts.add(bare_host(value.strip()))
+    return hosts - {''}
+
+
+def own_redirects(inventory, model, hosts=None):
+    """The old site's own redirects, aimed at where their target lives now. A redirect to
+    the site's own address, with or without https and www, stays on the site."""
+    hosts = hosts or {bare_host(inventory['source'])}
     found = []
     for row in inventory['urls']:
         target = row.get('redirects_to')
         if row.get('status') not in (301, 302, 307, 308) or not target or not row.get('path'):
             continue
         parts = urllib.parse.urlsplit(target)
-        if (parts.hostname or source).removeprefix('www.') != source.removeprefix('www.'):
+        if parts.hostname and bare_host(target) not in hosts:
             found.append({'from': row['path'], 'to': target})
             continue
         # The target as the new site spells it, so the visitor gets one hop, not two.
@@ -295,15 +319,32 @@ def make_redirects(rows, apply):
     return problems
 
 
+def differences(entry, have):
+    """How an existing content type differs from the model in what decides its pages: the
+    address, the template and the order. Fields are compared on their own."""
+    found = []
+    route = lambda value: (value or '').rstrip('/')
+    if route(entry.get('route_template')) != route(have.get('route_template')):
+        found.append(f"route_template is {have.get('route_template') or 'empty'!r}, the model says {entry.get('route_template') or 'empty'!r}")
+    if entry.get('template') and entry['template'] != have.get('template'):
+        found.append(f"template is {have.get('template') or 'none'!r}, the model says {entry['template']!r}")
+    for key in ('sort_field', 'sort_dir'):
+        if entry.get(key) and entry[key] != have.get(key):
+            found.append(f"{key} is {have.get(key) or 'not set'!r}, the model says {entry[key]!r}")
+    return found
+
+
 def ensure_types(model, apply):
-    """Create the content types of the model that do not exist. Never change one."""
+    """Create the content types of the model that do not exist. Never change one: an existing
+    type that differs stops everything, with a question for the owner. Nothing is made while
+    one type has a problem."""
     answer = trlib.call('list_content_types')
     rows = answer if isinstance(answer, list) else answer.get('content_types') or []
     existing = {row['name']: row for row in rows}
     answer = trlib.call('list_page_templates')
     rows = answer if isinstance(answer, list) else answer.get('templates') or answer.get('page_templates') or []
     templates = {row['id'] for row in rows}
-    problems, made = [], []
+    problems, made, create = [], [], []
     wanted = {page['template'] for page in model['pages'].values() if page['template']}
     problems += [f'The template {name} does not exist. Create it, or change the note of its pages' for name in sorted(wanted - templates)]
     # Every approved type is made, also one that has no pages yet: its list and its first record need it.
@@ -320,12 +361,19 @@ def ensure_types(model, apply):
             wrong = [field['name'] for field in fields if have.get(field['name']) != field['type']]
             if wrong:
                 problems.append(f"{name} exists without these fields, or with another type: {', '.join(wrong)}")
+            # A type made earlier, for example for a first draft of the site, may have other addresses or another template.
+            other = differences(entry, existing[name])
+            if other:
+                problems.append(f"{name} exists, but its {'; '.join(other)}. Ask the owner which is right, then change the model or the type")
         else:
             made.append(name)
-            if apply and not problems:
-                trlib.call('create_content_type', {'name': name, 'label_singular': entry['label_singular'], 'label_plural': entry['label_plural'],
-                                                   'fields': fields, 'route_template': entry.get('route_template') or '',
-                                                   **({'template': entry['template']} if entry.get('template') else {})})
+            create.append({'name': name, 'label_singular': entry['label_singular'], 'label_plural': entry['label_plural'],
+                           'fields': fields, 'route_template': entry.get('route_template') or '',
+                           **({'template': entry['template']} if entry.get('template') else {}),
+                           **{key: entry[key] for key in ('sort_field', 'sort_dir') if entry.get(key)}})
+    if apply and not problems:
+        for item in create:
+            trlib.call('create_content_type', item)
     return problems, made
 
 
@@ -479,11 +527,15 @@ def run(step, chosen, apply):
         # One page of every kind, so that the owner sees every layout before the rest is made.
         kinds = {page['type'] for page in model['pages'].values()} - {None, 'skip'}
         missing = sorted(kinds - {page['content_type'] for page in selected})
+    waiting = text_pictures.unasked()
+    if waiting:
+        raise migration.StepError(waiting)
     journal = Journal()
+    # The saved pages are opened in a browser first: without one, nothing has been written yet.
+    builder = Builder(model, inventory, journal, selected)
     problems, made = ensure_types(model, apply)
     if problems:
         raise migration.StepError('\n'.join(problems))
-    builder = Builder(model, inventory, journal, selected)
     # First pass finds the files; the second builds the pages with the new addresses.
     for page in selected:
         builder.page(page)
@@ -503,7 +555,7 @@ def run(step, chosen, apply):
     moved = [{'from': page['path'], 'to': (model['pages'].get(page['path']) or {}).get('to') or ''}
              for page in selected if page.get('path') and page['content_type'] in without]
     redirects = [*skipped, *moved, *({'from': old, 'to': new} for old, new in sorted(builder.renamed.items()))]
-    redirects += [row for row in own_redirects(inventory, model) if row['from'] not in {known['from'] for known in redirects}]
+    redirects += [row for row in own_redirects(inventory, model, own_hosts(inventory)) if row['from'] not in {known['from'] for known in redirects}]
     ok = apply and not (refused or missing or failed_media or pending or outcome['failed'] or outcome['taken'])
     # The import makes every redirect itself; the prototype only checks them, so a problem shows early.
     redirect_problems = make_redirects(redirects, ok and step == 'import') if redirects and apply else {}

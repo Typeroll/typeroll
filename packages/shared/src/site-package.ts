@@ -37,11 +37,34 @@ export const SITE_PACKAGE_MANIFEST = 'typeroll.json';
 export const SITE_PACKAGE_MEDIA_TYPE = 'application/vnd.typeroll.package+zip';
 
 /**
- * Media people can upload: images, PDFs, web-ready video (MP4, WebM) and
- * audio (MP3 as audio/mpeg, M4A as audio/mp4 or audio/x-m4a, OGG).
- * Package media is limited to the same types.
+ * Office documents the media library takes, by type, with the extension each
+ * is stored and served under. They are passive downloads like PDFs. The
+ * macro-enabled variants (.docm, .xlsm, .pptm and their templates) are not
+ * listed and stay refused (MACRO_DOCUMENT_EXTENSIONS).
  */
-export const UPLOADABLE_MEDIA_TYPE = /^(image\/[a-zA-Z0-9.+-]+|application\/pdf|video\/mp4|video\/webm|audio\/mpeg|audio\/mp4|audio\/x-m4a|audio\/ogg)$/;
+export const OFFICE_DOCUMENT_TYPES: Readonly<Record<string, string>> = Object.freeze({
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+  'application/msword': 'doc',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+});
+
+/** True for a Word, Excel or PowerPoint document type the media library takes. */
+export function isOfficeDocumentType(contentType: string | null | undefined): boolean {
+  return Object.hasOwn(OFFICE_DOCUMENT_TYPES, canonicalMediaType(contentType));
+}
+
+/** Office files that can carry macros. They are refused by name whatever type they are sent as. */
+export const MACRO_DOCUMENT_EXTENSIONS: readonly string[] = Object.freeze(['docm', 'dotm', 'xlsm', 'xltm', 'xlam', 'xlsb', 'pptm', 'potm', 'ppsm', 'ppam', 'sldm']);
+const MACRO_DOCUMENT_TYPE = /^application\/vnd\.ms-(word|excel|powerpoint)\.[a-z.]*macroenabled(\.\d+)?$/;
+
+/**
+ * Media people can upload: images, PDFs, Word, Excel and PowerPoint documents
+ * (OFFICE_DOCUMENT_TYPES), web-ready video (MP4, WebM) and audio (MP3 as
+ * audio/mpeg, M4A as audio/mp4 or audio/x-m4a, OGG). Package media is limited
+ * to the same types.
+ */
+export const UPLOADABLE_MEDIA_TYPE = /^(image\/[a-zA-Z0-9.+-]+|application\/pdf|application\/msword|application\/vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet|presentationml\.presentation)|video\/mp4|video\/webm|audio\/mpeg|audio\/mp4|audio\/x-m4a|audio\/ogg)$/;
 
 // Types browsers and tools send under another name for an accepted type.
 const MEDIA_TYPE_ALIASES: Record<string, string> = { 'audio/mp3': 'audio/mpeg', 'audio/x-mp3': 'audio/mpeg', 'audio/mpeg3': 'audio/mpeg', 'audio/m4a': 'audio/mp4', 'audio/x-ogg': 'audio/ogg', 'application/ogg': 'audio/ogg' };
@@ -53,7 +76,7 @@ export function canonicalMediaType(contentType: string | null | undefined): stri
 }
 
 /** What the media library takes, in words for a person. */
-export const UPLOADABLE_MEDIA_SUMMARY = 'pictures (JPEG, PNG, WebP, AVIF, GIF or SVG), PDFs, MP4 or WebM videos and MP3, M4A or OGG audio';
+export const UPLOADABLE_MEDIA_SUMMARY = 'pictures (JPEG, PNG, WebP, AVIF, GIF or SVG), PDFs, Word, Excel or PowerPoint documents (DOCX, DOC, XLSX or PPTX), MP4 or WebM videos and MP3, M4A or OGG audio';
 
 /** The largest file the media library takes: 25 MB. */
 export const UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
@@ -61,12 +84,17 @@ export const UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
 /**
  * Why a file of this type cannot be uploaded, naming the formats that work and
  * how to get one; null when the type is accepted. `filename` helps when the
- * type is missing or generic (a .mov sent as application/octet-stream).
+ * type is missing or generic (a .mov sent as application/octet-stream), and
+ * refuses a macro-enabled Office file whatever type it is sent as.
  */
 export function unsupportedUploadReason(contentType: string | null | undefined, filename = ''): string | null {
   const type = (contentType ?? '').split(';')[0]!.trim().toLowerCase();
-  if (UPLOADABLE_MEDIA_TYPE.test(type)) return null;
   const extension = /\.([a-z0-9]{1,5})$/i.exec(filename)?.[1]?.toLowerCase() ?? '';
+  // A macro can run code on the computer of whoever opens the file: refused by its name even when sent as a plain document type.
+  if (MACRO_DOCUMENT_EXTENSIONS.includes(extension) || MACRO_DOCUMENT_TYPE.test(type)) {
+    return `Office files with macros (${extension ? `.${extension}` : type}) cannot go into the media library. Save the file without macros as .docx, .xlsx or .pptx and upload that.`;
+  }
+  if (UPLOADABLE_MEDIA_TYPE.test(type)) return null;
   if (type === 'video/quicktime' || extension === 'mov' || extension === 'qt') {
     return 'MOV videos are not supported. Export the video as MP4 (H.264) or WebM and upload that. On an iPhone or iPad, sharing the video by mail or saving it from a video app usually makes an MP4.';
   }
@@ -485,7 +513,7 @@ export function sitePackageErrors(input: unknown): string[] {
     if (!FILE_PATH.test(media.path) || !media.path.startsWith('media/')) errors.push(`media ${media.id}: path must be media/<sha256>.<ext>`);
     if (!SHA256.test(media.sha256) || !media.path.includes(media.sha256)) errors.push(`media ${media.id}: sha256 must match its path`);
     if (!Number.isInteger(media.bytes) || media.bytes <= 0 || media.bytes > PACKAGE_LIMITS.media_bytes) errors.push(`media ${media.id}: bytes must be 1–${PACKAGE_LIMITS.media_bytes}`);
-    if (typeof media.content_type !== 'string' || !UPLOADABLE_MEDIA_TYPE.test(media.content_type)) errors.push(`media ${media.id}: content_type must be an image, PDF, MP4 or WebM video, or MP3, M4A or OGG audio type`);
+    if (typeof media.content_type !== 'string' || !UPLOADABLE_MEDIA_TYPE.test(media.content_type)) errors.push(`media ${media.id}: content_type must be an image, PDF, Word, Excel or PowerPoint document, MP4 or WebM video, or MP3, M4A or OGG audio type`);
     if (!text(media.filename, 200)) errors.push(`media ${media.id}: filename is required`);
     if (files && files[media.path] !== media.sha256) errors.push(`media ${media.id}: missing from integrity`);
   }

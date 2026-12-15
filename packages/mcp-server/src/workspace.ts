@@ -21,6 +21,12 @@ export const defaultWorkspace: Workspace = { schema_version: 1, portal: 'https:/
 const lockSchema = z.object({ schema_version: z.literal(1), generator_version: z.string(), files: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)) }).strict();
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 export const ignores = ['.typeroll/', '.env', '.env.*', '!.env.example', '.mcp.json', '.cursor/mcp.json', '.vscode/mcp.json', 'qa/reports/', 'sources/private/', '**/__pycache__/', 'scripts/typeroll/node_modules/'];
+/**
+ * Pictures, films, PDFs and archives belong in the Typeroll media library, not in Git. Added by
+ * init but not required by doctor: an owner can keep one file with a `!path` line after them.
+ */
+const MEDIA_EXTENSIONS = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'heic', 'heif', 'tif', 'tiff', 'bmp', 'svg', 'psd', 'mp4', 'mov', 'm4v', 'webm', 'avi', 'mkv', 'mp3', 'wav', 'pdf', 'zip', 'rar', '7z', 'tar', 'gz', 'tgz'];
+export const mediaIgnores = MEDIA_EXTENSIONS.flatMap(extension => [`*.${extension}`, `*.${extension.toUpperCase()}`]).filter((rule, index, all) => all.indexOf(rule) === index);
 
 export const agentInstructions = `# Working on this website
 
@@ -196,8 +202,14 @@ export async function writeWorkspaceFiles(dir: string, templates: Record<string,
   }
   const ignoreFile = path.join(root, '.gitignore');
   const current = await fs.readFile(ignoreFile, 'utf8').catch(error => { if (error.code !== 'ENOENT') throw error; return ''; });
-  const missing = ignores.filter(rule => !current.split(/\r?\n/).includes(rule));
-  if (missing.length) await fs.writeFile(ignoreFile, current + (current && !current.endsWith('\n') ? '\n' : '') + '\n# Typeroll workspace private files\n' + missing.join('\n') + '\n');
+  const lines = current.split(/\r?\n/);
+  const missing = ignores.filter(rule => !lines.includes(rule));
+  const media = mediaIgnores.filter(rule => !lines.includes(rule));
+  const blocks = [
+    ...(missing.length ? ['# Typeroll workspace private files\n' + missing.join('\n')] : []),
+    ...(media.length ? ['# Media: upload it to the Typeroll media library instead. To keep one file in Git,\n# add a line with ! and its path after these.\n' + media.join('\n')] : []),
+  ];
+  if (blocks.length) await fs.writeFile(ignoreFile, current + (current && !current.endsWith('\n') ? '\n' : '') + blocks.map(block => '\n' + block + '\n').join(''));
   // Config is always user-owned, never replaced by an update.
   delete files['typeroll.json'];
   await fs.writeFile(lockFile, JSON.stringify({ schema_version: 1, generator_version: VERSION, files }, null, 2) + '\n');
@@ -240,6 +252,8 @@ export async function verifyWorkspaceBinding(config: Workspace, client: Typeroll
   if (site.id !== config.site_id || site.version_id !== config.version || site.organization_id !== config.organization_id) throw new Error('Portal Site, Organization or Version does not match typeroll.json. Run doctor before editing.');
 }
 
+const HOSTED_MCP_CHECK = 'Skipped, not failed: no TYPEROLL_API_KEY in this environment. With hosted MCP, check the connection there: call get_site and confirm that its id, organization_id and version_id equal site_id, organization_id and version in typeroll.json. To check it here, inject TYPEROLL_API_KEY privately and run doctor again.';
+
 export async function doctor(dir: string, offline: boolean, env: NodeJS.ProcessEnv = process.env, fetchImpl?: typeof fetch) {
   const checks: Array<{ check: string; status: 'passed' | 'required' | 'not_checked'; message: string }> = [];
   const config = await readWorkspace(dir);
@@ -248,6 +262,8 @@ export async function doctor(dir: string, offline: boolean, env: NodeJS.ProcessE
   checks.push({ check: 'ignore_entries', status: ignores.every(rule => ignore.split(/\r?\n/).includes(rule)) ? 'passed' : 'required', message: 'Checks required .gitignore entries only. Run init if missing; inspect overriding rules and already tracked files separately.' });
   if (!config.site_id) checks.push({ check: 'site', status: 'required', message: 'Create/select a Site through hosted MCP or the portal, then set site_id in typeroll.json.' });
   if (offline) checks.push({ check: 'connection', status: 'not_checked', message: 'Offline check: authentication, permissions, Version and readiness were not checked.' });
+  // Hosted MCP signs in with OAuth and needs no key here: skipping the check is not a failure.
+  else if (!env.TYPEROLL_API_KEY) checks.push({ check: 'connection', status: 'not_checked', message: HOSTED_MCP_CHECK });
   else {
     try {
       const client = workspaceClient(config, env, fetchImpl);
@@ -263,7 +279,7 @@ export async function doctor(dir: string, offline: boolean, env: NodeJS.ProcessE
       }
       checks.push({ check: 'writes_and_publishing', status: 'not_checked', message: 'Read-only doctor. No edits, media transfer, app activation or publication was attempted; check publishing/import readiness for those tasks.' });
     } catch (error) {
-      checks.push({ check: 'connection', status: 'required', message: error instanceof ApiError ? `Portal HTTP ${error.status}. Check credential scope, portal and Site/Version.` : error instanceof UntrustedPortalError ? error.message : 'Could not verify the connection. Check injected credentials, matching environment, network and Site/Version.' });
+      checks.push({ check: 'connection', status: 'required', message: error instanceof ApiError ? `The connection failed: portal HTTP ${error.status}. Check credential scope, portal and Site/Version.` : error instanceof UntrustedPortalError ? error.message : 'The connection failed. Check injected credentials, matching environment, network and Site/Version.' });
     }
   }
   return { passed: !checks.some(check => check.status === 'required'), generator_version: VERSION, checks };

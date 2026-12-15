@@ -20,7 +20,7 @@ describe('unknown style overrides', () => {
   });
 
   it('says nothing about the keys the renderer actually reads', () => {
-    const clean = Object.fromEntries(STYLE_OVERRIDE_KEYS.map((k) => [k, 'v']));
+    const clean = { ...Object.fromEntries(STYLE_OVERRIDE_KEYS.map((k) => [k, 'v'])), custom_css: '.v { color: red }' };
     expect(blockTreeWarnings([block({ style_overrides: clean })])).toEqual([]);
   });
 
@@ -92,6 +92,28 @@ describe('a single-block write', () => {
   it('ignores a missing or non-object value rather than throwing', () => {
     for (const value of [undefined, null, 'string', ['array']])
       expect(styleOverrideWarnings(value, 'blk_1')).toEqual([]);
+  });
+});
+
+describe('block custom CSS outside any rule', () => {
+  // Bare declarations are stored and published, and browsers drop them: a
+  // block's CSS is added to the page as written, not scoped to the block.
+  it('warns on a tree write, with the rule to write on the block\'s class', () => {
+    const [warning] = blockTreeWarnings([block({ style_overrides: { custom_class: 'note', custom_css: 'color: red; padding: 4px' } })]);
+    expect(warning).toMatchObject({ code: 'custom_css_outside_rule', block_id: 'b1', key: 'custom_css', path: 'blocks[0].style_overrides.custom_css' });
+    expect(warning!.message).toContain('.note { color: red; padding: 4px; }');
+  });
+
+  it('warns on a single-block write, suggesting a class when the block has none', () => {
+    const warnings = styleOverrideWarnings({ custom_css: 'color: red' }, 'blk_1');
+    expect(warnings).toEqual([expect.objectContaining({ code: 'custom_css_outside_rule', block_id: 'blk_1', path: 'blk_1.style_overrides.custom_css' })]);
+    expect(warnings[0]!.message).toContain('style_overrides.custom_class');
+    expect(styleOverrideWarnings({ html_id: 'pricing', custom_css: 'color: red' }, 'blk_1')[0]!.message).toContain('#pricing { color: red; }');
+  });
+
+  it('is silent on CSS whose declarations are inside rules', () => {
+    expect(blockTreeWarnings([block({ style_overrides: { custom_css: '.note { color: red }\n@media (min-width: 768px) { .note { padding: 4px } }' } })])).toEqual([]);
+    expect(styleOverrideWarnings({ custom_css: '' }, 'blk_1')).toEqual([]);
   });
 });
 

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { build } from 'esbuild';
-import { validatePublicationDirectory } from '../packages/site-template/src/lib/publication-validation.mjs';
+import { validationPublication } from '../packages/site-template/src/lib/publication-validation.mjs';
 import { prepareMedia } from './media.mjs';
 import { writeSiteIcons, readFrozenIcon } from './site-icons.mjs';
 import { writeShareImages, readFrozenShareImage } from './share-images.mjs';
@@ -16,6 +16,24 @@ import { createRenderPlan, inspectRenderCache, createRenderCacheEncoder, cacheIn
 console.log('TYPEROLL_BUILD_RUNTIME ' + JSON.stringify({ platform: process.platform, arch: process.arch, node: process.version }));
 const timing = {}, buildStarted = Date.now(); let phaseStarted = buildStarted;
 const markPhase = label => { const now = Date.now(); timing[label] = now - phaseStarted; phaseStarted = now; };
+// The moment rendering must be done by (epoch ms), set by build engines that
+// know their run's time budget. Without it the fixed limits below apply.
+const renderDeadline = Number(process.env.TYPEROLL_BUILD_RENDER_DEADLINE ?? '');
+const hasRenderDeadline = Number.isSafeInteger(renderDeadline) && renderDeadline > 0;
+// Batched rendering: render at most this many changed routes in this run (see publication-route-cache.mjs).
+const renderPortion = Number(process.env.TYPEROLL_RENDER_PORTION ?? '');
+const hasRenderPortion = Number.isSafeInteger(renderPortion) && renderPortion > 0;
+// Postprocessing, share images and validation follow Astro: about a minute plus 60 ms a page, at most 8 minutes.
+const afterAstroReserve = pages => Math.min(8 * 60_000, 60_000 + pages * 60);
+const seconds = ms => `${Math.round(ms / 1000)} s`;
+/** What happened to a child process, as one machine-readable line and a readable sentence. */
+function childOutcome(step, result, started, limit, pages) {
+  const outcome = result.error?.code === 'ETIMEDOUT' ? 'timeout' : result.error ? 'spawn_error'
+    : result.status === 134 || result.signal === 'SIGABRT' ? 'out_of_memory' : result.signal === 'SIGKILL' ? 'killed' : result.signal ? 'signal' : 'exit';
+  const failure = { step, outcome, elapsed_ms: Date.now() - started, limit_ms: limit, pages, status: result.status ?? null, signal: result.signal ?? null, error: result.error?.code ?? null };
+  console.error('TYPEROLL_BUILD_FAILURE ' + JSON.stringify(failure));
+  return failure;
+}
 
 const buildYear = new Date().getUTCFullYear();
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -124,6 +142,7 @@ const env = {
   ASTRO_TELEMETRY_DISABLED: '1', TYPEROLL_ORG_ID: 'default', TYPEROLL_SITE_ID: 'default',
   TYPEROLL_VERSION_ID: versionId, TYPEROLL_FIXTURES_DIR: fixtures, TYPEROLL_SITE_URL: publication.site_url,
   TYPEROLL_RENDER_CACHE_WORK: cacheWork, TYPEROLL_BUILD_YEAR: String(buildYear),
+  ...(hasRenderPortion ? { TYPEROLL_RENDER_PORTION: String(renderPortion) } : {}),
   // The moment date-dependent site fields (today's opening hours) are built for; the build's own time otherwise.
   ...(Number.isFinite(Date.parse(process.env.TYPEROLL_BUILD_TIME ?? '')) ? { TYPEROLL_BUILD_TIME: process.env.TYPEROLL_BUILD_TIME } : {}),
 };
@@ -134,11 +153,26 @@ const require = createRequire(path.join(root, 'packages/site-template/package.js
 const astroPackagePath = require.resolve('astro/package.json');
 const astroPackage = JSON.parse(await fs.readFile(astroPackagePath, 'utf8'));
 const astroCli = path.resolve(path.dirname(astroPackagePath), astroPackage.bin.astro);
+const astroLimit = hasRenderDeadline ? Math.max(60_000, renderDeadline - afterAstroReserve(publication.pages.length) - Date.now()) : 10 * 60 * 1000;
+const astroStarted = Date.now();
 const result = spawnSync(process.execPath, [astroCli, 'build', '--outDir', dist], {
-  cwd: path.join(root, 'packages/site-template'), env, stdio: 'inherit', timeout: 10 * 60 * 1000,
+  cwd: path.join(root, 'packages/site-template'), env, stdio: 'inherit', timeout: astroLimit,
 });
-if (result.error || result.status !== 0) throw new Error('Static renderer build failed');
+if (result.error || result.status !== 0) {
+  const failure = childOutcome('astro', result, astroStarted, astroLimit, publication.pages.length);
+  const elapsed = `after ${seconds(failure.elapsed_ms)}`;
+  throw new Error('Static renderer build failed: ' + ({
+    timeout: `Astro did not finish rendering ${failure.pages} pages within its time limit (${seconds(failure.limit_ms)}, stopped ${elapsed}).`,
+    out_of_memory: `Astro ran out of memory rendering ${failure.pages} pages (${failure.signal ?? `exit ${failure.status}`} ${elapsed}).`,
+    killed: `Astro was killed (SIGKILL) ${elapsed}, usually because the build machine ran out of memory.`,
+    signal: `Astro was stopped by ${failure.signal} ${elapsed}.`,
+    spawn_error: `Astro could not start (${failure.error}).`,
+  }[failure.outcome] ?? `Astro exited with code ${failure.status} ${elapsed}.`));
+}
 markPhase('astro');
+// A portion that deferred routes ends this run after saving what it rendered.
+const portion = hasRenderPortion ? JSON.parse(await fs.readFile(path.join(work, 'render-portion.json'), 'utf8')) : null;
+const portionOnly = Boolean(portion && portion.deferred > 0);
 // Capture raw HTML before bundling/search/extension postprocessing. Every run
 // rebuilds the complete route inventory and global output from this complete tree.
 const cacheEncoder = createRenderCacheEncoder({ format: RENDER_CACHE_FORMAT, origins: renderPlan.origins, domainKey: renderPlan.domainKey, inputs: renderPlan.inputs });
@@ -152,7 +186,7 @@ for (const name of await fs.readdir(cacheWork)) {
   const { pathname, reused: hit, reason, ...entry } = hydrateRouteReceipt(receipt, previousCache, cacheSnapshotSha256);
   if (currentRoutes.has(pathname)) throw Error('Duplicate render cache route');
   currentRoutes.add(pathname);
-  if (hit) {
+  if (hit && !portionOnly) {
     // Only the freshly discovered inventory emits reuse receipts. Never copy
     // removed routes or trust a cached filesystem path.
     const decoded = decodeURIComponent(pathname);
@@ -168,9 +202,24 @@ for (const name of await fs.readdir(cacheWork)) {
   if (hit) reused++; else rendered++;
 }
 markPhase('cache_restore');
+if (portionOnly) {
+  // Not a publication output: dist is incomplete and is never uploaded. The
+  // render cache, with every route rendered or reused so far, is the
+  // checkpoint the next run continues from.
+  const encoded = cacheEncoder.encode();
+  if (encoded) { await fs.writeFile(cacheFile + '.tmp', encoded.bytes); await fs.rename(cacheFile + '.tmp', cacheFile); }
+  else await fs.rm(cacheFile, { force: true });
+  const result = { ...portion, reused, retained_routes: encoded?.retained_routes ?? 0, omitted_routes: omittedRoutes + (encoded ? encoded.omitted_routes : currentRoutes.size), stored_bytes: encoded?.bytes.length ?? 0 };
+  await fs.writeFile(path.join(work, 'render-portion.json'), JSON.stringify(result));
+  console.log('TYPEROLL_RENDER_TIMING ' + JSON.stringify({ total_ms: Date.now() - buildStarted, phases: timing }));
+  await new Promise(resolve => process.stdout.write('TYPEROLL_RENDER_PORTION ' + JSON.stringify(result) + '\n', resolve));
+  process.exit(0);
+}
 const report = { format: 1, mode: reused ? 'partial' : 'full', rendered, reused, total: rendered + reused,
   removed: Object.keys(previousCache?.routes ?? {}).filter(name => !currentRoutes.has(name)).length,
   reason: process.env.TYPEROLL_FULL_BUILD === '1' ? 'forced_full' : !previousCache ? 'no_valid_cache' : reused ? 'unchanged_routes_reused' : 'dependencies_changed', cache: cacheReport };
+// The previous cache's HTML is not needed after restoring unchanged routes.
+previousCache = null;
 await build({ entryPoints: [path.join(root, 'scripts/postprocess.ts')], outfile: path.join(work, 'postprocess.mjs'), bundle: true, platform: 'node', format: 'esm', packages: 'external', alias: { '@typeroll/shared': path.join(root, 'packages/shared/src/index.ts') } });
 const { postprocess, markPlannedLinks } = await import(path.join(work, 'postprocess.mjs'));
 await postprocess(dist, publication);
@@ -214,12 +263,31 @@ if (publication.site?.kind === 'demo') {
   console.log('TYPEROLL_PLANNED_LINKS ' + JSON.stringify(planned));
   markPhase('planned_links');
 }
-const validation = await validatePublicationDirectory(dist, {
-  publication, configurationHash, routes: renderedRoutes,
+// Validate in a separate process: this one holds the whole frozen publication,
+// which together with the validator's work exceeded the build's memory limit
+// on sites with a few thousand pages. The validator gets only what it reads.
+const validationInput = path.join(work, 'validation-input.json'), seoReportFile = path.join(work, 'seo-report.json');
+await fs.writeFile(validationInput, JSON.stringify({ dist, options: {
+  publication: validationPublication(publication), configurationHash, routes: renderedRoutes,
   sourceHash: createHash('sha256').update(JSON.stringify(manifest.files)).digest('hex'),
   reusedFiles,
+} }));
+await fs.rm(seoReportFile, { force: true });
+const validationLimit = hasRenderDeadline ? Math.max(30_000, Math.min(20 * 60 * 1000, renderDeadline - Date.now())) : 20 * 60 * 1000;
+const validationStarted = Date.now();
+const validationRun = spawnSync(process.execPath, [path.join(root, 'scripts/validate.mjs'), validationInput, seoReportFile], {
+  cwd: root, stdio: 'inherit', timeout: validationLimit,
+  env: { PATH: process.env.PATH, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}), ...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}) },
 });
-await fs.writeFile(path.join(work, 'seo-report.json'), JSON.stringify(validation));
+if (validationRun.error || validationRun.status !== 0) {
+  const failure = childOutcome('validation', validationRun, validationStarted, validationLimit, currentRoutes.size);
+  throw new Error(failure.outcome === 'out_of_memory'
+    ? `Publication validation ran out of memory checking ${currentRoutes.size} pages. The output was built but not published.`
+    : failure.outcome === 'timeout'
+      ? `Publication validation stopped at its time limit (${seconds(validationLimit)}, stopped after ${seconds(failure.elapsed_ms)}) checking ${currentRoutes.size} pages. The output was built but not published.`
+      : `Publication validation stopped (${validationRun.error?.code ?? validationRun.signal ?? `exit ${validationRun.status}`}). The output was built but not published.`);
+}
+const validation = JSON.parse(await fs.readFile(seoReportFile, 'utf8'));
 console.log('TYPEROLL_SEO_RESULT ' + JSON.stringify({ passed: validation.passed, errors: validation.error_count, warnings: validation.warning_count }));
 if (!validation.passed) { console.error(JSON.stringify(validation.errors.slice(0, 10))); throw new Error('publication_validation_failed'); }
 markPhase('validation');

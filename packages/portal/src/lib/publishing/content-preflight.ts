@@ -37,9 +37,13 @@ export function assertContentExportable(content: ExportContent): void {
         data = { ...definition.expand_to.defaults, ...data };
         definition = registry.get(definition.expand_to.target);
       }
+      // Without an item block a repeater's own children are the item template,
+      // as the renderer and preview use them (render-blocks.ts renderRepeater).
+      const childTemplate = definition?.container === 'repeater' && !data.item_block && data.source_type !== 'children_blocks' && (block.children?.length ?? 0) > 0;
       for (const field of definition?.schema ?? []) {
         if (field.type !== 'block_type_ref' && field.type !== 'content_type_ref') continue;
         const value = data[field.name] ?? field.default;
+        if (childTemplate && field.name === 'item_block' && !value) continue;
         if (!value && !field.required) continue;
         const exists = field.type === 'block_type_ref' ? registry.has(String(value)) : value === 'page' || types.has(String(value));
         if (!exists) fail(`${at}.data.${field.name}`, `Referenced ${field.type === 'block_type_ref' ? 'block' : 'content'} type is missing.`);

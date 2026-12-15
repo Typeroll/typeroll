@@ -11,7 +11,8 @@ import { ConnectionError } from '../publishing/connections';
 import { privateJson, publishingJsonBody, connectionFailure } from '../publishing/http';
 import { customerBuildMediaAccess } from '../publishing/r2-build-credentials';
 import { rateLimit } from '../rate-limit';
-import { OrganizationBuildQueue, buildTasksPath, buildAttemptLimit, equalToken, type BuildTask, type BuildClaim } from './queue';
+import { OrganizationBuildQueue, buildTasksPath, buildAttemptLimit, equalToken, renderPlanRecord, MAX_RENDER_CONTINUATIONS, type BuildTask, type BuildClaim } from './queue';
+import { measuredRenderRate } from './build-budget.mjs';
 import { authorizeEngine, assertEngineConnections, readEngineConfiguration, buildInputPath, engineConfigurationPath, renderCachePath, assetCachePath, dependencyCachePath, cachePointerUsable, type CachePointerWriter, type DependencyCacheLease, type DependencyCachePointer, type AssetCachePointer, type RenderCachePointer, type BuildInput, type EngineConfiguration } from './state';
 import { buildStorage } from './storage';
 import { readBuildMedia } from './media-source';
@@ -27,6 +28,7 @@ import { agentVersion } from './agent-version';
 import { runnerUsage, logRunnerUsage } from './runner-usage';
 import { assertBuildAgentActive, buildAgentPath, type BuildAgent } from './agents';
 import { wakeCompletedPublication } from './publication-wakeup';
+import { recordCheckpointPhase } from './progress-phase';
 import { restorePreviousEngine } from './engine-restore';
 import { CLOUDFLARE_ENGINE_SOURCE } from './setup';
 import { GITHUB_ENGINE_SOURCE } from './github-source';
@@ -50,7 +52,7 @@ function engineSharesKeyFormat(engine: EngineConfiguration, agent: unknown) {
 /** These endpoints never use browser cookies or organization API keys. */
 export async function runnerRequest(request: Request, org: string, action: string) {
   try {
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(org) || !['claim', 'heartbeat', 'upload', 'complete', 'fail', 'media-checkpoint', 'direct-upload', 'media-access', 'verification-checkpoint', 'render-cache-upload', 'dependency-cache-upload', 'warm-claim', 'release'].includes(action)) return privateJson({ error: 'Not found' }, 404);
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(org) || !['claim', 'heartbeat', 'upload', 'complete', 'fail', 'media-checkpoint', 'direct-upload', 'media-access', 'verification-checkpoint', 'render-cache-upload', 'dependency-cache-upload', 'warm-claim', 'release', 'render-checkpoint'].includes(action)) return privateJson({ error: 'Not found' }, 404);
     // A local build agent claims with its own credential; every later call uses the step's lease token like an engine.
     const agentCredential = action === 'claim' && request.headers.get('authorization')?.startsWith('Agent ') ? request.headers.get('authorization')! : null;
     const token = agentCredential ? '' : request.headers.get('authorization')?.match(/^Bearer ([a-zA-Z0-9_.-]{1,16384})$/)?.[1] ?? '';
@@ -132,7 +134,32 @@ export async function runnerRequest(request: Request, org: string, action: strin
     if (action === 'media-checkpoint') {
       if (!['publication', 'media_preparation'].includes(metadata.kind)) throw new ConnectionError('This build has no media preparation phase.', 409);
       await queue.checkpointMedia(org, key, lease, token, Number(input.cursor), input.continue_build === true, input.keep_lease === true);
+      // The publication's phase follows the saved checkpoint; the checkpoint stands even if that write does not.
+      if (metadata.kind === 'publication') await recordCheckpointPhase(org, key).catch(error =>
+        console.warn(JSON.stringify({ event: 'checkpoint_phase_not_recorded', org_id: org, task: key, error: error instanceof Error ? error.message : String(error) })));
       return privateJson({ ok: true });
+    }
+    if (action === 'render-checkpoint') {
+      // Batched rendering (build-budget.mjs, queue.checkpointRender). `plan` only records the run's render plan for progress.
+      if (metadata.kind !== 'publication') throw new ConnectionError('This build has no rendering phase.', 409);
+      const plan = renderPlanRecord(input.plan);
+      if (input.mode === 'plan') {
+        if (!plan) throw new ConnectionError('Invalid render plan.', 400);
+        await queue.recordRenderPlan(org, key, lease, token, plan);
+        return privateJson({ ok: true, checkpointed: false });
+      }
+      const count = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= 20000;
+      if (input.mode === 'portion' && (!count(input.remaining) || !(input.remaining as number) || !count(input.rendered) || !count(input.routes) ||
+          (input.cache_sha256 !== null && !(typeof input.cache_sha256 === 'string' && /^[a-f0-9]{64}$/.test(input.cache_sha256))))) throw new ConnectionError('Invalid render checkpoint.', 400);
+      if (input.mode !== 'portion' && input.mode !== 'restart') throw new ConnectionError('Invalid render checkpoint.', 400);
+      const result = await queue.checkpointRender(org, key, lease, token, { mode: input.mode, plan,
+        ...(input.mode === 'portion' ? { cache_sha256: input.cache_sha256 as string | null, remaining: input.remaining as number, routes: input.routes as number } : {}) });
+      if (result.checkpointed) {
+        console.info(JSON.stringify({ event: 'build_render_checkpoint', org_id: org, task: key, mode: input.mode, remaining: input.remaining ?? null, routes: input.routes ?? null, batching: result.batching }));
+        await recordCheckpointPhase(org, key).catch(error =>
+          console.warn(JSON.stringify({ event: 'checkpoint_phase_not_recorded', org_id: org, task: key, error: error instanceof Error ? error.message : String(error) })));
+      }
+      return privateJson({ ok: true, ...result });
     }
     if (action === 'media-access') {
       if (!['publication', 'media_preparation'].includes(metadata.kind)) throw new ConnectionError('This task has no media.', 409);
@@ -396,8 +423,10 @@ async function claimedStep(org: string, engine: EngineConfiguration, claim: Buil
           mediaAccess = await customerBuildMediaAccess(org, claim.identity.site_id, publication.media_manifest, claim.identity.publication_id, publication.retained_media_manifests);
       }
     }
-    let renderCache, assetCache, dependencyCache;
+    let renderCache, assetCache, dependencyCache, renderRate;
     let renderCacheState = 'pointer_missing';
+    // A batched publication continues from its own render checkpoint, not from the site's baseline.
+    const checkpoint = metadata.kind === 'publication' && input.render_cache === true && input.render_checkpoint === true ? task.render_checkpoint : null;
     if (metadata.kind === 'publication' && input.render_cache === true) {
       try {
         const cached = await store.getDoc<RenderCachePointer>(renderCachePath(claim.identity));
@@ -405,10 +434,22 @@ async function claimedStep(org: string, engine: EngineConfiguration, claim: Buil
         if (cached && cachePointerUsable(cached, !!agent)) {
           if (cached.account !== storage.account) renderCacheState = 'account_changed';
           else if (!/^[a-f0-9]{64}$/.test(cached.key) || !/^[a-f0-9]{64}$/.test(cached.sha256) || !/^[a-f0-9-]{36}$/.test(cached.lease)) renderCacheState = 'pointer_invalid';
-          else { renderCache = { url: await storage.grant(`builds/${org}/tasks/${cached.key}/${cached.lease}/render-cache.json`), sha256: cached.sha256 }; renderCacheState = 'available'; }
+          else {
+            if (!checkpoint) { renderCache = { url: await storage.grant(`builds/${org}/tasks/${cached.key}/${cached.lease}/render-cache.json`), sha256: cached.sha256 }; renderCacheState = 'available'; }
+            // How fast the build that saved this baseline rendered: the next render plan starts from it.
+            const previous = await store.getDoc<BuildTask>(`${buildTasksPath(org)}/${cached.key}`).catch(() => null);
+            if (previous?.identity?.site_id === claim.identity.site_id) renderRate = measuredRenderRate(previous.build_report, previous.render_report) ?? undefined;
+          }
+        }
+        if (checkpoint && /^[a-f0-9]{64}$/.test(checkpoint.sha256) && /^[a-f0-9-]{36}$/.test(checkpoint.lease)) {
+          renderCache = { url: await storage.grant(`builds/${org}/tasks/${claim.key}/${checkpoint.lease}/render-cache.json`), sha256: checkpoint.sha256 }; renderCacheState = 'available';
         }
       } catch { renderCacheState = 'grant_failed'; }
     }
+    const renderCheckpoints = metadata.kind === 'publication' && input.render_checkpoint === true ? { render_checkpoint_supported: true,
+      ...(task.render_checkpoint && Number.isSafeInteger(task.render_remaining) ? { render_progress: { remaining: task.render_remaining, routes: task.render_routes ?? null } } : {}),
+      // After the last allowed checkpoint the rest renders in one run.
+      ...(task.render_batching_disabled || (task.render_continuations ?? 0) >= MAX_RENDER_CONTINUATIONS ? { render_batching: false } : {}) } : {};
     if (metadata.kind === 'publication' && input.asset_cache === true) {
       try {
         const cached = await store.getDoc<AssetCachePointer>(assetCachePath(claim.identity));
@@ -434,6 +475,7 @@ async function claimedStep(org: string, engine: EngineConfiguration, claim: Buil
       storage_account_id: storage.account, media_access_batched: batchedAccess, direct_upload: metadata.kind === 'publication' && metadata.direct_upload !== false,
       ...(mediaAccessSubset ? { media_access_subset: true } : {}),
       ...(input.render_cache === true && metadata.kind === 'publication' ? { render_cache_supported: true, render_cache: renderCache, render_cache_state: renderCacheState } : {}),
+      ...renderCheckpoints, ...(renderRate ? { render_rate: renderRate } : {}),
       ...(assetCache ? { asset_cache: assetCache } : {}),
       ...(dependencyCache ? { dependency_cache: dependencyCache } : {}),
       ...(installScope ? { dependency_cache_format: 3, dependency_cache_scope: installScope } : {}),

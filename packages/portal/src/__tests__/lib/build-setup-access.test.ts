@@ -18,12 +18,15 @@ beforeEach(async () => {
   await getStore().setDoc(connectionPath('org', 'github'), { status: 'connected', revision: 'gh', github: { owner: 'Example', installation_id: '123' } });
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
-it.each([401, 403])('stops setup before mutations and offers approval when build access is denied with %s', async status => {
+it.each([[401, 'api_token'], [403, 'api_token'], [403, 'oauth']] as const)('stops setup before mutations and names the step when build access is denied with %s (%s)', async (status, authMethod) => {
+  if (authMethod === 'oauth') await getStore().updateDoc(connectionPath('org', 'cloudflare'), { auth_method: 'oauth' });
   const request = vi.fn(async () => Response.json({ success: false, errors: [{ code: 10000, message: 'do-not-expose-provider-payload' }] }, { status }));
   vi.stubGlobal('fetch', request);
   const result = await configureBuildEngine('org', { action: 'setup', revision: 'initial' });
-  expect(result).toMatchObject({ state: 'approval_required', account_name: 'Build account', issue: { code: 'build_permission_required', http_status: status, provider_codes: [10000] } });
-  expect(result.issue?.message).toContain('Click Approve build permissions');
+  expect(result).toMatchObject({ state: 'approval_required', account_name: 'Build account', issue: { code: 'build_permission_required', http_status: status, provider_codes: [10000],
+    next_action: authMethod === 'oauth' ? 'approve_permissions' : 'rotate_api_token' } });
+  // An API token cannot be approved in Cloudflare: it is replaced with Rotate API and R2 keys.
+  expect(result.issue?.message).toContain(authMethod === 'oauth' ? 'Click Approve build permissions' : 'Rotate API and R2 keys');
   expect(JSON.stringify(result)).not.toContain('do-not-expose');
   expect(request).toHaveBeenCalledTimes(2);
   for (const [, options] of request.mock.calls as unknown as [string, RequestInit][]) expect(options.method).toBe('GET');

@@ -1428,6 +1428,13 @@ export interface FieldDefinition {
    * Requires `responsive: true`. See docs/responsive-blocks.md.
    */
   responsive_css?: Record<string, string>;
+  /**
+   * Core blocks only: a `responsive_css` map that replaces `responsive_css`
+   * from a render version on, so a change to the per-breakpoint declarations
+   * leaves pages published on an older version unchanged. The last entry
+   * whose `from` the render version reaches applies.
+   */
+  responsive_css_versions?: Array<{ from: number; css: Record<string, string> }>;
 }
 
 export type BlockCategory = 'layout' | 'content' | 'media' | 'custom';
@@ -2258,7 +2265,13 @@ export interface DeployJob {
   /** Where a failed publication stopped, and the build provider's own log when one was read. */
   failure?: { stage: string; code: string; diagnostic?: BuildDiagnostic; provider_log?: BuildFailureLog;
     /** media_missing: referenced files whose copy to organization storage failed (at most 100), and their total. */
-    missing_media?: Array<{ media_id: string; filename: string; source_host: string | null; code: string; reason: string }>; missing_media_total?: number };
+    missing_media?: Array<{ media_id: string; filename: string; source_host: string | null; code: string; reason: string }>; missing_media_total?: number;
+    /**
+     * publication_validation_failed: every finding that stopped validation (at most 100) with the page, block and field
+     * it is in, and their total. From the build's validation report or a dry run's source checks. See portal validation-issues.ts.
+     */
+    validation_issues?: Array<{ code: string; message: string; page_id: string | null; path: string; block_id: string | null; block_type: string | null; field: string | null }>;
+    validation_issues_total?: number };
   /** The static candidate was verified, but Pages still serves removed public URLs from its regional cache. */
   pages_cache_retention?: Array<{ origin: string; route: string; cf_ray: string | null; checked_at: string;
     expected_status: 404; actual_status: 200; uncached_status: 404; response_headers: Record<string, string | number> }>;
@@ -2271,12 +2284,28 @@ export interface DeployJob {
   empty_required_fields?: Array<{ kind: 'page' | 'global_block' | 'page_template'; id: string; label: string; path?: string;
     block_id: string; block_type: string; block_label: string; field: string; field_label: string }>;
   /**
+   * Link findings of the pre-build gate that do not block (malformed URLs the build tolerates, redirected links),
+   * at most 100, with `link_warnings_total` counting them all; `warnings` summarizes them. See portal publication-link-gate.ts.
+   */
+  link_warnings?: Array<{ code: string; message: string; href: string; from: string; page_id: string | null; page_title: string | null; path: string | null;
+    block_id: string | null; block_type: string | null; field: string | null }>;
+  link_warnings_total?: number;
+  /**
    * Whether this publication sends compressed HTML on its website host. `enabled`: Typeroll's Configuration Rule
    * (`response_body_buffering: "none"`) was read back in the host's zone and the publication drops `no-transform` for
    * `hosts`. Every other state keeps `no-transform`: HTML stays byte-exact and uncompressed. Never blocks a publication.
    */
   transport_compression?: { state: 'enabled' | 'permission_required' | 'unavailable' | 'not_applicable' | 'degraded'; code: string; message: string;
-    hosts?: string[]; zone_id?: string; rule_ref?: string; next_step?: string | null; action?: 'approve_update' | null; checked_at: string };
+    hosts?: string[]; zone_id?: string; rule_ref?: string; next_step?: string | null; action?: 'approve_update' | null; checked_at: string;
+    /** The live home page read once after publishing: its Content-Encoding, or null when uncompressed or unanswered. */
+    observed?: { checked_at: string; url: string; content_encoding: string | null; answered: boolean } };
+  /**
+   * External iframes of the publication, read once after it went live: whether this host may show each one
+   * (iframe allowlist, X-Frame-Options, CSP frame-ancestors). Informational; never blocks a publication.
+   */
+  embed_checks?: { checked_at: string; host: string; omitted: number; embeds: Array<{ url: string; pages: string[];
+    verdict: 'ok' | 'host_not_allowed' | 'x_frame_options' | 'frame_ancestors' | 'http_status' | 'unreachable' | 'not_checked';
+    message: string; http_status?: number; x_frame_options?: string | null; frame_ancestors?: string | null }> };
   /** True when the build deliberately skipped its hosting upload. */
   dry_run?: boolean;
   /** What app derivation consulted and produced for this publication (dry runs too), without the data. */

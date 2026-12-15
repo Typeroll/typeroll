@@ -2,10 +2,9 @@
 // section down to its first heading. Works on a signed preview link (reads the inner frame) or a public URL.
 // usage: node layout_trace.js <url> [width=390] [selector=h1]
 const qa = require('./browser.cjs');
-const { chromium } = qa;
 (async () => {
   const [,, url, width = '390', sel = 'h1'] = process.argv;
-  const b = await chromium.launch();
+  const b = await qa.launch();
   const p = await b.newPage({viewport: {width: +width, height: 900}});
   await qa.open(p, url);
   const f = p.mainFrame();

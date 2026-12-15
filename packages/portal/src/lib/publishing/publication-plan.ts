@@ -81,8 +81,9 @@ export async function publicationPlan(orgId: string, siteId: string, versionId: 
     version_id: versionId, verdict, ...targets, blockers, notes, steps,
     unsaved: unsaved.length,
     builds_ahead: otherBuilds.filter(job => owner || job.site_id === siteId).map(job => ({ job_id: job.job_id, site_id: job.site_id, kind: job.kind, status: job.status })),
-    estimate: duration ? { ...duration, longer_because: notes.filter(note => ['build_engine_update_first', 'build_engine_update_running', 'media_preparation_running', 'media_preparation_stopped', 'other_builds_running'].includes(note.code)).map(note => note.code) } : null,
+    estimate: duration ? { ...duration, longer_because: notes.filter(note => ['build_engine_update_first', 'build_engine_update_running', 'media_preparation_running', 'media_preparation_stopped', 'other_builds_running', 'render_time_exceeds_run'].includes(note.code)).map(note => note.code) } : null,
     build_engine: outlook.build_engine,
+    build_budget: outlook.build_budget,
     impact: impact.ok ? impactForViewer(impact.value, owner) : null,
   };
 }

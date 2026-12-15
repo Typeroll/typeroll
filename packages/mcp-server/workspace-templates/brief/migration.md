@@ -36,6 +36,16 @@ Record these separately per layout or page when exceptions apply.
 
 Both choices retain URL continuity, source facts and required business behavior.
 
+## Pictures with text
+
+The owner's answer for pictures with text (keep, text or both), for the whole site and per
+picture, with who answered and when. Without an answer: keep. Listed with text_pictures.py.
+
+## Content changes
+
+Logged in `qa/migration/content-changes.json` with content_changes.py. Write here who reads
+the log, in which language, and the owner's answers to its `check` and `temporary` rows.
+
 ## Prototype and verification evidence
 
 Record text, design/images, links and behavior results separately. Keep private

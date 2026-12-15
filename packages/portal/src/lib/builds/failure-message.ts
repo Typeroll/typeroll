@@ -46,8 +46,14 @@ const STAGES: Record<string, string> = {
 };
 
 type Reason = { text: string; action?: string };
+const HEAP_EXHAUSTED = /JavaScript heap out of memory|Reached heap limit|Publication validation ran out of memory/;
 const REASONS: Array<[RegExp, (match: RegExpMatchArray) => Reason]> = [
   [/^build_process_timeout$/, () => ({ text: 'the step did not finish within its time limit.' })],
+  // The frozen renderer reports how Astro and the publication validation ended (TYPEROLL_BUILD_FAILURE).
+  [/^build_render_timeout$/, () => ({ text: 'rendering the pages did not finish within the time this build run had left.', action: 'The build log line TYPEROLL_BUILD_BUDGET shows the estimate and the limit. Publish again with a current build engine, which renders large sites over several runs, or build on a local build agent, which has no provider time limit. The live site is unchanged.' })],
+  [/^build_validation_timeout$/, () => ({ text: 'checking the built pages did not finish within the time this build run had left.', action: 'Publish again with a current build engine, or build on a local build agent, which has no provider time limit. The live site is unchanged.' })],
+  [/^build_(?:render|validation)_killed$/, () => ({ text: 'the build machine stopped the renderer (SIGKILL), usually because it ran out of memory.', action: 'Retry publishing. If it fails again, reduce the largest pages or build on a local build agent. The live site is unchanged.' })],
+  [/^build_(?:render|validation)_out_of_memory$|^build_out_of_memory$/, () => ({ text: 'the build process ran out of memory.', action: 'Retry publishing. If it fails again, report it with this code. The live site is unchanged.' })],
   [/^build_process_exit_(\d+)$/, match => ({ text: `the step exited with code ${match[1]}.` })],
   [/^build_process_exit_terminated$/, () => ({ text: 'the step was terminated before it finished.' })],
   [/^build_process_start_failed$/, () => ({ text: 'the step could not be started on the build machine.' })],
@@ -105,6 +111,11 @@ export function buildFailureMessage(code: string, diagnostic?: BuildDiagnostic |
   if (code === 'build_connection_lost')
     return withCause('The build engine stopped reporting progress and this attempt can no longer finish. Check the build log, then retry publishing. No replacement build was started.', diagnostic);
   const { stage, reason } = splitFailureCode(code);
+  // Node prints this and aborts (exit 134); the step's code alone says only "exit 134".
+  if ([diagnostic?.cause ?? '', ...(diagnostic?.lines ?? [])].some(line => HEAP_EXHAUSTED.test(line))) {
+    const where = stage ? `The build failed while ${STAGES[stage]}` : 'The build failed';
+    return `${where}: the build process ran out of memory. Nothing was published and the live site is unchanged. Retry publishing: new publications check their pages one at a time in a separate process, which needs far less memory. If it fails again, report it with this code. (${code})`;
+  }
   const known = REASONS.map(([pattern, describe]) => { const match = reason.match(pattern); return match && describe(match); }).find(Boolean);
   const action = known?.action ?? (diagnostic?.cause ? 'Resolve the cause, then retry publishing.' : 'Check the build log, then retry publishing.');
   if (!known && !stage) return `${withCause('The build engine reported a failed or cancelled attempt.', diagnostic)} ${action} (${code})`;

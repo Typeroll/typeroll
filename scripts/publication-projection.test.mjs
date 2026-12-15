@@ -40,6 +40,12 @@ test('full source projection cannot reintroduce private fields through card mapp
   assert.ok(!JSON.stringify(value).includes('secret'));
 });
 
+test('a logo cloud of Pages keeps its source, link and display settings', () => {
+  const settings = { source_type: 'pages', content_type: 'partners', logo_field: 'logo', name_field: 'title', url_field: 'website', filter_field: 'event', filter_value: '{{page.id}}', filter_values: ['a'], sort_by: 'title', sort_order: 'desc', limit: 8, link_logos: true, link_rel: 'sponsored', new_tab: true, display: 'tiles', min_item_width_px: 120 };
+  const blocks = [{ id: 'logos', type: 'core/logo_cloud', data: { ...settings, note: 'private' } }];
+  assert.deepEqual(projectPublicationBlocks(blocks, CORE_BLOCK_TYPES)[0].data, settings);
+});
+
 test('a declared-public browser key in app config does not fail the credential guard', () => {
   // M26 acceptance point 6. publicAppsSnapshot copies only each app's declared
   // public_keys, so a value reaching `apps` has already been declared safe to

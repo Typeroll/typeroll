@@ -99,6 +99,36 @@ updated first or images still being prepared. With blockers, `would_fail` is
 `true` and the phase starts with "publication would fail:". The job still
 succeeds, because it validated the source.
 
+### Link check before the build
+
+From Core 0.3.130, every publication and every dry run checks the saved links
+before media preparation and before a build is queued. Links the build would
+refuse stop the publication at once with `publication_validation_failed`, and
+every finding is listed in `job.failure.validation_issues` with the page (id,
+title and path), the block and the field. A large site is no longer refused for
+one malformed link after a long build.
+
+The same rules run in `check_internal_links`, when pages are written or saved,
+before the build and after it:
+
+- **Blocks:** `link_invalid` (a URL that cannot be parsed, such as
+  `http:// www.example.com`), `link_target_missing` (an in-site link to a
+  missing or unpublished page; `www.example.org` without `https://` is one) and
+  `link_redirect_loop`.
+- **Warns:** `link_empty` (`href=""`), `link_whitespace`, `link_scheme_doubled`
+  (`http://Http://…`), `link_scheme_slashes` (`https:example.com`),
+  `link_host_invalid` (no dot in the host), `link_scheme_unknown` (dropped from
+  the page), `link_relative` (no leading slash), `link_redirected` and
+  `link_fragment_missing` (such as `/#x` written for `#x` on the same page).
+
+Only what the build already refuses blocks, so a site that published before is
+not newly blocked. A link in a value that may not render as a link (a `url`
+field or custom page field) only warns. Links to files and archive pages
+(`/page/2`) are checked by the build. Warnings are summarized in `job.warnings`
+and listed in `job.link_warnings`.
+`job.link_warnings` holds at most 100 entries; `job.link_warnings_total` counts
+them all.
+
 ### Missing media
 
 Every publication checks once, before anything goes live, that each media file
@@ -306,9 +336,26 @@ under `job`, so read the status from `job.status`, not the top level:
 }
 ```
 
+While the build step prepares media, `job.phase` and `job.coordinator_observed_at`
+follow `build_progress`: the phase names the same `completed` and `total` files
+(`preparing media: 1000 of 1679 files ready; continuing automatically`), then
+`building on Cloudflare` or `building on GitHub Actions` once every file is
+ready. Judge progress by that count rising, not by elapsed time.
+
 A job that failed with `job.failure.code` `media_missing` lists the referenced
 files whose copy to media storage failed in `job.failure.missing_media`; see
 [Missing media](#missing-media).
+
+A job that failed publication validation lists every finding in
+`job.failure.validation_issues`, so a large import does not have to be fixed one
+failure message at a time. Each entry has `code`, `message`, `page_id`, `path`,
+`block_id`, `block_type` and `field` (`null` when unknown), at most 100 entries;
+`job.failure.validation_issues_total` counts them all. A build names the block,
+not its type; a dry run, which checks the saved source, also names the block
+type and the field, such as `alt` for an Image block with a link. The failure
+message still names the first finding and how many more there are. The list
+comes from the report the build already sends, so it needs no build engine
+update.
 
 ### Queued builds
 
@@ -514,6 +561,7 @@ site overview.
 | `custom_css_overrides`                       | Custom CSS findings from `lint_design_tokens`: heavy `!important` use, fonts not in the theme, a first-section background image set in CSS, rules on platform block classes                             |
 | `ai_crawler_zone_conflict`                   | The Cloudflare zone's AI crawler settings against the site's `ai_crawler_policy`                                                                                                                        |
 | `structured_data`                            | Page JSON-LD missing required properties (FAQPage, Article, Product, SoftwareApplication, Event, Recipe, Organization and similar) or with invalid dates or URLs                                        |
+| `compressed_pages`                           | Whether the last main publication sends HTML compressed (its `transport_compression` report, and the live home page read once after publishing)                                                         |
 
 `ai_crawler_zone_conflict` reads the zone's bot settings only through the
 organization's existing Cloudflare connection, and only when its token already

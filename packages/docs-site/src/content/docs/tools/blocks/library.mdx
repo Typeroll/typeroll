@@ -705,6 +705,61 @@ under a row of three. The items keep equal widths from `cols` (and
 `last_row: "start"` turns that off, and `logo_height_px` sets the height of
 its logos.
 
+Each item of a grid keeps a minimum width, so a narrow column or screen shows
+fewer columns instead of slivers: 10rem by default, 7rem for logos and 14rem
+for cards. From render version 36, `min_item_width_px` on a repeater or
+`core/logo_cloud` sets that minimum for the list, for example `220` for cards
+that need more room or `120` for small logos.
+
+#### Logo cloud
+
+`core/logo_cloud` shows the logos in `items` (`src`, `alt`, `link`). From render
+version 36 it can also show the logos of the Pages of a content type, so a
+partner or sponsor list is kept up to date as Pages, with the same query
+settings as a list of Pages:
+
+- `source_type: "pages"` with `content_type`; `logo_field` (default `logo`)
+  names the image field with the logo, `name_field` (default `title`) the
+  name, which becomes the alt text, and `url_field` the field the logo links to
+  (`url` for the Page itself; empty for no link). Pages without a logo are left
+  out.
+- `filter_field` with `filter_value` (a binding such as `{{page.id}}` works) or
+  `filter_values`, `sort_by` and `sort_order`, and `limit`: the most logos
+  shown, 12 when empty as in other lists of Pages. Pages without a logo do not
+  count towards it.
+- `link_logos: false` shows every logo without a link, also one with a link
+  set. `link_rel` is `follow` (default), `nofollow` or `sponsored`, and
+  `new_tab: true` opens the links in a new tab (with `noopener noreferrer`).
+- `display: "tiles"` puts every logo on a white tile of the same size: the logo
+  is centred with padding, never cropped and keeps its own colours (no
+  greyscale). `display: "logos"` (default) shows the logos as they are.
+- `cols` per screen width, `min_item_width_px`, `gap_px`, `logo_height_px` and
+  `layout: "marquee"` work as before.
+
+From render version 36 a logo without a link is no longer an empty link, and a
+logo without a picture is left out. A single `core/logo_item` takes `link_rel`
+and `new_tab` too. The list's Pages are part of what the publication tracks, so
+a changed logo, name or link updates the pages that show it on the next
+publication.
+
+```json
+{
+  "type": "core/logo_cloud",
+  "data": {
+    "source_type": "pages",
+    "content_type": "partners",
+    "url_field": "website",
+    "filter_field": "event",
+    "filter_value": "{{page.id}}",
+    "sort_by": "title",
+    "link_rel": "sponsored",
+    "new_tab": true,
+    "display": "tiles",
+    "cols": { "mobile": 2, "tablet": 4, "desktop": 6 }
+  }
+}
+```
+
 ### Template/\* family (dynamic context)
 
 These read from the render context (`page`/`site`/`item`) rather than from authored block data. Used inside Page templates so a blog template can render every post with its own title without per-post copy.
@@ -858,7 +913,15 @@ headers and footers show them in three ways, in every render version:
   `condition` holds: `site.fields.show_booking` (a ticked checkbox),
   `!site.fields.closed`, `site.fields.season === "winter"`, combined with `&&`
   and `||`. It reads page values too (`page.language === "en"`), like
-  `template/show_if`. A condition that cannot be read hides the blocks.
+  `template/show_if`, a list item's values (`item.logo`) and, inside a custom
+  block type, its fields (`props.logo`). A condition that cannot be read hides
+  the blocks. From render version 36 a value may also be written as a binding
+  (`{{props.logo}}`), and a custom block type with `container: "conditional"`
+  uses the default of its `condition` field when a placed block sets none.
+- From render version 36 a Heading block with empty text and an Image block
+  without a picture render nothing, so a heading or image bound to a field
+  that is empty on some records (`{{item.logo}}`, `{{props.title}}`) leaves
+  no empty heading or broken image. The editor still shows them.
 
 ```json
 {

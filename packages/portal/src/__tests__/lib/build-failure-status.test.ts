@@ -48,6 +48,15 @@ it('tells an operator to retry an outage and never to retry a substitution', () 
   expect(buildFailureMessage('shared_build_failed')).toMatch(/failed or cancelled attempt/);
 });
 
+it('says a build ran out of memory instead of naming its exit code', () => {
+  const diagnostic = { cause: 'FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory', lines: ['<--- Last few GCs --->', 'FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory'] };
+  const message = buildFailureMessage('rendering_build_process_exit_134', diagnostic);
+  expect(message).toMatch(/^The build failed while rendering the static pages: the build process ran out of memory\. Nothing was published/);
+  expect(message).toMatch(/\(rendering_build_process_exit_134\)$/);
+  expect(buildFailureMessage('rendering_build_process_exit_1', { cause: 'Error: Publication validation ran out of memory checking 2040 pages. The output was built but not published.', lines: [] })).toMatch(/ran out of memory/);
+  expect(buildFailureMessage('rendering_build_process_exit_134')).not.toMatch(/memory/);
+});
+
 it('names the step, the reason and the cause of every reported failure', () => {
   const diagnostic = { cause: 'Error: Invalid media completion receipt', lines: [] };
   expect(buildFailureMessage('media_build_process_exit_1', diagnostic)).toBe('The build failed while preparing images and files: the step exited with code 1. Cause: Error: Invalid media completion receipt. Resolve the cause, then retry publishing. (media_build_process_exit_1)');
@@ -75,8 +84,9 @@ it('carries the validation report when a status read finds a failed publication 
   const seo_report = { version: 1, passed: false, error_count: 1, warning_count: 0, errors: [{ code: 'internal_target_missing' }], warnings: [], publication_id: 'publication' };
   await getStore().updateDoc(taskPath, { status: 'failed', error_code: 'rendering_publication_validation_failed', seo_report });
   const result = await refreshBuildFailure('org','site',(await getStore().getDoc<any>(jobPath))!);
-  expect(result).toMatchObject({ status: 'failed', seo_report });
-  expect(await getStore().getDoc(jobPath)).toMatchObject({ seo_report });
+  expect(result).toMatchObject({ status: 'failed', seo_report, failure: { validation_issues_total: 1,
+    validation_issues: [{ code: 'internal_target_missing', page_id: null, path: '', block_id: null, block_type: null, field: null }] } });
+  expect(await getStore().getDoc(jobPath)).toMatchObject({ seo_report, failure: { validation_issues_total: 1 } });
 });
 
 it('a retry that times out in the queue reports the earlier attempt\'s cause', () => {

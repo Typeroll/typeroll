@@ -5,6 +5,7 @@ import { pagesRedirectsFile, pagesBulkRedirects } from '@typeroll/shared';
 import { preflightBulkRedirects, prepareBulkRedirects, publicationBulkRedirects, saveBulkPlan, readBulkPlan, verifyBulkRedirects, rollbackBulkRedirects, releaseStagedBulkRedirects, type BulkPlanReference } from './bulk-redirects';
 import { previousHostHolders, previousWebsiteHosts, preparePreviousHosts, retirePreviousHosts } from './previous-hosts';
 import { refreshBuildFailure } from '../builds/failure-status';
+import { buildTaskPhase, buildingPhase } from '../builds/progress-phase';
 import { journaledDomainProvider, armDomainCutover, recordDomainCutover, readDomainCutover, completeDomainCutover, rollbackDomainCutover } from './domain-cutover-journal';
 import { domainPublicationRevision } from './domain-config';
 import { assertVerificationRetry, candidateVerificationRetry, PREVIOUS_HOSTS_PHASE, VERIFICATION_RETRY_CODES } from './verification-retry';
@@ -45,7 +46,9 @@ import { probePublication } from '../deploy/availability';
 import type { EnqueueArgs, DeployRunOutcome } from '../deploy/queue';
 import { preparePagesDomain, applyPreparedTraffic, validationWindowAllowed, findZone } from './domain-provider';
 import { hostPointsAtProject, observePagesDomain, pagesDomainIssue, type PagesDomainIssue, type PagesDomainObservation } from './pages-domain-status';
-import { assertDryRunValidation, finishDryRun, publicationLanguageWarnings } from './dry-run-validation';
+import { finishDryRun, publicationLanguageWarnings } from './dry-run-validation';
+import { assertPublicationGate, publicationGate, publicationLinkReport, type PublicationGate } from './publication-link-gate';
+import { failureValidationIssues } from './validation-issues';
 import { demoPlannedLinkWarnings } from './demo-planned-links';
 import { publicationCookieReopenWarnings, publicationMenuWarnings, publicationSiteFieldWarnings, publicationSnippetWarnings, publicationGlobalBlockWarnings, publicationLiveListWarnings } from './content-preflight';
 import { publicationDemoMediaWarnings } from '../packages/demo-media';
@@ -83,7 +86,8 @@ import { prepareStaticProject, saveStaticPublicationVerification, verifyStaticBa
 import { measurePublicationStep, withPublicationCoordinatorTiming } from './coordinator-timing';
 import { SITE_PREVIEW_TARGET, previewTargetId, publicationAddressLabel, pruneReplacedSitePreviews } from './site-preview';
 import { freezeShareMediaFallback } from './share-media-plan';
-import { prepareTransportCompression, recheckTransportCompression, type TransportCompressionReport } from './transport-compression';
+import { checkPublicationEmbeds } from './embed-checks';
+import { observeTransportCompression, prepareTransportCompression, recheckTransportCompression, withCompressionObservation, type TransportCompressionReport } from './transport-compression';
 
 interface GitPublication extends CustomerVerification, PublicationFormProtection {
   bulk_redirects?: BulkPlanReference;
@@ -484,11 +488,8 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     if (buildTask && ['queued', 'running'].includes(buildTask.status)) {
       if (buildTask.lease_until > Date.now()) return await waitForBuild(jobPath, args.orgId, job.git_publication!.build_task_key!);
       if (!await measurePublicationStep('build_status', () => completedBuild(args.orgId, job.git_publication!.build_task_key!))) {
-        const remaining = buildTask.media_total && (buildTask.media_cursor ?? 0) < buildTask.media_total;
         await assertLease();
-        await store.updateDoc(jobPath, { phase: remaining
-          ? `preparing media: ${buildTask.media_cursor ?? 0} of ${buildTask.media_total} files ready; continuing automatically`
-          : job.git_publication?.build_provider === 'github' ? 'building on GitHub Actions' : 'building on Cloudflare' });
+        await store.updateDoc(jobPath, { phase: buildTaskPhase(buildTask, job.git_publication?.build_provider) });
         return await waitForBuild(jobPath, args.orgId, job.git_publication!.build_task_key!);
       }
     }
@@ -541,6 +542,8 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       const redirectHosts = args.versionId === 'main' && domains.desired.website_host === host ? domains.desired.redirect_hosts ?? [] : [];
       let frozen: Record<string, any>;
       let markupWarnings: string[] = [];
+      // A domain change republishes the last publication's content, which already passed validation.
+      let gate: PublicationGate = { errors: [], warnings: [], job: {} };
       if (job.publication_intent === 'domain_prepare') {
         if (!prior) throw new ConnectionError('The last public snapshot is missing. Publish the site before preparing domains.', 409);
         frozen = structuredClone(prior);
@@ -571,6 +574,11 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
           noindex: args.versionId !== 'main' || host === fallbackHost, coreBlockTypes: CORE_BLOCK_TYPES,
           sharedPreview: args.versionId !== 'main',
         }));
+        // The pre-build gate: before derivations, media preparation and any build, refuse what the build's
+        // validator would refuse, with every finding at once. Dry runs run the same gate.
+        gate = await measurePublicationStep('source_validate', async () => publicationGate({ frozenPages: frozen.pages ?? [],
+          links: publicationLinkReport({ host, site, resolved }) }));
+        assertPublicationGate(gate);
         // Project first: private fields, provenance and drafts must not reach a provider.
         const content = { version_id: resolved.versionId, pages: frozen.pages, content_types: frozen.contentTypes };
         const providers = await measurePublicationStep('derivation_prepare', () => derivationProvidersFor(args.orgId, args.siteId, publicRuntime.extensions));
@@ -612,8 +620,8 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       const emptyFields = publicationEmptyFields(frozen);
       // A demo's links to pages not built yet: listed here too, so a dry run (which does not build) shows them.
       const plannedWarnings = job.publication_intent === 'domain_prepare' ? [] : await demoPlannedLinkWarnings({ store, orgId: args.orgId, siteId: args.siteId, versionId: args.versionId, site, trailingSlash: frozen.settings?.trailing_slash });
-      const warnings = [...mapped.warnings, ...markupWarnings, ...plannedWarnings, ...publicationLanguageWarnings(frozen), ...publicationCookieReopenWarnings(frozen), ...publicationMenuWarnings(frozen), ...publicationSiteFieldWarnings(frozen), ...publicationGlobalBlockWarnings(frozen), ...publicationSnippetWarnings(frozen), ...publicationLiveListWarnings(frozen), ...publicationDemoMediaWarnings(mapped.sourceMedia), ...publicationPlaceholderWarnings(frozen), ...emptyFields.warnings];
-      if (warnings.length) await store.updateDoc(jobPath, { warnings, ...emptyFields.job });
+      const warnings = [...mapped.warnings, ...markupWarnings, ...plannedWarnings, ...gate.warnings, ...publicationLanguageWarnings(frozen), ...publicationCookieReopenWarnings(frozen), ...publicationMenuWarnings(frozen), ...publicationSiteFieldWarnings(frozen), ...publicationGlobalBlockWarnings(frozen), ...publicationSnippetWarnings(frozen), ...publicationLiveListWarnings(frozen), ...publicationDemoMediaWarnings(mapped.sourceMedia), ...publicationPlaceholderWarnings(frozen), ...emptyFields.warnings];
+      if (warnings.length) await store.updateDoc(jobPath, { warnings, ...emptyFields.job, ...gate.job });
       // Compare the exact media records frozen into the manifest, without a second datastore read.
       // A domain change republishes the prior content at new addresses: it keeps that fingerprint with
       // only its addresses replaced, so the next comparison has a baseline. Clearing authored noindex
@@ -704,8 +712,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       frozen.publication_id = digest(JSON.stringify(stable));
       if (args.dryRun) {
         await measurePublicationStep('source_tree', () => publicationSourceTree(frozen));
-        assertDryRunValidation(frozen.pages ?? []);
-        await finishDryRun(store, jobPath, args, 'source verified (dry-run, no Git push)', contentCutoff);
+        await finishDryRun(store, jobPath, args, 'source verified (dry-run, no Git push)', contentCutoff, frozen.pages?.length);
         terminal = true; return 'ran';
       }
       const servedHost = preparingDomain ? savedDomains.active?.website_host ?? fallback : host;
@@ -986,17 +993,14 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         await assertLease();
         publication = { ...publication, build_task_key: queued.key };
         await store.updateDoc(jobPath, { git_publication: publication, execution_backend: publication.build_provider === 'github' ? 'organization_github' : 'organization_cloudflare' });
-        await checkpoint(publication.build_provider === 'github' ? 'building on GitHub Actions' : 'building on Cloudflare', 'build dispatched', 'waiting');
+        await checkpoint(buildingPhase(publication.build_provider), 'build dispatched', 'waiting');
         return await waitForBuild(jobPath, args.orgId, queued.key);
       }
       if (!deployment || !publication.static_checks_key) {
         const result = await measurePublicationStep('build_receipt', () => completedBuild(args.orgId, publication!.build_task_key!));
         if (!result) {
           const task = await store.getDoc<BuildTask>(`${buildTasksPath(args.orgId)}/${publication.build_task_key}`);
-          const remaining = task?.media_total && (task.media_cursor ?? 0) < task.media_total;
-          await store.updateDoc(jobPath, { phase: remaining
-            ? `preparing media: ${task.media_cursor ?? 0} of ${task.media_total} files ready; continuing automatically`
-            : publication.build_provider === 'github' ? 'building on GitHub Actions' : 'building on Cloudflare' });
+          await store.updateDoc(jobPath, { phase: task ? buildTaskPhase(task, publication.build_provider) : buildingPhase(publication.build_provider) });
           return await waitForBuild(jobPath, args.orgId, publication.build_task_key!);
         }
         // Build engines upload the static files to Pages themselves and return a
@@ -1309,6 +1313,19 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       await store.updateDoc(jobPath, { phase: 'verifying static redirect overflow' });
       return await waitForPublicationCondition(jobPath, 'verifying static redirect overflow');
     }
+    // With a verified rule, one read of the live home page confirms it is sent compressed; it never fails the publication.
+    // Any other report already says the HTML keeps no-transform and is uncompressed.
+    const compressionReport = (await store.getDoc<GitJob>(jobPath))?.transport_compression as TransportCompressionReport | null | undefined;
+    if (args.versionId === 'main' && compressionReport?.state === 'enabled' && !compressionReport.observed) {
+      const observed = await measurePublicationStep('compression_prepare', () => observeTransportCompression(publication!.website_host));
+      await assertLease();
+      await store.updateDoc(jobPath, { transport_compression: withCompressionObservation(compressionReport, observed) });
+    }
+    // External iframes: whether each one may be shown on this host, read once. Never fails the publication.
+    if (!(await store.getDoc<GitJob>(jobPath))?.embed_checks) {
+      const embeds = await measurePublicationStep('compression_prepare', () => checkPublicationEmbeds(frozen, publication!.website_host).catch(() => null));
+      if (embeds) { await assertLease(); await store.updateDoc(jobPath, { embed_checks: embeds }); }
+    }
     return await finishPublication(publication, domains, frozen);
   } catch (error) {
     const target = await store.getDoc<Target>(targetPath);
@@ -1339,9 +1356,11 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       console.info(JSON.stringify({ event: 'publication_engine_update_retry', org_id: args.orgId, site_id: args.siteId, job_id: args.jobId, code: error.code }));
       return await waitForPublicationCondition(jobPath, 'build_engine_update');
     }
+    let failedReport: BuildTask['seo_report'] | null = null;
     if (failedJob?.git_publication?.build_task_key) {
       const failedTask = await store.getDoc<BuildTask>(`${buildTasksPath(args.orgId)}/${failedJob.git_publication.build_task_key}`);
       if (failedTask?.seo_report) await store.updateDoc(jobPath, { seo_report: failedTask.seo_report });
+      failedReport = failedTask?.seo_report ?? null;
     }
     const failure = { stage: failedJob?.phase ?? 'connecting publishing accounts',
       code: error instanceof DerivationError ? 'publication_derivation_failed' : error instanceof ProviderTransportError ? error.code : error instanceof ConnectionError ? error.code : error instanceof ProviderError ? 'provider_request_failed' : 'publication_internal_error',
@@ -1350,6 +1369,8 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       ...(error instanceof ConnectionError && error.details?.build_diagnostic ? { diagnostic: error.details.build_diagnostic } : {}),
       ...(error instanceof ConnectionError && Array.isArray(error.details?.missing_media) ? { missing_media: error.details.missing_media, missing_media_total: error.details.missing_media_total } : {}),
       ...(error instanceof ConnectionError && Array.isArray(error.details?.missing_extension_markup) ? { missing_extension_markup: error.details.missing_extension_markup } : {}),
+      // Every finding that stopped validation, with page, block and field: the message names only the first.
+      ...(error instanceof ConnectionError && error.code === 'publication_validation_failed' ? failureValidationIssues(error.details, failedReport) : {}),
       ...(failedJob?.git_publication ? { hosting_group_id: failedJob.git_publication.hosting_group_id ?? 'default', hosting_account_id: failedJob.git_publication.account_id, project: failedJob.git_publication.project } : {}) };
     // An unclassified error reaches the job only as publication_internal_error: log what it was (ECH7F4UqvST8aaG2uMrB).
     const errorCode = (error as { code?: unknown } | null)?.code;

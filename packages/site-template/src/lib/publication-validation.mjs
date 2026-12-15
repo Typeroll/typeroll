@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createReadStream, readFileSync } from 'node:fs';
 import { externalRoutesError } from '../../../shared/src/external-routes.mjs';
+import { LINK_ISSUE_SEVERITY, POST_BUILD_LINK_CODE, linkTargetIssue } from '../../../shared/src/link-validation.mjs';
 import { robotsAllows } from './robots-policy.mjs';
 
 // Change with every change in validation semantics; never cache a prior verdict.
@@ -15,11 +16,26 @@ const SEO_REPORT_FORMAT_VERSION = 1;
 const hash = value => createHash('sha256').update(value).digest('hex');
 export const outputDigest = files => hash(JSON.stringify(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)).map(([name, f]) => [name, f.sha256, f.size])));
 const children = node => node.children ?? [];
-const nodes = node => children(node).flatMap(child => [child, ...nodes(child)]);
+// Every descendant in document order. Iterative: a recursive spread copied each
+// subtree once per ancestor.
+const nodes = root => {
+  const found = [], stack = [...children(root)].reverse();
+  while (stack.length) {
+    const node = stack.pop(); found.push(node);
+    const kids = children(node);
+    for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+  }
+  return found;
+};
 const text = node => node.type === 'text' ? node.data : children(node).map(text).join('');
 const attr = (node, key) => node.attribs?.[key] ?? '';
 const visibleText = node => ['script', 'style', 'template'].includes(node.name) || node.attribs?.hidden !== undefined || attr(node, 'aria-hidden') === 'true' ? '' : node.type === 'text' ? node.data : children(node).map(visibleText).join('');
 const norm = value => value.replace(/\s+/g, ' ').trim();
+// A copy that shares no memory with the page. Attribute values and text from the
+// parser are slices of the page's HTML, and a slice keeps the whole page alive:
+// findings and per-page values kept until the end of validation held every
+// page of a large site in memory at once.
+const detach = value => Buffer.from(String(value), 'utf8').toString('utf8');
 const route = name => name === 'index.html' ? '/' : name.endsWith('/index.html') ? '/' + name.slice(0, -10) : '/' + name;
 const key = pathname => decodeURI(pathname).replace(/\/index\.html$/, '/').replace(/\/$/, '') || '/';
 function headerRobots(source, url) {
@@ -126,6 +142,22 @@ export function externalRouteOwners(settings) {
   return externalRoutesError(settings?.external_routes) ? new Map() : new Map((settings?.external_routes ?? []).map(entry => [entry.path, entry.owner]));
 }
 
+/**
+ * The part of a publication the validator reads. A build passes only this to
+ * its validation process, so the frozen pages, media and render cache it holds
+ * are not in the validator's memory.
+ */
+export function validationPublication(publication) {
+  const settings = publication.settings ?? {};
+  return {
+    site_url: publication.site_url, publication_id: publication.publication_id,
+    ...(publication.robots_blocked !== undefined ? { robots_blocked: publication.robots_blocked } : {}),
+    ...(publication.site?.kind !== undefined ? { site: { kind: publication.site.kind } } : {}),
+    settings: Object.fromEntries(['external_routes', 'seo_review', 'sitewide_nofollow', 'sitewide_noindex'].filter(key => settings[key] !== undefined).map(key => [key, settings[key]])),
+    contentTypes: (publication.contentTypes ?? []).map(type => ({ id: type.id, ...(type.schema_field_map !== undefined ? { schema_field_map: type.schema_field_map } : {}) })),
+  };
+}
+
 /** Validate complete output, including HTML restored from the render cache.
  * No network crawl, bot impersonation, content rewriting, or cached verdicts.
  */
@@ -144,22 +176,23 @@ export function validatePublication({ files, publication, routes = [], sourceHas
     const locator = { file: page.file, line: (page.html ?? '').slice(0, start).split('\n').length,
       ...(node?.name ? { element: node.name } : {}), ...(owner ? { block_id: attr(owner, 'data-source-block-id') || attr(owner, 'data-block-id') } : {}),
       ...(page.info?.page_id ? { page_id: page.info.page_id } : {}), ...(field ? { field } : {}) };
-    (severity === 'error' ? errors : warnings).push({ code, url: page.url.slice(0, 2048), source: locator, message: message.slice(0, 4096), remediation: remediation.slice(0, 4096) });
+    (severity === 'error' ? errors : warnings).push(JSON.parse(JSON.stringify({ code, url: page.url.slice(0, 2048), source: locator, message: message.slice(0, 4096), remediation: remediation.slice(0, 4096) })));
   };
-  for (const [file, content] of Object.entries(files)) {
-    const value = typeof content === 'function' ? content() : content;
+  const describe = (file, value) => {
     const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value);
     descriptors[file] = { sha256: hash(bytes), size: bytes.length };
+    return bytes;
+  };
+  // Index every file first; each page is read, hashed and parsed once below,
+  // one at a time, so memory does not grow with the number of pages.
+  for (const file of Object.keys(files)) {
     index.set(key('/' + file), file);
-    if (!file.endsWith('.html')) continue;
-    const pathname = route(file), html = bytes.toString('utf8');
+    if (!file.endsWith('.html')) { describe(file, read(file)); continue; }
+    const pathname = route(file);
     const info = routeInfo.get(key(pathname));
-    const page = { file, pathname, url: new URL(info?.pathname ?? pathname, base).href, info };
-    const documentNodes = nodes(parseDocument(html, { withStartIndices: true }));
-    page.robots = [...documentNodes.filter(n => n.name === 'meta' && ['robots', 'googlebot'].includes(attr(n, 'name').toLowerCase())).flatMap(n => attr(n, 'content').toLowerCase().split(/[\s,]+/)),
-      ...headerRobots(String(read('_headers') ?? ''), new URL(page.url))];
-    index.set(key(pathname), file); pages.push(page);
+    index.set(key(pathname), file); pages.push({ file, pathname, url: new URL(info?.pathname ?? pathname, base).href, info });
   }
+  const headersSource = String(read('_headers') ?? ''), robotsSource = String(read('robots.txt') ?? '');
   for (const name of Object.keys(reusedFiles)) index.set(key('/' + name), name);
   const byFile = new Map(pages.map(page => [page.file, page]));
   const { redirects, target: resolveTarget } = artifactTargets({ base, index, redirectsSource: String(read('_redirects') ?? '') });
@@ -192,19 +225,21 @@ export function validatePublication({ files, publication, routes = [], sourceHas
     }
   }
   for (const page of pages) {
-    page.html = String(read(page.file));
+    page.html = describe(page.file, read(page.file)).toString('utf8');
     const doc = parseDocument(page.html, { withStartIndices: true });
     const all = nodes(doc), title = norm(text(all.find(n => n.name === 'title') ?? {}));
+    page.robots = [...all.filter(n => n.name === 'meta' && ['robots', 'googlebot'].includes(attr(n, 'name').toLowerCase())).flatMap(n => attr(n, 'content').toLowerCase().split(/[\s,]+/)),
+      ...headerRobots(headersSource, new URL(page.url))].map(detach);
     const description = all.filter(n => n.name === 'meta' && attr(n, 'name').toLowerCase() === 'description').map(n => norm(attr(n, 'content'))).join(' ');
     for (const [field, value] of Object.entries({ title, description })) {
       if (!value) add('warning', 'metadata_missing', page, null, `Missing ${field}.`, 'Review the page metadata.', field);
-      else { const found = metadata[field].get(value.toLowerCase()) ?? []; found.push(page); metadata[field].set(value.toLowerCase(), found); }
+      else { const found = metadata[field].get(value.toLowerCase()) ?? []; found.push(page); metadata[field].set(detach(value.toLowerCase()), found); }
     }
     if (/\b([\p{L}\p{N}]+)\s+\1\b/iu.test(title)) add('warning', 'title_repeated_word', page, null, `Repeated word in title: ${title}`, 'Remove accidental repetition after editorial review.', 'title');
     const canonicals = all.filter(n => n.name === 'link' && attr(n, 'rel').toLowerCase().split(/\s+/).includes('canonical'));
     const expectedCanonical = page.info?.canonical ?? page.url;
     if (canonicals.length !== 1 || attr(canonicals[0], 'href') !== expectedCanonical) add('error', 'canonical_conflict', page, canonicals[0], `Expected one canonical: ${expectedCanonical}`, 'Correct the canonical configuration or generated head.', 'canonical_url');
-    if (!page.robots.includes('noindex') && !robotsAllows(String(read('robots.txt') ?? ''), page.pathname)) add('warning', 'crawl_policy_blocks_page', page, null, 'robots.txt disallows Googlebot on an indexable page.', 'Review crawler policy. This does not test verified Google access.', 'robots_txt');
+    if (!page.robots.includes('noindex') && !robotsAllows(robotsSource, page.pathname)) add('warning', 'crawl_policy_blocks_page', page, null, 'robots.txt disallows Googlebot on an indexable page.', 'Review crawler policy. This does not test verified Google access.', 'robots_txt');
     const crumbs = [];
     for (const node of all.filter(n => n.name === 'script' && attr(n, 'type').toLowerCase() === 'application/ld+json')) {
       let data;
@@ -239,19 +274,21 @@ export function validatePublication({ files, publication, routes = [], sourceHas
       // Client-side filters and generated anchors are not new routes.
       if (!href.startsWith('#')) {
         const result = target(href, page.url);
-        const otherOwner = !result.invalid && !result.loop && !result.redirected && !result.external && !result.file ? externalRoutes.get(result.url.pathname) : undefined;
-        if (otherOwner) add('warning', 'external_route_owned_elsewhere', page, link, `Target ${result.url.pathname} is owned by ${otherOwner}; it was not checked in this artifact.`, 'Verify this exact public URL through the owning deployment.');
-        else if (demo && plannedTarget(result)) {
+        // The shared link rules decide; the report keeps its codes (POST_BUILD_LINK_CODE) and messages.
+        const owner = !result.invalid && !result.loop && !result.external && !result.file ? externalRoutes.get(result.url.pathname) : undefined;
+        const issue = linkTargetIssue(result, { demo, owner });
+        if (issue?.code === 'link_target_owned_elsewhere') add('warning', POST_BUILD_LINK_CODE[issue.code], page, link, `Target ${result.url.pathname} is owned by ${owner}; it was not checked in this artifact.`, 'Verify this exact public URL through the owning deployment.');
+        else if (issue?.code === 'link_target_planned') {
           // A demo links to pages that will be built later: one warning per planned path, not a failure.
           const planned = plannedPaths.get(result.url.pathname);
           if (planned) planned.pages.add(page.file);
           else {
-            add('warning', 'internal_target_planned', page, link, '', '');
+            add('warning', POST_BUILD_LINK_CODE[issue.code], page, link, '', '');
             plannedPaths.set(result.url.pathname, { warning: warnings.at(-1), pages: new Set([page.file]) });
           }
         }
-        else if (result.invalid || result.loop || (!result.external && !result.file)) add('error', 'internal_target_missing', page, link, `Broken internal target: ${href}`, 'Fix the link or create the intended route.');
-        else if (result.redirected) add('warning', 'internal_redirect', page, link, `Link redirects: ${href}`, 'Use the final destination where appropriate.');
+        else if (issue && LINK_ISSUE_SEVERITY[issue.code] === 'error') add('error', POST_BUILD_LINK_CODE[issue.code], page, link, `Broken internal target: ${href}`, 'Fix the link or create the intended route.');
+        else if (issue?.code === 'link_redirected') add('warning', POST_BUILD_LINK_CODE[issue.code], page, link, `Link redirects: ${href}`, 'Use the final destination where appropriate.');
       }
       const { images, name } = linkAccessibleName(link, all);
       if (images.length && !name) add('error', 'image_link_unnamed', page, link, `Image link has no accessible name: ${href}`, 'Supply meaningful image alt, image_alt_field, or a card title.');

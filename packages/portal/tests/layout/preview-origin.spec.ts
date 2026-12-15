@@ -39,7 +39,9 @@ for (const [engine, browserType] of Object.entries({ chromium, firefox, webkit }
         await page.goto(portal + '/portal');
         const preview = page.frameLocator('iframe[title="Preview"]');
         await expect(preview.frameLocator('iframe[title="Allowed form"]').getByRole('button', { name: 'Continue' })).toBeVisible();
-        await expect(preview.getByText('No visible embed')).toBeVisible();
+        const hidden = preview.locator('[data-preview-embed-help] summary[title^="No visible embed"]');
+        await expect(hidden).toHaveCount(1);
+        await hidden.click();
         await expect(preview.getByText(/Typeroll cannot confirm/).last()).toBeVisible();
         expect(await page.frames()[1].evaluate(() => { try { return parent.document.title; } catch { return 'isolated'; } })).toBe('isolated');
         const dimensions = await preview.locator('body').evaluate(() => ({ width: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
@@ -51,7 +53,7 @@ for (const [engine, browserType] of Object.entries({ chromium, firefox, webkit }
       await page.goto(origin + '/shell');
       await expect(page.frameLocator('#preview').frameLocator('iframe[title="Allowed form"]').getByRole('button', { name: 'Continue' })).toBeVisible();
       await page.goto(origin + '/frame?opaque=1');
-      await expect(page.getByText('No visible embed')).toBeVisible();
+      await expect(page.locator('[data-preview-embed-help] summary[title^="No visible embed"]')).toHaveCount(1);
       // Firefox currently accepts this wildcard with an opaque ancestor;
       // Chromium/WebKit reproduce the reported failure. Isolation is required everywhere.
       expect(await page.evaluate(() => { try { localStorage.getItem('test'); return false; } catch { return true; } })).toBe(true);

@@ -225,4 +225,19 @@ describe('the build outlook a dry run reports', () => {
     await engine('cloudflare', { engine_source_sha256: CLOUDFLARE_ENGINE_SOURCE });
     expect(await publicationBuildOutlook('org', 'site', 'main')).toMatchObject({ would_fail: false, blockers: [], notes: [] });
   });
+  it('shows the build time budget for the frozen pages, from the site’s last measured publication', async () => {
+    const { publicationBuildOutlook } = await import('../../lib/publishing/build-outlook');
+    const { CLOUDFLARE_ENGINE_SOURCE } = await import('../../lib/builds/setup');
+    await engine('cloudflare', { engine_source_sha256: CLOUDFLARE_ENGINE_SOURCE });
+    // Without a page count or an earlier publication nothing is estimated.
+    expect((await publicationBuildOutlook('org', 'site', 'main')).build_budget).toMatchObject({ provider: 'cloudflare', run_limit_ms: 20 * 60_000, page_count: null, fits: null, page_count_source: null });
+    await getStore().setDoc(paths.deploy('org', 'site', 'measured'), { version_id: 'main', status: 'succeeded', finished_at: '2026-12-01T10:00:00Z',
+      render_report: { format: 1, mode: 'full', rendered: 2051, reused: 0, total: 2051, removed: 0, reason: 'no_valid_cache' },
+      build_report: { format: 1, source: 'runner', phases: {}, media: { reused_files: 0, reused_bytes: 0, materialization_ms: 0, rendering_ms: 2051 * 320 } } });
+    expect((await publicationBuildOutlook('org', 'site', 'main')).build_budget).toMatchObject({ page_count: 2051, page_count_source: 'last_publication', ms_per_page: 320, rate_source: 'measured', fits: true });
+    const large = await publicationBuildOutlook('org', 'site', 'main', { pageCount: 6000 });
+    expect(large.would_fail).toBe(false);
+    expect(large.build_budget).toMatchObject({ page_count: 6000, page_count_source: 'publication', fits: false, estimated_render_ms: 6000 * 320 });
+    expect(large.notes).toEqual([{ code: 'render_time_exceeds_run', message: expect.stringMatching(/split over about \d+ runs/) }]);
+  });
 });

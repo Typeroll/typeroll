@@ -32,12 +32,16 @@ test('legacy prose spacing remains em-based and canonical pixel fields take prio
   expect(ratio).toBeCloseTo(1.5, 2);
 });
 
-test('a provider-blocked iframe has a visible explanation before the empty area', async ({ page }, info) => {
+test('a provider-blocked iframe has an explanation over it, outside the page flow', async ({ page }, info) => {
   await page.route('https://blocked.example.test/**', route => route.fulfill({ status: 200, headers: { 'Content-Security-Policy': "frame-ancestors 'none'" }, body: 'Restricted form' }));
-  await page.setContent(`<iframe src="https://blocked.example.test/form" title="External form" style="width:300px;height:200px"></iframe><script>${previewEmbedHelpScript()}</script>`);
+  await page.setContent(`<style>body{margin:8px}</style><iframe src="https://blocked.example.test/form" title="External form" style="display:block;border:0;width:300px;height:200px"></iframe><script>${previewEmbedHelpScript()}</script>`);
   const help = page.locator('[data-preview-embed-help]');
+  await expect(help.locator('summary')).toBeVisible();
+  // The note does not move the embed: it keeps its published place and height.
+  expect(await page.locator('iframe').boundingBox()).toMatchObject({ y: 8, height: 200 });
+  expect(await help.locator('details').getAttribute('open')).toBeNull();
+  await help.locator('summary').click();
   await expect(help.getByText('This provider may only display its form on the published website.', { exact: false })).toBeVisible();
-  expect(await help.locator('details').getAttribute('open')).not.toBeNull();
   await page.screenshot({ path: info.outputPath('preview-embed-explanation.png') });
 });
 

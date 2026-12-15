@@ -17,6 +17,7 @@ import { ConnectionError, connectionSummary, disconnect, getConnection, type Pro
 import { githubSetup } from './github-config';
 import { getHostingGroup, hostingGroupId } from './hosting-groups';
 import { mediaMigrationStatus } from './media-migration';
+import { readCloudflarePermissionIssue } from './cloudflare-permission-issue';
 
 export const PUBLISHING_SETTINGS_PATH = '/app/settings/publishing';
 
@@ -32,11 +33,13 @@ export function publishingConnectUrl(provider: Provider): string {
 
 /** Status that does not depend on who is asking. Never includes credentials. */
 export async function organizationConnectionsStatus(orgId: string) {
+  const cloudflare = await getConnection(orgId, 'cloudflare');
   return {
     media_transfer: await transferServiceStatus(orgId),
     media_migration: await mediaMigrationStatus(orgId),
     github: connectionSummary(await getConnection(orgId, 'github')),
-    cloudflare: connectionSummary(await getConnection(orgId, 'cloudflare')),
+    // permission_issue: a permission a real operation found missing on this connection (null when none was observed).
+    cloudflare: { ...connectionSummary(cloudflare), permission_issue: await readCloudflarePermissionIssue(orgId, cloudflare) },
     cloudflare_setup: cloudflareSetup(),
     github_setup: githubSetup(),
     encryption_available: isSecretCryptoConfigured(),

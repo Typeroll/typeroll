@@ -116,12 +116,22 @@ function fluid(min: number, max: number, base: number): string {
   const slope = (max - min) * base / 920;
   return `clamp(${number(Math.min(min,max))}rem, ${number(min - slope * 360 / base)}rem ${slope >= 0 ? '+' : '-'} ${number(Math.abs(slope) * 100)}vw, ${number(Math.max(min,max))}rem)`;
 }
-export function resolvedDesignScales(scales?: DesignScales, typography?: TypographySettings, fluidDefaults = false, base = 16): DesignScales {
+/**
+ * Render version 36: the smallest fluid type steps never shrink below 12px
+ * (xs) and 14px (sm) as the screen grows. With the default ratios sm was
+ * 13.9px on phones and 12.8px from 1280px, so small text got smaller on
+ * large screens. A step whose phone and desktop sizes both lie above its
+ * floor is unchanged; an authored scale value is never changed.
+ */
+const SMALL_TYPE_FLOOR_REM: Readonly<Record<string, number>> = { xs: 0.75, sm: 0.875 };
+
+export function resolvedDesignScales(scales?: DesignScales, typography?: TypographySettings, fluidDefaults = false, base = 16, smallTextFloor = false): DesignScales {
   const t = { ...TYPOGRAPHY_DEFAULTS, ...(!typographyError(typography) ? typography : {}) };
   const defaults: DesignScales = structuredClone(TOKEN_SCALES);
   if (fluidDefaults) {
     const powers: Record<string,number> = { xs:-2, sm:-1, md:0, lg:1, xl:2, '2xl':3, '3xl':5 };
-    defaults.type_size = Object.fromEntries(Object.entries(powers).map(([step,power]) => [step,fluid(t.ratio_mobile ** power, t.ratio_desktop ** power, base)]));
+    const floor = (step: string, size: number) => smallTextFloor && SMALL_TYPE_FLOOR_REM[step] ? Math.max(size, SMALL_TYPE_FLOOR_REM[step]!) : size;
+    defaults.type_size = Object.fromEntries(Object.entries(powers).map(([step,power]) => [step,fluid(floor(step, t.ratio_mobile ** power), floor(step, t.ratio_desktop ** power), base)]));
     defaults.space = Object.fromEntries(Object.entries({ none:0, xs:0.25, sm:0.5, md:1, lg:1.5, xl:3 }).map(([step,n]) => [step, fluid(n * t.rhythm, n * t.rhythm * (n >= 1 ? 1.5 : 1), base)]));
   }
   const overrides = scales && !designScalesError(scales) ? scales : {};

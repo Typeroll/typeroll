@@ -4,6 +4,9 @@ Home connections (ISP, router, DNS resolver) can throttle or block many rapid
 requests from one machine, so the local profile is slow by default. Cloud
 runners may go faster. Override with TYPEROLL_REQUEST_PROFILE=local|cloud and
 TYPEROLL_REQUEST_CONCURRENCY=N. Never used for MCP calls or mutations.
+
+Requests say honestly what they are (user_agent); TYPEROLL_USER_AGENT replaces it,
+for example with the name of the team doing the work and a way to reach it.
 """
 import email.utils
 import os
@@ -20,6 +23,7 @@ CLOUD_MARKERS = ('CLAUDE_CODE_REMOTE', 'CODESPACES', 'GITHUB_ACTIONS', 'CI')
 RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 MAX_RETRIES = 3
 MAX_DELAY = 60.0
+USER_AGENT = 'Mozilla/5.0 (compatible; Typeroll-Starter/1.0; +https://typeroll.com/docs/)'
 
 
 def _set(value):
@@ -42,6 +46,12 @@ def select_profile(env=None):
             raise ValueError('TYPEROLL_REQUEST_CONCURRENCY must be a whole number from 1 to 16')
         profile['concurrency'] = int(raw)
     return profile
+
+
+def user_agent(env=None):
+    """The identity sent to websites: TYPEROLL_USER_AGENT, or an honest compatible one."""
+    env = os.environ if env is None else env
+    return (env.get('TYPEROLL_USER_AGENT') or '').strip() or USER_AGENT
 
 
 def describe(profile):

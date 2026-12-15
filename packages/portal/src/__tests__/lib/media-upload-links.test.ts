@@ -135,3 +135,16 @@ it('reads only links of the site it was made for', async () => {
   const read = await call(status, new Request('https://cms.example.com/x', { headers: { Authorization: `Bearer ${other.token}` } }), { siteId: 'other', linkId: link.link_id });
   expect(read.status).toBe(404);
 });
+
+it('takes a Word document sent without its own type, by its name, and refuses one with macros', async () => {
+  const link = await makeLink();
+  const shown = await call((await import('../../pages/upload/[token]')).GET, new Request(link.upload_url), { token: new URL(link.upload_url).pathname.split('/').pop()! });
+  const html = await shown.text();
+  expect(html).toContain('Word, Excel or PowerPoint documents');
+  expect(html).toContain('.docx,.doc,.xlsx,.pptx');
+  expect((await put(link.upload_url, PICTURE, { 'Content-Type': 'application/octet-stream', 'X-Filename': 'plan.docm' })).status).toBe(415);
+  const response = await put(link.upload_url, PICTURE, { 'Content-Type': 'application/octet-stream', 'X-Filename': 'plan.docx' });
+  expect(response.status).toBe(200);
+  const [media] = await getStore().listDocs<Media>(paths.media('owner', 'site'));
+  expect(media).toMatchObject({ filename: 'plan.docx', mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+});

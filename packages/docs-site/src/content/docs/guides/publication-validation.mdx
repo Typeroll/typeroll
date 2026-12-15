@@ -23,6 +23,11 @@ still checked against the current complete artifact, including reused HTML.
 Previous validation verdicts are not reused. This optimization travels with the
 frozen publication and also works on older compatible organization engines.
 
+The check runs in its own process and reads one page at a time, so its memory
+does not grow with the number of pages. This travels with the frozen
+publication too: a large site that ran out of memory here
+(`rendering_build_process_exit_134`) publishes again without an engine update.
+
 The publication status includes `seo_report` in the portal, deployment API and
 `get_deploy_status`. Each issue includes a URL, generated file and line, a field
 or block ID when available, and suggested remediation. Shared partial issues
@@ -35,7 +40,13 @@ language, grouped by problem, with links that open the pages it was found on.
 The same link on several pages usually comes from a menu, header or footer. The
 validator's original message stays available under **Technical details**. The
 Publish menu keeps this list until the next deploy, so you can fix the pages
-before deploying again.
+before deploying again. Pages beyond the first three of a problem are behind
+**Show the other pages**.
+
+A failed job lists up to 100 findings in `job.failure.validation_issues`, with
+`code`, `message`, `page_id`, `path`, `block_id`, `block_type` and `field`
+(`null` when unknown), and `validation_issues_total` counts them all; see
+[get_deploy_status](../../tools/deploy/).
 
 Technical failures include broken internal page targets (on a demo site,
 planned links; see below), redirect loops, malformed
@@ -45,6 +56,10 @@ Explicit canonical overrides are checked against your configuration, including
 cross-domain originals. An intentionally noindex page may stay public and linked;
 it simply stays out of the indexable sitemap. Fragment filters and client-created
 anchors are not treated as new pages.
+
+From Core 0.3.130 links are also checked before the build: what it would
+refuse stops the publication at once
+([details](../../tools/deploy/#link-check-before-the-build)).
 
 ## Demo sites: planned links
 

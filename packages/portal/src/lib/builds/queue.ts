@@ -24,6 +24,8 @@ export interface BuildTask {
   /** Set once the coordinator ran the task again after handing over its artifact failed (refused or timed out). */
   artifact_upload_retried?: boolean;
   media_checkpoint_attempt?: number;
+  /** When the coordinator last accepted a media checkpoint of this step. */
+  media_checkpoint_at?: number;
   /** Background work nobody waits on. Claims take interactive work first. */
   background?: boolean;
   lease_id: string | null;
@@ -49,6 +51,42 @@ export interface BuildTask {
   agent_releases?: number;
   /** The build method and versions that claimed this attempt (see runner-usage.ts). */
   runner_usage?: import('./runner-usage').RunnerUsage;
+  /**
+   * Batched rendering (render-checkpoint): the render cache a run saved with the
+   * routes rendered so far. It belongs to this publication only; the site's
+   * baseline (renderCachePath) changes only when a build completes.
+   */
+  render_checkpoint?: { lease: string; sha256: string } | null;
+  /** Changed routes still to render after the last portion, and all routes of the publication. */
+  render_remaining?: number | null;
+  render_routes?: number | null;
+  /** Runs that ended with a render checkpoint (portions and restarts). */
+  render_continuations?: number;
+  /** Set once a run gave its rendering to a fresh run; this happens at most once. */
+  render_restarted?: boolean;
+  /** A portion that made no progress turns batching off: the next run renders the rest in one go. */
+  render_batching_disabled?: boolean;
+  /** The last render plan a runner reported (build-budget.mjs planRender). */
+  render_plan?: RenderPlanRecord | null;
+}
+export interface RenderPlanRecord {
+  pages: number; remaining: number; ms_per_page: number; rate_source: string; estimate_ms: number;
+  available_ms: number | null; fresh_run_ms: number | null; decision: string; portion: number | null; at: number;
+}
+/** At most this many render checkpoints per step; then the remaining routes render in one run. */
+export const MAX_RENDER_CONTINUATIONS = 20;
+/** Each render checkpoint that made progress extends the working deadline to at least this far ahead, within 6 hours of creation. */
+export const RENDER_CONTINUATION_DEADLINE_MS = 45 * 60_000;
+/** A runner's render plan in a bounded shape, or null. */
+export function renderPlanRecord(value: unknown, now = Date.now()): RenderPlanRecord | null {
+  const plan = value as Record<string, unknown> | null;
+  const count = (key: string, max = 20000) => Number.isSafeInteger(plan?.[key]) && (plan![key] as number) >= 0 && (plan![key] as number) <= max ? plan![key] as number : null;
+  const ms = (key: string) => count(key, 7 * 24 * 60 * 60_000);
+  if (!plan || typeof plan !== 'object' || count('pages') === null || count('ms_per_page', 60_000) === null || ms('estimate_ms') === null ||
+      !['render', 'batch', 'checkpoint', 'over_budget'].includes(String(plan.decision))) return null;
+  return { pages: count('pages')!, remaining: count('remaining') ?? count('pages')!, ms_per_page: count('ms_per_page', 60_000)!,
+    rate_source: ['measured', 'measured_partial', 'default'].includes(String(plan.rate_source)) ? String(plan.rate_source) : 'default',
+    estimate_ms: ms('estimate_ms')!, available_ms: ms('available_ms'), fresh_run_ms: ms('fresh_run_ms'), decision: String(plan.decision), portion: count('portion'), at: now };
 }
 /**
  * A local build agent's claim: only queued steps of these Sites and kinds.
@@ -129,7 +167,8 @@ export class OrganizationBuildQueue {
     const now = this.clock();
     await this.store.compareAndUpdateDoc<BuildTask>(path, value => value.status === existing.status && value.engine_revision === existing.engine_revision && value.attempt === existing.attempt, {
       engine_revision: engineRevision, status: 'queued', queued_at: now, deadline: now + (existing.media_total ? MEDIA_BUILD_DEADLINE_MS : 45 * 60_000),
-      media_cursor: existing.media_reused ?? 0, media_batches: 0, attempt: 0, lease_id: null, lease_until: 0, token_hash: null, artifact_sha256: null, artifact_key: null, error_code: null, error_detail: null });
+      media_cursor: existing.media_reused ?? 0, media_batches: 0, attempt: 0, lease_id: null, lease_until: 0, token_hash: null, artifact_sha256: null, artifact_key: null, error_code: null, error_detail: null,
+      render_checkpoint: null, render_remaining: null, render_routes: null, render_continuations: 0, render_restarted: false, render_batching_disabled: false, render_plan: null });
     return this.store.getDoc<BuildTask>(path);
   }
   async claim(org: string, engineRevision: string, protocol: number, expected?: { key: string; dispatch_id: string }, agent?: AgentClaimFilter): Promise<BuildClaim | null> {
@@ -219,8 +258,57 @@ export class OrganizationBuildQueue {
       current.status === 'running' && current.identity.org_id === org && current.lease_id === lease && current.deadline > this.clock() &&
       current.lease_until > this.clock() && equalToken(token, current.token_hash) && current.media_cursor === task.media_cursor,
       { ...(retainLease ? { lease_until: this.clock() + LEASE_MS } : { status: 'queued' as const, queued_at: this.clock(), token_hash: null, lease_id: null, lease_until: 0 }),
-        media_cursor: cursor, media_checkpoint_attempt: task.attempt - (retainLease ? 1 : 0), media_batches: (task.media_batches ?? 0) + (retainLease ? 0 : 1), error_code: null, error_detail: null });
+        media_cursor: cursor, media_checkpoint_at: this.clock(), media_checkpoint_attempt: task.attempt - (retainLease ? 1 : 0), media_batches: (task.media_batches ?? 0) + (retainLease ? 0 : 1), error_code: null, error_detail: null });
     if (!won) throw rejected();
+  }
+  /** Record the render plan a runner reported; the lease and progress stay as they are. */
+  async recordRenderPlan(org: string, key: string, lease: string, token: string, plan: RenderPlanRecord) {
+    const won = await this.store.compareAndUpdateDoc<BuildTask>(`${buildTasksPath(org)}/${pathPart(key)}`, current =>
+      current.status === 'running' && current.identity.org_id === org && current.lease_id === lease && current.deadline > this.clock() &&
+      current.lease_until > this.clock() && equalToken(token, current.token_hash), { render_plan: plan });
+    if (!won) throw rejected();
+  }
+  /**
+   * End this run's rendering and queue the same step for a fresh run, like a
+   * media checkpoint: the lease is revoked, the run counts as a planned
+   * continuation (not a retry) and the frozen identity is unchanged. Media
+   * must be complete, so the fresh run goes straight to materialization and
+   * rendering.
+   *
+   * `restart` gives the whole rendering to a fresh run (at most once).
+   * `portion` saves the routes rendered so far (`cache_sha256`, uploaded to
+   * this lease's render-cache.json) and how many remain. Only a portion that
+   * leaves fewer routes than the last one counts as progress; otherwise
+   * batching is turned off and the next run renders the rest in one go, so a
+   * checkpoint that cannot hold its routes never loops. Each checkpoint with
+   * progress extends the working deadline (RENDER_CONTINUATION_DEADLINE_MS).
+   */
+  async checkpointRender(org: string, key: string, lease: string, token: string, checkpoint:
+    { mode: 'restart' | 'portion'; cache_sha256?: string | null; remaining?: number; routes?: number; plan: RenderPlanRecord | null }) {
+    const task = await this.authorize(org, key, lease, token), now = this.clock();
+    if ((task.media_cursor ?? 0) !== (task.media_total ?? 0)) throw new ConnectionError('Media preparation is not complete.', 409);
+    const continuations = task.render_continuations ?? 0;
+    if (continuations >= MAX_RENDER_CONTINUATIONS || (checkpoint.mode === 'restart' && task.render_restarted)) {
+      if (checkpoint.mode === 'restart') return { checkpointed: false, batching: !task.render_batching_disabled };
+      throw new ConnectionError('This publication reached its render checkpoint limit.', 409, 'render_checkpoint_limit');
+    }
+    let patch: Partial<BuildTask>, progressed = true;
+    if (checkpoint.mode === 'restart') patch = { render_restarted: true };
+    else {
+      const remaining = checkpoint.remaining!, sha = checkpoint.cache_sha256 ?? null;
+      progressed = sha !== null && (task.render_remaining === null || task.render_remaining === undefined || remaining < task.render_remaining);
+      patch = progressed ? { render_checkpoint: { lease, sha256: sha! }, render_remaining: remaining, render_routes: checkpoint.routes ?? null }
+        : { render_batching_disabled: true, ...(!task.render_checkpoint && sha ? { render_checkpoint: { lease, sha256: sha } } : {}) };
+    }
+    const deadline = progressed ? Math.max(task.deadline, Math.min(now + RENDER_CONTINUATION_DEADLINE_MS, task.created_at + MEDIA_BUILD_DEADLINE_MS)) : task.deadline;
+    const won = await this.store.compareAndUpdateDoc<BuildTask>(`${buildTasksPath(org)}/${pathPart(key)}`, current =>
+      current.status === 'running' && current.identity.org_id === org && current.lease_id === lease && current.deadline > now &&
+      current.lease_until > now && equalToken(token, current.token_hash) && (current.render_continuations ?? 0) === continuations,
+      { ...patch, status: 'queued', queued_at: now, token_hash: null, lease_id: null, lease_until: 0, deadline,
+        render_continuations: continuations + 1, media_checkpoint_attempt: task.attempt, ...(checkpoint.plan ? { render_plan: checkpoint.plan } : {}),
+        error_code: null, error_detail: null });
+    if (!won) throw rejected();
+    return { checkpointed: true, batching: progressed && !task.render_batching_disabled };
   }
   async complete(org: string, key: string, lease: string, token: string, artifact: { sha256: string; key: string; render_report?: RenderReport; seo_report?: SeoReport; build_report?: BuildReport; keep_warm?: boolean }) {
     if (!/^[a-f0-9]{64}$/.test(artifact.sha256) || artifact.key !== `builds/${pathPart(org)}/tasks/${pathPart(key)}/${lease}/artifact.json`) throw new ConnectionError('Invalid build artifact scope', 400);

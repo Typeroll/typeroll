@@ -18,7 +18,7 @@ const { partial, settings, context, freeBlocks, extensionSource } = Astro.props;
 // Rendered + sanitized once per distinct partial content, unless the partial
 // can vary by route — see renderPartialHtml.
 const rendered: string | null = partial
-  ? await renderPartialHtml(partial, context, { freeBlocks, extensionSource, iframeAllowedHosts: settings.iframe_allowed_hosts })
+  ? await renderPartialHtml(partial, context, { freeBlocks, extensionSource, iframeAllowedHosts: settings.iframe_allowed_hosts, chrome: 'footer' })
   : null;
 
 const startsWithFooter = !!rendered && /^\s*(?:<!--[\s\S]*?-->\s*)*<footer(?:\s|>)/i.test(rendered);

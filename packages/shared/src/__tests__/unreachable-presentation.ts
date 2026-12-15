@@ -42,6 +42,9 @@ export const UNREACHABLE_PRESENTATION: Record<string, Record<string, string>> = 
   'core/icon_box': {
     '[data-block="icon_box"] .block-iconbox-heading a { text-decoration: none }': 'the heading link renders only when the whole card is the link (whole_card_link), instead of the link part; it takes the heading part\'s look: colour inherits, and the heading part\'s decoration underlines it (a parent\'s underline draws through the link)',
   },
+  'core/logo_item': {
+    '[data-block="repeater"][data-logo-display="tiles"] [data-block="logo_item"] .block-logo-link img:not(#\\#) { opacity: 1 }': 'a logo cloud shown as tiles (display: tiles, render version 36) shows every logo whole and in its own colours, so the greyscale fade is undone; the tile takes its look from --logo-tile-* variables, and display: logos keeps the logo part\'s look',
+  },
   'core/navigation': {
     '[data-block="navigation"] a[aria-current="page"] { text-decoration-thickness: 0.14em }': 'the underline weight of the current page link shows only when a style underlines it (navigation links have no underline of their own); that style\'s advanced CSS can set the thickness',
   },
