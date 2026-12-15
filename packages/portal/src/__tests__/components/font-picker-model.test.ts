@@ -31,6 +31,14 @@ describe('picker options', () => {
     expect(describeWeights(serif!)).toBe('Serif · weights 400, 700 · italic · your font');
   });
 
+  it('shows a condensed catalog or uploaded family as condensed', () => {
+    expect(describeWeights(describeFontValue('Oswald'))).toMatch(/ · condensed$/);
+    expect(describeWeights(describeFontValue('Inter'))).not.toContain('condensed');
+    const [narrow] = uploadedFontOptions([{ ...file('n', 'Brand Text', 400), width_class: 3 }]);
+    expect(narrow).toMatchObject({ condensed: true });
+    expect(describeWeights(narrow!)).toBe('Serif · weight 400 · condensed · your font');
+  });
+
   it('lists each service family once with its provider', () => {
     expect(serviceFontOptions([adobe, bunny, { ...adobe, kit: 'zzz9999' }]).map(option => [option.family, option.provider]))
       .toEqual([['Freight Text Pro', 'adobe'], ['Proxima Nova', 'adobe'], ['Inter Tight', 'bunny']]);

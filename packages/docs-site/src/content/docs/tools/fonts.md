@@ -192,6 +192,12 @@ The result has three lists: `fonts` (catalog families with `weights`,
 (uploaded families, `source: "upload"`) and `services` (service families,
 `source: "service"`).
 
+`condensed: true` marks a condensed (narrow) face, such as Oswald, Bebas Neue,
+Roboto Condensed or PT Sans Narrow. For an uploaded family it comes from the
+files' width class (OS/2 `usWidthClass` below 5) or a name with Condensed,
+Narrow or Compressed. Condensed faces suit headings and display text; long
+running text in them is harder to read.
+
 ## `set_site_fonts`
 
 Changes `fonts` in the site settings: `heading`, `body`, `mono`, `display`,
@@ -211,7 +217,9 @@ Pass `version` to change a branch instead of main. It needs design permission
 
 The response's `warnings` name any role family that is not in the catalog,
 the Fonts library or a font service: it is requested from Google Fonts by
-name and shows in the fallback font if Google does not have it.
+name and shows in the fallback font if Google does not have it. They also
+warn when `body` is a condensed face. The change is saved either way, and the
+portal's Design settings show the same warnings.
 
 ## `upload_font`
 
@@ -228,6 +236,10 @@ Adds a font file to the Fonts library.
 | `category`          | string           | `sans` (default) or `serif`                                 |
 | `licence_confirmed` | `true`           | Required: the licence allows use on this website            |
 | `licence_note`      | string           | Where the licence comes from, such as an order number       |
+
+The answer's font has `width_class`, the file's OS/2 width class (5 is normal),
+and `condensed: true` when it is below 5. Files uploaded before Typeroll read
+the width class have neither.
 
 Refusals carry a `code`: `font_unsupported` (not a font), `font_invalid`
 (damaged), `font_collection`, `font_too_large`, `font_licence_required`,

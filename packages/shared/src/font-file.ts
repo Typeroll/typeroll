@@ -38,6 +38,8 @@ export interface FontFileInfo {
   subfamily: string;
   /** usWeightClass (1–1000), clamped to 100–900. */
   weight: number;
+  /** usWidthClass (1 ultra-condensed … 5 normal … 9 ultra-expanded), when the file has a valid one. Below 5 is condensed. */
+  width_class?: number;
   italic: boolean;
   /** Variation axes; `wght` is the weight range a variable file covers. */
   variable?: { axes: string[]; wght?: [number, number] };
@@ -284,6 +286,7 @@ export function fontInfoFromTables(font: FontTables, format: FontFileFormat): Fo
   const os = os2 && os2.byteLength >= 78 ? view(os2) : null;
   const useTypo = !!os && (os.getUint16(62) & 0x80) !== 0;
   const weightClass = os ? os.getUint16(4) : (headView.getUint16(44) & 1 ? 700 : 400);
+  const widthClass = os ? os.getUint16(6) : 0;
   const italic = os ? (os.getUint16(62) & 1) !== 0 : (headView.getUint16(44) & 2) !== 0;
   const metrics: FontMetrics = {
     units_per_em: unitsPerEm,
@@ -300,6 +303,7 @@ export function fontInfoFromTables(font: FontTables, format: FontFileFormat): Fo
     format, outlines, family, subfamily,
     weight: Math.min(900, Math.max(100, weightClass || 400)),
     italic: italic || /italic|oblique/i.test(subfamily),
+    ...(widthClass >= 1 && widthClass <= 9 ? { width_class: widthClass } : {}),
     metrics,
   };
   const fvar = tables.get('fvar');

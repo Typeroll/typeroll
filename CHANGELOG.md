@@ -11,6 +11,7 @@ Publishing and imports:
 
 - Imports see the publication's content check before pages are saved: `create_page` with `write_mode: "import"` and `batch_update_pages` (REST and MCP) return `validation_issues` per page, in the shape of `failure.validation_issues` (page, block, block type and field), for findings such as a linked image without alt text. They are warnings: the page is written, and a publication refuses it until they are fixed. The starter's `write_pages.py` runs the same check on the pages it is about to write and lists every finding, its own and Typeroll's, in its output.
 - After a publication goes live, the single compression check also reads the publication's heaviest other page and one of its own stylesheets (or a script), and records them as `transport_compression.observed_pages` and `observed_assets` next to `observed`. Readiness item `compressed_pages` and the job message name any of them that came uncompressed. Still once per publication; there is no recurring check.
+- Fonts: catalogue families and uploaded files say whether a face is condensed (`condensed: true`; for uploads from the file's OS/2 width class, `width_class`, or its name). Choosing a condensed face for body text is saved with a warning in the portal, the API and MCP (`set_site_fonts`). Rendering is unchanged.
 
 ## 0.3.129
 

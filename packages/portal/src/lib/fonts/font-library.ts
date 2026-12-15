@@ -12,7 +12,7 @@
 // a publication copies the files the font plan names while it is frozen.
 
 import {
-  catalogFont, encodeWoff2, FAMILY_PATTERN, FONT_WEIGHTS, FontFileError, fontRoleFamilies, isSystemFont, MAIN_VERSION_ID,
+  catalogFont, condensedBodyFontWarning, encodeWoff2, isCondensedFamily, isCondensedWidthClass, FAMILY_PATTERN, FONT_WEIGHTS, FontFileError, fontRoleFamilies, isSystemFont, MAIN_VERSION_ID,
   MAX_FONT_UPLOAD_BYTES, MAX_SITE_FONT_FILES, paths, readFontFile, SITE_FONT_ROLES, searchFontCatalog,
   type CatalogFont, type FontFileInfo, type FontSearchFilters, type FontService, type SiteFontFile, type SiteFontRole, type SiteSettings,
 } from '@typeroll/shared';
@@ -213,7 +213,9 @@ export async function addSiteFont(orgId: string, siteId: string, input: FontUplo
 
   const now = new Date().toISOString();
   const font: StoredSiteFont = {
-    id, family, weight, style, file, ...(original ? { original } : {}), metrics: info.metrics, category,
+    id, family, weight, style, file, ...(original ? { original } : {}), metrics: info.metrics,
+    // The file's own width class; below 5 the face is condensed (warned about when it is the body font).
+    ...(info.width_class ? { width_class: info.width_class, ...(isCondensedWidthClass(info.width_class) ? { condensed: true } : {}) } : {}), category,
     licence: { confirmed: true, by: input.by, at: now, ...(note ? { note } : {}) },
     created_at: now, storage,
   };
@@ -311,7 +313,7 @@ export async function siteFontsResponse(orgId: string, siteId: string): Promise<
  * Fonts library, a font service or the system stack: they are requested from
  * Google Fonts by name and fall back when Google does not have them.
  */
-export function fontSettingsWarnings(fonts: FontSettings, library: readonly Pick<SiteFontFile, 'family'>[]): string[] {
+export function fontSettingsWarnings(fonts: FontSettings, library: readonly Pick<SiteFontFile, 'family' | 'condensed' | 'width_class'>[]): string[] {
   if (!fonts) return [];
   const uploaded = new Set(library.map(font => font.family.toLowerCase()));
   const services = new Set((Array.isArray(fonts.services) ? fonts.services : []).flatMap((service: FontService) => service.families ?? []).map(name => name.toLowerCase()));
@@ -323,6 +325,9 @@ export function fontSettingsWarnings(fonts: FontSettings, library: readonly Pick
     if (catalogFont(family) || uploaded.has(key) || services.has(key)) continue;
     warnings.push(`fonts.${role} "${family}" is not in the font catalog, the site's Fonts library or a font service. It is requested from Google Fonts by name and shows in the fallback font if Google does not have it. Choose a catalog family (search_fonts), upload the font to the Fonts library, or add its font service.`);
   }
+  // A condensed body font: from the catalog, the uploaded files' width class or the family name.
+  const condensed = condensedBodyFontWarning(fonts, library);
+  if (condensed) warnings.push(condensed);
   return warnings;
 }
 
@@ -330,7 +335,7 @@ export function fontSettingsWarnings(fonts: FontSettings, library: readonly Pick
 
 export interface FontCatalogResponse {
   fonts: Array<CatalogFont & { source: 'google' }>;
-  library: Array<{ family: string; source: 'upload'; weights: Array<number | [number, number]>; italic: boolean }>;
+  library: Array<{ family: string; source: 'upload'; weights: Array<number | [number, number]>; italic: boolean; condensed?: boolean }>;
   services: Array<{ family: string; source: 'service'; provider: FontService['provider'] }>;
 }
 
@@ -346,6 +351,7 @@ export async function fontCatalogResponse(orgId: string, siteId: string, filters
     const entry = families.get(font.family.toLowerCase()) ?? { family: font.family, source: 'upload' as const, weights: [], italic: false };
     if (font.style === 'italic') entry.italic = true;
     else entry.weights.push(font.weight);
+    if (isCondensedFamily(font.family, [font])) entry.condensed = true;
     families.set(font.family.toLowerCase(), entry);
   }
   const services: FontCatalogResponse['services'] = [];

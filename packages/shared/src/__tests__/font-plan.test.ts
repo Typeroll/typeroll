@@ -338,3 +338,32 @@ describe('font CSS', () => {
     expect(webfontFallbackCss(13)).toContain('h1,h2,h3,h4,h5,h6{font-family:var(--font-heading)');
   });
 });
+
+describe('condensed faces', () => {
+  it('marks the condensed families of the catalog and nothing else', async () => {
+    const { FONT_CATALOG, catalogFont } = await import('../index.js');
+    const condensed = FONT_CATALOG.filter(font => font.condensed).map(font => font.family);
+    for (const family of ['Oswald', 'Bebas Neue', 'Roboto Condensed', 'Barlow Condensed', 'PT Sans Narrow', 'Archivo Narrow', 'Fjalla One', 'Anton', 'League Gothic', 'Teko'])
+      expect(condensed).toContain(family);
+    for (const family of ['Inter', 'Roboto', 'Barlow', 'Open Sans', 'Lora']) expect(catalogFont(family)?.condensed).toBeUndefined();
+  });
+
+  it('tells a condensed family by the catalog, the uploaded files\' width class or the name', async () => {
+    const { isCondensedFamily, isCondensedWidthClass } = await import('../index.js');
+    expect([1, 4, 5, 9, undefined, 4.5].map(isCondensedWidthClass)).toEqual([true, true, false, false, false, false]);
+    expect(isCondensedFamily('oswald')).toBe(true);
+    expect(isCondensedFamily('Brand Narrow')).toBe(true);
+    expect(isCondensedFamily('Inter')).toBe(false);
+    expect(isCondensedFamily('Brand Sans', [{ family: 'Brand Sans', width_class: 3 }])).toBe(true);
+    expect(isCondensedFamily('Brand Sans', [{ family: 'Brand Sans', width_class: 5 }])).toBe(false);
+    expect(isCondensedFamily(null)).toBe(false);
+  });
+
+  it('warns about a condensed body font only', async () => {
+    const { condensedBodyFontWarning } = await import('../index.js');
+    expect(condensedBodyFontWarning({ body: 'Oswald' })).toMatch(/^fonts\.body "Oswald" is a condensed \(narrow\) face\./);
+    expect(condensedBodyFontWarning({ body: 'Inter' })).toBeNull();
+    expect(condensedBodyFontWarning({ body: 'Brand Sans' }, [{ family: 'Brand Sans', condensed: true }])).toContain('Brand Sans');
+    expect(condensedBodyFontWarning(undefined)).toBeNull();
+  });
+});
