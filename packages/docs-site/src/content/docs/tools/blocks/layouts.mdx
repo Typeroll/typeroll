@@ -329,6 +329,12 @@ size, and pad a `card` appearance from the card's own width through the shared
 `--card-padding` (12px on a narrow card, up to 24px). Testimonials, pricing
 plans and audio players use the same padding.
 
+For a list of logos, set `title_display: "without_image"` (render version 36
+and later): a card that shows an image then writes no title heading, and its
+image link is named by the image's alt text or, without one, by the title. A
+card without an image, or with `show_image: false`, keeps its title. The
+default, `"always"`, shows the title as before.
+
 An outlined PDF action inverts its colors by default. Use `download_color`
 for the resting text/border and `download_hover_background` /
 `download_hover_color` for the interactive pair. The default pair uses the

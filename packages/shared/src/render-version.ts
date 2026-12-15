@@ -385,6 +385,7 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A clickable card (a container with a card link) underlines its link on hover and tap; the outline stays the keyboard focus ring.',
       'A post card\'s image_fit contain keeps the whole picture inside the image frame too, instead of being cropped to cover it.',
       'A post card without a title writes no empty heading.',
+      'Post cards have a title_display setting: without_image leaves the title out of a card that shows an image (a logo list), and the image link is named by its alt text or the title.',
       'A post card\'s meta line wraps between the date and the author, never inside the date, and uses the site\'s small text size instead of a fixed 14px. Its buttons sit a little further from the text.',
       'A Swedish post card without a site date format writes the month in full ("3 april 2027" instead of "3 apr. 2027").',
       'The small text steps of the fluid type scale never shrink below 14px (sm) and 12px (xs) on large screens.',
@@ -419,6 +420,9 @@ export const POST_CARD_CONTAIN_RENDER_VERSION = 36;
 
 /** Render version from which a post card without a title writes no heading (tier1-blocks.ts, render-blocks.ts). */
 export const EMPTY_CARD_TITLE_RENDER_VERSION = 36;
+
+/** Render version from which a post card's title_display can leave the title out when the card shows an image (render-blocks.ts). */
+export const CARD_TITLE_DISPLAY_RENDER_VERSION = 36;
 
 /** Render version from which a post card's meta line wraps between its items, follows the small text size and its actions sit further from the text (tier1-blocks.ts). */
 export const CARD_TEXT_RENDER_VERSION = 36;

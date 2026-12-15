@@ -87,7 +87,7 @@ import { countBlockH1s, demoteBodyH1s, normalizePageH1s } from './page-heading-p
 import { renderFieldList } from './field-list.js';
 import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
 import { clickableCardContent } from './clickable-cards.js';
-import { BLOCK_ROOT_NAME_RENDER_VERSION, LONG_MONTH_DATE_RENDER_VERSION, SITE_LOGO_HEIGHT_ATTRIBUTE, SITE_LOGO_SIZES_RENDER_VERSION, SPACING_DEFAULTS_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { BLOCK_ROOT_NAME_RENDER_VERSION, CARD_TITLE_DISPLAY_RENDER_VERSION, LONG_MONTH_DATE_RENDER_VERSION, SITE_LOGO_HEIGHT_ATTRIBUTE, SITE_LOGO_SIZES_RENDER_VERSION, SPACING_DEFAULTS_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { FEATURED_IMAGE_ASPECTS } from './template-blocks.js';
 import { styleElementText } from './custom-css.js';
 import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, type GlobalBlockSource } from './reusable-blocks.js';
@@ -2050,7 +2050,12 @@ function preparePostCardData(
   // The action label links to the same page as the title; from render version
   // 22 it no longer turns the whole-card link off. A download goes elsewhere.
   const actionAllowed = !separateAction || renderVersion >= WHOLE_CARD_ACTION_RENDER_VERSION;
-  const whole = data.whole_card_link === true && data.title_link !== false && !!href && !!title.trim() && !downloadUrl && actionAllowed;
+  // From render version 36 title_display 'without_image' leaves the heading out
+  // of a card that shows an image (a logo in a partner list). The image then
+  // carries the link, named by its alt text or else by the title.
+  const titleHidden = renderVersion >= CARD_TITLE_DISPLAY_RENDER_VERSION && data.title_display === 'without_image'
+    && data.show_image !== false && !!image;
+  const whole = !titleHidden && data.whole_card_link === true && data.title_link !== false && !!href && !!title.trim() && !downloadUrl && actionAllowed;
   const linkImage = !!href && !whole;
   data.background ||= 'var(--color-background,#fff)';
   data.border_color ||= 'transparent';
@@ -2063,7 +2068,7 @@ function preparePostCardData(
   data.card_hover = ['none', 'underline', 'background', 'border'].includes(String(data.hover_effect)) ? String(data.hover_effect)
     : data.card_hover_box === 'true' ? 'box' : 'underline';
   // From render version 36 a card without a title writes no heading (the template's section reads this).
-  data.post_card_has_title = title.trim() ? 'true' : '';
+  data.post_card_has_title = title.trim() && !titleHidden ? 'true' : '';
   data.hover_background = surfaceColor(data.hover_background) || 'color-mix(in srgb,var(--color-primary,currentColor) 8%,var(--card-bg,white))';
   data.hover_border_color = surfaceColor(data.hover_border_color) || 'var(--color-primary,currentColor)';
   data.hover_color = surfaceColor(data.hover_color) || 'inherit';

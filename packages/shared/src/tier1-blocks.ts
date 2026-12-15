@@ -1017,6 +1017,8 @@ const postCard: BlockType = {
     { name: 'show_excerpt', type: 'boolean', label: 'Show excerpt', default: true },
     { name: 'show_date', type: 'boolean', label: 'Show date', default: true },
     { name: 'show_author', type: 'boolean', label: 'Show author', default: false },
+    // From render version 36: a logo list shows the image alone; the title names the image link instead.
+    { name: 'title_display', type: 'select', label: 'Title', options: ['always', 'without_image'], option_labels: ['Always show the title', 'Only when the card has no image'], default: 'always' },
     // No stored default: contain before render version 33, cover from it, so a row of cards with portrait and landscape pictures lines up.
     { name: 'image_fit', type: 'select', label: 'Image fit', options: ['contain', 'cover'], versioned_default: { render_version: POST_CARD_IMAGE_DEFAULTS_RENDER_VERSION, before: 'contain', from: 'cover' }, responsive: true, responsive_css: { contain:'--card-image-fit:contain !important;', cover:'--card-image-fit:cover !important;' } },
     ...focalPointFields,

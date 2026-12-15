@@ -68,6 +68,20 @@ describe('post card content (render version 36)', () => {
     expect(card({ title: 'News', excerpt: 'Text' }, V36)).toContain('block-postcard-title');
   });
 
+  it('leaves the title out of a card with an image when title_display asks, and names the image link by it', () => {
+    const logo = { title: 'Partner AB', image: '/media/logo.svg', href: '/partner/', title_display: 'without_image', whole_card_link: true };
+    const html = card(logo, V36);
+    expect(html).not.toContain('block-postcard-title');
+    expect(html).toMatch(/<a href="\/partner\/" class="block-postcard-link" aria-label="Partner AB"><img/);
+    expect(card({ ...logo, image_alt: 'Partner AB logo' }, V36)).toMatch(/<a href="\/partner\/" class="block-postcard-link"><img[^>]*alt="Partner AB logo"/);
+    // Without an image, or with the image hidden, the title stays.
+    expect(card({ ...logo, image: '' }, V36)).toContain('block-postcard-title');
+    expect(card({ ...logo, show_image: false }, V36)).toContain('block-postcard-title');
+    expect(card({ ...logo, title_display: 'always' }, V36)).toContain('block-postcard-title');
+    // Earlier render versions ignore the setting.
+    expect(card(logo, V35)).toContain('block-postcard-title');
+  });
+
   it('wraps the meta line between items in the small text size, and spaces the actions from the text', () => {
     const styles = postCardStyles(V36);
     expect(styles).toContain('.block-postcard-meta { flex-wrap:wrap;row-gap:.25rem;font-size:var(--type-size-sm,.875rem); }');
