@@ -1,6 +1,23 @@
 # Changelog
 
-## Unreleased
+## 0.3.129
+
+Publishing and the portal:
+
+- Large sites publish again. Publication validation no longer keeps every page's HTML in memory: the strings it retains are copied instead of being slices of the page source, each page is read once, and validation runs in a separate Node process with only the data it needs (`validation-input.json`). It travels in the frozen publication scripts, so it also works on organization build engines that have not been updated. A build that still runs out of memory says so in its failure message instead of only naming exit code 134.
+- Pages are always sent compressed: the temporary address (`<label>.<sites_domain>`) also gets the Configuration Rule that turns off response buffering while the site has no website host of its own. After a publication goes live, the home page is read once and its `Content-Encoding` is recorded on the job (`transport_compression.observed`); new readiness item `compressed_pages`. There is no recurring check.
+- External iframes: right after a publication goes live, each `core/embed` iframe address (at most 20) is read once and the job records whether its host is allowed and whether `X-Frame-Options` or `frame-ancestors` lets this website frame it (`embed_checks`).
+- The media library accepts Word, Excel and PowerPoint files (DOCX, DOC, XLSX, PPTX, media kind `document`). Macro-enabled types are refused. Documents are served as attachments and stay byte-exact on compressed hosts.
+- A failed job lists every validation finding (`failure.validation_issues`, up to 100, plus a total). The job phase follows saved build progress while media is being prepared.
+- Records without their own page open as a form of their fields. The preview embed note sits over the embed instead of in the page flow and is left out of `frame_url`. Block custom CSS with declarations outside any rule gets a warning, and part style contrast is measured on palette colour backgrounds.
+
+Render version 36 (Calmer card hover, fluid spacing and complete lists). Every change to existing output is gated to version 36; sites on version 35 or earlier render as before and move only through the normal render version upgrade:
+
+- Cards: hover and taps tint the background and/or colour a border that is always there instead of animating a dark outline, which is now only the keyboard focus ring. New `hover_effect` (`auto`, `none`, `underline`, `background`, `border`) and `title_display: "without_image"` for logo lists. `image_fit: contain` also applies inside the image frame, a card without a title writes no empty heading, the meta line wraps between date and author in the small text size, card padding follows the card's own width, Swedish cards without a site date format write the month in full, and in lists of Pages a post card's date defaults to `date_published`.
+- Spacing and type: fluid section and container padding, a minimum grid cell width, split heroes that stack below about 768px of their own width, at least 16px between text and a following button, the same heading spacing in columns as in sections, side padding in navigation dropdowns, no automatic heading hyphenation, whole words in button labels, `text-wrap: pretty` on running text, and small type steps of at least 14px and 12px.
+- Focus rings show after keyboard input only (`<html data-tr-input>`). The site logo gets `sizes` from its height and aspect ratio, loads first in the header and lazily in the footer, and never takes the page's leading image slot.
+- Blocks and lists: responsive repeater columns apply to every root of a grouped or filtered list; choice settings such as gap apply per screen width; `custom_css` and `part_styles` inside custom block types are collected, also through global blocks; custom block types built from a section can span the page and fill grid cells; an empty Heading or Image renders nothing; conditions accept bindings; a hero's aspect ratio per screen width shapes its image in split layout. New `min_item_width_px` on grid lists and `row_gap_px` on navigation links. Lists of Pages take `filter_values` and `order_by_filter_values`; related and backlink lists apply their own filter; groups of a choice field follow the order of the choices. The logo cloud can list Pages (logo, name and link fields, link rel and new tab, filter, sort, limit, per-breakpoint columns and `display: "tiles"`).
+- Not gated: a repeater whose children are its item template passes the publish check, draft previews show draft backlinks, removed content-type fields can be cleared and are skipped by the link check, and `applies_to` accepts a content type id.
 
 Agent workspace (MCP, generated starter):
 
