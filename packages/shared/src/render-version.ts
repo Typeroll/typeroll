@@ -380,30 +380,30 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
   {
     version: 36, core_version: '0.3.129', title: 'Calmer card hover, fluid spacing and complete lists',
     changes: [
+      'A linked post card no longer flashes a dark outline on hover: hover and taps tint its background and/or colour a border the card always has (transparent at rest), which its image never covers. The outline is only the keyboard focus ring, drawn outside the card in the hover colour, and no longer animates.',
+      'Post cards have a hover_effect setting: automatic (as before: background and border on a card with a panel or hover colours, an underlined title on a plain card), none, underline, background or border.',
+      'A clickable card (a container with a card link) underlines its link on hover and tap; the outline stays the keyboard focus ring.',
+      'A post card\'s image_fit contain keeps the whole picture inside the image frame too, instead of being cropped to cover it.',
+      'A post card without a title writes no empty heading.',
+      'A post card\'s meta line wraps between the date and the author, never inside the date, and uses the site\'s small text size instead of a fixed 14px. Its buttons sit a little further from the text.',
+      'A Swedish post card without a site date format writes the month in full ("3 april 2027" instead of "3 apr. 2027").',
+      'The small text steps of the fluid type scale never shrink below 14px (sm) and 12px (xs) on large screens.',
+      'Headings no longer hyphenate automatically: they break between words, or inside a word only when it is wider than its line.',
+      'Button labels keep their words whole; a label wraps between words, never inside one.',
+      'Running text (paragraphs, list items, quotes and captions) avoids a lone word on its last line (text-wrap: pretty).',
+      'Section padding md, lg and xl follows the screen width: phones get less space, desktops keep it.',
+      'Container padding steps follow the container\'s own width, so a narrow card gets less space than a wide band.',
+      'Card padding follows the card\'s own width (12px on a narrow card, up to 24px), shared by post cards, testimonials, pricing plans and audio players through --card-padding.',
+      'A grid keeps a minimum cell width (10rem, 12rem for containers, 14rem for cards), so it shows fewer, usable columns in a narrow column or on a phone.',
+      'A split hero stacks while it is narrower than about 768px, measured by its own width, also inside a column, with a smaller gap between text and image.',
+      'A button after text in a container keeps at least 16px from it, also when the container\'s gap is smaller.',
+      'Blocks in a column are spaced like blocks in a section, so a heading has the same distance from the text before and after it in both.',
+      'A navigation dropdown has side padding, so its links no longer touch its edge.',
+      'Focus rings show after keyboard input only, not after a tap or click: the page marks the last input type on <html data-tr-input>.',
+      'A site logo image asks for a file of its displayed width (sizes from its height and aspect ratio), loads first with high priority in the header and lazily in the footer, and never takes the page\'s leading image slot.',
     ],
   },
 ];
-
-/**
- * Render version from which a form fetches a per-page-view ticket, runs
- * Turnstile (the site's widget or the installation's) and renders a
- * CSS-hidden honeypot text field instead of a hidden input (render-form.ts,
- * forms-runtime.ts).
- */
-export const FORM_BOT_PROTECTION_RENDER_VERSION = 35;
-
-/**
- * Render version from which a plain post card shows its hover, tap and focus
- * feedback on the title link instead of a box around the card. Appearance
- * card and authored hover colours keep the box (data-hover-box, tier1-blocks.ts).
- */
-export const PLAIN_CARD_HOVER_RENDER_VERSION = 34;
-
-/** Render version from which a plain section after a section that ends with a full-bleed band keeps its top padding (content-well.ts). */
-export const SECTION_AFTER_BAND_RENDER_VERSION = 33;
-
-/** Render version from which paragraphs, lists and quotes in a component's rich text are spaced apart (BLOCKS_RUNTIME_CSS_V33 in render-blocks.ts). */
-export const COMPONENT_TEXT_SPACING_RENDER_VERSION = 33;
 
 /**
  * Render version from which a post card's hover and taps tint its background
@@ -454,6 +454,27 @@ export const SITE_LOGO_SIZES_RENDER_VERSION = 36;
  * px it is shown at. The SEO transform turns it into `sizes` and removes it.
  */
 export const SITE_LOGO_HEIGHT_ATTRIBUTE = 'data-tr-logo-height';
+
+/**
+ * Render version from which a form fetches a per-page-view ticket, runs
+ * Turnstile (the site's widget or the installation's) and renders a
+ * CSS-hidden honeypot text field instead of a hidden input (render-form.ts,
+ * forms-runtime.ts).
+ */
+export const FORM_BOT_PROTECTION_RENDER_VERSION = 35;
+
+/**
+ * Render version from which a plain post card shows its hover, tap and focus
+ * feedback on the title link instead of a box around the card. Appearance
+ * card and authored hover colours keep the box (data-hover-box, tier1-blocks.ts).
+ */
+export const PLAIN_CARD_HOVER_RENDER_VERSION = 34;
+
+/** Render version from which a plain section after a section that ends with a full-bleed band keeps its top padding (content-well.ts). */
+export const SECTION_AFTER_BAND_RENDER_VERSION = 33;
+
+/** Render version from which paragraphs, lists and quotes in a component's rich text are spaced apart (BLOCKS_RUNTIME_CSS_V33 in render-blocks.ts). */
+export const COMPONENT_TEXT_SPACING_RENDER_VERSION = 33;
 
 /** Render version from which a hero heading follows the heading role of its level, uncapped in a full-width hero (tier1-blocks.ts). */
 export const HERO_HEADING_ROLE_RENDER_VERSION = 33;

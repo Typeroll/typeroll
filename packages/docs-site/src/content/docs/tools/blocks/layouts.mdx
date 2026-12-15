@@ -311,6 +311,24 @@ not bring them back. The rendered card says which feedback it uses in
 `data-hover-box="true"` or `"false"`. Before version 34 every linked card gets
 the background and frame.
 
+From render version 36, hover and taps never draw an outline: a card with a
+panel or hover colours tints its background and colours a border it always has
+(transparent at rest), which its image never covers, and nothing flashes or
+animates. The outline is only the keyboard focus ring, drawn outside the card
+in the hover border colour. `hover_effect` chooses the feedback: `auto` (the
+default, the version 34 choice above), `none`, `underline` (the title),
+`background` or `border`. The rendered card names it in `data-hover`. A
+clickable container card underlines its link on hover and tap, and keeps the
+outline for keyboard focus. Focus rings in general show after keyboard input
+only, not after a tap or click.
+
+Post cards from render version 36 also keep the whole picture with
+`image_fit: "contain"` inside the image frame, write no heading without a
+title, wrap the meta line between date and author in the site's small text
+size, and pad a `card` appearance from the card's own width through the shared
+`--card-padding` (12px on a narrow card, up to 24px). Testimonials, pricing
+plans and audio players use the same padding.
+
 An outlined PDF action inverts its colors by default. Use `download_color`
 for the resting text/border and `download_hover_background` /
 `download_hover_color` for the interactive pair. The default pair uses the
@@ -348,6 +366,11 @@ Native Heading and Page Title wrap long words inside their
 content well, including centered flex layouts. Authored font sizes stay unchanged;
 a long word can break across lines instead of widening the page. Check the saved
 preview and republished output at your smallest supported viewport.
+
+From render version 36 headings no longer hyphenate automatically: they break
+between words, and inside a word only when it is wider than its line. Button
+labels keep their words whole, and running text avoids a lone word on its last
+line (`text-wrap: pretty`).
 
 ### Text, button, list and story block settings (render version 16)
 
