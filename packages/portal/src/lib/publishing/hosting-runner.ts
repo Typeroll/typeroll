@@ -45,7 +45,8 @@ import { failureValidationIssues } from './validation-issues';
 import { derivationApps, derivationReceipt } from './preview-derivation';
 import { derivationProvidersFor, publicationConfigDigest, publicationContentDigest } from './derivation-providers';
 import { getOrganizationDomains, getSiteDomains } from './domain-config';
-import { assertDryRunValidation, finishDryRun, publicationLanguageWarnings } from './dry-run-validation';
+import { finishDryRun, publicationLanguageWarnings } from './dry-run-validation';
+import { assertPublicationGate, publicationGate, publicationLinkReport } from './publication-link-gate';
 import { demoPlannedLinkWarnings } from './demo-planned-links';
 import { redactFailureText } from './http';
 import { compareImpact, legacyBaseline } from './impact';
@@ -194,6 +195,9 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       let frozen: Record<string, any> = projectStaticPublication({ ...resolved, site: { ...site, domain: host }, media: [], forms: publicRuntime.forms, extensions: publicRuntime.extensions.installations, publicRuntime }, {
         siteUrl: `https://${host}`, coreCommit: process.env.TYPEROLL_SOURCE_SHA ?? '', publishedAt: contentCutoff, noindex: false, coreBlockTypes: CORE_BLOCK_TYPES,
       });
+      // The pre-build gate (publication-link-gate.ts): before derivations, media preparation and the build.
+      const gate = publicationGate({ frozenPages: frozen.pages ?? [], links: publicationLinkReport({ host, site, resolved }) });
+      assertPublicationGate(gate);
       const content = { version_id: resolved.versionId, pages: frozen.pages, content_types: frozen.contentTypes };
       const providers = await derivationProvidersFor(args.orgId, args.siteId, publicRuntime.extensions);
       const contentDigest = publicationContentDigest(content), configDigest = publicationConfigDigest(publicRuntime);
@@ -223,8 +227,8 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       const emptyFields = publicationEmptyFields(frozen);
       // A demo's links to pages not built yet: listed here too, so a dry run (which does not build) shows them.
       const plannedWarnings = await demoPlannedLinkWarnings({ store, orgId: args.orgId, siteId: args.siteId, versionId: args.versionId, site, trailingSlash: frozen.settings?.trailing_slash });
-      const warnings = [...mapped.warnings, ...markupWarnings, ...plannedWarnings, ...publicationLanguageWarnings(frozen), ...publicationCookieReopenWarnings(frozen), ...publicationSiteFieldWarnings(frozen), ...publicationGlobalBlockWarnings(frozen), ...publicationSnippetWarnings(frozen), ...publicationLiveListWarnings(frozen), ...publicationDemoMediaWarnings(mapped.sourceMedia), ...publicationPlaceholderWarnings(frozen), ...emptyFields.warnings];
-      if (warnings.length) await store.updateDoc(jobPath, { warnings, ...emptyFields.job });
+      const warnings = [...mapped.warnings, ...markupWarnings, ...plannedWarnings, ...gate.warnings, ...publicationLanguageWarnings(frozen), ...publicationCookieReopenWarnings(frozen), ...publicationSiteFieldWarnings(frozen), ...publicationGlobalBlockWarnings(frozen), ...publicationSnippetWarnings(frozen), ...publicationLiveListWarnings(frozen), ...publicationDemoMediaWarnings(mapped.sourceMedia), ...publicationPlaceholderWarnings(frozen), ...emptyFields.warnings];
+      if (warnings.length) await store.updateDoc(jobPath, { warnings, ...emptyFields.job, ...gate.job });
       const impactSnapshot = await capturePublicationImpact(frozen, args.orgId, args.siteId, domains, organization, mapped.sourceMedia);
       // Absolute links to earlier addresses of the site are frozen as links to its canonical host.
       const previousOrigins = [`https://${platformHost}`, site?.domain ? `https://${site.domain}` : '', prior?.site_url ?? '', ...(prior?.reference_mapping?.website_origins ?? [])].filter(Boolean);
@@ -262,7 +266,6 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       frozen.publication_id = digest(JSON.stringify({ ...frozen, media_preparation_scope: { ...frozen.media_preparation_scope, reused: undefined, cursor: undefined }, published_at: undefined, publication_id: undefined }));
       if (args.dryRun) {
         await publicationSourceTree(frozen);
-        assertDryRunValidation(frozen.pages ?? []);
         await finishDryRun(store, jobPath, args, 'source verified (dry-run, nothing deployed)', contentCutoff, frozen.pages?.length);
         terminal = true; return 'ran';
       }

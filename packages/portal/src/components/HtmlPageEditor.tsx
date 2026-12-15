@@ -18,6 +18,7 @@ import { DocStatus } from './EditorStatus';
 import PublishMenu, { PAGE_STATUS_OPTIONS } from './PublishMenu';
 import ChatInterface from './ChatInterface';
 import ContentModeSwitcher from './ContentModeSwitcher';
+import { savedLinkWarnings } from '../lib/saved-link-warnings';
 import TemplatePicker from './TemplatePicker';
 import { PageSettingsActions } from './PageActions';
 import { editorCanvasSandbox, isEditorCanvasMessage, useEditorCanvasId } from '../lib/editor-canvas-frame';
@@ -268,7 +269,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
         lastSaved.current = JSON.stringify({ ...sent, date_updated: stamp });
         setDraft((d) => ({ ...d, date_updated: stamp }));
         if (announce) announceSaved({ status: sent.status, record: savedRecord });
-        setLayoutWarnings((responseData.layout_warnings ?? []).map((warning: { message: string }) => warning.message));
+        setLayoutWarnings([...(responseData.layout_warnings ?? []).map((warning: { message: string }) => warning.message), ...savedLinkWarnings(responseData.validation_issues)]);
         setSeoWarnings(Array.isArray(responseData.seo_warnings) ? responseData.seo_warnings : []);
         setStatus('saved');
         reloadPreview();

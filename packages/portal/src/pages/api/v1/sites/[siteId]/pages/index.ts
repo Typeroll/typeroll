@@ -10,6 +10,7 @@
 import type { APIRoute } from 'astro';
 import { pageSort, comparePageValues, pageContentValues, pageExcerpt, invalidFieldValuesBody, invalidSelectValues, DEFAULT_CONTENT_TYPE, type Page } from '@typeroll/shared';
 import { siteBlockRegistry } from '../../../../../../lib/block-write-warnings';
+import { writtenLinkIssues } from '../../../../../../lib/internal-link-check';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
 import { vstore } from '../../../../../../lib/version-store';
 import { createPage } from '../../../../../../lib/page-create';
@@ -143,7 +144,9 @@ export const POST: APIRoute = async ({ request, params }) => {
   if (invalid.length) return apiResponse(ctx, invalidFieldValuesBody(invalid), 400, body);
   try {
     const result = await createPage(ctx, input, body.write_mode === 'import' ? 'import' : authority.actor, `api-key:${ctx.keyPrefix}`);
-    return apiResponse(ctx, { ...result, page: { ...projectPage(result.page, true), url: await pageAddress(ctx, result.page) } }, 201, body);
+    // Malformed links are stored as written and reported; an error-severity one will refuse publication until fixed.
+    const linkIssues = writtenLinkIssues(result.page, input);
+    return apiResponse(ctx, { ...result, page: { ...projectPage(result.page, true), url: await pageAddress(ctx, result.page) }, ...(linkIssues.length ? { validation_issues: linkIssues } : {}) }, 201, body);
   } catch (error) {
     if (error instanceof WorkingCopyError) return apiError(error.message, error.status, ctx, error);
     throw error;

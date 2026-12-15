@@ -59,6 +59,7 @@ import { compositionFromSelection, detachComposedInstance, propCandidates } from
 import { newBlockId, replaceBlockIn } from '../lib/block-tree-ops';
 import { loadInternalPages } from './internal-pages';
 import { CollectionLibrarySection, alsoInCollection, collectionTwins, useEditorCollection } from './CollectionLibrarySection';
+import { savedLinkWarnings } from '../lib/saved-link-warnings';
 import { canInsertIntoPage, filterEntries, templateSaveKind, type CollectionEntryView, type CollectionInsertResult } from './collection-model';
 import { copiedLine, copyBlocksToClipboard, installClipboardShortcuts, pasteClipboardText, pastedLine, readBlockClipboard } from './block-clipboard';
 import { defaultPlacementKey, placementOptions, slotNames, takesChildren, type InsertTarget, type SlotTarget } from '../lib/editor-insert-placement';
@@ -1283,7 +1284,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         throw new Error(j.error ?? `Save failed (${res.status})`);
       }
       const saved = await res.json();
-      setLayoutWarnings((saved.layout_warnings ?? []).map((warning: { message: string }) => warning.message));
+      setLayoutWarnings([...(saved.layout_warnings ?? []).map((warning: { message: string }) => warning.message), ...savedLinkWarnings(saved.validation_issues)]);
       // An edit stored while the commit ran may have missed it: keep it unsaved.
       if (wcGeneration.current === generation) setHasWc(false);
       savedBlocksRef.current = stableBlocks(committedBlocks);
