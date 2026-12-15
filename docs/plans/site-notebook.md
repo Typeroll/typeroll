@@ -1,7 +1,6 @@
 # Site notebook
 
-Status: proposal (2026-12-15), for review before anything is built. Decisions
-made so far are listed at the end.
+Status: decided (2026-12-15); being built. Decisions are listed at the end.
 
 ## Why
 
@@ -94,12 +93,13 @@ Partials do. A document can be restored. This is the history that
 
 | Action | Who |
 |---|---|
-| Read everything | Editors and up |
+| Read everything | Everyone with access to the Site, including viewers |
 | Write documents and entries | Editors and up |
 | Add or supersede rules | Editors and up, with `approved_by` naming the person who confirmed it |
 | Apps and Extensions | Read with a new `site:notebook:read` scope; write only with `site:notebook:write` |
 
-Viewers: see open question 1.
+The notebook moves with the Site at handover and transfer, so it holds nothing
+the Site's people may not read.
 
 ### 5. Never published
 
@@ -231,14 +231,10 @@ QA workflows.
 The notebook is never rendered, so no render version changes and published
 Sites are unaffected.
 
-## Open questions
-
-1. Viewers (the Site role that sees pages and content and changes nothing):
-   should they read the whole notebook, part of it or none of it?
-
 ## Decisions (2026-12-15)
 
 - Editors may change documents and rules, not only add entries.
+- Viewers read the whole notebook.
 - Organization-wide editorial defaults stay local: an organization's own
   routines seed each new Site's notebook. No organization-level store now.
 - The work log holds only what a person or an agent chooses to record. Page
