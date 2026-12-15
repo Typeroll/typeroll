@@ -419,6 +419,11 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A logo cloud can show the logos of the Pages of a content type (logo, name and link fields, with filter, sort and limit), leaves out logos without a picture, uses the name as alt text, can show its logos unlinked or set their links to nofollow or sponsored and a new tab, and can put every logo on an equal white tile. A logo without a link is no longer an empty link.',
     ],
   },
+  {
+    version: 37, core_version: '0.3.130', title: 'Shared stylesheets, steady embeds and sharper logos',
+    changes: [
+    ],
+  },
 ];
 
 /** Render version from which a Heading block whose text is empty (an unset field it is bound to) renders nothing instead of an empty heading element (render-blocks.ts). */
