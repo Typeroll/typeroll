@@ -175,6 +175,7 @@ const formSource = await buildFormSource(blockRegistry, settings.language, (bloc
 
 let bodyHtml: string | null = null;
 let blockCss = '';
+let blockCssParts: { shared: string; instance: string } | undefined;
 let blockJs = '';
 let clientCapabilities: string[] = [];
 // The body's block tree, kept so CSS/JS can be collected in ONE pass together
@@ -255,6 +256,7 @@ if (bodyHtml) bodyHtml = resolveAuthoredVariables(bodyHtml, { year: getBuildYear
   // asking for addresses must produce one loader, not two.
   clientCapabilities = [...collectClientCapabilities(applyRouteOverridesToTree(withGlobalBlockContent([...partialBlocks, ...(bodyBlocks ?? []), ...formBlocks], globalBlockSource), renderCtx.route))];
   blockCss = assets.css;
+  blockCssParts = { shared: assets.shared_css, instance: assets.instance_css };
   blockJs = assets.js;
 }
 // Forms 2.0 runtime ships once per page when any form rendered. Appended
@@ -310,7 +312,7 @@ const imagePreconnectOrigin = pageImagePriority(bodyHtml ?? '', Astro.site?.href
 if (bodyHtml) bodyHtml = prepareHeadingOutline(normalizePageH1s(bodyHtml)).html;
 
 ---
-<BaseLayout contentType={contentType} identity={identity} breadcrumbs={props.breadcrumbs} page={props.page} settings={settings} apps={appsPublic} extensions={extensionsPublic} extensionMounts={hasExtensionBlockTypes(blockRegistry.values())} blockCss={blockCss} blockJs={blockJs} clientCapabilities={clientCapabilities} extraJsonLd={extraJsonLd} mediaByUrl={mediaLookup.byUrl} preloadImages={preloadImages} backgroundVariantStyle={backgroundVariants.style} imagePreconnectOrigin={imagePreconnectOrigin}>
+<BaseLayout contentType={contentType} identity={identity} breadcrumbs={props.breadcrumbs} page={props.page} settings={settings} apps={appsPublic} extensions={extensionsPublic} extensionMounts={hasExtensionBlockTypes(blockRegistry.values())} blockCss={blockCss} blockCssParts={blockCssParts} blockJs={blockJs} clientCapabilities={clientCapabilities} extraJsonLd={extraJsonLd} mediaByUrl={mediaLookup.byUrl} preloadImages={preloadImages} backgroundVariantStyle={backgroundVariants.style} imagePreconnectOrigin={imagePreconnectOrigin}>
   <Header partial={header} settings={settings} context={renderCtx} freeBlocks={freeBlocks} extensionSource={extensionSource} />
 
   {bodyHtml ? (

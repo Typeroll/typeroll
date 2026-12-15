@@ -38,7 +38,7 @@ const partialBlocks: Block[] = [
   ...(header?.content_mode === 'blocks' ? header.blocks ?? [] : []),
   ...(footer?.content_mode === 'blocks' ? footer.blocks ?? [] : []),
 ];
-const { css: blockCss, js: blockJs } = collectBlockAssets(
+const { css: blockCss, js: blockJs, shared_css: blockSharedCss, instance_css: blockInstanceCss } = collectBlockAssets(
   partialBlocks,
   blockRegistry,
   {
@@ -81,7 +81,7 @@ const renderCtx: RenderContext = {
   site: { ...siteContext(settings as unknown as Record<string, unknown>, getBuildYear()), fields: siteFields.values, live_base_url: liveBaseUrl, live_lists: isMainVersion() },
 };
 ---
-<BaseLayout page={page} settings={settings} extensions={extensionsPublic} extensionMounts={hasExtensionBlockTypes(blockRegistry.values())} blockCss={blockCss} blockJs={blockJs}>
+<BaseLayout page={page} settings={settings} extensions={extensionsPublic} extensionMounts={hasExtensionBlockTypes(blockRegistry.values())} blockCss={blockCss} blockCssParts={{ shared: blockSharedCss, instance: blockInstanceCss }} blockJs={blockJs}>
   <Header partial={header} settings={settings} context={renderCtx} freeBlocks={freeBlocks} extensionSource={extensionSource} />
   <main class:list={['page-content', 'not-found', notFoundLayered && 'not-found--layered']} data-tr-not-found>
     {notFoundLayered && <style set:html={platformLayer('base', '.not-found--layered { text-align:center; padding:var(--spacing-xl) var(--spacing-md); }\n.not-found--layered h1 { font-size:3rem; margin-bottom:var(--spacing-md); }', resolveRenderVersion(settings.render_version))} />}

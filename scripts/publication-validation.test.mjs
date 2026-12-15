@@ -1,5 +1,6 @@
 import test from 'node:test';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -163,6 +164,29 @@ test('external ownership cannot mask local pages, breadcrumbs, sitemap errors or
   assert.ok(validatePublication(f).errors.some(issue => issue.code === 'sitemap_route_invalid'));
   f.files['companies/abc/index.html'] = f.files['companies/abc/index.html'].replace(`"item":"${origin}/companies/"`, `"item":"${origin}/docs/"`);
   assert.ok(validatePublication(f).errors.some(issue => issue.code === 'breadcrumb_route'));
+});
+
+test('own-origin stylesheets must be in the artifact, and a shared stylesheet must match its content hash', () => {
+  const css = '@layer typeroll.platform{body{margin:0}}';
+  const file = `_astro/typeroll-platform.${createHash('sha256').update(css).digest('hex').slice(0, 16)}.css`;
+  const linking = href => { const f = fixture(); f.files['index.html'] = f.files['index.html'].replace('</head>', `<link rel="stylesheet" href="${href}"></head>`); return f; };
+  const published = linking('/' + file); published.files[file] = css;
+  assert.deepEqual(validatePublication(published).errors, []);
+  assert.deepEqual(validatePublication(published).warnings.filter(issue => issue.code.startsWith('stylesheet')), []);
+  // A shared stylesheet the build did not write fails closed.
+  const missing = validatePublication(linking('/' + file));
+  assert.equal(missing.passed, false);
+  assert.deepEqual(missing.errors.map(issue => [issue.code, issue.source.element]), [['stylesheet_missing', 'link']]);
+  const changed = linking('/' + file); changed.files[file] = css + '\n';
+  assert.deepEqual(validatePublication(changed).errors.map(issue => issue.code), ['stylesheet_mismatch']);
+  // A stylesheet the site links itself is reported but does not stop the publication.
+  const own = validatePublication(linking('/theme.css'));
+  assert.equal(own.passed, true);
+  assert.deepEqual(own.warnings.filter(issue => issue.code === 'stylesheet_missing').map(issue => issue.message), ['Stylesheet not in this publication: /theme.css']);
+  for (const href of ['https://fonts.example.net/css2?family=Inter', '/docs/site.css']) {
+    const f = linking(href); f.publication.settings.external_routes = [{ path: '/docs/site.css', owner: 'Documentation deployment' }];
+    assert.deepEqual(validatePublication(f).warnings.filter(issue => issue.code === 'stylesheet_missing'), [], href);
+  }
 });
 
 test('report reader accepts in-flight previous reports but not unknown validator versions', () => {

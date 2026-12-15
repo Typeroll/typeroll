@@ -5,6 +5,7 @@
 Render version 37 (Shared stylesheets, steady embeds and sharper logos), from Core 0.3.130. Every change to existing output is gated to version 37; sites on version 36 or earlier render byte for byte as before and move only through the normal render version upgrade:
 
 - A stacked hero (centred, or a split hero stacked on a narrow screen or in a narrow column) keeps 1rem between its text and image instead of 2rem to 3rem, less than the space between blocks. The hero's `gap` setting still applies.
+- Shared stylesheets: the platform CSS every page repeats (reset, base, theme and content well as `typeroll-platform`, the block styles of a page's block types as `typeroll-blocks`, and the site's styles as `typeroll-site-styles`) is published as content-hashed files under `/_astro/` on the website's own address with one-year immutable caching, linked where the inline `<style>` was, so the cascade is unchanged. A block's own CSS, site and page CSS, footer spacing and font rules stay inline. On a four-page test site the home page's HTML goes from 118.8 KB to 22.8 KB (24.0 KB to 6.5 KB gzipped). The frozen postprocess writes the files from every page, including pages reused from the render cache, so it works on organization build engines that have not been updated. Publication checks fail when a page links a missing or altered shared stylesheet (`stylesheet_missing`, `stylesheet_mismatch`); a missing stylesheet a site links itself is a warning. The validator version is 5, so render caches are rebuilt once.
 
 ## 0.3.129
 

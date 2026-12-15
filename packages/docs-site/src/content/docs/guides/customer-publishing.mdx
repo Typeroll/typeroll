@@ -982,6 +982,30 @@ This also applies when the updated server resumes a pending publication. No
 account reconnection, manual status override, or site content change is needed.
 See [Cloudflare's asset retention behavior](https://developers.cloudflare.com/pages/configuration/serving-pages/#asset-retention).
 
+## Shared stylesheets
+
+From render version 37 (Core 0.3.130), the CSS every page repeats is published
+as stylesheet files instead of inline in each page: the platform's reset, base
+and theme styles with the content well (`typeroll-platform`), the block styles
+of a page's block types (`typeroll-blocks`; pages with the same blocks share one
+file) and the site's styles (`typeroll-site-styles`). Each file is named by its
+content, for example `/_astro/typeroll-platform.3eaf92acc0ca937a.css`, and is
+served from the website's own address with one-year immutable caching, so a
+visitor downloads it once and later pages load only their HTML. A change gives
+the file a new name; a retired name does not block verification (see above).
+
+Each `<link rel="stylesheet">` takes the place of the inline `<style>` it
+replaces, so the order of the CSS and therefore the result is unchanged, and
+the page still waits for these styles before it is drawn. A block's own CSS,
+site CSS, page CSS, footer spacing and font rules stay inline. Media hosts do
+not change. The build writes the files from every page's HTML, including pages
+reused by a [partial build](#partial-builds); this travels with the frozen
+publication, so it also works on organization build engines that have not been
+updated. [Publication checks](../publication-validation/) stop a publication
+whose page links a shared stylesheet that is missing or does not match its name.
+Sites on render version 36 or earlier keep their inline CSS byte for byte until
+they [upgrade their render version](../../tools/settings/#render-versions).
+
 ## Safe replacements for older media URLs
 
 From Core 0.2.119, a static publication preserves an older media URL when its

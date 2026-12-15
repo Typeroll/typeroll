@@ -3131,6 +3131,15 @@ export interface BlockAssetBundle {
   js: string;
   /** The block type ids actually included, in the order they appear in the bundle. */
   used_ids: string[];
+  /**
+   * `css` in two parts: the platform CSS of the page's block types (the same
+   * for every page with the same blocks) and the CSS of block instances
+   * (`style_overrides.custom_css`). `css` is `shared_css` and `instance_css`
+   * joined by a blank line. Render version 37 publishes `shared_css` as a
+   * shared stylesheet (shared-stylesheets.ts) and keeps `instance_css` inline.
+   */
+  shared_css: string;
+  instance_css: string;
 }
 
 /**
@@ -3258,6 +3267,7 @@ export function collectBlockAssets(
   if (usesCascadeLayers(opts?.renderVersion) && css.length) css.splice(0, css.length, platformLayer('blocks', css.join('\n\n'), opts?.renderVersion));
   // Render version 16: authored spacing and image widths apply from the instance layer instead of inline styles.
   if (resolveRenderVersion(opts?.renderVersion) >= DATA_ATTRIBUTE_RENDER_VERSION && css.length) css.push(platformLayer('instance', used.includes('core/image') ? `${INSTANCE_RUNTIME_CSS_V16}\n${IMAGE_INSTANCE_CSS_V16}` : INSTANCE_RUNTIME_CSS_V16, opts?.renderVersion));
+  const sharedParts = css.length;
   for (const block of collectInstanceStyles(styledBlocks)) {
     css.push(`/* instance ${sanitizeCssId(block.id)} */\n${styleElementText(block.style_overrides!.custom_css!)}`);
   }
@@ -3284,7 +3294,7 @@ export function collectBlockAssets(
     js.length = 0;
   }
 
-  return { css: css.join('\n\n'), js: js.join('\n\n'), used_ids: used };
+  return { css: css.join('\n\n'), js: js.join('\n\n'), used_ids: used, shared_css: css.slice(0, sharedParts).join('\n\n'), instance_css: css.slice(sharedParts).join('\n\n') };
 }
 
 function collectInstanceStyles(blocks: Block[], out: Block[] = []): Block[] {
