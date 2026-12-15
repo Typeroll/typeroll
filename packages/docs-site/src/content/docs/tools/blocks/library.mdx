@@ -858,7 +858,15 @@ headers and footers show them in three ways, in every render version:
   `condition` holds: `site.fields.show_booking` (a ticked checkbox),
   `!site.fields.closed`, `site.fields.season === "winter"`, combined with `&&`
   and `||`. It reads page values too (`page.language === "en"`), like
-  `template/show_if`. A condition that cannot be read hides the blocks.
+  `template/show_if`, a list item's values (`item.logo`) and, inside a custom
+  block type, its fields (`props.logo`). A condition that cannot be read hides
+  the blocks. From render version 36 a value may also be written as a binding
+  (`{{props.logo}}`), and a custom block type with `container: "conditional"`
+  uses the default of its `condition` field when a placed block sets none.
+- From render version 36 a Heading block with empty text and an Image block
+  without a picture render nothing, so a heading or image bound to a field
+  that is empty on some records (`{{item.logo}}`, `{{props.title}}`) leaves
+  no empty heading or broken image. The editor still shows them.
 
 ```json
 {

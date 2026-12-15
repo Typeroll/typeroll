@@ -384,9 +384,27 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A choice set per screen width that names a size, such as the Gap of a Grid, list or Container ({ mobile: "md", desktop: "lg" }), a Container\'s or Feature row\'s vertical and side padding, a Spacer\'s height or an Icon\'s size, applies at each width. Before, the phone value applied at every width; the pixel settings (gap_px and others) already worked per width.',
       'Part styles (part_styles) and custom CSS (style_overrides.custom_css) on blocks inside a custom block type built from blocks apply wherever the block type is shown, also through a global block. Before, they were saved but missing from the page\'s CSS.',
       'A custom block type built from one section, hero or full-width container spans the page like that block placed directly on the page. Before, its wrapper made it a narrow block in the page column with white space beside it. A custom block type in a Grid cell or a list in grid layout fills its cell, so its cards in a row are equally tall.',
+      'A Heading block whose text is empty, for example bound to a field that is empty on this record, renders nothing. Before, it wrote an empty heading element.',
+      'An Image block without a picture, for example bound to an empty field, renders nothing. Before, it wrote an <img> without a source, which browsers show as a broken image.',
+      'A condition (Show if, and a site\'s own conditional block types) may write a value as a binding, {{props.logo}} or {{item.logo}}, and a site\'s conditional block type uses the default of its condition field. Before, such a condition was always false, so the blocks inside never showed.',
     ],
   },
 ];
+
+/** Render version from which a Heading block whose text is empty (an unset field it is bound to) renders nothing instead of an empty heading element (render-blocks.ts). */
+export const EMPTY_HEADING_HIDDEN_RENDER_VERSION = 36;
+
+/** Render version from which an Image block without a picture (an empty field it is bound to) renders nothing instead of an <img> without a source (render-blocks.ts). */
+export const EMPTY_IMAGE_HIDDEN_RENDER_VERSION = 36;
+
+/**
+ * Render version from which a condition (core/show_if, template/show_if and
+ * custom conditional block types) may write its values as bindings
+ * (`{{props.logo}}`, `{{item.logo}}`), and a custom conditional block type's
+ * default condition applies. Before, a braced condition and an unset one were
+ * always false, so the blocks inside never showed (render-blocks.ts).
+ */
+export const CONDITION_BINDINGS_RENDER_VERSION = 36;
 
 /**
  * Render version from which a custom (composed) block type built from one

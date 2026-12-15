@@ -87,7 +87,7 @@ import { countBlockH1s, demoteBodyH1s, normalizePageH1s } from './page-heading-p
 import { renderFieldList } from './field-list.js';
 import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
 import { clickableCardContent } from './clickable-cards.js';
-import { BLOCK_ROOT_NAME_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, COMPOSED_BLOCK_LAYOUT_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { BLOCK_ROOT_NAME_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, COMPOSED_BLOCK_LAYOUT_RENDER_VERSION, CONDITION_BINDINGS_RENDER_VERSION, EMPTY_HEADING_HIDDEN_RENDER_VERSION, EMPTY_IMAGE_HIDDEN_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { FEATURED_IMAGE_ASPECTS } from './template-blocks.js';
 import { styleElementText } from './custom-css.js';
 import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, type GlobalBlockSource } from './reusable-blocks.js';
@@ -488,8 +488,13 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   // template blocks like "only show the featured image section if the
   // page has one".
   if (blockType.container === 'conditional') {
-    const cond = String(effectiveBlock.data?.condition ?? '');
-    if (!evaluateCondition(cond, options.context, effectiveBlock.data ?? {})) {
+    // Render version 36: a block type's default condition applies, and values
+    // may be written as bindings ({{props.logo}}), as in other block fields.
+    const bindings = resolveRenderVersion(options.renderVersion) >= CONDITION_BINDINGS_RENDER_VERSION;
+    const conditionData = bindings ? withFieldDefaults(blockType.schema, effectiveBlock.data ?? {}) : effectiveBlock.data ?? {};
+    let cond = String(conditionData.condition ?? '');
+    if (bindings) cond = cond.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, '$1');
+    if (!evaluateCondition(cond, options.context, conditionData)) {
       return '';
     }
     return effectiveBlock.children ? renderBlocks(effectiveBlock.children, options) : '';
@@ -729,6 +734,9 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   }
   if (effectiveBlock.type === 'core/heading') {
     const d = compiled.flatData;
+    // Render version 36: no empty heading element (a field it is bound to is
+    // unset). The editor keeps it, so it can still be selected and filled in.
+    if (!options.editable && !String(d.text ?? '').trim() && resolveRenderVersion(options.renderVersion) >= EMPTY_HEADING_HIDDEN_RENDER_VERSION) return '';
     // Whitespace-only parts render nothing, like empty ones.
     for (const part of ['eyebrow', 'subtitle']) if (typeof d[part] === 'string' && !(d[part] as string).trim()) d[part] = '';
     d.heading_group = Boolean(d.eyebrow || d.subtitle);
@@ -736,6 +744,8 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   if (['core/heading', 'core/rich_heading'].includes(effectiveBlock.type)) compiled.flatData.heading_anchor_attr = compiled.flatData.anchor_id ? ` id="${escapeHtml(compiled.flatData.anchor_id)}"` : '';
   if (effectiveBlock.type === 'core/image') {
     const d = compiled.flatData;
+    // Render version 36: no picture, no image (an unset field it is bound to). The editor keeps the empty frame.
+    if (!options.editable && !String(d.src ?? '').trim() && resolveRenderVersion(options.renderVersion) >= EMPTY_IMAGE_HIDDEN_RENDER_VERSION) return '';
     const positive = (v: unknown) => Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v)) : 0;
     const w = positive(d.original_width), h = positive(d.original_height);
     const maximum = positive(d.max_width) || (d.width === 'original' ? w : 0);

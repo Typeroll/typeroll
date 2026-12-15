@@ -109,3 +109,52 @@ describe('custom block types in the page and in grids (render version 36)', () =
     expect(collectBlockAssets([{ id: 'p', type: 'core/prose', data: { html: '<p>x</p>' } }], sites, { renderVersion: 36 }).css).not.toContain('.tr-composed');
   });
 });
+
+describe('empty bound values and conditions (render version 36)', () => {
+  const card: BlockType = { id: 'site/logo_card', name: 'logo_card', label: 'Logo card', category: 'content', container: false, origin: 'site', created_at: '',
+    schema: [{ name: 'title', type: 'text', label: 'Title' }, { name: 'logo', type: 'image', label: 'Logo' }], template: '',
+    composition: [
+      { id: 'title', type: 'core/heading', data: { text: '{{props.title}}' } },
+      { id: 'logo', type: 'core/image', data: { src: '{{props.logo}}', alt: '{{props.title}}' } },
+      { id: 'when', type: 'core/show_if', data: { condition: '{{props.logo}}' }, children: [{ id: 'note', type: 'core/text', data: { text: 'Has a logo' } }] },
+    ] };
+  // A site's own conditional block type whose condition is its default.
+  const ifLogo: BlockType = { id: 'site/if_logo', name: 'if_logo', label: 'If logo', category: 'layout', container: 'conditional', origin: 'site', created_at: '',
+    schema: [{ name: 'condition', type: 'text', label: 'Condition', default: 'item.logo' }] };
+  const sites = new Map(registry);
+  sites.set(card.id, card);
+  sites.set(ifLogo.id, ifLogo);
+  const empty: Block = { id: 'c1', type: card.id, data: { title: '', logo: '' } };
+  const full: Block = { id: 'c2', type: card.id, data: { title: 'Partner', logo: '/logo.png' } };
+
+  it('renders no heading and no image for empty fields', () => {
+    const before = renderBlock(empty, { registry: sites, renderVersion: 35 });
+    expect(before).toContain('<h2 class="block-heading-text"></h2>');
+    expect(before).toContain('<img src=""');
+    const after = renderBlock(empty, { registry: sites, renderVersion: 36 });
+    expect(after).toBe('<div data-block="logo_card" class="tr-composed"></div>');
+    const filled = renderBlock(full, { registry: sites, renderVersion: 36 });
+    expect(filled).toContain('>Partner</h2>');
+    expect(filled).toContain('src="/logo.png"');
+  });
+
+  it('keeps empty headings and images in the editor so they can be selected', () => {
+    const heading: Block = { id: 'h', type: 'core/heading', data: { text: '' } };
+    expect(renderBlock(heading, { registry, renderVersion: 36, editable: true })).toContain('block-heading-text');
+    expect(renderBlock(heading, { registry, renderVersion: 36 })).toBe('');
+  });
+
+  it('reads a condition written as a binding', () => {
+    expect(renderBlock(full, { registry: sites, renderVersion: 35 })).not.toContain('Has a logo');
+    expect(renderBlock(full, { registry: sites, renderVersion: 36 })).toContain('Has a logo');
+    expect(renderBlock(empty, { registry: sites, renderVersion: 36 })).not.toContain('Has a logo');
+  });
+
+  it('applies the default condition of a custom conditional block type', () => {
+    const list = (renderVersion: number) => renderBlock({ id: 'r', type: 'core/repeater', data: { source_type: 'static', items: [{ logo: '/a.png', name: 'A' }, { logo: '', name: 'B' }] },
+      children: [{ id: 'if', type: ifLogo.id, data: {}, children: [{ id: 't', type: 'core/text', data: { text: '{{item.name}}' } }] }] }, { registry: sites, renderVersion });
+    expect(list(35)).not.toContain('>A<');
+    expect(list(36)).toContain('>A<');
+    expect(list(36)).not.toContain('>B<');
+  });
+});
