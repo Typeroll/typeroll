@@ -154,7 +154,10 @@ export const pageTools: ToolDef[] = [
       '(see tr-blog), but for a small group of bespoke pages sharing a URL prefix, ' +
       '`path` is the right primitive. ' +
       'Returns the created page (blocks for blocks-mode, html_content for html-mode) including ' +
-      '`url` (the resolved live URL).',
+      '`url` (the resolved live URL). ' +
+      'With write_mode "import" the result also lists what the publication\'s content check will refuse on this page, such as a linked image without alt text: ' +
+      'validation_issues [{ code, message, page_id, path, block_id, block_type, field }] (at most 100) and validation_issues_total. ' +
+      'The page is still created; fix every finding before publishing, because the publication refuses them.',
     inputSchema: {
       write_mode: z.enum(['editor', 'import']).optional().describe('Default editor. Use import for research/migration seeding so later owner answers outrank it. Fields must explicitly allow import; server assigns provenance. Does not reclassify existing pages.'),
       title: z.string().min(1),
@@ -306,7 +309,7 @@ export const pageTools: ToolDef[] = [
   {
     name: 'batch_update_pages',
     description:
-      'Apply per-page patches in one call (up to 200 entries). Each entry is { page_id, patch, save?, answer_sources? }; failures are reported per-row, the rest still apply. BUFFER MODEL: content patches land in each page\'s unsaved draft; per-entry save:true (or the top-level save flag) commits — typical for a user-approved sweep. Returns results with saved (whether this patch reached saved storage), staged (draft field names), and applied_immediately (status/schedule field names). A status-only patch is saved immediately and does not commit earlier drafts. content_mode is rejected per-row; switch each page with set_page_mode.',
+      'Apply per-page patches in one call (up to 200 entries). Each entry is { page_id, patch, save?, answer_sources? }; failures are reported per-row, the rest still apply. BUFFER MODEL: content patches land in each page\'s unsaved draft; per-entry save:true (or the top-level save flag) commits — typical for a user-approved sweep. Returns results with saved (whether this patch reached saved storage), staged (draft field names), and applied_immediately (status/schedule field names). A status-only patch is saved immediately and does not commit earlier drafts. content_mode is rejected per-row; switch each page with set_page_mode. A row whose patch writes blocks, html_content or fields also lists what the publication\'s content check will refuse on that page\'s draft, such as a linked image without alt text: validation_issues [{ code, message, page_id, path, block_id, block_type, field }] (at most 100) and validation_issues_total. The write still applies; fix every finding before publishing, because the publication refuses them.',
     inputSchema: {
       updates: z
         .array(

@@ -6,6 +6,9 @@
 // answers 409 { error, code: 'slug_in_use' | 'path_in_use', details: { page_id, path } }.
 // Only a title-derived slug is numbered; the 201 then carries
 // warnings: [{ code: 'slug_adjusted', requested, slug, path, conflicting_page_id }].
+// With write_mode: 'import' the 201 also lists what the publication's content
+// check will refuse on the page (validation_issues, validation_issues_total);
+// the page is created regardless.
 
 import type { APIRoute } from 'astro';
 import { pageSort, comparePageValues, pageContentValues, pageExcerpt, invalidFieldValuesBody, invalidSelectValues, DEFAULT_CONTENT_TYPE, type Page } from '@typeroll/shared';

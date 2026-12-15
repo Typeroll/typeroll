@@ -103,6 +103,17 @@ also receive provenance. Normal creation defaults to `write_mode: "editor"`.
 The server assigns provenance; callers cannot impersonate an owner or downgrade
 existing editor decisions.
 
+An import also learns what a publication would refuse on the page. The response
+to `create_page` with `write_mode: "import"` runs the publication's content
+check on the new page and lists every finding in `validation_issues` (at most
+100, each with `code`, `message`, `page_id`, `path`, `block_id`, `block_type`
+and `field`), with `validation_issues_total` counting them all. This is the
+shape a failed publication uses in `job.failure.validation_issues`. Today the
+check finds linked images without an accessible name: an Image block with a link
+and no alt text (`field: "alt"`), or `<a><img></a>` in text with an empty alt
+and no link text. These are warnings: the page is created, but a publication
+refuses it until every finding is fixed.
+
 For existing Pages, first call `read_page_authority`:
 
 ```json
@@ -327,6 +338,12 @@ reading the data back.
 ```
 Write meta descriptions for all pages.
 ```
+
+A row whose patch writes `blocks`, `html_content` or `fields` also runs the
+publication's content check on that page's draft and lists its findings in
+`validation_issues` and `validation_issues_total`, as `create_page` does for an
+import. The write still applies; fix the findings before publishing, because the
+publication refuses them.
 
 Use small batches (for example 20–50 Pages) for long sweeps. The server runs at
 most four writes concurrently, keeps result order and reports failures per Page.

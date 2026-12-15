@@ -70,6 +70,10 @@ what is missing. Each item is optional. Record a skipped item in
 
 - Everything is a `draft`, written with `write_mode: "import"`. Set the original
   date with `batch_update_pages` (`date_published`).
+- Read `validation_issues` in every `create_page` and `batch_update_pages`
+  answer: linked images without alt text or link text, with page, block and
+  field. The write goes ahead, but a publication refuses them; fix them all
+  before publishing.
 - **Preserve the source URL.** `/2024/01/foo-bar/` is `slug: "foo-bar"` and
   `path: "/2024/01/foo-bar/"`. Slug is one segment; `path` is the whole address.
 - Taxonomies are content types with one Page per term. Articles refer to terms

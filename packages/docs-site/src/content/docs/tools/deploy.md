@@ -325,7 +325,9 @@ not its type; a dry run, which checks the saved source, also names the block
 type and the field, such as `alt` for an Image block with a link. The failure
 message still names the first finding and how many more there are. The list
 comes from the report the build already sends, so it needs no build engine
-update.
+update. Imports see the same findings earlier: `create_page` with
+`write_mode: "import"` and `batch_update_pages` list them per page when the
+content is written; see [pages](../pages/).
 
 ### Queued builds
 

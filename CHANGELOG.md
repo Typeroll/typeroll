@@ -7,6 +7,10 @@ Render version 37 (Shared stylesheets, steady embeds and sharper logos), from Co
 - A stacked hero (centred, or a split hero stacked on a narrow screen or in a narrow column) keeps 1rem between its text and image instead of 2rem to 3rem, less than the space between blocks. The hero's `gap` setting still applies.
 - Shared stylesheets: the platform CSS every page repeats (reset, base, theme and content well as `typeroll-platform`, the block styles of a page's block types as `typeroll-blocks`, and the site's styles as `typeroll-site-styles`) is published as content-hashed files under `/_astro/` on the website's own address with one-year immutable caching, linked where the inline `<style>` was, so the cascade is unchanged. A block's own CSS, site and page CSS, footer spacing and font rules stay inline. On a four-page test site the home page's HTML goes from 118.8 KB to 22.8 KB (24.0 KB to 6.5 KB gzipped). The frozen postprocess writes the files from every page, including pages reused from the render cache, so it works on organization build engines that have not been updated. Publication checks fail when a page links a missing or altered shared stylesheet (`stylesheet_missing`, `stylesheet_mismatch`); a missing stylesheet a site links itself is a warning. The validator version is 5, so render caches are rebuilt once.
 
+Publishing and imports:
+
+- Imports see the publication's content check before pages are saved: `create_page` with `write_mode: "import"` and `batch_update_pages` (REST and MCP) return `validation_issues` per page, in the shape of `failure.validation_issues` (page, block, block type and field), for findings such as a linked image without alt text. They are warnings: the page is written, and a publication refuses it until they are fixed. The starter's `write_pages.py` runs the same check on the pages it is about to write and lists every finding, its own and Typeroll's, in its output.
+
 ## 0.3.129
 
 Publishing and the portal:
