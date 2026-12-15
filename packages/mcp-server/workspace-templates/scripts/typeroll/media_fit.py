@@ -21,7 +21,10 @@ import trlib
 LIMIT = 24 * 1024 * 1024
 FETCH_LIMIT = 1024 * 1024 * 1024
 TYPES = {'.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp',
-         '.avif': 'image/avif', '.svg': 'image/svg+xml', '.pdf': 'application/pdf', '.mp4': 'video/mp4', '.webm': 'video/webm'}
+         '.avif': 'image/avif', '.svg': 'image/svg+xml', '.pdf': 'application/pdf', '.mp4': 'video/mp4', '.webm': 'video/webm',
+         '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.doc': 'application/msword',
+         '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+         '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation'}
 
 
 def short_name(url, limit=60):
@@ -87,7 +90,7 @@ def fit(path):
 def upload(path):
     kind = TYPES.get(path.suffix.lower()) or mimetypes.guess_type(path.name)[0] or ''
     if kind not in TYPES.values():
-        raise ValueError(f'{path.name}: the media library takes pictures, PDF, MP4 and WebM only')
+        raise ValueError(f'{path.name}: the media library takes pictures, PDF, Word, Excel and PowerPoint (DOCX, DOC, XLSX, PPTX), MP4 and WebM only')
     data = path.read_bytes()
     grant = trlib.call('create_upload_url', {'filename': path.name, 'content_type': kind, 'size': len(data)})
     request = urllib.request.Request(grant['upload_url'], data=data, method='PUT', headers={'Content-Type': kind, 'Content-Length': str(len(data))})

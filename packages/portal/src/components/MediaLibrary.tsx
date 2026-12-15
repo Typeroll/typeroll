@@ -223,7 +223,7 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
   return (
     <div className="media">
       <p className="text-sm muted">Upload your original images. Typeroll prepares smaller website versions automatically in the background or when you publish.</p>
-      {preparation && filter !== 'pdf' && (() => { const summary = preparationSummary(preparation); return (
+      {preparation && filter !== 'pdf' && filter !== 'document' && (() => { const summary = preparationSummary(preparation); return (
         <div className={`media__alert media__alert--${summary.tone}`} role="status" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
           <div style={{ flex: '1 1 220px', minWidth: 0 }}>
             <strong>{summary.title}</strong>

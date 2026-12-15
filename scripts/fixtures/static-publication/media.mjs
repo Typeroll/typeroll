@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { S3Client, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import sharp from 'sharp';
 import { mediaReceiptKey } from './media-receipt.mjs';
-import { MEDIA_VARIANT_WIDTHS, MEDIA_RASTER_TYPES, CURRENT_RASTER_TYPES, SHARE_RECIPE_VERSION, mediaRecipe, mediaVariantCandidates, mediaVariantSuffix, rasterFrameCount, animatedRaster, validRasterDimensions, generatedVariantSourcesFor, preparedImageReceiptKey, validPreparedImageReceipt, shareBackground, shareCopyTarget } from './media-recipe.mjs';
+import { MEDIA_VARIANT_WIDTHS, MEDIA_RASTER_TYPES, CURRENT_RASTER_TYPES, SHARE_RECIPE_VERSION, mediaContentDisposition, mediaRecipe, mediaVariantCandidates, mediaVariantSuffix, rasterFrameCount, animatedRaster, validRasterDimensions, generatedVariantSourcesFor, preparedImageReceiptKey, validPreparedImageReceipt, shareBackground, shareCopyTarget } from './media-recipe.mjs';
 import { isSiteIconEntry } from './site-icons.mjs';
 import { shareFallbackPlan } from './share-fallback.mjs';
 import { isShareImageEntry, needsShareDerivative, shareVariantWidth, renderShareImage, renderShareDerivative } from './share-images.mjs';
@@ -221,7 +221,7 @@ export async function prepareMedia(publication, root, options = {}) {
       await response.body?.cancel();
     } else {
       await sdkOperation('write_object', key, async () => {
-        try { await target.send(new PutObjectCommand({ Bucket: manifest.public_bucket, Key: key, Body: bytes, ContentType: contentType, CacheControl: cache, IfNoneMatch: '*' })); }
+        try { await target.send(new PutObjectCommand({ Bucket: manifest.public_bucket, Key: key, Body: bytes, ContentType: contentType, ...(mediaContentDisposition(contentType) ? { ContentDisposition: mediaContentDisposition(contentType) } : {}), CacheControl: cache, IfNoneMatch: '*' })); }
         catch (error) { if (error?.$metadata?.httpStatusCode !== 412) throw error; }
       });
     }

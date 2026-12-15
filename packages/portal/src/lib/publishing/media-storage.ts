@@ -2,7 +2,7 @@ import { organizationUploadTtl } from '../organization-access';
 import { remoteTransfersEnabled, verifyWithTransferService, type TransferReceipt } from '../media/remote-transfer';
 import { createHash, randomUUID } from 'node:crypto';
 import { S3Client, PutObjectCommand, GetObjectCommand, CopyObjectCommand, getSignedUrl } from '../net/s3';
-import { paths, unsupportedUploadReason, UPLOADABLE_MEDIA_TYPE, type Media } from '@typeroll/shared';
+import { isOfficeDocumentType, paths, unsupportedUploadReason, UPLOADABLE_MEDIA_TYPE, type Media } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { siteMediaPrefix } from '../media-keys';
 import { getConnection, connectionSummary, openCredentials, ConnectionError } from './connections';
@@ -73,9 +73,10 @@ export function directUploadSignedHeaders(): Set<string> {
 
 export async function createMediaUpload(orgId: string, siteId: string, input: { filename: string; contentType: string; size?: number; altText?: string; actor: string }) {
   if (typeof input.filename !== 'string' || !input.filename || input.filename.length > 255) throw new ConnectionError('Give the file a name of at most 255 characters.', 415);
-  if (typeof input.contentType !== 'string' || !UPLOADABLE_MEDIA_TYPE.test(input.contentType)) {
-    throw new ConnectionError(unsupportedUploadReason(typeof input.contentType === 'string' ? input.contentType : '', input.filename)!, 415, 'media_type_unsupported');
-  }
+  // Also refuses an Office file with macros (.docm) by its name, whatever type it is sent as.
+  const type = typeof input.contentType === 'string' ? input.contentType : '';
+  const refused = unsupportedUploadReason(type, input.filename) ?? (UPLOADABLE_MEDIA_TYPE.test(type) ? null : `${type} files cannot go into the media library.`);
+  if (refused) throw new ConnectionError(refused, 415, 'media_type_unsupported');
   // Static hosts serve a file by its extension: a name without the type's
   // extension gets it appended (415 for a type that cannot be published).
   const filename = withMediaExtension(input.filename, input.contentType);
@@ -336,7 +337,9 @@ async function privateMediaReadUrlForRecord(orgId: string, siteId: string, media
   const r2 = await storageClient(orgId, media.storage);
   try {
     return await getSignedUrl(r2, new GetObjectCommand({ Bucket: media.storage.bucket, Key: key,
-      ResponseCacheControl: cache ? `private, max-age=${cache}` : 'private, no-store', ResponseContentType: contentType }),
+      ResponseCacheControl: cache ? `private, max-age=${cache}` : 'private, no-store', ResponseContentType: contentType,
+      // An Office document downloads under its library name; browsers cannot show it.
+      ...(options.variant === undefined && isOfficeDocumentType(contentType) ? { ResponseContentDisposition: `attachment; filename="${(media.filename.split('/').pop() || 'file').replace(/[^A-Za-z0-9._-]/g, '_')}"` } : {}) }),
       { expiresIn: Math.max(1, cache ? cache + 60 : Math.min(60, ttlSeconds)) });
   } finally { r2.destroy(); }
 }

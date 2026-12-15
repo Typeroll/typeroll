@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   blockStyleRefs, canonicalJson, canonicalMediaType, UPLOADABLE_MEDIA_TYPE, freeId, packageLinkUrl, packageMediaRefs, planPackageImport, portableBlockType, replaceStrings,
-  rewriteBlockReferences, signSitePackage, sitePackageDigest, sitePackageErrors, unsupportedUploadReason, uploadTooLargeReason, verifySitePackage,
+  rewriteBlockReferences, signSitePackage, OFFICE_DOCUMENT_TYPES, isOfficeDocumentType, sitePackageDigest, sitePackageErrors, unsupportedUploadReason, uploadTooLargeReason, verifySitePackage,
   type Block, type PackageImportTarget, type SitePackage, type SiteStyle,
 } from '../index.js';
 
@@ -62,7 +62,7 @@ describe('sitePackageErrors', () => {
       expect(sitePackageErrors(pkg({ media: [{ ...pkg().media[0], content_type: type }] }))).toEqual([]);
     }
     for (const type of ['text/html', 'application/xhtml+xml', 'application/javascript', 'text/plain', 'image/png; charset=x', 'Text/HTML', 'video/quicktime', 'audio/wav']) {
-      expect(sitePackageErrors(pkg({ media: [{ ...pkg().media[0], content_type: type }] }))).toContain('media photo: content_type must be an image, PDF, MP4 or WebM video, or MP3, M4A or OGG audio type');
+      expect(sitePackageErrors(pkg({ media: [{ ...pkg().media[0], content_type: type }] }))).toContain('media photo: content_type must be an image, PDF, Word, Excel or PowerPoint document, MP4 or WebM video, or MP3, M4A or OGG audio type');
     }
   });
 
@@ -222,9 +222,24 @@ describe('signatures', () => {
 
 describe('upload refusals', () => {
   it('accepts the library\'s types, audio included', () => {
-    for (const type of ['image/jpeg', 'application/pdf', 'video/mp4', 'video/webm', 'audio/mpeg', 'audio/mp4', 'audio/x-m4a', 'audio/ogg', 'audio/mpeg; charset=binary']) {
+    for (const type of ['image/jpeg', 'application/pdf', 'video/mp4', 'video/webm', 'audio/mpeg', 'audio/mp4', 'audio/x-m4a', 'audio/ogg', 'audio/mpeg; charset=binary', ...Object.keys(OFFICE_DOCUMENT_TYPES)]) {
       expect(unsupportedUploadReason(type), type).toBeNull();
     }
+    expect(Object.values(OFFICE_DOCUMENT_TYPES).sort()).toEqual(['doc', 'docx', 'pptx', 'xlsx']);
+    expect(unsupportedUploadReason('application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'plan.docx')).toBeNull();
+    expect(unsupportedUploadReason('application/msword', 'form.doc')).toBeNull();
+    expect(isOfficeDocumentType('application/msword; charset=binary')).toBe(true);
+    expect(isOfficeDocumentType('application/pdf')).toBe(false);
+  });
+
+  it('refuses Office files with macros by their name or type', () => {
+    for (const name of ['plan.docm', 'budget.XLSM', 'slides.pptm', 'template.dotm']) {
+      expect(unsupportedUploadReason('application/vnd.openxmlformats-officedocument.wordprocessingml.document', name), name).toMatch(/^Office files with macros \(\.[a-z]+\) cannot go into the media library\. Save the file without macros/);
+      expect(unsupportedUploadReason('application/octet-stream', name), name).toMatch(/^Office files with macros/);
+    }
+    expect(unsupportedUploadReason('application/vnd.ms-word.document.macroEnabled.12', 'plan')).toMatch(/^Office files with macros/);
+    expect(unsupportedUploadReason('application/vnd.ms-excel.sheet.macroEnabled.12', '')).toMatch(/^Office files with macros/);
+    expect(UPLOADABLE_MEDIA_TYPE.test('application/vnd.ms-powerpoint.presentation.macroenabled.12')).toBe(false);
   });
 
   it('says what to do with a MOV video, by its type or its name', () => {
@@ -236,7 +251,7 @@ describe('upload refusals', () => {
   it('names the accepted formats for other refused types', () => {
     expect(unsupportedUploadReason('video/x-msvideo', 'clip.avi')).toBe('AVI videos are not supported. Export the video as MP4 (H.264) or WebM and upload that.');
     expect(unsupportedUploadReason('audio/wav', 'take.wav')).toBe('WAV audio is not supported. Export the sound as MP3, M4A or OGG and upload that.');
-    expect(unsupportedUploadReason('text/html', 'page.html')).toBe('text/html files cannot go into the media library. It takes pictures (JPEG, PNG, WebP, AVIF, GIF or SVG), PDFs, MP4 or WebM videos and MP3, M4A or OGG audio, up to 25 MB each.');
+    expect(unsupportedUploadReason('text/html', 'page.html')).toBe('text/html files cannot go into the media library. It takes pictures (JPEG, PNG, WebP, AVIF, GIF or SVG), PDFs, Word, Excel or PowerPoint documents (DOCX, DOC, XLSX or PPTX), MP4 or WebM videos and MP3, M4A or OGG audio, up to 25 MB each.');
     expect(unsupportedUploadReason('', 'notes.xyz')).toMatch(/^\.xyz files cannot go into the media library\. It takes pictures/);
     expect(unsupportedUploadReason('')).toMatch(/^This kind of file cannot go into the media library/);
   });

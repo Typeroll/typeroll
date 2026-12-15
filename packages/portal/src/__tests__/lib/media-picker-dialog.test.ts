@@ -271,7 +271,12 @@ describe('uploading from the picker', () => {
     expect(uploadProblem({ name: 'song.mp3', type: 'audio/mpeg', size: 30 * 1024 * 1024 })).toContain('up to 25 MB. Export the sound at a lower bit rate');
     expect(uploadProblem({ name: 'take.wav', type: 'audio/wav', size: 1024 })).toBe('WAV audio is not supported. Export the sound as MP3, M4A or OGG and upload that.');
     expect(uploadProblem({ name: 'IMG_2050.MOV', type: 'video/quicktime', size: 1024 })).toMatch(/^MOV videos are not supported\. Export the video as MP4 \(H\.264\) or WebM/);
-    expect(uploadProblem({ name: 'page.html', type: 'text/html', size: 1024 })).toContain('It takes pictures (JPEG, PNG, WebP, AVIF, GIF or SVG), PDFs, MP4 or WebM videos and MP3, M4A or OGG audio');
+    expect(uploadProblem({ name: 'page.html', type: 'text/html', size: 1024 })).toContain('It takes pictures (JPEG, PNG, WebP, AVIF, GIF or SVG), PDFs, Word, Excel or PowerPoint documents (DOCX, DOC, XLSX or PPTX), MP4 or WebM videos and MP3, M4A or OGG audio');
+    for (const [name, type] of [['plan.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'], ['form.doc', 'application/msword'], ['budget.xlsx', ''], ['slides.pptx', 'application/zip']]) {
+      expect(uploadProblem({ name, type, size: 1024 }), `${name} ${type}`).toBeNull();
+    }
+    expect(uploadProblem({ name: 'plan.docm', type: 'application/vnd.ms-word.document.macroEnabled.12', size: 1024 })).toMatch(/^Office files with macros \(\.docm\)/);
+    expect(uploadProblem({ name: 'budget.xlsm', type: '', size: 1024 })).toMatch(/^Office files with macros \(\.xlsm\)/);
   });
 
   it('uploads a file under the type the library takes it as', () => {
@@ -279,6 +284,10 @@ describe('uploading from the picker', () => {
     expect(uploadContentType({ name: 'song.mp3', type: 'audio/mp3' })).toBe('audio/mpeg');
     expect(uploadContentType({ name: 'memo.m4a', type: 'audio/x-m4a' })).toBe('audio/x-m4a');
     expect(uploadContentType({ name: 'x.bin', type: '' })).toBe('application/octet-stream');
+    expect(uploadContentType({ name: 'plan.docx', type: '' })).toBe('application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    expect(uploadContentType({ name: 'plan.DOCX', type: 'application/x-zip-compressed' })).toBe('application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    expect(uploadContentType({ name: 'form.doc', type: 'application/octet-stream' })).toBe('application/msword');
+    expect(uploadContentType({ name: 'archive.zip', type: 'application/zip' })).toBe('application/zip');
   });
 
   it('refuses a file the library cannot take before asking for an upload address', async () => {
