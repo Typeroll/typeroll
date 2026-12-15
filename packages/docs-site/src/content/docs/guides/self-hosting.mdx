@@ -422,7 +422,7 @@ cannot replace `OIDC_SIGNIN_RESOURCE`.
 
 #### Signing out with the provider
 
-Available in Core releases after 0.3.128, whatever
+From Core 0.3.131, whatever
 [access provider](#external-access-provider) mode applies, also without one.
 Signing out of Typeroll signs the person out at the provider, and so of every
 application that signs in through it; signing out at the provider, or in
@@ -433,14 +433,27 @@ OpenID Connect standards, so any provider that implements them works.
 ([RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html)).
 When a session that began at this provider signs out, Typeroll ends that
 session and then sends the browser to the provider's `end_session_endpoint`
-from its discovery document, with `client_id`, a random `state` and
-`post_logout_redirect_uri=https://<portal host>/login?signed_out=1`. Register
-that address at the provider as a post-logout redirect URI. The provider
-returns the browser to **You are signed out** with the same `state`; that page
-acts on nothing, so the state is not checked. Typeroll does not keep ID tokens
-and so sends no `id_token_hint`. Without an `end_session_endpoint` (or with one
-that is not HTTPS), sign-out ends only the Typeroll session, as do sessions
-that began with a password, with GitHub or before this release.
+from its discovery document, with `id_token_hint`, `client_id`, a random
+`state` and `post_logout_redirect_uri=https://<portal host>/login?signed_out=1`.
+Register that address at the provider as a post-logout redirect URI. The
+provider returns the browser to **You are signed out** with the same `state`;
+that page acts on nothing, so the state is not checked.
+
+The `id_token_hint` is the ID token the provider issued at that sign-in.
+Typeroll keeps it with the session on the server, encrypted with
+`AUTH_SECRET`; it is never part of a session answer, and leaves the server only
+in this redirect, and only when its `iss` and `aud` are still the configured
+provider and client. A session without one (it began before this release, its
+ID token was longer than 8 KB, or `AUTH_SECRET` has changed since) signs out
+with `client_id` alone. Nothing asks the person to sign in again: signing out
+needs no fresh sign-in.
+
+Sign-out is `POST /api/auth/logout` only, from the portal's own pages: a
+request without the portal's `Origin` is refused with 403 and a `GET` has no
+handler, so a link, an image or a form on another site cannot sign anyone out.
+Without an `end_session_endpoint` (or with one that is not HTTPS), sign-out
+ends only the Typeroll session, as do sessions that began with a password,
+with GitHub or before Core 0.3.131.
 
 **Signing out at the provider**
 ([Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html)).
@@ -538,7 +551,7 @@ was meant.
 
 ### Sign-in with an access provider
 
-Available in Core releases after 0.3.128. While the provider decides access
+From Core 0.3.131. While the provider decides access
 (the mode `enforce`), signing in through the
 [OpenID Connect provider](#openid-connect-sign-in-optional) is the only way
 in. A Typeroll password, or any other way in, would open a session the

@@ -23,6 +23,7 @@ import { resolveOrganizationSession, clearOrganization } from './organization-se
 import { readE2ESessionCookie } from './e2e-auth';
 import { getPortalAuth, isIdentityConfigured, signInMode } from './identity/portal-auth';
 import { PORTAL_COOKIE_PREFIX } from './identity/constants';
+import type { EndedSession } from './identity/oidc-logout';
 import { isLocalE2EMode } from './local-e2e';
 
 export interface Session {
@@ -208,15 +209,25 @@ export function clearSession(cookies: AstroCookies): void {
  * copy of it stops working. The person's other sessions and their OAuth/MCP
  * connections are unaffected. Development and E2E identities have no row.
  * Returns the ended session (with the OpenID Connect provider it began at,
- * if any), or null. Throws when the store cannot be written.
+ * if any, and its sealed ID token for the provider's sign-out), or null.
+ * Throws when the store cannot be written.
  */
-export async function revokeCurrentSession(cookies: AstroCookies): Promise<{ signInProvider: string | null } | null> {
+export async function revokeCurrentSession(cookies: AstroCookies): Promise<EndedSession | null> {
   const cookieHeader = sessionCookieHeader(cookies);
   const auth = getPortalAuth();
   if (!cookieHeader || !auth) return null;
   const current = await accountSession(cookies, cookieHeader);
   sessionsByRequest.delete(cookies);
   if (!current) return null;
+  const signInProvider = typeof current.session.signInProvider === 'string' ? current.session.signInProvider : null;
+  // The ID token is never part of a session answer: read it from the row before the row goes.
+  const oidcIdToken = signInProvider ? await sessionIdToken(auth, current.session.id).catch(() => null) : null;
   await auth.api.signOut({ headers: new Headers({ cookie: cookieHeader }) });
-  return { signInProvider: typeof current.session.signInProvider === 'string' ? current.session.signInProvider : null };
+  return { signInProvider, oidcIdToken };
+}
+
+async function sessionIdToken(auth: NonNullable<ReturnType<typeof getPortalAuth>>, sessionId: string): Promise<string | null> {
+  const context = await auth.$context;
+  const row = await context.adapter.findOne<{ oidcIdToken?: unknown }>({ model: 'session', where: [{ field: 'id', value: sessionId }] });
+  return typeof row?.oidcIdToken === 'string' ? row.oidcIdToken : null;
 }

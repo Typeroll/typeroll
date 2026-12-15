@@ -5,22 +5,27 @@
 //
 // - RP-Initiated Logout 1.0: when a session that began at the provider signs
 //   out of Typeroll, the browser continues to the provider's
-//   `end_session_endpoint` (from its discovery document) with `client_id`,
-//   `post_logout_redirect_uri` (`<portal>/login?signed_out=1`) and a `state`,
-//   so the person is signed out there, and so of every application that signs
-//   in through it. Without that endpoint, sign-out stays local.
+//   `end_session_endpoint` (from its discovery document) with `id_token_hint`
+//   (the session's ID token), `client_id`, `post_logout_redirect_uri`
+//   (`<portal>/login?signed_out=1`) and a `state`, so the person is signed out
+//   there, and so of every application that signs in through it. Without that
+//   endpoint, sign-out stays local.
 // - Back-Channel Logout 1.0: the provider posts a signed `logout_token` to
 //   POST /api/auth/backchannel-logout when the person signs out elsewhere.
 //   Typeroll ends the matching sessions; API keys, personal tokens and
 //   MCP/OAuth connections stay.
 //
-// Sessions that begin at the provider record it (`signInProvider`) and the
-// ID token's `sid`, when it has one (`oidcSid`), so a logout token naming that
-// provider session ends exactly those sessions.
+// Sessions that begin at the provider record it (`signInProvider`), the ID
+// token's `sid`, when it has one (`oidcSid`), so a logout token naming that
+// provider session ends exactly those sessions, and the ID token itself,
+// encrypted with the auth secret (`oidcIdToken`), for `id_token_hint`. None of
+// them is returned to the browser; the ID token leaves the server only in the
+// sign-out redirect to the provider that issued it.
 //
 // Imports no runtime code of portal-auth.ts, which uses this module.
 
 import { createHash, randomBytes } from 'node:crypto';
+import { symmetricDecrypt, symmetricEncrypt, type SecretConfig } from 'better-auth/crypto';
 import { decodeJwt, errors as joseErrors, jwtVerify, type JWTVerifyGetKey } from 'jose';
 import { TTL_FIELD, type ReadWriteStore } from '../datastore';
 import { PORTAL_AUTH_PREFIX } from './constants';
@@ -35,6 +40,8 @@ export const LOGOUT_TOKEN_MAX_AGE_S = 300;
 const CLOCK_TOLERANCE_S = 60;
 const MAX_LOGOUT_REQUEST_BYTES = 16 * 1024;
 const MAX_CLAIM_LENGTH = 512;
+/** A longer ID token is not kept: sign-out then sends no id_token_hint. */
+export const MAX_ID_TOKEN_HINT_LENGTH = 8 * 1024;
 
 /** What the provider's discovery document says about signing out, kept by the sign-in plugin. */
 export interface OidcLogoutEndpoints {
@@ -57,29 +64,74 @@ export function oidcLogoutEndpoints(discoveryUrl: string): OidcLogoutEndpoints |
 }
 
 /** The provider's `end_session_endpoint` with the RP-Initiated Logout parameters. */
-export function endSessionUrl(endpoint: string, { clientId, origin, state }: { clientId: string; origin: string; state: string }): string {
+export function endSessionUrl(
+  endpoint: string,
+  { clientId, origin, state, idTokenHint = null }: { clientId: string; origin: string; state: string; idTokenHint?: string | null },
+): string {
   const url = new URL(endpoint);
+  if (idTokenHint) url.searchParams.set('id_token_hint', idTokenHint);
   url.searchParams.set('client_id', clientId);
   url.searchParams.set('post_logout_redirect_uri', new URL(SIGNED_OUT_PATH, origin).toString());
   url.searchParams.set('state', state);
   return url.toString();
 }
 
+/** The session that has just signed out: the provider it began at and its sealed ID token (sealIdToken). */
+export interface EndedSession {
+  signInProvider: string | null;
+  oidcIdToken?: string | null;
+}
+
 /**
- * Where sign-out continues for a session that began at `signInProvider`: the configured provider's
- * `end_session_endpoint` with client_id, post_logout_redirect_uri and a fresh state; null for another
- * session, without that endpoint, or before the provider could be discovered (sign-out stays local).
- * The `state` comes back to /login?signed_out=1, which acts on nothing, so it is not kept.
+ * Where sign-out continues for a session that began at the configured provider: its
+ * `end_session_endpoint` with id_token_hint (when the session kept an ID token that provider issued to
+ * this client), client_id, post_logout_redirect_uri and a fresh state; null for another session, without
+ * that endpoint, or before the provider could be discovered (sign-out stays local). The `state` comes back
+ * to /login?signed_out=1, which acts on nothing, so it is not kept.
  */
 export async function providerSignOutUrl(
-  signInProvider: string | null | undefined,
+  ended: EndedSession | null | undefined,
   { auth, oidc, state = randomBytes(16).toString('base64url') }: { auth: PortalAuth | null; oidc: OidcSignInConfig | null; state?: string },
 ): Promise<string | null> {
-  if (!auth || !oidc || !signInProvider || signInProvider !== oidc.providerId) return null;
+  if (!auth || !oidc || !ended?.signInProvider || ended.signInProvider !== oidc.providerId) return null;
   // Discovery runs when the instance starts (portal-auth.ts).
-  await auth.$context;
+  const context = await auth.$context;
   const endpoint = oidcLogoutEndpoints(oidc.discoveryUrl)?.endSessionUrl;
-  return endpoint ? endSessionUrl(endpoint, { clientId: oidc.clientId, origin: String(auth.options.baseURL), state }) : null;
+  if (!endpoint) return null;
+  const idToken = await openIdToken(context.secretConfig, ended.oidcIdToken);
+  return endSessionUrl(endpoint, {
+    clientId: oidc.clientId,
+    origin: String(auth.options.baseURL),
+    state,
+    idTokenHint: idToken && issuedTo(idToken, oidc) ? idToken : null,
+  });
+}
+
+/** The ID token of a sign-in, encrypted with the auth secret for the session row; null when there is none or it is too long. */
+export async function sealIdToken(secret: string | SecretConfig, idToken: unknown): Promise<string | null> {
+  if (typeof idToken !== 'string' || !idToken || idToken.length > MAX_ID_TOKEN_HINT_LENGTH) return null;
+  return symmetricEncrypt({ key: secret, data: idToken });
+}
+
+/** A sealed ID token back in the clear; null without one, or when it cannot be decrypted (a replaced secret). */
+export async function openIdToken(secret: string | SecretConfig, sealed: unknown): Promise<string | null> {
+  if (typeof sealed !== 'string' || !sealed) return null;
+  try {
+    const idToken = await symmetricDecrypt({ key: secret, data: sealed });
+    return idToken && idToken.length <= MAX_ID_TOKEN_HINT_LENGTH ? idToken : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether an ID token names the configured provider as issuer and this client as audience, so it may go back to it. */
+function issuedTo(idToken: string, oidc: Pick<OidcSignInConfig, 'issuer' | 'clientId'>): boolean {
+  try {
+    const { iss, aud } = decodeJwt(idToken);
+    return iss === oidc.issuer && (aud === oidc.clientId || (Array.isArray(aud) && aud.includes(oidc.clientId)));
+  } catch {
+    return false;
+  }
 }
 
 /**

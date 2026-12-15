@@ -37,6 +37,8 @@ export function fakeOidcProvider(options: { issuer?: string; clientId?: string }
     discoveryRequests: 0,
     /** Claims added to ID tokens (a provider session id, `sid`). */
     idTokenClaims: {} as Record<string, unknown>,
+    /** Every ID token the token endpoint has issued, oldest first. */
+    issuedIdTokens: [] as string[],
   };
 
   function signed(claims: Record<string, unknown>, { key = state.signingKey, typ = 'JWT' }: { key?: KeyObject; typ?: string } = {}): string {
@@ -48,7 +50,9 @@ export function fakeOidcProvider(options: { issuer?: string; clientId?: string }
 
   function idToken(person: OidcPerson): string {
     const now = Math.floor(Date.now() / 1000);
-    return signed({ iss: issuer, aud: clientId, iat: now, exp: now + 300, nonce: state.nonce, ...state.idTokenClaims, ...person });
+    const token = signed({ iss: issuer, aud: clientId, iat: now, exp: now + 300, nonce: state.nonce, ...state.idTokenClaims, ...person });
+    state.issuedIdTokens.push(token);
+    return token;
   }
 
   /**

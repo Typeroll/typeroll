@@ -9,9 +9,9 @@ import { Browser, ORIGIN, memoryStore } from '../helpers/identity';
 import { OIDC_CLIENT, OIDC_ISSUER, fakeOidcProvider, type FakeOidcProvider, type OidcPerson } from '../helpers/oidc-provider';
 import { createPortalAuth, getPortalAuth, _resetPortalAuthForTests, type PortalAuth, type PortalAuthConfig } from '../../lib/identity/portal-auth';
 import { _setAccountMailSenderForTests } from '../../lib/identity/account-mail';
-import { providerSignOutUrl, receiveBackchannelLogout, LOGOUT_TOKEN_MAX_AGE_S } from '../../lib/identity/oidc-logout';
+import { providerSignOutUrl, receiveBackchannelLogout, sealIdToken, LOGOUT_TOKEN_MAX_AGE_S, MAX_ID_TOKEN_HINT_LENGTH } from '../../lib/identity/oidc-logout';
 import { enforceCsrf } from '../../lib/csrf';
-import { POST as logout } from '../../pages/api/auth/logout';
+import * as logoutRoute from '../../pages/api/auth/logout';
 import { POST as backchannel } from '../../pages/api/auth/backchannel-logout';
 import { setAccessProviderRuntime } from '../../lib/access-provider';
 import { ACCESS_PROVIDER_API, ACCESS_PROVIDER_VERSION, type AccessProviderMethods } from '../../lib/access-provider/contract';
@@ -67,7 +67,7 @@ async function passwordSession(auth: PortalAuth, email: string) {
   return browser;
 }
 
-const sessions = () => store.listDocs<{ userId: string; signInProvider?: string | null; oidcSid?: string | null }>('auth_session');
+const sessions = () => store.listDocs<{ userId: string; token: string; signInProvider?: string | null; oidcSid?: string | null; oidcIdToken?: string | null }>('auth_session');
 
 function post(body: string, contentType = 'application/x-www-form-urlencoded') {
   return new Request(`${ORIGIN}/api/auth/backchannel-logout`, { method: 'POST', headers: { 'content-type': contentType }, body });
@@ -116,6 +116,27 @@ describe('sessions that begin at the provider', () => {
     const answer = await (await browser.request('/api/auth/get-session')).json() as { session: Record<string, unknown> };
     expect(answer.session.signInProvider).toBe(PROVIDER_ID);
     expect(answer.session).not.toHaveProperty('oidcSid');
+  });
+
+  it('keep the ID token encrypted with the session, and never hand it to the browser', async () => {
+    const auth = portalAuth();
+    const browser = await providerSignIn(auth, ADA, 'op-session-1');
+    const idToken = provider.state.issuedIdTokens.at(-1)!;
+    const row = (await sessions()).find(session => session.signInProvider === PROVIDER_ID)!;
+    expect(row.oidcIdToken).toEqual(expect.any(String));
+    expect(row.oidcIdToken).not.toContain(idToken.split('.')[1]);
+    // The account keeps no provider token.
+    expect(JSON.stringify(await store.listDocs('auth_account'))).not.toContain(idToken.split('.')[1]);
+    for (const path of ['/api/auth/get-session', '/api/auth/list-sessions']) {
+      const text = await (await browser.request(path)).text();
+      expect(text, path).toContain(PROVIDER_ID);
+      expect(text, path).not.toContain('oidcIdToken');
+      expect(text, path).not.toContain(row.oidcIdToken!);
+      expect(text, path).not.toContain(idToken.split('.')[1]);
+    }
+    // A password session keeps none.
+    await passwordSession(auth, 'pat@example.test');
+    expect((await sessions()).filter(session => !session.signInProvider).every(session => !session.oidcIdToken)).toBe(true);
   });
 });
 
@@ -235,22 +256,54 @@ describe('signing out at the provider (RP-initiated logout)', () => {
   it('continues a provider session to the end_session_endpoint with client_id, the return address and a state', async () => {
     provider.state.discoveryOverrides = { end_session_endpoint: `${END_SESSION}?ui=compact` };
     const auth = portalAuth();
-    const url = new URL((await providerSignOutUrl(PROVIDER_ID, { auth, oidc: OIDC, state: 'opaque-state' }))!);
+    const ended = { signInProvider: PROVIDER_ID };
+    const url = new URL((await providerSignOutUrl(ended, { auth, oidc: OIDC, state: 'opaque-state' }))!);
     expect(url.origin + url.pathname).toBe(END_SESSION);
     expect(Object.fromEntries(url.searchParams)).toEqual({
       ui: 'compact', client_id: OIDC_CLIENT.clientId, post_logout_redirect_uri: `${ORIGIN}/login?signed_out=1`, state: 'opaque-state',
     });
-    expect(new URL((await providerSignOutUrl(PROVIDER_ID, { auth, oidc: OIDC }))!).searchParams.get('state')).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(new URL((await providerSignOutUrl(ended, { auth, oidc: OIDC }))!).searchParams.get('state')).toMatch(/^[A-Za-z0-9_-]{22}$/);
     // Not for a password session, another provider, or without OpenID Connect sign-in.
     expect(await providerSignOutUrl(null, { auth, oidc: OIDC })).toBeNull();
-    expect(await providerSignOutUrl('github', { auth, oidc: OIDC })).toBeNull();
-    expect(await providerSignOutUrl(PROVIDER_ID, { auth, oidc: null })).toBeNull();
+    expect(await providerSignOutUrl({ signInProvider: null }, { auth, oidc: OIDC })).toBeNull();
+    expect(await providerSignOutUrl({ signInProvider: 'github' }, { auth, oidc: OIDC })).toBeNull();
+    expect(await providerSignOutUrl(ended, { auth, oidc: null })).toBeNull();
+  });
+
+  it('sends the session\'s ID token as id_token_hint, only when the provider issued it to this client', async () => {
+    provider.state.discoveryOverrides = { end_session_endpoint: END_SESSION };
+    const auth = portalAuth();
+    const secret = (await auth.$context).secretConfig;
+    const idToken = (claims: Record<string, unknown>) => provider.logoutToken({ events: undefined, jti: undefined, ...claims }, { typ: 'JWT' });
+    const hint = async (token: string | null) =>
+      new URL((await providerSignOutUrl({ signInProvider: PROVIDER_ID, oidcIdToken: token }, { auth, oidc: OIDC, state: 's' }))!).searchParams;
+
+    const issued = idToken({ sub: ADA.sub });
+    const params = await hint(await sealIdToken(secret, issued));
+    expect(params.get('id_token_hint')).toBe(issued);
+    expect([...params.keys()]).toEqual(['id_token_hint', 'client_id', 'post_logout_redirect_uri', 'state']);
+    expect((await hint(await sealIdToken(secret, idToken({ sub: ADA.sub, aud: ['other', OIDC_CLIENT.clientId] })))).get('id_token_hint')).not.toBeNull();
+    // Another issuer or audience, a token sealed with another secret, a token in the clear, or none: client_id only.
+    for (const token of [
+      await sealIdToken(secret, idToken({ sub: ADA.sub, iss: 'https://elsewhere.example.test' })),
+      await sealIdToken(secret, idToken({ sub: ADA.sub, aud: 'another-client' })),
+      await sealIdToken('another-secret-0123456789abcdef-0123456789', issued),
+      issued,
+      null,
+    ]) {
+      const refused = await hint(token);
+      expect(refused.get('id_token_hint')).toBeNull();
+      expect(refused.get('client_id')).toBe(OIDC_CLIENT.clientId);
+    }
+    // An ID token too long to keep is not sealed.
+    expect(await sealIdToken(secret, 'x'.repeat(MAX_ID_TOKEN_HINT_LENGTH + 1))).toBeNull();
+    expect(await sealIdToken(secret, undefined)).toBeNull();
   });
 
   it('stays local without an end_session_endpoint, or with one that is not https', async () => {
-    expect(await providerSignOutUrl(PROVIDER_ID, { auth: portalAuth(), oidc: OIDC })).toBeNull();
+    expect(await providerSignOutUrl({ signInProvider: PROVIDER_ID }, { auth: portalAuth(), oidc: OIDC })).toBeNull();
     provider.state.discoveryOverrides = { end_session_endpoint: 'http://id.example.test/end-session' };
-    expect(await providerSignOutUrl(PROVIDER_ID, { auth: portalAuth(), oidc: OIDC })).toBeNull();
+    expect(await providerSignOutUrl({ signInProvider: PROVIDER_ID }, { auth: portalAuth(), oidc: OIDC })).toBeNull();
   });
 });
 
@@ -265,7 +318,7 @@ describe('POST /api/auth/logout', () => {
     } as unknown as AstroCookies;
   }
   const redirect = (location: string, status = 302) => new Response(null, { status, headers: { location } });
-  const signOut = async (browser: Browser) => await logout({ cookies: requestCookies(browser.cookies), redirect } as never) as Response;
+  const signOut = async (browser: Browser) => await logoutRoute.POST({ cookies: requestCookies(browser.cookies), redirect } as never) as Response;
 
   function configure({ oidc = true, mode = null as 'enforce' | 'link' | null } = {}) {
     vi.stubEnv('AUTH_SECRET', SECRET);
@@ -292,11 +345,40 @@ describe('POST /api/auth/logout', () => {
       expect(response.status).toBe(303);
       const location = new URL(response.headers.get('location')!);
       expect(location.origin + location.pathname).toBe(END_SESSION);
+      expect(location.searchParams.get('id_token_hint')).toBe(provider.state.issuedIdTokens.at(-1));
       expect(location.searchParams.get('post_logout_redirect_uri')).toBe(`${ORIGIN}/login?signed_out=1`);
       expect(location.searchParams.get('client_id')).toBe(OIDC_CLIENT.clientId);
       expect(await sessionUser(copy)).toBeNull();
+      // The row, and the ID token with it, is gone.
+      expect((await sessions()).some(session => session.oidcIdToken)).toBe(false);
     });
   }
+
+  it('signs out at the provider without id_token_hint for a session that kept no ID token', async () => {
+    configure({ mode: 'enforce' });
+    provider.state.discoveryOverrides = { end_session_endpoint: END_SESSION };
+    const browser = await providerSignIn(getPortalAuth()!, ADA);
+    // A session that began before ID tokens were kept.
+    for (const session of await sessions()) await store.updateDoc(`auth_session/${session.id}`, { oidcIdToken: null });
+    const location = new URL((await signOut(browser)).headers.get('location')!);
+    expect(location.origin + location.pathname).toBe(END_SESSION);
+    expect(location.searchParams.has('id_token_hint')).toBe(false);
+    expect(location.searchParams.get('client_id')).toBe(OIDC_CLIENT.clientId);
+    expect(await sessionUser(browser)).toBeNull();
+  });
+
+  it('answers POST only, and only from the portal itself: another site cannot sign anyone out', async () => {
+    // Astro answers a method without a handler with 404, so a link, an image or a navigation does nothing.
+    expect(Object.keys(logoutRoute)).toEqual(['POST']);
+    vi.stubEnv('PORTAL_PUBLIC_URL', ORIGIN);
+    const url = new URL(`${ORIGIN}/api/auth/logout`);
+    const check = (init: RequestInit) => enforceCsrf({ request: new Request(url, init), url });
+    expect(check({ method: 'GET' })).toBeNull();
+    expect(check({ method: 'POST', headers: { origin: ORIGIN } })).toBeNull();
+    for (const headers of [{}, { origin: 'https://evil.example' }, { origin: 'null' }, { origin: 'http://portal.example.test' }, { origin: 'https://portal.example.test.evil.example' }] as Array<Record<string, string>>) {
+      expect(check({ method: 'POST', headers })?.status, JSON.stringify(headers)).toBe(403);
+    }
+  });
 
   it('signs out as before without an end_session_endpoint, for a password session, and without a provider', async () => {
     configure({ mode: 'enforce' });

@@ -36,7 +36,7 @@ import { sendAccountMail, verificationMail, passwordResetMail, existingAccountSi
 import { forgetProviderPerson, handOverProviderSignIn } from '../access-provider/sign-in';
 import { boundAccessProvider } from '../access-provider';
 import { closedAuthRoute, signInModeFor, type SignInMode } from './provider-only';
-import { idTokenSessionId, rememberOidcLogoutEndpoints } from './oidc-logout';
+import { idTokenSessionId, rememberOidcLogoutEndpoints, sealIdToken } from './oidc-logout';
 import { firebaseScryptParamsFromEnv, isFirebaseScryptHash, verifyFirebaseScrypt } from './firebase-scrypt';
 import { consumeRateLimit, storeAdapter, storeRateLimitStorage } from './store-adapter';
 import { reservePasswordAttempt, returnPasswordAttempt } from './password-attempts';
@@ -281,12 +281,14 @@ export function portalAuthOptions(config: PortalAuthConfig) {
       updateAge: 24 * 60 * 60,
       freshAge: 5 * 60,
       cookieCache: { enabled: false },
-      // A session that began at the OpenID Connect provider records it, and the provider's session id
-      // (`sid`) when its ID token has one: sign-out continues to the provider, and the provider's
-      // back-channel logout ends exactly these sessions (oidc-logout.ts).
+      // A session that began at the OpenID Connect provider records it, the provider's session id
+      // (`sid`) when its ID token has one, and the ID token encrypted with the auth secret: sign-out
+      // continues to the provider with it as id_token_hint, and the provider's back-channel logout ends
+      // exactly these sessions (oidc-logout.ts). Neither the sid nor the ID token is returned.
       additionalFields: {
         signInProvider: { type: 'string', required: false, input: false },
         oidcSid: { type: 'string', required: false, input: false, returned: false },
+        oidcIdToken: { type: 'string', required: false, input: false, returned: false },
       },
     },
     // Better Auth serves this route to browsers although the portal never uses it: it would check
@@ -342,7 +344,7 @@ export function portalAuthOptions(config: PortalAuthConfig) {
         // Removing the OpenID Connect link (claimUnconfirmedAccount) first removes it at the access provider.
         delete: { before: async (account) => { await forgetProviderPerson(config.oidc?.providerId, account); } },
         update: {
-          // Every provider sign-in brings fresh tokens; none is kept (an
+          // Every provider sign-in brings fresh tokens; the account keeps none (an
           // external access provider receives them first).
           before: async (account, ctx) => {
             rememberProviderSignIn(config.oidc?.providerId, account, ctx);
@@ -357,7 +359,9 @@ export function portalAuthOptions(config: PortalAuthConfig) {
             const user = await ctx?.context.internalAdapter.findUserById(session.userId) as { disabled?: boolean } | null;
             if (!user || user.disabled) return false;
             const providerSignIn = ctx ? providerSignIns.get(ctx) : undefined;
-            if (providerSignIn) return { data: { ...session, signInProvider: providerSignIn.providerId, oidcSid: providerSignIn.sid } };
+            if (!providerSignIn) return;
+            const oidcIdToken = await sealIdToken(ctx!.context.secretConfig, providerSignIn.idToken);
+            return { data: { ...session, signInProvider: providerSignIn.providerId, oidcSid: providerSignIn.sid, oidcIdToken } };
           },
         },
       },
@@ -451,18 +455,21 @@ function isOnlyPrompt(value: unknown, prompt: string): boolean {
 }
 
 /** The OpenID Connect sign-in of a request (its endpoint context), for the session it then creates. */
-const providerSignIns = new WeakMap<object, { providerId: string; sid: string | null }>();
+const providerSignIns = new WeakMap<object, { providerId: string; sid: string | null; idToken: string }>();
 
-/** The provider's account is written with the ID token Better Auth has just verified: keep its `sid`. */
+/**
+ * The provider's account is written with the ID token Better Auth has just verified: keep it and its
+ * `sid` for the session (not the account, whose tokens are dropped).
+ */
 function rememberProviderSignIn(oidcProviderId: string | undefined, account: { providerId?: unknown; idToken?: unknown }, ctx: object | null | undefined): void {
   if (!ctx || !oidcProviderId || account.providerId !== oidcProviderId || typeof account.idToken !== 'string') return;
-  providerSignIns.set(ctx, { providerId: oidcProviderId, sid: idTokenSessionId(account.idToken) });
+  providerSignIns.set(ctx, { providerId: oidcProviderId, sid: idTokenSessionId(account.idToken), idToken: account.idToken });
 }
 
 /** Better Auth routes that take or set a password. */
 const PASSWORD_PATHS = ['/sign-in/email', '/sign-up/email', '/request-password-reset', '/reset-password', '/change-password'];
 
-/** Provider tokens are not used after sign-in, so none is stored. */
+/** Provider tokens are not stored with the account; the session keeps the ID token for sign-out (rememberProviderSignIn). */
 function withoutProviderTokens<T extends Record<string, unknown>>(account: T): T {
   const kept: Record<string, unknown> = { ...account };
   for (const field of ['idToken', 'accessToken', 'refreshToken'] as const) if (field in kept) kept[field] = null;
