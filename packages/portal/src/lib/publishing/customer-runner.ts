@@ -83,6 +83,7 @@ import { prepareStaticProject, saveStaticPublicationVerification, verifyStaticBa
 import { measurePublicationStep, withPublicationCoordinatorTiming } from './coordinator-timing';
 import { SITE_PREVIEW_TARGET, previewTargetId, publicationAddressLabel, pruneReplacedSitePreviews } from './site-preview';
 import { freezeShareMediaFallback } from './share-media-plan';
+import { checkPublicationEmbeds } from './embed-checks';
 import { observeTransportCompression, prepareTransportCompression, recheckTransportCompression, withCompressionObservation, type TransportCompressionReport } from './transport-compression';
 
 interface GitPublication extends CustomerVerification, PublicationFormProtection {
@@ -1315,6 +1316,11 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       const observed = await measurePublicationStep('compression_prepare', () => observeTransportCompression(publication!.website_host));
       await assertLease();
       await store.updateDoc(jobPath, { transport_compression: withCompressionObservation(compressionReport, observed) });
+    }
+    // External iframes: whether each one may be shown on this host, read once. Never fails the publication.
+    if (!(await store.getDoc<GitJob>(jobPath))?.embed_checks) {
+      const embeds = await measurePublicationStep('compression_prepare', () => checkPublicationEmbeds(frozen, publication!.website_host).catch(() => null));
+      if (embeds) { await assertLease(); await store.updateDoc(jobPath, { embed_checks: embeds }); }
     }
     return await finishPublication(publication, domains, frozen);
   } catch (error) {

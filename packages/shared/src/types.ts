@@ -2279,6 +2279,13 @@ export interface DeployJob {
     hosts?: string[]; zone_id?: string; rule_ref?: string; next_step?: string | null; action?: 'approve_update' | null; checked_at: string;
     /** The live home page read once after publishing: its Content-Encoding, or null when uncompressed or unanswered. */
     observed?: { checked_at: string; url: string; content_encoding: string | null; answered: boolean } };
+  /**
+   * External iframes of the publication, read once after it went live: whether this host may show each one
+   * (iframe allowlist, X-Frame-Options, CSP frame-ancestors). Informational; never blocks a publication.
+   */
+  embed_checks?: { checked_at: string; host: string; omitted: number; embeds: Array<{ url: string; pages: string[];
+    verdict: 'ok' | 'host_not_allowed' | 'x_frame_options' | 'frame_ancestors' | 'http_status' | 'unreachable' | 'not_checked';
+    message: string; http_status?: number; x_frame_options?: string | null; frame_ancestors?: string | null }> };
   /** True when the build deliberately skipped its hosting upload. */
   dry_run?: boolean;
   /** What app derivation consulted and produced for this publication (dry runs too), without the data. */
