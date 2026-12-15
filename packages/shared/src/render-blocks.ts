@@ -87,7 +87,7 @@ import { countBlockH1s, demoteBodyH1s, normalizePageH1s } from './page-heading-p
 import { renderFieldList } from './field-list.js';
 import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
 import { clickableCardContent } from './clickable-cards.js';
-import { BLOCK_ROOT_NAME_RENDER_VERSION, GROUP_CHOICE_ORDER_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, REFERENCE_LIST_FILTER_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, COMPOSED_BLOCK_LAYOUT_RENDER_VERSION, CONDITION_BINDINGS_RENDER_VERSION, EMPTY_HEADING_HIDDEN_RENDER_VERSION, EMPTY_IMAGE_HIDDEN_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { BLOCK_ROOT_NAME_RENDER_VERSION, GROUP_CHOICE_ORDER_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, REFERENCE_LIST_FILTER_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, COMPOSED_BLOCK_LAYOUT_RENDER_VERSION, CONDITION_BINDINGS_RENDER_VERSION, EMPTY_HEADING_HIDDEN_RENDER_VERSION, EMPTY_IMAGE_HIDDEN_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { FEATURED_IMAGE_ASPECTS } from './template-blocks.js';
 import { styleElementText } from './custom-css.js';
 import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, type GlobalBlockSource } from './reusable-blocks.js';
@@ -772,6 +772,15 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
     const authored = (name: string) => { const value = effectiveBlock.data?.[name]; return value !== undefined && value !== null && value !== ''; };
     d.image_spacing_attrs = `${authored('spacing_before_px') ? ' data-spacing-before' : ''}${authored('spacing_after_px') ? ' data-spacing-after' : ''}${d.image_spacing_attrs_v16 ?? ''}`;
   }
+  if (effectiveBlock.type === 'core/logo_item' && resolveRenderVersion(options.renderVersion) >= LOGO_CLOUD_SOURCES_RENDER_VERSION) {
+    // Render version 36: a link carries its rel and new tab; a logo without one is no empty link.
+    const d = compiled.flatData;
+    const img = `<img src="${escapeHtml(d.src ?? '')}" alt="${escapeHtml(d.alt ?? '')}" loading="lazy" />`;
+    const link = typeof d.link === 'string' ? d.link.trim() : '';
+    d.logo_html = link
+      ? `<a href="${escapeHtml(link)}" class="block-logo-link"${linkTargetAttributes(d.link_rel === 'follow' ? '' : d.link_rel, d.new_tab === true)}>${img}</a>`
+      : `<span class="block-logo-link">${img}</span>`;
+  }
   const columnThreshold = effectiveBlock.type === 'core/columns' && typeof compiled.flatData.stack_below_px === 'number' && Number.isFinite(compiled.flatData.stack_below_px)
     ? Math.min(1600, Math.max(320, Math.round(compiled.flatData.stack_below_px))) : null;
   if (columnThreshold !== null) compiled.flatData.stack_below = 'custom';
@@ -1191,6 +1200,7 @@ function renderRepeater(
       ? data.filter_field : inherited?.field;
     let filterValue = typeof data.filter_value === 'string' && data.filter_value !== undefined
       ? data.filter_value : inherited?.value;
+    const logoLimit = itemBlockType.id === 'core/logo_item' && resolveRenderVersion(options.renderVersion) >= LOGO_CLOUD_SOURCES_RENDER_VERSION;
     // Render version 36: several values of the filter field, any of which a Page may have.
     const filterValues = listFilterValues(data, options.renderVersion);
     // From version 14 a list of ordinary pages with no filter and no chosen pages lists the
@@ -1207,7 +1217,8 @@ function renderRepeater(
       // paginate supersedes limit: the archive owns the full item list and
       // slices per page; a limit would silently cap the archive.
       // A date condition decides before the limit does.
-      limit: perPage > 0 || view?.condition ? undefined : (typeof data.limit === 'number' ? data.limit : undefined),
+      // Render version 36: a logo list counts its limit in logos shown (logoListItems).
+      limit: perPage > 0 || view?.condition || logoLimit ? undefined : (typeof data.limit === 'number' ? data.limit : undefined),
       sort_by: typeof data.sort_by === 'string' ? data.sort_by : undefined,
       sort_order: data.sort_order === 'asc' || data.sort_order === 'desc' ? data.sort_order : undefined,
       filter_field: childrenOf ? 'parent' : filterField,
@@ -1300,6 +1311,38 @@ function renderRepeater(
   return renderRepeaterItems(block, blockType, itemBlockType, data, items, options, view);
 }
 
+/**
+ * Render version 36: the logos of a list of core/logo_item. Pages give their
+ * logo (`logo_field`), name as alt text (`name_field`) and link (`url_field`);
+ * an item without a logo is left out. Logos entered here stay the same
+ * objects, so the editor still finds them in the list.
+ */
+function logoListItems(items: Record<string, unknown>[], data: Record<string, unknown>): Record<string, unknown>[] {
+  const fieldName = (value: unknown, fallback: string) => typeof value === 'string' && value.trim() ? value.trim() : fallback;
+  const fromPages = ['pages', 'related', 'backlinks'].includes(String(data.source_type));
+  const logoField = fieldName(data.logo_field, 'logo'), nameField = fieldName(data.name_field, 'title'), urlField = fieldName(data.url_field, '');
+  const text = (value: unknown) => typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
+  const imageUrl = (value: unknown): string => {
+    if (typeof value === 'string') return value.trim();
+    if (value && typeof value === 'object') { const image = value as Record<string, unknown>; return text(image.src ?? image.url); }
+    return '';
+  };
+  return items.flatMap(item => {
+    if (!fromPages) return typeof item.src === 'string' ? (item.src.trim() ? [item] : []) : imageUrl(item.src) ? [{ ...item, src: imageUrl(item.src) }] : [];
+    const src = imageUrl(item[logoField]);
+    return src ? [{ ...item, src, alt: text(item[nameField]), link: urlField ? text(item[urlField]) : '' }] : [];
+  });
+}
+
+/** Render version 36: a logo list's link settings, which apply to every logo (item overrides). */
+function logoListOverrides(data: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...(data.link_rel === 'nofollow' || data.link_rel === 'sponsored' ? { link_rel: data.link_rel } : {}),
+    ...(data.new_tab === true ? { new_tab: true } : {}),
+    ...(data.link_logos === false ? { link: '' } : {}),
+  };
+}
+
 /** Render a repeater's resolved items into the layout shell. Shared by the
  *  plain path and the paginated path (which slices items first and appends
  *  a pager after the shell). */
@@ -1312,6 +1355,12 @@ function renderRepeaterItems(
   options: RenderBlocksOptions,
   view: ListView | null = null,
 ): string {
+  if (itemBlockType.id === 'core/logo_item' && resolveRenderVersion(options.renderVersion) >= LOGO_CLOUD_SOURCES_RENDER_VERSION) {
+    items = logoListItems(items, data);
+    // A list of Pages left its limit to here, so Pages without a logo do not count.
+    const paginated = typeof data.paginate === 'number' && data.paginate > 0;
+    if (data.source_type === 'pages' && !paginated && !view?.condition && typeof data.limit === 'number' && data.limit > 0) items = items.slice(0, data.limit);
+  }
   const limit = view?.condition && typeof data.limit === 'number' && data.limit > 0 ? data.limit : undefined;
   const shown = view ? initiallyShown(items, view, limit) : null;
   const choices = view ? listChoices(items, view.filters, options.pageSource) : [];
@@ -1336,7 +1385,8 @@ function renderRepeaterItems(
     liveUrl: key ? liveListAddress(options.context?.site?.live_base_url, key) : null, liveHash: key ? liveListHash(renderedItems, liveChoices) : '',
     emptyHtml: (view.condition || view.live) && data.empty_state ? emptyHtml(data.empty_state) : undefined,
   }) : html;
-  const overrides = (data.item_overrides as Record<string, unknown> | undefined) ?? {};
+  const logoList = itemBlockType.id === 'core/logo_item' && resolveRenderVersion(options.renderVersion) >= LOGO_CLOUD_SOURCES_RENDER_VERSION;
+  const overrides = { ...(logoList ? logoListOverrides(data) : {}), ...((data.item_overrides as Record<string, unknown> | undefined) ?? {}) };
   // For each iteration, push the current item into the render context so
   // the item template can reference `{{item.title}}`, `{{item.url}}` etc.
   // The collection name flows along too for `{{collection.name}}`.
@@ -1504,6 +1554,8 @@ function wrapRepeater(
   // the additional layouts (list, carousel, stack, masonry) get inline
   // CSS classes that the runtime CSS bundle styles.
   const style = `--cols:${escapeHtml(cols)};--mobile-cols:${mobileCols};--gap:${escapeHtml(gap)};--align:${escapeHtml(align)};${dimensions}`;
+  // Render version 36: a logo cloud shown as tiles (logo_item styles read it).
+  const logoTiles = data.display === 'tiles' && data.item_block === 'core/logo_item' && resolveRenderVersion(options?.renderVersion) >= LOGO_CLOUD_SOURCES_RENDER_VERSION ? ' data-logo-display="tiles"' : '';
   // The instance's own part styles (block-parts.ts) mark every repeater root,
   // one per group; absent without a choice, so output is otherwise unchanged.
   const partAttrs = blockType.parts?.length ? partStyleAttributes(blockType, data, options?.renderVersion) : {};
@@ -1518,7 +1570,7 @@ function wrapRepeater(
   // Render version 14: a logo row that moves slowly sideways (block-effects.ts).
   if (layout === 'marquee' && effects.renderVersion >= 14) {
     const still = effects.siteMotion === 'reduced' ? ' data-static' : '';
-    return marked(`<div data-block="repeater" data-presentation="${encodeURIComponent(blockType.id)}" data-bid="${bid}" data-layout="marquee"${still} data-label-pause="${escapeHtml(uiLabel(effects.language, 'pause_animation'))}" data-label-play="${escapeHtml(uiLabel(effects.language, 'play_animation'))}" style="${style}"><div class="tr-marquee-track">${inner}</div></div>`);
+    return marked(`<div data-block="repeater" data-presentation="${encodeURIComponent(blockType.id)}" data-bid="${bid}" data-layout="marquee"${still}${logoTiles} data-label-pause="${escapeHtml(uiLabel(effects.language, 'pause_animation'))}" data-label-play="${escapeHtml(uiLabel(effects.language, 'play_animation'))}" style="${style}"><div class="tr-marquee-track">${inner}</div></div>`);
   }
   if (layout === 'carousel' && resolveRenderVersion(options?.renderVersion) >= 7) {
     const language = options?.context?.page?.language ?? options?.context?.site?.language;
@@ -1526,9 +1578,9 @@ function wrapRepeater(
     const autoplay = data.autoplay === true && !(effects.renderVersion >= 14 && effects.siteMotion === 'reduced');
     const controls = carouselControlsHtml({ ...data, autoplay }, count, language);
     const hooks = controls ? ` data-block-type="core/repeater" data-carousel-autoplay="${autoplay}" role="region" aria-roledescription="carousel" aria-label="${escapeHtml(carouselRegionLabel(language))}"` : '';
-    return marked(`<div data-block="repeater" data-presentation="${encodeURIComponent(blockType.id)}" data-bid="${bid}" data-layout="carousel"${hooks} style="${style}"><div class="tr-carousel-track">${inner}</div>${controls}</div>`);
+    return marked(`<div data-block="repeater" data-presentation="${encodeURIComponent(blockType.id)}" data-bid="${bid}" data-layout="carousel"${hooks}${logoTiles} style="${style}"><div class="tr-carousel-track">${inner}</div>${controls}</div>`);
   }
-  return marked(`<div data-block="repeater" data-presentation="${encodeURIComponent(blockType.id)}" data-bid="${bid}" data-layout="${escapeHtml(layout)}" style="${style}">${inner}</div>`);
+  return marked(`<div data-block="repeater" data-presentation="${encodeURIComponent(blockType.id)}" data-bid="${bid}" data-layout="${escapeHtml(layout)}"${logoTiles} style="${style}">${inner}</div>`);
 }
 
 /**

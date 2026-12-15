@@ -15,7 +15,7 @@ import { tabs } from './tabs.js';
 // They render fine standalone too.
 
 import type { BlockType, FieldDefinition } from './types.js';
-import { blockOutputForVersion, CLICKABLE_CARDS_RENDER_VERSION, HERO_HEADING_ROLE_RENDER_VERSION, HERO_IMAGE_ASPECT_RENDER_VERSION, HERO_RESPONSIVE_ASPECT_RENDER_VERSION, PLAIN_CARD_HOVER_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION, POST_CARD_IMAGE_DEFAULTS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, TESTIMONIAL_SEPARATOR_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, CLICKABLE_CARDS_RENDER_VERSION, HERO_HEADING_ROLE_RENDER_VERSION, HERO_IMAGE_ASPECT_RENDER_VERSION, HERO_RESPONSIVE_ASPECT_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, PLAIN_CARD_HOVER_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION, POST_CARD_IMAGE_DEFAULTS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, TESTIMONIAL_SEPARATOR_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION } from './render-version.js';
 import { CLICKABLE_CARD_CSS } from './clickable-cards.js';
 import { pixels, articleHeadingFields, focalPointFields, postCardImageSizing } from './presentation-fields.js';
 import { backgroundGradientField } from './surface-presentation.js';
@@ -1179,6 +1179,9 @@ const logoItem: BlockType = {
     { name: 'link', type: 'url', label: 'Link to' },
     { name: 'grayscale', type: 'boolean', label: 'Greyscale (hover to remove)', default: true },
     { ...pixels('height_px', 'Logo height (px)', 16, 240), min_render_version: 16 },
+    // Render version 36: the link's relationship and new tab, as on an Image block.
+    { name: 'link_rel', type: 'text', label: 'Link relationship (e.g. nofollow sponsored)', min_render_version: LOGO_CLOUD_SOURCES_RENDER_VERSION },
+    { name: 'new_tab', type: 'boolean', label: 'Open link in new tab', default: false, min_render_version: LOGO_CLOUD_SOURCES_RENDER_VERSION },
   ],
   template: `<div data-block="logo_item" data-grayscale="{{grayscale}}">
   <a href="{{link}}" class="block-logo-link"><img src="{{src}}" alt="{{alt}}" loading="lazy" /></a>
@@ -2578,6 +2581,26 @@ ${plain}:has(.block-postcard-link:focus-visible) ${titleLink} { text-decoration:
 /* An aspect ratio set per screen width: the whole hero behind a full image, otherwise its image. */
 ${ratios.map(([token, ratio]) => `${full}[data-aspect="${token}"] { aspect-ratio:var(--hero-aspect, ${ratio}); }`).join('\n')}
 ${ratios.map(([token, ratio]) => `${split}[data-aspect="${token}"] .block-hero-media img { aspect-ratio:var(--hero-aspect, ${ratio}); object-fit:var(--hero-aspect-fit, ${token === 'auto' ? 'contain' : 'var(--hero-fit, cover)'}); object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }`).join('\n')}`,
+  }];
+}
+
+// Render version 36: a logo with a link is a link with its rel and new tab
+// (logo_html, render-blocks.ts); a logo without one is no longer an empty
+// link. In a logo cloud shown as tiles, every logo sits whole and in its own
+// colours, centred on an equal white tile.
+{
+  const base = blockOutputForVersion(logoItem, LOGO_CLOUD_SOURCES_RENDER_VERSION - 1);
+  const link = '<a href="{{link}}" class="block-logo-link"><img src="{{src}}" alt="{{alt}}" loading="lazy" /></a>';
+  if (!base.template.includes(link)) throw new Error('tier1 render version 36: core/logo_item template lacks its link');
+  const tiles = '[data-block="repeater"][data-logo-display="tiles"]';
+  logoItem.render_versions = [...(logoItem.render_versions ?? []), {
+    from: LOGO_CLOUD_SOURCES_RENDER_VERSION,
+    template: base.template.replace(link, '{{{logo_html}}}'),
+    styles: `${base.styles}
+/* Logos on tiles: equal white tiles, each logo whole, centred and in its own colours. */
+${tiles} [data-block="logo_item"] { box-sizing:border-box; aspect-ratio:var(--logo-tile-aspect, 3 / 2); min-height:0; padding:var(--logo-tile-padding, 1rem); background:var(--logo-tile-background, #fff); border:1px solid var(--logo-tile-border, rgba(0, 0, 0, .08)); border-radius:var(--logo-tile-radius, .5rem); }
+${tiles} [data-block="logo_item"] .block-logo-link { display:flex; align-items:center; justify-content:center; inline-size:100%; block-size:100%; }
+${tiles} [data-block="logo_item"] img:not(#\\#) { inline-size:100%; block-size:100%; max-inline-size:100%; max-height:none; object-fit:contain; filter:none; opacity:1; }`,
   }];
 }
 

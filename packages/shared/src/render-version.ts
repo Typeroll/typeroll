@@ -394,6 +394,7 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A list of Pages can show the records with any of several values of its filter field (filter_values) and, optionally, in the order of those values (order_by_filter_values), so one list can hold, for example, gold partners followed by silver partners.',
       'A list of related Pages or backlinks applies its own filter (filter_field with filter_value or filter_values), as a list of Pages does. Before, the filter was ignored.',
       'A list grouped by a choice field of its content type shows the groups in the order of the field\'s choices, values that are not choices after them. Before, groups were always alphabetical.',
+      'A logo cloud can show the logos of the Pages of a content type (logo, name and link fields, with filter, sort and limit), leaves out logos without a picture, uses the name as alt text, can show its logos unlinked or set their links to nofollow or sponsored and a new tab, and can put every logo on an equal white tile. A logo without a link is no longer an empty link.',
     ],
   },
 ];
@@ -499,6 +500,15 @@ export const REFERENCE_LIST_FILTER_RENDER_VERSION = 36;
  * alphabetically). Before, groups were always alphabetical.
  */
 export const GROUP_CHOICE_ORDER_RENDER_VERSION = 36;
+
+/**
+ * Render version where a logo cloud (a list of core/logo_item) can list the
+ * Pages of a content type (logo, name and link fields), skips logos without
+ * a picture, takes the name as alt text, sets its links' rel and new tab or
+ * leaves logos unlinked, and can show every logo on an equal white tile
+ * (`display: "tiles"`). A logo without a link renders without an empty link.
+ */
+export const LOGO_CLOUD_SOURCES_RENDER_VERSION = 36;
 
 /**
  * Render version from which a form fetches a per-page-view ticket, runs

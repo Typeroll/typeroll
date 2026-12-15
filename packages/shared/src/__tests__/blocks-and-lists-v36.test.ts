@@ -11,7 +11,7 @@ const render = (block: Block, renderVersion: number, extra: Record<string, unkno
 
 describe('responsive columns on every root of a list (render version 36)', () => {
   const list = (extra: Record<string, unknown>): Block => ({ id: 'r1', type: 'core/repeater', data: {
-    source_type: 'static', item_block: 'core/logo_item', cols: { mobile: 1, tablet: 3, desktop: 3 }, items: [{ k: 'a', src: '/a.png' }, { k: 'b', src: '/b.png' }], ...extra } });
+    source_type: 'static', item_block: 'core/logo_item', cols: { mobile: 1, tablet: 3, desktop: 3 }, items: [{ k: 'a', src: '/a.png', link: '/a' }, { k: 'b', src: '/b.png', link: '/b' }], ...extra } });
   const roots = (html: string) => html.match(/<div data-block="repeater"[^>]*>/g) ?? [];
 
   it('moves the mobile column count out of every grouped list root', () => {
@@ -322,5 +322,62 @@ describe('groups of a choice field in choice order (render version 36)', () => {
 
   it('stays alphabetical for a field without choices', () => {
     expect(groups(render(list({ group_by: 'title' }), 36, { pageSource }))).toEqual(['Alpha', 'Beta', 'Delta', 'Gamma']);
+  });
+});
+
+describe('logo cloud from Pages, links and tiles (render version 36)', () => {
+  const types = [{ id: 'partner', name: 'partner', label_singular: 'Partner', label_plural: 'Partners', created_at: '', fields: [
+    { name: 'logo', type: 'image', label: 'Logo' }, { name: 'website', type: 'url', label: 'Website' }, { name: 'event', type: 'text', label: 'Event' },
+  ] }] as never[];
+  const pages = [
+    { id: 'p1', title: 'Acme', fields: { logo: '/acme.png', website: 'https://acme.example', event: 'e1' } },
+    { id: 'p2', title: 'Bolt', fields: { logo: '/bolt.png', website: 'https://bolt.example', event: 'e1' } },
+    { id: 'p3', title: 'Cogs', fields: { website: 'https://cogs.example', event: 'e1' } },
+    { id: 'p4', title: 'Dyno', fields: { logo: '/dyno.png', event: 'e2' } },
+  ].map(page => ({ ...page, slug: page.id, status: 'published', content_type: 'partner', content_mode: 'blocks', blocks: [] })) as never[];
+  const pageSource = createPageSource(types, pages);
+  const cloud = (extra: Record<string, unknown>): Block => ({ id: 'lc', type: 'core/logo_cloud', data: {
+    source_type: 'pages', content_type: 'partner', url_field: 'website', sort_by: 'title', sort_order: 'asc', ...extra } });
+  const logos = (html: string) => [...html.matchAll(/<div data-block="logo_item"[^>]*>\s*(<(?:a|span)[^>]*><img[^>]*>)/g)].map(match => match[1].replace(/ sizes="[^"]*"/, ''));
+  const at = (block: Block, version = 36, extra: Record<string, unknown> = {}) => render(block, version, { pageSource, context: { page: { id: 'e1' } }, ...extra });
+
+  it('shows the logos of Pages, named and linked, and skips Pages without a logo', () => {
+    expect(logos(at(cloud({ link_rel: 'sponsored', new_tab: true })))).toEqual([
+      '<a href="https://acme.example" class="block-logo-link" target="_blank" rel="sponsored noopener noreferrer"><img src="/acme.png" alt="Acme" loading="lazy" />',
+      '<a href="https://bolt.example" class="block-logo-link" target="_blank" rel="sponsored noopener noreferrer"><img src="/bolt.png" alt="Bolt" loading="lazy" />',
+      '<span class="block-logo-link"><img src="/dyno.png" alt="Dyno" loading="lazy" />',
+    ]);
+  });
+
+  it('filters with a binding, sorts and limits', () => {
+    const html = at(cloud({ filter_field: 'event', filter_value: '{{page.id}}', sort_order: 'desc', limit: 2 }));
+    expect(logos(html).map(tag => tag.match(/alt="(\w+)"/)![1])).toEqual(['Bolt', 'Acme']);
+  });
+
+  it('leaves logos unlinked when asked', () => {
+    expect(logos(at(cloud({ link_logos: false }))).every(tag => tag.startsWith('<span class="block-logo-link">'))).toBe(true);
+  });
+
+  it('marks a cloud shown as tiles and styles the tiles', () => {
+    expect(at(cloud({ display: 'tiles' }))).toMatch(/<div data-block="repeater"[^>]*data-logo-display="tiles"/);
+    expect(at(cloud({}))).not.toContain('data-logo-display');
+    const css = collectBlockAssets([cloud({ display: 'tiles' })], registry, { renderVersion: 36 }).css;
+    expect(css).toContain('[data-block="repeater"][data-logo-display="tiles"] [data-block="logo_item"] img:not(#\\#) { inline-size:100%; block-size:100%; max-inline-size:100%; max-height:none; object-fit:contain; filter:none; opacity:1; }');
+  });
+
+  it('sets the columns per screen width', () => {
+    const html = at(cloud({ cols: { mobile: 2, desktop: 5 } }));
+    expect(html).toMatch(/\[data-bid="lc"\] \{ --cols: 2; \}/);
+    expect(html).toMatch(/@media \(min-width: \d+px\) \{ \[data-bid="lc"\] \{ --cols: 5; \} \}/);
+  });
+
+  it('keeps logos entered here, without an empty link from version 36', () => {
+    const block: Block = { id: 'st', type: 'core/logo_cloud', data: { items: [{ src: '/x.png', alt: 'X', link: 'https://x.example' }, { src: '/y.png', alt: 'Y' }, { alt: 'No logo' }] } };
+    expect(logos(at(block))).toEqual([
+      '<a href="https://x.example" class="block-logo-link"><img src="/x.png" alt="X" loading="lazy" />',
+      '<span class="block-logo-link"><img src="/y.png" alt="Y" loading="lazy" />',
+    ]);
+    expect(logos(at(block, 35))).toHaveLength(3);
+    expect(at(block, 35)).toContain('<a href="" class="block-logo-link">');
   });
 });

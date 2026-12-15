@@ -8,7 +8,7 @@ import { pixels } from './presentation-fields.js';
 // with curated defaults — see `BlockType.expand_to`.
 
 import type { BlockType, FieldDefinition } from './types.js';
-import { blockOutputForVersion, EMPTY_BLOCKS_HIDDEN_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, LIST_MIN_ITEM_WIDTH_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, EMPTY_BLOCKS_HIDDEN_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, LIST_MIN_ITEM_WIDTH_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION } from './render-version.js';
 import { LIST_LIVE_FIELD } from './live-list.js';
 import { LIST_DATE_FIELDS, LIST_FILTER_FIELDS } from './list-view.js';
 import { CAROUSEL_RUNTIME, CAROUSEL_RUNTIME_V14 } from './block-media.js';
@@ -32,6 +32,32 @@ const LIST_FILTER_VALUES_FIELDS: FieldDefinition[] = [
   { name: 'order_by_filter_values', type: 'boolean', label: 'Order by the filter values', min_render_version: LIST_FILTER_VALUES_RENDER_VERSION,
     help: 'Pages with the first value come first, then the second, and so on; the sort orders Pages within a value. Pinned Pages still come first.' },
 ];
+
+/**
+ * Render version 36: a logo cloud lists logos entered here or the Pages of a
+ * content type (logo, name and link fields), links them or not, and shows
+ * them as they are or on equal white tiles. Read by the renderer for any list
+ * of core/logo_item (logoListItems in render-blocks.ts).
+ */
+const LOGO_CLOUD_V36_FIELDS: FieldDefinition[] = ([
+  { name: 'source_type', type: 'select', label: 'Logos from', options: ['static', 'pages'], option_labels: ['Logos entered here', 'Pages of a content type'], default: 'static',
+    help: 'Pages of a content type: each Page with a logo shows its logo, named by its name field and linked to its link field.' },
+  { name: 'content_type', type: 'content_type_ref', label: 'Content type' },
+  { name: 'logo_field', type: 'text', label: 'Logo field', default: 'logo', help: 'The image field that holds the logo. Pages without a logo are left out.' },
+  { name: 'name_field', type: 'text', label: 'Name field', default: 'title', help: 'The field that names the logo; it becomes the alt text.' },
+  { name: 'url_field', type: 'text', label: 'Link field', help: 'The field that holds the address the logo links to, or url for the Page itself. Empty: no link.' },
+  { name: 'filter_field', type: 'text', label: 'Filter on field' },
+  { name: 'filter_value', type: 'text', label: 'Filter value', help: 'May be a binding such as {{page.id}}.' },
+  ...LIST_FILTER_VALUES_FIELDS,
+  { name: 'sort_by', type: 'text', label: 'Sort by field' },
+  { name: 'sort_order', type: 'select', label: 'Sort order', options: ['asc', 'desc'], default: 'asc' },
+  { name: 'limit', type: 'number', label: 'Max logos', min: 1, help: 'Logos of Pages shown at most; 12 when empty, as in other lists of Pages. Pages without a logo do not count.' },
+  { name: 'link_logos', type: 'boolean', label: 'Link the logos', default: true, help: 'Off: the logos show without links, also when a link is set.' },
+  { name: 'link_rel', type: 'select', label: 'Link relationship', options: ['follow', 'nofollow', 'sponsored'], option_labels: ['Follow', 'Nofollow', 'Sponsored'], default: 'follow' },
+  { name: 'new_tab', type: 'boolean', label: 'Open links in a new tab', default: false },
+  { name: 'display', type: 'select', label: 'Display', options: ['logos', 'tiles'], option_labels: ['Logos as they are', 'Equal white tiles'], default: 'logos',
+    help: 'Equal white tiles: every logo sits centred on a white tile of the same size, whole and in its own colours.' },
+] as FieldDefinition[]).map(field => ({ ...field, min_render_version: LOGO_CLOUD_SOURCES_RENDER_VERSION }));
 
 /**
  * `core/repeater` — generic looping container. Power users (and the AI
@@ -274,6 +300,7 @@ const logoCloud: BlockType = {
     { name: 'last_row', type: 'select', label: 'Last row alignment', options: ['start', 'center'], default: 'center', min_render_version: 16, help: 'Center puts a short last row in the middle, for example one card under a row of three.' },
     { ...pixels('logo_height_px', 'Logo height (px)', 16, 240), min_render_version: 16 },
     { ...pixels('min_item_width_px', 'Minimum item width (px)', 40, 960), min_render_version: LIST_MIN_ITEM_WIDTH_RENDER_VERSION, help: 'In a grid, each item is at least this wide, so a narrow screen or column shows fewer columns. Empty keeps the default for the item block.' },
+    ...LOGO_CLOUD_V36_FIELDS,
   ],
   origin: 'core',
   created_at: ISO_EPOCH,
