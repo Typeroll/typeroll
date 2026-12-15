@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+Agent workspace (MCP, generated starter):
+
+- Migration content change log: `content_changes.py` keeps one log of every content change compared with the old site (corrected, rewritten, left out, added, moved, reformatted), suggestions for the owner and temporary solutions to replace or confirm. `content_changes.py labels` translates its headings into the owner's language, `write` makes `qa/migration/content-changes.md` for the owner before the content review, and `migration.py handover` refuses without it.
+- Pictures with text (price lists, timetables, posters, sales text, press cuttings): `text_pictures.py` lists them with page and kind, and records the owner's choice for the whole site or per picture: keep the picture (the default without an answer), make it text, or both. `write_pages.py` waits until the owner was asked, and `verify_migration.py` compares the new pages with the choice: pictures that should have become text, missing alt text or links to full size, and old pictures that are missing.
+- Very long pages no longer stop the migration inventory. `read_pages.cjs` pictures a page taller than 8000 px in parts (at most five), reports what was left out and always saves the text; an empty or failed picture is reported instead of losing the page.
+- The browser tools fall back to an installed Google Chrome or Microsoft Edge when Playwright's Chromium is missing. `node scripts/typeroll/browser.cjs --check` tests it, and `write_pages.py` stops before writing anything when no browser starts.
+- Import: a redirect from the old site to the site's own domain (or an alias) stays on the site instead of becoming an external redirect.
+- Import: an existing content type with another route, template or sort order stops the import with a question for the owner, instead of being used as it is.
+- The tools read websites with an honest identity (`Mozilla/5.0 (compatible; Typeroll-Starter/1.0; …)`; the browser adds `Typeroll-Starter/1.0` to its own), which `TYPEROLL_USER_AGENT` replaces. `media_fit.py` is paced like the other tools. The migration guide describes how to read an old site politely and what to try before concluding that it refuses tools.
+- New `check_delivery.cjs`, run on the published address after every publication: compression of the site's own HTML, CSS and JavaScript, transferred size of the HTML and of the page, LCP on a slow mobile connection, the file chosen for the logo and hero picture against the shown width at 390 and 1280 px, and every embed (answer, `X-Frame-Options`, `frame-ancestors`, blank or not), in Chromium and in WebKit at iPhone size. A failure or a check that could not run means the site is not ready to deliver; it does not stop publication to a test address.
+- Design and QA: a word broken in the middle is a layout defect; check at about 480, 640 and 900 px, hover states, open dialogs and empty lists.
+- New workspaces ignore pictures, videos, PDFs and archives in Git (upload them to the media library), and `doctor` reports the hosted MCP connection as skipped, not failed, without `TYPEROLL_API_KEY`.
+
 ## 0.3.128
 
 - Optional sign-in with an external OpenID Connect provider ("Continue with <name>"), configured by `OIDC_SIGNIN_ISSUER`, `OIDC_SIGNIN_CLIENT_ID` and the secret `OIDC_SIGNIN_CLIENT_SECRET`, with `OIDC_SIGNIN_PROVIDER_ID` (default `oidc`), `OIDC_SIGNIN_NAME` (default `SSO`) and `OIDC_SIGNIN_DISCOVERY_URL` (default `<issuer>/.well-known/openid-configuration`). It uses Better Auth's generic OAuth plugin: authorization code with PKCE (S256) and a nonce, `client_secret_basic`, scopes `openid profile email`, and ID tokens verified against the discovered JWKS with the algorithms the provider lists (EdDSA/Ed25519 tested). The callback is `/api/auth/callback/<provider id>`; the account belongs to the token's `sub`.
