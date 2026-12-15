@@ -5,6 +5,7 @@ import { pagesRedirectsFile, pagesBulkRedirects } from '@typeroll/shared';
 import { preflightBulkRedirects, prepareBulkRedirects, publicationBulkRedirects, saveBulkPlan, readBulkPlan, verifyBulkRedirects, rollbackBulkRedirects, releaseStagedBulkRedirects, type BulkPlanReference } from './bulk-redirects';
 import { previousHostHolders, previousWebsiteHosts, preparePreviousHosts, retirePreviousHosts } from './previous-hosts';
 import { refreshBuildFailure } from '../builds/failure-status';
+import { buildTaskPhase, buildingPhase } from '../builds/progress-phase';
 import { journaledDomainProvider, armDomainCutover, recordDomainCutover, readDomainCutover, completeDomainCutover, rollbackDomainCutover } from './domain-cutover-journal';
 import { domainPublicationRevision } from './domain-config';
 import { assertVerificationRetry, candidateVerificationRetry, PREVIOUS_HOSTS_PHASE, VERIFICATION_RETRY_CODES } from './verification-retry';
@@ -485,11 +486,8 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     if (buildTask && ['queued', 'running'].includes(buildTask.status)) {
       if (buildTask.lease_until > Date.now()) return await waitForBuild(jobPath, args.orgId, job.git_publication!.build_task_key!);
       if (!await measurePublicationStep('build_status', () => completedBuild(args.orgId, job.git_publication!.build_task_key!))) {
-        const remaining = buildTask.media_total && (buildTask.media_cursor ?? 0) < buildTask.media_total;
         await assertLease();
-        await store.updateDoc(jobPath, { phase: remaining
-          ? `preparing media: ${buildTask.media_cursor ?? 0} of ${buildTask.media_total} files ready; continuing automatically`
-          : job.git_publication?.build_provider === 'github' ? 'building on GitHub Actions' : 'building on Cloudflare' });
+        await store.updateDoc(jobPath, { phase: buildTaskPhase(buildTask, job.git_publication?.build_provider) });
         return await waitForBuild(jobPath, args.orgId, job.git_publication!.build_task_key!);
       }
     }
@@ -987,17 +985,14 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         await assertLease();
         publication = { ...publication, build_task_key: queued.key };
         await store.updateDoc(jobPath, { git_publication: publication, execution_backend: publication.build_provider === 'github' ? 'organization_github' : 'organization_cloudflare' });
-        await checkpoint(publication.build_provider === 'github' ? 'building on GitHub Actions' : 'building on Cloudflare', 'build dispatched', 'waiting');
+        await checkpoint(buildingPhase(publication.build_provider), 'build dispatched', 'waiting');
         return await waitForBuild(jobPath, args.orgId, queued.key);
       }
       if (!deployment || !publication.static_checks_key) {
         const result = await measurePublicationStep('build_receipt', () => completedBuild(args.orgId, publication!.build_task_key!));
         if (!result) {
           const task = await store.getDoc<BuildTask>(`${buildTasksPath(args.orgId)}/${publication.build_task_key}`);
-          const remaining = task?.media_total && (task.media_cursor ?? 0) < task.media_total;
-          await store.updateDoc(jobPath, { phase: remaining
-            ? `preparing media: ${task.media_cursor ?? 0} of ${task.media_total} files ready; continuing automatically`
-            : publication.build_provider === 'github' ? 'building on GitHub Actions' : 'building on Cloudflare' });
+          await store.updateDoc(jobPath, { phase: task ? buildTaskPhase(task, publication.build_provider) : buildingPhase(publication.build_provider) });
           return await waitForBuild(jobPath, args.orgId, publication.build_task_key!);
         }
         // Build engines upload the static files to Pages themselves and return a

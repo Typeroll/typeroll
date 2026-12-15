@@ -1,4 +1,4 @@
-import { publicationBuildProgress } from '../../../../../../lib/builds/public-progress';
+import { publicationStatus } from '../../../../../../lib/builds/public-progress';
 import { refreshBuildFailure } from '../../../../../../lib/builds/failure-status';
 import { attachBuildFailureLog } from '../../../../../../lib/builds/failure-log';
 import { attachBuildPerformance } from '../../../../../../lib/builds/performance';
@@ -62,9 +62,11 @@ export const GET: APIRoute = async ({ request, params }) => {
   }
 
   const siteUrls = publicUrlsFor(ctx.site);
+  // job.phase and coordinator_observed_at follow the build step's saved progress, read once with build_progress.
+  const status = await publicationStatus(ctx.orgId, ctx.siteId, { ...doc, id: jobId });
   return apiResponse(ctx, {
-    job: doc,
-    build_progress: await publicationBuildProgress(ctx.orgId, ctx.siteId, { ...doc, id: jobId }),
+    job: status.job,
+    build_progress: status.build_progress,
     queued_for_seconds: queuedFor,
     waiting_for_job_id: doc.waiting_for_job_id ?? null,
     supersedes_previous: false,
