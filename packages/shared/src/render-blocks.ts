@@ -530,8 +530,12 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
     const site = options.context?.site;
     const logo = compiled.flatData.image || site?.logo;
     const name = compiled.flatData.text || site?.name || 'Home';
+    // From render version 36 the image carries its displayed height, so the
+    // SEO transform can ask for a file of the logo's own width (seo-transform.ts).
+    const logoHeight = resolveRenderVersion(options.renderVersion) >= SITE_LOGO_SIZES_RENDER_VERSION
+      ? siteLogoHeight(compiled.flatData, Object.values(effectiveBlock.responsive ?? {}).map(override => override?.data_overrides ?? {})) : 0;
     compiled.flatData.site_logo_html = compiled.flatData.mode !== 'text' && logo
-      ? `<img src="${escapeHtml(logo)}" alt="${escapeHtml(name)}" />` : escapeHtml(name);
+      ? `<img src="${escapeHtml(logo)}" alt="${escapeHtml(name)}"${logoHeight ? ` ${SITE_LOGO_HEIGHT_ATTRIBUTE}="${logoHeight}"` : ''} />` : escapeHtml(name);
     // The logo links to the home page of the page's language section.
     compiled.flatData.site_logo_href = sectionHomeHref(site, options.context?.page?.language);
   }
@@ -1987,6 +1991,23 @@ function contextString(
   return typeof value === 'string' || typeof value === 'number' ? String(value) : '';
 }
 
+/** CSS heights of the site logo's height presets from render version 16 (template-blocks.ts). */
+const SITE_LOGO_PRESET_HEIGHTS: Readonly<Record<string, number>> = { sm: 32, md: 40, lg: 64 };
+
+/**
+ * The tallest CSS height in px a site logo image is shown at, over its base
+ * data and its breakpoint overrides: its own height_px or its height preset.
+ */
+export function siteLogoHeight(data: Record<string, unknown>, overrides: ReadonlyArray<Record<string, unknown>> = []): number {
+  const heightOf = (values: Record<string, unknown>) => {
+    const own = Number(values.height_px);
+    if (values.height_px !== undefined && values.height_px !== '' && Number.isFinite(own) && own > 0) return Math.min(240, Math.ceil(own));
+    return values.height === undefined ? 0 : SITE_LOGO_PRESET_HEIGHTS[String(values.height)] ?? 0;
+  };
+  const base = heightOf(data) || SITE_LOGO_PRESET_HEIGHTS.md!;
+  return Math.max(base, ...overrides.map(heightOf));
+}
+
 /**
  * Date format of a post card. From render version 36 a Swedish card without
  * a site date_format writes the month in full ("3 april 2027"): the short
@@ -2038,6 +2059,11 @@ function preparePostCardData(
   // drawn only on a card with a panel or one that sets its own hover colours.
   // Read the authored values before the defaults below fill them in.
   data.card_hover_box = String(data.appearance === 'card' || !!surfaceColor(data.hover_background) || !!surfaceColor(data.hover_border_color));
+  // From render version 36 hover_effect chooses the feedback; automatic is the version 34 choice.
+  data.card_hover = ['none', 'underline', 'background', 'border'].includes(String(data.hover_effect)) ? String(data.hover_effect)
+    : data.card_hover_box === 'true' ? 'box' : 'underline';
+  // From render version 36 a card without a title writes no heading (the template's section reads this).
+  data.post_card_has_title = title.trim() ? 'true' : '';
   data.hover_background = surfaceColor(data.hover_background) || 'color-mix(in srgb,var(--color-primary,currentColor) 8%,var(--card-bg,white))';
   data.hover_border_color = surfaceColor(data.hover_border_color) || 'var(--color-primary,currentColor)';
   data.hover_color = surfaceColor(data.hover_color) || 'inherit';
@@ -2072,11 +2098,6 @@ function preparePostCardData(
 
 /** Render routed content through the same block pipeline in preview and builds. */
 export function renderPageBody(options: RenderBlocksOptions, field = 'body'): string {
-  // From render version 36 hover_effect chooses the feedback; automatic is the version 34 choice.
-  data.card_hover = ['none', 'underline', 'background', 'border'].includes(String(data.hover_effect)) ? String(data.hover_effect)
-    : data.card_hover_box === 'true' ? 'box' : 'underline';
-  // From render version 36 a card without a title writes no heading (the template's section reads this).
-  data.post_card_has_title = title.trim() ? 'true' : '';
   const item = options.context?.page;
   if (field === 'body' && item?.content_mode === 'blocks' && Array.isArray(item.blocks)) {
     const html = renderBlocks(item.blocks as Block[], {
@@ -2961,6 +2982,7 @@ export function collectBlockAssets(
     if (btStyles) css.push(`/* ${id} */\n${styleElementText(versioned(btStyles))}`);
     if (resolveRenderVersion(opts?.renderVersion) >= 14 && BLOCK_TYPE_DEFAULTS_V14[id]) css.push(`/* ${id} defaults */\n${versioned(BLOCK_TYPE_DEFAULTS_V14[id])}`);
     if (resolveRenderVersion(opts?.renderVersion) >= 16 && BLOCK_TYPE_DEFAULTS_V16[id]) css.push(`/* ${id} defaults v16 */\n${versioned(BLOCK_TYPE_DEFAULTS_V16[id])}`);
+    if (resolveRenderVersion(opts?.renderVersion) >= SPACING_DEFAULTS_RENDER_VERSION && BLOCK_TYPE_DEFAULTS_V36[id]) css.push(`/* ${id} defaults v36 */\n${versioned(BLOCK_TYPE_DEFAULTS_V36[id])}`);
     if (output.script) js.push(`/* ${id} */\n${output.script}`);
   }
 
@@ -2982,7 +3004,6 @@ export function collectBlockAssets(
   // Lists whose pictures share one shape (render version 31); a list left at Original adds no CSS.
   if (usesImageShape(blocks, type => getRegistryEntry(registry, type)?.container === 'repeater', opts?.renderVersion)) css.push(`/* image shape */\n${IMAGE_SHAPE_CSS}`);
   // Today's opening hours and the like refresh in the browser; other site fields need no script.
-    if (resolveRenderVersion(opts?.renderVersion) >= SPACING_DEFAULTS_RENDER_VERSION && BLOCK_TYPE_DEFAULTS_V36[id]) css.push(`/* ${id} defaults v36 */\n${versioned(BLOCK_TYPE_DEFAULTS_V36[id])}`);
   if (used.includes('core/site_field') && usesSiteFieldClock(blocks, opts?.siteFieldValues)) {
     js.push(`/* core/site_field opening hours */\n${SITE_FIELD_CLOCK_SCRIPT}`);
   }
@@ -2993,6 +3014,7 @@ export function collectBlockAssets(
     if (used.includes('core/site_field') && usesLiveSiteField(blocks, opts?.siteFieldDefinitions)) js.push(`/* core/site_field live values */\n${SITE_FIELD_LIVE_SCRIPT}`);
   }
   if (resolveRenderVersion(opts?.renderVersion) >= 14 && css.length) css.push(`/* block defaults */\n${BLOCK_DEFAULTS_V14_CSS}`);
+  if (resolveRenderVersion(opts?.renderVersion) >= SPACING_DEFAULTS_RENDER_VERSION && css.length) css.push(`/* block defaults v36 */\n${BLOCK_DEFAULTS_V36_CSS}`);
   // From render version 14 platform block CSS is one layer; an author's
   // per-block CSS stays unlayered and overrides it like site CSS does.
   if (usesCascadeLayers(opts?.renderVersion) && css.length) css.splice(0, css.length, platformLayer('blocks', css.join('\n\n'), opts?.renderVersion));
@@ -3014,7 +3036,6 @@ export function collectBlockAssets(
   // of the org that owns the site, because preview HTML renders on the
   // portal's own origin next to the session cookie. See render-preview.ts.
   if (opts?.includeScripts !== false) {
-  if (resolveRenderVersion(opts?.renderVersion) >= SPACING_DEFAULTS_RENDER_VERSION && css.length) css.push(`/* block defaults v36 */\n${BLOCK_DEFAULTS_V36_CSS}`);
     for (const { block, code } of collectInstanceScripts(blocks, registry)) {
       const bid = sanitizeCssId(block.id);
       const bt = getRegistryEntry(registry, block.type);

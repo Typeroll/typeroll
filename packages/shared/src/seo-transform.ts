@@ -18,7 +18,7 @@
 import type { Media, MediaVariant } from '@typeroll/shared';
 import { Parser } from 'htmlparser2';
 import { efficientImageVariants, verifiedImageByteCost } from './image-variant-selection.js';
-import { BACKGROUND_VARIANTS_RENDER_VERSION, LIBRARY_ALT_MARKER } from './render-version.js';
+import { BACKGROUND_VARIANTS_RENDER_VERSION, LIBRARY_ALT_MARKER, SITE_LOGO_HEIGHT_ATTRIBUTE } from './render-version.js';
 
 interface MediaLookupEntry {
   width?: number;
@@ -145,6 +145,12 @@ export interface TransformOptions {
    * high-priority slot from the body's first image.
    */
   leadingImage?: boolean;
+  /**
+   * Which part of the page chrome this markup is. A site logo image
+   * (render version 36) loads first with high priority in the header and
+   * lazily in the footer.
+   */
+  chrome?: 'header' | 'footer';
   /** Saved body fragments may later follow a template hero. Keep responsive
    * metadata, but assign automatic loading/priority only to the composed page. */
   deferImageLoading?: boolean;
@@ -310,9 +316,19 @@ function transformActiveBodyForSeo(html: string, lookup: MediaLookup, opts: Tran
     const insidePicture = lastOpen > lastClose;
 
     const attrs = parseAttrs(attrsRaw);
+    // A site logo image (render version 36) carries its displayed height:
+    // it is never the largest paint, and asks for a file of its own width.
+    const siteLogo = SITE_LOGO_HEIGHT_ATTRIBUTE in attrs;
+    const logoHeight = Number(attrs[SITE_LOGO_HEIGHT_ATTRIBUTE]);
+    delete attrs[SITE_LOGO_HEIGHT_ATTRIBUTE];
+    if (siteLogo && !opts.deferImageLoading && opts.chrome === 'header') {
+      if (!('loading' in attrs)) attrs.loading = 'eager';
+      if (!('fetchpriority' in attrs)) attrs.fetchpriority = 'high';
+    }
+    if (siteLogo && !opts.deferImageLoading && opts.chrome === 'footer' && !('loading' in attrs)) attrs.loading = 'lazy';
     // Logos and small icons are never the largest paint; they keep their
     // own loading and do not use up the leading slots.
-    const candidate = isLcpCandidate(attrs, html, offset);
+    const candidate = !siteLogo && isLcpCandidate(attrs, html, offset);
     const index = candidate ? imgIndex++ : Infinity;
     // Only the first visual image is the likely largest paint. Every later
     // image loads lazily: an eager second image (a banner after a short
@@ -366,7 +382,7 @@ function transformActiveBodyForSeo(html: string, lookup: MediaLookup, opts: Tran
         // The first image is the largest paint and loads eagerly, so it cannot
         // use `auto`. Without a layout estimate, ask for the full viewport width:
         // it is then sharp on any screen and density, for a few extra kB once.
-        const fallback = opts.defaultSizes ?? (isLeading ? LEADING_IMAGE_SIZES : DEFAULT_IMAGE_SIZES);
+        const fallback = siteLogoSizes(siteLogo ? logoHeight : 0, meta) ?? opts.defaultSizes ?? (isLeading ? LEADING_IMAGE_SIZES : DEFAULT_IMAGE_SIZES);
         // Layout estimates and defaults alike get `auto`; it is removed again
         // below unless the image is lazy with known width and height.
         const sizes = layoutSizes(attrs.sizes ?? fallback);
@@ -395,7 +411,7 @@ function transformActiveBodyForSeo(html: string, lookup: MediaLookup, opts: Tran
         const variant = `${opts.cfImageOrigin!.replace(/\/$/, '')}/cdn-cgi/image/width=${w},format=auto/${src.slice(opts.cfImageOrigin!.length).replace(/^\//, '')}`;
         return `${variant} ${w}w`;
       }).join(', ');
-      const sizes = attrs.sizes ?? layoutSizes(opts.defaultSizes ?? DEFAULT_IMAGE_SIZES);
+      const sizes = attrs.sizes ?? layoutSizes(siteLogoSizes(siteLogo ? logoHeight : 0, lookup.byUrl.get(src)) ?? opts.defaultSizes ?? DEFAULT_IMAGE_SIZES);
       return `<picture><source type="image/webp" srcset="${escapeAttr(srcset)}" sizes="${escapeAttr(sizes)}" />${rebuilt}</picture>`;
     }
 
@@ -519,6 +535,12 @@ export function leadingBackgroundPreloads(html: string | null | undefined, looku
  * width the image is actually rendered at, whatever block or custom block type
  * places it, and the rest of the list is the fallback for browsers that do not.
  */
+/** The `sizes` of a site logo image shown `height` CSS px tall: its width at that height. */
+function siteLogoSizes(height: number, meta: { width?: number; height?: number } | undefined): string | undefined {
+  if (!(height > 0) || !meta?.width || !meta.height) return undefined;
+  return `${Math.ceil(height * meta.width / meta.height)}px`;
+}
+
 function layoutSizes(fallback: string): string {
   return /^\s*auto\b/i.test(fallback) ? fallback : `auto, ${fallback}`;
 }

@@ -153,9 +153,9 @@ async function responsiveImages(html: string, orgId: string, siteId: string, tok
     // As published: only the body's backgrounds take their smaller versions, and their style goes in the head.
     const main = body ? takeBackgroundVariantStyle(transformBodyForSeo(html.slice(body.start, body.end), lookup, { defaultSizes: imageSizes, renderVersion })) : { html: '', style: '' };
     const out = body
-      ? withHeadStyle(transformBodyForSeo(html.slice(0, body.start), lookup, { leadingImage: false }), main.style)
+      ? withHeadStyle(transformBodyForSeo(html.slice(0, body.start), lookup, { leadingImage: false, chrome: 'header' }), main.style)
         + main.html
-        + transformBodyForSeo(html.slice(body.end), lookup, { leadingImage: false })
+        + transformBodyForSeo(html.slice(body.end), lookup, { leadingImage: false, chrome: 'footer' })
       : transformBodyForSeo(html, lookup, { leadingImage: !priority.document, renderVersion });
     return withPageImagePreconnect(out, pageUrl);
   };
