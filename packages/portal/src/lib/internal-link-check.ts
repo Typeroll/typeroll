@@ -197,8 +197,10 @@ export function linkReport(content: LinkContent, options: { includeLinks?: boole
   for (const partial of partials.filter((entry) => entry.status === 'published')) {
     sources.push({ label: `partial:${partial.id}`, parts: [bodyPart(partial)], basePath: '/', live: true });
   }
+  // A publication carries only the templates its Pages and facet routes use (static-publication.mjs).
+  const usedTemplates = new Set([...livePages.map(page => page.template), ...contentTypes.flatMap(type => (type.facets ?? []).map(facet => facet.template))].filter(Boolean));
   for (const template of templates.filter((entry) => entry.status === 'published')) {
-    sources.push({ label: `template:${template.id}`, parts: [{ value: template.blocks, field: 'blocks' }], basePath: '/', live: true });
+    sources.push({ label: `template:${template.id}`, parts: [{ value: template.blocks, field: 'blocks' }], basePath: '/', live: usedTemplates.has(template.id) });
   }
   // Menu addresses are checked like any other href; page items below.
   for (const menu of menus) sources.push({ label: `menu:${menu.id}`, parts: [{ value: urlItems(menu.items), field: 'items' }], basePath: '/', live: true });

@@ -119,6 +119,15 @@ describe('link checks agree before and after the build', () => {
     expect(links.issues.map(issue => [issue.code, issue.severity])).toEqual([['link_target_missing', 'warning']]);
   });
 
+  it('a template blocks only when a published Page uses it, as only those are published', () => {
+    const template = { id: 'article', name: 'Article', status: 'published', blocks: [{ id: 't1', type: 'core/button', data: { href: '/gone/', label: 'Gone' } }] };
+    const report = (pages: Page[]) => publicationLinkReport({ host: 'www.example.com', site, resolved: { ...content(pages), pageTemplates: [template] as never } });
+    const pages = [page('home', '/', '<h1>Home</h1>'), page('history', '/history', '<h1>History</h1>')];
+    expect(report(pages).error_count).toBe(0);
+    expect(report([pages[0], { ...pages[1], template: 'article' } as Page]).issues.filter(issue => issue.severity === 'error').map(issue => [issue.from, issue.block_id, issue.field]))
+      .toEqual([['template:article', 't1', 'href']]);
+  });
+
   it('the importer reports malformed URLs in a written page with block and field, without rewriting them', () => {
     const written = { id: 'news-1', title: 'News', path: '/news/1/', content_mode: 'blocks' as const, blocks: [
       { id: 'p1', type: 'core/prose', data: { html: '<p><a href="http:// www.example.com">Partner</a></p>' } },
