@@ -103,3 +103,24 @@ export function transientFailureCode(stage, code, diagnostic) {
   if (stage === 'artifact' && code === 'build_failed' && TIMED_OUT.test(diagnostic?.cause ?? '')) return 'transfer_timeout';
   return mediaFailureCode(stage, code, diagnostic);
 }
+
+/**
+ * How the renderer ended, for engines from before Core 0.3.130 that report a
+ * renderer failure only as `build_process_exit_<n>`. Frozen renderers print
+ * `TYPEROLL_BUILD_FAILURE {step, outcome, ...}` (and the executor of a
+ * current engine reads it, stepFailureCode); the coordinator reads the same
+ * line from the step's diagnostic, so a render that ran out of time on an
+ * older engine is reported as `build_render_timeout` with its advice instead
+ * of "exited with code 1".
+ */
+export function rendererFailureCode(stage, code, diagnostic) {
+  if (stage !== 'rendering' || !/^build_process_exit_\d+$/.test(code)) return code;
+  const marker = [diagnostic?.cause ?? '', ...(diagnostic?.lines ?? [])].map(line => String(line).match(/TYPEROLL_BUILD_FAILURE (\{[^\n]*\})/)?.[1]).filter(Boolean).at(-1);
+  if (!marker) return code;
+  try {
+    const failure = JSON.parse(marker);
+    const step = failure?.step === 'validation' ? 'validation' : 'render';
+    if (['timeout', 'out_of_memory', 'killed'].includes(failure?.outcome)) return `build_${step}_${failure.outcome}`;
+  } catch { /* A cut-off line names nothing. */ }
+  return code;
+}

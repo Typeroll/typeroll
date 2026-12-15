@@ -8,7 +8,9 @@ import { engineConfigurationPath, buildInputPath, renderCachePath } from '../../
 import { enginePath } from '../../lib/builds/cloudflare';
 import { runnerRequest } from '../../lib/builds/runner-http';
 import { encodeSource, sha256, BUILD_PROTOCOL, BUILD_RUNTIME } from '../../lib/builds/contract.mjs';
-import { buildTimeProgress, renderProgress } from '../../lib/builds/public-progress';
+import { buildTimeProgress, renderProgress, renderRecovery } from '../../lib/builds/public-progress';
+import { buildFailureMessage } from '../../lib/builds/failure-message';
+import { rendererFailureCode } from '../../lib/builds/diagnostics.mjs';
 import { buildAttemptParts } from '../../lib/builds/activity';
 
 const storage = vi.hoisted(() => ({ objects: new Map<string, Buffer>(), grants: vi.fn(async (key: string, write = false) => `https://storage.invalid/${key}?write=${write}`) }));
@@ -137,4 +139,95 @@ it('shows the run limit and the last render plan in progress', () => {
   expect(buildTimeProgress({ render_plan: { ...plan, decision: 'render', portion: null, at }, runner: { type: 'agent', agent_id: 'a', name: 'Mac' } }, 'cloudflare')).toMatchObject({ provider: 'agent', run_limit_ms: null, fits: true });
   expect(buildTimeProgress({ render_plan: { ...plan, decision: 'render', portion: null, at } }, 'github')).toMatchObject({ provider: 'github', run_limit_ms: 15 * 60_000 });
   expect(renderProgress({})).toBeNull();
+});
+
+const timeout = { code: 'build_render_timeout', stage: 'rendering', diagnostic: { cause: 'Error: Static renderer build failed: Astro did not finish rendering 2043 pages within its time limit (586 s, stopped after 586 s).',
+  lines: ['TYPEROLL_BUILD_FAILURE {"step":"astro","outcome":"timeout","elapsed_ms":586000,"limit_ms":586000,"pages":2043}'] } };
+const incidentPlan = { pages: 2043, remaining: 2043, ms_per_page: 335, rate_source: 'measured', estimate_ms: 684405, available_ms: 769000, fresh_run_ms: 769000, decision: 'render', portion: null };
+
+it('queues a render that ran out of time again in portions, then halves the portion, within the attempt limit', async () => {
+  const { key } = await prepare();
+  const first = await claim();
+  // The incident: the run planned to render everything at 335 ms a page and ran out of time.
+  await request('render-checkpoint', first.token, { key, lease_id: first.lease_id, mode: 'plan', plan: incidentPlan });
+  const before = await taskOf(key);
+  expect((await request('fail', first.token, { key, lease_id: first.lease_id, ...timeout })).status).toBe(200);
+  const queued = await taskOf(key);
+  expect(queued).toMatchObject({ status: 'queued', error_code: 'rendering_build_render_timeout', render_batching_forced: true, render_timeouts: 1, render_rate_floor: 670 });
+  expect(queued.deadline).toBeGreaterThanOrEqual(before.deadline);
+  expect(renderRecovery(queued)).toMatchObject({ forced_batching: true, render_timeouts: 1, ms_per_page_floor: 670 });
+
+  // Every engine with checkpoints (also 0.3.130) now renders a portion at twice the rate: render_progress before any checkpoint, and the rate floor.
+  const second = await claim();
+  expect(second.render_progress).toEqual({ remaining: 2043, routes: null });
+  expect(second.render_rate).toEqual({ ms_per_page: 670, mode: 'full', after_timeout: true });
+  expect(second.render_batching).toBeUndefined();
+  // That portion ran out of time too: the next one is half again.
+  await request('render-checkpoint', second.token, { key, lease_id: second.lease_id, mode: 'plan', plan: { ...incidentPlan, ms_per_page: 670, rate_source: 'render_timeout', decision: 'batch', portion: 874 } });
+  await request('fail', second.token, { key, lease_id: second.lease_id, ...timeout });
+  expect(await taskOf(key)).toMatchObject({ status: 'queued', render_timeouts: 2, render_rate_floor: 1340 });
+  const third = await claim();
+  expect(third.render_rate).toEqual({ ms_per_page: 1340, mode: 'full', after_timeout: true });
+  expect(buildAttemptParts(await taskOf(key))).toEqual({ media_continuations: 0, retries: 2 });
+  // The attempt limit still bounds it.
+  await request('render-checkpoint', third.token, { key, lease_id: third.lease_id, mode: 'plan', plan: { ...incidentPlan, ms_per_page: 1340, decision: 'batch', portion: 437 } });
+  await request('fail', third.token, { key, lease_id: third.lease_id, ...timeout });
+  expect(await taskOf(key)).toMatchObject({ status: 'failed', error_code: 'rendering_build_render_timeout', render_timeouts: 2 });
+});
+
+it('forces batching once: a forced run that still rendered everything fails', async () => {
+  const { key } = await prepare();
+  const first = await claim();
+  await request('render-checkpoint', first.token, { key, lease_id: first.lease_id, mode: 'plan', plan: incidentPlan });
+  await request('fail', first.token, { key, lease_id: first.lease_id, ...timeout, code: 'build_validation_timeout' });
+  expect(await taskOf(key)).toMatchObject({ status: 'queued', render_batching_forced: true });
+  const second = await claim();
+  // A renderer without portions planned to render everything again.
+  await request('render-checkpoint', second.token, { key, lease_id: second.lease_id, mode: 'plan', plan: { ...incidentPlan, ms_per_page: 670 } });
+  await request('fail', second.token, { key, lease_id: second.lease_id, ...timeout });
+  expect(await taskOf(key)).toMatchObject({ status: 'failed', render_timeouts: 1 });
+});
+
+it('fails a render that ran out of time as before without render checkpoints', async () => {
+  const { key } = await prepare();
+  const old = await (await request('claim', runnerToken, { protocol: 1, render_cache: true })).json();
+  // An engine from before 0.3.130 reports the renderer's timeout only as exit 1; its failure asks for an engine update.
+  await request('fail', old.token, { key, lease_id: old.lease_id, ...timeout, code: 'build_process_exit_1' });
+  const failed = await taskOf(key);
+  expect(failed).toMatchObject({ status: 'failed', error_code: 'rendering_build_render_timeout' });
+  expect(failed.render_batching_forced).toBeUndefined();
+  expect(buildFailureMessage(failed.error_code!)).toMatch(/update it in Publishing → Builds/);
+});
+
+it('fails a render that ran out of time after batching stopped', async () => {
+  const { key } = await prepare();
+  await getStore().updateDoc(`${buildTasksPath(org)}/${key}`, { render_batching_disabled: true });
+  const run = await claim();
+  await request('fail', run.token, { key, lease_id: run.lease_id, ...timeout });
+  expect(await taskOf(key)).toMatchObject({ status: 'failed', error_code: 'rendering_build_render_timeout' });
+});
+
+it('does not retry other renderer failures or other stages', async () => {
+  const { key } = await prepare();
+  const first = await claim();
+  await request('fail', first.token, { key, lease_id: first.lease_id, ...timeout, code: 'build_render_killed' });
+  expect(await taskOf(key)).toMatchObject({ status: 'failed', error_code: 'rendering_build_render_killed' });
+  expect(renderRecovery(await taskOf(key))).toBeNull();
+});
+
+it('asks for an engine update when a render ran out of time and was not retried', () => {
+  // What is left after automatic retries, or on an engine without render checkpoints: update the engine.
+  expect(buildFailureMessage('rendering_build_render_timeout')).toMatch(/older than Core 0\.3\.130, update it in Publishing → Builds/);
+  expect(buildFailureMessage('rendering_build_validation_timeout')).toMatch(/older than Core 0\.3\.130, update it/);
+});
+
+it('recognizes the renderer report of an engine that only says exit 1', () => {
+  const lines = ['TYPEROLL_BUILD_FAILURE {"step":"astro","outcome":"timeout","elapsed_ms":586000,"limit_ms":586000,"pages":2043}', 'Error: Static renderer build failed: Astro did not finish rendering 2043 pages'];
+  expect(rendererFailureCode('rendering', 'build_process_exit_1', { cause: lines[1], lines })).toBe('build_render_timeout');
+  expect(rendererFailureCode('rendering', 'build_process_exit_1', { cause: null, lines: [lines[0].replace('astro', 'validation')] })).toBe('build_validation_timeout');
+  // Only the renderer's own exit in the rendering stage; other codes and stages are unchanged.
+  expect(rendererFailureCode('rendering', 'build_process_exit_1', { cause: 'Error: nope', lines: ['Error: nope'] })).toBe('build_process_exit_1');
+  expect(rendererFailureCode('rendering', 'build_process_timeout', { cause: null, lines })).toBe('build_process_timeout');
+  expect(rendererFailureCode('media', 'build_process_exit_1', { cause: null, lines })).toBe('build_process_exit_1');
+  expect(rendererFailureCode('rendering', 'build_process_exit_1', { cause: null, lines: ['TYPEROLL_BUILD_FAILURE {"step":"astro","outc'] })).toBe('build_process_exit_1');
 });
