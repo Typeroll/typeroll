@@ -388,6 +388,7 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'An Image block without a picture, for example bound to an empty field, renders nothing. Before, it wrote an <img> without a source, which browsers show as a broken image.',
       'A condition (Show if, and a site\'s own conditional block types) may write a value as a binding, {{props.logo}} or {{item.logo}}, and a site\'s conditional block type uses the default of its condition field. Before, such a condition was always false, so the blocks inside never showed.',
       'A hero\'s aspect ratio set per screen width shapes its image beside or above the text, as the phone value already did, and the whole hero only behind a full image. Before, a wider screen\'s ratio applied to the whole section, so a split hero was cut off or padded out.',
+      'A grid list (List, Logo cloud) takes a minimum item width (min_item_width_px): a narrow column or screen shows fewer columns once items would be narrower. Without it the default for the item block applies as before.',
     ],
   },
 ];
@@ -450,6 +451,13 @@ export const REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION = 36;
  * Before, a wider screen's ratio applied to the whole section.
  */
 export const HERO_RESPONSIVE_ASPECT_RENDER_VERSION = 36;
+
+/**
+ * Render version where a grid list (core/repeater, core/logo_cloud) takes
+ * its own minimum item width, `min_item_width_px`, instead of the default
+ * for its item block.
+ */
+export const LIST_MIN_ITEM_WIDTH_RENDER_VERSION = 36;
 
 /**
  * Render version from which a form fetches a per-page-view ticket, runs

@@ -705,6 +705,12 @@ under a row of three. The items keep equal widths from `cols` (and
 `last_row: "start"` turns that off, and `logo_height_px` sets the height of
 its logos.
 
+Each item of a grid keeps a minimum width, so a narrow column or screen shows
+fewer columns instead of slivers: 10rem by default, 7rem for logos and 14rem
+for cards. From render version 36, `min_item_width_px` on a repeater or
+`core/logo_cloud` sets that minimum for the list, for example `220` for cards
+that need more room or `120` for small logos.
+
 ### Template/\* family (dynamic context)
 
 These read from the render context (`page`/`site`/`item`) rather than from authored block data. Used inside Page templates so a blog template can render every post with its own title without per-post copy.

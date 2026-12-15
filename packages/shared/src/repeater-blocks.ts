@@ -8,7 +8,7 @@ import { pixels } from './presentation-fields.js';
 // with curated defaults — see `BlockType.expand_to`.
 
 import type { BlockType, FieldDefinition } from './types.js';
-import { blockOutputForVersion, EMPTY_BLOCKS_HIDDEN_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, EMPTY_BLOCKS_HIDDEN_RENDER_VERSION, LIST_MIN_ITEM_WIDTH_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION } from './render-version.js';
 import { LIST_LIVE_FIELD } from './live-list.js';
 import { LIST_DATE_FIELDS, LIST_FILTER_FIELDS } from './list-view.js';
 import { CAROUSEL_RUNTIME, CAROUSEL_RUNTIME_V14 } from './block-media.js';
@@ -97,6 +97,7 @@ const repeater: BlockType = {
     // short last row, other grids start it at the left.
     { name: 'last_row', type: 'select', label: 'Last row alignment', options: ['start', 'center'], min_render_version: 16 },
     { ...pixels('logo_height_px', 'Logo height (px)', 16, 240), min_render_version: 16 },
+    { ...pixels('min_item_width_px', 'Minimum item width (px)', 40, 960), min_render_version: LIST_MIN_ITEM_WIDTH_RENDER_VERSION, help: 'In a grid, each item is at least this wide, so a narrow screen or column shows fewer columns. Empty keeps the default for the item block.' },
     // Render version 31: every item's picture cropped to one shape (image-shape.ts).
     IMAGE_SHAPE_FIELD,
 
@@ -263,6 +264,7 @@ const logoCloud: BlockType = {
     { name: 'layout', type: 'select', label: 'Layout', options: ['grid', 'marquee'], option_labels: ['Grid', 'Moving row'], default: 'grid', min_render_version: 14, help: 'A moving row scrolls the logos slowly sideways, pauses on hover, focus and its pause button, and stands still for visitors who prefer reduced motion.' },
     { name: 'last_row', type: 'select', label: 'Last row alignment', options: ['start', 'center'], default: 'center', min_render_version: 16, help: 'Center puts a short last row in the middle, for example one card under a row of three.' },
     { ...pixels('logo_height_px', 'Logo height (px)', 16, 240), min_render_version: 16 },
+    { ...pixels('min_item_width_px', 'Minimum item width (px)', 40, 960), min_render_version: LIST_MIN_ITEM_WIDTH_RENDER_VERSION, help: 'In a grid, each item is at least this wide, so a narrow screen or column shows fewer columns. Empty keeps the default for the item block.' },
   ],
   origin: 'core',
   created_at: ISO_EPOCH,
@@ -565,6 +567,14 @@ repeater.render_versions.push({ from: READABLE_TEXT_RENDER_VERSION, styles: repe
 // fills in later shows as soon as it has items.
 repeater.render_versions.push({ from: EMPTY_BLOCKS_HIDDEN_RENDER_VERSION, styles: `${blockOutputForVersion(repeater, EMPTY_BLOCKS_HIDDEN_RENDER_VERSION - 1).styles}
 [data-block="repeater"]:not([data-block-id]):not(:has(> :not(.tr-carousel-track), > .tr-carousel-track > *)) { display: none; }` });
+
+// Render version 36: a grid list's own minimum item width (min_item_width_px)
+// replaces the default for its item block (10rem, 7rem for logos, 14rem for
+// cards), and a logo grid's minimum logo width. The rules outrank those
+// defaults (block-defaults.ts), which come after the block's own styles.
+repeater.render_versions.push({ from: LIST_MIN_ITEM_WIDTH_RENDER_VERSION, styles: `${blockOutputForVersion(repeater, LIST_MIN_ITEM_WIDTH_RENDER_VERSION - 1).styles}
+[data-block="repeater"][data-layout="grid"][data-layout][style*="--min_item_width_px:"] { --min-item:var(--min_item_width_px); }
+[data-block="repeater"][data-layout="grid"][style*="--min_item_width_px:"] > [data-block="logo_item"]:not(#\\#) { min-inline-size:min(100%, var(--min_item_width_px)); }` });
 
 export const REPEATER_BLOCK_TYPES: readonly BlockType[] = [
   repeater,

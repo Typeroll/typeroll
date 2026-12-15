@@ -185,3 +185,26 @@ describe('hero aspect ratio per screen width (render version 36)', () => {
     expect(css(35)).not.toContain('--hero-aspect');
   });
 });
+
+describe('minimum item width of a grid list (render version 36)', () => {
+  const list = (type: string, extra: Record<string, unknown> = {}): Block => ({ id: 'm1', type, data: {
+    source_type: 'static', item_block: 'core/logo_item', items: [{ src: '/a.png' }], ...extra } });
+
+  it('passes the width to every list root and outranks the item block default', () => {
+    const html = render(list('core/repeater', { min_item_width_px: 220 }), 36);
+    expect(html).toMatch(/<div data-block="repeater"[^>]*--min_item_width_px:220px/);
+    expect(html).toMatch(/<div data-block="repeater"[^>]*data-min-item-width-px/);
+    const css = collectBlockAssets([list('core/repeater', { min_item_width_px: 220 })], registry, { renderVersion: 36 }).css;
+    expect(css).toContain('[data-block="repeater"][data-layout="grid"][data-layout][data-min-item-width-px] { --min-item:var(--min_item_width_px); }');
+    expect(css).toContain('> [data-block="logo_item"]:not(#\\#) { min-inline-size:min(100%, var(--min_item_width_px)); }');
+  });
+
+  it('works on a logo cloud', () => {
+    expect(render(list('core/logo_cloud', { logos: [{ src: '/a.png' }], min_item_width_px: 160 }), 36)).toContain('--min_item_width_px:160px');
+  });
+
+  it('is ignored before render version 36 and leaves lists without it unchanged', () => {
+    expect(render(list('core/repeater', { min_item_width_px: 220 }), 35)).not.toContain('min_item_width');
+    expect(render(list('core/repeater'), 36)).not.toContain('min_item_width');
+  });
+});
