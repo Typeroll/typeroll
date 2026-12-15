@@ -16,6 +16,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import pacing
 import trlib
 
 LIMIT = 24 * 1024 * 1024
@@ -36,7 +37,8 @@ def short_name(url, limit=60):
 
 def fetch(url, folder):
     path = Path(folder) / short_name(url)
-    request = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (compatible; TyperollMigration/1.0)'})
+    request = urllib.request.Request(url, headers={'User-Agent': pacing.user_agent()})
+    pacing.pace(url)
     with urllib.request.urlopen(request, timeout=120) as response, path.open('wb') as out:
         size = 0
         while chunk := response.read(1024 * 1024):

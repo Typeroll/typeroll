@@ -46,6 +46,13 @@ a few pages first. Run large crawls, media copies and full-site checks in a
 cloud session (Claude Code on the web, Codespaces, CI). Do the same for your
 own crawling or copying of the old site.
 
+The tools also say what they are. The Python checks send
+`Mozilla/5.0 (compatible; Typeroll-Starter/1.0; +https://typeroll.com/docs/)`,
+and the browser adds `Typeroll-Starter/1.0` to its own identity. Set
+`TYPEROLL_USER_AGENT` to replace it, for example with your team's name and a
+contact address. Some firewalls refuse a bare or disguised identity; if a site
+refuses, follow "Read the old site politely" in `typeroll-migrate-sources`.
+
 ## Migration
 
 The migrating agent reads, decides and builds. These scripts fetch material, write

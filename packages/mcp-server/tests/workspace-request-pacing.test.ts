@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { execFile, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { promises as fs } from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -67,6 +69,22 @@ describe('browser.cjs request profile', () => {
     expect(response.status()).toBe(200);
     expect(calls).toHaveLength(3);
   });
+
+  it('reads with an honest identity: the browser identity plus the starter, set once per page', async () => {
+    const headers: Record<string, string>[] = [];
+    const page = {
+      evaluate: async () => 'Mozilla/5.0 (X11) HeadlessChrome/150.0 Safari/537.36',
+      setExtraHTTPHeaders: async (value: Record<string, string>) => { headers.push(value); },
+      goto: async () => ({ status: () => 200, headers: () => ({}) }),
+    };
+    await qa.navigate(page, 'http://127.0.0.1:9/identity-a/');
+    await qa.navigate(page, 'http://127.0.0.1:9/identity-b/');
+    expect(headers).toEqual([{ 'User-Agent': 'Mozilla/5.0 (X11) HeadlessChrome/150.0 Safari/537.36 Typeroll-Starter/1.0 (+https://typeroll.com/docs/)' }]);
+    const own: Record<string, string>[] = [];
+    await qa.identify({ ...page, setExtraHTTPHeaders: async (value: Record<string, string>) => { own.push(value); } },
+      { TYPEROLL_USER_AGENT: ' Example team migration (contact: web@example.com) ' });
+    expect(own).toEqual([{ 'User-Agent': 'Example team migration (contact: web@example.com)' }]);
+  });
 });
 
 describe.skipIf(!hasPython)('pacing.py request profile', () => {
@@ -109,8 +127,10 @@ print(json.dumps([round(s, 3) for s in slept]))`);
 
   it('check_url_parity.fetch honours a 429 Retry-After on loopback and announces the profile once', async () => {
     let hits = 0;
-    const server = http.createServer((_request, response) => {
+    const agents: (string | undefined)[] = [];
+    const server = http.createServer((request, response) => {
       hits += 1;
+      agents.push(request.headers['user-agent']);
       if (hits === 1) response.writeHead(429, { 'Retry-After': '0' }).end();
       else response.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok');
     });
@@ -123,9 +143,34 @@ status, location, body = check_url_parity.fetch('http://127.0.0.1:${port}/')
 print(json.dumps([status, body.decode()]))`, { TYPEROLL_REQUEST_PROFILE: 'cloud' });
       expect(JSON.parse(out)).toEqual([200, 'ok']);
       expect(hits).toBe(2);
+      expect(agents).toEqual(Array(2).fill('Mozilla/5.0 (compatible; Typeroll-Starter/1.0; +https://typeroll.com/docs/)'));
       expect(err.match(/Request profile: cloud/g)).toHaveLength(1);
     } finally {
       server.close();
+    }
+  });
+
+  it('media_fit.fetch is paced and sends the identity, which TYPEROLL_USER_AGENT replaces', async () => {
+    const agents: (string | undefined)[] = [];
+    const server = http.createServer((request, response) => {
+      agents.push(request.headers['user-agent']);
+      response.writeHead(200, { 'Content-Type': 'image/png' }).end('png');
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'tr-media-fit-'));
+    try {
+      const { port } = server.address() as { port: number };
+      const code = `
+import media_fit
+print(json.dumps(media_fit.fetch('http://127.0.0.1:${port}/a/picture.png', ${JSON.stringify(folder)}).read_text()))`;
+      const plain = await python(code, { TYPEROLL_REQUEST_PROFILE: 'cloud' });
+      const own = await python(code, { TYPEROLL_REQUEST_PROFILE: 'cloud', TYPEROLL_USER_AGENT: 'Example team migration' });
+      expect([JSON.parse(plain.out), JSON.parse(own.out)]).toEqual(['png', 'png']);
+      expect(plain.err).toMatch(/Request profile: cloud/);
+      expect(agents).toEqual(['Mozilla/5.0 (compatible; Typeroll-Starter/1.0; +https://typeroll.com/docs/)', 'Example team migration']);
+    } finally {
+      server.close();
+      await fs.rm(folder, { recursive: true, force: true });
     }
   });
 });

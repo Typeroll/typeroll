@@ -102,6 +102,9 @@ Crawl and copy slowly on your own computer: an ISP, router or DNS resolver can
 throttle or block many rapid requests to the old site. Fetch a few pages at a
 time with pauses, back off on 429/503, and prefer a cloud session (Claude Code on
 the web, Codespaces) for large crawls and media copies. See scripts/README.md.
+Read with an honest identity and save each page once; before you conclude that
+the old site is closed, follow "Read the old site politely" in
+typeroll-migrate-sources.
 
 Discard HTML comments before extracting text, resolve relative links against
 the source, and keep an explicit old URL map. Do not redirect deleted content

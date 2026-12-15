@@ -8,11 +8,9 @@ import urllib.request
 import pacing
 import trlib
 
-UA = 'Typeroll-Starter-QA/1.0 (+https://typeroll.com/docs/)'
-
 
 def fetch(url, method='GET'):
-    request = urllib.request.Request(url, method=method, headers={'User-Agent': UA})
+    request = urllib.request.Request(url, method=method, headers={'User-Agent': pacing.user_agent()})
     attempt = 0
     while True:
         # Paced per host; 429/5xx and network errors get a bounded, backed-off retry.

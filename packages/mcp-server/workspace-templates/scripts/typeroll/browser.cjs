@@ -55,8 +55,19 @@ async function pace(url) {
   nextStart.set(host, start + requestProfile().interval);
   if (start > now) await sleep(start - now);
 }
+// Say honestly what reads the site: the browser's own identity plus ours, or TYPEROLL_USER_AGENT.
+const IDENTITY = 'Typeroll-Starter/1.0 (+https://typeroll.com/docs/)';
+const identified = new WeakSet();
+async function identify(page, env = process.env) {
+  if (identified.has(page) || typeof page.setExtraHTTPHeaders !== 'function') return;
+  const own = String(env.TYPEROLL_USER_AGENT ?? '').trim();
+  const agent = own || `${await page.evaluate(() => navigator.userAgent)} ${IDENTITY}`;
+  await page.setExtraHTTPHeaders({ 'User-Agent': agent });
+  identified.add(page);
+}
 // Paced navigation; a network error, 429 or 5xx is retried a bounded number of times with backoff.
 async function navigate(page, url, options = {}) {
+  await identify(page);
   for (let attempt = 0; ; attempt++) {
     await pace(url);
     let response, delay;
@@ -179,7 +190,7 @@ module.exports = {
   // Loaded on use, so the pacing helpers also work (and test) without Playwright.
   get chromium() { return require('playwright').chromium; },
   get webkit() { return require('playwright').webkit; },
-  launch, missingBrowser, check, open, navigate, settle, inspect, screenshot, pictures, widths, fail,
+  launch, missingBrowser, check, identify, open, navigate, settle, inspect, screenshot, pictures, widths, fail,
   selectProfile, describeProfile, requestProfile, retryAfter, retryDelay,
 };
 if (require.main === module && process.argv[2] === '--check') check().catch(error => {
