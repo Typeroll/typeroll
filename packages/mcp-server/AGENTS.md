@@ -12,8 +12,9 @@ describe_tool and separate call_read_tool/call_write_tool/call_admin_tool wrappe
 Discover the specific tool, read its schema, then call it. Use read_guide with
 sections_only=true and section=<id> rather than loading this whole guide at every
 session. Full mode retains named tools. Load only relevant recipes and app guides.
-The local agent-neutral workspace is project intent, not the generated publishing
-repository; current CMS content remains authoritative.
+The local agent-neutral workspace holds building material (routines, migration
+material, scripts, QA), not the generated publishing repository; current CMS
+content remains authoritative and editor knowledge lives in the Site notebook.
 
 **Start here for site-shaped tasks.** When the user wants to build,
 migrate, redesign, or brand a site, call `list_skills` first — the server

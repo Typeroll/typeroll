@@ -24,17 +24,30 @@ export const ignores = ['.typeroll/', '.env', '.env.*', '!.env.example', '.mcp.j
 
 export const agentInstructions = `# Working on this website
 
-Read typeroll.json, brief/site.md, brief/rules.md and decisions.md first. Read
-other brief/ files and workflows/ only when relevant. Confirm the portal, Organization,
-Site and working Version before writes. This workspace is not the generated
-publication repository. The CMS owns current content and configuration; local
-sources are proposals unless the user explicitly adopts them.
+Read typeroll.json first, then workflows/ only when relevant. Confirm the portal,
+Organization, Site and working Version before writes. This workspace is not the
+generated publication repository. The CMS owns current content and configuration;
+local sources are proposals unless the user explicitly adopts them.
+
+## Site notebook
+
+Editor knowledge is in the Site notebook on the server, not in this workspace:
+the brief, voice, confirmed rules, decisions, sources, open questions, Page notes
+and the work log. Every editor and agent of the Site reads the same notebook.
+After select_site (or on connecting), call read_site_instructions: it returns the
+agent instructions, editorial constraints, active rules, the voice document and
+an index of the notebook. Read other parts with read_notebook_document and
+list_notebook_entries, and record confirmed rules, decisions, sources and Page
+notes with add_notebook_entry, update_notebook_entry and update_notebook_document.
+Local files are for building: migration material, structure and design drafts,
+scripts and QA evidence. Never keep something an editor needs only here.
+notebook/ (from typeroll notebook pull) is a read-only snapshot for offline work.
 
 ## Guided start
 
 When the owner needs guidance or a material decision is missing, start or resume
-workflows/interview.md. Read brief/interview.md and existing answers first; ask
-one short question at a time and save progress. Do not repeat confirmed questions
+workflows/interview.md. Read the notebook and its open questions first; ask
+one short question at a time and save progress in the notebook. Do not repeat confirmed questions
 or treat silence as approval. For a complete brief, proceed directly to
 workflows/new-site.md or workflows/migration.md. All kickoff prompts live here
 in the workspace; public docs explain the flow and link to these source files.
@@ -54,8 +67,9 @@ Public documentation: https://typeroll.com/docs/llms.txt
 ## Edit and verify
 
 - Read current Pages, Content types, templates, partials and relevant block schemas.
-- Read pages/ notes before editing; follow workflows/page-notes.md for sources,
-  dated logs, external-link review and archiving. Keep internal notes out of public output.
+- Read the Page's note and open questions in the notebook before editing
+  (list_notebook_entries, kind page_note and question, with page_id); add a dated
+  log line afterward. The notebook is never published.
 - Use native editable blocks; document necessary exceptions and design decisions.
 - Configure palette/font roles and design scales in site settings. Read workflows/design.md
   before styling blocks; run lint_design_tokens and document hardcoded exceptions.
@@ -101,8 +115,8 @@ everything is. Decide the content type and template of every page before you
 create any. typeroll-migrate-sources covers APIs and exports. They are in
 .claude/skills and .agents/skills with the same text. Read tr-migration-evidence
 first; tr-migrate-wp, tr-import-url, tr-migrate-astro and tr-migrate-multisite hold the platform's rules per source.
-Record text_intent and design_intent separately as preserve or renew
-in brief/migration.md; design includes images. Ask if either is unclear. Standard blocks first, reviewed
+Record text_intent and design_intent separately as preserve or renew, as
+notebook decisions with scope migration; design includes images. Ask if either is unclear. Standard blocks first, reviewed
 custom types next, documented HTML exceptions last. Preserve or meaningfully
 redirect every old public URL. Import completion is not block reconstruction
 or launch acceptance. A migration is finished only when no media or Page has
@@ -113,10 +127,11 @@ pre-deploy and hosted QA tools. Follow workflows/design.md for layout defaults.
 
 ## Project rules and search strategy
 
-Record the owner's preferences and durable constraints in brief/rules.md; put
-approved search intent, topic coverage and URL/indexing strategy in brief/seo.md.
-These are project decisions, not CMS settings or permission to publish. If a
-request conflicts with an agreed rule, ask and record the resulting decision.
+Record the owner's confirmed rules as notebook rules with who confirmed them; put
+approved search intent, topic coverage and URL/indexing strategy in the notebook's
+seo document. These are project decisions, not CMS settings or permission to
+publish. If a request conflicts with an agreed rule, ask and record the resulting
+decision; a changed rule supersedes the old one.
 Use workflows/README.md to find the relevant routine, not load every recipe.
 
 ## Everyday requests
@@ -142,15 +157,8 @@ export const workspaceTemplates: Record<string, string> = {
   ...bundledFiles,
   'AGENTS.md': agentInstructions,
   'CLAUDE.md': 'Read and follow the project instructions:\n\n@AGENTS.md\n',
-  'README.md': `# Website workspace\n\nKeep project intent here; edit the website through Typeroll CMS.\n\n1. Read AGENTS.md. For guidance, ask your agent to start or resume workflows/interview.md. Otherwise use workflows/new-site.md or workflows/migration.md. Save confirmed goals, rules and SEO strategy in brief/; record text and design/image choices separately for migrations.\n2. Connect hosted MCP at https://app.typeroll.com/api/mcp?tools=compact.\n3. Use an Organization key to create a site, or select an existing one.\n4. Record its IDs and working version in typeroll.json. No secrets belong there.\n5. Run npx @typeroll/mcp-server doctor . (inject TYPEROLL_API_KEY privately).\n\nStart guide: https://typeroll.com/docs/getting-started/agent-workspace/\n\nUpdate the generated scaffold with npx @typeroll/mcp-server init . --update.\nEdited files are preserved and reported for manual reconciliation. Optional local\nrecipes: init . --recipes. They are reference Markdown, not automatically loaded.\n`,
-  'brief/site.md': '# Site brief\n\n## Purpose and audience\n\n## Languages and scope\n\n## Primary user journeys\n\n## Content authority and sources\n\n## Editorial constraints and forbidden internal markers\n',
-  'brief/brand.md': '# Brand\n\n## Voice and tone\n\n## Visual direction and references\n\n## Typography, colors and image policy\n\n## Desktop and mobile navigation\n\nRecord intent here; current design tokens belong in CMS settings. Choose semantic palette roles and typography/spacing steps; record deliberate hardcoded exceptions in decisions.md.\n',
-  'brief/content-model.md': '# Content model\n\n## Page plan\n\nThe pages the business needs, agreed before design work: home, about, services or products, pricing, contact, privacy policy and other legal pages, comparisons and articles as relevant. One row per page: title, path, purpose, primary search intent and status (planned, built, published).\n\n| Title | Path | Purpose | Search intent | Status |\n| --- | --- | --- | --- | --- |\n\n## Page types and routes\n\n## Fields and references\n\n## Shared templates and partials\n\n## Taxonomy and navigation\n\nUse the current CMS schema. This document describes decisions, not a second schema store.\n',
-  'brief/rules.md': "# Owner preferences and project rules\n\n## Confirmed rules\n\nRecord each rule, its scope, who approved it and the date. Separate confirmed rules from proposals.\n\n## Writing and factual accuracy\n\nVoice, terminology, prohibited claims, source requirements and legal copy that must not be rewritten.\n\n## Design and editing\n\nBrand constraints, accessibility, editable content, standard/custom blocks and documented HTML exceptions.\n\n## Operations and approval\n\nWho may approve content, publication, DNS changes and messages? Credentials stay outside this repository.\n\n## Exceptions and superseded rules\n\nLink decisions.md; do not silently override a confirmed rule. Project notes do not grant permissions beyond the user's authorization or account access.\n",
-  'brief/seo.md': "# SEO strategy\n\n## Launch basics\n\nAsk the owner early; each item is optional. Record a skipped item here with the reason. Current values live in the CMS settings.\n\n- Default share image (`default_og_image`): chosen, uploaded or created with tr-imagegen; 1200×630 PNG or JPEG. Never a generated title card.\n- Organization (`organization`): business name and logo, and official profile URLs (`same_as`).\n- Page plan: agreed in brief/content-model.md, including privacy policy and contact pages.\n- Search Console: property type (Domain or URL prefix), verification method, who has access and the date the sitemap was submitted.\n- AI crawlers (`ai_crawler_policy`): allow_all (default), no_training or block_all, and any Cloudflare zone policy that must match.\n\n## Business goals, audience, markets and languages\n\n## Search intent and topic coverage\n\nRecord research sources and dates. Distinguish evidence from assumptions; do not invent traffic or ranking forecasts.\n\n## Page roles and URL plan\n\nContent types, useful landing pages, taxonomy, internal links and routes to preserve or redirect. Avoid near-duplicate pages created only for keyword variants.\n\n## Indexing and canonical policy\n\nWhich pages should be indexable, public noindex, or private? Record deliberate canonical overrides and sitemap policy; actual values live in the CMS.\n\n## Editorial standards and structured data\n\nUnique useful copy, supported claims, descriptive titles and links, accessible image text, schema matching visible content. No fixed title length or word count is a hard SEO rule.\n\n## Measurement and review\n\nBaseline, analytics/consent decisions, measures of success and review dates. Never store credentials or private analytics exports here.\n",
-  'workflows/README.md': "# Project routines\n\nRead only the relevant routine and discover current tool schemas through MCP.\nProject files record intent; the CMS owns current content and configuration.\n\n| Task | Project context | On-demand recipe |\n| --- | --- | --- |\n| Guided start | workflows/interview.md, brief/interview.md | Ask one question at a time; resume confirmed answers |\n| New website | workflows/new-site.md, brief/site.md, brief/brand.md, brief/content-model.md | tr-new-site, tr-starter-design |\n| Migration | workflows/migration.md, brief/migration.md, qa/migration/ | The skill typeroll-migrate, with tr-migration-evidence |\n| Everyday editing | brief/rules.md, pages/ notes and the relevant Page | tr-edit-site |\n| Page notes and review | workflows/page-notes.md, pages/README.md, pages/index.md | Read before edits; update logs afterward |\n| SEO | brief/seo.md and current site settings | tr-seo |\n| New reusable block | brief/brand.md and recorded editing needs | tr-custom-blocks |\n| Verification and publication | qa/checklist.md, decisions.md | Current preview/deploy tools and publishing readiness |\n| Launch | qa/checklist.md (Launch), brief/seo.md (Launch basics) | read_site_readiness, tr-seo |\n\nAdd project-specific routines here with inputs, steps, acceptance evidence and approval boundaries. Do not copy the complete Typeroll manual or private app guides. Discover enabled app guidance with read_app_documentation. Load a recipe when needed so instructions stay current and context stays small.\n",
-  'decisions.md': '# Decisions\n\nRecord date, decision, reason, approved scope and alternatives when useful. For design-token exceptions include the source/block, fixed value, reason (e.g. white text on a photograph) and review criteria.\n',
-  'sources/README.md': '# Sources\n\nStore research references and copy proposals. Record source URLs and dates.\nPrivate extracts belong in ignored private/ or an approved external store.\nDo not treat local drafts as current CMS content or commit media libraries.\n',
+  'README.md': `# Website workspace\n\nKeep building material here: migration material, structure and design drafts, scripts and QA evidence. Edit the website through Typeroll CMS. Editor knowledge (brief, voice, rules, decisions, sources, Page notes and the work log) lives in the Site notebook on the server; agents read it with read_site_instructions and the notebook MCP tools.\n\n1. Read AGENTS.md. For guidance, ask your agent to start or resume workflows/interview.md. Otherwise use workflows/new-site.md or workflows/migration.md. Confirmed goals, rules, decisions and SEO strategy go into the notebook; for migrations, record text and design/image choices as separate decisions.\n2. Connect hosted MCP at https://app.typeroll.com/api/mcp?tools=compact.\n3. Use an Organization key to create a site, or select an existing one.\n4. Record its IDs and working version in typeroll.json. No secrets belong there.\n5. Run npx @typeroll/mcp-server doctor . (inject TYPEROLL_API_KEY privately).\n\nStart guide: https://typeroll.com/docs/getting-started/agent-workspace/\n\nUpdate the generated scaffold with npx @typeroll/mcp-server init . --update.\nEdited files are preserved and reported for manual reconciliation. Optional local\nrecipes: init . --recipes. They are reference Markdown, not automatically loaded.\n\nAn older workspace with brief/, decisions.md, sources/ or pages/ notes: run npx @typeroll/mcp-server notebook import . --dry-run, then without --dry-run, to move them to the notebook once. notebook pull . writes a read-only snapshot to notebook/ for offline agents.\n`,
+  'workflows/README.md': "# Project routines\n\nRead only the relevant routine and discover current tool schemas through MCP.\nThe CMS owns current content and configuration. The Site notebook (read_site_instructions and the notebook tools) owns the brief, voice, rules, decisions, sources and Page notes. These files hold building material.\n\n| Task | Project context | On-demand recipe |\n| --- | --- | --- |\n| Guided start | workflows/interview.md, notebook documents and open questions | Ask one question at a time; resume confirmed answers |\n| New website | workflows/new-site.md, notebook brief, voice and content_plan | tr-new-site, tr-starter-design |\n| Migration | workflows/migration.md, migration/brief.md, qa/migration/ | The skill typeroll-migrate, with tr-migration-evidence |\n| Everyday editing | Active rules and the Page's note in the notebook, and the Page | tr-edit-site |\n| Page notes and review | Notebook page_note and question entries for the Page | Read before edits; add a dated log line afterward |\n| SEO | Notebook seo document and current site settings | tr-seo |\n| New reusable block | Design rules and decisions in the notebook, workflows/design.md | tr-custom-blocks |\n| Verification and publication | qa/checklist.md, notebook decisions | Current preview/deploy tools and publishing readiness |\n| Launch | qa/checklist.md (Launch) | read_site_readiness, tr-seo |\n\nAdd project-specific routines here with inputs, steps, acceptance evidence and approval boundaries. Do not copy the complete Typeroll manual or private app guides. Discover enabled app guidance with read_app_documentation. Load a recipe when needed so instructions stay current and context stays small.\n",
 };
 
 export async function readWorkspace(dir: string): Promise<Workspace> {
@@ -168,6 +176,12 @@ export async function safeDestination(dir: string, relative: string) {
     if (stat?.isSymbolicLink()) throw new Error(`Refusing linked workspace path: ${relative}`);
   }
   return target;
+}
+
+/** The generated files' hashes from typeroll.lock.json, or none. */
+export async function readLockFiles(dir: string): Promise<Record<string, string>> {
+  try { return lockSchema.parse(JSON.parse(await fs.readFile(path.join(dir, 'typeroll.lock.json'), 'utf8'))).files; }
+  catch { return {}; }
 }
 
 export async function writeWorkspaceFiles(dir: string, templates: Record<string, string>, update: boolean) {

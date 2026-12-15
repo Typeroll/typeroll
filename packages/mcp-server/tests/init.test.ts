@@ -1,8 +1,9 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runInit, runInitCli } from '../src/init.js';
+import { LEGACY_NOTEBOOK_TEMPLATES } from '../src/legacy-workspace.js';
 import { doctor, readWorkspace, defaultWorkspace, writeWorkspaceFiles, workspaceClient, workspaceSchema, verifyWorkspaceBinding, UntrustedPortalError } from '../src/workspace.js';
 
 describe('agent-neutral workspace', () => {
@@ -34,11 +35,14 @@ describe('agent-neutral workspace', () => {
     for (const pointer of ['tr-edit-site', 'add_faq_schema', 'tr-starter-design', 'ai_not_enabled', 'tr-migration-evidence', 'tr-migrate-wp', 'tr-import-url', 'typeroll-migrate']) expect(await read('AGENTS.md')).toContain(pointer);
     expect(await read('.gitignore')).toContain('.mcp.json');
     expect(await read('.gitignore')).toContain('.env');
-    expect(await read('brief/site.md')).toContain('Editorial constraints');
-    expect(await read('brief/migration.md')).toContain('text_intent: undecided');
-    expect(await read('brief/migration.md')).toContain('design_intent: undecided');
+    // Editor knowledge lives in the Site notebook on the server, not in the workspace.
+    for (const gone of ['brief', 'decisions.md', 'sources', 'pages']) expect(await fs.readdir(dir)).not.toContain(gone);
+    for (const pointer of ['read_site_instructions', 'Site notebook', 'add_notebook_entry', 'Local files are for building']) expect(await read('AGENTS.md')).toContain(pointer);
+    expect(await read('AGENTS.md')).not.toMatch(/brief\/|decisions\.md|pages\/ notes/);
+    expect(await read('migration/brief.md')).toContain('text_intent and design_intent');
+    expect(await read('migration/brief.md')).toContain('notebook decisions');
+    expect(await read('.gitignore')).toContain('sources/private/');
     expect(await read('AGENTS.md')).toContain('workflows/interview.md');
-    expect(await read('brief/interview.md')).toContain('Status: not started');
     expect(await read('workflows/new-site.md')).toContain('Create [website]');
     expect(await read('scripts/typeroll/trlib.py')).toContain('organization_id');
     expect(await read('scripts/README.md')).toContain('check_unsaved.py');
@@ -55,20 +59,33 @@ describe('agent-neutral workspace', () => {
     expect((await readWorkspace(dir)).site_id).toBe('selected');
     expect(result.find(row => row.path === 'brief/site.md')?.action).toBe('modified');
   });
-  it('adds routines to an older workspace without replacing owner rules or SEO strategy', async () => {
-    await writeWorkspaceFiles(dir, { 'AGENTS.md': 'Previous starter' }, false);
+  it('keeps an older workspace\'s brief, decisions and Page notes and points at notebook import', async () => {
+    await writeWorkspaceFiles(dir, { 'AGENTS.md': 'Previous starter', ...Object.fromEntries(Object.entries(LEGACY_NOTEBOOK_TEMPLATES).filter(([name]) => name !== 'brief/rules.md')) }, false);
     await fs.mkdir(path.join(dir, 'brief'), { recursive: true });
     await fs.writeFile(path.join(dir, 'brief/rules.md'), 'Keep approved legal copy unchanged.');
     await fs.writeFile(path.join(dir, 'brief/seo.md'), 'Preserve our existing article URLs.');
     await fs.writeFile(path.join(dir, 'brief/interview.md'), 'Text: preserve. Design: renew. Next question: images to retain.');
-    await runInit({ dir, update: true });
+    await fs.mkdir(path.join(dir, 'pages'), { recursive: true });
+    await fs.writeFile(path.join(dir, 'pages/home.md'), '## Purpose\n\nBookings.\n');
+    await fs.writeFile(path.join(dir, 'pages/index.md'), '# Page notes index\n');
+    const result = await runInit({ dir, update: true });
     expect(await read('brief/rules.md')).toBe('Keep approved legal copy unchanged.');
     expect(await read('brief/seo.md')).toBe('Preserve our existing article URLs.');
     expect(await read('brief/interview.md')).toBe('Text: preserve. Design: renew. Next question: images to retain.');
+    // Untouched templates (brief/site.md, decisions.md, sources/README.md) stay and are not reported.
+    expect(await read('decisions.md')).toBe(LEGACY_NOTEBOOK_TEMPLATES['decisions.md']);
+    expect(result.notebook_import).toEqual(['brief/interview.md', 'brief/rules.md', 'brief/seo.md', 'pages/home.md']);
+    const logs: string[] = [];
+    const log = vi.spyOn(console, 'log').mockImplementation(text => { logs.push(String(text)); });
+    try { expect(await runInitCli([dir, '--update'])).toBe(0); } finally { log.mockRestore(); }
+    expect(logs.join('\n')).toMatch(/brief\/rules\.md.*typeroll notebook import .* --dry-run/s);
     expect(await read('workflows/migration.md')).toContain('Migrate [source URL]');
     expect(await read('workflows/migration.md')).toContain('no manual editor conversion');
     expect(await read('workflows/README.md')).toContain('tr-seo');
-    expect(await read('AGENTS.md')).toContain('brief/rules.md');
+    expect(await read('AGENTS.md')).toContain('read_site_instructions');
+  });
+  it('reports nothing to import in a new workspace', async () => {
+    expect((await runInit({ dir })).notebook_import).toBeUndefined();
   });
   it('reruns without duplicating ignore rules and keeps existing untracked agent instructions', async () => {
     await fs.writeFile(path.join(dir, 'AGENTS.md'), 'My project rules');
@@ -101,10 +118,10 @@ describe('agent-neutral workspace', () => {
   it('rejects symlink destinations before writing scaffold files', async () => {
     const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'tr-outside-'));
     try {
-      await fs.symlink(outside, path.join(dir, 'brief'));
+      await fs.symlink(outside, path.join(dir, 'workflows'));
       await expect(runInit({ dir })).rejects.toThrow(/linked/);
       expect(await fs.readdir(outside)).toEqual([]);
-      expect(await fs.readdir(dir)).toEqual(['brief']);
+      expect(await fs.readdir(dir)).toEqual(['workflows']);
     } finally { await fs.rm(outside, { recursive: true, force: true }); }
   });
   it('rejects unknown flags and unsafe credential-bearing portal config', async () => {

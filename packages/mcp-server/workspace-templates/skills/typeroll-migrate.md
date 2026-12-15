@@ -20,8 +20,9 @@ python3 scripts/typeroll/migration.py status
 
 Before you start:
 
-- Read AGENTS.md, brief/migration.md and `tr-migration-evidence` (`read_skill`).
-  Record `text_intent` and `design_intent`, each preserve or renew. Ask if unclear.
+- Read AGENTS.md, migration/brief.md and `tr-migration-evidence` (`read_skill`).
+  Record `text_intent` and `design_intent` (preserve or renew) as notebook
+  decisions. Ask if unclear.
 - `migration.py status` warns when these files are older than the Typeroll you are
   connected to. Then run `npx @typeroll/mcp-server init . --update`.
 - Read block fields from the CMS (`read_block_type`), never from a file.

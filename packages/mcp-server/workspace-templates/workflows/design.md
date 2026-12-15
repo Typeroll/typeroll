@@ -25,13 +25,13 @@ starting points, not permission to overwrite an approved design.
   current links on light/dark navigation, and all states.
 - Preserve image subjects across widths. Choose contain/original sizing when
   cropping or upscaling is not intended. Hero crop, text placement, plates,
-  corner treatment and category-page composition are project decisions in
-  brief/brand.md, not a universal design.
+  corner treatment and category-page composition are project decisions
+  recorded in the Site notebook, not a universal design.
 - After migration, check heading hierarchy, unchanged preserved text, HTML
   comments, links with ../, and the home SEO title/suffix. Shared headings and
   titles must not be duplicated in body content.
 
-Record deliberate departures in decisions.md with scope and owner approval.
+Record deliberate departures as notebook decisions with scope and owner approval.
 Use a QA round per review: method, pages/viewports, expected differences, results,
 unverified items and remaining defects. Record platform findings in
 qa/typeroll-platform-feedback.md; do not bury them in workaround CSS.
@@ -68,7 +68,7 @@ silently, and the preview does not use the published font files, so check fonts 
 published address (qa/checklist.md). `delivery: google` sends each visitor's IP
 address to Google: a privacy decision for the owner.
 
-Record deliberate exceptions in `decisions.md`, with source/block, reason and
+Record deliberate exceptions as notebook decisions, with source/block, reason and
 review criteria (for example white text on a photograph). Run `lint_design_tokens`
 before launch and after major design changes. It warns, never blocks launch.
 Use the starter's `scripts/typeroll/color_tokens.py` for an exact-match dry run;
@@ -100,4 +100,4 @@ deliberate exceptions. Do not compensate with per-card negative margins.
 Compare 375, 768 and 1280px in Site settings → Design and in a full site preview.
 After a rendering upgrade/rebuild, recheck cards, boxed headings, leading text
 and webfonts. Boxes should get their outer air from padding. Keep exceptions
-in decisions.md, and run lint_design_tokens before launch.
+as notebook decisions, and run lint_design_tokens before launch.

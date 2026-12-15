@@ -66,8 +66,10 @@ hand-crafted one-offs and migrated content (section at the end).
 
 ## Workspace and context
 
-An optional agent-neutral workspace stores the brief, decisions and QA. It does
-not create a Site or replace CMS content. See the public Agent workspace guide.
+An optional agent-neutral workspace stores building material: routines,
+migration material, scripts and QA. The brief, voice, rules, decisions, sources
+and Page notes live in the Site notebook on the server. The workspace does not
+create a Site or replace CMS content. See the public Agent workspace guide.
 For compact MCP: search_tools, describe_tool, then the appropriate read/write/admin
 wrapper. Load only the relevant guide section and recipe. Discover site apps with
 read_app_documentation when needed; do not bundle private app guides locally.
