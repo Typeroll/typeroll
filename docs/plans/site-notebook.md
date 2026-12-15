@@ -35,7 +35,7 @@ who build Sites may stay in local files:
 | Brief: purpose, audience, scope, journeys, content authority | Migration material, scripts and inventories |
 | Voice and tone, writing rules, editorial constraints | Basic site structure drafts |
 | Confirmed rules with approver and date | Design work and design exploration |
-| Decisions, work log, open questions | An agency's own routines |
+| Decisions, work log, open questions | An organization's own routines |
 | Sources and notes per Page | Industry templates and starter material |
 | Handover | Originals before they are uploaded |
 
