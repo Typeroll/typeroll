@@ -515,6 +515,15 @@ class Migration(unittest.TestCase):
         for source, expected in (('<img src="/a.jpg">', '<img>'), ('<form></form>', '<form>'), ('<div data-tr-bg="/a.jpg">x</div>', 'a background picture'), ('<custom-tag>x</custom-tag>', '<custom-tag>'), ('<iframe></iframe>', '<iframe>')):
             self.assertEqual(page_source.clean(source)[1], [expected], source)
 
+    def test_a_long_page_says_which_pictures_were_cut(self):
+        self.inventory()
+        file = migration.private() / 'pages' / f"{inventory.page_key(BASE + '/about/')}.json"
+        migration.write_json(file, {**migration.read_json(file), 'screen_problems': ['390 px: only the top 40000 of 90000 px is pictured; the text is complete']})
+        shown = page_source.describe('/about/')
+        self.assertEqual(shown['pictures_cut'], ['390 px: only the top 40000 of 90000 px is pictured; the text is complete'])
+        self.assertIn('h1: Page', shown['shows'][0])
+        self.assertNotIn('pictures_cut', page_source.describe('/'))
+
     def test_a_failed_call_says_why_without_addresses(self):
         client = trlib.Client(CONFIG)
         client.tools = {'x': {'inputSchema': {}}}

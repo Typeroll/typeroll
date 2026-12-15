@@ -249,7 +249,9 @@ def describe(path):
         lines.append(shown)
     return {'path': path, 'url': full['url'], 'look_at': pictures(full), 'title': full['title'], 'description': full['description'], 'share_image': full['share_image'],
             'published': full['published'], 'noindex': full['noindex'], 'videos': full['videos'], 'shows': lines,
-            **({'empty_lines': gaps} if gaps else {})}
+            **({'empty_lines': gaps} if gaps else {}),
+            # A long page is pictured in parts, or only its top; its text under `shows` is complete.
+            **({'pictures_cut': full['screen_problems']} if full.get('screen_problems') else {})}
 
 
 def main():
