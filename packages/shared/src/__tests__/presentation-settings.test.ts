@@ -234,6 +234,7 @@ describe('every core block field changes what renders', () => {
         if (/country/.test(field.name)) return second ? 'no' : 'se';
         if (field.name === 'lang') return second ? 'de' : 'fr-BE';
         if (/widths$/.test(field.name)) return second ? '2fr 1fr' : '1fr 2fr';
+        if (/height$/.test(field.name)) return second ? '320px' : '240px';
         if (field.name === 'name') return second ? 'data-sample-2' : 'data-sample';
         return `Sample ${field.name}${second ? ' 2' : ''}`;
     }

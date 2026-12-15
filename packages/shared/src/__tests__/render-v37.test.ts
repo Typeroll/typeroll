@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { buildCoreBlockRegistry, collectBlockAssets, extractSharedStylesheets, isShareableCss, SHARED_STYLESHEET_PATH, SHARED_STYLESHEETS_RENDER_VERSION, sharedStylesheetPath, STACKED_HERO_GAP_RENDER_VERSION, usesSharedStylesheets } from '../index.js';
+import { buildCoreBlockRegistry, collectBlockAssets, EMBED_FALLBACK_RENDER_VERSION, embedReservedHeight, renderBlocks, extractSharedStylesheets, isShareableCss, SHARED_STYLESHEET_PATH, SHARED_STYLESHEETS_RENDER_VERSION, sharedStylesheetPath, STACKED_HERO_GAP_RENDER_VERSION, usesSharedStylesheets } from '../index.js';
 
 const registry = buildCoreBlockRegistry();
 const V36 = STACKED_HERO_GAP_RENDER_VERSION - 1;
@@ -83,5 +83,51 @@ describe('shared stylesheets (render version 37)', () => {
     const plain = collectBlockAssets([blocks[0]!], registry, { renderVersion: V37 });
     expect(plain.css).toBe(plain.shared_css);
     expect(plain.instance_css).toBe('');
+  });
+});
+
+describe('embed reserved height and fallback (render version 37)', () => {
+  const render = (data: Record<string, unknown>, renderVersion = EMBED_FALLBACK_RENDER_VERSION) =>
+    renderBlocks([{ id: 'e', type: 'core/embed', data }], { registry, renderVersion } as never);
+  const js = (data: Record<string, unknown>, renderVersion = EMBED_FALLBACK_RENDER_VERSION) =>
+    collectBlockAssets([{ id: 'e', type: 'core/embed', data }], registry, { renderVersion }).js;
+  const iframe = '<iframe src="https://www.youtube.com/embed/x" width="560" height="315"></iframe>';
+
+  it('reads the reserved height as a CSS length, otherwise the tallest pixel height of an iframe', () => {
+    expect(embedReservedHeight('480', '')).toBe('480px');
+    expect(embedReservedHeight(' 30rem ', iframe)).toBe('30rem');
+    expect(embedReservedHeight('60vh', '')).toBe('60vh');
+    expect(embedReservedHeight('calc(1px)', iframe)).toBe('315px');
+    expect(embedReservedHeight('', '<iframe height="100%"></iframe><iframe height=\'600px\'></iframe>')).toBe('600px');
+    expect(embedReservedHeight('', '<div class="widget"></div>')).toBeNull();
+  });
+
+  it('keeps the space of the iframe on the block root', () => {
+    const html = render({ html: iframe });
+    expect(html).toMatch(/<div data-block="embed"[^>]* data-embed-height[^>]*style="[^"]*--embed-height:315px/);
+    expect(html).not.toContain('data-tr-embed-fallback');
+    expect(js({ html: iframe })).not.toContain('core/embed fallback');
+  });
+
+  it('adds hidden fallback content and the runtime only when the fallback has content', () => {
+    const html = render({ html: '<div class="widget"></div>', fallback: '<p>Open the <a href="https://vendor.example/">price comparer</a>.</p>' });
+    expect(html).toContain('data-tr-embed-state="loading"');
+    expect(html).toContain('<div class="tr-embed-fallback" data-tr-embed-fallback hidden><p>Open the <a href="https://vendor.example/">price comparer</a>.</p></div>');
+    expect(js({ html: '', fallback: '<p>Open it</p>' })).toContain('core/embed fallback');
+    expect(js({ html: '', fallback: '<p> </p>' })).not.toContain('core/embed fallback');
+    expect(render({ html: '', fallback: '<p>&nbsp;</p>' })).not.toContain('data-tr-embed-fallback');
+  });
+
+  it('keeps the fallback outside the inert html of an embed that waits for consent', () => {
+    const html = render({ html: iframe, consent: 'optional', fallback: '<p>Open it</p>' });
+    expect(html.indexOf('</template>')).toBeLessThan(html.indexOf('data-tr-embed-fallback'));
+    expect(html).toContain('--embed-height:315px');
+  });
+
+  it('renders an embed without the new settings as version 36 did, apart from the iframe height', () => {
+    const plain = { html: '<div class="widget"></div>' };
+    expect(render(plain)).toBe(render(plain, EMBED_FALLBACK_RENDER_VERSION - 1));
+    expect(render({ html: iframe, fallback: '<p>Open it</p>' }, EMBED_FALLBACK_RENDER_VERSION - 1)).not.toMatch(/embed-height|tr-embed/);
+    expect(js({ html: iframe, fallback: '<p>Open it</p>' }, EMBED_FALLBACK_RENDER_VERSION - 1)).not.toContain('core/embed fallback');
   });
 });

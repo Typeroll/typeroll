@@ -29,6 +29,11 @@
 /* Paragraphs, lists and quotes in a component's rich text are spaced like those of a Text block. */
 :is(.block-frow-text, .block-hero-sub, .block-cta-sub, .block-mediacard-text, .block-iconbox-text, .block-team-bio, .block-step-text, .block-testimonial-quote) > :is(p,ul,ol,blockquote) + :is(p,ul,ol,blockquote) { margin-block-start: var(--page-body-paragraph-spacing, 1em); }
 
+/* core/embed */
+[data-block="embed"][data-embed-height] { min-height: var(--embed-height); }
+[data-block="embed"][data-tr-embed-state="fallback"] iframe:not([data-tr-embed-fallback] iframe) { display: none; }
+[data-block="embed"] > [data-tr-embed-fallback][hidden] { display: none; }
+
 /* block defaults */
 /* A word longer than its column wraps instead of widening the page. */
 :where([data-block]) { overflow-wrap:anywhere; }

@@ -15,6 +15,7 @@ import { coerceFieldValue } from './block-field-types.js';
 import { carouselControlsHtml, carouselRegionLabel, heroVideoHtml, ratingHtml, videoPlayerHtml, videoSource } from './block-media.js';
 import { prepareStoryBlock } from './story-blocks.js';
 import { CONSENT_EMBED_CSS, consentEmbedHtml, consentEmbedScript, isConsentGatedEmbed } from './consent-embed.js';
+import { EMBED_FALLBACK_RUNTIME, embedFallbackHtml, embedRootAttributes, hasEmbedFallback } from './embed-fallback.js';
 import { datedItems, filterOptions, initiallyShown, listChoices, listItemAttributes, listView, LIST_VIEW_CSS, LIST_VIEW_RUNTIME, sectionOfEmptyList, usesListView, wrapListView, type ListView } from './list-view.js';
 import { dependsOnPage, isLiveList, liveListAddress, liveListHash, liveListKey, LIVE_LIST_RUNTIME, MAX_LIVE_ITEMS, type RenderedLiveList } from './live-list.js';
 import { shareButtonsHtml, sharedPageUrl } from './share-blocks.js';
@@ -87,7 +88,7 @@ import { countBlockH1s, demoteBodyH1s, normalizePageH1s } from './page-heading-p
 import { renderFieldList } from './field-list.js';
 import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
 import { clickableCardContent } from './clickable-cards.js';
-import { BLOCK_ROOT_NAME_RENDER_VERSION, CARD_TITLE_DISPLAY_RENDER_VERSION, LONG_MONTH_DATE_RENDER_VERSION, SITE_LOGO_HEIGHT_ATTRIBUTE, SITE_LOGO_SIZES_RENDER_VERSION, SPACING_DEFAULTS_RENDER_VERSION, STACKED_HERO_GAP_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion, GROUP_CHOICE_ORDER_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, REFERENCE_LIST_FILTER_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, COMPOSED_BLOCK_LAYOUT_RENDER_VERSION, CONDITION_BINDINGS_RENDER_VERSION, EMPTY_HEADING_HIDDEN_RENDER_VERSION, EMPTY_IMAGE_HIDDEN_RENDER_VERSION } from './render-version.js';
+import { BLOCK_ROOT_NAME_RENDER_VERSION, CARD_TITLE_DISPLAY_RENDER_VERSION, LONG_MONTH_DATE_RENDER_VERSION, SITE_LOGO_HEIGHT_ATTRIBUTE, SITE_LOGO_SIZES_RENDER_VERSION, SPACING_DEFAULTS_RENDER_VERSION, STACKED_HERO_GAP_RENDER_VERSION, EMBED_FALLBACK_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion, GROUP_CHOICE_ORDER_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, REFERENCE_LIST_FILTER_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, COMPOSED_BLOCK_LAYOUT_RENDER_VERSION, CONDITION_BINDINGS_RENDER_VERSION, EMPTY_HEADING_HIDDEN_RENDER_VERSION, EMPTY_IMAGE_HIDDEN_RENDER_VERSION } from './render-version.js';
 import { FEATURED_IMAGE_ASPECTS } from './template-blocks.js';
 import { styleElementText } from './custom-css.js';
 import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, type GlobalBlockSource } from './reusable-blocks.js';
@@ -635,6 +636,11 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
     compiled.flatData.hero_video_html = still ? '' : heroVideoHtml(compiled.flatData, options.context?.page?.language ?? options.context?.site?.language,
       backgroundVideoPauseButton(compiled.flatData, resolveRenderVersion(options.renderVersion)),
       backgroundVideoSound(compiled.flatData, resolveRenderVersion(options.renderVersion)) ? { startMuted: compiled.flatData.background_video_start_muted !== false } : undefined);
+  }
+  // Render version 37: an embed keeps its height while loading and can show fallback content (embed-fallback.ts).
+  if (blockType.id === 'core/embed' && resolveRenderVersion(options.renderVersion) >= EMBED_FALLBACK_RENDER_VERSION) {
+    compiled.flatData.embed_attrs = embedRootAttributes(compiled.flatData);
+    compiled.flatData.embed_fallback_html = embedFallbackHtml(compiled.flatData.fallback);
   }
   // An embed that waits for cookie consent keeps its html inert (consent-embed.ts).
   const consentGated = blockType.id === 'core/embed' && compiled.flatData.consent === 'optional';
@@ -3248,6 +3254,8 @@ export function collectBlockAssets(
   }
   // The placeholder of an embed that waits for cookie consent; other embeds ship no CSS.
   if (used.includes('core/embed') && usesConsentGatedEmbed(blocks)) css.push(`/* core/embed consent */\n${CONSENT_EMBED_CSS}`);
+  // Render version 37: only an embed with fallback content brings the script that shows it.
+  if (used.includes('core/embed') && resolveRenderVersion(opts?.renderVersion) >= EMBED_FALLBACK_RENDER_VERSION && usesEmbedFallback(blocks)) js.push(`/* core/embed fallback */\n${EMBED_FALLBACK_RUNTIME}`);
   // Lists whose pictures share one shape (render version 31); a list left at Original adds no CSS.
   if (usesImageShape(blocks, type => getRegistryEntry(registry, type)?.container === 'repeater', opts?.renderVersion)) css.push(`/* image shape */\n${IMAGE_SHAPE_CSS}`);
   // Today's opening hours and the like refresh in the browser; other site fields need no script.
@@ -3336,6 +3344,12 @@ function neutraliseScriptClose(code: string): string {
 }
 
 /** True when the tree holds a core/embed that waits for cookie consent. */
+function usesEmbedFallback(blocks: Block[]): boolean {
+  return blocks.some(block => (block.type === 'core/embed' && hasEmbedFallback(block.data?.fallback))
+    || (block.children ? usesEmbedFallback(block.children) : false)
+    || (block.slots ?? []).some(slot => usesEmbedFallback(slot)));
+}
+
 function usesConsentGatedEmbed(blocks: Block[]): boolean {
   return blocks.some(block => isConsentGatedEmbed(block.type, block.data)
     || (block.children ? usesConsentGatedEmbed(block.children) : false)
