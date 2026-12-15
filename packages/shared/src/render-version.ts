@@ -377,6 +377,11 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A form no longer computes a proof-of-work in the background.',
     ],
   },
+  {
+    version: 36, core_version: '0.3.129', title: 'Calmer card hover, fluid spacing and complete lists',
+    changes: [
+    ],
+  },
 ];
 
 /**
