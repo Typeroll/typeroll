@@ -699,6 +699,12 @@ and `wide` keys.
   Background containers also support focal points and `background_fit`.
 - `core/post_card.image_alt` supplies the image description. Listing cards can
   map `image_alt_field`; an empty decorative image retains the link-title fallback.
+- `core/post_card.date_field` names the field of a listed item that holds the
+  card date. From render version 36 it defaults to `date_published`, where a
+  Page keeps its publication date, and an item without the chosen field uses
+  `date_published` or `published_at` instead. Up to version 35 the default
+  `published_at` matched no Page, so a card in a list of Pages showed no date
+  unless `date_field` was set.
 - `core/video.click_to_load: true` shows an accessible button instead of loading
   a YouTube/Vimeo iframe immediately. An optional `poster` is loaded normally;
   choose a locally hosted poster to avoid contacting a provider before activation.

@@ -226,3 +226,27 @@ describe('row gap of navigation links (render version 36)', () => {
     expect(render(nav({ row_gap_px: 4 }), 35)).not.toContain('row_gap');
   });
 });
+
+describe('post card date of a listed Page (render version 36)', () => {
+  const card = (extra: Record<string, unknown> = {}): Block => ({ id: 'c1', type: 'core/post_card', data: { title: 'X', show_date: true, ...extra } });
+  const date = (block: Block, item: Record<string, unknown>, version: number) =>
+    render(block, version, { context: { item } }).match(/<time[^>]*datetime="([^"]*)"/)?.[1];
+  const pageSource = () => [{ id: 'p1', content_type: 'post', url: '/p1/', title: 'P1', date_published: '2026-03-01' }];
+
+  it('reads date_published by default', () => {
+    expect(date(card(), { date_published: '2026-04-01' }, 35)).toBe('');
+    expect(date(card(), { date_published: '2026-04-01' }, 36)).toBe('2026-04-01');
+  });
+
+  it('gives the date under the other name when the item lacks the selected field', () => {
+    expect(date(card({ date_field: 'published_at' }), { date_published: '2026-04-01' }, 36)).toBe('2026-04-01');
+    expect(date(card(), { published_at: '2026-05-01' }, 36)).toBe('2026-05-01');
+    expect(date(card({ date_field: 'event_date' }), { event_date: '2026-06-01', date_published: '2026-04-01' }, 36)).toBe('2026-06-01');
+  });
+
+  it('shows the date of Pages in a list', () => {
+    const list: Block = { id: 'l1', type: 'core/page_list', data: { content_type: 'post', show_date: true } };
+    expect(render(list, 35, { pageSource })).toContain('datetime=""');
+    expect(render(list, 36, { pageSource })).toContain('datetime="2026-03-01"');
+  });
+});

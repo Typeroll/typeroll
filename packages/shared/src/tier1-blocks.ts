@@ -15,7 +15,7 @@ import { tabs } from './tabs.js';
 // They render fine standalone too.
 
 import type { BlockType, FieldDefinition } from './types.js';
-import { blockOutputForVersion, CLICKABLE_CARDS_RENDER_VERSION, HERO_HEADING_ROLE_RENDER_VERSION, HERO_IMAGE_ASPECT_RENDER_VERSION, HERO_RESPONSIVE_ASPECT_RENDER_VERSION, PLAIN_CARD_HOVER_RENDER_VERSION, POST_CARD_IMAGE_DEFAULTS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, TESTIMONIAL_SEPARATOR_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, CLICKABLE_CARDS_RENDER_VERSION, HERO_HEADING_ROLE_RENDER_VERSION, HERO_IMAGE_ASPECT_RENDER_VERSION, HERO_RESPONSIVE_ASPECT_RENDER_VERSION, PLAIN_CARD_HOVER_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION, POST_CARD_IMAGE_DEFAULTS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, TESTIMONIAL_SEPARATOR_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION } from './render-version.js';
 import { CLICKABLE_CARD_CSS } from './clickable-cards.js';
 import { pixels, articleHeadingFields, focalPointFields, postCardImageSizing } from './presentation-fields.js';
 import { backgroundGradientField } from './surface-presentation.js';
@@ -1000,7 +1000,8 @@ const postCard: BlockType = {
     { name: 'image_field', type: 'text', label: 'Image field', default: 'image' },
     { name: 'image_alt', type: 'text', label: 'Image description (empty for a decorative image)' },
     { name: 'image_alt_field', type: 'text', label: 'Image alt field', default: 'image_alt' },
-    { name: 'date_field', type: 'text', label: 'Date field', default: 'published_at' },
+    // Render version 36: Pages carry date_published; published_at matched no Page, so a card in a list showed no date.
+    { name: 'date_field', type: 'text', label: 'Date field', versioned_default: { render_version: POST_CARD_DATE_FIELD_RENDER_VERSION, before: 'published_at', from: 'date_published' }, help: 'The field of the listed item that holds the card date. Pages keep their publication date in date_published.' },
     { name: 'author_field', type: 'text', label: 'Author field', default: 'author' },
     { name: 'href_field', type: 'text', label: 'Link field', default: 'url' },
     { name: 'heading_level', type: 'select', label: 'Heading level', options: ['h2', 'h3', 'h4'], default: 'h3' },

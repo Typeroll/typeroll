@@ -87,7 +87,7 @@ import { countBlockH1s, demoteBodyH1s, normalizePageH1s } from './page-heading-p
 import { renderFieldList } from './field-list.js';
 import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
 import { clickableCardContent } from './clickable-cards.js';
-import { BLOCK_ROOT_NAME_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, COMPOSED_BLOCK_LAYOUT_RENDER_VERSION, CONDITION_BINDINGS_RENDER_VERSION, EMPTY_HEADING_HIDDEN_RENDER_VERSION, EMPTY_IMAGE_HIDDEN_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { BLOCK_ROOT_NAME_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, COMPOSED_BLOCK_LAYOUT_RENDER_VERSION, CONDITION_BINDINGS_RENDER_VERSION, EMPTY_HEADING_HIDDEN_RENDER_VERSION, EMPTY_IMAGE_HIDDEN_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { FEATURED_IMAGE_ASPECTS } from './template-blocks.js';
 import { styleElementText } from './custom-css.js';
 import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, type GlobalBlockSource } from './reusable-blocks.js';
@@ -2022,6 +2022,8 @@ function contextString(
   return typeof value === 'string' || typeof value === 'number' ? String(value) : '';
 }
 
+const DATE_FIELD_ALIASES: Record<string, string> = { date_published: 'published_at', published_at: 'date_published' };
+
 function preparePostCardData(
   data: Record<string, unknown>,
   item: Record<string, unknown> | undefined,
@@ -2031,7 +2033,13 @@ function preparePostCardData(
   const excerpt = contextString(data, item, 'excerpt', 'excerpt_field', 'excerpt');
   const image = contextString(data, item, 'image', 'image_field', 'image').trim();
   const imageAlt = contextString(data, item, 'image_alt', 'image_alt_field', 'image_alt');
-  const date = contextString(data, item, 'date', 'date_field', 'date_published');
+  // Render version 36: a listed item without the selected date field gives
+  // the date under the other name (date_published or published_at).
+  const dateField = String(data.date_field ?? 'date_published').trim();
+  const otherDateField = DATE_FIELD_ALIASES[dateField];
+  const date = renderVersion >= POST_CARD_DATE_FIELD_RENDER_VERSION && item && otherDateField && item[dateField] == null && item[otherDateField] != null
+    ? contextString({ ...data, date_field: otherDateField }, item, 'date', 'date_field', otherDateField)
+    : contextString(data, item, 'date', 'date_field', 'date_published');
   const author = contextString(data, item, 'author', 'author_field', 'author');
   const href = contextString(data, item, 'href', 'href_field', 'url');
   const downloadField = String(data.download_url_field ?? '').trim();

@@ -390,6 +390,7 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A hero\'s aspect ratio set per screen width shapes its image beside or above the text, as the phone value already did, and the whole hero only behind a full image. Before, a wider screen\'s ratio applied to the whole section, so a split hero was cut off or padded out.',
       'A grid list (List, Logo cloud) takes a minimum item width (min_item_width_px): a narrow column or screen shows fewer columns once items would be narrower. Without it the default for the item block applies as before.',
       'Navigation links take a row gap (row_gap_px) apart from the gap, for links that wrap onto more rows or stand in a column.',
+      'A post card in a list of Pages shows the Page\'s publication date: the date field defaults to date_published. Before, it defaulted to published_at, which no Page has, so the date stayed empty unless the field was set.',
     ],
   },
 ];
@@ -465,6 +466,15 @@ export const LIST_MIN_ITEM_WIDTH_RENDER_VERSION = 36;
  * own, `row_gap_px`, apart from `gap_px`.
  */
 export const NAVIGATION_ROW_GAP_RENDER_VERSION = 36;
+
+/**
+ * Render version where a post card's `date_field` defaults to
+ * `date_published`, the field that holds a Page's publication date, and an
+ * item without the selected field gives the date under the other name
+ * (`date_published` or `published_at`). Before, the default `published_at`
+ * matched no Page, so a card in a list of Pages showed no date.
+ */
+export const POST_CARD_DATE_FIELD_RENDER_VERSION = 36;
 
 /**
  * Render version from which a form fetches a per-page-view ticket, runs
