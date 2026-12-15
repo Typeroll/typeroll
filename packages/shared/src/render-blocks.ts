@@ -87,7 +87,7 @@ import { countBlockH1s, demoteBodyH1s, normalizePageH1s } from './page-heading-p
 import { renderFieldList } from './field-list.js';
 import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
 import { clickableCardContent } from './clickable-cards.js';
-import { BLOCK_ROOT_NAME_RENDER_VERSION, CARD_TITLE_DISPLAY_RENDER_VERSION, LONG_MONTH_DATE_RENDER_VERSION, SITE_LOGO_HEIGHT_ATTRIBUTE, SITE_LOGO_SIZES_RENDER_VERSION, SPACING_DEFAULTS_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { BLOCK_ROOT_NAME_RENDER_VERSION, CARD_TITLE_DISPLAY_RENDER_VERSION, LONG_MONTH_DATE_RENDER_VERSION, SITE_LOGO_HEIGHT_ATTRIBUTE, SITE_LOGO_SIZES_RENDER_VERSION, SPACING_DEFAULTS_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion, GROUP_CHOICE_ORDER_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, REFERENCE_LIST_FILTER_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, COMPOSED_BLOCK_LAYOUT_RENDER_VERSION, CONDITION_BINDINGS_RENDER_VERSION, EMPTY_HEADING_HIDDEN_RENDER_VERSION, EMPTY_IMAGE_HIDDEN_RENDER_VERSION } from './render-version.js';
 import { FEATURED_IMAGE_ASPECTS } from './template-blocks.js';
 import { styleElementText } from './custom-css.js';
 import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, type GlobalBlockSource } from './reusable-blocks.js';
@@ -200,7 +200,7 @@ export interface RenderBlocksOptions {
    * resolve all collection sources up-front before invoking the
    * renderer.
    */
-  pageSource?: (config: {
+  pageSource?: ((config: {
     content_type?: string;
     /**
      * Return exactly these items, in this order, ignoring sort/filter. Used
@@ -213,9 +213,14 @@ export interface RenderBlocksOptions {
     sort_order?: 'asc' | 'desc';
     filter_field?: string;
     filter_value?: string;
+    filter_values?: string[];
+    order_by_filter_values?: boolean;
     pinned_ids?: string[];
     exclude_id?: string;
-  }) => Record<string, unknown>[];
+  }) => Record<string, unknown>[]) & {
+    /** The choices of a content type's choice field in their defined order (createPageSource). */
+    choiceOrder?: (contentType: string, field: string) => string[] | undefined;
+  };
   /**
    * Forms 2.0: resolver for core/form blocks. Receives the block's form_id
    * and returns the complete form markup (renderFormHtml output — the
@@ -447,10 +452,14 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
     // A gallery opens its images larger unless it says not to (render version 14).
     if (effects.renderVersion >= 14 && block.type === 'core/gallery' && compiled.flatData.lightbox !== false) Object.assign(effectAttrs, lightboxAttributes(effects.language));
     if (Object.keys(effectAttrs).length) html = injectAttrsIntoFirstTag(html, effectAttrs);
+    // Render version 36: a grouped or filtered list has a root per group inside
+    // a wrapper; each root takes the responsive settings, not the first element.
+    const everyRoot = resolveRenderVersion(options.renderVersion) >= REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION;
+    const repeaterBid = sanitizeCssId(effectiveBlock.id);
     // An explicit mobile baseline opts into the authored column map. Preserve
     // the one-column mobile default for scalar counts and maps without mobile.
     if (isResponsiveValue(effectiveBlock.data.cols) && effectiveBlock.data.cols.mobile != null && effectiveBlock.data.mobile_cols == null) {
-      html = injectAttrsIntoFirstTag(html, { 'data-responsive-cols': 'true' });
+      html = everyRoot ? injectAttrsIntoRepeaterRoots(html, repeaterBid, { 'data-responsive-cols': 'true' }) : injectAttrsIntoFirstTag(html, { 'data-responsive-cols': 'true' });
     }
     // Annotate the repeater's own root so the rendered element maps back to
     // the authored (alias) block — its looped items carry synthetic ids that
@@ -462,7 +471,7 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
       html = injectAttrsIntoFirstTag(html, { 'data-block-id': block.id, 'data-block-type': block.type });
     }
     if (compiled.hasOverrides) {
-      const taken = takeResponsiveBaselines(html, compiled.cssVars, options.renderVersion);
+      const taken = everyRoot ? takeRepeaterRootBaselines(html, repeaterBid, compiled.cssVars) : takeResponsiveBaselines(html, compiled.cssVars, options.renderVersion);
       html = taken.html;
       html += renderResponsiveStyleBlock(
         sanitizeCssId(effectiveBlock.id),
@@ -484,8 +493,13 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   // template blocks like "only show the featured image section if the
   // page has one".
   if (blockType.container === 'conditional') {
-    const cond = String(effectiveBlock.data?.condition ?? '');
-    if (!evaluateCondition(cond, options.context, effectiveBlock.data ?? {})) {
+    // Render version 36: a block type's default condition applies, and values
+    // may be written as bindings ({{props.logo}}), as in other block fields.
+    const bindings = resolveRenderVersion(options.renderVersion) >= CONDITION_BINDINGS_RENDER_VERSION;
+    const conditionData = bindings ? withFieldDefaults(blockType.schema, effectiveBlock.data ?? {}) : effectiveBlock.data ?? {};
+    let cond = String(conditionData.condition ?? '');
+    if (bindings) cond = cond.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, '$1');
+    if (!evaluateCondition(cond, options.context, conditionData)) {
       return '';
     }
     return effectiveBlock.children ? renderBlocks(effectiveBlock.children, options) : '';
@@ -730,6 +744,9 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   }
   if (effectiveBlock.type === 'core/heading') {
     const d = compiled.flatData;
+    // Render version 36: no empty heading element (a field it is bound to is
+    // unset). The editor keeps it, so it can still be selected and filled in.
+    if (!options.editable && !String(d.text ?? '').trim() && resolveRenderVersion(options.renderVersion) >= EMPTY_HEADING_HIDDEN_RENDER_VERSION) return '';
     // Whitespace-only parts render nothing, like empty ones.
     for (const part of ['eyebrow', 'subtitle']) if (typeof d[part] === 'string' && !(d[part] as string).trim()) d[part] = '';
     d.heading_group = Boolean(d.eyebrow || d.subtitle);
@@ -737,6 +754,8 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   if (['core/heading', 'core/rich_heading'].includes(effectiveBlock.type)) compiled.flatData.heading_anchor_attr = compiled.flatData.anchor_id ? ` id="${escapeHtml(compiled.flatData.anchor_id)}"` : '';
   if (effectiveBlock.type === 'core/image') {
     const d = compiled.flatData;
+    // Render version 36: no picture, no image (an unset field it is bound to). The editor keeps the empty frame.
+    if (!options.editable && !String(d.src ?? '').trim() && resolveRenderVersion(options.renderVersion) >= EMPTY_IMAGE_HIDDEN_RENDER_VERSION) return '';
     const positive = (v: unknown) => Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v)) : 0;
     const w = positive(d.original_width), h = positive(d.original_height);
     const maximum = positive(d.max_width) || (d.width === 'original' ? w : 0);
@@ -757,6 +776,15 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
     // Mark authored spacing so an unset field never overrides the surrounding flow.
     const authored = (name: string) => { const value = effectiveBlock.data?.[name]; return value !== undefined && value !== null && value !== ''; };
     d.image_spacing_attrs = `${authored('spacing_before_px') ? ' data-spacing-before' : ''}${authored('spacing_after_px') ? ' data-spacing-after' : ''}${d.image_spacing_attrs_v16 ?? ''}`;
+  }
+  if (effectiveBlock.type === 'core/logo_item' && resolveRenderVersion(options.renderVersion) >= LOGO_CLOUD_SOURCES_RENDER_VERSION) {
+    // Render version 36: a link carries its rel and new tab; a logo without one is no empty link.
+    const d = compiled.flatData;
+    const img = `<img src="${escapeHtml(d.src ?? '')}" alt="${escapeHtml(d.alt ?? '')}" loading="lazy" />`;
+    const link = typeof d.link === 'string' ? d.link.trim() : '';
+    d.logo_html = link
+      ? `<a href="${escapeHtml(link)}" class="block-logo-link"${linkTargetAttributes(d.link_rel === 'follow' ? '' : d.link_rel, d.new_tab === true)}>${img}</a>`
+      : `<span class="block-logo-link">${img}</span>`;
   }
   const columnThreshold = effectiveBlock.type === 'core/columns' && typeof compiled.flatData.stack_below_px === 'number' && Number.isFinite(compiled.flatData.stack_below_px)
     ? Math.min(1600, Math.max(320, Math.round(compiled.flatData.stack_below_px))) : null;
@@ -980,13 +1008,35 @@ function renderComposedBlock(block: Block, effectiveBlock: Block, blockType: Blo
   const attrs: Record<string, string> = {};
   if (options.provenance && block.id) { attrs['data-source-block-id'] = block.id; attrs['data-source-block-type'] = block.type; }
   if (options.annotate && block.id) { attrs['data-block-id'] = block.id; attrs['data-block-type'] = block.type; }
-  const extra = Object.entries(attrs).map(([name, value]) => ` ${name}="${escapeHtml(value)}"`).join('');
+  // Render version 36: a block type that is one band of the page (a section,
+  // hero or full-width container) says so, and spans the page like that block.
+  if (resolveRenderVersion(options.renderVersion) >= COMPOSED_BLOCK_LAYOUT_RENDER_VERSION && isPageBandComposition(blockType.composition!)) attrs['data-composed-band'] = '';
+  const extra = Object.entries(attrs).map(([name, value]) => value === '' ? ` ${name}` : ` ${name}="${escapeHtml(value)}"`).join('');
   let html = `<div data-block="${escapeHtml(blockType.name)}" class="tr-composed"${extra}>${inner}</div>`;
   html = applyVisibility(html, effectiveBlock, options);
   html = applySiteStyle(html, effectiveBlock, blockType, options.renderVersion);
   html = applyStyleOverrides(html, effectiveBlock, blockType, options.renderVersion);
   return html;
 }
+
+/** A composition of one section, hero or full-width container: a band of the page. */
+function isPageBandComposition(composition: readonly Block[]): boolean {
+  if (composition.length !== 1) return false;
+  const root = composition[0]!;
+  return root.type === 'core/section' || root.type === 'core/hero'
+    || (root.type === 'core/container' && root.data?.width === 'full');
+}
+
+/**
+ * Render version 36: a custom block type that is a band of the page spans it as
+ * its section does (the wrapper leaves the layout), and one in a grid cell
+ * fills the cell, so a row of cards is equally tall.
+ */
+const COMPOSED_BLOCK_CSS_V36 = `/* A custom block built from one section, hero or full-width container spans the page as that block does. */
+.page-content--blocks > .tr-composed[data-composed-band] { display:contents; }
+/* A custom block in a grid cell fills the cell, so the cards of a row are equally tall. */
+:is([data-block="grid"], [data-block="repeater"][data-layout="grid"]) > .tr-composed:not(:has(> :not(style,script) ~ :not(style,script))) { display:flex; flex-direction:column; }
+:is([data-block="grid"], [data-block="repeater"][data-layout="grid"]) > .tr-composed > :not(style,script) { flex:1 1 auto; }`;
 
 /**
  * Inline a global block's published content. No wrapper element: the blocks
@@ -1155,6 +1205,9 @@ function renderRepeater(
       ? data.filter_field : inherited?.field;
     let filterValue = typeof data.filter_value === 'string' && data.filter_value !== undefined
       ? data.filter_value : inherited?.value;
+    const logoLimit = itemBlockType.id === 'core/logo_item' && resolveRenderVersion(options.renderVersion) >= LOGO_CLOUD_SOURCES_RENDER_VERSION;
+    // Render version 36: several values of the filter field, any of which a Page may have.
+    const filterValues = listFilterValues(data, options.renderVersion);
     // From version 14 a list of ordinary pages with no filter and no chosen pages lists the
     // current page's children, so a section index does not list Home, Contact and every other page.
     const generic = !data.content_type || data.content_type === 'page';
@@ -1169,11 +1222,13 @@ function renderRepeater(
       // paginate supersedes limit: the archive owns the full item list and
       // slices per page; a limit would silently cap the archive.
       // A date condition decides before the limit does.
-      limit: perPage > 0 || view?.condition ? undefined : (typeof data.limit === 'number' ? data.limit : undefined),
+      // Render version 36: a logo list counts its limit in logos shown (logoListItems).
+      limit: perPage > 0 || view?.condition || logoLimit ? undefined : (typeof data.limit === 'number' ? data.limit : undefined),
       sort_by: typeof data.sort_by === 'string' ? data.sort_by : undefined,
       sort_order: data.sort_order === 'asc' || data.sort_order === 'desc' ? data.sort_order : undefined,
       filter_field: childrenOf ? 'parent' : filterField,
       filter_value: filterValue,
+      ...(filterValues && !childrenOf && filterField === data.filter_field ? { filter_values: filterValues, ...(data.order_by_filter_values === true ? { order_by_filter_values: true } : {}) } : {}),
       pinned_ids: Array.isArray(data.pinned_ids) ? (data.pinned_ids as string[]) : undefined,
     });
     // A combination page carries more than one filter; apply the remainder
@@ -1230,9 +1285,15 @@ function renderRepeater(
     ids = [...new Set(ids)];
     if (ids.length === 0) return data.empty_state || view?.hideSection ? renderRepeaterItems(block, blockType, itemBlockType, data, [], options, view) : '';
     const cap = typeof data.limit === 'number' && data.limit > 0 ? data.limit : undefined;
+    // Render version 36: the list's own filter narrows the referenced Pages,
+    // as it does a list of Pages. Before, it was ignored.
+    const ownFilter = resolveRenderVersion(options.renderVersion) >= REFERENCE_LIST_FILTER_RENDER_VERSION && typeof data.filter_field === 'string' && data.filter_field;
+    const ownValues = ownFilter ? listFilterValues(data, options.renderVersion) : undefined;
     items = options.pageSource({
       content_type: target,
       ids,
+      ...(ownFilter && ownValues ? { filter_field: data.filter_field as string, filter_values: ownValues }
+        : ownFilter && typeof data.filter_value === 'string' ? { filter_field: data.filter_field as string, filter_value: data.filter_value } : {}),
     });
     // Reference order is intentional unless the author selects a sort field.
     // Sort the complete resolved set before applying the visible-item limit.
@@ -1255,6 +1316,38 @@ function renderRepeater(
   return renderRepeaterItems(block, blockType, itemBlockType, data, items, options, view);
 }
 
+/**
+ * Render version 36: the logos of a list of core/logo_item. Pages give their
+ * logo (`logo_field`), name as alt text (`name_field`) and link (`url_field`);
+ * an item without a logo is left out. Logos entered here stay the same
+ * objects, so the editor still finds them in the list.
+ */
+function logoListItems(items: Record<string, unknown>[], data: Record<string, unknown>): Record<string, unknown>[] {
+  const fieldName = (value: unknown, fallback: string) => typeof value === 'string' && value.trim() ? value.trim() : fallback;
+  const fromPages = ['pages', 'related', 'backlinks'].includes(String(data.source_type));
+  const logoField = fieldName(data.logo_field, 'logo'), nameField = fieldName(data.name_field, 'title'), urlField = fieldName(data.url_field, '');
+  const text = (value: unknown) => typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
+  const imageUrl = (value: unknown): string => {
+    if (typeof value === 'string') return value.trim();
+    if (value && typeof value === 'object') { const image = value as Record<string, unknown>; return text(image.src ?? image.url); }
+    return '';
+  };
+  return items.flatMap(item => {
+    if (!fromPages) return typeof item.src === 'string' ? (item.src.trim() ? [item] : []) : imageUrl(item.src) ? [{ ...item, src: imageUrl(item.src) }] : [];
+    const src = imageUrl(item[logoField]);
+    return src ? [{ ...item, src, alt: text(item[nameField]), link: urlField ? text(item[urlField]) : '' }] : [];
+  });
+}
+
+/** Render version 36: a logo list's link settings, which apply to every logo (item overrides). */
+function logoListOverrides(data: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...(data.link_rel === 'nofollow' || data.link_rel === 'sponsored' ? { link_rel: data.link_rel } : {}),
+    ...(data.new_tab === true ? { new_tab: true } : {}),
+    ...(data.link_logos === false ? { link: '' } : {}),
+  };
+}
+
 /** Render a repeater's resolved items into the layout shell. Shared by the
  *  plain path and the paginated path (which slices items first and appends
  *  a pager after the shell). */
@@ -1267,6 +1360,12 @@ function renderRepeaterItems(
   options: RenderBlocksOptions,
   view: ListView | null = null,
 ): string {
+  if (itemBlockType.id === 'core/logo_item' && resolveRenderVersion(options.renderVersion) >= LOGO_CLOUD_SOURCES_RENDER_VERSION) {
+    items = logoListItems(items, data);
+    // A list of Pages left its limit to here, so Pages without a logo do not count.
+    const paginated = typeof data.paginate === 'number' && data.paginate > 0;
+    if (data.source_type === 'pages' && !paginated && !view?.condition && typeof data.limit === 'number' && data.limit > 0) items = items.slice(0, data.limit);
+  }
   const limit = view?.condition && typeof data.limit === 'number' && data.limit > 0 ? data.limit : undefined;
   const shown = view ? initiallyShown(items, view, limit) : null;
   const choices = view ? listChoices(items, view.filters, options.pageSource) : [];
@@ -1291,7 +1390,8 @@ function renderRepeaterItems(
     liveUrl: key ? liveListAddress(options.context?.site?.live_base_url, key) : null, liveHash: key ? liveListHash(renderedItems, liveChoices) : '',
     emptyHtml: (view.condition || view.live) && data.empty_state ? emptyHtml(data.empty_state) : undefined,
   }) : html;
-  const overrides = (data.item_overrides as Record<string, unknown> | undefined) ?? {};
+  const logoList = itemBlockType.id === 'core/logo_item' && resolveRenderVersion(options.renderVersion) >= LOGO_CLOUD_SOURCES_RENDER_VERSION;
+  const overrides = { ...(logoList ? logoListOverrides(data) : {}), ...((data.item_overrides as Record<string, unknown> | undefined) ?? {}) };
   // For each iteration, push the current item into the render context so
   // the item template can reference `{{item.title}}`, `{{item.url}}` etc.
   // The collection name flows along too for `{{collection.name}}`.
@@ -1376,9 +1476,14 @@ function renderRepeaterItems(
   // reaches; their style field puts the chosen style class on every title.
   const titleStyle = typeof data.group_title_style_id === 'string' && STYLE_ID_PATTERN.test(data.group_title_style_id)
     ? ` ${styleClassName(data.group_title_style_id)}` : '';
+  // Render version 36: groups of a choice field follow its choices' order;
+  // values that are not choices follow, alphabetically.
+  const choiceOrder = resolveRenderVersion(options.renderVersion) >= GROUP_CHOICE_ORDER_RENDER_VERSION && typeof data.content_type === 'string' && data.content_type
+    ? options.pageSource?.choiceOrder?.(data.content_type, groupBy) : undefined;
+  const rank = (label: string) => { const index = choiceOrder?.indexOf(label) ?? -1; return index < 0 ? Infinity : index; };
   let offset = 0;
   return inView([...groups.entries()]
-    .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }) * direction)
+    .sort(([a], [b]) => (choiceOrder && rank(a) !== rank(b) ? (rank(a) < rank(b) ? -1 : 1) : a.localeCompare(b, undefined, { numeric: true })) * direction)
     .map(([label, group]) => {
       const inner = renderItems(group, offset);
       offset += group.length;
@@ -1454,6 +1559,8 @@ function wrapRepeater(
   // the additional layouts (list, carousel, stack, masonry) get inline
   // CSS classes that the runtime CSS bundle styles.
   const style = `--cols:${escapeHtml(cols)};--mobile-cols:${mobileCols};--gap:${escapeHtml(gap)};--align:${escapeHtml(align)};${dimensions}`;
+  // Render version 36: a logo cloud shown as tiles (logo_item styles read it).
+  const logoTiles = data.display === 'tiles' && data.item_block === 'core/logo_item' && resolveRenderVersion(options?.renderVersion) >= LOGO_CLOUD_SOURCES_RENDER_VERSION ? ' data-logo-display="tiles"' : '';
   // The instance's own part styles (block-parts.ts) mark every repeater root,
   // one per group; absent without a choice, so output is otherwise unchanged.
   const partAttrs = blockType.parts?.length ? partStyleAttributes(blockType, data, options?.renderVersion) : {};
@@ -1468,7 +1575,7 @@ function wrapRepeater(
   // Render version 14: a logo row that moves slowly sideways (block-effects.ts).
   if (layout === 'marquee' && effects.renderVersion >= 14) {
     const still = effects.siteMotion === 'reduced' ? ' data-static' : '';
-    return marked(`<div data-block="repeater" data-presentation="${encodeURIComponent(blockType.id)}" data-bid="${bid}" data-layout="marquee"${still} data-label-pause="${escapeHtml(uiLabel(effects.language, 'pause_animation'))}" data-label-play="${escapeHtml(uiLabel(effects.language, 'play_animation'))}" style="${style}"><div class="tr-marquee-track">${inner}</div></div>`);
+    return marked(`<div data-block="repeater" data-presentation="${encodeURIComponent(blockType.id)}" data-bid="${bid}" data-layout="marquee"${still}${logoTiles} data-label-pause="${escapeHtml(uiLabel(effects.language, 'pause_animation'))}" data-label-play="${escapeHtml(uiLabel(effects.language, 'play_animation'))}" style="${style}"><div class="tr-marquee-track">${inner}</div></div>`);
   }
   if (layout === 'carousel' && resolveRenderVersion(options?.renderVersion) >= 7) {
     const language = options?.context?.page?.language ?? options?.context?.site?.language;
@@ -1476,9 +1583,9 @@ function wrapRepeater(
     const autoplay = data.autoplay === true && !(effects.renderVersion >= 14 && effects.siteMotion === 'reduced');
     const controls = carouselControlsHtml({ ...data, autoplay }, count, language);
     const hooks = controls ? ` data-block-type="core/repeater" data-carousel-autoplay="${autoplay}" role="region" aria-roledescription="carousel" aria-label="${escapeHtml(carouselRegionLabel(language))}"` : '';
-    return marked(`<div data-block="repeater" data-presentation="${encodeURIComponent(blockType.id)}" data-bid="${bid}" data-layout="carousel"${hooks} style="${style}"><div class="tr-carousel-track">${inner}</div>${controls}</div>`);
+    return marked(`<div data-block="repeater" data-presentation="${encodeURIComponent(blockType.id)}" data-bid="${bid}" data-layout="carousel"${hooks}${logoTiles} style="${style}"><div class="tr-carousel-track">${inner}</div>${controls}</div>`);
   }
-  return marked(`<div data-block="repeater" data-presentation="${encodeURIComponent(blockType.id)}" data-bid="${bid}" data-layout="${escapeHtml(layout)}" style="${style}">${inner}</div>`);
+  return marked(`<div data-block="repeater" data-presentation="${encodeURIComponent(blockType.id)}" data-bid="${bid}" data-layout="${escapeHtml(layout)}"${logoTiles} style="${style}">${inner}</div>`);
 }
 
 /**
@@ -2020,6 +2127,8 @@ export function postCardDateFormat(siteFormat: unknown, language: unknown, rende
   return siteFormat;
 }
 
+const DATE_FIELD_ALIASES: Record<string, string> = { date_published: 'published_at', published_at: 'date_published' };
+
 function preparePostCardData(
   data: Record<string, unknown>,
   item: Record<string, unknown> | undefined,
@@ -2029,7 +2138,13 @@ function preparePostCardData(
   const excerpt = contextString(data, item, 'excerpt', 'excerpt_field', 'excerpt');
   const image = contextString(data, item, 'image', 'image_field', 'image').trim();
   const imageAlt = contextString(data, item, 'image_alt', 'image_alt_field', 'image_alt');
-  const date = contextString(data, item, 'date', 'date_field', 'date_published');
+  // Render version 36: a listed item without the selected date field gives
+  // the date under the other name (date_published or published_at).
+  const dateField = String(data.date_field ?? 'date_published').trim();
+  const otherDateField = DATE_FIELD_ALIASES[dateField];
+  const date = renderVersion >= POST_CARD_DATE_FIELD_RENDER_VERSION && item && otherDateField && item[dateField] == null && item[otherDateField] != null
+    ? contextString({ ...data, date_field: otherDateField }, item, 'date', 'date_field', otherDateField)
+    : contextString(data, item, 'date', 'date_field', 'date_published');
   const author = contextString(data, item, 'author', 'author_field', 'author');
   const href = contextString(data, item, 'href', 'href_field', 'url');
   const downloadField = String(data.download_url_field ?? '').trim();
@@ -2620,6 +2735,7 @@ function compileResponsiveData(
     // --{field} var. The mobile baseline is still surfaced inline so the
     // block's own baseline rule handles it; only the deltas need overriding.
     if (field.responsive_css) {
+      const cssMap = [...(field.responsive_css_versions ?? [])].reverse().find(entry => version >= entry.from)?.css ?? field.responsive_css;
       let prevTok: unknown = undefined;
       for (const bp of bps) {
         const v = resolveResponsive(raw as never, bp);
@@ -2627,7 +2743,7 @@ function compileResponsiveData(
         if (bp === 'mobile') {
           flatData[field.name] = v;
         } else if (v !== prevTok) {
-          const decls = sanitizeCssDeclarations(field.responsive_css[String(v)] ?? '');
+          const decls = sanitizeCssDeclarations(cssMap[String(v)] ?? '');
           if (decls) {
             mappedCss[bp] = (mappedCss[bp] ?? '') + decls;
             hasOverrides = true;
@@ -2636,6 +2752,22 @@ function compileResponsiveData(
         prevTok = v;
       }
       continue;
+    }
+
+    // Render version 36: a choice the block's CSS reads from a data attribute
+    // (which holds the phone value) repeats that choice's declarations per width.
+    const choiceCss = field.type === 'select' && version >= RESPONSIVE_CHOICE_RENDER_VERSION ? responsiveChoiceCss(blockType, field.name, renderVersion) : null;
+    if (choiceCss) {
+      let previous: unknown = undefined;
+      for (const bp of bps) {
+        const v = resolveResponsive(raw as never, bp);
+        if (v === undefined) continue;
+        if (bp !== 'mobile' && v !== previous) {
+          const decls = choiceCss(String(v));
+          if (decls) { mappedCss[bp] = (mappedCss[bp] ?? '') + decls; hasOverrides = true; }
+        }
+        previous = v;
+      }
     }
 
     // Render version 23: a container's heading spacing set only from a larger
@@ -2665,6 +2797,76 @@ function compileResponsiveData(
   return { flatData, cssVars, mappedCss, hasOverrides };
 }
 
+const choiceRuleCache = new WeakMap<BlockType, Map<string, Map<string, Record<string, string>>>>();
+
+/** The declarations of the rules at the top level of `css` whose selector list holds exactly `selector`, later ones winning. */
+function topLevelDeclarations(css: string, selectors: readonly string[]): Map<string, Record<string, string>> {
+  const out = new Map<string, Record<string, string>>(selectors.map(selector => [selector, {}]));
+  let depth = 0, start = 0;
+  for (let i = 0; i < css.length; i++) {
+    const ch = css[i];
+    if (ch === '{') {
+      if (depth === 0) {
+        const selectorText = css.slice(start, i);
+        const close = css.indexOf('}', i);
+        if (close < 0) break;
+        const body = css.slice(i + 1, close);
+        if (!body.includes('{') && !selectorText.includes('@')) {
+          const list = selectorText.split(',').map(item => item.replace(/\/\*[\s\S]*?\*\//g, '').trim().replace(/\s+/g, ' '));
+          for (const selector of list) {
+            const target = out.get(selector);
+            if (!target) continue;
+            for (const declaration of body.split(';')) {
+              const colon = declaration.indexOf(':');
+              if (colon > 0) target[declaration.slice(0, colon).trim()] = declaration.slice(colon + 1).trim();
+            }
+          }
+          i = close; start = close + 1;
+          continue;
+        }
+      }
+      depth++;
+    } else if (ch === '}') {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) start = i + 1;
+    }
+  }
+  return out;
+}
+
+/**
+ * Render version 36: for a responsive choice field whose block CSS reads it as
+ * `[data-block="<name>"][data-<field>="<value>"] { … }`, the declarations to
+ * apply at a width that chooses `value`: that rule's declarations, and for a
+ * value without a rule the block's base declarations of the same properties.
+ * Null when the CSS has no such rule, so other choices compile as before.
+ */
+function responsiveChoiceCss(blockType: BlockType, fieldName: string, renderVersion: number | undefined): ((value: string) => string) | null {
+  if (blockType.origin !== 'core' || resolveRenderVersion(renderVersion) < DATA_ATTRIBUTE_RENDER_VERSION) return null;
+  const field = blockType.schema.find(candidate => candidate.name === fieldName);
+  const options = (field?.options ?? []).map(String);
+  if (!options.length) return null;
+  let byField = choiceRuleCache.get(blockType);
+  if (!byField) choiceRuleCache.set(blockType, byField = new Map());
+  const key = `${fieldName}@${resolveRenderVersion(renderVersion)}`;
+  let rules = byField.get(key);
+  if (!rules) {
+    const base = `[data-block="${blockType.name}"]`;
+    const attr = `data-${fieldName.replace(/_/g, '-')}`;
+    const parsed = topLevelDeclarations(versionCssOf(blockType, renderVersion), [base, ...options.map(option => `${base}[${attr}="${option}"]`)]);
+    rules = new Map(options.map(option => [option, parsed.get(`${base}[${attr}="${option}"]`)!]));
+    rules.set('', parsed.get(base)!);
+    byField.set(key, rules);
+  }
+  const properties = [...new Set(options.flatMap(option => Object.keys(rules!.get(option) ?? {})))];
+  if (!properties.length) return null;
+  const baseRule = rules.get('')!;
+  return value => properties.flatMap(property => {
+    const declared = rules!.get(value)?.[property] ?? baseRule[property];
+    return declared === undefined ? [] : [`${property}:${declared};`];
+  }).join('');
+}
+
 /**
  * Inject HTML attributes into the first opening tag of `html`. Existing
  * attributes with the same name are left alone (the renderer doesn't
@@ -2690,6 +2892,29 @@ function injectAttrsIntoFirstTag(html: string, attrs: Record<string, string>): s
     }
     return `${open}${updated}${close}`;
   });
+}
+
+/** The opening tags of a list's own roots: one per group, wherever they sit in its markup. */
+function mapRepeaterRoots(html: string, bid: string, map: (tag: string) => string): string {
+  const own = ` data-bid="${bid}"`;
+  return html.replace(/<div data-block="repeater"(?:[^>"']|"[^"]*"|'[^']*')*>/g, tag => tag.includes(own) ? map(tag) : tag);
+}
+
+/** Render version 36: attributes for every root of a list, as injectAttrsIntoFirstTag does for one. */
+function injectAttrsIntoRepeaterRoots(html: string, bid: string, attrs: Record<string, string>): string {
+  return mapRepeaterRoots(html, bid, tag => injectAttrsIntoFirstTag(tag, attrs));
+}
+
+/** Render version 36: takeResponsiveBaselines for every root of a list. */
+function takeRepeaterRootBaselines(html: string, bid: string, cssVars: Partial<Record<Breakpoint, Record<string, string>>>): { html: string; values?: Record<string, string> } {
+  const names = [...new Set(Object.values(cssVars).flatMap(vars => Object.keys(vars ?? {})))];
+  const values: Record<string, string> = {};
+  const updated = mapRepeaterRoots(html, bid, tag => {
+    const taken = takeInlineCustomProperties(tag, names);
+    Object.assign(values, taken.values);
+    return taken.html;
+  });
+  return { html: updated, values };
 }
 
 /**
@@ -2991,8 +3216,14 @@ export function collectBlockAssets(
     if (output.script) js.push(`/* ${id} */\n${output.script}`);
   }
 
+  // Render version 36: the blocks inside the custom block types on the page
+  // bring their own part styles and custom CSS, as the page's blocks do.
+  const styledBlocks = resolveRenderVersion(opts?.renderVersion) >= COMPOSITION_STYLES_RENDER_VERSION
+    ? [...blocks, ...withGlobalBlockContent(used.flatMap(id => { const type = getRegistryEntry(registry, id); return isComposedBlockType(type) ? type!.composition! : []; }), opts?.globalBlockSource)]
+    : blocks;
+  if (resolveRenderVersion(opts?.renderVersion) >= COMPOSED_BLOCK_LAYOUT_RENDER_VERSION && used.some(id => isComposedBlockType(getRegistryEntry(registry, id)))) css.push(`/* custom block layout */\n${COMPOSED_BLOCK_CSS_V36}`);
   if (opts?.siteStyles) {
-    const partCss = blockPartStylesCss(blocks, registry, used, { ...opts.siteStyles, renderVersion: opts.renderVersion });
+    const partCss = blockPartStylesCss(styledBlocks, registry, used, { ...opts.siteStyles, renderVersion: opts.renderVersion });
     if (partCss) css.push(`/* block parts */\n${partCss}`);
   }
 
@@ -3025,7 +3256,7 @@ export function collectBlockAssets(
   if (usesCascadeLayers(opts?.renderVersion) && css.length) css.splice(0, css.length, platformLayer('blocks', css.join('\n\n'), opts?.renderVersion));
   // Render version 16: authored spacing and image widths apply from the instance layer instead of inline styles.
   if (resolveRenderVersion(opts?.renderVersion) >= DATA_ATTRIBUTE_RENDER_VERSION && css.length) css.push(platformLayer('instance', used.includes('core/image') ? `${INSTANCE_RUNTIME_CSS_V16}\n${IMAGE_INSTANCE_CSS_V16}` : INSTANCE_RUNTIME_CSS_V16, opts?.renderVersion));
-  for (const block of collectInstanceStyles(blocks)) {
+  for (const block of collectInstanceStyles(styledBlocks)) {
     css.push(`/* instance ${sanitizeCssId(block.id)} */\n${styleElementText(block.style_overrides!.custom_css!)}`);
   }
 
@@ -3135,6 +3366,13 @@ export function fnv1aHex(input: string): string {
   return h.toString(16).padStart(8, '0');
 }
 
+/** A list's `filter_values` from render version 36: nonempty strings, or none. */
+function listFilterValues(data: Record<string, unknown>, renderVersion: number | undefined): string[] | undefined {
+  if (resolveRenderVersion(renderVersion) < LIST_FILTER_VALUES_RENDER_VERSION || !Array.isArray(data.filter_values)) return undefined;
+  const values = data.filter_values.filter((value): value is string => typeof value === 'string' && value !== '');
+  return values.length ? values : undefined;
+}
+
 /** A collection listing with `paginate` set — what archive route
  *  generation needs from a page's block tree. */
 export interface PaginatedListing {
@@ -3144,6 +3382,7 @@ export interface PaginatedListing {
   sort_order?: 'asc' | 'desc';
   filter_field?: string;
   filter_value?: string;
+  filter_values?: string[];
 }
 
 /**
@@ -3157,6 +3396,7 @@ export interface PaginatedListing {
 export function findPaginatedListing(
   blocks: Block[],
   registry: RenderBlocksOptions['registry'],
+  renderVersion?: number,
 ): PaginatedListing | null {
   for (const b of blocks) {
     const bt = getRegistryEntry(registry, b.type);
@@ -3173,11 +3413,12 @@ export function findPaginatedListing(
         sort_order: data.sort_order === 'asc' || data.sort_order === 'desc' ? data.sort_order : undefined,
         filter_field: typeof data.filter_field === 'string' ? data.filter_field : undefined,
         filter_value: typeof data.filter_value === 'string' ? data.filter_value : undefined,
+        ...(typeof data.filter_field === 'string' && data.filter_field && listFilterValues(data, renderVersion) ? { filter_values: listFilterValues(data, renderVersion) } : {}),
       };
     }
     const nested =
-      (b.children && findPaginatedListing(b.children, registry)) ||
-      (b.slots ?? []).map((s) => findPaginatedListing(s, registry)).find(Boolean);
+      (b.children && findPaginatedListing(b.children, registry, renderVersion)) ||
+      (b.slots ?? []).map((s) => findPaginatedListing(s, registry, renderVersion)).find(Boolean);
     if (nested) return nested;
   }
   return null;

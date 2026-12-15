@@ -368,3 +368,21 @@ it('never discards a newer draft or writes a revision when atomic Save loses its
     expect(await store.listDocs(paths.revisions(ORG, SITE, 'race', MAIN_VERSION_ID))).toEqual([]);
   } finally { spy.mockRestore(); }
 });
+
+describe('values of fields a content type no longer defines', () => {
+  it('cannot be set, but a null clears them on save', async () => {
+    await setup();
+    const { getStore } = await import('../../lib/datastore');
+    const { filterWcFields, mergeWorkingCopy, commitWorkingCopy } = await import('../../lib/working-copy');
+    await getStore().setDoc(paths.contentType(ORG, SITE, 'profile'), { name: 'profile', fields: [
+      { name: 'online', label: 'Online?', type: 'boolean' },
+    ] });
+    await seedPage('left', { content_type: 'profile', fields: { online: true, removed_link: '/old' } });
+    const target = { kind: 'page' as const, id: 'left' };
+    await expect(filterWcFields(CTX, target, { fields: { removed_link: '/new' } })).rejects.toThrow('send null to remove a stored value');
+    const accepted = await filterWcFields(CTX, target, { fields: { removed_link: null } });
+    await mergeWorkingCopy(CTX, target, accepted);
+    await commitWorkingCopy(CTX, target, 'test@example.com');
+    expect((await getPage('left'))?.fields).toEqual({ online: true });
+  });
+});

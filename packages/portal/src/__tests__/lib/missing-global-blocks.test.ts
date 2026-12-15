@@ -36,3 +36,15 @@ describe('references to global blocks before publishing', () => {
     expect(publicationGlobalBlockWarnings({ pages: [page()], partials: [partial('quote')] })).toEqual([]);
   });
 });
+
+describe('repeaters before publishing', () => {
+  const list = (data: Record<string, unknown>, children?: unknown[]) => [{ id: 'list', type: 'core/repeater', data, ...(children ? { children } : {}) }];
+  it('publishes a repeater whose children are its item template, as the preview renders it', () => {
+    const children = [{ id: 'title', type: 'core/heading', data: { text: '{{item.title}}' } }];
+    expect(() => assertContentExportable(content({ pages: [page({ blocks: list({ source_type: 'static', items: [{ title: 'One' }] }, children) })] }))).not.toThrow();
+  });
+  it('still stops a repeater without an item block or children', () => {
+    expect(() => assertContentExportable(content({ pages: [page({ blocks: list({ source_type: 'static', items: [] }) })] }))).toThrow(/item_block: Referenced block type is missing/);
+    expect(() => assertContentExportable(content({ pages: [page({ blocks: list({ item_block: 'site/gone' }, [{ id: 'x', type: 'core/prose', data: {} }]) })] }))).toThrow(/Referenced block type is missing/);
+  });
+});

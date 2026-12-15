@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ok, withErrorBoundary, versionParam, type ToolDef } from './helpers.js';
 const fields = {
-  label: z.string().optional(), icon: z.string().optional(), applies_to: z.string().optional(),
+  label: z.string().optional(), icon: z.string().optional(), applies_to: z.string().optional().describe('Which Pages may use the template: "any" (default), "page" (ordinary pages) or "content_type:<content type id>", such as "content_type:articles". A bare content type id is read as that type.'),
   blocks: z.array(z.any()).optional(), status: z.enum(['draft', 'published']).optional(),
 };
 export const pageTemplateTools: ToolDef[] = [

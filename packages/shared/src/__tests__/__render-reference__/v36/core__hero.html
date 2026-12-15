@@ -127,6 +127,17 @@
 :is(.block-columns-col, [data-block="grid"], .block-tabs-panel, [data-block="container"], [data-block="semantic-container"]) > [data-block="hero"] h2.block-hero-heading { font-size:min(var(--type-h2, 1.375rem), max(1.5rem, 9cqi)); }
 /* On a full image the secondary button stays light when it takes the site's secondary button style (default_role, block-parts.ts). */
 [data-block="hero"][data-layout="full-image"]:not([style*="--bg-image:url()"])[data-text-color=""]:has(> .block-hero-inner > .block-hero-text :is(.block-hero-eyebrow, .block-hero-heading, .block-hero-sub, .block-btn-secondary):not(:empty)) .block-btn-secondary:not([class^="s-"],[class*=" s-"]):not(#\#) { color: inherit; border-color: currentColor; }
+/* An aspect ratio set per screen width: the whole hero behind a full image, otherwise its image. */
+[data-block="hero"][data-layout="full-image"][data-aspect="auto"] { aspect-ratio:var(--hero-aspect, auto); }
+[data-block="hero"][data-layout="full-image"][data-aspect="21:9"] { aspect-ratio:var(--hero-aspect, 21/9); }
+[data-block="hero"][data-layout="full-image"][data-aspect="16:9"] { aspect-ratio:var(--hero-aspect, 16/9); }
+[data-block="hero"][data-layout="full-image"][data-aspect="4:3"] { aspect-ratio:var(--hero-aspect, 4/3); }
+[data-block="hero"][data-layout="full-image"][data-aspect="1:1"] { aspect-ratio:var(--hero-aspect, 1); }
+[data-block="hero"]:not([data-layout="full-image"])[data-aspect="auto"] .block-hero-media img { aspect-ratio:var(--hero-aspect, auto); object-fit:var(--hero-aspect-fit, contain); object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }
+[data-block="hero"]:not([data-layout="full-image"])[data-aspect="21:9"] .block-hero-media img { aspect-ratio:var(--hero-aspect, 21/9); object-fit:var(--hero-aspect-fit, var(--hero-fit, cover)); object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }
+[data-block="hero"]:not([data-layout="full-image"])[data-aspect="16:9"] .block-hero-media img { aspect-ratio:var(--hero-aspect, 16/9); object-fit:var(--hero-aspect-fit, var(--hero-fit, cover)); object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }
+[data-block="hero"]:not([data-layout="full-image"])[data-aspect="4:3"] .block-hero-media img { aspect-ratio:var(--hero-aspect, 4/3); object-fit:var(--hero-aspect-fit, var(--hero-fit, cover)); object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }
+[data-block="hero"]:not([data-layout="full-image"])[data-aspect="1:1"] .block-hero-media img { aspect-ratio:var(--hero-aspect, 1); object-fit:var(--hero-aspect-fit, var(--hero-fit, cover)); object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }
 
 /* core/hero defaults */
 /* Centred heroes centre their buttons too. */

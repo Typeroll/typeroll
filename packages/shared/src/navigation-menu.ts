@@ -1,6 +1,6 @@
 import type { BlockType } from './types.js';
 import { pixels } from './presentation-fields.js';
-import { blockOutputForVersion, MENU_COLLAPSE_BY_ITEMS_RENDER_VERSION, MENU_ROW_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, MENU_COLLAPSE_BY_ITEMS_RENDER_VERSION, MENU_ROW_RENDER_VERSION, NAVIGATION_ROW_GAP_RENDER_VERSION } from './render-version.js';
 
 /** A Block menu's links fold into the menu button below this width (render version 31 adds 1280, for automatic menus only). */
 const collapseCss = (width: string) => `@media(max-width:${Number(width)-1}px) {
@@ -274,6 +274,8 @@ export const navigationLinks: BlockType = {
     { name:'line_height', type:'number', label:'Line height', min:1,max:3,css_unit:'number',responsive:true,default:1.4 },
     pixels('link_min_height_px','Minimum link height (px)',24,120),
     pixels('gap_px','Gap (px)',0,120), pixels('padding_y_px','Link vertical padding (px)',0,80),
+    // Render version 36: the space between rows of links on its own, such as wrapped footer links.
+    { ...pixels('row_gap_px','Row gap (px)',0,120), min_render_version:NAVIGATION_ROW_GAP_RENDER_VERSION, help:'Space between rows of links, such as links that wrap onto a second line or a column of links. Empty uses the gap.' },
   ],
   template:NAVIGATION_LIST_TEMPLATE,
   styles:`[data-block="navigation_links"] { display:flex;flex-direction:var(--direction,column);flex-wrap:wrap;gap:var(--gap_px,8px);list-style:none;margin:0;padding:0; }
@@ -466,4 +468,7 @@ navigationLinks.render_versions = [
   { from: 15, template: LABELLED_NAVIGATION_TEMPLATE, styles: NAVIGATION_LINKS_V15_CSS },
   { from: 16, template: NAVIGATION_LINKS_V16_TEMPLATE, styles: NAVIGATION_LINKS_V16_CSS },
   { from: 24, template: NAVIGATION_LINKS_V24_TEMPLATE, styles: NAVIGATION_LINKS_V24_CSS },
+  // Render version 36: row_gap_px sets the space between rows apart from gap_px.
+  { from: NAVIGATION_ROW_GAP_RENDER_VERSION, template: NAVIGATION_LINKS_V24_TEMPLATE, styles: `${NAVIGATION_LINKS_V24_CSS}
+[data-block="navigation_links"][style*="--row_gap_px:"] { row-gap:var(--row_gap_px); }` },
 ];

@@ -29,7 +29,7 @@
 /* Paragraphs, lists and quotes in a component's rich text are spaced like those of a Text block. */
 :is(.block-frow-text, .block-hero-sub, .block-cta-sub, .block-mediacard-text, .block-iconbox-text, .block-team-bio, .block-step-text, .block-testimonial-quote) > :is(p,ul,ol,blockquote) + :is(p,ul,ol,blockquote) { margin-block-start: var(--page-body-paragraph-spacing, 1em); }
 
-[data-presentation="core%2Fnavigation_links"]{--icon_size_px:initial;--icon_gap_px:initial;--font_size_px:initial;--line_height:initial;--link_min_height_px:initial;--gap_px:initial;--padding_y_px:initial}
+[data-presentation="core%2Fnavigation_links"]{--icon_size_px:initial;--icon_gap_px:initial;--font_size_px:initial;--line_height:initial;--link_min_height_px:initial;--gap_px:initial;--padding_y_px:initial;--row_gap_px:initial}
 
 /* core/navigation_links */
 [data-block="navigation_links"] { display:flex;flex-direction:var(--direction,column);flex-wrap:wrap;gap:var(--gap_px,8px);list-style:none;margin:0;padding:0; }
@@ -104,6 +104,7 @@ dialog [data-block="navigation_links"][data-enhanced] li[data-submenu="dropdown"
 [data-block="navigation_links"], [data-block="navigation_links"] > .block-nav-list { justify-content:var(--justify,normal); }
 [data-block="navigation_links"] { text-align:var(--link_align,start); }
 [data-block="navigation_links"] li > a { justify-content:var(--link_align,start); }
+[data-block="navigation_links"][data-row-gap-px] { row-gap:var(--row_gap_px); }
 
 /* core/navigation_links defaults v36 */
 /* A dropdown panel has the same side padding as a wide one, so its links do not touch its edge. */

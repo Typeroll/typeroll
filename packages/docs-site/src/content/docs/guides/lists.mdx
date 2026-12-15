@@ -59,6 +59,39 @@ document.addEventListener("typeroll:list-change", (event) =>
 );
 ```
 
+## Show records with several values
+
+A list of Pages (`core/repeater` or `core/page_list` with `source_type:
+"pages"`) narrows its records with `filter_field` and `filter_value`. From
+render version 36, `filter_values` lists several values instead: the list
+shows the records whose field has any of them. With
+`order_by_filter_values: true` the records come in the order of the values,
+and `sort_by` orders them within each value. Pinned Pages (`pinned_ids`) still
+come first.
+
+```json
+{
+  "source_type": "pages",
+  "content_type": "partners",
+  "filter_field": "tier",
+  "filter_values": ["gold", "silver"],
+  "order_by_filter_values": true,
+  "sort_by": "title",
+  "sort_order": "asc"
+}
+```
+
+This shows gold partners, then silver partners, each in alphabetical order, in
+one list. A paginated list counts its archive pages the same way.
+
+## Groups
+
+`group_by` names a field: the list shows a titled group per value, in
+alphabetical order (`group_sort_order: "desc"` reverses it). From render
+version 36, a list of Pages grouped by a choice field of its content type shows
+the groups in the order of the field's choices, so `gold`, `silver`, `bronze`
+stay in that order; values that are not choices follow alphabetically.
+
 ## Show records by date
 
 - `date_condition`: `upcoming` or `past`.

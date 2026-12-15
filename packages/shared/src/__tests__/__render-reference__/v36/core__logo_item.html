@@ -1,5 +1,5 @@
 <div data-block="logo_item" data-grayscale="true" data-presentation="core%2Flogo_item">
-  <a href="" class="block-logo-link"><img src="/media/sample.jpg" alt="" loading="lazy" /></a>
+  <span class="block-logo-link"><img src="/media/sample.jpg" alt="" loading="lazy" /></span>
 </div>
 
 /* css */
@@ -41,6 +41,10 @@
 [data-block="logo_item"][data-grayscale="true"] img { filter: grayscale(1); opacity: 0.6; }
 [data-block="logo_item"][data-grayscale="true"] img:hover { filter: none; opacity: 1; }
 [data-block="logo_item"][data-height-px] img { height:var(--height_px); max-height:none; object-fit:contain; }
+/* Logos on tiles: equal white tiles, each logo whole, centred and in its own colours. */
+[data-block="repeater"][data-logo-display="tiles"] [data-block="logo_item"] { box-sizing:border-box; aspect-ratio:var(--logo-tile-aspect, 3 / 2); min-height:0; padding:var(--logo-tile-padding, 1rem); background:var(--logo-tile-background, #fff); border:1px solid var(--logo-tile-border, rgba(0, 0, 0, .08)); border-radius:var(--logo-tile-radius, .5rem); }
+[data-block="repeater"][data-logo-display="tiles"] [data-block="logo_item"] .block-logo-link { display:flex; align-items:center; justify-content:center; inline-size:100%; block-size:100%; }
+[data-block="repeater"][data-logo-display="tiles"] [data-block="logo_item"] .block-logo-link img:not(#\#) { inline-size:100%; block-size:100%; max-inline-size:100%; max-height:none; object-fit:contain; filter:none; opacity:1; }
 
 /* core/logo_item defaults */
 /* A logo row is as tall as its logos. */

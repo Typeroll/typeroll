@@ -402,9 +402,135 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A navigation dropdown has side padding, so its links no longer touch its edge.',
       'Focus rings show after keyboard input only, not after a tap or click: the page marks the last input type on <html data-tr-input>.',
       'A site logo image asks for a file of its displayed width (sizes from its height and aspect ratio), loads first with high priority in the header and lazily in the footer, and never takes the page\'s leading image slot.',
+      'A list grouped by a field (group_by) or with visitor filters takes its columns per screen width on every group. Before, the phone column count stayed on each group and won at every width, so a list set to one column on phones and three from tablets showed one column everywhere.',
+      'A choice set per screen width that names a size, such as the Gap of a Grid, list or Container ({ mobile: "md", desktop: "lg" }), a Container\'s or Feature row\'s vertical and side padding, a Spacer\'s height or an Icon\'s size, applies at each width. Before, the phone value applied at every width; the pixel settings (gap_px and others) already worked per width.',
+      'Part styles (part_styles) and custom CSS (style_overrides.custom_css) on blocks inside a custom block type built from blocks apply wherever the block type is shown, also through a global block. Before, they were saved but missing from the page\'s CSS.',
+      'A custom block type built from one section, hero or full-width container spans the page like that block placed directly on the page. Before, its wrapper made it a narrow block in the page column with white space beside it. A custom block type in a Grid cell or a list in grid layout fills its cell, so its cards in a row are equally tall.',
+      'A Heading block whose text is empty, for example bound to a field that is empty on this record, renders nothing. Before, it wrote an empty heading element.',
+      'An Image block without a picture, for example bound to an empty field, renders nothing. Before, it wrote an <img> without a source, which browsers show as a broken image.',
+      'A condition (Show if, and a site\'s own conditional block types) may write a value as a binding, {{props.logo}} or {{item.logo}}, and a site\'s conditional block type uses the default of its condition field. Before, such a condition was always false, so the blocks inside never showed.',
+      'A hero\'s aspect ratio set per screen width shapes its image beside or above the text, as the phone value already did, and the whole hero only behind a full image. Before, a wider screen\'s ratio applied to the whole section, so a split hero was cut off or padded out.',
+      'A grid list (List, Logo cloud) takes a minimum item width (min_item_width_px): a narrow column or screen shows fewer columns once items would be narrower. Without it the default for the item block applies as before.',
+      'Navigation links take a row gap (row_gap_px) apart from the gap, for links that wrap onto more rows or stand in a column.',
+      'A post card in a list of Pages shows the Page\'s publication date: the date field defaults to date_published. Before, it defaulted to published_at, which no Page has, so the date stayed empty unless the field was set.',
+      'A list of Pages can show the records with any of several values of its filter field (filter_values) and, optionally, in the order of those values (order_by_filter_values), so one list can hold, for example, gold partners followed by silver partners.',
+      'A list of related Pages or backlinks applies its own filter (filter_field with filter_value or filter_values), as a list of Pages does. Before, the filter was ignored.',
+      'A list grouped by a choice field of its content type shows the groups in the order of the field\'s choices, values that are not choices after them. Before, groups were always alphabetical.',
+      'A logo cloud can show the logos of the Pages of a content type (logo, name and link fields, with filter, sort and limit), leaves out logos without a picture, uses the name as alt text, can show its logos unlinked or set their links to nofollow or sponsored and a new tab, and can put every logo on an equal white tile. A logo without a link is no longer an empty link.',
     ],
   },
 ];
+
+/** Render version from which a Heading block whose text is empty (an unset field it is bound to) renders nothing instead of an empty heading element (render-blocks.ts). */
+export const EMPTY_HEADING_HIDDEN_RENDER_VERSION = 36;
+
+/** Render version from which an Image block without a picture (an empty field it is bound to) renders nothing instead of an <img> without a source (render-blocks.ts). */
+export const EMPTY_IMAGE_HIDDEN_RENDER_VERSION = 36;
+
+/**
+ * Render version from which a condition (core/show_if, template/show_if and
+ * custom conditional block types) may write its values as bindings
+ * (`{{props.logo}}`, `{{item.logo}}`), and a custom conditional block type's
+ * default condition applies. Before, a braced condition and an unset one were
+ * always false, so the blocks inside never showed (render-blocks.ts).
+ */
+export const CONDITION_BINDINGS_RENDER_VERSION = 36;
+
+/**
+ * Render version from which a custom (composed) block type built from one
+ * section, hero or full-width container spans the page like that block, and
+ * one in a grid cell fills the cell, so its card is as tall as the others in
+ * the row (render-blocks.ts renderComposedBlock, COMPOSED_BLOCK_CSS_V36).
+ */
+export const COMPOSED_BLOCK_LAYOUT_RENDER_VERSION = 36;
+
+/**
+ * Render version from which a page's CSS includes the custom CSS
+ * (`style_overrides.custom_css`) and the part styles (`part_styles`) of the
+ * blocks inside the custom (composed) block types it uses. Before, only the
+ * blocks of the page itself and its global blocks were read, so such styles
+ * were saved and shown nowhere (render-blocks.ts, collectBlockAssets).
+ */
+export const COMPOSITION_STYLES_RENDER_VERSION = 36;
+
+/**
+ * Render version from which a choice setting set per screen width (a grid's,
+ * list's or container's gap, a container's padding, a spacer's height) takes
+ * effect at each width. Its CSS reads the value from a data attribute, which
+ * holds only the phone value, so the per-width value never applied; the
+ * instance layer now repeats the declarations of the chosen value for each
+ * width (render-blocks.ts, compileResponsiveData).
+ */
+export const RESPONSIVE_CHOICE_RENDER_VERSION = 36;
+
+/**
+ * Render version from which every root of a grouped or filtered list (one per
+ * group, inside the list's filter wrapper) takes the list's responsive column
+ * count and other per-breakpoint values. Before, only the first element got
+ * them, so the mobile value stayed inline on each list and won at every width
+ * (render-blocks.ts, repeater branch).
+ */
+export const REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION = 36;
+
+/**
+ * Render version where a hero's aspect ratio set per screen width shapes its
+ * image beside or above the text (and the whole hero only behind a full
+ * image), as the phone value has since HERO_IMAGE_ASPECT_RENDER_VERSION.
+ * Before, a wider screen's ratio applied to the whole section.
+ */
+export const HERO_RESPONSIVE_ASPECT_RENDER_VERSION = 36;
+
+/**
+ * Render version where a grid list (core/repeater, core/logo_cloud) takes
+ * its own minimum item width, `min_item_width_px`, instead of the default
+ * for its item block.
+ */
+export const LIST_MIN_ITEM_WIDTH_RENDER_VERSION = 36;
+
+/**
+ * Render version where a list of navigation links takes a row gap of its
+ * own, `row_gap_px`, apart from `gap_px`.
+ */
+export const NAVIGATION_ROW_GAP_RENDER_VERSION = 36;
+
+/**
+ * Render version where a post card's `date_field` defaults to
+ * `date_published`, the field that holds a Page's publication date, and an
+ * item without the selected field gives the date under the other name
+ * (`date_published` or `published_at`). Before, the default `published_at`
+ * matched no Page, so a card in a list of Pages showed no date.
+ */
+export const POST_CARD_DATE_FIELD_RENDER_VERSION = 36;
+
+/**
+ * Render version where a list of Pages filters on several values of its
+ * filter field (`filter_values`, any of them) and can order its Pages by
+ * those values (`order_by_filter_values`).
+ */
+export const LIST_FILTER_VALUES_RENDER_VERSION = 36;
+
+/**
+ * Render version where a list of related Pages or backlinks applies its own
+ * `filter_field` with `filter_value` or `filter_values`, as a list of Pages
+ * does. Before, the filter was ignored.
+ */
+export const REFERENCE_LIST_FILTER_RENDER_VERSION = 36;
+
+/**
+ * Render version where a list grouped by a choice field of its content type
+ * shows the groups in the order of the field's choices (other values follow,
+ * alphabetically). Before, groups were always alphabetical.
+ */
+export const GROUP_CHOICE_ORDER_RENDER_VERSION = 36;
+
+/**
+ * Render version where a logo cloud (a list of core/logo_item) can list the
+ * Pages of a content type (logo, name and link fields), skips logos without
+ * a picture, takes the name as alt text, sets its links' rel and new tab or
+ * leaves logos unlinked, and can show every logo on an equal white tile
+ * (`display: "tiles"`). A logo without a link renders without an empty link.
+ */
+export const LOGO_CLOUD_SOURCES_RENDER_VERSION = 36;
 
 /**
  * Render version from which a post card's hover and taps tint its background

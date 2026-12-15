@@ -67,7 +67,7 @@
 
 [data-presentation="core%2Fpricing_table"]{--gap_px:initial}
 
-[data-presentation="core%2Frepeater"]{--gap_px:initial;--logo_height_px:initial}
+[data-presentation="core%2Frepeater"]{--gap_px:initial;--logo_height_px:initial;--min_item_width_px:initial}
 
 /* core/repeater */
 [data-block="repeater"] { --rep-gap: var(--grid-gap, 1rem); }
@@ -140,6 +140,8 @@
 .tr-repeater-empty--center { text-align:center; }
 .tr-repeater-empty--right { text-align:right; }
 [data-block="repeater"]:not([data-block-id]):not(:has(> :not(.tr-carousel-track), > .tr-carousel-track > *)) { display: none; }
+[data-block="repeater"][data-layout="grid"][data-layout][data-min-item-width-px] { --min-item:var(--min_item_width_px); }
+[data-block="repeater"][data-layout="grid"][data-min-item-width-px] > [data-block="logo_item"]:not(#\#) { min-inline-size:min(100%, var(--min_item_width_px)); }
 
 /* core/repeater defaults */
 /* Grids of repeated items: the column setting is the maximum, and each item keeps a minimum
