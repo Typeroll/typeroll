@@ -3,7 +3,7 @@
  * effect, and gaps in custom (composed) block types and lists.
  */
 import { describe, it, expect } from 'vitest';
-import { buildCoreBlockRegistry, collectBlockAssets, createPageSource, defaultBreakpointWidths, findPaginatedListing, renderBlock } from '../index.js';
+import { buildBacklinkIndex, buildCoreBlockRegistry, collectBlockAssets, createPageSource, defaultBreakpointWidths, findPaginatedListing, renderBlock } from '../index.js';
 import type { Block, BlockType } from '../types.js';
 
 const registry = buildCoreBlockRegistry();
@@ -279,5 +279,28 @@ describe('several filter values and their order (render version 36)', () => {
     const paged = list({ filter_values: ['gold'], paginate: 1 });
     expect(findPaginatedListing([paged], registry, 36)?.filter_values).toEqual(['gold']);
     expect(findPaginatedListing([paged], registry, 35)?.filter_values).toBeUndefined();
+  });
+});
+
+describe('the own filter of a backlinks or related list (render version 36)', () => {
+  const types = [
+    { id: 'company', name: 'company', label_singular: 'Company', label_plural: 'Companies', fields: [], created_at: '' },
+    { id: 'article', name: 'article', label_singular: 'Article', label_plural: 'Articles', created_at: '',
+      fields: [{ name: 'company', type: 'page_ref', label: 'Company', ref_content_type: 'company' }, { name: 'kind', type: 'select', label: 'Kind', options: ['news', 'case'] }] },
+  ] as never[];
+  const pages = [
+    { id: 'acme', title: 'Acme', content_type: 'company', fields: {} },
+    { id: 'n1', title: 'Newsy', content_type: 'article', fields: { company: 'acme', kind: 'news' } },
+    { id: 'c1', title: 'Casey', content_type: 'article', fields: { company: 'acme', kind: 'case' } },
+  ].map(page => ({ ...page, slug: page.id, status: 'published', content_mode: 'blocks', blocks: [] })) as never[];
+  const pageSource = createPageSource(types, pages);
+  const backlinks = buildBacklinkIndex(types, pages);
+  const list: Block = { id: 'b1', type: 'core/repeater', data: { source_type: 'backlinks', content_type: 'article', item_block: 'core/post_card', filter_field: 'kind', filter_value: 'case' } };
+  const titles = (html: string) => [...html.matchAll(/class="block-postcard-title">(?:<a[^>]*>)?<span>(\w+)<\/span>/g)].map(match => match[1]);
+  const at = (version: number) => titles(render(list, version, { pageSource, context: { page: { id: 'acme' }, backlinks } }));
+
+  it('narrows the referencing Pages', () => {
+    expect(at(35)).toEqual(['Newsy', 'Casey']);
+    expect(at(36)).toEqual(['Casey']);
   });
 });

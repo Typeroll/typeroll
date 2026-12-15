@@ -134,8 +134,11 @@ Set `sort_by`, `sort_order` and `limit` to control the list. `paginate`
 (**Items per page** in the editor) replaces `limit` with an archive: the build
 adds `/page/2/`, `/page/3/` and so on for the Page that holds the list.
 
-Related and backlink repeaters use Page reference fields. Content types can
-also declare facets for generated topic listing pages. These are derived
+Related and backlink repeaters use Page reference fields. From render version
+36 their own `filter_field` with `filter_value` (or `filter_values`) narrows the
+referenced Pages as it does in a list of Pages; before, it was ignored. A
+preview with drafts in lists shows draft backlinks too. Content types can also
+declare facets for generated topic listing pages. These are derived
 routes; the editable source remains the same Page records.
 
 ## Versions and saving

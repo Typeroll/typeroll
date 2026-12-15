@@ -310,7 +310,8 @@ async function renderPreviewDocument(
   const renderCtx: RenderContext = {
     route: routeKind(identityInput),
     content_type: { ...contentType, ...pageNavigation(page, contentType, previewPages, settings.trailing_slash) },
-    backlinks: buildBacklinkIndex(contentTypes, previewPages.filter(candidate => candidate.status === 'published')),
+    // Drafts in lists (draftsInLists) count as backlinks too, as they appear in lists of Pages.
+    backlinks: buildBacklinkIndex(contentTypes, previewPages.filter(candidate => candidate.status === 'published' || (opts.draftsInLists === true && candidate.status === 'draft'))),
     page: {
       ...pageContentValues(publicContentPage(page, contentType)),
       breadcrumbs,
