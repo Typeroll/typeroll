@@ -1,7 +1,7 @@
 import { contentWidthsCss } from './site-display-settings.js';
 import { designScalesCss, responsiveDesignScalesCss, resolvedDesignScales, TYPOGRAPHY_DEFAULTS, proseMeasureCss, typographyError, validColor, COLOR_TOKENS, ON_COLOR_TOKENS, ownColorKeyError, type DesignScales, type TypographySettings } from './design-tokens.js';
 import { resolveBreakpointWidths } from './breakpoints.js';
-import { HEADING_HYPHENS_RENDER_VERSION, HEADING_SYNTHESIS_RENDER_VERSION, OWN_PALETTE_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { HEADING_HYPHENS_RENDER_VERSION, HEADING_SYNTHESIS_RENDER_VERSION, HEADING_WRAP_RENDER_VERSION, SMALL_TEXT_FLOOR_RENDER_VERSION, OWN_PALETTE_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { styleElementText } from './custom-css.js';
 import { FONT_PLAN_RENDER_VERSION, FONT_ROLE_CSS, INLINE_FONT_FACES_RENDER_VERSION, MAX_FONT_PRELOADS, catalogFont, fontFallbackFacesCss, inlineFontFacesCss, plannedFallbackFace, type FontPlan } from './font-plan.js';
 /** Browser-provided families never trigger a network font request. */
@@ -153,6 +153,13 @@ export const PHONE_TYPE_RATIO = 1.15;
  */
 export const HEADING_HYPHENS_CSS = ':where(h1,h2,h3,h4,h5,h6){-webkit-hyphens:auto;hyphens:auto;hyphenate-limit-chars:10 4 4}';
 
+/**
+ * Render version 36: headings no longer hyphenate automatically. Hyphenation
+ * also split names and words that fit on a line of their own; a word wider
+ * than its line still breaks (overflow-wrap: break-word, block-defaults.ts).
+ */
+export const HEADING_MANUAL_HYPHENS_CSS = ':where(h1,h2,h3,h4,h5,h6){-webkit-hyphens:manual;hyphens:manual}';
+
 /** Weight from which browsers synthesize bold when the family has no such face. */
 const BOLD_WEIGHT = 600;
 /**
@@ -194,7 +201,7 @@ export function siteThemeCss(settings: Pick<import('./types.js').SiteSettings, '
   const validTypography = settings.typography && !typographyError(settings.typography) ? settings.typography : undefined;
   const phoneTypography = resolveRenderVersion(settings.render_version) >= 14 && validTypography?.ratio_mobile === undefined
     ? { ...validTypography, ratio_mobile: PHONE_TYPE_RATIO } : settings.typography;
-  const scales = resolvedDesignScales(settings.design_scales, phoneTypography, fluid, sizeBase as number);
+  const scales = resolvedDesignScales(settings.design_scales, phoneTypography, fluid, sizeBase as number, resolveRenderVersion(settings.render_version) >= SMALL_TEXT_FLOOR_RENDER_VERSION);
   const typography = { ...TYPOGRAPHY_DEFAULTS, ...(!typographyError(settings.typography) ? settings.typography : {}) };
   // Version 14: a webfont name always carries the fallback stack, so text styled with var(--font-*) never shows the browser's default serif.
   const v14 = resolveRenderVersion(settings.render_version) >= 14;
@@ -220,7 +227,7 @@ export function siteThemeCss(settings: Pick<import('./types.js').SiteSettings, '
   --font-mono:${fonts.mono ? fontFamilyCss(fonts.mono) : 'ui-monospace'};${roleFonts}
   ${designScalesCss(scales)}${fluid ? `\n  --type-rhythm:${typography.rhythm};\n  --measure-prose:${proseMeasureCss(typography.line_length)};\n  --section-padding:var(--space-xl);\n  --spacing-xs:var(--space-xs);--spacing-sm:var(--space-sm);--spacing-md:var(--space-md);--spacing-lg:var(--space-lg);--spacing-xl:var(--space-xl);` : ''}
   --font-size-base:${sizeBase}px;${v14 ? `\n  ${contentWidthsCss(settings.content_widths)}` : ''}
-}${responsiveDesignScalesCss(scales, resolveBreakpointWidths(settings.responsive_breakpoints))}${fluid ? ':where([data-block=prose]){max-inline-size:var(--measure-prose)}' : ''}${fontSmoothingCss(fonts.smoothing, resolveRenderVersion(settings.render_version))}${v15 ? FONT_ROLE_CSS : ''}${resolveRenderVersion(settings.render_version) >= HEADING_HYPHENS_RENDER_VERSION ? HEADING_HYPHENS_CSS : ''}${headingWeightSynthesisCss(settings.font_plan, resolveRenderVersion(settings.render_version))}`);
+}${responsiveDesignScalesCss(scales, resolveBreakpointWidths(settings.responsive_breakpoints))}${fluid ? ':where([data-block=prose]){max-inline-size:var(--measure-prose)}' : ''}${fontSmoothingCss(fonts.smoothing, resolveRenderVersion(settings.render_version))}${v15 ? FONT_ROLE_CSS : ''}${resolveRenderVersion(settings.render_version) >= HEADING_WRAP_RENDER_VERSION ? HEADING_MANUAL_HYPHENS_CSS : resolveRenderVersion(settings.render_version) >= HEADING_HYPHENS_RENDER_VERSION ? HEADING_HYPHENS_CSS : ''}${headingWeightSynthesisCss(settings.font_plan, resolveRenderVersion(settings.render_version))}`);
 }
 
 /** Webfont families a site loads from Google Fonts (system families excluded). */
