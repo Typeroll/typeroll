@@ -13,6 +13,7 @@
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, requirePermission, json } from '../../../../../lib/access';
 import { vstore } from '../../../../../lib/version-store';
+import { writtenLinkIssues } from '../../../../../lib/internal-link-check';
 import {
   commitWorkingCopy,
   discardWorkingCopy,
@@ -90,7 +91,10 @@ export const POST: APIRoute = async ({ cookies, params, locals }) => {
       target,
       session.email ?? 'unknown',
     );
-    return json({ ok: true, ...result });
+    // The editor shows the saved page's malformed links beside its other save warnings.
+    const saved = target.kind === 'page' ? await vstore.page(owner_org_id, site.id, versionId, target.id) : null;
+    const linkIssues = saved ? writtenLinkIssues(saved, saved) : [];
+    return json({ ok: true, ...result, ...(linkIssues.length ? { validation_issues: linkIssues } : {}) });
   } catch (e) {
     if (e instanceof WorkingCopyError) return json(e.toBody(), e.status);
     throw e;

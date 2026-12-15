@@ -11,6 +11,7 @@ import { CLOUDFLARE_ENGINE_SOURCE } from './setup';
 import { GITHUB_ENGINE_SOURCE } from './github-source';
 import { BUILD_RUNTIME } from './contract.mjs';
 import { normalizeLocalBuilds, validateLocalBuildsInput } from './local-builds';
+import { readCloudflarePermissionIssue } from '../publishing/cloudflare-permission-issue';
 
 export { selectionPath, type BuildSelection };
 export async function readBuildSelection(org: string): Promise<BuildSelection & { auto_update: boolean }> {
@@ -91,7 +92,9 @@ export async function readBuildSettings(org: string) {
     }
   }
   // Keep the existing top-level selected-engine fields for older API clients.
-  return { ...engines[selection.provider], selection, engines, local_builds: normalizeLocalBuilds(selection.local_builds), ...await buildActivity(org) };
+  // The same Cloudflare connection issue the Publishing card shows, e.g. a token without Workers Scripts: Edit.
+  return { ...engines[selection.provider], selection, engines, local_builds: normalizeLocalBuilds(selection.local_builds),
+    cloudflare_permission_issue: await readCloudflarePermissionIssue(org), ...await buildActivity(org) };
 }
 export async function configureBuildSettings(org: string, input: Record<string, unknown>) {
   if (input.provider !== undefined && input.provider !== 'cloudflare' && input.provider !== 'github') throw new ConnectionError('Choose Cloudflare or GitHub.', 400);

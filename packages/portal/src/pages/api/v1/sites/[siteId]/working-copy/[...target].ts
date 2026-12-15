@@ -9,6 +9,7 @@
 // as the cookie-auth editor route — a human Save and an agent commit are
 // the same operation.
 
+import { writtenLinkIssues } from '../../../../../../lib/internal-link-check';
 import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
 import { vstore } from '../../../../../../lib/version-store';
@@ -89,7 +90,10 @@ export const POST: APIRoute = async ({ request, params }) => {
   if ('error' in authority) return apiError(authority.error, 400);
   try {
     const result = await commitWorkingCopy(ctx, target, `api-key:${ctx.keyPrefix}`, authority.actor, authority.overrideReason);
-    return apiResponse(ctx, { ok: true, ...result }, 200, {});
+    // A saved page reports its malformed links (stored as written), like page writes do.
+    const saved = target.kind === 'page' ? await vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, target.id) : null;
+    const linkIssues = saved ? writtenLinkIssues(saved, saved) : [];
+    return apiResponse(ctx, { ok: true, ...result, ...(linkIssues.length ? { validation_issues: linkIssues } : {}) }, 200, {});
   } catch (e) {
     if (e instanceof WorkingCopyError) return apiError(e.message, e.status, ctx, e);
     throw e;

@@ -55,8 +55,12 @@ export async function publicationBuildHarness(publication) {
         env: { PATH: process.env.PATH, ...environment, ...(full ? { TYPEROLL_FULL_BUILD: '1' } : {}) }, encoding: 'utf8', timeout: 120000 });
       const milliseconds = performance.now() - started;
       assert.equal(result.status, 0, result.stderr + result.stdout);
+      const portion = environment.TYPEROLL_RENDER_PORTION
+        ? JSON.parse(await fs.readFile(path.join(destination, '.publication-work/render-portion.json'), 'utf8')) : null;
+      // A portion that deferred routes ends before the output and its report exist.
+      if (portion?.deferred > 0) return { report: null, portion, milliseconds, stdout: result.stdout };
       const report = JSON.parse(await fs.readFile(path.join(destination, '.publication-work/render-report.json'), 'utf8'));
-      return { report, milliseconds, stdout: result.stdout };
+      return { report, portion, milliseconds, stdout: result.stdout };
     },
     async output() {
       const files = {};

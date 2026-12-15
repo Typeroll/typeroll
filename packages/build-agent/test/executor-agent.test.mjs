@@ -20,7 +20,7 @@ const marker = () => true;
 
 test('the claim capabilities are one frozen body', () => {
   assert.ok(Object.isFrozen(CLAIM_CAPABILITIES));
-  assert.deepEqual(CLAIM_CAPABILITIES, { protocol: 1, media_batch_access: true, media_access_subset: true, static_verification: true, render_cache: true, asset_cache: true, dependency_cache: true, dependency_cache_format: 3, diagnostics: true });
+  assert.deepEqual(CLAIM_CAPABILITIES, { protocol: 1, media_batch_access: true, media_access_subset: true, static_verification: true, render_cache: true, asset_cache: true, dependency_cache: true, dependency_cache_format: 3, diagnostics: true, render_checkpoint: true });
 });
 
 test('stage lines are printed only inside the agent container', () => {
@@ -216,7 +216,7 @@ test('executeBuild wires the agent-only protections in order', async () => {
   assert.ok(at('agentSandboxFeatures(privateTmp)') < at('await installAgentNetworkRules('));
   assert.ok(at('await installAgentNetworkRules(') < at('const run = (args, network'), 'rules before any build step can run');
   assert.doesNotMatch(source, /TYPEROLL_BUILD_AGENT_SANDBOX|containerMode|containerSandboxFallback/, 'nothing runs a build step without bubblewrap');
-  assert.match(body, /const run = \(args, network = false, env = \{\}\) => command\(binary, /, 'every build step goes through bubblewrap');
+  assert.match(body, /const run = \(args, network = false, env = \{\}, timeout = undefined\) => command\(binary, /, 'every build step goes through bubblewrap');
   assert.doesNotMatch(body.slice(at('const mounts = await sandboxMounts'), body.indexOf('const run = ')), /catch/, 'a refused sandbox stops the build');
   assert.ok(at('uploaderRunAs(temp)') < at('if (uploaderUser) await assertAgentUploadNames(dist, names);'));
   assert.ok(at('if (uploaderUser) await assertAgentUploadNames(dist, names);') < at('await withUploadChunk(dist,'));

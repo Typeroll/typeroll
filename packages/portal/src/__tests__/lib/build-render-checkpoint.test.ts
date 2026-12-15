@@ -1,0 +1,140 @@
+import { beforeEach, expect, it, vi } from 'vitest';
+import { paths } from '@typeroll/shared';
+import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
+import { getStore } from '../../lib/datastore';
+import { connectionPath } from '../../lib/publishing/connections';
+import { OrganizationBuildQueue, buildTasksPath, buildAttemptLimit, MAX_RENDER_CONTINUATIONS, type BuildTask } from '../../lib/builds/queue';
+import { engineConfigurationPath, buildInputPath, renderCachePath } from '../../lib/builds/state';
+import { enginePath } from '../../lib/builds/cloudflare';
+import { runnerRequest } from '../../lib/builds/runner-http';
+import { encodeSource, sha256, BUILD_PROTOCOL, BUILD_RUNTIME } from '../../lib/builds/contract.mjs';
+import { buildTimeProgress, renderProgress } from '../../lib/builds/public-progress';
+import { buildAttemptParts } from '../../lib/builds/activity';
+
+const storage = vi.hoisted(() => ({ objects: new Map<string, Buffer>(), grants: vi.fn(async (key: string, write = false) => `https://storage.invalid/${key}?write=${write}`) }));
+vi.mock('../../lib/builds/storage', () => ({ buildStorage: async (_org: string, fn: any) => fn({ account: 'a'.repeat(32), read: async (key: string) => { const bytes = storage.objects.get(key); if (!bytes) throw Error('missing'); return bytes; },
+  stream: async function* (key: string) { const bytes = storage.objects.get(key); if (!bytes) throw Error('missing'); yield bytes; }, grant: storage.grants }) }));
+vi.mock('../../lib/publishing/r2-build-credentials', () => ({ customerBuildMediaAccess: vi.fn() }));
+vi.mock('../../lib/rate-limit', () => ({ rateLimit: () => ({ allowed: true, remaining: 1, resetAt: 0 }) }));
+vi.mock('../../lib/publishing/cloudflare-oauth', () => ({ cloudflareClient: async () => vi.fn() }));
+vi.mock('../../lib/deploy/queue', () => ({ getDeployQueue: () => ({ enqueue: vi.fn(async () => {}) }) }));
+
+const runnerToken = 'r'.repeat(43), org = 'org', revision = 'engine-1';
+const identity = { org_id: org, site_id: 'site', version_id: 'main', job_id: 'job', publication_id: 'b'.repeat(64), commit: 'c'.repeat(40), branch: 'main', protocol: BUILD_PROTOCOL, node_version: BUILD_RUNTIME, source_sha256: '' };
+const request = (action: string, token = runnerToken, data = {}) => runnerRequest(new Request('https://app.example.invalid/api/builds/runner/org/' + action,
+  { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ revision, ...data }) }), org, action);
+const claimBody = { protocol: 1, render_cache: true, render_checkpoint: true };
+const plan = { pages: 2051, remaining: 2051, ms_per_page: 400, rate_source: 'default', estimate_ms: 820400, available_ms: 600000, fresh_run_ms: 840000, decision: 'batch', portion: 1042 };
+const taskOf = (key: string) => getStore().getDoc<BuildTask>(`${buildTasksPath(org)}/${key}`) as Promise<BuildTask>;
+
+async function prepare(mediaTotal = 0) {
+  const source = encodeSource({ 'publication.json': JSON.stringify({ publication_id: identity.publication_id }) });
+  const frozen = { ...identity, source_sha256: sha256(source) };
+  const queued = await new OrganizationBuildQueue().enqueue(frozen, revision, mediaTotal);
+  storage.objects.set('builds/org/sources/source.json', source);
+  await getStore().setDoc(buildInputPath(org, queued.key), { validation_source_sha256: 'd'.repeat(64), validation_configuration_sha256: 'e'.repeat(64), source_key: 'builds/org/sources/source.json', kind: 'publication', storage_account_id: 'a'.repeat(32) });
+  await getStore().setDoc(engineConfigurationPath(org), { revision, status: 'ready', account_id: 'a'.repeat(32), installation_id: 'installation', token_hash: sha256(runnerToken) });
+  await getStore().setDoc(paths.deploy(org, 'site', 'job'), { status: 'running', version_id: 'main', environment: 'production',
+    git_publication: { publication_id: frozen.publication_id, commit: frozen.commit, build_task_key: queued.key } });
+  return { frozen, key: queued.key };
+}
+const claim = async () => (await request('claim', runnerToken, claimBody)).json();
+
+beforeEach(async () => {
+  makeTmpFixtures(); await resetDatastore(); storage.objects.clear(); storage.grants.mockClear();
+  await getStore().setDoc(connectionPath(org, 'cloudflare'), { status: 'connected', cloudflare: { account_id: 'a'.repeat(32) } });
+  await getStore().setDoc(connectionPath(org, 'github'), { status: 'connected', github: { installation_id: 'installation' } });
+  await getStore().setDoc(enginePath(org), { revision: 'public-revision', enabled: false, state: 'qualification_required' });
+});
+
+it('continues a batched render from its own checkpoint in a fresh run, never from or into the site baseline', async () => {
+  const { frozen, key } = await prepare();
+  // The site's last good baseline from an earlier publication.
+  await getStore().setDoc(renderCachePath(frozen), { key: 'f'.repeat(64), lease: '00000000-0000-4000-8000-000000000000', sha256: '1'.repeat(64), account: 'a'.repeat(32), created_at: 1 });
+  const first = await claim();
+  expect(first.render_checkpoint_supported).toBe(true);
+  expect(first.render_progress).toBeUndefined();
+  expect(first.render_cache.sha256).toBe('1'.repeat(64));
+  const attempt = { key, lease_id: first.lease_id };
+  expect(await (await request('render-checkpoint', first.token, { ...attempt, mode: 'plan', plan })).json()).toMatchObject({ ok: true, checkpointed: false });
+  expect((await taskOf(key)).render_plan).toMatchObject({ pages: 2051, decision: 'batch', portion: 1042 });
+  const before = await taskOf(key);
+  const answer = await (await request('render-checkpoint', first.token, { ...attempt, mode: 'portion', cache_sha256: '2'.repeat(64), rendered: 1042, remaining: 1009, routes: 2060, plan })).json();
+  expect(answer).toMatchObject({ ok: true, checkpointed: true, batching: true });
+  const queued = await taskOf(key);
+  expect(queued).toMatchObject({ status: 'queued', lease_id: null, token_hash: null, render_remaining: 1009, render_routes: 2060, render_continuations: 1,
+    render_checkpoint: { lease: first.lease_id, sha256: '2'.repeat(64) } });
+  // A planned continuation, not a retry: the attempt limit grows with it.
+  expect(buildAttemptLimit(queued)).toBe(buildAttemptLimit(before) + 1);
+  expect(queued.deadline).toBeGreaterThanOrEqual(before.deadline);
+  // The revoked lease can do nothing more.
+  expect((await request('render-checkpoint', first.token, { ...attempt, mode: 'restart', plan })).status).toBe(409);
+  // The site's baseline is unchanged.
+  expect(await getStore().getDoc(renderCachePath(frozen))).toMatchObject({ sha256: '1'.repeat(64) });
+
+  const second = await claim();
+  expect(second.render_progress).toEqual({ remaining: 1009, routes: 2060 });
+  expect(second.render_batching).toBeUndefined();
+  expect(second.render_cache.sha256).toBe('2'.repeat(64));
+  expect(storage.grants).toHaveBeenCalledWith(`builds/org/tasks/${key}/${first.lease_id}/render-cache.json`);
+  expect(buildAttemptParts(await taskOf(key))).toEqual({ media_continuations: 0, render_continuations: 1, retries: 0 });
+  expect(renderProgress(await taskOf(key))).toEqual({ routes: 2060, completed: 1051, remaining: 1009, continuations: 1 });
+
+  // A portion that leaves as many routes as before made no progress: batching stops, the last good checkpoint stays.
+  const stuck = await (await request('render-checkpoint', second.token, { key, lease_id: second.lease_id, mode: 'portion', cache_sha256: '3'.repeat(64), rendered: 20, remaining: 1009, routes: 2060, plan })).json();
+  expect(stuck).toMatchObject({ checkpointed: true, batching: false });
+  expect(await taskOf(key)).toMatchObject({ render_batching_disabled: true, render_checkpoint: { sha256: '2'.repeat(64) } });
+  const third = await claim();
+  expect(third.render_batching).toBe(false);
+  expect(third.render_cache.sha256).toBe('2'.repeat(64));
+});
+
+it('gives rendering to a fresh run at most once, and only once media is complete', async () => {
+  const { key } = await prepare(3);
+  const first = await claim();
+  // Media preparation is not finished.
+  expect((await request('render-checkpoint', first.token, { key, lease_id: first.lease_id, mode: 'restart', plan })).status).toBe(409);
+  await getStore().updateDoc(`${buildTasksPath(org)}/${key}`, { media_cursor: 3 });
+  expect(await (await request('render-checkpoint', first.token, { key, lease_id: first.lease_id, mode: 'restart', plan: { ...plan, decision: 'checkpoint', portion: null } })).json()).toMatchObject({ checkpointed: true });
+  expect(await taskOf(key)).toMatchObject({ status: 'queued', render_restarted: true, render_continuations: 1 });
+  const second = await claim();
+  expect(second.media_cursor).toBe(3);
+  expect(await (await request('render-checkpoint', second.token, { key, lease_id: second.lease_id, mode: 'restart', plan })).json()).toMatchObject({ checkpointed: false });
+  expect((await taskOf(key)).status).toBe('running');
+});
+
+it('refuses malformed render checkpoints and other kinds of steps', async () => {
+  const { key } = await prepare();
+  const first = await claim();
+  const attempt = { key, lease_id: first.lease_id };
+  for (const body of [{ mode: 'portion', cache_sha256: 'x', rendered: 1, remaining: 2, routes: 3 }, { mode: 'portion', cache_sha256: '2'.repeat(64), rendered: 1, remaining: 0, routes: 3 },
+    { mode: 'portion', cache_sha256: '2'.repeat(64), rendered: 1, remaining: 20001, routes: 3 }, { mode: 'later' }, { mode: 'plan', plan: { decision: 'render' } }])
+    expect((await request('render-checkpoint', first.token, { ...attempt, ...body })).status).toBe(400);
+  expect((await taskOf(key)).status).toBe('running');
+});
+
+it('stops batching at the checkpoint limit so the rest renders in one run', async () => {
+  const { key } = await prepare();
+  await getStore().updateDoc(`${buildTasksPath(org)}/${key}`, { render_continuations: MAX_RENDER_CONTINUATIONS, render_checkpoint: { lease: '00000000-0000-4000-8000-000000000001', sha256: '4'.repeat(64) }, render_remaining: 10, render_routes: 100 });
+  const first = await claim();
+  expect(first.render_batching).toBe(false);
+  expect(first.render_progress).toEqual({ remaining: 10, routes: 100 });
+});
+
+it('older runners that do not declare render checkpoints get the response they had', async () => {
+  await prepare();
+  const response = await (await request('claim', runnerToken, { protocol: 1, render_cache: true })).json();
+  expect(response.render_checkpoint_supported).toBeUndefined();
+  expect(response.render_progress).toBeUndefined();
+});
+
+it('shows the run limit and the last render plan in progress', () => {
+  const at = Date.parse('2026-12-15T10:00:00Z');
+  expect(buildTimeProgress({ render_plan: null }, 'cloudflare')).toBeNull();
+  const progress = buildTimeProgress({ render_plan: { ...plan, available_ms: 600000, fresh_run_ms: 840000, portion: 1042, at } }, 'cloudflare')!;
+  expect(progress).toMatchObject({ provider: 'cloudflare', run_limit_ms: 20 * 60_000, page_count: 2051, estimated_render_ms: 820400, fits: false, decision: 'batch', planned_at: '2026-12-15T10:00:00.000Z' });
+  expect(progress.message).toMatch(/renders up to 1042 of them and saves them/);
+  expect(buildTimeProgress({ render_plan: { ...plan, decision: 'render', portion: null, at }, runner: { type: 'agent', agent_id: 'a', name: 'Mac' } }, 'cloudflare')).toMatchObject({ provider: 'agent', run_limit_ms: null, fits: true });
+  expect(buildTimeProgress({ render_plan: { ...plan, decision: 'render', portion: null, at } }, 'github')).toMatchObject({ provider: 'github', run_limit_ms: 15 * 60_000 });
+  expect(renderProgress({})).toBeNull();
+});

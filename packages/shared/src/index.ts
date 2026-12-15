@@ -85,6 +85,7 @@ export { blockTreeError } from './block-tree-validation.js';
 
 export * from './seo-policy.js';
 export * from './external-routes.mjs';
+export * from './link-validation.mjs';
 
 export * from './fonts.js';
 export * from './font-catalog.js';

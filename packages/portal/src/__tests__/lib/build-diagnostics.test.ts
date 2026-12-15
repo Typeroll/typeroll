@@ -79,7 +79,7 @@ it('says a step was stopped at its time limit', async () => {
   const { runStep } = await import('../../lib/builds/executor.mjs');
   const error = await runStep(process.execPath, ['-e', "console.error('still working'); setTimeout(() => {}, 60000)"], { cwd: process.cwd(), env: { PATH: process.env.PATH }, timeout: 500, signal: new AbortController().signal }).catch(failure => failure);
   expect(error.message).toBe('build_process_timeout');
-  expect(error.output).toMatch(/still working\n+The step was stopped after its time limit\.$/);
+  expect(error.output).toMatch(/still working\n+The step was stopped after its time limit \(1 s\)\.$/);
 });
 
 

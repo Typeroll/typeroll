@@ -5,6 +5,7 @@ import { ConnectionError, getConnection, openCredentials, sealCredentials } from
 import { cloudflareClient, type CloudflareStoredCredentials } from '../publishing/cloudflare-oauth';
 import { claimCloudflareResource, mediaTransferWorkerName } from '../publishing/cloudflare-account-claims';
 import { ProviderError } from '../publishing/providers.mjs';
+import { clearWorkersScriptsDenied, isCloudflareDenial, recordWorkersScriptsDenied, workersScriptsStep } from '../publishing/cloudflare-permission-issue';
 import { withoutRedirects } from '../net/no-redirect.mjs';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -91,6 +92,22 @@ export async function remoteTransfersEnabled(org: string) {
   const connection = await getConnection(org, 'cloudflare');
   return Boolean(connection.media_ready);
 }
+const OAUTH_APPROVAL = 'Allow media transfers in Publishing → Media storage. Cloudflare needs permission to create the transfer worker; your R2 keys do not need to be replaced.';
+/**
+ * The refusal for a failed setup step. A denial at Workers Scripts is the connection lacking Workers Scripts: Edit,
+ * recorded on the connection: an OAuth grant is approved again, an API token is replaced (Rotate API and R2 keys).
+ */
+async function transferSetupFailure(org: string, connection: Awaited<ReturnType<typeof getConnection>>, phase: 'R2 lifecycle rules' | 'Workers Scripts', error: unknown): Promise<ConnectionError> {
+  if (!isCloudflareDenial(error)) return new ConnectionError('Cloudflare could not prepare media transfers. Retry from Publishing → Media storage.', 503, 'media_transfer_setup_failed');
+  const oauth = connection.auth_method === 'oauth';
+  if (phase === 'Workers Scripts') {
+    await recordWorkersScriptsDenied(org, 'media_transfer', error.status, connection);
+    return oauth ? new ConnectionError(`Cloudflare denied media transfer setup at Workers Scripts (HTTP ${error.status}). ${OAUTH_APPROVAL}`, 409, 'media_transfer_approval_required')
+      : new ConnectionError(`Cloudflare denied media transfer setup at Workers Scripts (HTTP ${error.status}). ${workersScriptsStep('api_token')}`, 409, 'media_transfer_permission_required');
+  }
+  return oauth ? new ConnectionError(`Cloudflare denied media transfer setup at ${phase} (HTTP ${error.status}). ${OAUTH_APPROVAL}`, 409, 'media_transfer_approval_required')
+    : new ConnectionError(`Cloudflare denied media transfer setup at ${phase} (HTTP ${error.status}). The Cloudflare API token of this connection needs Workers R2 Storage: Edit; replace it in Publishing → Cloudflare account → Rotate API and R2 keys.`, 409, 'media_transfer_permission_required');
+}
 /** One environment-scoped utility in the customer's account, independently of the build provider. */
 export async function customerTransferService(org: string, force = false): Promise<TransferService> {
   const connection = await getConnection(org, 'cloudflare');
@@ -117,9 +134,13 @@ export async function customerTransferService(org: string, force = false): Promi
       encrypted_credentials: sealCredentials(org, 'cloudflare', { origin, account_id: connection.cloudflare.account_id, secret }), lease, lease_until: Date.now() + 120000, error: null, error_code: null };
     const claimed = current ? await store.compareAndUpdateDoc<Configuration>(path(org), value => value.lease_until <= Date.now(), config) : await store.createDocIfMissing(path(org), config);
     if (!claimed) continue;
+    let phase: 'R2 lifecycle rules' | 'Workers Scripts' = 'R2 lifecycle rules';
     try {
       const credentials = openCredentials<CloudflareStoredCredentials>(org, 'cloudflare', connection.encrypted_credentials);
-      if (credentials.oauth && !['workers-scripts.read', 'workers-scripts.write'].every(scope => credentials.oauth!.scope.split(/\s+/).includes(scope))) throw new ConnectionError('Allow media transfers in Publishing → Media storage. Cloudflare needs permission to create the transfer worker; your R2 keys do not need to be replaced.', 409, 'media_transfer_approval_required');
+      if (credentials.oauth && !['workers-scripts.read', 'workers-scripts.write'].every(scope => credentials.oauth!.scope.split(/\s+/).includes(scope))) {
+        await recordWorkersScriptsDenied(org, 'media_transfer', null, connection);
+        throw new ConnectionError(OAUTH_APPROVAL, 409, 'media_transfer_approval_required');
+      }
       const client = await cloudflareClient(org), base = `/accounts/${connection.cloudflare.account_id}`;
       await claimCloudflareResource(org, connection.cloudflare.account_id, 'worker', name);
       // Expire abandoned copy staging objects without changing existing retention rules.
@@ -127,6 +148,7 @@ export async function customerTransferService(org: string, force = false): Promi
       const lifecycle = await client(lifecyclePath, { missing: true });
       const expiry = { id: 'typeroll-expired-media-transfers', enabled: true, conditions: { prefix: 'transfer-staging/' }, deleteObjectsTransition: { condition: { type: 'Age', maxAge: 86400 } } };
       await client(lifecyclePath, { method: 'PUT', body: { rules: [...(lifecycle?.rules ?? []).filter((rule: { id: string }) => rule.id !== expiry.id), expiry] } });
+      phase = 'Workers Scripts';
       const existing = await client(`${base}/workers/scripts/${name}/settings`, { missing: true });
       if (existing && !existing.tags?.includes(tag)) throw new ConnectionError('Another Worker uses the media transfer name. Typeroll has not changed it.', 409, 'media_transfer_name_conflict');
       const body = new FormData();
@@ -138,6 +160,8 @@ export async function customerTransferService(org: string, force = false): Promi
       if (!subdomain?.subdomain) subdomain = await client(`${base}/workers/subdomain`, { method: 'PUT', body: { subdomain: `typeroll-${hash(connection.cloudflare.account_id).slice(0, 16)}` } });
       if (!/^[a-z0-9-]+$/.test(subdomain?.subdomain ?? '')) throw new ConnectionError('Cloudflare did not provide a transfer address.', 503, 'media_transfer_setup_pending');
       await client(`${base}/workers/scripts/${name}/subdomain`, { method: 'POST', body: { enabled: true, previews_enabled: false } });
+      // Workers Scripts writes succeeded: the connection has Workers Scripts: Edit.
+      await clearWorkersScriptsDenied(org);
       const url = `https://${name}.${subdomain.subdomain}.workers.dev/transfer`;
       let healthy = false;
       for (let attempt = 0; attempt < 6; attempt++) {
@@ -152,7 +176,7 @@ export async function customerTransferService(org: string, force = false): Promi
       if (!await store.compareAndUpdateDoc<Configuration>(path(org), value => value.lease === lease, { state: 'ready', url, lease: null, lease_until: 0 })) throw new ConnectionError('Media transfer setup changed. Retry shortly.', 409);
       return { url, secret };
     } catch (error) {
-      const issue = error instanceof ConnectionError ? error : new ConnectionError(error instanceof ProviderError && error.status === 403 ? 'Cloudflare denied media transfer setup. Allow media transfers in Publishing → Media storage.' : 'Cloudflare could not prepare media transfers. Retry from Publishing → Media storage.', 503, error instanceof ProviderError && error.status === 403 ? 'media_transfer_approval_required' : 'media_transfer_setup_failed');
+      const issue = error instanceof ConnectionError ? error : await transferSetupFailure(org, connection, phase, error);
       await store.compareAndUpdateDoc<Configuration>(path(org), value => value.lease === lease, { state: 'error', lease: null, lease_until: 0, error: issue.message, error_code: issue.code ?? 'media_transfer_setup_failed' });
       throw issue;
     }

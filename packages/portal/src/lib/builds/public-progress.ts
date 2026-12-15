@@ -4,6 +4,8 @@ import { buildTasksPath, buildAttemptLimit, type BuildTask } from './queue';
 import { describeBuildQueue, readQueueEntries } from './queue-state';
 import { buildInputPath, type BuildInput } from './state';
 import { withBuildProgressPhase } from './progress-phase';
+import { buildAttemptParts } from './activity';
+import { RUN_LIMITS } from './build-budget.mjs';
 
 type PublicationJob = DeployJob & { git_publication?: { verification_task_key?: string | null; build_task_key?: string | null } | null };
 
@@ -34,21 +36,50 @@ export async function publicationStatus<T extends DeployJob>(org: string, site: 
   return { job: withBuildProgressPhase(job, found.key, found.task), build_progress: await buildProgressOf(org, job, found.key, found.task) };
 }
 
+/**
+ * How rendering fits the provider's run limit: the limit, and the last render
+ * plan the runner reported (pages, estimate, time left, decision). Null until
+ * a runner reported one, or for a runner that does not report plans.
+ */
+export function buildTimeProgress(task: Pick<BuildTask, 'render_plan' | 'runner'>, provider: string | null | undefined) {
+  const plan = task.render_plan;
+  if (!plan) return null;
+  const limit = task.runner?.type === 'agent' ? RUN_LIMITS.agent : provider === 'github' ? RUN_LIMITS.github : RUN_LIMITS.cloudflare;
+  const minutes = (ms: number) => Math.max(1, Math.round(ms / 60_000));
+  const message = plan.decision === 'render' ? `Rendering ${plan.remaining} pages takes about ${minutes(plan.estimate_ms)} minutes and fits this build run.`
+    : plan.decision === 'batch' ? `Rendering ${plan.remaining} pages takes about ${minutes(plan.estimate_ms)} minutes, more than this build run has left, so this run renders up to ${plan.portion} of them and saves them; the next run continues.`
+      : plan.decision === 'checkpoint' ? 'Too little time was left in the build run to render, so a fresh run renders the pages.'
+        : `Rendering ${plan.remaining} pages takes about ${minutes(plan.estimate_ms)} minutes, more than a build run has; it renders anyway and may stop at the time limit.`;
+  return { provider: limit.provider, run_limit_ms: limit.run_limit_ms, page_count: plan.pages, remaining_pages: plan.remaining, ms_per_page: plan.ms_per_page,
+    rate_source: plan.rate_source, estimated_render_ms: plan.estimate_ms, available_render_ms: plan.available_ms, decision: plan.decision,
+    fits: plan.decision === 'render', portion: plan.portion, planned_at: new Date(plan.at).toISOString(), message };
+}
+
+/** Batched rendering: routes of the publication, how many are rendered and saved, and the runs it took so far. */
+export function renderProgress(task: Pick<BuildTask, 'render_routes' | 'render_remaining' | 'render_continuations'>) {
+  if (!Number.isSafeInteger(task.render_routes) || !Number.isSafeInteger(task.render_remaining)) return null;
+  const routes = task.render_routes!, remaining = Math.min(task.render_remaining!, routes);
+  return { routes, completed: routes - remaining, remaining, continuations: task.render_continuations ?? 0 };
+}
+
 async function buildProgressOf(org: string, job: DeployJob, key: string, task: BuildTask) {
   const publication = (job as PublicationJob).git_publication;
-  // Media preparation runs in windows of about 12 minutes. A window that ends
-  // with a saved checkpoint starts the next build run from that position, so
-  // `attempt` also counts these planned continuations, not only retries.
-  const continuations = Math.min(task.media_batches ?? 0, Math.max(0, task.attempt - 1));
+  // Media preparation runs in windows of about 12 minutes, and a large site
+  // may render over several runs. A window or portion that ends with a saved
+  // checkpoint starts the next build run from that position, so `attempt`
+  // also counts these planned continuations, not only retries.
+  const parts = buildAttemptParts(task);
+  const input = await getStore().getDoc<BuildInput>(buildInputPath(org, key));
   // A queued step's working time starts when a runner claims it, so it has no deadline yet.
-  const queue = task.status === 'queued' ? describeBuildQueue({ id: key, task, input: await getStore().getDoc<BuildInput>(buildInputPath(org, key)) }, await readQueueEntries(org)) : null;
+  const queue = task.status === 'queued' ? describeBuildQueue({ id: key, task, input }, await readQueueEntries(org)) : null;
   return { status: task.status, attempt: task.attempt,
-    media_continuations: continuations, retries: Math.max(0, task.attempt - 1 - continuations), attempt_limit: buildAttemptLimit(task),
+    media_continuations: parts.media_continuations, render_continuations: parts.render_continuations ?? 0, retries: parts.retries, attempt_limit: buildAttemptLimit(task),
     deadline: task.status !== 'queued' && Number.isFinite(task.deadline) ? new Date(task.deadline).toISOString() : null,
     queue,
     step: task.status === 'queued' ? 'waiting_for_runner' : publication?.verification_task_key ? 'verifying_static_files' : task.media_total && (task.media_cursor ?? 0) < task.media_total ? 'preparing_media' : 'building_site',
     queued_since: task.status === 'queued' ? new Date(task.queued_at ?? task.created_at).toISOString() : null,
     retry_behavior: 'A queued step is normal: the build provider starts it when the account has build capacity, and its working time starts only then. Keep waiting and do not trigger another publication; a new one does not cancel this job and waits behind it. Retry only after a terminal failure.',
-    attempt_note: 'attempt counts build runs. Large media sets are prepared in windows of about 12 minutes; each window saves its position and the next run continues from it. media_continuations counts those planned windows; retries counts runs that failed and were started again.',
-    prepared_reused: task.media_reused ?? 0, completed: task.media_cursor ?? 0, total: task.media_total ?? 0 };
+    attempt_note: 'attempt counts build runs. Large media sets are prepared in windows of about 12 minutes, and a site with more pages than one run can render is rendered in portions; each window or portion saves its position and the next run continues from it. media_continuations and render_continuations count those planned runs; retries counts runs that failed and were started again.',
+    prepared_reused: task.media_reused ?? 0, completed: task.media_cursor ?? 0, total: task.media_total ?? 0,
+    rendering: renderProgress(task), build_time: buildTimeProgress(task, input?.provider ?? null) };
 }
