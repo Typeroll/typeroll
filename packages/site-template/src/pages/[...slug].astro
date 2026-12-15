@@ -132,6 +132,8 @@ const identityInput = {
   page: props.page,
   ...(facetScope ? { facet: { field: facetScope.field, value: String(facetScope.value ?? '') } } : {}),
   ...(props.pageNum ? { pageNum: props.pageNum } : {}),
+  // A category page's own page number (render version 37).
+  ...(props.category?.current && props.category.current.page > 1 ? { pageNum: props.category.current.page } : {}),
   defaultContentType: 'page',
 };
 const identity = pageIdentityAttributes(identityInput);
@@ -152,6 +154,8 @@ const renderCtx: RenderContext = {
   // inherits this, so the same block works on a normal page and on
   // /bransch/rormokare/ without per-route configuration.
   facet: props.facet ? { filters: props.facet.filters } : undefined,
+  // Render version 37: the list with category pages on this route, and the category shown.
+  ...(props.category ? { category: props.category } : {}),
   pagination: {
         current: props.pageNum ?? 1,
         base_url: (() => {

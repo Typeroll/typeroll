@@ -427,6 +427,7 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'The platform CSS every page shares (reset, theme, content well, the block styles and the site\'s styles) is published as content-hashed stylesheets in /_astro/ on the website\'s own address, cached for a year, instead of inline in every page. Each page\'s HTML is typically 70 to 100 KB smaller and later pages reuse the cached files; a block\'s own CSS, site and page CSS stay inline, and the cascade is unchanged.',
       'A site logo image in the header or footer also offers small copies of itself, 80, 160 and 240 px wide in WebP and AVIF, which Typeroll prepares for the image set as the site logo. A logo shown 40 to 60 px tall no longer downloads a copy 320 px or more wide; without these copies the logo is shown as before.',
       'A button style has colours for dark surfaces: on a section or container whose background is dark (white text reaches 4.5:1 on it), or that is set to a dark surface (surface_tone), a button uses the style\'s on_dark colours, or colours derived from its own that reach 4.5:1 and change visibly on hover. A light section or container inside a dark one uses the normal colours again. Sections and containers with a background colour carry data-surface="light" or "dark".',
+      'A list of Pages can give each value of one of its fields a page of its own (category_field): /<list page>/<field>/<value>/, paginated like the list, in the list page\'s layout. The list links to these pages with plain links, so filtering works without JavaScript; lists without the setting are unchanged.',
     ],
   },
 ];
@@ -442,6 +443,9 @@ export const STACKED_HERO_GAP_RENDER_VERSION = 37;
 
 /** Render version from which button styles use their dark-surface colours (on_dark, or derived) inside a section or container with a dark surface, marked data-surface (site-styles.ts, render-blocks.ts). */
 export const BUTTON_SURFACE_COLORS_RENDER_VERSION = 37;
+
+/** Render version from which a list of Pages can generate a static page per value of one field (category_field) and link to them (category-pages.ts, render-blocks.ts, site-template routes.ts). */
+export const CATEGORY_PAGES_RENDER_VERSION = 37;
 
 /** Render version from which a site logo image lists its logo variants, 80, 160 and 240 px wide, in its srcset (render-blocks.ts, seo-transform.ts). */
 export const LOGO_VARIANTS_RENDER_VERSION = 37;

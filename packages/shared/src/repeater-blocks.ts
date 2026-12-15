@@ -8,7 +8,7 @@ import { pixels } from './presentation-fields.js';
 // with curated defaults — see `BlockType.expand_to`.
 
 import type { BlockType, FieldDefinition } from './types.js';
-import { blockOutputForVersion, EMPTY_BLOCKS_HIDDEN_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, LIST_MIN_ITEM_WIDTH_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, CATEGORY_PAGES_RENDER_VERSION, EMPTY_BLOCKS_HIDDEN_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, LIST_MIN_ITEM_WIDTH_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION } from './render-version.js';
 import { LIST_LIVE_FIELD } from './live-list.js';
 import { LIST_DATE_FIELDS, LIST_FILTER_FIELDS } from './list-view.js';
 import { CAROUSEL_RUNTIME, CAROUSEL_RUNTIME_V14 } from './block-media.js';
@@ -31,6 +31,19 @@ const LIST_FILTER_VALUES_FIELDS: FieldDefinition[] = [
     help: 'Pages whose filter field has any of these values. Replaces the single filter value.' },
   { name: 'order_by_filter_values', type: 'boolean', label: 'Order by the filter values', min_render_version: LIST_FILTER_VALUES_RENDER_VERSION,
     help: 'Pages with the first value come first, then the second, and so on; the sort orders Pages within a value. Pinned Pages still come first.' },
+];
+
+/**
+ * Render version 37: a list of Pages gives each value of one field a page of
+ * its own and links to them (category-pages.ts, docs/plans/category-pages.md).
+ */
+const LIST_CATEGORY_FIELDS: FieldDefinition[] = [
+  { name: 'category_field', type: 'text', label: 'Category pages for field', min_render_version: CATEGORY_PAGES_RENDER_VERSION,
+    help: 'Each value of this field gets a page of its own, at the list page\'s address followed by the field and the value (/news/topic/events/), with only the Pages that have it, paginated like the list. The list links to them. Use a reference, choice or text field of the content type; a reference uses the referenced Page\'s slug and title.' },
+  { name: 'category_path', type: 'text', label: 'Address segment of the category pages', min_render_version: CATEGORY_PAGES_RENDER_VERSION,
+    help: 'The part of the address between the list page and the value. Empty: the field name (topic, service-area).' },
+  { name: 'category_label', type: 'text', label: 'Label of the category links', min_render_version: CATEGORY_PAGES_RENDER_VERSION,
+    help: 'Shown before the links and read out as their name. Empty: the label of a visitor filter on the same field, else none.' },
 ];
 
 /**
@@ -109,6 +122,7 @@ const repeater: BlockType = {
     { name: 'filter_field', type: 'text', label: 'Filter on field' },
     { name: 'filter_value', type: 'text', label: 'Filter value' },
     ...LIST_FILTER_VALUES_FIELDS,
+    ...LIST_CATEGORY_FIELDS,
     { name: 'pinned_ids', type: 'list_simple', label: 'Pinned item ids' },
     { name: 'group_by', type: 'text', label: 'Group by field' },
     { name: 'group_sort_order', type: 'select', label: 'Group order', options: ['asc', 'desc'], default: 'asc', help: 'Alphabetical, or from render version 36 the order of the choices when grouping a list of Pages by a choice field. Descending reverses it.' },
@@ -505,6 +519,7 @@ const collectionList: BlockType = {
     { name: 'filter_field', type: 'text', label: 'Filter field' },
     { name: 'filter_value', type: 'text', label: 'Filter value' },
     ...LIST_FILTER_VALUES_FIELDS,
+    ...LIST_CATEGORY_FIELDS,
     { name: 'item_block', type: 'block_type_ref', label: 'Item block', default: 'core/post_card' },
     { name: 'item_overrides', type: 'object', label: 'Item field mapping', fields: [
       { name: 'title_field', type: 'text', label: 'Title field', default: 'title' },
