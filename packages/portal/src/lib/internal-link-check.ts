@@ -57,6 +57,16 @@ interface LinkSource { label: string; value: unknown; basePath: string; page?: P
 
 /** Check internal hrefs entirely against the versioned datastore snapshot.
  * No deployed site or network request is needed. */
+/**
+ * A Page's values of fields its content type defines. A value left behind by
+ * a removed field is never rendered, so its links are not checked.
+ */
+function definedFields(page: Page, type: ContentType | undefined): Page['fields'] {
+  if (!type || !page.fields) return page.fields;
+  const names = new Set(type.fields.map(field => field.name));
+  return Object.fromEntries(Object.entries(page.fields).filter(([name]) => names.has(name)));
+}
+
 export async function checkInternalLinks(args: {
   store: ReadWriteStore;
   orgId: string;
@@ -86,10 +96,11 @@ export async function checkInternalLinks(args: {
   const drafts = new Map(allPages.filter(page => page.status !== 'published' && page.status !== 'unlisted').map(page => [normalizeRoute(page.path!), page.id]));
 
   const sources: LinkSource[] = [];
+  const typesById = new Map([[DEFAULT_CONTENT_TYPE.id, DEFAULT_CONTENT_TYPE], ...contentTypes.map(type => [type.id, type] as const)]);
   for (const page of allPages) {
     sources.push({
       label: `page:${page.id}`,
-      value: { body: contentOf(page), fields: page.fields },
+      value: { body: contentOf(page), fields: definedFields(page, typesById.get(page.content_type ?? 'page')) },
       basePath: applyTrailingSlash(pageUrlFromDoc(page), trailingSlash),
       page,
     });

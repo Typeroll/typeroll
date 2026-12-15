@@ -34,6 +34,7 @@ export * from './forms-runtime.js';
 export * from './form-conversions.js';
 export * from './sticky-header-runtime.js';
 export * from './early-image-loading.js';
+export * from './input-modality.js';
 export * from './page-image-priority.js';
 export * from './image-variant-selection.js';
 export * from './header-behavior.js';

@@ -3211,7 +3211,7 @@ Create a reusable template. Give a display name such as "Artikel": the ID is der
 | `id` | body | string | no | Exact template ID; a taken ID returns 409 |
 | `label` | body | string | no |  |
 | `icon` | body | string | no |  |
-| `applies_to` | body | string | no |  |
+| `applies_to` | body | string | no | Which Pages may use the template: "any" (default), "page" (ordinary pages) or "content_type:&lt;content type id&gt;", such as "content_type:articles". A bare content type id is read as that type. |
 | `blocks` | body | any[] | no |  |
 | `status` | body | "draft" \| "published" | no |  |
 | `starter` | body | "blog" \| "article" \| "checklist" \| "team" \| "events" \| "products" \| "profile" \| "landing" \| "custom" | no |  |
@@ -3230,7 +3230,7 @@ Update a reusable Page template. The change is saved immediately and affects its
 | `template_id` | path | string | yes |  |
 | `label` | body | string | no |  |
 | `icon` | body | string | no |  |
-| `applies_to` | body | string | no |  |
+| `applies_to` | body | string | no | Which Pages may use the template: "any" (default), "page" (ordinary pages) or "content_type:&lt;content type id&gt;", such as "content_type:articles". A bare content type id is read as that type. |
 | `blocks` | body | any[] | no |  |
 | `status` | body | "draft" \| "published" | no |  |
 | `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
@@ -4178,7 +4178,7 @@ Returns url, the review address: give it to people (site owners, reviewers) and 
 | `slug` | body | string | no |  |
 | `ttl_seconds` | body | integer | no |  |
 | `include_working_copy` | body | boolean | no | Render unsaved drafts (working copies) too — yours AND the editor's. Off by default (saved content only). Signed into the token, so a draft link needs its own mint. Use this for your own iteration loop; use a plain link when the user wants to see exactly what a deploy would ship. |
-| `drafts_in_lists` | body | boolean | no | Lists (page lists, repeaters, related records) show draft pages and records too, so a site or section made of drafts, such as a migration prototype, can be checked before anything is published. Signed into the token. A plain link lists published records only, as a publication would. |
+| `drafts_in_lists` | body | boolean | no | Lists (page lists, repeaters, related records and backlinks) show draft pages and records too, so a site or section made of drafts, such as a migration prototype, can be checked before anything is published. Signed into the token. A plain link lists published records only, as a publication would. |
 | `include_frame_url` | body | boolean | no | Also return frame_url, the rendered page without the review wrapper, for your own screenshots and rendering checks. Never hand frame_url to a person; they get url. |
 | `render_version` | body | integer | no | Render with this platform render version instead of the site's own, to preview an upgrade before applying it (read_site_settings returns render.version, render.latest and what each upgrade changes). Signed into the token. Compare against a plain link to see exactly what would change; apply with update_site_settings render_version. |
 | `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |

@@ -246,3 +246,90 @@ export const BLOCK_TYPE_DEFAULTS_V16: Record<string, string> = {
 [data-block="navigation_form"][data-compact="true"] .navigation-actions :is(a, button) { inline-size:auto; max-inline-size:16rem; }`,
 };
 
+
+/** Blocks that are cards: a grid or list of them keeps a minimum card width (the list of core/repeater). */
+const CARD_BLOCKS = ':is([data-block="icon_box"],[data-block="pricing_plan"],[data-block="team_member"],[data-block="testimonial"],[data-block="post_card"],[data-block="step_card"],[data-block="media_card"])';
+const HEADINGS = ':is(h1,h2,h3,h4,h5,h6)';
+const COLUMN = '[data-block="columns"] > .block-columns-col';
+const TEXT_BLOCK = ':is([data-block="prose"],[data-block="text"],[data-block="list"],[data-block="table"],[data-block="image"],[data-block="video"])';
+const HEADING_BLOCK = ':is([data-block="heading"],[data-block="rich_heading"])';
+/** A card's padding follows its own width: 12px on a 170px card, 16px at 320px, at most 24px from 640px (percentages read the card's width). */
+export const CARD_PADDING_V36 = 'clamp(.75rem, .5rem + 2.5%, 1.5rem)';
+
+/**
+ * Block defaults added in render version 36 (SPACING_DEFAULTS_RENDER_VERSION
+ * and HEADING_WRAP_RENDER_VERSION), after the version 14 general defaults.
+ * Older sites never get them.
+ */
+export const BLOCK_DEFAULTS_V36_CSS = `
+/* Buttons keep their words whole: a label wraps between words, never inside one. */
+:where([data-block]) :where(.block-btn, .block-button-link, .block-pricing-cta, .block-postcard-download, .navigation-actions a) { overflow-wrap:normal; }
+/* Headings break between words, or inside a word only when it is wider than its line. */
+:where([data-block]) ${HEADINGS} { overflow-wrap:break-word; }
+/* Running text avoids a lone word on its last line. */
+:where([data-block]) :where(p, li, dd, blockquote, figcaption) { text-wrap:pretty; }
+`.trim();
+
+/**
+ * Block defaults added in render version 36, per block type, after the
+ * version 14 and 16 defaults. Older sites never get them.
+ */
+export const BLOCK_TYPE_DEFAULTS_V36: Record<string, string> = {
+  'core/section': `/* The md, lg and xl padding steps follow the screen, like auto: phones get less space, desktops keep it. */
+[data-block="section"][data-pad="md"] { padding-block:clamp(2.5rem, 1.5rem + 4vw, 4rem); }
+[data-block="section"][data-pad="lg"] { padding-block:clamp(3rem, 1.5rem + 6vw, 6rem); }
+[data-block="section"][data-pad="xl"] { padding-block:clamp(4rem, 2rem + 8vw, 8rem); }`,
+  'core/container': `/* The padding steps follow the container's own width: a narrow card gets less space, a wide band keeps the step. */
+[data-block="container"][style*="--padding_y:sm"]   { --block-py:clamp(1rem, .5rem + 5%, 2rem); }
+[data-block="container"][style*="--padding_y:md"]   { --block-py:clamp(1.5rem, .5rem + 10%, 4rem); }
+[data-block="container"][style*="--padding_y:lg"]   { --block-py:clamp(2rem, .5rem + 15%, 6rem); }
+[data-block="container"][style*="--padding_y:xl"]   { --block-py:clamp(2.5rem, .5rem + 20%, 8rem); }
+[data-block="container"][style*="--padding_x:md"]   { --block-px:clamp(.75rem, .5rem + 2.5%, 1rem); }
+[data-block="container"][style*="--padding_x:lg"]   { --block-px:clamp(1rem, .5rem + 5%, 2rem); }
+[data-block="container"][style*="--padding_x:xl"]   { --block-px:clamp(1.25rem, .5rem + 7.5%, 3rem); }
+/* A button after text keeps at least 16px from it, also in a container with a small gap. */
+[data-block="container"][data-column-only="true"] > :not([data-block="button"],style,script) + [data-block="button"],
+[data-block="container"][data-column-only="true"] > :not([data-block="button"],style,script) + :is(style,script) + [data-block="button"] { margin-block-start:max(0px, 1rem - var(--gap_px, var(--container-gap,var(--block-gap,1rem)))); }`,
+  'core/grid': `/* A cell keeps a minimum width, so a grid has fewer, usable columns in a narrow column or on a phone:
+   10rem, 12rem for containers and 14rem for cards, as in a list. */
+[data-block="grid"] { --min-item:10rem; }
+[data-block="grid"]:has(> [data-block="container"]) { --min-item:12rem; }
+[data-block="grid"]:has(> ${CARD_BLOCKS}) { --min-item:14rem; }
+[data-block="grid"]:not([data-last-row="center"]) { grid-template-columns:repeat(auto-fill, minmax(min(100%, max(var(--min-item), (100% - (var(--cols, 3) - 1) * var(--gap_px, var(--container-gap, 1rem))) / var(--cols, 3))), 1fr)); }
+[data-block="grid"][data-last-row="center"] > * { flex-basis:max(min(100%, var(--min-item)), (100% - (var(--cols, 3) - 1) * var(--gap_px, var(--container-gap,var(--grid-gap,1rem)))) / var(--cols, 3)); }
+/* A clickable card underlines its link on hover and tap, like a plain post card; the outline stays the keyboard focus ring. */
+@media (hover:hover) {
+  [data-clickable-card]:hover a[data-card-link] { text-decoration:underline; text-underline-offset:.15em; }
+}
+[data-clickable-card]:has(a[data-card-link]:is(:active, :focus-visible)) a[data-card-link] { text-decoration:underline; text-underline-offset:.15em; }`,
+  'core/columns': `/* A column spaces its blocks like a section does: margins instead of a gap, so a heading keeps the same distance from the text before it in both. */
+${COLUMN} { display:flow-root; --column-child-gap:var(--content_gap_px,var(--block-gap,1.5rem)); --heading-flow-before:calc(var(--column-child-gap) * 1.75); --heading-flow-after:min(var(--column-child-gap), .75rem); }
+${COLUMN} > :not(style,script) ~ :not(style,script) { margin-block-start:var(--column-child-gap); }
+${COLUMN} > :first-child { margin-block-start:0; }
+${COLUMN} > :last-child { margin-block-end:0; }
+${COLUMN} > ${TEXT_BLOCK} + ${HEADING_BLOCK} { margin-block-start:var(--heading-flow-before); }
+${COLUMN} > ${HEADING_BLOCK} + ${TEXT_BLOCK} { margin-block-start:var(--heading-flow-after); }`,
+  'core/hero': `/* A split hero stacks while it is narrower than about 768px, by its own width, also in a column. */
+@container (max-width: 45rem) {
+  [data-block="hero"] .block-hero-inner { grid-template-columns:1fr; gap:var(--hero-gap, 1.25rem); }
+  [data-block="hero"][data-stack-order="text-first"] .block-hero-media { order:2; }
+  [data-block="hero"][data-stack-order="text-first"] .block-hero-text { order:1; }
+  [data-block="hero"][data-stack-order="image-first"] .block-hero-media { order:1; }
+  [data-block="hero"][data-stack-order="image-first"] .block-hero-text { order:2; }
+}`,
+  'core/button': `/* The label keeps its words whole. */
+[data-block="button"] .block-button-link { overflow-wrap:normal; }`,
+  'core/heading': `/* Headings break between words, or inside a word only when it is wider than its line. */
+[data-block="heading"], [data-block="heading"] :is(.block-heading-text, .block-heading-eyebrow, .block-heading-subtitle) { overflow-wrap:break-word; }`,
+  'core/rich_heading': `[data-block="rich_heading"][data-level] { overflow-wrap:break-word; }`,
+  'core/prose': `/* Headings in text break between words, or inside a word only when it is wider than its line. */
+[data-block="prose"] ${HEADINGS} { overflow-wrap:break-word; }`,
+  'core/testimonial': `/* The padding follows the card's width (the shared card padding). */
+[data-block="testimonial"] { padding:var(--card-padding, ${CARD_PADDING_V36}); }`,
+  'core/pricing_plan': `/* The padding follows the card's width (the shared card padding). */
+[data-block="pricing_plan"] { padding:calc(var(--card-padding, ${CARD_PADDING_V36}) * 4 / 3) var(--card-padding, ${CARD_PADDING_V36}); }`,
+  'core/audio': `/* The padding follows the card's width (the shared card padding). */
+[data-block="audio"] { padding:var(--card-padding, ${CARD_PADDING_V36}); }`,
+  'core/navigation_links': `/* A dropdown panel has the same side padding as a wide one, so its links do not touch its edge. */
+[data-block="navigation_links"] li[data-submenu="dropdown"] > .block-nav-sub:not(.block-nav-sub--columns):where(:not(dialog *)) { padding-inline:var(--space-md,1rem); }`,
+};

@@ -29,7 +29,7 @@ import { pageContentType, routePageExcerpt, validatePageFields, validatePagePres
 
 import { paths, type Media, type Page, type Partial as PartialDoc, type WorkingCopy, type WorkingCopyKind } from '@typeroll/shared';
 import { getStore } from './datastore';
-import { vstore } from './version-store';
+import { clearedUndefinedFields, vstore } from './version-store';
 import { snapshotRevision, revisionEffect, pruneRevisions } from './revisions';
 import { assertStructureChange, structureLockApplies, StructureLockedError } from './structure-lock';
 import { sanitizeBody } from './sanitize';
@@ -429,7 +429,9 @@ export async function commitWorkingCopy(
       const authority = applyFieldAuthority({ fields: pageAuthorityFields(type),
         incoming: { ...update, ...(update.fields as Record<string, unknown> ?? {}) }, existing, actor: actor ?? 'portal', actorId: createdBy, now, sources: wc.answer_sources, overrideReason });
       if (authority.rejected.length) throw new WorkingCopyError(conflictResponse(authority.rejected).error, 409);
-      if (update.fields) update.fields = { ...existing.fields, ...Object.fromEntries(Object.entries(authority.update).filter(([name]) => type.fields.some(field => field.name === name))) };
+      // A null for a field the type no longer defines travels on, so the write clears it.
+      if (update.fields) update.fields = { ...existing.fields, ...Object.fromEntries(Object.entries(authority.update).filter(([name]) => type.fields.some(field => field.name === name))),
+        ...Object.fromEntries(clearedUndefinedFields(update.fields as Record<string, unknown>, type).map(name => [name, null])) };
       update[PROVENANCE_KEY] = authority.provenance;
     }
     let warnings: string[] = [];

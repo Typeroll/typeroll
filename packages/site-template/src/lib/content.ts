@@ -540,6 +540,8 @@ export async function renderPartialHtml(
       blockTypeId: string,
     ) => import('@typeroll/shared').ExtensionIncludeDescriptor | undefined;
     iframeAllowedHosts?: string[];
+    /** Which part of the page chrome the partial is: the site logo loads first in the header, lazily in the footer. */
+    chrome?: 'header' | 'footer';
   },
 ): Promise<string | null> {
   const siteFields = await buildSiteFields();
@@ -568,7 +570,7 @@ export async function renderPartialHtml(
   const optimise = async (html: string | null) => {
     if (!html) return html;
     const { transformBodyForSeo } = await import('@typeroll/shared');
-    return transformBodyForSeo(html, trackedMediaLookup(await getMediaLookup()), { leadingImage: false });
+    return transformBodyForSeo(html, trackedMediaLookup(await getMediaLookup()), { leadingImage: false, chrome: directives?.chrome });
   };
   const render = async (): Promise<string | null> => optimise(await renderUnoptimised());
   const renderUnoptimised = async (): Promise<string | null> => {
@@ -622,8 +624,8 @@ export async function renderPartialHtml(
   // most one render per kind, never one route's header on another kind's page.
   // Covers overrides inside the global blocks the partial places as well.
   const key = partial.content_mode === 'blocks' && partial.blocks?.length
-    ? `blocks:${partial.id}:route:${context?.route ?? ''}:${JSON.stringify(partial.blocks)}`
-    : `html:${partial.id}:${expandedHtml}:iframes:${JSON.stringify(directives?.iframeAllowedHosts ?? [])}`;
+    ? `blocks:${partial.id}:chrome:${directives?.chrome ?? ''}:route:${context?.route ?? ''}:${JSON.stringify(partial.blocks)}`
+    : `html:${partial.id}:chrome:${directives?.chrome ?? ''}:${expandedHtml}:iframes:${JSON.stringify(directives?.iframeAllowedHosts ?? [])}`;
   const hit = partialHtmlCache.get(key);
   if (hit !== undefined) return hit;
   const html = await render();

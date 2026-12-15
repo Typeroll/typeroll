@@ -54,7 +54,7 @@ export async function savePageTemplate(ctx: ContentTypeContext, id: string, inpu
   next.label ??= id; next.status ??= 'draft'; next.applies_to ??= 'any'; next.blocks ??= [];
   if (typeof next.label !== 'string' || !next.label.trim()) throw new ContentTypeError('Template label is required');
   if (!['draft', 'published'].includes(next.status)) throw new ContentTypeError('Template status must be draft or published');
-  if (!['any', 'page'].includes(next.applies_to) && !/^content_type:[a-z][a-z0-9_-]{0,62}$/.test(next.applies_to)) throw new ContentTypeError('Invalid template content type restriction');
+  if ('applies_to' in patch) next.applies_to = await templateRestriction(ctx, next.applies_to);
   if (!Array.isArray(next.blocks)) throw new ContentTypeError('Template blocks must be an array');
   const error = blockTreeInputError(next.blocks);
   if (error) throw new ContentTypeError(error);
@@ -68,6 +68,21 @@ export async function savePageTemplate(ctx: ContentTypeContext, id: string, inpu
   await vstore.writePageTemplate(ctx.orgId, ctx.siteId, ctx.versionId, id, next);
   await markSiteDirty(ctx.orgId, ctx.siteId, ctx.versionId);
   return next;
+}
+
+/**
+ * `applies_to` is `any`, `page` or `content_type:<id>`. A bare content type
+ * id (`articles`) means that type. Anything else is refused with the values
+ * this version accepts.
+ */
+async function templateRestriction(ctx: ContentTypeContext, value: unknown): Promise<PageTemplate['applies_to']> {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (['any', 'page'].includes(text) || /^content_type:[a-z][a-z0-9_-]{0,62}$/.test(text)) return text as PageTemplate['applies_to'];
+  const types = (await vstore.contentTypes(ctx.orgId, ctx.siteId, ctx.versionId)).filter(type => type.id !== 'page');
+  const type = types.find(candidate => candidate.id === text || candidate.name === text);
+  if (type) return `content_type:${type.id}`;
+  const accepted = ['any', 'page', ...types.map(candidate => `content_type:${candidate.id}`)].map(entry => `"${entry}"`).join(', ');
+  throw new ContentTypeError(`applies_to must be "any", "page" or "content_type:<content type id>". Accepted in this version: ${accepted}.`);
 }
 
 export async function removePageTemplate(ctx: ContentTypeContext, id: string): Promise<void> {

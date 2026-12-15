@@ -57,6 +57,27 @@ describe('checkInternalLinks', () => {
     ]);
   });
 
+  it('skips values of fields the content type no longer defines', async () => {
+    const { getStore } = await import('../../lib/datastore');
+    const store = getStore();
+    await store.setDoc(paths.contentType(ORG, SITE, 'posts', MAIN_VERSION_ID), {
+      name: 'posts', label_singular: 'Post', label_plural: 'Posts',
+      fields: [{ name: 'related_url', label: 'Related URL', type: 'url' }],
+      route_template: '/posts/{slug}', created_at: new Date().toISOString(),
+    });
+    await store.setDoc(paths.page(ORG, SITE, 'one', MAIN_VERSION_ID), {
+      content_type: 'posts', title: 'Hello', slug: 'hello', status: 'published',
+      fields: { related_url: '/missing-related', removed_link: '/missing-removed' },
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+    });
+    const { checkInternalLinks } = await import('../../lib/internal-link-check');
+    const report = await checkInternalLinks({
+      store, orgId: ORG, siteId: SITE, versionId: MAIN_VERSION_ID,
+      site: { id: SITE, name: 'Site', hosting_adapter: 'cloudflare', created_at: new Date().toISOString() },
+    });
+    expect(report.broken.map(entry => entry.href)).toEqual(['/missing-related']);
+  });
+
   it('checks menu items: page ids, unpublished pages and addresses', async () => {
     const { getStore } = await import('../../lib/datastore');
     const store = getStore();
