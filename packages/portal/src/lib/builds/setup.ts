@@ -20,6 +20,7 @@ import contractSource from './contract.mjs?raw';
 import cacheReportSource from './render-cache-report.mjs?raw';
 import assetsSource from './assets.mjs?raw';
 import diagnosticsSource from './diagnostics.mjs?raw';
+import buildBudgetSource from './build-budget.mjs?raw';
 import uploaderInstallSource from './uploader-install.mjs?raw';
 import { getStore } from '../datastore';
 import { encryptSecret } from '../secret-crypto';
@@ -29,7 +30,8 @@ import { cloudflareClient } from '../publishing/cloudflare-oauth';
 import { claimCloudflareResource, generatedCloudflareNames, isSharedCloudflareAccount } from '../publishing/cloudflare-account-claims';
 import { githubConfiguration } from '../publishing/github-connection';
 import { githubInstallationClient, publishTree, ProviderError } from '../publishing/providers.mjs';
-import { readBuildEngine, checkBuildEngine, enginePath, buildSettingsChanged } from './cloudflare';
+import { readBuildEngine, checkBuildEngine, enginePath, buildSettingsChanged, buildPermissionDenial } from './cloudflare';
+import { clearWorkersScriptsDenied, isCloudflareDenial, recordWorkersScriptsDenied } from '../publishing/cloudflare-permission-issue';
 import { engineConfigurationPath, readEngineConfiguration, selectionPath, type EngineConfiguration } from './state';
 import { OrganizationBuildQueue, buildTasksPath, buildTaskKey, type BuildTask } from './queue';
 import { encodeSource, sha256, BUILD_PROTOCOL, BUILD_RUNTIME } from './contract.mjs';
@@ -39,7 +41,7 @@ import { enqueueBuild, completedBuild } from './jobs';
 import { engineSourceDigest } from './engine-source';
 
 export function cloudflareBuildFiles(origin: string, org: string, revision: string): Record<string, string> {
-  return { 'media-prepared.mjs': media_prepared, 'media-roles.mjs': media_roles, 'media-recipe.mjs': media_recipe, 'media-receipt.mjs': media_receipt, 'share-fallback.mjs': share_fallback, 'dependency-cache.mjs': dependencyCacheSource, 'dependency-cache-key.mjs': dependencyCacheKeySource, 'sandbox-cache.mjs': sandboxCacheSource, 'package-lock.json': uploaderLock, 'static-verifier.mjs': staticVerifier, 'pages-redirect-limits.mjs': pagesRedirectLimits, 'direct-upload.mjs': directUpload.replace('../../../../shared/src/pages-redirect-limits.mjs', './pages-redirect-limits.mjs'), 'assets.mjs': assetsSource, 'executor.mjs': executorSource.replaceAll('../../../../../scripts/fixtures/static-publication/', './'), 'diagnostics.mjs': diagnosticsSource, 'uploader-install.mjs': uploaderInstallSource, 'contract.mjs': contractSource, 'render-cache-report.mjs': cacheReportSource, 'engine.json': JSON.stringify({ origin, org_id: org, revision }),
+  return { 'media-prepared.mjs': media_prepared, 'media-roles.mjs': media_roles, 'media-recipe.mjs': media_recipe, 'media-receipt.mjs': media_receipt, 'share-fallback.mjs': share_fallback, 'dependency-cache.mjs': dependencyCacheSource, 'dependency-cache-key.mjs': dependencyCacheKeySource, 'sandbox-cache.mjs': sandboxCacheSource, 'package-lock.json': uploaderLock, 'static-verifier.mjs': staticVerifier, 'pages-redirect-limits.mjs': pagesRedirectLimits, 'direct-upload.mjs': directUpload.replace('../../../../shared/src/pages-redirect-limits.mjs', './pages-redirect-limits.mjs'), 'assets.mjs': assetsSource, 'executor.mjs': executorSource.replaceAll('../../../../../scripts/fixtures/static-publication/', './'), 'diagnostics.mjs': diagnosticsSource, 'build-budget.mjs': buildBudgetSource, 'uploader-install.mjs': uploaderInstallSource, 'contract.mjs': contractSource, 'render-cache-report.mjs': cacheReportSource, 'engine.json': JSON.stringify({ origin, org_id: org, revision }),
     '.node-version': BUILD_RUNTIME + '\n', 'package.json': JSON.stringify({ ...JSON.parse(uploaderPackage), scripts: { build: 'node executor.mjs', 'qualify:artifact': 'node finalize.mjs' } }),
     'finalize.mjs': "console.log('Typeroll build attempt finished. Static hosting is handled by the publication coordinator.');\n",
     'README.md': '# Typeroll shared builds\n\nGenerated source only. One runner for this organization. Site repositories and version branches remain separate. Public Worker URLs are disabled. Builds are dispatched explicitly by Typeroll.\n' };
@@ -67,7 +69,9 @@ export async function configureBuildEngine(org: string, input: Record<string, un
       } else throw error; }
       return readBuildEngine(org);
     }
-    return checkBuildEngine(org, input);
+    // Imported here: selection.ts imports this module.
+    const { engineUpdateReason } = await import('./selection');
+    return checkBuildEngine(org, input, fetch, { keepUpdateFailure: engineUpdateReason(await readEngineConfiguration(org)) !== null });
   }
   if (input.action !== 'setup') throw new ConnectionError('Unknown build setup action.', 400);
   let current = await readBuildEngine(org);
@@ -116,6 +120,8 @@ export async function configureBuildEngine(org: string, input: Record<string, un
     await client(`${base}/workers/scripts/${name}/subdomain`, { method: 'POST', body: { enabled: false, previews_enabled: false } });
     const exposure = await client(`${base}/workers/scripts/${name}/subdomain`);
     if (exposure.enabled || exposure.previews_enabled) throw new ConnectionError('Cloudflare did not disable the build project’s public URLs.', 502);
+    // Workers Scripts writes succeeded: the connection has Workers Scripts: Edit.
+    await clearWorkersScriptsDenied(org);
     config.worker_tag = worker.tag;
     phase = 'GitHub repository';
     const ghConfig = githubConfiguration();
@@ -170,15 +176,18 @@ export async function configureBuildEngine(org: string, input: Record<string, un
   } catch (error) {
     if (config.qualification_key) await new OrganizationBuildQueue().cancel(org, config.qualification_key);
     await store.compareAndUpdateDoc<EngineConfiguration>(path, value => value.revision === config.revision, { status: 'disabled', setup_lease_until: 0 });
-    if (await restorePreviousEngine(org, config, { code: error instanceof ProviderError ? 'build_setup_failed' : (error as ConnectionError)?.code ?? 'build_setup_failed',
-      message: error instanceof ProviderError ? `Build setup stopped at ${phase} (HTTP ${error.status}).` : error instanceof ConnectionError ? error.message : 'Build setup could not finish.' })) return readBuildEngine(org);
+    const buildPermission = isCloudflareDenial(error) && (phase === 'Workers Scripts' || phase === 'Workers Builds');
+    const denial = buildPermission ? buildPermissionDenial(cf, phase as 'Workers Scripts' | 'Workers Builds', { http_status: error.status, provider_codes: error.codes }, 'changes to') : null;
+    if (buildPermission && phase === 'Workers Scripts') await recordWorkersScriptsDenied(org, 'build_engine', error.status, cf);
+    if (await restorePreviousEngine(org, config, denial ? { code: 'build_permission_required', message: `Build setup stopped at ${phase} (HTTP ${(error as ProviderError).status})`, next_step: denial.message.replace(/ Then return and finish build setup\.$/, ''), next_action: denial.next_action }
+      : { code: error instanceof ProviderError ? 'build_setup_failed' : (error as ConnectionError)?.code ?? 'build_setup_failed',
+        message: error instanceof ProviderError ? `Build setup stopped at ${phase} (HTTP ${error.status}).` : error instanceof ConnectionError ? error.message : 'Build setup could not finish.' })) return readBuildEngine(org);
     if (error instanceof ProviderError) {
-      const buildPermission = error.provider === 'Cloudflare' && ['Workers Scripts', 'Workers Builds'].includes(phase) && [401, 403].includes(error.status);
       const detail = `HTTP ${error.status}${error.codes.length ? `, code ${error.codes.join(', ')}` : ''}`;
-      await store.updateDoc(enginePath(org), { revision: randomUUID(), state: buildPermission ? 'approval_required' : 'error', enabled: false,
-        issue: { code: buildPermission ? 'build_permission_required' : 'build_setup_failed', http_status: error.status, provider_codes: error.codes,
-          message: buildPermission
-            ? `Cloudflare denied changes to ${phase} in ${cf.cloudflare.account_name} (${detail}). Click Approve build permissions, approve access in Cloudflare, then return and finish build setup. Your hosting and media connections stay connected.`
+      await store.updateDoc(enginePath(org), { revision: randomUUID(), state: denial ? 'approval_required' : 'error', enabled: false,
+        issue: { code: denial ? 'build_permission_required' : 'build_setup_failed', http_status: error.status, provider_codes: error.codes,
+          ...(denial ? { next_action: denial.next_action } : {}),
+          message: denial ? denial.message
             : `Build setup stopped at ${phase} (${detail}). Check ${phase === 'R2 build storage' ? 'Media storage and the organization Cloudflare connection' : phase === 'GitHub repository' ? 'the GitHub connection and repository permissions' : 'the organization Cloudflare connection'}, then retry setup.` } });
       return readBuildEngine(org);
     }

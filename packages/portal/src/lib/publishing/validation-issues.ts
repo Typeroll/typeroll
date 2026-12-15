@@ -16,6 +16,10 @@ export interface PublicationValidationIssue {
   page_id: string | null;
   /** The page's address. */
   path: string;
+  /** The page's title, for findings on source content (pre-build link checks). */
+  page_title?: string | null;
+  /** Where a finding outside a page is: `partial:<id>`, `template:<id>` or `menu:<id>` (`page:<id>` on a page). */
+  source?: string;
   /** The block that renders the finding, when it is known. */
   block_id: string | null;
   /** Known for findings on frozen source (dry runs); a build report names the block only. */

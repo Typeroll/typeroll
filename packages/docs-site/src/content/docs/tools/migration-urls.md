@@ -265,6 +265,11 @@ full read. Public REST cannot discover private types, all old slugs or orphan
 URLs; combine it with historical redirects, GSC and an authoritative export.
 
 `check_internal_links` reports `unpublished_targets` separately from `broken`.
+From Core 0.3.130 it also returns `issues`, the findings of the shared link
+rules that publication uses (malformed URLs included), each with `code`,
+`severity`, `message`, page, block and field, plus `error_count` and
+`warning_count`. An `error` blocks publication; see
+[Link check before the build](../deploy/#link-check-before-the-build).
 It also checks draft page sources (listed in `draft_sources`), so links can be
 corrected before publishing.
 In-page links count too. A `#section` in a Page, or `/path#section` from any

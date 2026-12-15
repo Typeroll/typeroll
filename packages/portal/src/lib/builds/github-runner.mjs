@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import { executeBuild } from './executor.mjs';
+import { RUN_LIMITS } from './build-budget.mjs';
 
 // This trusted supervisor is generated separately from all customer build source.
 try {
@@ -19,7 +20,7 @@ try {
     if (String(url) !== claim) return fetch(url, init);
     return fetch(url, { ...init, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${identity}` },
       body: JSON.stringify({ ...JSON.parse(init.body), provider: 'github', key, dispatch_nonce: nonce }) });
-  });
+  }, undefined, { runLimit: RUN_LIMITS.github });
 } catch (error) {
   console.error('TYPEROLL_BUILD_FAILED ' + (/^[a-z0-9_]{1,120}$/.test(error.message) ? error.message : 'github_build_failed'));
   process.exitCode = 1;

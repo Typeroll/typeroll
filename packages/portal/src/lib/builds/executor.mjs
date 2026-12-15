@@ -14,6 +14,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describeStaticOutput, validateDirectReceipt, availablePagesAssets, mediaAvailabilityReceipt, retainPagesAssets, reusedMediaReceipt, mergeDirectReceipt, planUploadChunks, withUploadChunk, DIRECT_RECEIPT } from './direct-upload.mjs';
 import { buildDiagnostic, secretValues, transientFailureCode } from './diagnostics.mjs';
+import { RUN_LIMITS, RENDER_DEADLINE_ENV, runSafeEnd, renderStepBudget, renderRate, planRender } from './build-budget.mjs';
 import { prepareUploader } from './uploader-install.mjs';
 import { BUILD_RUNTIME, CLAIM_WAIT_MS, CLAIM_WAIT_INTERVAL_MS, MAX_SOURCE_BYTES, MAX_ARTIFACT_BYTES, MAX_RENDER_CACHE_BYTES, MAX_SEO_REPORT_BYTES, decodeSource, decodeArtifact, encodeArtifact, sha256, assertFilePath, renderReport, seoReport, outputDigest } from './contract.mjs';
 
@@ -367,13 +368,57 @@ export function runStep(binary, args, { cwd, env, timeout, signal, user }) {
       if (settled) return; settled = true; clear();
       const known = diagnostic.match(/\b(ERR_SYSTEM_ERROR|ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|ERR_DLOPEN_FAILED|EACCES|ENOENT|ENOMEM|ENOSPC|media_transfer_interrupted)\b/);
       if (code === 0 && !signal.aborted) return resolve();
-      const ended = timedOut ? 'The step was stopped after its time limit.' : signal.aborted ? 'The step was stopped because the build lost its lease.' : exitSignal ? `The step was stopped by ${exitSignal}.` : '';
-      reject(fail(timedOut ? 'build_process_timeout' : known ? (known[1] === 'media_transfer_interrupted' ? known[1] : `build_${known[1].toLowerCase()}`) : `build_process_exit_${code ?? 'terminated'}`, ended ? `${output}\n${ended}` : output));
+      const ended = timedOut ? `The step was stopped after its time limit (${Math.round(timeout / 1000)} s).` : signal.aborted ? 'The step was stopped because the build lost its lease.' : exitSignal ? `The step was stopped by ${exitSignal}.` : '';
+      const reported = timedOut ? null : stepFailureCode(output);
+      reject(fail(timedOut ? 'build_process_timeout' : reported ?? (known ? (known[1] === 'media_transfer_interrupted' ? known[1] : `build_${known[1].toLowerCase()}`) : `build_process_exit_${code ?? 'terminated'}`), ended ? `${output}\n${ended}` : output));
     };
     // Judge the step once its last output is read, or shortly after it exits
     // if something it started still holds the streams open.
     child.once('exit', (code, exitSignal) => { const grace = setTimeout(() => judge(code, exitSignal), 1000); child.once('close', () => { clearTimeout(grace); judge(code, exitSignal); }); });
   });
+}
+
+/**
+ * A failed step's cause when its output names one the exit code cannot: the
+ * renderer's own report of how Astro or the publication validation ended
+ * (`TYPEROLL_BUILD_FAILURE {...}`, printed by frozen renderers from Core
+ * 0.3.130), or V8 running out of heap. Before these, a render stopped at
+ * Astro's time limit, killed by the kernel or out of memory was reported alike
+ * as `build_process_exit_1`. Null when the output names none of them.
+ * @param {string} output
+ */
+export function stepFailureCode(output) {
+  const text = String(output ?? '');
+  const marker = [...text.matchAll(/TYPEROLL_BUILD_FAILURE (\{[^\n]*\})/g)].at(-1)?.[1];
+  if (marker) {
+    try {
+      const failure = JSON.parse(marker);
+      const step = failure?.step === 'validation' ? 'validation' : 'render';
+      if (['timeout', 'out_of_memory', 'killed'].includes(failure?.outcome)) return `build_${step}_${failure.outcome}`;
+    } catch { /* A cut-off line names nothing. */ }
+  }
+  return /JavaScript heap out of memory|Reached heap limit/.test(text) ? 'build_out_of_memory' : null;
+}
+
+/** How many pages a frozen publication renders, from its publication.json (inline or per-record files). */
+export function publicationPageCount(publicationJson) {
+  try {
+    const publication = JSON.parse(publicationJson);
+    const pages = publication?.content_files?.pages ?? publication?.pages;
+    return Array.isArray(pages) ? pages.length : 0;
+  } catch { return 0; }
+}
+
+/** The previous build's measured rendering rate the coordinator sends with a claim, or null. */
+export const claimedRenderRate = value => value && typeof value === 'object' && Number.isSafeInteger(value.ms_per_page) && value.ms_per_page > 0 && value.ms_per_page <= 60_000
+  ? { ms_per_page: value.ms_per_page, mode: value.mode === 'partial' ? 'partial' : 'full' } : null;
+
+/** The log line for a render that is not expected to fit even a fresh run. The estimate alone never fails a build. */
+export function renderBudgetWarning(plan, limit) {
+  const minutes = ms => ms === null ? 'unlimited' : `${Math.round(ms / 6000) / 10} min`;
+  return `TYPEROLL_BUILD_BUDGET warning: rendering ${plan.pages} pages is estimated at ${minutes(plan.estimate_ms)} (${plan.ms_per_page} ms a page, ${plan.rate_source}); ` +
+    `this run has ${minutes(plan.available_ms)} left for rendering and a fresh ${limit.provider} run would have ${minutes(plan.fresh_run_ms)}. ` +
+    'Rendering anyway: the step reports a render timeout if the estimate holds. A local build agent has no provider time limit.';
 }
 
 /** Validate only receipt references from an offline frozen-media prepass. */
@@ -514,7 +559,7 @@ export async function claimNextBuild(claim, { waitMs = CLAIM_WAIT_MS, now = Date
 }
 
 /** What this executor can do, sent with every claim. Local build agents send the same body (see packages/build-agent). */
-export const CLAIM_CAPABILITIES = Object.freeze({ protocol: 1, media_batch_access: true, media_access_subset: true, static_verification: true, render_cache: true, asset_cache: true, dependency_cache: true, dependency_cache_format: 3, diagnostics: true });
+export const CLAIM_CAPABILITIES = Object.freeze({ protocol: 1, media_batch_access: true, media_access_subset: true, static_verification: true, render_cache: true, asset_cache: true, dependency_cache: true, dependency_cache_format: 3, diagnostics: true, render_checkpoint: true });
 
 /**
  * Local build agents run this executor in their own Linux container
@@ -741,10 +786,12 @@ export async function agentClaimedJob(input, env = process.env, limit = 1024 * 1
 }
 
 /**
- * @param {{ claimWait?: boolean, uploader?: { ready(): Promise<void> } }} [options]
+ * @param {{ claimWait?: boolean, uploader?: { ready(): Promise<void> }, runLimit?: import('./build-budget.mjs').RunLimit }} [options]
  *   claimWait: ask the coordinator to hold a runner that is up before its step.
  *   uploader: an uploader install still running (see prepareUploader); absent
  *   means it was installed before the executor started.
+ *   runLimit: the provider run's time limit (RUN_LIMITS). Without it, a local
+ *   build agent has none and every other runner has Workers Builds' limit.
  */
 export async function executeBuild(config, runnerToken, fetchImpl = fetch, claimedJob, options = {}) {
   if (process.platform !== 'linux' || !agentRuntimeArch() || process.versions.node !== BUILD_RUNTIME) throw Error('unsupported_build_runtime');
@@ -761,6 +808,10 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
   const secrets = secretValues([runnerToken, job.token, job.media_access]);
   if (job.identity.org_id !== config.org_id) throw Error('build_scope_mismatch');
   const startedAt = Date.now();
+  // The provider's time limit counts from before this process started (build-budget.mjs).
+  const runLimit = options.runLimit ?? (inAgentContainer() ? RUN_LIMITS.agent : RUN_LIMITS.cloudflare);
+  const runEnd = runSafeEnd(runLimit, Math.round(performance.timeOrigin));
+  let mediaPreparationMs = 0;
   const abort = new AbortController(); let stage = 'source', heartbeatBusy = false;
   const phaseTimes = {}; let phaseStarted = startedAt;
   const setStage = next => {
@@ -905,8 +956,8 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
       console.log(`TYPEROLL_BUILD_LOG network: private ranges, ${installed.gateways.length} gateway(s) and ${installed.hosts.length} host address(es) blocked for build steps`);
     }
     const base = [...head, ...mounts, ...tail];
-    const run = (args, network = false, env = {}) => command(binary, [...base, ...(network ? ['--share-net'] : []),
-      ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), '/runtime/bin/node', ...args]);
+    const run = (args, network = false, env = {}, timeout = undefined) => command(binary, [...base, ...(network ? ['--share-net'] : []),
+      ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), '/runtime/bin/node', ...args], timeout);
     if (job.kind === 'qualification') {
       stage = 'uploader';
       await options.uploader?.ready();
@@ -932,6 +983,7 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
       await writeWorkFile(work, '.typeroll-runner/prepare.mjs',
         "import fs from 'node:fs/promises'; import { prepareMedia } from '../scripts/media.mjs'; const publication=JSON.parse(await fs.readFile('/work/publication.json','utf8')); const files=await prepareMedia(publication,'/work'); await fs.writeFile('/work/.typeroll-runner/prepared.json',JSON.stringify({publication_id:publication.publication_id,media:publication.media,files}));\n");
       setStage('media');
+      const mediaLoopStarted = Date.now();
       let mediaCursor = job.media_cursor ?? 0;
       while (job.media_total > mediaCursor) {
         await writeWorkFile(work, '.typeroll-runner/media-batch.mjs',
@@ -952,6 +1004,8 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
           return;
         }
       }
+      // A fresh run would not repeat this; the render plan leaves it out of a fresh run's overhead.
+      mediaPreparationMs = Date.now() - mediaLoopStarted;
       if (job.kind === 'media_preparation') {
         await workDirectory(work, 'dist/.well-known/typeroll');
         await writeWorkFile(work, 'dist/.well-known/typeroll/publication.json', JSON.stringify({ id: job.identity.publication_id }));
@@ -1010,12 +1064,59 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
       await run(['--input-type=module', '-e', "import { prepareAssets } from './.typeroll-runner/assets.mjs'; await prepareAssets('/work');"], true);
       setStage('rendering');
       await writeWorkFile(work, '.typeroll-runner/render.mjs', RENDER_ADAPTER);
-      renderPublication = async () => {
+      // Plan rendering against this run's time budget (build-budget.mjs). Portions need
+      // a coordinator that keeps render checkpoints and a frozen renderer that renders them.
+      const checkpoints = job.kind === 'publication' && job.render_checkpoint_supported === true;
+      const progress = checkpoints && Number.isSafeInteger(job.render_progress?.remaining) ? job.render_progress : null;
+      const plan = planRender({ pages: publicationPageCount(files['publication.json']), remaining: progress?.remaining ?? null,
+        rate: renderRate(claimedRenderRate(job.render_rate), { cacheAvailable: cacheTransfer === 'downloaded' }),
+        now: Date.now(), deadline: job.deadline, runEnd, limit: runLimit, batched: Boolean(progress),
+        portions: checkpoints && job.render_batching !== false && Boolean(files['scripts/build.mjs']?.includes('TYPEROLL_RENDER_PORTION')),
+        freshOverheadMs: Math.max(0, Date.now() - startedAt - mediaPreparationMs) });
+      console.log('TYPEROLL_BUILD_BUDGET ' + JSON.stringify({ provider: runLimit.provider, run_limit_ms: runLimit.run_limit_ms, ...plan }));
+      if (plan.decision === 'over_budget') console.log(renderBudgetWarning(plan, runLimit));
+      // Optional: the job's progress shows the plan. Rendering never waits on it.
+      if (checkpoints && plan.decision !== 'checkpoint') await request('render-checkpoint', job.token, { ...attempt, mode: 'plan', plan })
+        .catch(error => console.log(`TYPEROLL_BUILD_BUDGET plan not recorded (${transferFailureReason(error)})`));
+      if (plan.decision === 'checkpoint' && checkpoints) {
+        // Too little time is left in this run: a fresh run renders from the start (media is complete).
+        try {
+          const answer = await request('render-checkpoint', job.token, { ...attempt, mode: 'restart', plan });
+          if (answer?.checkpointed === true) {
+            console.log('TYPEROLL_BUILD_RESULT ' + JSON.stringify({ status: 'render_continuation', mode: 'restart', job: job.identity.job_id, branch: job.identity.branch, pages: plan.pages }));
+            return;
+          }
+        } catch (error) { console.log(`TYPEROLL_BUILD_BUDGET no fresh run (${transferFailureReason(error)}); rendering in this run`); }
+      }
+      const portion = plan.decision === 'batch' ? plan.portion : null;
+      renderPublication = async (limit = null) => {
         const renderingStarted = Date.now();
-        await run(['.typeroll-runner/render.mjs'], false, { TYPEROLL_BUILD_MEDIA_PREPARED: '/work/.typeroll-runner/prepared.json' });
+        const budget = renderStepBudget({ now: renderingStarted, deadline: job.deadline, runEnd });
+        await run(['.typeroll-runner/render.mjs'], false, { TYPEROLL_BUILD_MEDIA_PREPARED: '/work/.typeroll-runner/prepared.json',
+          ...(budget.render_deadline ? { [RENDER_DEADLINE_ENV]: String(budget.render_deadline) } : {}),
+          ...(limit ? { TYPEROLL_RENDER_PORTION: String(limit) } : {}) }, budget.timeout_ms ?? undefined);
         mediaReport.rendering_ms += Date.now() - renderingStarted;
       };
-      await renderPublication();
+      await renderPublication(portion);
+      if (portion) {
+        let result = null;
+        try { result = JSON.parse(await readWorkFile(work, '.publication-work/render-portion.json', 64 * 1024)); } catch { /* Rendered completely. */ }
+        if (Number.isSafeInteger(result?.deferred) && result.deferred > 0) {
+          // Save what this run rendered as the publication's checkpoint, never as the site's baseline.
+          setStage('artifact');
+          let cached = null;
+          try { cached = await readWorkFile(work, '.publication-cache.json', MAX_RENDER_CACHE_BYTES, null); } catch { console.log('TYPEROLL_RENDER_CACHE no checkpoint could be written; the next run renders the rest in one go'); }
+          if (cached) {
+            const grant = await request('render-cache-upload', job.token, attempt);
+            await putArtifact(fetchImpl, storageUrl(grant.url), { contentType: 'application/json', body: cached, timeout: 60000 });
+          }
+          const answer = await request('render-checkpoint', job.token, { ...attempt, mode: 'portion', cache_sha256: cached ? sha256(cached) : null,
+            rendered: result.rendered, remaining: result.deferred, routes: result.routes, plan });
+          console.log('TYPEROLL_BUILD_RESULT ' + JSON.stringify({ status: 'render_continuation', mode: 'portion', job: job.identity.job_id, branch: job.identity.branch,
+            rendered: result.rendered, remaining: result.deferred, routes: result.routes, batching: answer?.batching !== false }));
+          return;
+        }
+      }
     }
     }
     setStage('artifact');
@@ -1030,7 +1131,7 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
           // Assets may expire while rendering. Rebuild a complete local output;
           // ordinary Wrangler upload then repairs missing files atomically.
           setStage('media'); await materializePublication({});
-          setStage('rendering'); await renderPublication();
+          setStage('rendering'); await renderPublication(null);
           setStage('artifact'); reused = reusedMediaReceipt(preparedMediaFiles, previousAssets);
           grant = await request('direct-upload', job.token, attempt);
           secretValues(grant, secrets);

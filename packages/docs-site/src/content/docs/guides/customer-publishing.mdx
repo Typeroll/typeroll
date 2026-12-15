@@ -91,6 +91,15 @@ media transfers in Cloudflare** or **Retry media transfer setup** under
 `{"action":"prepare_transfer","recheck":true}`; MCP:
 `retry_organization_media_migration` with `prepare_transfer: true`), then retry.
 
+From Core 0.3.130, media transfer setup says when Cloudflare denied Workers
+Scripts. On a connection made with an API token, the message says that the
+token lacks **Workers Scripts: Edit** (code
+`media_transfer_permission_required`) and offers **Rotate API and R2 keys**:
+replace the token with one that includes that permission. **Allow media
+transfers in Cloudflare** applies only to connections made with Cloudflare
+sign-in (OAuth). The **Cloudflare account** card shows the same missing
+permission; see [Missing Workers Scripts: Edit](../cloudflare-troubleshooting/#missing-workers-scripts-edit).
+
 ## Organization setup
 
 Open the sidebar, select the correct **Organization**, then select **Publishing**
@@ -165,6 +174,14 @@ Cloudflare account can still need separate permission for **Workers Scripts**
 and **Workers Builds**. If the Builds card says **Build permissions required**,
 select **Approve build permissions**, approve in Cloudflare, then return and
 select **Finish build setup**. Hosting and media remain connected.
+
+From Core 0.3.130, a connection made with an API token cannot be approved in
+Cloudflare: its token is replaced instead. The Builds card then names the
+missing token permission and links to **Rotate API and R2 keys** on the
+**Cloudflare account** card instead of **Approve build permissions**. Cloudflare
+Workers Builds does not accept account-owned API tokens (HTTP 401, code 12006,
+"Invalid token"), even with Workers CI permission. Use a user API token created
+under **My Profile → API Tokens** for shared builds on Cloudflare.
 
 Starting with Core 0.1.80, returning from Cloudflare approval automatically
 rechecks the Builds card even after the connection card clears the callback
@@ -836,6 +853,16 @@ fail every Cloudflare build until they are updated; the publication then says
 so and names **Update build engine**. Updated engines keep the private `/proc`
 where the host allows it and otherwise build without one; they never expose the
 host's `/proc` to build code.
+
+If an update fails, the previous engine comes back and the Builds card reports
+`build_engine_update_failed` with the cause and, from Core 0.3.130, the time it
+failed (`issue.failed_at`). From Core 0.3.130 **Refresh status** (the `check`
+action, MCP `check_organization_build_access`) keeps that failure while
+`update_available` is still `true`: only a successful update or a different
+problem found by the check replaces it. When the update stopped because
+Cloudflare denied Workers Scripts, the failure names the step for the
+connection: rotate the API token, or approve in Cloudflare for an OAuth
+connection.
 
 From Core 0.3.34 builds run on Node.js 22.23.5 (before, 22.23.1), which the
 site template's Astro release needs. An engine installed by an earlier Core
@@ -1632,6 +1659,43 @@ last saved media position, so they never show a lower count than
 `build_progress.completed`. A rerun of the same build after an engine update
 starts again from its reused media, and the phase then reports that new count.
 This works with every build engine version.
+
+### Build time limits and large sites
+
+A build runs inside a build run of the Organization's provider, which has a
+hard time limit: Cloudflare Workers Builds stops a build after
+[20 minutes](https://developers.cloudflare.com/workers/ci-cd/builds/limits-and-pricing/),
+and the generated GitHub Actions workflow after 15. A
+local build agent (Typeroll Build Agent on your own computer) has no provider limit;
+only the step's deadline applies.
+
+From Core 0.3.130 the build engine plans rendering against that limit. Before
+rendering it estimates the time from the number of pages and the rate the
+site's last publication measured (400 ms a page when nothing was measured) and
+logs the plan as `TYPEROLL_BUILD_BUDGET`. Rendering gets the time left before
+the run ends, less a reserve for uploading the result, instead of a fixed
+limit. When the pages do not fit the time left, the engine renders them in
+portions: each run renders what fits, saves those pages in the publication's
+own render checkpoint and hands over to the next run, which continues with the
+rest and then checks and uploads the complete site exactly as one run would.
+The site's last good render cache is not replaced until the publication
+completes. A portion that makes no progress turns batching off, and the next
+run renders the rest in one go. Publications frozen by an older Core cannot
+render in portions; when too little time is left, the engine starts a fresh
+run that renders them from the start instead.
+
+`get_publication_plan` (`build_budget`) and a dry run (`build_outlook.build_budget`)
+show the limit, the page count, the estimate and whether it fits one run before
+you publish. While the build runs, `build_progress.rendering` counts the pages
+rendered and saved, `render_continuations` the runs that continued rendering,
+and `build_progress.build_time` shows the engine's last plan. A render that ran
+out of time fails with `rendering_build_render_timeout` (or
+`rendering_build_validation_timeout` when checking the pages ran out of time)
+instead of `rendering_build_process_exit_1`; `rendering_build_render_killed` and
+`rendering_build_render_out_of_memory` name a renderer the build machine
+stopped or that ran out of memory. The build log line `TYPEROLL_BUILD_FAILURE`
+records how the renderer ended, with the time it took and its limit.
+
 When the site's background image preparation has stopped, a publication says so
 in `job.warnings` and `job.media_preparation` (state, `error_code`, error), since
 it then prepares the remaining images itself and takes longer. Background

@@ -2,6 +2,9 @@ import { publishingReadiness, type PublishingRequirement } from './readiness';
 import { buildEngineRuntime } from '../builds/selection';
 import { readEngineConfiguration } from '../builds/state';
 import { mediaPreparationStatus } from '../media/preparation';
+import { paths, type DeployJob } from '@typeroll/shared';
+import { getStore } from '../datastore';
+import { buildTimeBudget, measuredRenderRate, renderRate, type BuildTimeBudget } from '../builds/build-budget.mjs';
 
 export interface BuildOutlookNote { code: string; message: string }
 /**
@@ -15,9 +18,31 @@ export interface BuildOutlook {
   blockers: PublishingRequirement[];
   notes: BuildOutlookNote[];
   build_engine: Awaited<ReturnType<typeof buildEngineRuntime>> | null;
+  /**
+   * The time a build run has for rendering and whether the pages fit it:
+   * provider run limit, page count, estimate (from the site's last measured
+   * publication, else a conservative default) and a short message. Read-only.
+   */
+  build_budget: (BuildTimeBudget & { page_count_source: 'publication' | 'last_publication' | null }) | null;
 }
 
-export async function publicationBuildOutlook(orgId: string, siteId: string, versionId: string): Promise<BuildOutlook> {
+/** The site's most recent completed publication of this version that measured its rendering. */
+async function lastRenderMeasurement(orgId: string, siteId: string, versionId: string) {
+  const jobs = await getStore().listDocs<DeployJob>(paths.deploys(orgId, siteId), { filters: [{ field: 'status', op: '==', value: 'succeeded' }], limit: 20 });
+  const measured = jobs.filter(job => !job.dry_run && job.version_id === versionId && job.render_report && job.build_report)
+    .sort((a, b) => String(b.finished_at ?? '').localeCompare(String(a.finished_at ?? '')))[0];
+  return measured ? { rate: measuredRenderRate(measured.build_report, measured.render_report), routes: measured.render_report!.total } : null;
+}
+
+/** The publication's build time budget; `pageCount` is the frozen publication's when known. */
+export async function publicationBuildBudget(orgId: string, siteId: string, versionId: string, provider: string | null | undefined, pageCount?: number | null, mediaTotal = 0) {
+  const last = await lastRenderMeasurement(orgId, siteId, versionId).catch(() => null);
+  const pages = Number.isSafeInteger(pageCount) ? pageCount! : last?.routes ?? null;
+  const budget = buildTimeBudget({ provider: provider ?? 'cloudflare', pages, rate: renderRate(last?.rate), mediaTotal });
+  return { ...budget, page_count_source: Number.isSafeInteger(pageCount) ? 'publication' as const : pages === null ? null : 'last_publication' as const };
+}
+
+export async function publicationBuildOutlook(orgId: string, siteId: string, versionId: string, { pageCount }: { pageCount?: number | null } = {}): Promise<BuildOutlook> {
   const [readiness, engine, media] = await Promise.all([
     publishingReadiness(orgId, siteId, versionId),
     buildEngineRuntime(orgId).catch(() => null),
@@ -35,5 +60,7 @@ export async function publicationBuildOutlook(orgId: string, siteId: string, ver
   } else if (media?.state === 'failed') {
     notes.push({ code: 'media_preparation_stopped', message: `Background image preparation stopped (${media.error_code ?? 'unknown'}); the publication prepares the remaining images itself, which takes longer.` });
   }
-  return { would_fail: !readiness.ready, blockers: readiness.required, notes, build_engine: engine };
+  const budget = await publicationBuildBudget(orgId, siteId, versionId, engine?.provider, pageCount, media?.total ?? 0).catch(() => null);
+  if (budget?.fits === false) notes.push({ code: 'render_time_exceeds_run', message: budget.message });
+  return { would_fail: !readiness.ready, blockers: readiness.required, notes, build_engine: engine, build_budget: budget };
 }

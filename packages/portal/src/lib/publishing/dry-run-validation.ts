@@ -97,13 +97,14 @@ export function publicationLanguageWarnings(publication: { settings?: Record<str
  * A dry run validates the source; it does not build. Before it finishes it
  * checks what the real publication would be refused for or slowed by now
  * (build setup, the engine and its Node.js runtime, media preparation) and
- * records that as `build_outlook`. When the publication would be refused, the
+ * records that as `build_outlook`, with the build time budget for the frozen
+ * pages (`build_outlook.build_budget`). When the publication would be refused, the
  * phase says so first: the source is valid, the publication is not.
  * The job still succeeds, because the source check is what it ran; dry runs
  * also validate sites whose publishing is not set up yet.
  */
-export async function finishDryRun(store: ReturnType<typeof getStore>, jobPath: string, args: { orgId: string; siteId: string; versionId: string }, phase: string, finishedAt: string) {
-  const outlook = await publicationBuildOutlook(args.orgId, args.siteId, args.versionId);
+export async function finishDryRun(store: ReturnType<typeof getStore>, jobPath: string, args: { orgId: string; siteId: string; versionId: string }, phase: string, finishedAt: string, pageCount?: number) {
+  const outlook = await publicationBuildOutlook(args.orgId, args.siteId, args.versionId, { pageCount });
   const verdict = outlook.would_fail
     ? `publication would fail: ${outlook.blockers.map(item => item.message).join(' ')} Source verified (${phase.replace(/^source verified \((.*)\)$/, '$1')}); the build itself was not run.`
     : `${phase}; the build itself was not run`;

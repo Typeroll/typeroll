@@ -127,6 +127,51 @@ cancellation and reassignment reject stale completion. Runner endpoints use sepa
 cookies or public API keys. A cancelled publication cannot renew its attempt or
 obtain an upload grant. Upload grants are issued on demand after rendering.
 
+### Render time budget and batched rendering
+
+A build runs inside a provider run with a hard limit: Workers Builds stops
+every build after 20 minutes on Free and Paid plans
+(<https://developers.cloudflare.com/workers/ci-cd/builds/limits-and-pricing/>),
+the generated GitHub workflow sets `timeout-minutes: 15`, and a local build
+agent has none. `build-budget.mjs` (shipped next to `executor.mjs`) holds these
+limits; `executeBuild` takes `options.runLimit` and otherwise uses the agent
+limit in the agent container and Workers Builds' elsewhere. The run's safe end
+is counted from the executor process's start minus the provider's startup.
+
+The render step's timeout is the time until the earlier of the step deadline
+and the run's safe end, less a three-minute reserve for the artifact, plus 30
+seconds. The absolute render deadline reaches the frozen renderer as
+`TYPEROLL_BUILD_RENDER_DEADLINE`; it gives Astro that deadline less a reserve
+for postprocessing and validation sized by page count, and caps validation by
+it. Without the variable the renderer keeps its 10- and 20-minute limits. The
+renderer prints `TYPEROLL_BUILD_FAILURE {step, outcome, elapsed_ms, limit_ms,
+status, signal, error}` when Astro or validation fails; `runStep` maps the
+outcomes timeout, killed and out_of_memory to `build_render_*` /
+`build_validation_*`, and V8 heap exhaustion to `build_out_of_memory`.
+
+Before rendering the executor plans with `planRender`: pages times the rate the
+site's last completed build measured (sent as `render_rate` with the claim),
+else 400 ms a page. `render` fits this run. `batch` renders a portion
+(`TYPEROLL_RENDER_PORTION`, frozen renderers from Core 0.3.130): the renderer
+renders the first N changed routes, defers the rest without emitting them,
+saves the render cache and stops before postprocessing. The executor uploads
+that cache with the `render-cache-upload` grant and calls `render-checkpoint`
+(`mode: portion`, cache hash, rendered, remaining, routes); the coordinator
+stores it on the task as `render_checkpoint`, never as the site's baseline,
+and queues the step like a media checkpoint (lease revoked, a planned
+continuation that raises the attempt limit, deadline extended to at least 45
+minutes ahead within 6 hours of creation). The next claim gets that checkpoint
+as `render_cache` with `render_progress`; when the rest fits its portion the
+renderer completes, so the output equals a single full build. A portion that
+leaves no fewer routes turns batching off (`render_batching: false`), as does
+the 20th continuation. `checkpoint` (`mode: restart`, at most once, media
+complete) gives rendering to a fresh run when too little time is left;
+`over_budget` logs a `TYPEROLL_BUILD_BUDGET` warning and renders. Runners send
+`render_checkpoint: true` with the claim; the coordinator answers
+`render_checkpoint_supported` only then, and older coordinators answer the new
+action with 404, which the executor treats as "render in this run". Protocol 1
+is unchanged.
+
 ## Isolation, storage and static hosting
 
 The Linux x64 supervisor pins Node and a SHA-256-verified Bubblewrap package.

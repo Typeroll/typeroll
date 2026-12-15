@@ -448,6 +448,25 @@ describe('POST /api/v1/sites/{siteId}/pages', () => {
     expect(body.page.html_content).toBe('<p>hi</p>');
   });
 
+  it('reports malformed links of an imported page as validation_issues and stores them as written', async () => {
+    const { token } = await setup();
+    const html = '<p><a href="http:// www.example.com">Partner</a><a href="http://Http://shop.example">Shop</a><a href="/ok/">Ok</a></p>';
+    const res = await callRoute(
+      import('../../pages/api/v1/sites/[siteId]/pages/index'),
+      'POST',
+      `http://localhost/api/v1/sites/${SITE}/pages`,
+      { siteId: SITE },
+      { headers: bearer(token), body: { title: 'Old news', html_content: html, write_mode: 'import' } },
+    );
+    expect(res.status).toBe(201);
+    const body = await res.json() as { page: { id: string; html_content: string }; validation_issues: Array<Record<string, unknown>> };
+    expect(body.page.html_content).toBe(html);
+    expect(body.validation_issues).toEqual([
+      expect.objectContaining({ code: 'link_invalid', severity: 'error', href: 'http:// www.example.com', page_id: body.page.id, page_title: 'Old news', block_id: null, field: 'html_content' }),
+      expect.objectContaining({ code: 'link_scheme_doubled', severity: 'warning', href: 'http://Http://shop.example', field: 'html_content' }),
+    ]);
+  });
+
   it('accepts an explicit blocks tree at create time', async () => {
     const { token } = await setup();
     const blocks = [
@@ -714,7 +733,7 @@ describe('POST /api/v1/sites/{siteId}/pages/batch-write', () => {
         headers: bearer(token),
         body: [
           { page_id: 'home', patch: { html_content: '<p>new home</p>' }, save: true },
-          { page_id: 'about', patch: { html_content: '<p>new about</p>' }, save: true },
+          { page_id: 'about', patch: { html_content: '<p>new <a href="news/post">about</a></p>' }, save: true },
           { page_id: 'nope', patch: { html_content: '<p>x</p>' } },
           { page_id: 'empty', patch: {} },          // no writable fields
         ],
@@ -724,6 +743,11 @@ describe('POST /api/v1/sites/{siteId}/pages/batch-write', () => {
     const body = await res.json() as { results: Array<{ page_id: string; ok: boolean; error?: string }> };
     expect(body.results.find((r) => r.page_id === 'home' && r.ok)?.ok).toBe(true);
     expect(body.results.find((r) => r.page_id === 'about' && r.ok)?.ok).toBe(true);
+    // Each row carries its own malformed links, with page and field; the content is stored as written.
+    expect((body.results.find((r) => r.page_id === 'about') as { validation_issues?: unknown[] }).validation_issues).toEqual([
+      expect.objectContaining({ code: 'link_relative', severity: 'warning', href: 'news/post', page_id: 'about', page_title: 'About', field: 'html_content' }),
+    ]);
+    expect((body.results.find((r) => r.page_id === 'home') as { validation_issues?: unknown[] }).validation_issues).toBeUndefined();
     expect(body.results.find((r) => r.page_id === 'nope')?.error).toContain('not found');
     expect(body.results.find((r) => r.page_id === 'empty' && !r.ok)?.error).toContain('no writable fields');
 

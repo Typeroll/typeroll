@@ -135,6 +135,11 @@ record_migration_seo_acceptance  # after reviewing this exact deployment
 get_migration_launch_report      # final launch gate
 ```
 
+Fix every `check_internal_links` issue with `severity: "error"` (and the
+`validation_issues` that page writes return) before publishing: a malformed
+link such as `http:// www.example.com` in an old post refuses the publication.
+Correct the link in the content; Typeroll never rewrites it for you.
+
 The inventory merges slash-equivalent addresses and keeps every spelling in
 `observed_paths`; a failing spelling is a real gap. Record
 `fidelity: { desktop, mobile, shared_data, integrations, evidence }` with
