@@ -43,7 +43,18 @@ language, grouped by problem, with links that open the pages it was found on.
 The same link on several pages usually comes from a menu, header or footer. The
 validator's original message stays available under **Technical details**. The
 Publish menu keeps this list until the next deploy, so you can fix the pages
-before deploying again.
+before deploying again. Pages beyond the first three of a problem are behind
+**Show the other pages**.
+
+A failed job lists every finding in `job.failure.validation_issues`, so a large
+import does not have to be fixed one failure message at a time. Each entry has
+`code`, `message`, `page_id`, `path`, `block_id`, `block_type` and `field`
+(`null` when unknown), at most 100 entries, and `validation_issues_total`
+counts them all. A build names the block, not its type; a dry run, which checks
+the saved source, also names the block type and the field, such as `alt` for an
+Image block with a link. The failure message still names the first finding and
+how many more there are. The list comes from the report the build already
+sends, so it needs no build engine update.
 
 Technical failures include broken internal page targets (on a demo site,
 planned links; see below), redirect loops, malformed

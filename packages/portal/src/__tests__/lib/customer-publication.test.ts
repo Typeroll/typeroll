@@ -1043,6 +1043,8 @@ it('stops a dry run on an image link without an accessible name, as the build wo
   const job = await store.getDoc<any>(jobPath);
   expect(job).toMatchObject({ status: 'failed', failure: expect.objectContaining({ code: 'publication_validation_failed' }) });
   expect(job.error).toContain('Image link has no accessible name: /partner');
+  expect(job.failure).toMatchObject({ validation_issues_total: 1, validation_issues: [{ code: 'image_link_unnamed', message: 'Image link has no accessible name: /partner',
+    page_id: 'home', block_id: null, block_type: null, field: 'html_content' }] });
 });
 
 it('records the derivation receipt on a dry run, so it can be verified without publishing', async () => {

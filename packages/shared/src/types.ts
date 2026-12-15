@@ -2258,7 +2258,13 @@ export interface DeployJob {
   /** Where a failed publication stopped, and the build provider's own log when one was read. */
   failure?: { stage: string; code: string; diagnostic?: BuildDiagnostic; provider_log?: BuildFailureLog;
     /** media_missing: referenced files whose copy to organization storage failed (at most 100), and their total. */
-    missing_media?: Array<{ media_id: string; filename: string; source_host: string | null; code: string; reason: string }>; missing_media_total?: number };
+    missing_media?: Array<{ media_id: string; filename: string; source_host: string | null; code: string; reason: string }>; missing_media_total?: number;
+    /**
+     * publication_validation_failed: every finding that stopped validation (at most 100) with the page, block and field
+     * it is in, and their total. From the build's validation report or a dry run's source checks. See portal validation-issues.ts.
+     */
+    validation_issues?: Array<{ code: string; message: string; page_id: string | null; path: string; block_id: string | null; block_type: string | null; field: string | null }>;
+    validation_issues_total?: number };
   /** The static candidate was verified, but Pages still serves removed public URLs from its regional cache. */
   pages_cache_retention?: Array<{ origin: string; route: string; cf_ray: string | null; checked_at: string;
     expected_status: 404; actual_status: 200; uncached_status: 404; response_headers: Record<string, string | number> }>;

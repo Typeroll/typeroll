@@ -11,6 +11,7 @@
  * Browser-safe: no Node imports.
  */
 import type { DeployJob } from '@typeroll/shared';
+import type { PublicationValidationIssue } from './validation-issues';
 
 type SeoIssue = NonNullable<DeployJob['seo_report']>['errors'][number];
 
@@ -20,7 +21,7 @@ export interface CustomerJobView {
   phase?: string;
   verification_message?: string | null;
   error?: string;
-  failure?: { code?: string } | null;
+  failure?: { code?: string; validation_issues?: PublicationValidationIssue[]; validation_issues_total?: number } | null;
   seo_report?: { errors?: SeoIssue[] } | null;
   pages_domain?: { host?: string; status?: string | null } | null;
   git_publication?: { project?: string; website_host?: string } | null;
@@ -190,6 +191,8 @@ export interface IssueGroup {
   pages: Array<{ path: string; href: string | null }>;
   /** Pages beyond those listed. */
   more: number;
+  /** The pages counted in `more` that the report names, for a list a person can expand. */
+  others?: Array<{ path: string; href: string | null }>;
 }
 
 const pathOf = (url: string) => { try { return decodeURI(new URL(url).pathname); } catch { return url; } };
@@ -206,10 +209,17 @@ export function groupPublicationIssues(issues: SeoIssue[] | null | undefined, si
     const id = issue.source?.page_id ?? path;
     if (group.seen.has(id)) continue;
     group.seen.add(id);
-    if (group.pages.length < limit) group.pages.push({ path, href: issue.source?.page_id ? pageEditorHref(siteId, issue.source.page_id, issue.source.block_id) : null });
-    else group.more++;
+    const page = { path, href: issue.source?.page_id ? pageEditorHref(siteId, issue.source.page_id, issue.source.block_id) : null };
+    if (group.pages.length < limit) group.pages.push(page);
+    else { group.more++; (group.others ??= []).push(page); }
   }
   return [...groups.values()].map(({ seen: _seen, ...group }) => group);
+}
+
+/** A failure's structured findings (`failure.validation_issues`) in the validation report's shape. */
+function listedIssues(issues: PublicationValidationIssue[]): SeoIssue[] {
+  return issues.map(issue => ({ code: issue.code, url: issue.path, message: issue.message, remediation: '',
+    source: { file: '', line: 1, ...(issue.page_id ? { page_id: issue.page_id } : {}), ...(issue.block_id ? { block_id: issue.block_id } : {}), ...(issue.field ? { field: issue.field } : {}) } }));
 }
 
 const VALIDATION_CODE = /(?:^|_)publication_validation_failed$/;
@@ -221,6 +231,8 @@ export interface CustomerDeployError {
   hrefLabel?: string;
   /** Problems to fix, when validation stopped the publication. */
   issues: IssueGroup[];
+  /** Findings beyond the ones the report lists (it carries at most 100). */
+  unlisted?: number;
   /** The original message, for a collapsed technical line; omitted when it adds nothing. */
   technical?: string;
 }
@@ -228,11 +240,13 @@ export interface CustomerDeployError {
 /** A failed publication's error as a person reads it. */
 export function customerDeployError(job: CustomerJobView | null | undefined, error: string, siteId: string): CustomerDeployError {
   const code = job?.failure?.code ?? '';
-  const errors = job?.seo_report?.errors ?? [];
+  const listed = job?.failure?.validation_issues;
+  const errors = listed?.length ? listedIssues(listed) : job?.seo_report?.errors ?? [];
   if ((VALIDATION_CODE.test(code) || /^Publication validation failed:/.test(error)) && errors.length) {
     const issues = groupPublicationIssues(errors, siteId);
+    const unlisted = Math.max(0, (listed?.length ? job?.failure?.validation_issues_total ?? 0 : 0) - errors.length);
     return { text: `The site was not published: ${issues.length === 1 ? 'one problem needs' : `${issues.length} problems need`} fixing first. The live site has not changed.`,
-      issues, technical: withoutToolReferences(error) };
+      issues, ...(unlisted ? { unlisted } : {}), technical: withoutToolReferences(error) };
   }
   const host = code === 'pages_domain_not_active' || PAGES_DOMAIN_MESSAGE.test(error) ? pagesDomainHost(job ?? {}, error) : null;
   if (host && job && assigned(job, host)) {

@@ -47,6 +47,7 @@ import type { EnqueueArgs, DeployRunOutcome } from '../deploy/queue';
 import { preparePagesDomain, applyPreparedTraffic, validationWindowAllowed, findZone } from './domain-provider';
 import { hostPointsAtProject, observePagesDomain, pagesDomainIssue, type PagesDomainIssue, type PagesDomainObservation } from './pages-domain-status';
 import { assertDryRunValidation, finishDryRun, publicationLanguageWarnings } from './dry-run-validation';
+import { failureValidationIssues } from './validation-issues';
 import { demoPlannedLinkWarnings } from './demo-planned-links';
 import { publicationCookieReopenWarnings, publicationMenuWarnings, publicationSiteFieldWarnings, publicationSnippetWarnings, publicationGlobalBlockWarnings, publicationLiveListWarnings } from './content-preflight';
 import { publicationDemoMediaWarnings } from '../packages/demo-media';
@@ -1348,9 +1349,11 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       console.info(JSON.stringify({ event: 'publication_engine_update_retry', org_id: args.orgId, site_id: args.siteId, job_id: args.jobId, code: error.code }));
       return await waitForPublicationCondition(jobPath, 'build_engine_update');
     }
+    let failedReport: BuildTask['seo_report'] | null = null;
     if (failedJob?.git_publication?.build_task_key) {
       const failedTask = await store.getDoc<BuildTask>(`${buildTasksPath(args.orgId)}/${failedJob.git_publication.build_task_key}`);
       if (failedTask?.seo_report) await store.updateDoc(jobPath, { seo_report: failedTask.seo_report });
+      failedReport = failedTask?.seo_report ?? null;
     }
     const failure = { stage: failedJob?.phase ?? 'connecting publishing accounts',
       code: error instanceof DerivationError ? 'publication_derivation_failed' : error instanceof ProviderTransportError ? error.code : error instanceof ConnectionError ? error.code : error instanceof ProviderError ? 'provider_request_failed' : 'publication_internal_error',
@@ -1359,6 +1362,8 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       ...(error instanceof ConnectionError && error.details?.build_diagnostic ? { diagnostic: error.details.build_diagnostic } : {}),
       ...(error instanceof ConnectionError && Array.isArray(error.details?.missing_media) ? { missing_media: error.details.missing_media, missing_media_total: error.details.missing_media_total } : {}),
       ...(error instanceof ConnectionError && Array.isArray(error.details?.missing_extension_markup) ? { missing_extension_markup: error.details.missing_extension_markup } : {}),
+      // Every finding that stopped validation, with page, block and field: the message names only the first.
+      ...(error instanceof ConnectionError && error.code === 'publication_validation_failed' ? failureValidationIssues(error.details, failedReport) : {}),
       ...(failedJob?.git_publication ? { hosting_group_id: failedJob.git_publication.hosting_group_id ?? 'default', hosting_account_id: failedJob.git_publication.account_id, project: failedJob.git_publication.project } : {}) };
     // An unclassified error reaches the job only as publication_internal_error: log what it was (ECH7F4UqvST8aaG2uMrB).
     const errorCode = (error as { code?: unknown } | null)?.code;
