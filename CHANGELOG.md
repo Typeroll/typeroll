@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Cloudflare connection: when build engine setup or update, or media transfer setup, is denied at Workers Scripts (HTTP 401/403), or an OAuth approval lacks the Workers Scripts permission, the Default connection records it. The Cloudflare account card shows "Connected to _account_ — missing Workers Scripts: Edit" with one action: Rotate API and R2 keys for an API token connection, Approve in Cloudflare for OAuth. A later successful Workers Scripts change, rotated keys or a new approval clear it; nothing checks it on a schedule. `cloudflare.permission_issue` in `GET /api/v1/publishing/connections` and `cloudflare_permission_issue` in `GET /api/v1/publishing/builds` (MCP `read_organization_publishing_connections`, `read_organization_build_engine`) report it.
+- Media transfer setup denied at Workers Scripts on an API token connection says the token lacks Workers Scripts: Edit and points to Rotate API and R2 keys (`media_transfer_permission_required`, HTTP 409); OAuth connections keep "Allow media transfers". A denial at R2 lifecycle rules names that step instead of Workers Scripts.
+- Build permission messages follow the connection: an API token connection is pointed to Rotate API and R2 keys (`issue.next_action: rotate_api_token`) instead of Approve build permissions. Workers Builds refusing an account-owned API token (HTTP 401, code 12006) asks for a user API token from My Profile → API Tokens.
+- A build engine status check no longer clears a `build_engine_update_failed` issue while `update_available` is still true; the issue keeps `failed_at` until an update succeeds or the check finds another cause.
+
 ## 0.3.129
 
 Publishing and the portal:

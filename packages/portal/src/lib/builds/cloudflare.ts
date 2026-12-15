@@ -5,6 +5,8 @@ import { getConnection, ConnectionError } from '../publishing/connections';
 import { generatedCloudflareNames, isSharedCloudflareAccount } from '../publishing/cloudflare-account-claims';
 import { ProviderError, type ProviderClient } from '../publishing/providers.mjs';
 import { BUILD_PROTOCOL, BUILD_RUNTIME } from './contract.mjs';
+import { ACCOUNT_OWNED_TOKEN_STEP, isAccountOwnedTokenRefusal, recordWorkersScriptsDenied, workersScriptsStep } from '../publishing/cloudflare-permission-issue';
+import type { Connection } from '../publishing/connections';
 
 export const enginePath = (org: string, provider: 'cloudflare' | 'github' = 'cloudflare') => `organizations/${org}/publishing/${provider === 'github' ? 'github_build_engine' : 'build_engine'}`;
 export interface BuildEngine {
@@ -17,7 +19,13 @@ export interface BuildEngine {
   checked_at: string | null;
   /** GitHub engines: when a check or status read last confirmed the generated runner repository and workflow exist (ms). */
   runner_checked_at?: number;
-  issue: { code: string; message: string; http_status?: number; provider_codes?: number[]; cause_code?: string } | null;
+  issue: {
+    code: string; message: string; http_status?: number; provider_codes?: number[]; cause_code?: string;
+    /** build_engine_update_failed: when the update failed. A status check keeps the failure while the update is still available. */
+    failed_at?: string;
+    /** What resolves a Cloudflare permission denial: rotate the API token, or approve permissions in Cloudflare (OAuth). */
+    next_action?: 'rotate_api_token' | 'approve_permissions';
+  } | null;
   worker_name: string;
   worker_found?: boolean;
   runner_repo: string;
@@ -72,7 +80,26 @@ export async function inspectCloudflareBuildAccess(client: ProviderClient, accou
   return { issues, workers: counts[0], build_tokens: counts[1], worker_found: workerFound, worker_tag: typeof worker?.tag === 'string' ? worker.tag : null };
 }
 
-export async function checkBuildEngine(org: string, input: Record<string, unknown>, fetchImpl: typeof fetch = fetch) {
+/**
+ * The message for a Cloudflare denial at Workers Scripts or Workers Builds, by how the connection was made:
+ * an OAuth grant is approved again in Cloudflare; an API token is replaced with Rotate API and R2 keys.
+ */
+export function buildPermissionDenial(connection: Pick<Connection, 'auth_method' | 'cloudflare'>, resource: 'Workers Scripts' | 'Workers Builds', denial: { http_status: number; provider_codes: number[] }, kind: 'access to' | 'changes to' = 'access to') {
+  const detail = `HTTP ${denial.http_status}${denial.provider_codes.length ? `, code ${denial.provider_codes.join(', ')}` : ''}`;
+  const account = connection.cloudflare?.account_name ?? 'the Cloudflare account';
+  if ((connection.auth_method ?? 'api_token') === 'oauth') return { next_action: 'approve_permissions' as const,
+    message: `Cloudflare denied ${kind} ${resource} in ${account} (${detail}). Click Approve build permissions, approve access in Cloudflare, then return and finish build setup. Your hosting and media connections stay connected.` };
+  if (resource === 'Workers Builds' && isAccountOwnedTokenRefusal('api_token', denial.http_status, denial.provider_codes)) return { next_action: 'rotate_api_token' as const,
+    message: `Cloudflare refused the API token at Workers Builds in ${account} (${detail}). ${ACCOUNT_OWNED_TOKEN_STEP} Then return and finish build setup.` };
+  return { next_action: 'rotate_api_token' as const, message: `Cloudflare denied ${kind} ${resource} in ${account} (${detail}). ${resource === 'Workers Scripts' ? workersScriptsStep('api_token')
+    : 'The Cloudflare API token of this connection needs Workers CI: Edit and must be a user API token (My Profile → API Tokens). Replace it in Publishing → Cloudflare account → Rotate API and R2 keys. Your hosting and media stay connected.'} Then return and finish build setup.` };
+}
+
+/**
+ * keepUpdateFailure: the caller found that an engine update is still available, so a build_engine_update_failed
+ * issue stays on a ready engine (with its failed_at) until an update succeeds or the check finds another cause.
+ */
+export async function checkBuildEngine(org: string, input: Record<string, unknown>, fetchImpl: typeof fetch = fetch, options: { keepUpdateFailure?: boolean } = {}) {
   const previous = await readBuildEngine(org);
   if (input.revision !== previous.revision) throw buildSettingsChanged(previous);
   const connection = await getConnection(org, 'cloudflare');
@@ -87,11 +114,13 @@ export async function checkBuildEngine(org: string, input: Record<string, unknow
     if (access.issues.length) {
       const denied = access.issues.find(issue => [401, 403].includes(issue.http_status));
       const issue = denied ?? access.issues[0];
+      const permission = denied ? buildPermissionDenial(connection, issue.resource === 'workers' ? 'Workers Scripts' : 'Workers Builds', issue) : null;
       next = { ...next, state: denied ? 'approval_required' : 'error', issue: {
         code: denied ? 'build_permission_required' : 'build_provider_unavailable', http_status: issue.http_status, provider_codes: issue.provider_codes,
-        message: denied ? `Cloudflare denied access to ${issue.resource === 'workers' ? 'Workers Scripts' : 'Workers Builds'} in ${connection.cloudflare.account_name} (HTTP ${issue.http_status}${issue.provider_codes.length ? `, code ${issue.provider_codes.join(', ')}` : ''}). Click Approve build permissions, approve access in Cloudflare, then return and finish build setup. Your hosting accounts and media stay connected.` :
-          `Cloudflare could not check ${issue.resource} (HTTP ${issue.http_status}). Try checking again.`,
+        message: permission ? permission.message : `Cloudflare could not check ${issue.resource} (HTTP ${issue.http_status}). Try checking again.`,
+        ...(permission ? { next_action: permission.next_action } : {}),
       } };
+      if (denied?.resource === 'workers') await recordWorkersScriptsDenied(org, 'build_engine', denied.http_status, connection);
     } else if (!access.build_tokens) next = { ...next, state: 'build_token_required', issue: { code: 'build_token_required',
       message: 'Build permissions are approved. Cloudflare has not reported a build token for this account yet. Complete the one-time setup in Cloudflare, then check again. Reconnecting your account will not create the token.' } };
     else next = { ...next, state: 'qualification_required', issue: { code: 'build_qualification_required',
@@ -105,7 +134,11 @@ export async function checkBuildEngine(org: string, input: Record<string, unknow
     }
     if (!access.issues.length && access.worker_found && access.build_tokens) {
       const installed = await getStore().getDoc<{ status: string; account_id: string }>(`organizations/${org}/publishing_private/build_engine`);
-      if (installed?.status === 'ready' && installed.account_id === connection.cloudflare.account_id) next = { ...next, state: 'ready', enabled: true, issue: null };
+      if (installed?.status === 'ready' && installed.account_id === connection.cloudflare.account_id) {
+        // A check is not an update: a failed update stays reported while the update is still available.
+        const failure = options.keepUpdateFailure && previous.issue?.code === 'build_engine_update_failed' ? previous.issue : null;
+        next = { ...next, state: 'ready', enabled: true, issue: failure };
+      }
     }
   } catch (error) {
     if (!(error instanceof ConnectionError)) throw error;

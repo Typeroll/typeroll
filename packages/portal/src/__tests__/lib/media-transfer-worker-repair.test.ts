@@ -134,7 +134,7 @@ it('refuses with media_transfer_worker_missing naming prepare_transfer recheck w
   const failed = await finalize(token, mediaId);
   expect(failed.status).toBe(409);
   expect(failed.body).toMatchObject({ code: 'media_transfer_worker_missing', details: {
-    upstream_status: 404, worker_code: null, repair_code: 'media_transfer_approval_required',
+    upstream_status: 404, worker_code: null, repair_code: 'media_transfer_permission_required',
     action: { method: 'POST', path: '/api/v1/publishing/media-migration', body: { action: 'prepare_transfer', recheck: true },
       mcp_tool: 'retry_organization_media_migration', mcp_arguments: { prepare_transfer: true } },
   } });

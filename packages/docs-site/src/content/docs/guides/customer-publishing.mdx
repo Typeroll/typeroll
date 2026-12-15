@@ -91,6 +91,15 @@ media transfers in Cloudflare** or **Retry media transfer setup** under
 `{"action":"prepare_transfer","recheck":true}`; MCP:
 `retry_organization_media_migration` with `prepare_transfer: true`), then retry.
 
+From Core 0.3.130, media transfer setup says when Cloudflare denied Workers
+Scripts. On a connection made with an API token, the message says that the
+token lacks **Workers Scripts: Edit** (code
+`media_transfer_permission_required`) and offers **Rotate API and R2 keys**:
+replace the token with one that includes that permission. **Allow media
+transfers in Cloudflare** applies only to connections made with Cloudflare
+sign-in (OAuth). The **Cloudflare account** card shows the same missing
+permission; see [Missing Workers Scripts: Edit](../cloudflare-troubleshooting/#missing-workers-scripts-edit).
+
 ## Organization setup
 
 Open the sidebar, select the correct **Organization**, then select **Publishing**
@@ -165,6 +174,14 @@ Cloudflare account can still need separate permission for **Workers Scripts**
 and **Workers Builds**. If the Builds card says **Build permissions required**,
 select **Approve build permissions**, approve in Cloudflare, then return and
 select **Finish build setup**. Hosting and media remain connected.
+
+From Core 0.3.130, a connection made with an API token cannot be approved in
+Cloudflare: its token is replaced instead. The Builds card then names the
+missing token permission and links to **Rotate API and R2 keys** on the
+**Cloudflare account** card instead of **Approve build permissions**. Cloudflare
+Workers Builds does not accept account-owned API tokens (HTTP 401, code 12006,
+"Invalid token"), even with Workers CI permission. Use a user API token created
+under **My Profile → API Tokens** for shared builds on Cloudflare.
 
 Starting with Core 0.1.80, returning from Cloudflare approval automatically
 rechecks the Builds card even after the connection card clears the callback
@@ -836,6 +853,16 @@ fail every Cloudflare build until they are updated; the publication then says
 so and names **Update build engine**. Updated engines keep the private `/proc`
 where the host allows it and otherwise build without one; they never expose the
 host's `/proc` to build code.
+
+If an update fails, the previous engine comes back and the Builds card reports
+`build_engine_update_failed` with the cause and, from Core 0.3.130, the time it
+failed (`issue.failed_at`). From Core 0.3.130 **Refresh status** (the `check`
+action, MCP `check_organization_build_access`) keeps that failure while
+`update_available` is still `true`: only a successful update or a different
+problem found by the check replaces it. When the update stopped because
+Cloudflare denied Workers Scripts, the failure names the step for the
+connection: rotate the API token, or approve in Cloudflare for an OAuth
+connection.
 
 From Core 0.3.34 builds run on Node.js 22.23.5 (before, 22.23.1), which the
 site template's Astro release needs. An engine installed by an earlier Core
