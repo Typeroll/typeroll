@@ -382,6 +382,8 @@ it('stops with a clear error when an activated test address does not serve a bui
 
 it('a domain-only preparation reuses the public snapshot and does not publish later saved content', async () => {
   await getStore().updateDoc(`${paths.pages('org', 'site')}/home`, { html_content: '<h1>Public</h1><a href="https://www.example.com/about?from=home#team">About</a>', canonical_url: 'https://www.example.com/' });
+  // The link's target exists: the pre-build gate refuses a link to a missing page, as the build would.
+  await getStore().setDoc(`${paths.pages('org', 'site')}/about`, { title: 'About', slug: 'about', content_mode: 'html', html_content: '<h1 id="team">About</h1>', status: 'published' });
   await executeCustomerPublication(args); complete(); mocks.probe.mockResolvedValue(true);
   await executeCustomerPublication(args);
   const previous = (await getStore().getDoc<any>(`${paths.site('org', 'site')}/publishing_targets/main`)).last_publication;
@@ -396,8 +398,8 @@ it('a domain-only preparation reuses the public snapshot and does not publish la
   expect(await executeCustomerPublication(nextArgs)).toBe('waiting');
   const source = resolvePublicationReferences(JSON.parse(mocks.push.mock.calls.at(-1)![1].files['publication.json']));
   expect(source.core_commit).toBe('c'.repeat(40));
-  expect(source.pages[0].html_content).toContain('https://new.example.com/about?from=home#team');
-  expect(source.pages[0].canonical_url).toBe('https://new.example.com/');
+  expect(source.pages.find((page: any) => page.id === 'home').html_content).toContain('https://new.example.com/about?from=home#team');
+  expect(source.pages.find((page: any) => page.id === 'home').canonical_url).toBe('https://new.example.com/');
   expect(JSON.stringify(source)).not.toContain('Unpublished edit');
   expect((await getStore().getDoc<any>(paths.site('org', 'site'))).domain).toBe('www.example.com');
   // It keeps the prior source fingerprint with only its addresses replaced, so the next impact has a baseline.
@@ -1032,6 +1034,9 @@ it('says a dry run\'s publication would fail when the build engine cannot build 
   const job = await getStore().getDoc<any>(jobPath);
   expect(job).toMatchObject({ status: 'succeeded', dry_run: true, would_fail: true, build_outlook: { would_fail: true, blockers: expect.arrayContaining([expect.objectContaining({ code: 'build_engine_update_required' })]) } });
   expect(job.phase).toMatch(/^publication would fail: .*Node\.js 22\.23\.1.* Source verified \(dry-run, no Git push\); the build itself was not run\.$/);
+  // The build time budget is for the frozen pages.
+  expect(job.build_outlook.build_budget).toMatchObject({ provider: 'cloudflare', run_limit_ms: 20 * 60_000, page_count_source: 'publication', fits: true, message: expect.stringContaining('stops after 20 minutes') });
+  expect(job.build_outlook.build_budget.page_count).toBeGreaterThan(0);
   expect(mocks.enqueue).not.toHaveBeenCalled();
 });
 
@@ -1042,9 +1047,34 @@ it('stops a dry run on an image link without an accessible name, as the build wo
   await executeCustomerPublication({ ...args, dryRun: true });
   const job = await store.getDoc<any>(jobPath);
   expect(job).toMatchObject({ status: 'failed', failure: expect.objectContaining({ code: 'publication_validation_failed' }) });
-  expect(job.error).toContain('Image link has no accessible name: /partner');
-  expect(job.failure).toMatchObject({ validation_issues_total: 1, validation_issues: [{ code: 'image_link_unnamed', message: 'Image link has no accessible name: /partner',
-    page_id: 'home', block_id: null, block_type: null, field: 'html_content' }] });
+  // The link's target is missing too: the gate lists both findings, as the build's validator would.
+  expect(job.error).toContain('Broken internal link: /partner');
+  expect(job.failure).toMatchObject({ validation_issues_total: 2, validation_issues: [expect.objectContaining({ code: 'link_target_missing', page_id: 'home', field: 'html_content' }),
+    { code: 'image_link_unnamed', message: 'Image link has no accessible name: /partner', page_id: 'home', block_id: null, block_type: null, field: 'html_content' }] });
+});
+
+// A 2,051-page site built for 20 minutes, then post-build validation refused one malformed link in an old news post.
+it('refuses a publication with every malformed or broken link before media preparation, dry run or not', async () => {
+  const store = getStore();
+  await store.updateDoc(`${paths.pages('org', 'site')}/home`, { html_content: '<p><a href="http:// www.example.com">Old partner</a><a href="/gone/">Gone</a>'
+    + '<a href="http://Http://shop.example">Shop</a><a href="news/post">Relative</a></p>' });
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  for (const dryRun of [true, false]) {
+    await store.deleteDoc(jobPath);
+    await store.setDoc(jobPath, { status: 'queued', created_at: new Date().toISOString() });
+    mocks.source.mockClear(); mocks.enqueue.mockClear();
+    await executeCustomerPublication({ ...args, dryRun });
+    const job = await store.getDoc<any>(jobPath);
+    expect(job).toMatchObject({ status: 'failed', failure: expect.objectContaining({ code: 'publication_validation_failed', validation_issues_total: 3 }) });
+    expect(job.failure.validation_issues.map((issue: any) => [issue.code, issue.page_id, issue.field])).toEqual([
+      ['link_invalid', 'home', 'html_content'], ['link_target_missing', 'home', 'html_content'], ['link_target_missing', 'home', 'html_content'],
+    ]);
+    expect(job.failure.validation_issues[0]).toMatchObject({ page_title: 'Home', path: '/', source: 'page:home' });
+    expect(job.error).toContain('and 2 more');
+    // Nothing was frozen into a source tree, prepared or queued.
+    expect(mocks.source).not.toHaveBeenCalled();
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+  }
 });
 
 it('records the derivation receipt on a dry run, so it can be verified without publishing', async () => {

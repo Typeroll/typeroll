@@ -65,5 +65,17 @@ export async function selectChangedRoutes(routes, resolvers, trailingSlash) {
       } catch { changed.push(route); }
     } else changed.push(route);
   }
+  // A batched publication renders its changed routes over several build runs:
+  // this run renders the first `portion` of them, in route order, and defers
+  // the rest. Deferred routes are neither rendered nor emitted and get no
+  // receipt, so the next run finds them changed and renders them, while the
+  // routes rendered here reach it through the render cache.
+  const portion = Number(process.env.TYPEROLL_RENDER_PORTION ?? '');
+  if (Number.isSafeInteger(portion) && portion > 0) {
+    const selected = changed.slice(0, portion);
+    await fs.writeFile(path.join(path.dirname(process.env.TYPEROLL_RENDER_CACHE_WORK), 'render-portion.json'), JSON.stringify({
+      format: 1, limit: portion, routes: routes.length, changed: changed.length, rendered: selected.length, deferred: changed.length - selected.length }));
+    return selected;
+  }
   return changed;
 }

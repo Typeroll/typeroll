@@ -2284,6 +2284,13 @@ export interface DeployJob {
   empty_required_fields?: Array<{ kind: 'page' | 'global_block' | 'page_template'; id: string; label: string; path?: string;
     block_id: string; block_type: string; block_label: string; field: string; field_label: string }>;
   /**
+   * Link findings of the pre-build gate that do not block (malformed URLs the build tolerates, redirected links),
+   * at most 100, with `link_warnings_total` counting them all; `warnings` summarizes them. See portal publication-link-gate.ts.
+   */
+  link_warnings?: Array<{ code: string; message: string; href: string; from: string; page_id: string | null; page_title: string | null; path: string | null;
+    block_id: string | null; block_type: string | null; field: string | null }>;
+  link_warnings_total?: number;
+  /**
    * Whether this publication sends compressed HTML on its website host. `enabled`: Typeroll's Configuration Rule
    * (`response_body_buffering: "none"`) was read back in the host's zone and the publication drops `no-transform` for
    * `hosts`. Every other state keeps `no-transform`: HTML stays byte-exact and uncompressed. Never blocks a publication.

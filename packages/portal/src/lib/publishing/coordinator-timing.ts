@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 const PUBLICATION_STEPS = [
   'load_job', 'acquire_target', 'resume_preflight', 'deployment_lookup',
   'managed_project_check', 'resource_claim', 'project_read',
-  'source_resolve', 'runtime_resolve', 'source_project', 'derivation_prepare', 'derivation_run',
+  'source_resolve', 'runtime_resolve', 'source_project', 'source_validate', 'derivation_prepare', 'derivation_run',
   'extension_markup', 'media_manifest', 'impact_capture', 'compression_prepare', 'font_prepare', 'renderer_freeze',
   'snapshot_save', 'source_tree', 'repository_prepare', 'github_auth', 'project_prepare',
   'git_publish', 'engine_prepare', 'runner_prewarm', 'build_enqueue', 'media_status', 'build_status',

@@ -17,8 +17,6 @@ import { markSiteDirty } from './auto-deploy';
 import { liveListRecordsChanged } from './live-lists';
 import { repeatedPageWarning, type RepeatedPageWarning } from './missing-template';
 import { mediaReferenceIssue } from './media/write-readiness';
-import { pageWriteValidationIssues } from './publishing/content-check';
-import type { PublicationValidationIssue } from './publishing/validation-issues';
 
 const CREATE_FIELDS = ['path', 'parent', 'sort_order', 'template', 'kind', 'author', 'language',
   'breadcrumb_label', 'excerpt', 'seo_title', 'seo_description', 'og_title', 'og_description', 'og_image', 'seo_image_alt', 'canonical_url', 'append_seo_suffix', 'footer_spacing',
@@ -44,14 +42,6 @@ export interface CreatePageResult {
   page: Page;
   retired_redirects: Array<{ from_path: string; to_path: string }>;
   warnings?: Array<SlugAdjustedWarning | RepeatedPageWarning>;
-  /**
-   * Import writes only: what the publication's content check will refuse on
-   * this page (e.g. a linked image without alt text), in the shape
-   * `job.failure.validation_issues` uses. Warnings: the page is created.
-   */
-  validation_issues?: PublicationValidationIssue[];
-  /** All findings; `validation_issues` lists at most 100. */
-  validation_issues_total?: number;
 }
 
 /**
@@ -199,7 +189,5 @@ export async function createPage(ctx: WcCtx, input: Partial<Page>, actor: WriteA
   const retired = url && isLivePageStatus(page.status) ? await retireRedirectsShadowingUrl(ctx.orgId, ctx.siteId, ctx.versionId, url) : [];
   await markSiteDirty(ctx.orgId, ctx.siteId, ctx.versionId);
   if (ctx.versionId === MAIN_VERSION_ID && type.id !== 'page') await liveListRecordsChanged(ctx.orgId, ctx.siteId, [type.id]).catch(() => {});
-  // An import learns now what the publication would refuse later, for every page it writes.
-  const validation = actor === 'import' ? pageWriteValidationIssues(page as unknown as Record<string, unknown>, url) : null;
-  return { page, ...(layout_warnings.length ? { layout_warnings } : {}), retired_redirects: retired.map(redirect => ({ from_path: redirect.from_path, to_path: redirect.to_path })), ...(warnings.length ? { warnings } : {}), ...(validation ?? {}) };
+  return { page, ...(layout_warnings.length ? { layout_warnings } : {}), retired_redirects: retired.map(redirect => ({ from_path: redirect.from_path, to_path: redirect.to_path })), ...(warnings.length ? { warnings } : {}) };
 }

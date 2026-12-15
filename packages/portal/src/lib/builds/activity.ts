@@ -91,8 +91,10 @@ export async function cancelGithubTask(org: string, key: string) {
   } catch { /* The revoked attempt cannot publish, even when GitHub cancellation is unavailable. */ }
 }
 
-/** Planned media windows and retried runs that make up a build task's `attempt`. */
-export function buildAttemptParts(task: { attempt: number; media_batches?: number }) {
-  const media_continuations = Math.min(task.media_batches ?? 0, Math.max(0, task.attempt - 1));
-  return { media_continuations, retries: Math.max(0, task.attempt - 1 - media_continuations) };
+/** Planned media windows, planned render continuations and retried runs that make up a build task's `attempt`. */
+export function buildAttemptParts(task: { attempt: number; media_batches?: number; render_continuations?: number }) {
+  const runs = Math.max(0, task.attempt - 1);
+  const media_continuations = Math.min(task.media_batches ?? 0, runs);
+  const render_continuations = Math.min(task.render_continuations ?? 0, runs - media_continuations);
+  return { media_continuations, ...(render_continuations ? { render_continuations } : {}), retries: Math.max(0, runs - media_continuations - render_continuations) };
 }

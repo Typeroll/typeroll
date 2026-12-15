@@ -70,6 +70,18 @@ shows the same address in the editor.
 
 Creates a new page. Required: `title`. Pass `content_type` and `fields` for articles or any other type. Defaults: `status: "draft"`, `content_mode: "blocks"`. The AI agent picks the block library to compose the body unless you ask for HTML mode explicitly.
 
+From Core 0.3.130, a write whose content holds malformed links (`create_page`,
+`update_page`, `replace_page`, `batch_update_pages` per entry, and saving a
+working copy) answers with `validation_issues`: `code`, `severity`, `message`,
+`href`, page, block and field for each. The content is stored as written. An
+`error`, such as `http:// www.example.com`, refuses publication until fixed; see
+[Link check before the build](../deploy/#link-check-before-the-build).
+From Core 0.3.131 the list also holds the publication's content findings, such
+as a linked image without an accessible name (`image_link_unnamed`: an Image
+block with a link and no alt text, `field: "alt"`, or `<a><img></a>` in text
+with an empty alt and no link text). It holds at most 100 entries, with
+`validation_issues_total` when there are more.
+
 The page id is derived from its address (`/category/news/diy` becomes `category_news_diy`). Pass `id` to choose it yourself, for example to keep `parent` or filter values stable during a migration: 1–100 letters, digits, dots, underscores or hyphens, starting with a letter or digit. An id that is already in use fails with 409; a supplied id is never replaced.
 
 ### Starting from a marketing page layout
@@ -102,17 +114,6 @@ a person will later confirm or correct. Affected fields must explicitly include
 also receive provenance. Normal creation defaults to `write_mode: "editor"`.
 The server assigns provenance; callers cannot impersonate an owner or downgrade
 existing editor decisions.
-
-An import also learns what a publication would refuse on the page. The response
-to `create_page` with `write_mode: "import"` runs the publication's content
-check on the new page and lists every finding in `validation_issues` (at most
-100, each with `code`, `message`, `page_id`, `path`, `block_id`, `block_type`
-and `field`), with `validation_issues_total` counting them all. This is the
-shape a failed publication uses in `job.failure.validation_issues`. Today the
-check finds linked images without an accessible name: an Image block with a link
-and no alt text (`field: "alt"`), or `<a><img></a>` in text with an empty alt
-and no link text. These are warnings: the page is created, but a publication
-refuses it until every finding is fixed.
 
 For existing Pages, first call `read_page_authority`:
 
@@ -328,7 +329,7 @@ Updates multiple pages in one call. More efficient than individual updates for b
 
 Over the REST API this is `POST /api/v1/sites/{siteId}/pages/batch-write`, taking
 `[{ page_id, patch, save? }]` up to 200 entries and answering
-`{ results: [{ page_id, ok, saved, error? }] }`. Each entry applies
+`{ results: [{ page_id, ok, saved, error?, validation_issues? }] }`. Each entry applies
 independently, so one failed page does not abort the rest, and `save: true`
 commits that page's working copy in the same call. Prefer it to a loop of
 single-page writes: a per-page loop across a whole site is slower, has no
@@ -338,12 +339,6 @@ reading the data back.
 ```
 Write meta descriptions for all pages.
 ```
-
-A row whose patch writes `blocks`, `html_content` or `fields` also runs the
-publication's content check on that page's draft and lists its findings in
-`validation_issues` and `validation_issues_total`, as `create_page` does for an
-import. The write still applies; fix the findings before publishing, because the
-publication refuses them.
 
 Use small batches (for example 20–50 Pages) for long sweeps. The server runs at
 most four writes concurrently, keeps result order and reports failures per Page.

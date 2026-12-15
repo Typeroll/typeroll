@@ -10,27 +10,18 @@ import { validateAnswerSources } from '../../../../../../lib/answer-source-input
 // redirect hygiene) in the same call — typical for pre-approved sweeps.
 // Each entry is applied independently — one failed page doesn't abort the
 // rest.
-//
-// An entry that writes blocks, html_content or fields also runs the
-// publication's content check on the page's draft and lists what a
-// publication would refuse (`validation_issues`, at most 100, with
-// `validation_issues_total`). Warnings only: the write still applies. This is
-// how an import that updates its pages learns about every affected page before
-// publishing.
 
 import type { APIRoute } from 'astro';
 import { measureRequestStep } from '../../../../../../lib/runtime/request-timing';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
 import { vstore } from '../../../../../../lib/version-store';
 import { applyContentWrite } from '../../../../../../lib/content-write';
-import { WorkingCopyError, overlayWorkingCopy, readWorkingCopy } from '../../../../../../lib/working-copy';
-import { pageAddress } from '../../../../../../lib/page-fields';
-import { pageWriteValidationIssues } from '../../../../../../lib/publishing/content-check';
-import type { PublicationValidationIssue } from '../../../../../../lib/publishing/validation-issues';
+import { WorkingCopyError } from '../../../../../../lib/working-copy';
 import { apiWriteAuthority } from '../../../../../../lib/field-authority';
 import { checkAlternates } from '../../../../../../lib/page-alternates';
 import { ensureBlockIds, type BlockTreeWarning, type BlockType, type HeadingAnchorChangedWarning, type Page } from '@typeroll/shared';
 import { siteBlockRegistry, treeWriteWarnings } from '../../../../../../lib/block-write-warnings';
+import { writtenValidationIssues, type WrittenValidationIssue } from '../../../../../../lib/written-validation';
 import { headingAnchorWarnings, pageDraftBody } from '../../../../../../lib/heading-anchor-warnings';
 import { blockTreeInputError } from '../../../../../../lib/block-tree-input';
 
@@ -92,7 +83,7 @@ export const POST: APIRoute = async ({ request, params }) => {
   const ids = body.flatMap(raw => raw && typeof raw === 'object' && typeof raw.page_id === 'string' ? [raw.page_id] : []);
   if (new Set(ids).size !== ids.length) return apiError('Each page_id may occur only once per batch');
 
-  const results = await mapWrites(body, async (raw): Promise<{ page_id: string; ok: boolean; saved?: boolean; staged?: string[]; applied_immediately?: string[]; error?: string; code?: string; details?: Record<string, unknown>; warnings?: Array<BlockTreeWarning | HeadingAnchorChangedWarning>; validation_issues?: PublicationValidationIssue[]; validation_issues_total?: number }> => {
+  const results = await mapWrites(body, async (raw): Promise<{ page_id: string; ok: boolean; saved?: boolean; staged?: string[]; applied_immediately?: string[]; error?: string; code?: string; details?: Record<string, unknown>; warnings?: Array<BlockTreeWarning | HeadingAnchorChangedWarning>; validation_issues?: WrittenValidationIssue[]; validation_issues_total?: number }> => {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { page_id: '', ok: false, error: 'Each entry must be an object' };
       const item = raw as Item;
       const pageId = typeof item.page_id === 'string' ? item.page_id : '';
@@ -136,13 +127,9 @@ export const POST: APIRoute = async ({ request, params }) => {
         const warnings: Array<BlockTreeWarning | HeadingAnchorChangedWarning> = rawPatch.blocks === undefined ? [] : await treeWriteWarnings(ctx, rawPatch.blocks, await registry());
         const fresh = before ? await measureRequestStep('read_page', () => vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, pageId)) : null;
         if (before && fresh) warnings.push(...await headingAnchorWarnings(ctx, existing, before, await pageDraftBody(ctx, pageId, fresh)));
-        let validation: ReturnType<typeof pageWriteValidationIssues> = null;
-        if ('blocks' in patch || 'html_content' in patch || 'fields' in patch) {
-          const stored = fresh ?? await measureRequestStep('read_page', () => vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, pageId));
-          const draft = stored ? overlayWorkingCopy(stored, await readWorkingCopy(ctx, { kind: 'page', id: pageId })) : null;
-          if (draft) validation = pageWriteValidationIssues(draft as unknown as Record<string, unknown>, await pageAddress(ctx, draft));
-        }
-        return { ...(result.layout_warnings?.length ? { layout_warnings: result.layout_warnings } : {}), page_id: pageId, ok: true, saved: result.committed || (result.staged.length === 0 && result.applied_immediately.length > 0), staged: result.staged, applied_immediately: result.applied_immediately, ...(warnings.length ? { warnings } : {}), ...(validation ?? {}) };
+        // Malformed links and linked images without a name in this entry, stored as written (P33: page, block and field).
+        const written = writtenValidationIssues(existing, patch);
+        return { ...(result.layout_warnings?.length ? { layout_warnings: result.layout_warnings } : {}), page_id: pageId, ok: true, saved: result.committed || (result.staged.length === 0 && result.applied_immediately.length > 0), staged: result.staged, applied_immediately: result.applied_immediately, ...(warnings.length ? { warnings } : {}), ...written };
       } catch (e) {
         return { page_id: pageId, ok: false, error: e instanceof Error ? e.message : 'unknown error', ...(e instanceof WorkingCopyError && e.code ? { code: e.code } : {}), ...(e instanceof WorkingCopyError && e.details ? { details: e.details } : {}) };
       }

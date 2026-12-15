@@ -1,9 +1,11 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHmac } from 'node:crypto';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { getStore } from '../../lib/datastore';
 import { connectionPath, sealCredentials } from '../../lib/publishing/connections';
 import { customerTransferService, transferServiceStatus } from '../../lib/media/transfer-service';
+import { ProviderError } from '../../lib/publishing/providers.mjs';
+import { readCloudflarePermissionIssue, recordWorkersScriptsDenied } from '../../lib/publishing/cloudflare-permission-issue';
 const api = vi.hoisted(() => vi.fn());
 vi.mock('../../lib/publishing/cloudflare-oauth', () => ({ cloudflareClient: vi.fn(async () => api) }));
 const account = 'a'.repeat(32);
@@ -32,8 +34,8 @@ beforeEach(async () => {
   }));
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
-async function connect(credentials: object = { api_token: 'synthetic-token' }) {
-  await getStore().setDoc(connectionPath('org', 'cloudflare'), { revision: 'connected', status: 'connected', media_ready: true,
+async function connect(credentials: object = { api_token: 'synthetic-token' }, authMethod?: 'api_token' | 'oauth') {
+  await getStore().setDoc(connectionPath('org', 'cloudflare'), { revision: 'connected', status: 'connected', media_ready: true, ...(authMethod ? { auth_method: authMethod, connected_at: '2026-12-01T10:00:00.000Z' } : {}),
     cloudflare: { account_id: account, bucket: 'private-originals', public_bucket: 'public-media' }, encrypted_credentials: sealCredentials('org', 'cloudflare', credentials) });
 }
 it('provisions only the organization account, preserves retention, reuses readiness, and isolates portal environments', async () => {
@@ -86,4 +88,57 @@ it('redeploys a Worker from an older script on its next use, keeps its secret an
   // Ready with the current script: later copies do not touch Cloudflare.
   await customerTransferService('org');
   expect(uploads()).toBe(before + 1);
+});
+
+describe('a connection without Workers Scripts: Edit', () => {
+  const denyWorkerUpload = () => {
+    const allowed = api.getMockImplementation()!;
+    api.mockImplementation(async (path, options) => {
+      if (options?.body instanceof FormData) throw new ProviderError('Cloudflare', 403, [10000]);
+      return allowed(path, options);
+    });
+  };
+
+  it('says an API token lacks Workers Scripts: Edit, points to rotating keys and records it on the connection', async () => {
+    await connect({ api_token: 'synthetic-token' }, 'api_token');
+    denyWorkerUpload();
+    const refusal = await customerTransferService('org').catch(error => error);
+    expect(refusal).toMatchObject({ code: 'media_transfer_permission_required' });
+    expect(refusal.message).toContain('lacks Workers Scripts: Edit');
+    expect(refusal.message).toContain('Rotate API and R2 keys');
+    expect(refusal.message).not.toContain('Allow media transfers');
+    expect(await transferServiceStatus('org')).toMatchObject({ state: 'error', code: 'media_transfer_permission_required' });
+    expect(await readCloudflarePermissionIssue('org')).toMatchObject({ missing_permissions: ['workers_scripts_write'], source: 'media_transfer', http_status: 403, action: { kind: 'rotate_api_token' } });
+  });
+
+  it('keeps the Cloudflare approval wording for an OAuth connection', async () => {
+    await connect({ oauth: { scope: 'workers-scripts.read workers-scripts.write' } }, 'oauth');
+    denyWorkerUpload();
+    const refusal = await customerTransferService('org').catch(error => error);
+    expect(refusal).toMatchObject({ code: 'media_transfer_approval_required' });
+    expect(refusal.message).toContain('Allow media transfers in Publishing → Media storage');
+    expect(await readCloudflarePermissionIssue('org')).toMatchObject({ auth_method: 'oauth', action: { kind: 'approve_permissions' } });
+  });
+
+  it('records an OAuth grant without the Workers Scripts scopes before calling Cloudflare', async () => {
+    await connect({ oauth: { scope: 'r2.write' } }, 'oauth');
+    await expect(customerTransferService('org')).rejects.toMatchObject({ code: 'media_transfer_approval_required' });
+    expect(await readCloudflarePermissionIssue('org')).toMatchObject({ http_status: null, action: { kind: 'approve_permissions' } });
+  });
+
+  it('does not blame Workers Scripts for an R2 refusal', async () => {
+    await connect({ api_token: 'synthetic-token' }, 'api_token');
+    const allowed = api.getMockImplementation()!;
+    api.mockImplementation(async (path, options) => path.endsWith('/lifecycle') && options?.method === 'PUT' ? Promise.reject(new ProviderError('Cloudflare', 403, [10000])) : allowed(path, options));
+    const refusal = await customerTransferService('org').catch(error => error);
+    expect(refusal.message).toContain('Workers R2 Storage: Edit');
+    expect(await readCloudflarePermissionIssue('org')).toBeNull();
+  });
+
+  it('clears the recorded issue when a later setup writes Workers Scripts', async () => {
+    await connect({ api_token: 'synthetic-token' }, 'api_token');
+    await recordWorkersScriptsDenied('org', 'build_engine', 403);
+    await customerTransferService('org', true);
+    expect(await readCloudflarePermissionIssue('org')).toBeNull();
+  });
 });

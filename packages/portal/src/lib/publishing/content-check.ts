@@ -6,7 +6,7 @@
 
 // @ts-ignore -- the validator is plain JavaScript shared with the frozen publication build.
 import { unnamedImageLinks } from '../../../../site-template/src/lib/publication-validation.mjs';
-import { validationIssueList, type PublicationValidationIssue, type ValidationIssueList } from './validation-issues';
+import type { PublicationValidationIssue } from './validation-issues';
 
 export interface DryRunValidationIssue { code: 'image_link_unnamed'; page: string; href: string; source: 'image_block' | 'html';
   /** Where it is: the page, the block holding it (null for the page's own HTML) and the field. */
@@ -53,16 +53,4 @@ export function dryRunValidationIssues(pages: Array<Record<string, any>>): DryRu
 export function dryRunIssueList(issues: DryRunValidationIssue[]): PublicationValidationIssue[] {
   return issues.map(issue => ({ code: issue.code, message: `Image link has no accessible name: ${issue.href}`, page_id: issue.page_id, path: issue.page,
     block_id: issue.block_id, block_type: issue.block_type, field: issue.field }));
-}
-
-/**
- * The same check on a page being written by an import, as warnings: the write
- * goes ahead, and a publication refuses the page until the findings are fixed.
- * `path` is the page's address (null without one; the page id is named then).
- * Returns `{ validation_issues, validation_issues_total }`, or nothing when
- * the page passes.
- */
-export function pageWriteValidationIssues(page: Record<string, any>, path: string | null | undefined): ValidationIssueList | null {
-  const issues = dryRunValidationIssues([{ ...page, path: path ?? page.id }]);
-  return issues.length ? validationIssueList(dryRunIssueList(issues)) : null;
 }

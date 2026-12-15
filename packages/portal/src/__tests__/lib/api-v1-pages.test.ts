@@ -225,7 +225,7 @@ describe('POST /api/v1/sites/{siteId}/pages', () => {
     expect(fresh?.title).toBe('New About');
   });
 
-  it('lists what the publication content check will refuse on an imported page, without refusing the write', async () => {
+  it('lists what the publication content check will refuse on a written page, without refusing the write', async () => {
     const { token } = await setup();
     const create = (body: Record<string, unknown>) => callRoute(import('../../pages/api/v1/sites/[siteId]/pages/index'), 'POST',
       `http://localhost/api/v1/sites/${SITE}/pages`, { siteId: SITE }, { headers: bearer(token), body });
@@ -237,14 +237,14 @@ describe('POST /api/v1/sites/{siteId}/pages', () => {
     expect(imported.status).toBe(201);
     const body = await imported.json();
     expect(body.page.id).toBe('imported');
-    expect(body.validation_issues_total).toBe(2);
+    expect(body).not.toHaveProperty('validation_issues_total');
     expect(body.validation_issues).toEqual([
-      { code: 'image_link_unnamed', message: 'Image link has no accessible name: /partner', page_id: 'imported', path: '/imported', block_id: 'logo', block_type: 'core/image', field: 'alt' },
-      { code: 'image_link_unnamed', message: 'Image link has no accessible name: /offer', page_id: 'imported', path: '/imported', block_id: 'copy', block_type: 'core/prose', field: 'html' },
+      { code: 'image_link_unnamed', severity: 'error', message: 'Image link has no accessible name: /partner', href: '/partner', page_id: 'imported', page_title: 'Imported', path: null, block_id: 'logo', block_type: 'core/image', field: 'alt' },
+      { code: 'image_link_unnamed', severity: 'error', message: 'Image link has no accessible name: /offer', href: '/offer', page_id: 'imported', page_title: 'Imported', path: null, block_id: 'copy', block_type: 'core/prose', field: 'html' },
     ]);
-    // An editor write is unchanged, and a clean import lists nothing.
+    // An editor write lists the same findings, and clean content lists nothing.
     const editor = await (await create({ title: 'Editor', slug: 'editor', blocks })).json();
-    expect(editor).not.toHaveProperty('validation_issues');
+    expect(editor.validation_issues.map((issue: { href: string }) => issue.href)).toEqual(['/partner', '/offer']);
     const clean = await (await create({ title: 'Clean', slug: 'clean', write_mode: 'import', blocks: [{ type: 'core/image', data: { src: '/a.png', link: '/a', alt: 'Partner' } }] })).json();
     expect(clean).not.toHaveProperty('validation_issues');
   });
@@ -470,6 +470,25 @@ describe('POST /api/v1/sites/{siteId}/pages', () => {
     const body = await res.json() as { page: { content_mode: string; html_content: string } };
     expect(body.page.content_mode).toBe('html');
     expect(body.page.html_content).toBe('<p>hi</p>');
+  });
+
+  it('reports malformed links of an imported page as validation_issues and stores them as written', async () => {
+    const { token } = await setup();
+    const html = '<p><a href="http:// www.example.com">Partner</a><a href="http://Http://shop.example">Shop</a><a href="/ok/">Ok</a></p>';
+    const res = await callRoute(
+      import('../../pages/api/v1/sites/[siteId]/pages/index'),
+      'POST',
+      `http://localhost/api/v1/sites/${SITE}/pages`,
+      { siteId: SITE },
+      { headers: bearer(token), body: { title: 'Old news', html_content: html, write_mode: 'import' } },
+    );
+    expect(res.status).toBe(201);
+    const body = await res.json() as { page: { id: string; html_content: string }; validation_issues: Array<Record<string, unknown>> };
+    expect(body.page.html_content).toBe(html);
+    expect(body.validation_issues).toEqual([
+      expect.objectContaining({ code: 'link_invalid', severity: 'error', href: 'http:// www.example.com', page_id: body.page.id, page_title: 'Old news', block_id: null, field: 'html_content' }),
+      expect.objectContaining({ code: 'link_scheme_doubled', severity: 'warning', href: 'http://Http://shop.example', field: 'html_content' }),
+    ]);
   });
 
   it('accepts an explicit blocks tree at create time', async () => {
@@ -738,7 +757,7 @@ describe('POST /api/v1/sites/{siteId}/pages/batch-write', () => {
         headers: bearer(token),
         body: [
           { page_id: 'home', patch: { html_content: '<p>new home</p>' }, save: true },
-          { page_id: 'about', patch: { html_content: '<p>new about</p>' }, save: true },
+          { page_id: 'about', patch: { html_content: '<p>new <a href="news/post">about</a></p>' }, save: true },
           { page_id: 'nope', patch: { html_content: '<p>x</p>' } },
           { page_id: 'empty', patch: {} },          // no writable fields
         ],
@@ -748,6 +767,11 @@ describe('POST /api/v1/sites/{siteId}/pages/batch-write', () => {
     const body = await res.json() as { results: Array<{ page_id: string; ok: boolean; error?: string }> };
     expect(body.results.find((r) => r.page_id === 'home' && r.ok)?.ok).toBe(true);
     expect(body.results.find((r) => r.page_id === 'about' && r.ok)?.ok).toBe(true);
+    // Each row carries its own malformed links, with page and field; the content is stored as written.
+    expect((body.results.find((r) => r.page_id === 'about') as { validation_issues?: unknown[] }).validation_issues).toEqual([
+      expect.objectContaining({ code: 'link_relative', severity: 'warning', href: 'news/post', page_id: 'about', page_title: 'About', field: 'html_content' }),
+    ]);
+    expect((body.results.find((r) => r.page_id === 'home') as { validation_issues?: unknown[] }).validation_issues).toBeUndefined();
     expect(body.results.find((r) => r.page_id === 'nope')?.error).toContain('not found');
     expect(body.results.find((r) => r.page_id === 'empty' && !r.ok)?.error).toContain('no writable fields');
 
@@ -792,12 +816,13 @@ describe('POST /api/v1/sites/{siteId}/pages/batch-write', () => {
         { page_id: 'contact', patch: { title: 'Contact us' } },
       ] });
     const { results } = await res.json() as { results: Array<Record<string, any>> };
-    expect(results[0]).toMatchObject({ ok: true, saved: false, validation_issues_total: 1,
-      validation_issues: [{ code: 'image_link_unnamed', message: 'Image link has no accessible name: https://partner.example', page_id: 'home', block_id: 'logo', block_type: 'core/image', field: 'alt' }] });
-    expect(results[1]).toMatchObject({ ok: true, saved: true, validation_issues_total: 1,
-      validation_issues: [{ page_id: 'about', path: '/about', block_id: null, block_type: null, field: 'html_content' }] });
+    expect(results[0]).toMatchObject({ ok: true, saved: false,
+      validation_issues: [{ code: 'image_link_unnamed', severity: 'error', message: 'Image link has no accessible name: https://partner.example', page_id: 'home', block_id: 'logo', block_type: 'core/image', field: 'alt' }] });
+    expect(results[1]).toMatchObject({ ok: true, saved: true,
+      validation_issues: [{ page_id: 'about', path: null, block_id: null, block_type: null, field: 'html_content' }] });
     expect(results[2]).toMatchObject({ ok: true });
     expect(results[2]).not.toHaveProperty('validation_issues');
+    expect(results[0]).not.toHaveProperty('validation_issues_total');
   });
 
   it('reports content_mode as a per-row error instead of silently ignoring it', async () => {

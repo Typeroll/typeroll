@@ -51,6 +51,15 @@ you do not connect each site's repository to Pages' built-in Git builder.
 If Cloudflare changes its interface, use the linked
 [build token documentation](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/#api-token).
 
+An Organization connected with an API token instead of Cloudflare sign-in needs
+that token to include Workers Scripts: Edit and Workers CI: Edit, and to be a
+user API token created under **My Profile → API Tokens**. Cloudflare Workers
+Builds refuses account-owned API tokens with HTTP 401, code 12006, even when
+they have the permission. From Core 0.3.130 the Builds card says so and links to
+**Rotate API and R2 keys** instead of **Approve build permissions**, and a
+denied Workers Scripts change is shown on the **Cloudflare account** card (see
+[Missing Workers Scripts: Edit](../../guides/cloudflare-troubleshooting/#missing-workers-scripts-edit)).
+
 ### GitHub Actions builds
 
 1. Select **GitHub Actions** in **Build provider**.

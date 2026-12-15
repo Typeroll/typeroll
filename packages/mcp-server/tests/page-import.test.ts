@@ -39,13 +39,13 @@ it('exposes sharing text overrides in strict create and update schemas', async (
   }
 });
 
-it('passes the content check findings of import writes through create_page and batch_update_pages', async () => {
-  const issue = { code: 'image_link_unnamed', message: 'Image link has no accessible name: /partner', page_id: 'example', path: '/example', block_id: 'logo', block_type: 'core/image', field: 'alt' };
+it('passes the content check findings of page writes through create_page and batch_update_pages', async () => {
+  const issue = { code: 'image_link_unnamed', severity: 'error', href: '/partner', page_title: 'Example', message: 'Image link has no accessible name: /partner', page_id: 'example', path: '/example', block_id: 'logo', block_type: 'core/image', field: 'alt' };
   const create = pageTools.find(tool => tool.name === 'create_page')!;
   const batch = pageTools.find(tool => tool.name === 'batch_update_pages')!;
   for (const tool of [create, batch]) {
     expect(tool.description).toContain('validation_issues');
-    expect(tool.description).toContain('publication refuses');
+    expect(tool.description).toMatch(/image_link_unnamed|linked images without/);
   }
   const created = { page: { id: 'example' }, validation_issues: [issue], validation_issues_total: 1 };
   const result = await create.handler(z.object(create.inputSchema).parse({ title: 'Example', write_mode: 'import' }), { siteId: 'site', client: { post: vi.fn().mockResolvedValue(created) } as never });

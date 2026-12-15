@@ -99,6 +99,36 @@ updated first or images still being prepared. With blockers, `would_fail` is
 `true` and the phase starts with "publication would fail:". The job still
 succeeds, because it validated the source.
 
+### Link check before the build
+
+From Core 0.3.130, every publication and every dry run checks the saved links
+before media preparation and before a build is queued. Links the build would
+refuse stop the publication at once with `publication_validation_failed`, and
+every finding is listed in `job.failure.validation_issues` with the page (id,
+title and path), the block and the field. A large site is no longer refused for
+one malformed link after a long build.
+
+The same rules run in `check_internal_links`, when pages are written or saved,
+before the build and after it:
+
+- **Blocks:** `link_invalid` (a URL that cannot be parsed, such as
+  `http:// www.example.com`), `link_target_missing` (an in-site link to a
+  missing or unpublished page; `www.example.org` without `https://` is one) and
+  `link_redirect_loop`.
+- **Warns:** `link_empty` (`href=""`), `link_whitespace`, `link_scheme_doubled`
+  (`http://Http://…`), `link_scheme_slashes` (`https:example.com`),
+  `link_host_invalid` (no dot in the host), `link_scheme_unknown` (dropped from
+  the page), `link_relative` (no leading slash), `link_redirected` and
+  `link_fragment_missing` (such as `/#x` written for `#x` on the same page).
+
+Only what the build already refuses blocks, so a site that published before is
+not newly blocked. A link in a value that may not render as a link (a `url`
+field or custom page field) only warns. Links to files and archive pages
+(`/page/2`) are checked by the build. Warnings are summarized in `job.warnings`
+and listed in `job.link_warnings`.
+`job.link_warnings` holds at most 100 entries; `job.link_warnings_total` counts
+them all.
+
 ### Missing media
 
 Every publication checks once, before anything goes live, that each media file
@@ -325,9 +355,8 @@ not its type; a dry run, which checks the saved source, also names the block
 type and the field, such as `alt` for an Image block with a link. The failure
 message still names the first finding and how many more there are. The list
 comes from the report the build already sends, so it needs no build engine
-update. Imports see the same findings earlier: `create_page` with
-`write_mode: "import"` and `batch_update_pages` list them per page when the
-content is written; see [pages](../pages/).
+update. From Core 0.3.131 page writes and imports see the same content
+findings earlier, in their `validation_issues`; see [pages](../pages/).
 
 ### Queued builds
 
