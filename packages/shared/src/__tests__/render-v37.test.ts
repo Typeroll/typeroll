@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { buildCoreBlockRegistry, collectBlockAssets, EMBED_FALLBACK_RENDER_VERSION, embedReservedHeight, renderBlocks, extractSharedStylesheets, isShareableCss, SHARED_STYLESHEET_PATH, SHARED_STYLESHEETS_RENDER_VERSION, sharedStylesheetPath, STACKED_HERO_GAP_RENDER_VERSION, usesSharedStylesheets } from '../index.js';
+import { buildCoreBlockRegistry, buildMediaLookup, collectBlockAssets, EMBED_FALLBACK_RENDER_VERSION, LOGO_VARIANTS_RENDER_VERSION, SITE_LOGO_HEIGHT_ATTRIBUTE, SITE_LOGO_VARIANTS_ATTRIBUTE, transformBodyForSeo, embedReservedHeight, renderBlocks, extractSharedStylesheets, isShareableCss, SHARED_STYLESHEET_PATH, SHARED_STYLESHEETS_RENDER_VERSION, sharedStylesheetPath, STACKED_HERO_GAP_RENDER_VERSION, usesSharedStylesheets } from '../index.js';
 
 const registry = buildCoreBlockRegistry();
 const V36 = STACKED_HERO_GAP_RENDER_VERSION - 1;
@@ -129,5 +129,59 @@ describe('embed reserved height and fallback (render version 37)', () => {
     expect(render(plain)).toBe(render(plain, EMBED_FALLBACK_RENDER_VERSION - 1));
     expect(render({ html: iframe, fallback: '<p>Open it</p>' }, EMBED_FALLBACK_RENDER_VERSION - 1)).not.toMatch(/embed-height|tr-embed/);
     expect(js({ html: iframe, fallback: '<p>Open it</p>' }, EMBED_FALLBACK_RENDER_VERSION - 1)).not.toContain('core/embed fallback');
+  });
+});
+
+describe('site logo variants (render version 37)', () => {
+  const logoUrl = 'https://m.example/logo.png';
+  const hash = 'c'.repeat(64);
+  const file = (width: number, format: string, prefix: string) => ({ width, format, cdn_url: `${logoUrl}.${prefix}w${width}.${hash.slice(0, 16)}.${format}`, size_bytes: width * 10, sha256: hash });
+  const variants = [320, 640].flatMap(width => (['webp', 'avif'] as const).map(format => file(width, format, 'v3.')))
+    .concat((['webp', 'avif'] as const).map(format => ({ ...file(800, format, 'v3.'), cdn_url: `${logoUrl}.v3.original.${hash.slice(0, 16)}.${format}` })));
+  const logoVariants = [80, 160, 240].flatMap(width => (['webp', 'avif'] as const).map(format => file(width, format, 'logo-l1.')));
+  // A 4:1 wordmark, 800 x 200 px, shown 40 px tall: 160 CSS px wide.
+  const media = { id: 'logo', cdn_url: logoUrl, width: 800, height: 200, sha256: hash, variants };
+  const lookup = buildMediaLookup([{ ...media, logo_variants: logoVariants }] as never);
+  const logo = (renderVersion: number) =>
+    renderBlocks([{ id: 'logo', type: 'template/site_logo', data: { image: logoUrl } }], { registry, renderVersion, context: { site: { name: 'Acme' } } } as never);
+  const srcset = (html: string, format: string) => new RegExp(`<source type="image/${format}" srcset="([^"]+)"`).exec(html)![1]!.split(', ').map(entry => Number(/ (\d+)w$/.exec(entry)![1]));
+
+  it('applies from version 37 only', () => {
+    expect(LOGO_VARIANTS_RENDER_VERSION).toBe(37);
+    expect(logo(V36)).not.toContain(SITE_LOGO_VARIANTS_ATTRIBUTE);
+    expect(logo(V37)).toContain(`${SITE_LOGO_VARIANTS_ATTRIBUTE}="1"`);
+  });
+
+  it('lists the 80, 160 and 240 px logo variants beside the ordinary ones, so a 40 px tall logo takes a small file', () => {
+    for (const chrome of ['header', 'footer'] as const) {
+      const html = transformBodyForSeo(logo(V37), lookup, { leadingImage: false, chrome });
+      expect(html).not.toContain(SITE_LOGO_VARIANTS_ATTRIBUTE);
+      expect(html).not.toContain(SITE_LOGO_HEIGHT_ATTRIBUTE);
+      expect(srcset(html, 'avif')).toEqual([80, 160, 240, 320, 640, 800]);
+      expect(srcset(html, 'webp')).toEqual([80, 160, 240, 320, 640, 800]);
+      expect(html).toContain(`${logoUrl}.logo-l1.w160.${hash.slice(0, 16)}.avif 160w`);
+      expect(html).toContain('sizes="160px"');
+    }
+  });
+
+  it('keeps the version 36 markup byte for byte, with or without logo variants', () => {
+    const plain = buildMediaLookup([media] as never);
+    const v36 = transformBodyForSeo(logo(V36), lookup, { leadingImage: false, chrome: 'header' });
+    expect(v36).toBe(transformBodyForSeo(logo(V36), plain, { leadingImage: false, chrome: 'header' }));
+    expect(v36).not.toContain('.logo-l1.');
+    expect(srcset(v36, 'webp')).toEqual([320, 640, 800]);
+  });
+
+  it('falls back to the current markup when the publication has no proven logo variants', () => {
+    const plain = buildMediaLookup([media] as never);
+    const unproven = buildMediaLookup([{ ...media, logo_variants: logoVariants.map(({ sha256: _sha, ...variant }) => variant) }] as never);
+    const expected = transformBodyForSeo(logo(V36), plain, { leadingImage: false, chrome: 'header' });
+    expect(transformBodyForSeo(logo(V37), plain, { leadingImage: false, chrome: 'header' })).toBe(expected);
+    expect(transformBodyForSeo(logo(V37), unproven, { leadingImage: false, chrome: 'header' })).toBe(expected);
+  });
+
+  it('never lists logo variants for an ordinary image of the same file', () => {
+    const html = transformBodyForSeo(`<img src="${logoUrl}" alt="Logo" />`, lookup, { renderVersion: V37 });
+    expect(html).not.toContain('.logo-l1.');
   });
 });

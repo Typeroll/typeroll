@@ -1130,6 +1130,12 @@ export interface Media {
    * files like PDFs).
    */
   variants?: MediaVariant[];
+  /**
+   * Prepared copies of the site logo 80, 160 and 240 px wide (WebP and AVIF),
+   * only those narrower than the image. A site logo image lists them in its
+   * srcset from render version 37. Absent for every other file.
+   */
+  logo_variants?: Array<MediaVariant & { sha256: string }>;
 }
 
 export interface MediaVariant {

@@ -2,7 +2,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { S3Client, GetObjectCommand, PutObjectCommand, getSignedUrl } from '../net/s3';
 import { mediaReceiptKey } from '../../../../../scripts/fixtures/static-publication/media-receipt.mjs';
 
-import { MEDIA_VARIANT_SLOTS, MEDIA_RASTER_TYPES, CURRENT_RASTER_TYPES, mediaContentDisposition, mediaRecipe, mediaVariantSuffix, preparedImageReceiptKey, shareCopyTarget } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
+import { MEDIA_VARIANT_SLOTS, MEDIA_RASTER_TYPES, CURRENT_RASTER_TYPES, mediaContentDisposition, mediaRecipe, mediaVariantSuffix, preparedImageReceiptKey, shareCopyTarget, logoVariantTarget } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
 
 /**
  * Grants authorize exact objects and methods, never a bucket, listing, deletion, or parent key.
@@ -58,13 +58,18 @@ export async function createBuildMediaGrants(client: S3Client, scope: any, publi
     // The og:image copy of a share image on a separate media host, and its receipt.
     const share = shareCopyTarget(manifest, entry);
     if (share) suffixes.push({ suffix: share.suffix, mime: share.mime_type }, { suffix: share.suffix + '.receipt.json', mime: 'application/json' });
+    // The site logo's logo variants and their receipt, under the logo's own key only: pages reference no alias of them.
+    const logo = logoVariantTarget(manifest, entry);
+    const logoSuffixes = new Set(logo ? [...logo.variants.map((variant: { suffix: string }) => variant.suffix), logo.receipt_suffix] : []);
+    if (logo) suffixes.push(...logo.variants.map((variant: { suffix: string; mime_type: string }) => ({ suffix: variant.suffix, mime: variant.mime_type })), { suffix: logo.receipt_suffix, mime: 'application/json' });
     for (const base of [entry.public_key, ...(materializeOnly ? [] : entry.aliases ?? []).map((alias: any) => alias.key)]) {
       if (!base.startsWith(`${manifest.site_prefix}/`) || base.split('/').some((part: string) => part === '..' || part === '.')) throw new Error('Public object escaped publication scope');
       for (const { suffix, mime } of suffixes) {
         if (suffix.endsWith('.receipt.json') && base !== entry.public_key) continue;
         if (suffix.startsWith(`.prepared-${version}.`) && base !== entry.public_key) continue;
+        if (logoSuffixes.has(suffix) && base !== entry.public_key) continue;
         const key = base + suffix;
-        if (objects[key] || materializeOnly && suffix.endsWith('.receipt.json') && !suffix.startsWith(`.prepared-${version}.`) && !suffix.includes('.share-')) continue;
+        if (objects[key] || materializeOnly && suffix.endsWith('.receipt.json') && !suffix.startsWith(`.prepared-${version}.`) && !suffix.includes('.share-') && !logoSuffixes.has(suffix)) continue;
         if (materializeOnly) { objects[key] = { get: await read(manifest.public_bucket, key) }; continue; }
         // An Office document is stored as a download; the frozen media script sends the granted headers as they are.
         const disposition = suffix ? undefined : mediaContentDisposition(mime);

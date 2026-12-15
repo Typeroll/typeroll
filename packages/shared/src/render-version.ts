@@ -425,6 +425,7 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A stacked hero (centred, or a split hero shown above each other on a narrow screen or in a narrow column) keeps 1rem between its text and image instead of 2rem to 3rem, less than the space between blocks, so the next block no longer seems to belong to the hero\'s text. The hero\'s gap setting still applies.',
       'An embed keeps space while it loads: its Reserved height, or the height its iframe sets, so the page no longer jumps when a widget appears. Its new Fallback content is shown instead when the embed has not loaded a few seconds after it came into view, when its iframe has no allowed address, or when a script widget has drawn nothing; the embed comes back if it loads later. Without fallback content the block adds no script.',
       'The platform CSS every page shares (reset, theme, content well, the block styles and the site\'s styles) is published as content-hashed stylesheets in /_astro/ on the website\'s own address, cached for a year, instead of inline in every page. Each page\'s HTML is typically 70 to 100 KB smaller and later pages reuse the cached files; a block\'s own CSS, site and page CSS stay inline, and the cascade is unchanged.',
+      'A site logo image in the header or footer also offers small copies of itself, 80, 160 and 240 px wide in WebP and AVIF, which Typeroll prepares for the image set as the site logo. A logo shown 40 to 60 px tall no longer downloads a copy 320 px or more wide; without these copies the logo is shown as before.',
     ],
   },
 ];
@@ -437,6 +438,15 @@ export const EMBED_FALLBACK_RENDER_VERSION = 37;
 
 /** Render version from which a stacked hero keeps 1rem between text and image by default (BLOCK_TYPE_DEFAULTS_V37 in block-defaults.ts). */
 export const STACKED_HERO_GAP_RENDER_VERSION = 37;
+
+/** Render version from which a site logo image lists its logo variants, 80, 160 and 240 px wide, in its srcset (render-blocks.ts, seo-transform.ts). */
+export const LOGO_VARIANTS_RENDER_VERSION = 37;
+
+/**
+ * Attribute on a site logo image (render version 37): the SEO transform may
+ * add the image's prepared logo variants to its srcset, and removes it.
+ */
+export const SITE_LOGO_VARIANTS_ATTRIBUTE = 'data-tr-logo-variants';
 
 /** Render version from which a Heading block whose text is empty (an unset field it is bound to) renders nothing instead of an empty heading element (render-blocks.ts). */
 export const EMPTY_HEADING_HIDDEN_RENDER_VERSION = 36;
