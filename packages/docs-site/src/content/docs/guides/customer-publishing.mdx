@@ -1696,6 +1696,21 @@ instead of `rendering_build_process_exit_1`; `rendering_build_render_killed` and
 stopped or that ran out of memory. The build log line `TYPEROLL_BUILD_FAILURE`
 records how the renderer ended, with the time it took and its limit.
 
+From Core 0.3.131 the engine renders everything in one run only when the
+estimate fits with a 25 % safety margin and room for the checks after
+rendering; otherwise it renders in portions, also sized with that margin. A
+rate measured on a much smaller site, or on a publication that reused most of
+its pages, is never used below 400 ms a page. The estimate before publishing
+also counts the time every run spends copying the site's prepared images
+before it renders (`build_budget.pre_render_ms`), so a site that only fits
+without that time is no longer reported as fitting one run. When rendering
+still runs out of time on an engine from Core 0.3.130 or later, the build is
+retried automatically in portions, and a portion that runs out of time is
+retried at about half its size; `build_progress.render_recovery` shows this.
+Only an engine older than 0.3.130, or a build that keeps running out of time,
+fails with `rendering_build_render_timeout`, and its message says to update
+the build engine.
+
 When the site's background image preparation has stopped, a publication says so
 in `job.warnings` and `job.media_preparation` (state, `error_code`, error), since
 it then prepares the remaining images itself and takes longer. Background

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+Publishing:
+
+- Large sites no longer lose a build run to a render estimate that was too tight. The build engine renders everything in one run only when the estimate × 1.25 plus the time the checks after rendering need fits the time left (`required_ms` in `TYPEROLL_BUILD_BUDGET`); otherwise it renders in portions, sized with the same margin. A measured rate is trusted only from a full render of at least 80 % of the current pages (scaled up when the site grew); a partial render, a much smaller site or a measurement without a route count plans with at least 400 ms a page (`rate_source` `measured_partial`, `measured_smaller`). `render_rate` from the coordinator now includes the measured `routes`.
+- The dry-run and publication-plan `build_budget` subtracts what every run spends before rendering (`pre_render_ms`, `pre_render_source`: 2 minutes plus 50 ms for each prepared media file, or the last measured preparation when longer) and `fits` requires the same margin (`margin`, `required_render_ms`). A site like the 2,043-page, 1,680-image case that was reported as fitting one run is now reported as about 2 runs.
+- A render that runs out of time (`build_render_timeout`, `build_validation_timeout`) on a build engine with render checkpoints (Core 0.3.130 and later) is queued again automatically in portions instead of failing the publication; a portion that runs out of time is retried at about half its size. Forcing portions happens once per publication and at most three timeouts are retried, within the attempt limit. `build_progress.render_recovery { forced_batching, render_timeouts, ms_per_page_floor, message }` reports it. On older engines, which report such a timeout as `build_process_exit_1`, the coordinator recognizes the renderer's `TYPEROLL_BUILD_FAILURE` line and fails with `rendering_build_render_timeout`, whose message asks to update the build engine. All new fields are additive.
+
 ## 0.3.130
 
 Publishing:
