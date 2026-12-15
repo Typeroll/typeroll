@@ -107,7 +107,13 @@
               "site:handover",
               "snippets:read",
               "snippets:write",
-              "extensions:invoke"
+              "extensions:invoke",
+              "site:notebook:read",
+              "site:notebook:write",
+              "site:records:read",
+              "site:records:write",
+              "site:records:sensitive:read",
+              "site:records:shared:read"
             ]
           },
           "reason": {
@@ -460,9 +466,150 @@
         },
         "required": {
           "type": "boolean"
+        },
+        "record_types": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "description": "From Core 0.3.130: types of this manifest's own record_types whose records (without sensitive fields not listed as publishable) are sent to the derivation as records."
         }
       },
       "additionalProperties": false
+    },
+    "record_types": {
+      "type": "array",
+      "maxItems": 50,
+      "description": "From Core 0.3.130: Site record types in the app's own namespace (its id). Within a contract, releases may only add to them.",
+      "items": {
+        "type": "object",
+        "required": [
+          "type",
+          "label",
+          "description",
+          "shape",
+          "schema"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "shape": {
+            "enum": [
+              "document",
+              "entry"
+            ]
+          },
+          "schema": {
+            "type": "object",
+            "description": "JSON Schema of an object with typed properties; give each field a title."
+          },
+          "headings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "filterable": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sensitive": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "title_field": {
+            "type": "string"
+          },
+          "page_link": {
+            "enum": [
+              "none",
+              "optional",
+              "required"
+            ],
+            "default": "none"
+          },
+          "permissions": {
+            "type": "object",
+            "required": [
+              "read",
+              "write"
+            ],
+            "properties": {
+              "read": {
+                "enum": [
+                  "read",
+                  "write",
+                  "admin"
+                ]
+              },
+              "write": {
+                "enum": [
+                  "read",
+                  "write",
+                  "admin"
+                ]
+              },
+              "sensitive_read": {
+                "enum": [
+                  "read",
+                  "write",
+                  "admin"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "history": {
+            "enum": [
+              "editable",
+              "append_only"
+            ],
+            "default": "editable"
+          },
+          "supersede": {
+            "type": "boolean"
+          },
+          "max_chars": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 4000
+          },
+          "max_records": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 10000
+          },
+          "shareable": {
+            "type": "boolean",
+            "description": "Other apps on the Site with site:records:shared:read may read these records, never their sensitive fields."
+          },
+          "publishable": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Sensitive fields the app's own build derivation may read."
+          }
+        },
+        "additionalProperties": false
+      }
     },
     "forms": {
       "type": "object",

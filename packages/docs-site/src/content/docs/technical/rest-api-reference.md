@@ -4418,7 +4418,7 @@ Read-only launch readiness report for the selected site and version: share image
 
 Permission: `read`
 
-List notebook entries of one kind, oldest first and paged (next_cursor). Filter with `filter` (rule: area; decision: scope; question: status, asked_of; source: authority) and `page_id` (questions, sources and page notes of one Page). Active rules only unless include_superseded. Read the page_note of a Page before editing it. The notebook holds what an editor needs about the Site, on the server, for everyone with access to it (viewers read; editors and up write). It is one per Site (branches share it) and is never published. Documents (Markdown with fixed level-2 headings): brief (Purpose and audience; Languages and scope; Primary user journeys; Content authority and sources; Editorial constraints), voice (Voice and tone; Words to use and avoid; Examples), seo (Business goals and markets; Search intent and topics; Page roles and URL plan; Indexing policy; Measurement), content_plan (Page plan; Page types; Taxonomy and navigation). Entries: rule { text, area: writing|design|operations, approved_by, approved_at }, decision { date, decision, reason, scope, alternatives }, log { summary, links } (append-only; the server sets at and actor), question { text, asked_of, status: open|answered|dropped, answer }, source { title, url or media_id, authority: primary|secondary, used_for, notes }, page_note { purpose, sources, open_questions, log: [{ date, text }] } with page_id. Rules and decisions are never deleted: a changed one is superseded (add the new one with supersedes: &lt;old id&gt;); active rules are those without superseded_by. Limits: 40,000 characters per document, 4,000 per entry, 2,000 entries per kind. Every write keeps a revision (list_notebook_revisions).
+List notebook entries of one kind, paged (next_cursor): oldest first, except the log, which starts with the newest (set order to choose). Filter with `filter` (rule: area; decision: scope; question: status, asked_of; source: authority) and `page_id` (questions, sources and page notes of one Page). Active rules only unless include_superseded. Read the page_note of a Page before editing it. The notebook holds what an editor needs about the Site, on the server, for everyone with access to it (viewers read; editors and up write). It is one per Site (branches share it) and is never published. Documents (Markdown with fixed level-2 headings): brief (Purpose and audience; Languages and scope; Primary user journeys; Content authority and sources; Editorial constraints), voice (Voice and tone; Words to use and avoid; Examples), seo (Business goals and markets; Search intent and topics; Page roles and URL plan; Indexing policy; Measurement), content_plan (Page plan; Page types; Taxonomy and navigation). Entries: rule { text, area: writing|design|operations, approved_by, approved_at }, decision { date, decision, reason, scope, alternatives }, log { summary, links } (append-only; the server sets at and actor), question { text, asked_of, status: open|answered|dropped, answer }, source { title, url or media_id, authority: primary|secondary, used_for, notes }, page_note { purpose, sources, open_questions, log: [{ date, text }] } with page_id. Rules and decisions are never deleted: a changed one is superseded (add the new one with supersedes: &lt;old id&gt;); active rules are those without superseded_by. Limits: 40,000 characters per document, 4,000 per entry, 2,000 entries per kind. Every write keeps a revision (list_notebook_revisions).
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -4426,6 +4426,7 @@ List notebook entries of one kind, oldest first and paged (next_cursor). Filter 
 | `filter` | query | object | no | Equality filters on the type's filterable fields, e.g. { "status": "open" } for questions or { "area": "writing" } for rules. REST query: filter.&lt;field&gt;=&lt;value&gt;. |
 | `page_id` | query | string | no | Only entries about this Page. |
 | `include_superseded` | query | boolean | no | Include superseded rules and decisions. |
+| `order` | query | "oldest" \| "newest" | no | oldest first (the default) or newest first, the records added last at the top. |
 | `cursor` | query | string | no | next_cursor of the previous page. |
 | `limit` | query | integer | no | Records per page (default 50, at most 200). |
 
@@ -4495,7 +4496,7 @@ Put a notebook document or entry back to the value it had before revision revisi
 
 Permission: `read`
 
-List the record types of the selected Site that you may read: Core's notebook (namespace "notebook") and the record types of enabled apps. Site records are working data about the Site, a Page or a business that are never published. Each type has its JSON Schema (fields and labels), filterable and sensitive fields, who reads and writes it, whether records are superseded instead of changed, its limits, and its count, size and last change. Use it next to an app's guide (read_app_documentation) to learn what an app stores and how. For the notebook, prefer the notebook tools (read_site_instructions, read_notebook_document, list_notebook_entries).
+List the record types of the selected Site that you may read: Core's notebook (namespace "notebook") and the types each app on the Site declares, in a namespace named by the app id. Site records are working data about the Site, a Page or a business that are never published. Each type has its JSON Schema (fields and labels), filterable and sensitive fields, who reads and writes it, whether records are superseded instead of changed, its limits, and its count, size and last change; app types also name their app. `apps` lists each app with its status and guidance for agents: follow it, and its guide (read_app_documentation), before you write the app's records. The records of a disabled or uninstalled app are read_only (writable: false); an uninstalled app's records are deleted at read_only.delete_after. Use the generic record tools for app types, with the permissions each type declares. For the notebook, prefer the notebook tools (read_site_instructions, read_notebook_document, list_notebook_entries).
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -4507,7 +4508,7 @@ List the record types of the selected Site that you may read: Core's notebook (n
 
 Permission: `read`
 
-List one page of records of one type, oldest first; pass next_cursor for the next page. Sensitive fields are left out of lists (read_site_record shows them to the roles the type allows). Superseded records are left out unless include_superseded is true. Filter on the type's filterable fields with `filter`, and on the linked Page with `page_id`.
+List one page of records of one type, oldest first, or newest first with order: "newest"; pass next_cursor for the next page. Sensitive fields are left out of lists (read_site_record shows them to the roles the type allows). Superseded records are left out unless include_superseded is true. Filter on the type's filterable fields with `filter`, and on the linked Page with `page_id`.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -4516,6 +4517,7 @@ List one page of records of one type, oldest first; pass next_cursor for the nex
 | `filter` | query | object | no | Equality filters on the type's filterable fields, e.g. { "status": "open" } for questions or { "area": "writing" } for rules. REST query: filter.&lt;field&gt;=&lt;value&gt;. |
 | `page_id` | query | string | no | Only records linked to this Page. |
 | `include_superseded` | query | boolean | no |  |
+| `order` | query | "oldest" \| "newest" | no | oldest first (the default) or newest first, the records added last at the top. |
 | `cursor` | query | string | no | next_cursor of the previous page. |
 | `limit` | query | integer | no | Records per page (default 50, at most 200). |
 
@@ -4539,7 +4541,7 @@ Read one site record with its data, linked Page and who changed it last. Sensiti
 
 Permission: `write`
 
-Add a record of one type, validated against the type's JSON Schema (list_site_record_types); invalid input answers 400 with every problem and its path. Needs the write permission the type declares (editors and up for the notebook). page_id links the record to a Page where the type allows it. For types that are superseded instead of changed, `supersedes` names the record this one replaces; nothing is ever deleted. Every write keeps a revision.
+Add a record of one type, validated against the type's JSON Schema (list_site_record_types); invalid input answers 400 with every problem and its path. Needs the write permission the type declares (editors and up for the notebook and by default for app types); a disabled or uninstalled app's types refuse writes. page_id links the record to a Page where the type allows it. For types that are superseded instead of changed, `supersedes` names the record this one replaces; nothing is ever deleted. Every write keeps a revision.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |

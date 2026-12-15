@@ -11,8 +11,10 @@ the [Site notebook guide](../../guides/site-notebook/).
 
 Site records are a Site's working data: records that describe or support the
 Site but are never published. The notebook is Core's namespace of records
-(`notebook`). Apps will declare namespaces of their own; until then
-`list_site_record_types` lists only the notebook's types.
+(`notebook`). Apps on the Site can declare
+[record types](../../extensions/manifest/#site-record-types-core-03130) in a
+namespace of their own, their app id, such as the contact people a directory
+app keeps; the same tools read and write those.
 
 ## The model
 
@@ -95,8 +97,9 @@ update_notebook_document kind="voice" section="Words to use and avoid"
 
 ### `list_notebook_entries`
 
-Entries of one `kind`, oldest first, 50 per page (at most 200) with
-`next_cursor`. `filter` matches the kind's filterable fields: `area` for
+Entries of one `kind`, 50 per page (at most 200) with `next_cursor`: oldest
+first, except `log`, which starts with the newest. `order` (`oldest` or
+`newest`) chooses. `filter` matches the kind's filterable fields: `area` for
 rules, `scope` for decisions, `status` and `asked_of` for questions,
 `authority` for sources. `page_id` keeps the entries about one Page. Superseded
 rules and decisions are left out unless `include_superseded: true`.
@@ -104,7 +107,11 @@ rules and decisions are left out unless `include_superseded: true`.
 ```
 list_notebook_entries kind="question" filter={status:"open"}
 list_notebook_entries kind="page_note" page_id="about"
+list_notebook_entries kind="decision" order="newest" limit=5
 ```
+
+A newest-first page can hold fewer entries than `limit` when a filter matches
+few of them; keep following `next_cursor` until it is absent.
 
 ### `add_notebook_entry`
 
@@ -135,14 +142,23 @@ undone the same way.
 
 ### `list_site_record_types`
 
-Every record type on the Site, with its schema, shape, filterable and
-sensitive fields, permissions and limits, and how many records it holds.
+Every record type on the Site you may read, with its schema, shape,
+filterable and sensitive fields, permissions and limits, and how many records
+it holds. An app's types name the app (`app`: `id`, `name`, `status`), and
+`apps` lists each app once with its `guidance` for agents and
+`documentation_url`: follow them before writing the app's records. The types of
+a disabled or uninstalled app are `read_only` and not `writable`; an
+uninstalled app's records are deleted at `read_only.delete_after`, 30 days
+after uninstalling.
 
 ### `list_site_records`, `read_site_record`, `add_site_record`, `update_site_record`
 
 The general form of the notebook tools: they take a `namespace` and `type`
 and validate against the type's declared schema. `read_site_record` reports
 the sensitive fields your role may not read in `hidden_fields`.
+`list_site_records` lists oldest first, or newest first with
+`order: "newest"`. Writing a read-only app type answers HTTP 409 with
+`code: "record_type_read_only"`.
 
 ### `read_site_instructions`
 
@@ -152,19 +168,19 @@ instructions and editorial constraints together with the active rules, the
 
 ## Over REST
 
-| Method  | Path                                                                    | Body or query                                                                |
-| ------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `GET`   | `/notebook`                                                             | The summary `read_site_instructions` uses                                    |
-| `GET`   | `/notebook/documents/{kind}`                                            | `?section=`                                                                  |
-| `PATCH` | `/notebook/documents/{kind}`                                            | `{ section, content }` or `{ markdown }`, and optional `expected_updated_at` |
-| `GET`   | `/records`                                                              | `?namespace=`                                                                |
-| `GET`   | `/records/{namespace}/{type}`                                           | `?filter.<field>=`, `page_id`, `include_superseded`, `cursor`, `limit`       |
-| `POST`  | `/records/{namespace}/{type}`                                           | `{ data, page_id?, id?, supersedes? }`                                       |
-| `GET`   | `/records/{namespace}/{type}/{recordId}`                                |                                                                              |
-| `PATCH` | `/records/{namespace}/{type}/{recordId}`                                | `{ data?, page_id?, expected_updated_at? }`                                  |
-| `GET`   | `/records/{namespace}/{type}/{recordId}/revisions`                      | `?limit=`                                                                    |
-| `GET`   | `/records/{namespace}/{type}/{recordId}/revisions/{revisionId}`         |                                                                              |
-| `POST`  | `/records/{namespace}/{type}/{recordId}/revisions/{revisionId}/restore` |                                                                              |
+| Method  | Path                                                                    | Body or query                                                                   |
+| ------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `GET`   | `/notebook`                                                             | The summary `read_site_instructions` uses                                       |
+| `GET`   | `/notebook/documents/{kind}`                                            | `?section=`                                                                     |
+| `PATCH` | `/notebook/documents/{kind}`                                            | `{ section, content }` or `{ markdown }`, and optional `expected_updated_at`    |
+| `GET`   | `/records`                                                              | `?namespace=`                                                                   |
+| `GET`   | `/records/{namespace}/{type}`                                           | `?filter.<field>=`, `page_id`, `include_superseded`, `order`, `cursor`, `limit` |
+| `POST`  | `/records/{namespace}/{type}`                                           | `{ data, page_id?, id?, supersedes? }`                                          |
+| `GET`   | `/records/{namespace}/{type}/{recordId}`                                |                                                                                 |
+| `PATCH` | `/records/{namespace}/{type}/{recordId}`                                | `{ data?, page_id?, expected_updated_at? }`                                     |
+| `GET`   | `/records/{namespace}/{type}/{recordId}/revisions`                      | `?limit=`                                                                       |
+| `GET`   | `/records/{namespace}/{type}/{recordId}/revisions/{revisionId}`         |                                                                                 |
+| `POST`  | `/records/{namespace}/{type}/{recordId}/revisions/{revisionId}/restore` |                                                                                 |
 
 A notebook document is the record `default` of its kind, so its revisions are
 under `/records/notebook/{kind}/default/revisions`.

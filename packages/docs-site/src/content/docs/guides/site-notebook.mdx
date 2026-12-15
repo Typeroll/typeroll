@@ -66,7 +66,7 @@ under **Website**. Everyone with access to the Site sees it, viewers too.
   document after you opened it, the save is refused and nothing is lost:
   reload and apply your change again.
 - **Entries** (Rules, Decisions, Questions, Sources, Page notes, Log) are
-  listed oldest first, a page at a time; **Show more** loads the next page.
+  listed oldest first, the Log newest first, a page at a time; **Show more** loads the next page.
   Filter rules by area, questions by status or who should answer, and sources
   by authority. Questions open on the open ones.
 - **Add** opens a form with the kind's fields. A rule needs who approved it.
@@ -153,3 +153,26 @@ filterable fields, fields that hold personal data and are hidden from lists,
 and which Site roles may read and write it. `list_site_record_types` lists the
 types on a Site, and `list_site_records`, `read_site_record`,
 `add_site_record` and `update_site_record` work on any of them.
+
+### Records that apps keep
+
+From Core 0.3.130 an app installed on the Site can keep its own working data
+there as record types of its own, for example the keyword research of an SEO
+app or the contact people a directory app holds for its listings. They are
+listed under **Notebook** in the portal, below the notebook, one group per
+app, with the same lists, forms and history. Each type says who may read and
+write it; fields with personal data are hidden from those who may not read
+them.
+
+- The app reads and writes its records only with the permissions a site
+  administrator granted it. An app reads another app's records only when that
+  app shares them and the administrator allowed it, and never their personal
+  data.
+- While an app is disabled, its records can be read but not changed.
+- When an app is uninstalled, its records stay readable and in the
+  [export](../export-and-backup/) for 30 days, then they are deleted. The
+  portal shows the date. Installing the app again before then keeps them.
+- Like the notebook, app records are never published by themselves. An app
+  may use the records of its own types when it computes data for a
+  publication; see [record types](../../extensions/manifest/#site-record-types-core-03130)
+  in the manifest reference.

@@ -834,6 +834,31 @@ provider: provider_version, site: site_id, version: version_id}` using the same
 canonical encoding. Return exactly the declared sources, including empty ones.
 Counts are nonnegative integers; zero-result dependencies are meaningful.
 
+From Core 0.3.130 a provider can also read the Site records of its own
+[record types](../manifest/#site-record-types-core-03130). List them in
+`build_derivation.record_types`; each must be declared in the same manifest's
+`record_types`:
+
+```json
+{
+  "build_derivation": {
+    "input_format": "frozen_publication_v1",
+    "path": "/derive",
+    "sources": ["example.listings"],
+    "record_types": ["listing_fact"]
+  }
+}
+```
+
+The request then carries `records`, an object from type to an array of
+`{id, page_id, data, updated_at}`, and `records_digest`. Superseded records are
+left out, and so are sensitive fields unless the type lists them in
+`publishable`. Records are read when the derivation runs, so a changed record
+reaches visitors with the next publication. Only for such a provider the input
+digest also covers `records: records_digest`; every other provider's digest is
+unchanged. The notebook and other apps' records are never sent, and records
+never enter the publication's content snapshot.
+
 Requests are bounded to 8 MiB, responses to 16 MiB, with a 15-second timeout.
 At most 64 sources and 50,000 records per source are accepted. The provider must
 bound its own request handling. There are no redirects to another API origin.
