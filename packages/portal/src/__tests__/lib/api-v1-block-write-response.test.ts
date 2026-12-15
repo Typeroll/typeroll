@@ -112,6 +112,14 @@ describe('page block writes', () => {
     expect(res.body).toMatchObject({ parent_id: 'cols', slot_index: 0, position: 0, warnings: [expect.objectContaining({ code: 'unknown_style_override' })] });
   });
 
+  it('update_block warns about block CSS declarations outside any rule', async () => {
+    const token = await setup();
+    await seedPage(article());
+    const res = await call(pageRoute(), 'PATCH', pageUrl, pageParams, token, { block_id: 'left', style_overrides: { custom_css: 'color: red; padding: 4px' }, response: 'summary' });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ warnings: [expect.objectContaining({ code: 'custom_css_outside_rule', block_id: 'left', path: 'left.style_overrides.custom_css' })] });
+  });
+
   it('move_block and remove_block answer with the location', async () => {
     const token = await setup();
     await seedPage(article());
