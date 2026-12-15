@@ -115,6 +115,38 @@ export interface SiteRecordTypeDefinition {
   max_chars: number;
   /** Records of this type per Site. */
   max_records: number;
+  /**
+   * App types only: other apps on the Site may read these records (without
+   * their sensitive fields) when a site administrator granted them
+   * `site:records:shared:read`.
+   */
+  shareable?: boolean;
+  /**
+   * App types only: sensitive fields the app's own build derivation may still
+   * read, and so publish. Every other sensitive field stays out of derivation
+   * input.
+   */
+  publishable?: string[];
+  /**
+   * Set by Core, never declared: the records can be read but not changed,
+   * because the app is disabled or was uninstalled. After uninstalling they
+   * are deleted at `delete_after`.
+   */
+  read_only?: { reason: 'app_disabled' | 'app_uninstalled'; delete_after?: string };
+  /** Set by Core for app types: the app that declares the type and its guidance for agents. */
+  app?: SiteRecordAppSource;
+}
+
+/** The app behind an app's record types, as Core lists them. */
+export interface SiteRecordAppSource {
+  /** The app's extension id, which is also its namespace. */
+  id: string;
+  name: string;
+  installation_id: string;
+  status: 'enabled' | 'disabled' | 'uninstalled';
+  /** The app's public instructions for agents (its manifest `documentation.agent_instructions`). */
+  guidance?: string;
+  documentation_url?: string;
 }
 
 export interface SiteRecordError { path: string; message: string }
@@ -144,9 +176,9 @@ export type NotebookEntryKind = typeof NOTEBOOK_ENTRY_KINDS[number];
 export const NOTEBOOK_LIMITS = { document_chars: 40_000, entry_chars: 4_000, entries_per_kind: 2_000 } as const;
 
 const NOTEBOOK_PERMISSIONS: SiteRecordPermissions = { read: 'read', write: 'write' };
-const text = (description: string, maxLength: number = NOTEBOOK_LIMITS.entry_chars): SiteRecordFieldSchema => ({ type: 'string', format: 'text', maxLength, description });
-const shortText = (description: string): SiteRecordFieldSchema => text(description, 500);
-const stringList = (description: string, maxItems = 50): SiteRecordFieldSchema => ({ type: 'array', items: { type: 'string', maxLength: 1_000 }, maxItems, description });
+const text = (title: string, description: string, maxLength: number = NOTEBOOK_LIMITS.entry_chars): SiteRecordFieldSchema => ({ type: 'string', format: 'text', maxLength, title, description });
+const shortText = (title: string, description: string): SiteRecordFieldSchema => text(title, description, 500);
+const stringList = (title: string, description: string, maxItems = 50): SiteRecordFieldSchema => ({ type: 'array', items: { type: 'string', maxLength: 1_000 }, maxItems, title, description });
 
 const DOCUMENT_DESCRIPTIONS: Record<NotebookDocumentKind, [string, string]> = {
   brief: ['Brief', 'Who the Site is for, its languages and scope, the main journeys, which sources are authoritative and the editorial constraints.'],
@@ -162,7 +194,7 @@ function notebookDocument(kind: NotebookDocumentKind): SiteRecordTypeDefinition 
     description: `${description} One Markdown document with the fixed level-2 headings ${NOTEBOOK_DOCUMENT_HEADINGS[kind].map(h => `"${h}"`).join(', ')}.`,
     schema: {
       type: 'object', additionalProperties: false, required: ['markdown'],
-      properties: { markdown: { type: 'string', format: 'markdown', maxLength: NOTEBOOK_LIMITS.document_chars, description: 'The whole document as Markdown, with every fixed heading as a level-2 heading (## Heading).' } },
+      properties: { markdown: { type: 'string', format: 'markdown', maxLength: NOTEBOOK_LIMITS.document_chars, title: 'Text', description: 'The whole document as Markdown, with every fixed heading as a level-2 heading (## Heading).' } },
     },
     headings: [...NOTEBOOK_DOCUMENT_HEADINGS[kind]],
     page_link: 'none', permissions: NOTEBOOK_PERMISSIONS, history: 'editable',
@@ -186,61 +218,61 @@ export const NOTEBOOK_RECORD_TYPES: readonly SiteRecordTypeDefinition[] = [
   notebookEntry('rule', 'Rule', 'A rule the owner confirmed, with who confirmed it and when. Never deleted: a changed rule is superseded by a new one (add with supersedes). Active rules are the ones without superseded_by.', {
     type: 'object', required: ['text', 'area', 'approved_by'],
     properties: {
-      text: text('The rule, as confirmed.'),
-      area: { type: 'string', enum: ['writing', 'design', 'operations'], description: 'writing, design or operations.' },
-      approved_by: shortText('The person who confirmed the rule.'),
-      approved_at: { type: 'string', format: 'date-time', server_default: 'now', description: 'When it was confirmed. Defaults to the time it is added.' },
+      text: text('Rule', 'The rule, as confirmed.'),
+      area: { type: 'string', enum: ['writing', 'design', 'operations'], title: 'Area', description: 'writing, design or operations.' },
+      approved_by: shortText('Approved by', 'The person who confirmed the rule.'),
+      approved_at: { type: 'string', format: 'date-time', server_default: 'now', title: 'Approved at', description: 'When it was confirmed. Defaults to the time it is added.' },
     },
   }, { supersede: true, filterable: ['area'], title_field: 'text' }),
   notebookEntry('decision', 'Decision', 'A decision with its reason, scope and the alternatives considered. Never deleted: a changed decision is superseded by a new one.', {
     type: 'object', required: ['decision'],
     properties: {
-      date: { type: 'string', format: 'date', server_default: 'today', description: 'The date of the decision, YYYY-MM-DD. Defaults to today.' },
-      decision: text('What was decided.'),
-      reason: text('Why.'),
-      scope: shortText('What it applies to: the whole Site, a section, a Page, a migration.'),
-      alternatives: text('Alternatives that were considered.'),
+      date: { type: 'string', format: 'date', server_default: 'today', title: 'Date', description: 'The date of the decision, YYYY-MM-DD. Defaults to today.' },
+      decision: text('Decision', 'What was decided.'),
+      reason: text('Reason', 'Why.'),
+      scope: shortText('Scope', 'What it applies to: the whole Site, a section, a Page, a migration.'),
+      alternatives: text('Alternatives considered', 'Alternatives that were considered.'),
     },
   }, { supersede: true, filterable: ['scope'], title_field: 'decision' }),
   notebookEntry('log', 'Log entry', 'A line in the work log: what a person or an agent chose to record. Append-only; the server sets the time and the actor. Page saves are not logged automatically.', {
     type: 'object', required: ['summary'],
     properties: {
-      at: { type: 'string', format: 'date-time', readOnly: true, server_default: 'now', description: 'Set by the server.' },
-      actor: { type: 'string', readOnly: true, server_default: 'actor', description: 'Set by the server: who added the entry.' },
-      summary: text('What was done or learned.'),
-      links: stringList('Related URLs or portal paths.', 20),
+      at: { type: 'string', format: 'date-time', readOnly: true, server_default: 'now', title: 'Time', description: 'Set by the server.' },
+      actor: { type: 'string', readOnly: true, server_default: 'actor', title: 'Recorded by', description: 'Set by the server: who added the entry.' },
+      summary: text('Summary', 'What was done or learned.'),
+      links: stringList('Links', 'Related URLs or portal paths.', 20),
     },
   }, { history: 'append_only', title_field: 'summary' }),
   notebookEntry('question', 'Question', 'An open question for the owner or someone else, and its answer.', {
     type: 'object', required: ['text'],
     properties: {
-      text: text('The question.'),
-      asked_of: shortText('Who should answer.'),
-      status: { type: 'string', enum: ['open', 'answered', 'dropped'], default: 'open', description: 'open (default), answered or dropped.' },
-      answer: text('The answer.'),
+      text: text('Question', 'The question.'),
+      asked_of: shortText('Asked of', 'Who should answer.'),
+      status: { type: 'string', enum: ['open', 'answered', 'dropped'], default: 'open', title: 'Status', description: 'open (default), answered or dropped.' },
+      answer: text('Answer', 'The answer.'),
     },
   }, { filterable: ['status', 'asked_of'], title_field: 'text', page_link: 'optional' }),
   notebookEntry('source', 'Source', 'A source of facts: a URL or a media item, how authoritative it is and what it is used for.', {
     type: 'object', required: ['title'], anyOf: [{ required: ['url'] }, { required: ['media_id'] }],
     properties: {
-      title: shortText('What the source is.'),
-      url: { type: 'string', format: 'uri', maxLength: 2_000, description: 'An http(s) URL. A url or a media_id is required.' },
-      media_id: { type: 'string', format: 'id', maxLength: 128, description: 'A media item of the Site.' },
-      authority: { type: 'string', enum: ['primary', 'secondary'], description: 'primary (the owner\'s own, authoritative) or secondary.' },
-      used_for: shortText('What it is used for.'),
-      notes: text('Notes.'),
+      title: shortText('Title', 'What the source is.'),
+      url: { type: 'string', format: 'uri', maxLength: 2_000, title: 'Web address', description: 'An http(s) URL. A url or a media_id is required.' },
+      media_id: { type: 'string', format: 'id', maxLength: 128, title: 'Media item', description: 'A media item of the Site.' },
+      authority: { type: 'string', enum: ['primary', 'secondary'], title: 'Authority', description: 'primary (the owner\'s own, authoritative) or secondary.' },
+      used_for: shortText('Used for', 'What it is used for.'),
+      notes: text('Notes', 'Notes.'),
     },
   }, { filterable: ['authority'], title_field: 'title', page_link: 'optional' }),
   notebookEntry('page_note', 'Page note', 'Notes on one Page: its purpose, sources, open questions and dated log lines. Read it before editing the Page.', {
     type: 'object',
     properties: {
-      purpose: text('What the Page is for.'),
-      sources: stringList('Sources for the Page: URLs, media ids or source entry ids.'),
-      open_questions: stringList('Questions still open for the Page.'),
+      purpose: text('Purpose', 'What the Page is for.'),
+      sources: stringList('Sources', 'Sources for the Page: URLs, media ids or source entry ids.'),
+      open_questions: stringList('Open questions', 'Questions still open for the Page.'),
       log: {
-        type: 'array', maxItems: 200, description: 'Dated lines: [{ date: "YYYY-MM-DD", text }].',
+        type: 'array', maxItems: 200, title: 'Log', description: 'Dated lines: [{ date: "YYYY-MM-DD", text }].',
         items: { type: 'object', additionalProperties: false, required: ['date', 'text'], properties: {
-          date: { type: 'string', format: 'date' }, text: { type: 'string', maxLength: 1_000 },
+          date: { type: 'string', format: 'date', title: 'Date' }, text: { type: 'string', maxLength: 1_000, title: 'Text' },
         } },
       },
     },
@@ -454,6 +486,7 @@ function fieldDefinitionErrors(schema: unknown, path: string, errors: string[], 
   if (!isPlainObject(schema)) { errors.push(`${path} must be an object`); return; }
   const allowed = ['string', 'number', 'integer', 'boolean', 'array', 'object'];
   if (!allowed.includes(String(schema.type))) errors.push(`${path}.type must be one of ${allowed.join(', ')}`);
+  if (schema.title !== undefined && (typeof schema.title !== 'string' || schema.title.length > 120)) errors.push(`${path}.title must be text of at most 120 characters`);
   if (schema.enum !== undefined && (!Array.isArray(schema.enum) || schema.enum.some(item => typeof item !== 'string'))) errors.push(`${path}.enum must be a list of strings`);
   if (schema.server_default !== undefined && !['now', 'today', 'actor'].includes(String(schema.server_default))) errors.push(`${path}.server_default must be now, today or actor`);
   if (schema.format !== undefined && !['markdown', 'text', 'date', 'date-time', 'uri', 'id'].includes(String(schema.format))) errors.push(`${path}.format is not supported`);
@@ -521,6 +554,12 @@ export function validateSiteRecordTypeDefinition(definition: unknown): string[] 
     if (d.title_field === key) errors.push(`sensitive field ${key} cannot be the title_field`);
   }
   if (d.title_field !== undefined && !names.includes(d.title_field)) errors.push('title_field is not in the schema');
+  if (d.shareable !== undefined && typeof d.shareable !== 'boolean') errors.push('shareable must be true or false');
+  if (d.publishable !== undefined && !Array.isArray(d.publishable)) errors.push('publishable must be a list of sensitive fields');
+  for (const key of Array.isArray(d.publishable) ? d.publishable : []) {
+    if (!(d.sensitive ?? []).includes(key)) errors.push(`publishable field ${String(key)} must be one of the sensitive fields`);
+  }
+  if (d.namespace === NOTEBOOK_NAMESPACE && (d.shareable !== undefined || d.publishable !== undefined)) errors.push('shareable and publishable are for app types');
   if (d.shape === 'document') {
     if (d.max_records !== 1) errors.push('a document type holds one record (max_records 1)');
     if (!Array.isArray(d.headings) || !d.headings.length || d.headings.some(h => typeof h !== 'string' || !h.trim())) errors.push('a document type needs its headings');

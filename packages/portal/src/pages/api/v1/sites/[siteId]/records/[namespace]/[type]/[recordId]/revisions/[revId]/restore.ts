@@ -22,7 +22,7 @@ export const POST: APIRoute = async ({ request, params }) => {
   const revId = pathParam(params.revId);
   if (!id || !revId) return apiError('Missing recordId or revId', 400, ctx);
   try {
-    const record = await restoreSiteRecordRevision(ctx, definition, apiRecordCaller(ctx), id, revId);
+    const record = await restoreSiteRecordRevision(ctx, definition, apiRecordCaller(ctx, definition), id, revId);
     return apiResponse(ctx, { record, restored_revision: revId }, 200, { restored_revision: revId });
   } catch (error) { return recordFailure(error, ctx); }
 };

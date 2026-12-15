@@ -8,7 +8,7 @@ import { NOTEBOOK_NAMESPACE } from '@typeroll/shared';
 import SiteRecordDocument from './SiteRecordDocument';
 import SiteRecordList from './SiteRecordList';
 import { answerAction } from './NotebookQuestions';
-import { kindCopy, type PageOption, type RecordTypeView } from './site-records-model';
+import { appRecordNote, kindCopy, listsNewestFirst, type PageOption, type RecordTypeView } from './site-records-model';
 import './SiteRecords.css';
 
 export interface NotebookProps {
@@ -27,11 +27,13 @@ export default function Notebook({ siteId, view, pages }: NotebookProps) {
   return (
     <div className="records records-notebook" data-notebook-kind={definition.type}>
       <p className="records-intro">{copy.intro}</p>
-      {!view.writable && <p className="records-muted records-note" data-notebook-read-only>You can read the notebook. Editors and administrators change it.</p>}
+      {definition.app && <p className="records-muted records-note" data-app-records={definition.app.id}>{appRecordNote(definition)}</p>}
+      {!view.writable && !definition.read_only && <p className="records-muted records-note" data-notebook-read-only>You can read {definition.app ? 'these records' : 'the notebook'}. Editors and administrators change {definition.app ? 'them' : 'it'}.</p>}
       {definition.shape === 'document'
         ? <SiteRecordDocument siteId={siteId} view={view} />
         : <SiteRecordList siteId={siteId} view={view} pages={pages} pageHref={pageHref}
           initialFilters={isQuestion ? { status: 'open' } : undefined}
+          order={listsNewestFirst(definition) ? 'newest' : 'oldest'}
           actions={isQuestion ? answerAction(siteId, view) : []} />}
     </div>
   );

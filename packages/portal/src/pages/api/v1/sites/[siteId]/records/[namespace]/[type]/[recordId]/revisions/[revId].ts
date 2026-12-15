@@ -7,7 +7,7 @@ import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../../../../../lib/api-auth';
 import { pathParam } from '../../../../../../../../../../lib/path-param';
 import { readSiteRecordRevision } from '../../../../../../../../../../lib/site-records/store';
-import { recordFailure, routeRecordType } from '../../../../../../../../../../lib/site-records/api';
+import { recordFailure, recordReader, routeRecordType } from '../../../../../../../../../../lib/site-records/api';
 
 export const GET: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -19,7 +19,7 @@ export const GET: APIRoute = async ({ request, params }) => {
   const revId = pathParam(params.revId);
   if (!id || !revId) return apiError('Missing recordId or revId', 400, ctx);
   try {
-    const revision = await readSiteRecordRevision(ctx, definition, ctx.permission, id, revId);
+    const revision = await readSiteRecordRevision(ctx, definition, recordReader(ctx, definition), id, revId);
     if (!revision) return apiError('Revision not found', 404, ctx, { code: 'revision_not_found' });
     return apiResponse(ctx, { revision });
   } catch (error) { return recordFailure(error, ctx); }

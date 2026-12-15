@@ -1,7 +1,7 @@
 // Site records and the Site notebook. Records are working data about a Site
 // that is never published: Core's `notebook` namespace (documents and
-// entries an editor's agent reads and writes) and, later, the record types
-// of enabled apps. They belong to the Site, not to a version, so these tools
+// entries an editor's agent reads and writes) and the record types the apps
+// on the Site declare in their manifests, each app in its own namespace. They belong to the Site, not to a version, so these tools
 // take no `version`. The generic tools map onto
 // /api/v1/sites/{siteId}/records; the notebook tools onto the same routes
 // with the namespace `notebook`, plus /notebook/documents/{kind} for
@@ -31,14 +31,16 @@ const recordId = z.string().min(1).max(64).describe('The record id.');
 const filterParam = z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional().describe('Equality filters on the type\'s filterable fields, e.g. { "status": "open" } for questions or { "area": "writing" } for rules. REST query: filter.<field>=<value>.');
 const cursorParam = z.string().max(100).optional().describe('next_cursor of the previous page.');
 const limitParam = z.number().int().min(1).max(200).optional().describe('Records per page (default 50, at most 200).');
+const orderParam = z.enum(['oldest', 'newest']).optional().describe('oldest first (the default) or newest first, the records added last at the top.');
 const expectedUpdatedAt = z.string().max(64).optional().describe('updated_at as you read it: a change made in between is refused with 409 instead of overwritten.');
 
 const seg = (value: string) => encodeURIComponent(value);
 
-function listQuery(args: { filter?: Record<string, string | number | boolean>; page_id?: string; include_superseded?: boolean; cursor?: string; limit?: number }): Record<string, string | number | undefined> {
+function listQuery(args: { filter?: Record<string, string | number | boolean>; page_id?: string; include_superseded?: boolean; cursor?: string; limit?: number; order?: 'oldest' | 'newest' }): Record<string, string | number | undefined> {
   const query: Record<string, string | number | undefined> = {
     page_id: args.page_id, cursor: args.cursor, limit: args.limit,
     include_superseded: args.include_superseded ? 'true' : undefined,
+    order: args.order === 'newest' ? 'newest' : undefined,
   };
   for (const [field, value] of Object.entries(args.filter ?? {})) query[`filter.${field}`] = String(value);
   return query;
@@ -54,7 +56,8 @@ function recordFailure(error: unknown, readAgain: string): ToolResult {
         ...(body?.details?.errors ? { errors: body.details.errors } : {}),
         hint: error.status === 409 && body?.code === 'record_changed' ? `Someone changed it after you read it. ${readAgain} and reapply your change.`
           : error.status === 409 && body?.code === 'record_append_only' ? 'Log entries are never changed: add a new one.'
-            : 'Fix each listed path and send the change again.',
+            : error.status === 409 && body?.code === 'record_type_read_only' ? 'The app that keeps these records is disabled or uninstalled: they can be read, not changed.'
+              : 'Fix each listed path and send the change again.',
       }, null, 2) }],
       isError: true,
     };
@@ -66,18 +69,19 @@ export const siteRecordTools: ToolDef[] = [
   {
     name: 'list_site_record_types',
     description:
-      'List the record types of the selected Site that you may read: Core\'s notebook (namespace "notebook") and the record types of enabled apps. Site records are working data about the Site, a Page or a business that are never published. ' +
-      'Each type has its JSON Schema (fields and labels), filterable and sensitive fields, who reads and writes it, whether records are superseded instead of changed, its limits, and its count, size and last change. ' +
-      'Use it next to an app\'s guide (read_app_documentation) to learn what an app stores and how. For the notebook, prefer the notebook tools (read_site_instructions, read_notebook_document, list_notebook_entries).',
+      'List the record types of the selected Site that you may read: Core\'s notebook (namespace "notebook") and the types each app on the Site declares, in a namespace named by the app id. Site records are working data about the Site, a Page or a business that are never published. ' +
+      'Each type has its JSON Schema (fields and labels), filterable and sensitive fields, who reads and writes it, whether records are superseded instead of changed, its limits, and its count, size and last change; app types also name their app. ' +
+      '`apps` lists each app with its status and guidance for agents: follow it, and its guide (read_app_documentation), before you write the app\'s records. The records of a disabled or uninstalled app are read_only (writable: false); an uninstalled app\'s records are deleted at read_only.delete_after. ' +
+      'Use the generic record tools for app types, with the permissions each type declares. For the notebook, prefer the notebook tools (read_site_instructions, read_notebook_document, list_notebook_entries).',
     inputSchema: { namespace: z.string().max(128).optional().describe('Only this namespace, e.g. "notebook".') },
     handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.get(siteId, 'records', { namespace: args.namespace }))),
   },
   {
     name: 'list_site_records',
     description:
-      'List one page of records of one type, oldest first; pass next_cursor for the next page. Sensitive fields are left out of lists (read_site_record shows them to the roles the type allows). ' +
+      'List one page of records of one type, oldest first, or newest first with order: "newest"; pass next_cursor for the next page. Sensitive fields are left out of lists (read_site_record shows them to the roles the type allows). ' +
       'Superseded records are left out unless include_superseded is true. Filter on the type\'s filterable fields with `filter`, and on the linked Page with `page_id`.',
-    inputSchema: { namespace: namespaceParam, type: typeParam, filter: filterParam, page_id: z.string().max(128).optional().describe('Only records linked to this Page.'), include_superseded: z.boolean().optional(), cursor: cursorParam, limit: limitParam },
+    inputSchema: { namespace: namespaceParam, type: typeParam, filter: filterParam, page_id: z.string().max(128).optional().describe('Only records linked to this Page.'), include_superseded: z.boolean().optional(), order: orderParam, cursor: cursorParam, limit: limitParam },
     handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.get(siteId, `records/${seg(args.namespace)}/${seg(args.type)}`, listQuery(args)))),
   },
   {
@@ -89,7 +93,7 @@ export const siteRecordTools: ToolDef[] = [
   {
     name: 'add_site_record',
     description:
-      'Add a record of one type, validated against the type\'s JSON Schema (list_site_record_types); invalid input answers 400 with every problem and its path. Needs the write permission the type declares (editors and up for the notebook). ' +
+      'Add a record of one type, validated against the type\'s JSON Schema (list_site_record_types); invalid input answers 400 with every problem and its path. Needs the write permission the type declares (editors and up for the notebook and by default for app types); a disabled or uninstalled app\'s types refuse writes. ' +
       'page_id links the record to a Page where the type allows it. For types that are superseded instead of changed, `supersedes` names the record this one replaces; nothing is ever deleted. Every write keeps a revision.',
     inputSchema: {
       namespace: namespaceParam, type: typeParam,
@@ -137,10 +141,10 @@ export const notebookTools: ToolDef[] = [
   {
     name: 'list_notebook_entries',
     description:
-      'List notebook entries of one kind, oldest first and paged (next_cursor). Filter with `filter` (rule: area; decision: scope; question: status, asked_of; source: authority) and `page_id` (questions, sources and page notes of one Page). ' +
+      'List notebook entries of one kind, paged (next_cursor): oldest first, except the log, which starts with the newest (set order to choose). Filter with `filter` (rule: area; decision: scope; question: status, asked_of; source: authority) and `page_id` (questions, sources and page notes of one Page). ' +
       'Active rules only unless include_superseded. Read the page_note of a Page before editing it. ' + NOTEBOOK_MODEL,
-    inputSchema: { kind: entryKind, filter: filterParam, page_id: z.string().max(128).optional().describe('Only entries about this Page.'), include_superseded: z.boolean().optional().describe('Include superseded rules and decisions.'), cursor: cursorParam, limit: limitParam },
-    handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.get(siteId, `records/notebook/${seg(args.kind)}`, listQuery(args)))),
+    inputSchema: { kind: entryKind, filter: filterParam, page_id: z.string().max(128).optional().describe('Only entries about this Page.'), include_superseded: z.boolean().optional().describe('Include superseded rules and decisions.'), order: orderParam, cursor: cursorParam, limit: limitParam },
+    handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.get(siteId, `records/notebook/${seg(args.kind)}`, listQuery({ ...args, order: args.order ?? (args.kind === 'log' ? 'newest' : 'oldest') })))),
   },
   {
     name: 'update_notebook_document',

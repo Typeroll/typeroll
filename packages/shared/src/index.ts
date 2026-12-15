@@ -134,3 +134,4 @@ export * from './page-markdown.js';
 export * from './llms-text.js';
 export * from './page-body-starters.js';
 export * from './site-records.js';
+export * from './extension-record-types.js';

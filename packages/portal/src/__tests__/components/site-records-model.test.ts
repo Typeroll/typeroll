@@ -44,7 +44,7 @@ describe('forms from a declaration', () => {
     expect(formFields(type('decision')).map(field => field.name)).not.toContain('superseded_by');
     const note = formFields(type('page_note'));
     expect(note.map(field => [field.name, field.control])).toEqual([['purpose', 'textarea'], ['sources', 'lines'], ['open_questions', 'lines'], ['log', 'objects']]);
-    expect(formFields(type('source')).find(field => field.name === 'url')?.hint).toBe('Give a URL or a media ID.');
+    expect(formFields(type('source')).find(field => field.name === 'url')?.hint).toBe('Give a web address or a media item.');
     expect(formFields(contacts).map(field => field.control)).toEqual(['text', 'text', 'checkbox', 'select', 'number']);
     // A sensitive field the person cannot see is kept out of an edit.
     expect(formFields(contacts, ['phone']).map(field => field.name)).not.toContain('phone');

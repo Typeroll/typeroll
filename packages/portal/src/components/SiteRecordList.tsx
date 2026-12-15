@@ -55,11 +55,13 @@ export interface SiteRecordListProps {
   compact?: boolean;
   /** Link to a record's Page in the editor. */
   pageHref?: (pageId: string) => string;
+  /** `newest` lists the records added last first (the log); `oldest` by default. */
+  order?: 'oldest' | 'newest';
 }
 
 type Panel = { id: string; kind: 'details' | 'edit' | 'supersede' | 'history' | `action:${number}` };
 
-export default function SiteRecordList({ siteId, view, pageId, pages, fixedFilters, initialFilters, pageSize = 20, actions = [], addInitial, addLabel, title, emptyText, headingLevel = 3, compact = false, pageHref }: SiteRecordListProps) {
+export default function SiteRecordList({ siteId, view, pageId, pages, fixedFilters, initialFilters, pageSize = 20, actions = [], addInitial, addLabel, title, emptyText, headingLevel = 3, compact = false, pageHref, order = 'oldest' }: SiteRecordListProps) {
   const { definition } = view;
   const listId = useId();
   const filters = listFilters(definition).filter(filter => !fixedFilters || !(filter.field in fixedFilters));
@@ -81,7 +83,7 @@ export default function SiteRecordList({ siteId, view, pageId, pages, fixedFilte
   async function load(next: string | null) {
     const ticket = ++request.current;
     setLoading(true);
-    const query = listQuery({ filters: { ...chosen, ...fixedFilters }, pageId: pageId ?? null, includeSuperseded, cursor: next, limit: pageSize });
+    const query = listQuery({ filters: { ...chosen, ...fixedFilters }, pageId: pageId ?? null, includeSuperseded, cursor: next, limit: pageSize, order });
     const result = await recordRequest<{ records: RecordItem[]; next_cursor: string | null }>(`${recordsApi(siteId, definition)}${query}`);
     if (ticket !== request.current) return;
     setLoading(false);
@@ -90,7 +92,9 @@ export default function SiteRecordList({ siteId, view, pageId, pages, fixedFilte
     setRecords(current => next ? [...current, ...result.body.records] : result.body.records);
     setCursor(result.body.next_cursor);
   }
-  useEffect(() => { setPanel(null); void load(null); }, [siteId, definition.namespace, definition.type, pageId, includeSuperseded, JSON.stringify(chosen), JSON.stringify(fixedFilters ?? {})]);
+  useEffect(() => { setPanel(null); void load(null); }, [siteId, definition.namespace, definition.type, pageId, includeSuperseded, order, JSON.stringify(chosen), JSON.stringify(fixedFilters ?? {})]);
+  /** A new record joins the list where the order puts it. */
+  const withAdded = (current: RecordItem[], record: RecordItem) => order === 'newest' ? [record, ...current] : [...current, record];
 
   const replace = (record: RecordItem) => {
     setRecords(current => current.map(item => item.id === record.id ? record : item));
@@ -132,7 +136,7 @@ export default function SiteRecordList({ siteId, view, pageId, pages, fixedFilte
         <div className="records-panel">
           <SiteRecordForm siteId={siteId} view={view} mode="add" pageId={pageId} pages={pages} initial={{ ...addInitial }}
             onCancel={() => setAdding(false)}
-            onSaved={record => { setAdding(false); setStatus(`${definition.label} added.`); if (matchesFixed(record)) setRecords(current => [...current, record]); }} />
+            onSaved={record => { setAdding(false); setStatus(`${definition.label} added.`); if (matchesFixed(record)) setRecords(current => withAdded(current, record)); }} />
         </div>
       )}
       {(filters.length > 0 || definition.supersede) && !compact && (
@@ -202,7 +206,7 @@ export default function SiteRecordList({ siteId, view, pageId, pages, fixedFilte
                     onSaved={saved => {
                       setPanel(null);
                       setStatus(`${definition.label} superseded.`);
-                      setRecords(current => [...current.flatMap(item => item.id !== record.id ? [item] : includeSuperseded ? [{ ...item, data: { ...item.data, superseded_by: saved.id } }] : []), saved]);
+                      setRecords(current => withAdded(current.flatMap(item => item.id !== record.id ? [item] : includeSuperseded ? [{ ...item, data: { ...item.data, superseded_by: saved.id } }] : []), saved));
                     }} />
                 </div>
               )}

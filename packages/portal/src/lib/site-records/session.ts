@@ -60,7 +60,7 @@ function filterValue(definition: SiteRecordTypeDefinition, field: string, raw: s
   return raw;
 }
 
-/** List options from a query string, as the v1 list reads them: `filter.<field>=`, `page_id`, `include_superseded`, `cursor`, `limit`. */
+/** List options from a query string, as the v1 list reads them: `filter.<field>=`, `page_id`, `include_superseded`, `cursor`, `limit`, `order`. */
 export function listOptionsFromQuery(definition: SiteRecordTypeDefinition, query: URLSearchParams): ListRecordsOptions {
   const filters: Record<string, string | number | boolean> = {};
   for (const [key, value] of query) if (key.startsWith('filter.')) filters[key.slice(7)] = filterValue(definition, key.slice(7), value);
@@ -70,5 +70,6 @@ export function listOptionsFromQuery(definition: SiteRecordTypeDefinition, query
     include_superseded: query.get('include_superseded') === 'true',
     ...(query.get('cursor') ? { cursor: query.get('cursor')! } : {}),
     ...(query.get('limit') ? { limit: Number(query.get('limit')) || 50 } : {}),
+    ...(query.get('order') ? { order: query.get('order') as 'oldest' | 'newest' } : {}),
   };
 }

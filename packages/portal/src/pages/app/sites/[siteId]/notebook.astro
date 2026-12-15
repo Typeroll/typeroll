@@ -1,9 +1,11 @@
 ---
 // The Site's notebook: its brief, voice, SEO strategy and content plan, and
-// its rules, decisions, questions, sources, Page notes and log. One kind is
-// on screen at a time (?kind=), and its records are read a page at a time
-// by the island, never the whole notebook at once. Everyone with access to
-// the Site reads it; editors and up change it. Never published.
+// its rules, decisions, questions, sources, Page notes and log, followed by
+// the record types of the apps on the Site (?namespace=<app id>&kind=), with
+// the same generic list and form. One kind is on screen at a time, and its
+// records are read a page at a time by the island, never all at once.
+// Everyone with access to the Site reads the notebook; editors and up change
+// it. Never published.
 import AppLayout from '../../../../layouts/AppLayout.astro';
 import Notebook from '../../../../components/Notebook.tsx';
 import { loadSiteContext } from '../../../../lib/access';
@@ -20,30 +22,43 @@ const { site, versionId, owner_org_id: orgId, permission } = ctx;
 const siteId = site.id;
 const scope = { orgId, siteId };
 
-const definitions = (await siteRecordTypes(scope)).filter(definition => definition.namespace === NOTEBOOK_NAMESPACE && siteRecordPermits(permission, definition.permissions.read));
-const index = await readNamespaceIndex(scope, NOTEBOOK_NAMESPACE);
+const readable = (await siteRecordTypes(scope)).filter(definition => siteRecordPermits(permission, definition.permissions.read));
+const definitions = readable.filter(definition => definition.namespace === NOTEBOOK_NAMESPACE);
+// The apps' types, grouped per app in the order the Site lists them.
+const appTypes = readable.filter(definition => definition.namespace !== NOTEBOOK_NAMESPACE);
+const apps = [...new Set(appTypes.map(definition => definition.namespace))];
+const indexes = new Map(await Promise.all([NOTEBOOK_NAMESPACE, ...apps].map(async namespace => [namespace, await readNamespaceIndex(scope, namespace)] as const)));
 const requested = Astro.url.searchParams.get('kind');
-const active = definitions.find(definition => definition.type === requested) ?? definitions[0]!;
+const requestedNamespace = Astro.url.searchParams.get('namespace') ?? NOTEBOOK_NAMESPACE;
+const active = readable.find(definition => definition.namespace === requestedNamespace && definition.type === requested) ?? definitions[0]!;
 const view = recordTypeView(active, permission);
 // Pages only for a kind that names one: to choose it in the form and to name it in the list.
 const pages = active.page_link === 'none' ? undefined : (await vstore.pages(orgId, siteId, versionId))
   .map(page => ({ id: page.id, title: page.title, path: page.path || (page.slug ? `/${page.slug}` : '/') }))
   .sort((a, b) => a.title.localeCompare(b.title));
 
+const appStatus = (definition: (typeof appTypes)[number]) => definition.read_only?.reason === 'app_uninstalled' ? ' (uninstalled)' : definition.read_only ? ' (disabled)' : '';
 const groups = [
   { id: 'documents', label: 'Documents', items: definitions.filter(definition => definition.shape === 'document') },
   { id: 'entries', label: 'Entries', items: definitions.filter(definition => definition.shape === 'entry') },
+  ...apps.map((namespace, position) => {
+    const items = appTypes.filter(definition => definition.namespace === namespace);
+    return { id: `app-${position}`, label: `${items[0]!.app?.name ?? namespace}${appStatus(items[0]!)}`, items, namespace };
+  }),
 ];
-const href = (kind: string) => `/app/sites/${encodeURIComponent(siteId)}/notebook?kind=${encodeURIComponent(kind)}`;
+const href = (definition: { namespace: string; type: string }) => definition.namespace === NOTEBOOK_NAMESPACE
+  ? `/app/sites/${encodeURIComponent(siteId)}/notebook?kind=${encodeURIComponent(definition.type)}`
+  : `/app/sites/${encodeURIComponent(siteId)}/notebook?namespace=${encodeURIComponent(definition.namespace)}&kind=${encodeURIComponent(definition.type)}`;
 const copy = kindCopy(active);
 Astro.response.headers.set('Cache-Control', 'private, no-store');
 ---
-<AppLayout title={`${copy.title} — Notebook — ${site.name}`} siteId={siteId}>
+<AppLayout title={`${copy.title} — ${active.app ? `${active.app.name} — ` : ''}Notebook — ${site.name}`} siteId={siteId}>
   <div class="app-header">
     <div>
       <h1>Notebook</h1>
       <p class="muted text-sm" style="max-width: 720px;">
         What people and agents need to work on <strong>{site.name}</strong>: who it is for, how it sounds, the rules the owner confirmed, what was decided and where the facts come from. The notebook belongs to the Site, is shared by all its versions and is never published.
+        {apps.length > 0 && ' Apps on the Site keep their own records here too.'}
       </p>
     </div>
   </div>
@@ -54,10 +69,11 @@ Astro.response.headers.set('Cache-Control', 'private, no-store');
         <div class="notebook-nav__group" role="group" aria-labelledby={`notebook-nav-${group.id}`}>
           <span class="notebook-nav__label" id={`notebook-nav-${group.id}`}>{group.label}</span>
           {group.items.map(definition => {
-            const stats = index.types[definition.type];
+            const stats = indexes.get(definition.namespace)?.types[definition.type];
             const count = definition.shape === 'entry' ? stats?.count ?? 0 : null;
+            const current = definition.type === active.type && definition.namespace === active.namespace;
             return (
-              <a href={href(definition.type)} aria-current={definition.type === active.type ? 'page' : undefined} data-notebook-nav={definition.type}>
+              <a href={href(definition)} aria-current={current ? 'page' : undefined} data-notebook-nav={definition.type} data-notebook-namespace={definition.namespace}>
                 <span>{kindCopy(definition).title}</span>
                 {count !== null && <span class="notebook-nav__count" aria-label={`${count} ${count === 1 ? 'entry' : 'entries'}`}>{count}</span>}
                 {definition.shape === 'document' && !stats && <span class="notebook-nav__count">empty</span>}

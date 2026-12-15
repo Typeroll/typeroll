@@ -11,7 +11,7 @@ import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../../../lib/api-auth';
 import { pathParam } from '../../../../../../../../lib/path-param';
 import { readSiteRecord, updateSiteRecord } from '../../../../../../../../lib/site-records/store';
-import { apiRecordCaller, auditBody, jsonObject, recordFailure, routeRecordType } from '../../../../../../../../lib/site-records/api';
+import { apiRecordCaller, auditBody, jsonObject, recordFailure, recordReader, routeRecordType } from '../../../../../../../../lib/site-records/api';
 
 export const GET: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -22,7 +22,7 @@ export const GET: APIRoute = async ({ request, params }) => {
   const id = pathParam(params.recordId);
   if (!id) return apiError('Missing recordId', 400, ctx);
   try {
-    const record = await readSiteRecord(ctx, definition, ctx.permission, id);
+    const record = await readSiteRecord(ctx, definition, recordReader(ctx, definition), id);
     if (!record) return apiError(`No ${definition.label.toLowerCase()} ${id} on this Site.`, 404, ctx, { code: 'record_not_found' });
     return apiResponse(ctx, { record });
   } catch (error) { return recordFailure(error, ctx); }
@@ -41,7 +41,7 @@ export const PATCH: APIRoute = async ({ request, params }) => {
   const unknown = Object.keys(body).filter(key => !['data', 'page_id', 'expected_updated_at'].includes(key));
   if (unknown.length) return apiError(`Unknown fields: ${unknown.join(', ')}. Send { data?, page_id?, expected_updated_at? }.`, 400, ctx);
   try {
-    const record = await updateSiteRecord(ctx, definition, apiRecordCaller(ctx), id, {
+    const record = await updateSiteRecord(ctx, definition, apiRecordCaller(ctx, definition), id, {
       data: body.data, page_id: body.page_id,
       ...(typeof body.expected_updated_at === 'string' ? { expected_updated_at: body.expected_updated_at } : {}),
     });

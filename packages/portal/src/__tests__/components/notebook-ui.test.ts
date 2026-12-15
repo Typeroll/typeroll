@@ -89,7 +89,7 @@ describe('rules in the Notebook area', () => {
     routes.push([/\/records\/notebook\/rule$/, 'POST', (_url, body) => reply(201, { record: record('r2', { ...body.data, approved_at: '2026-12-15T10:00:00.000Z' }) })]);
     await mount(notebook('rule', 'write'));
     await click(button('Add rule'));
-    type_(field('Text'), 'Write prices with VAT');
+    type_(field('Rule'), 'Write prices with VAT');
     type_(field('Area'), 'writing');
     await click(button('Add rule', container.querySelector('form')!));
     expect(calls('POST')).toHaveLength(0);
@@ -103,7 +103,7 @@ describe('rules in the Notebook area', () => {
     // Editors correct a rule, or supersede it: the form starts with the old text and names the record it replaces.
     expect(button('Edit', container.querySelector('[data-record-id="r1"]')!)).toBeDefined();
     await click(button('Supersede', container.querySelector('[data-record-id="r1"]')!));
-    expect((field('Text') as HTMLTextAreaElement).value).toBe('Never promise delivery dates');
+    expect((field('Rule') as HTMLTextAreaElement).value).toBe('Never promise delivery dates');
     await click(button('Supersede rule'));
     expect(calls('POST')[1]?.body).toMatchObject({ supersedes: 'r1', data: { text: 'Never promise delivery dates', approved_by: 'Anna Berg' } });
   });
@@ -179,7 +179,7 @@ describe('the Page notes in the editor', () => {
     // No Page picker: the Page is fixed.
     await click(button('Ask a question'));
     expect(container.querySelector('[data-record-form="question"] select option[value=""]')?.textContent).not.toBe('The whole Site');
-    type_(field('Text'), 'Is the menu the same on Sundays?');
+    type_(field('Question'), 'Is the menu the same on Sundays?');
     await click(button('Add question', container.querySelector('[data-record-form="question"]')!));
     expect(calls('POST')[0]).toEqual({ url: '/api/sites/bistro/records/notebook/question', body: { data: { text: 'Is the menu the same on Sundays?', status: 'open' }, page_id: 'lunch' } });
     expect(container.querySelector('[data-record-id="q9"]')).not.toBeNull();

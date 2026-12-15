@@ -1,6 +1,7 @@
 import type { FieldDefinition, SharePermission } from './types.js';
 import type { SiteCapability } from './site-members.js';
 import { isPublicUrlHost } from './network-address.js';
+import { validateExtensionRecordTypes, type ExtensionRecordTypeDeclaration } from './extension-record-types.js';
 
 export {
   classifyIpAddress,
@@ -86,7 +87,13 @@ export type ExtensionScope =
   | 'snippets:write'
   | 'collection:read'
   | 'collection:write'
-  | 'site:handover';
+  | 'site:handover'
+  | 'site:notebook:read'
+  | 'site:notebook:write'
+  | 'site:records:read'
+  | 'site:records:write'
+  | 'site:records:sensitive:read'
+  | 'site:records:shared:read';
 
 export interface ExtensionScopeDefinition {
   scope: ExtensionScope;
@@ -120,6 +127,12 @@ export const EXTENSION_SCOPE_REGISTRY: Readonly<Record<ExtensionScope, Extension
   'collection:read': { scope: 'collection:read', minimum_permission: 'read', sensitive: false, description: 'List and read the entries of the organization collection the site belongs to.' },
   'collection:write': { scope: 'collection:write', minimum_permission: 'write', sensitive: true, description: 'Add ready-made entries to the organization collection, and change or remove the entries this app added.' },
   'site:handover': { scope: 'site:handover', minimum_permission: 'admin', sensitive: true, description: 'Read the site settings and hand the site over to a client: write its handover (checklist, start page and structure lock) and nothing else in the settings.' },
+  'site:notebook:read': { scope: 'site:notebook:read', minimum_permission: 'read', sensitive: false, description: 'Read the Site notebook: its brief, voice, SEO strategy, content plan, rules, decisions, questions, sources, Page notes and log.' },
+  'site:notebook:write': { scope: 'site:notebook:write', minimum_permission: 'write', sensitive: true, description: 'Change the Site notebook as an editor does: write its documents and add or change its entries.' },
+  'site:records:read': { scope: 'site:records:read', minimum_permission: 'read', sensitive: false, description: 'Read this app\'s own Site records, without the fields its record types mark sensitive unless their sensitive_read allows it.' },
+  'site:records:write': { scope: 'site:records:write', minimum_permission: 'write', sensitive: true, description: 'Add and change this app\'s own Site records.' },
+  'site:records:sensitive:read': { scope: 'site:records:sensitive:read', minimum_permission: 'admin', sensitive: true, description: 'Read the sensitive fields (personal data) of this app\'s own Site records.' },
+  'site:records:shared:read': { scope: 'site:records:shared:read', minimum_permission: 'read', sensitive: false, description: 'Read the record types other apps on this Site declare shareable, without their sensitive fields.' },
   'page_handoff:read': { scope: 'page_handoff:read', minimum_permission: 'read', sensitive: true, description: 'In the visitor\'s browser, receive the values typed into a navigation form that sent the visitor to the component\'s page, when the page author binds that form to the component.' },
 };
 
@@ -357,7 +370,19 @@ export interface ExtensionManifest {
     sources: string[];
     /** When true, a failure fails the publication and the live site keeps serving. */
     required?: boolean;
+    /**
+     * Record types of this app's own namespace (`record_types`) whose records
+     * the derivation reads: they arrive in its input as `records`, without
+     * sensitive fields unless the type lists them as `publishable`.
+     */
+    record_types?: string[];
   };
+  /**
+   * Site records this app stores in Core, in its own namespace (its id):
+   * working data about the Site that is never published, with a generic list
+   * and form in the portal and the generic record tools for agents.
+   */
+  record_types?: ExtensionRecordTypeDeclaration[];
   events?: {
     subscriptions: ExtensionLifecycleEvent[];
     webhook_url?: string;
@@ -444,6 +469,10 @@ export interface ExtensionInstallation {
   installed_at: string;
   updated_at: string;
   disabled_at?: string;
+  /** When the app was uninstalled (status `revoked`): its Site records are read-only for 30 days from then, then deleted. */
+  revoked_at?: string;
+  /** When the uninstalled app's Site records were deleted. */
+  records_deleted_at?: string;
   last_health_at?: string;
   last_health_status?: 'healthy' | 'degraded' | 'unavailable';
   previous_version?: string;
@@ -808,7 +837,7 @@ export function validateExtensionManifest(input: unknown): ExtensionManifestVali
   rejectUnknown(manifest, [
     'schema_version', 'id', 'name', 'version', 'runtime_compatibility', 'distribution',
     'developer', 'permissions', 'auth', 'config_schema', 'frontend', 'admin',
-    'api', 'events', 'data_handling', 'documentation', 'activation_policy', 'build_derivation', 'forms', 'contract', 'invocations',
+    'api', 'events', 'data_handling', 'documentation', 'activation_policy', 'build_derivation', 'forms', 'contract', 'invocations', 'record_types',
   ], 'manifest', errors);
   // App contracts: who may publish one is a host decision (trusted developers), checked by the registry.
   const contract = manifest.contract !== undefined;
@@ -874,7 +903,15 @@ export function validateExtensionManifest(input: unknown): ExtensionManifestVali
   }
   if (manifest.build_derivation !== undefined) {
     const derivation = asRecord(manifest.build_derivation, 'build_derivation', errors);
-    rejectUnknown(derivation, ['input_format', 'path', 'sources', 'required'], 'build_derivation', errors);
+    rejectUnknown(derivation, ['input_format', 'path', 'sources', 'required', 'record_types'], 'build_derivation', errors);
+    if (derivation.record_types !== undefined) {
+      const declared = new Set(Array.isArray(manifest.record_types) ? manifest.record_types.map(entry => isRecord(entry) ? entry.type : undefined) : []);
+      if (!Array.isArray(derivation.record_types) || derivation.record_types.length < 1 || new Set(derivation.record_types).size !== derivation.record_types.length) {
+        errors.push('build_derivation.record_types must list unique record types');
+      } else {
+        for (const type of derivation.record_types) if (typeof type !== 'string' || !declared.has(type)) errors.push(`build_derivation.record_types names ${String(type)}, which record_types does not declare`);
+      }
+    }
     if (derivation.input_format !== 'frozen_publication_v1') errors.push('build_derivation.input_format must be frozen_publication_v1');
     if (typeof derivation.path !== 'string' || !/^\/[a-zA-Z0-9_/-]+$/.test(derivation.path) || derivation.path.includes('//'))
       errors.push('build_derivation.path must be an unencoded relative API path');
@@ -894,6 +931,7 @@ export function validateExtensionManifest(input: unknown): ExtensionManifestVali
     errors.push('id must be a lowercase namespaced identifier');
   }
   requireString(manifest.name, 'name', errors);
+  errors.push(...validateExtensionRecordTypes(id, manifest.record_types));
   const version = requireString(manifest.version, 'version', errors);
   if (version && !parseSemver(version)) errors.push('version must be valid SemVer');
   const compatibility = requireString(manifest.runtime_compatibility, 'runtime_compatibility', errors);

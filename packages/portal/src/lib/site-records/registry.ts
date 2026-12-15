@@ -1,13 +1,12 @@
 // Which record types a Site has: Core's notebook, plus the types other
 // sources declare for the Site.
 //
-// The sources are the seam for app record types: an app manifest that
-// declares record types (a later phase) registers a source here that answers
-// with the types of the apps enabled on the Site. Everything else (the store,
-// permissions, history, transfer, export and the REST/MCP tools) already
-// takes any namespace, so nothing else changes when apps arrive. A source
-// can never add types to Core's `notebook` namespace, and every declaration
-// is checked before it is used.
+// The sources are the seam for app record types: app-types.ts registers
+// the source that answers with the types the apps installed on the Site
+// declare in their manifests (`record_types`). Everything else (the store,
+// permissions, history, transfer, export and the REST/MCP tools) takes any
+// namespace. A source can never add types to Core's `notebook` namespace,
+// and every declaration is checked before it is used.
 
 import {
   NOTEBOOK_NAMESPACE, NOTEBOOK_RECORD_TYPES, SITE_RECORD_LIMITS, validateSiteRecordTypeDefinition,
@@ -18,6 +17,13 @@ export interface SiteRecordScope { orgId: string; siteId: string }
 export type SiteRecordTypeSource = (scope: SiteRecordScope) => Promise<readonly SiteRecordTypeDefinition[]> | readonly SiteRecordTypeDefinition[];
 
 const sources = new Set<SiteRecordTypeSource>();
+let builtIn: Promise<void> | null = null;
+
+/** Core's own source, the apps' record types: registered on first use (it reads the extension registry). */
+function registerBuiltInSources(): Promise<void> {
+  builtIn ??= import('./app-types').then(module => { registerSiteRecordTypeSource(module.appRecordTypeSource); });
+  return builtIn;
+}
 
 /** Add a source of record types; returns a function that removes it again. */
 export function registerSiteRecordTypeSource(source: SiteRecordTypeSource): () => void {
@@ -27,6 +33,7 @@ export function registerSiteRecordTypeSource(source: SiteRecordTypeSource): () =
 
 /** Every record type of the Site: the notebook's first, then valid declarations of the registered sources. */
 export async function siteRecordTypes(scope: SiteRecordScope): Promise<SiteRecordTypeDefinition[]> {
+  await registerBuiltInSources();
   const out: SiteRecordTypeDefinition[] = [...NOTEBOOK_RECORD_TYPES];
   const seen = new Set(out.map(definition => `${definition.namespace}/${definition.type}`));
   const perNamespace = new Map<string, number>();

@@ -2,8 +2,8 @@
 // (shared site-records.ts): which fields a form shows and with which
 // control, how a list names and summarises a record, and how form values
 // become the data a write sends. Nothing here knows the notebook's kinds,
-// so an app's declared types (a later phase) get the same list and form
-// without new UI code. The notebook's own copy is at the end.
+// so the types apps declare in their manifests get the same list and form
+// without UI code of their own. The notebook's own copy is at the end.
 
 import {
   NOTEBOOK_NAMESPACE, siteRecordPermits, siteRecordSchemaProperties, validateSiteRecordData,
@@ -24,9 +24,10 @@ export interface RecordTypeView {
 export function recordTypeView(definition: SiteRecordTypeDefinition, permission: SharePermission): RecordTypeView {
   return {
     definition,
-    writable: siteRecordPermits(permission, definition.permissions.write),
+    // A disabled or uninstalled app's records are read-only for everyone.
+    writable: !definition.read_only && siteRecordPermits(permission, definition.permissions.write),
     sensitive_readable: siteRecordPermits(permission, definition.permissions.sensitive_read ?? 'admin'),
-    restorable: permission === 'admin' && siteRecordPermits(permission, definition.permissions.write) && definition.history !== 'append_only',
+    restorable: !definition.read_only && permission === 'admin' && siteRecordPermits(permission, definition.permissions.write) && definition.history !== 'append_only',
   };
 }
 
@@ -307,13 +308,14 @@ export function listFilters(definition: SiteRecordTypeDefinition): Array<{ field
 }
 
 /** The query of a list request. */
-export function listQuery(options: { filters?: Record<string, string>; pageId?: string | null; includeSuperseded?: boolean; cursor?: string | null; limit?: number }): string {
+export function listQuery(options: { filters?: Record<string, string>; pageId?: string | null; includeSuperseded?: boolean; cursor?: string | null; limit?: number; order?: 'oldest' | 'newest' }): string {
   const query = new URLSearchParams();
   for (const [field, value] of Object.entries(options.filters ?? {})) if (value !== '') query.set(`filter.${field}`, value);
   if (options.pageId) query.set('page_id', options.pageId);
   if (options.includeSuperseded) query.set('include_superseded', 'true');
   if (options.cursor) query.set('cursor', options.cursor);
   if (options.limit) query.set('limit', String(options.limit));
+  if (options.order === 'newest') query.set('order', 'newest');
   const text = query.toString();
   return text ? `?${text}` : '';
 }
@@ -333,6 +335,23 @@ export const NOTEBOOK_KIND_COPY: Record<string, { title: string; intro: string; 
   page_note: { title: 'Page notes', intro: 'Notes on single Pages: purpose, sources, open questions and dated lines. They also appear beside the Page in the editor.', empty: 'No Page notes yet.' },
   log: { title: 'Log', intro: 'What people and agents chose to record. Entries are only added, never changed. Page saves are not logged here; Pages keep their own history.', empty: 'Nothing logged yet.' },
 };
+
+/** How an app's types read in the Notebook area: who keeps them, and whether they are read-only. */
+export function appRecordNote(definition: SiteRecordTypeDefinition, locale?: string): string | null {
+  if (!definition.app) return null;
+  const name = definition.app.name;
+  if (definition.read_only?.reason === 'app_uninstalled') {
+    const until = definition.read_only.delete_after ? formatWhen(definition.read_only.delete_after, locale) : null;
+    return `${name} was uninstalled. Its records can be read and are in the Site's export${until ? ` until ${until}` : ''}, then they are deleted. Install it again before then to keep them.`;
+  }
+  if (definition.read_only?.reason === 'app_disabled') return `${name} is disabled. Its records can be read but not changed until it is enabled again.`;
+  return `Kept by ${name}. Records are working data about the Site and are never published, except what the app itself publishes from them.`;
+}
+
+/** Whether a kind lists its newest records first: the log, and other append-only types. */
+export function listsNewestFirst(definition: SiteRecordTypeDefinition): boolean {
+  return definition.history === 'append_only';
+}
 
 /** The title and introduction of a kind. */
 export function kindCopy(definition: SiteRecordTypeDefinition): { title: string; intro: string; empty: string } {

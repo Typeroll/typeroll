@@ -8,7 +8,7 @@ import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../../../../../lib/api-auth';
 import { pathParam } from '../../../../../../../../../../lib/path-param';
 import { listSiteRecordRevisions } from '../../../../../../../../../../lib/site-records/store';
-import { recordFailure, routeRecordType } from '../../../../../../../../../../lib/site-records/api';
+import { recordFailure, recordReader, routeRecordType } from '../../../../../../../../../../lib/site-records/api';
 
 export const GET: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -20,7 +20,7 @@ export const GET: APIRoute = async ({ request, params }) => {
   if (!id) return apiError('Missing recordId', 400, ctx);
   try {
     const limit = Number(new URL(request.url).searchParams.get('limit')) || 50;
-    const history = await listSiteRecordRevisions(ctx, definition, ctx.permission, id, limit);
+    const history = await listSiteRecordRevisions(ctx, definition, recordReader(ctx, definition), id, limit);
     if (!history) return apiError(`No ${definition.label.toLowerCase()} ${id} on this Site.`, 404, ctx, { code: 'record_not_found' });
     return apiResponse(ctx, history);
   } catch (error) { return recordFailure(error, ctx); }

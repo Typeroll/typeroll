@@ -36,7 +36,19 @@ export interface DerivationInput {
   content?: { version_id: string; pages: Array<Record<string, unknown>>; content_types: Array<Record<string, unknown>> };
   /** This provider's frozen public configuration, never another app's secrets. */
   config?: Record<string, unknown>;
+  /**
+   * The Site records of this app's own types that its manifest's
+   * `build_derivation.record_types` names, by type, read when the publication
+   * froze: never the notebook or another app's, and without sensitive fields
+   * the type does not list as `publishable`. Only for apps that declare it.
+   */
+  records?: DerivationRecords;
+  /** Hash of `records`, part of the input digest when records are sent. */
+  records_digest?: string;
 }
+
+/** Site records in a derivation's input, by record type. */
+export type DerivationRecords = Record<string, Array<{ id: string; page_id: string | null; data: Record<string, unknown>; updated_at: string }>>;
 
 /** One derived dataset the site can render from. */
 export interface DerivedSource {
@@ -113,6 +125,8 @@ export function derivationInputDigest(input: DerivationInput): string {
     content: input.content_digest,
     config: input.config_digest,
     provider: input.provider_version,
+    // Only apps that read records get the key, so every other digest is unchanged.
+    ...(input.records_digest !== undefined ? { records: input.records_digest } : {}),
   });
 }
 
@@ -221,6 +235,8 @@ export interface DerivationProvider {
   required: boolean;
   config?: Record<string, unknown>;
   sources?: string[];
+  /** The app's own Site records it declared it reads (build_derivation.record_types). */
+  records?: DerivationRecords;
 }
 
 export interface DerivationOutcome {
@@ -255,7 +271,8 @@ export async function runBuildDerivations(
 
   for (const provider of providers) {
     const scoped: DerivationInput = structuredClone({ ...input, provider_version: provider.version,
-      ...(provider.config ? { config: provider.config, config_digest: stableDigest(provider.config) } : {}) });
+      ...(provider.config ? { config: provider.config, config_digest: stableDigest(provider.config) } : {}),
+      ...(provider.records ? { records: provider.records, records_digest: stableDigest(provider.records) } : {}) });
     let result: DerivationResult;
     try {
       result = validateDerivationResult(await provider.request(scoped), scoped, provider.id);
