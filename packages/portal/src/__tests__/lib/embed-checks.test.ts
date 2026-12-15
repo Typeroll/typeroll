@@ -27,7 +27,7 @@ describe('frame policy', () => {
     expect(frameAncestors('default-src *')).toBeNull();
     const target = new URL('https://bar.example.org/top');
     expect(ancestorsAllow('https://*.club.example', 'www.club.example', target)).toBe(true);
-    expect(ancestorsAllow('https://*.club.example', 'site.sites.agency.example', target)).toBe(false);
+    expect(ancestorsAllow('https://*.club.example', 'site.sites.example.net', target)).toBe(false);
     expect(ancestorsAllow("'none'", 'www.club.example', target)).toBe(false);
     expect(ancestorsAllow('*', 'anything.example', target)).toBe(true);
     expect(ancestorsAllow('http://www.club.example', 'www.club.example', target)).toBe(false);
