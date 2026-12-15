@@ -83,3 +83,29 @@ describe('styles inside custom block types (render version 36)', () => {
     expect(css(36)).toContain('data-part-title');
   });
 });
+
+describe('custom block types in the page and in grids (render version 36)', () => {
+  const band: BlockType = { id: 'site/band', name: 'band', label: 'Band', category: 'layout', container: false, origin: 'site', created_at: '',
+    schema: [{ name: 'title', type: 'text', label: 'Title' }], template: '',
+    composition: [{ id: 'section', type: 'core/section', data: { width: 'wide' }, children: [{ id: 'h', type: 'core/heading', data: { text: '{{props.title}}' } }] }] };
+  const card: BlockType = { ...band, id: 'site/card', name: 'card', composition: [{ id: 'box', type: 'core/container', data: {}, children: [{ id: 'h', type: 'core/heading', data: { text: '{{props.title}}' } }] }, { id: 'more', type: 'core/text', data: { text: 'More' } }] };
+  const sites = new Map(registry);
+  sites.set(band.id, band);
+  sites.set(card.id, card);
+
+  it('marks a block type made of one section as a band of the page', () => {
+    const block: Block = { id: 'b1', type: band.id, data: { title: 'Wide' } };
+    expect(renderBlock(block, { registry: sites, renderVersion: 35 })).not.toContain('data-composed-band');
+    expect(renderBlock(block, { registry: sites, renderVersion: 36 })).toMatch(/^<div data-block="band" class="tr-composed" data-composed-band>/);
+    expect(renderBlock({ id: 'c1', type: card.id, data: { title: 'Card' } }, { registry: sites, renderVersion: 36 })).not.toContain('data-composed-band');
+  });
+
+  it('ships the layout rules only from render version 36', () => {
+    const page: Block[] = [{ id: 'b1', type: band.id, data: { title: 'Wide' } }];
+    expect(collectBlockAssets(page, sites, { renderVersion: 35 }).css).not.toContain('.tr-composed');
+    const css = collectBlockAssets(page, sites, { renderVersion: 36 }).css;
+    expect(css).toContain('.page-content--blocks > .tr-composed[data-composed-band] { display:contents; }');
+    expect(css).toContain('> .tr-composed > :not(style,script) { flex:1 1 auto; }');
+    expect(collectBlockAssets([{ id: 'p', type: 'core/prose', data: { html: '<p>x</p>' } }], sites, { renderVersion: 36 }).css).not.toContain('.tr-composed');
+  });
+});

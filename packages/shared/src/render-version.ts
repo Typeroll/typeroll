@@ -383,9 +383,18 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A list grouped by a field (group_by) or with visitor filters takes its columns per screen width on every group. Before, the phone column count stayed on each group and won at every width, so a list set to one column on phones and three from tablets showed one column everywhere.',
       'A choice set per screen width that names a size, such as the Gap of a Grid, list or Container ({ mobile: "md", desktop: "lg" }), a Container\'s or Feature row\'s vertical and side padding, a Spacer\'s height or an Icon\'s size, applies at each width. Before, the phone value applied at every width; the pixel settings (gap_px and others) already worked per width.',
       'Part styles (part_styles) and custom CSS (style_overrides.custom_css) on blocks inside a custom block type built from blocks apply wherever the block type is shown, also through a global block. Before, they were saved but missing from the page\'s CSS.',
+      'A custom block type built from one section, hero or full-width container spans the page like that block placed directly on the page. Before, its wrapper made it a narrow block in the page column with white space beside it. A custom block type in a Grid cell or a list in grid layout fills its cell, so its cards in a row are equally tall.',
     ],
   },
 ];
+
+/**
+ * Render version from which a custom (composed) block type built from one
+ * section, hero or full-width container spans the page like that block, and
+ * one in a grid cell fills the cell, so its card is as tall as the others in
+ * the row (render-blocks.ts renderComposedBlock, COMPOSED_BLOCK_CSS_V36).
+ */
+export const COMPOSED_BLOCK_LAYOUT_RENDER_VERSION = 36;
 
 /**
  * Render version from which a page's CSS includes the custom CSS

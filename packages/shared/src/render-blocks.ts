@@ -87,7 +87,7 @@ import { countBlockH1s, demoteBodyH1s, normalizePageH1s } from './page-heading-p
 import { renderFieldList } from './field-list.js';
 import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
 import { clickableCardContent } from './clickable-cards.js';
-import { BLOCK_ROOT_NAME_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { BLOCK_ROOT_NAME_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, COMPOSED_BLOCK_LAYOUT_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { FEATURED_IMAGE_ASPECTS } from './template-blocks.js';
 import { styleElementText } from './custom-css.js';
 import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, type GlobalBlockSource } from './reusable-blocks.js';
@@ -979,13 +979,35 @@ function renderComposedBlock(block: Block, effectiveBlock: Block, blockType: Blo
   const attrs: Record<string, string> = {};
   if (options.provenance && block.id) { attrs['data-source-block-id'] = block.id; attrs['data-source-block-type'] = block.type; }
   if (options.annotate && block.id) { attrs['data-block-id'] = block.id; attrs['data-block-type'] = block.type; }
-  const extra = Object.entries(attrs).map(([name, value]) => ` ${name}="${escapeHtml(value)}"`).join('');
+  // Render version 36: a block type that is one band of the page (a section,
+  // hero or full-width container) says so, and spans the page like that block.
+  if (resolveRenderVersion(options.renderVersion) >= COMPOSED_BLOCK_LAYOUT_RENDER_VERSION && isPageBandComposition(blockType.composition!)) attrs['data-composed-band'] = '';
+  const extra = Object.entries(attrs).map(([name, value]) => value === '' ? ` ${name}` : ` ${name}="${escapeHtml(value)}"`).join('');
   let html = `<div data-block="${escapeHtml(blockType.name)}" class="tr-composed"${extra}>${inner}</div>`;
   html = applyVisibility(html, effectiveBlock, options);
   html = applySiteStyle(html, effectiveBlock, blockType, options.renderVersion);
   html = applyStyleOverrides(html, effectiveBlock, blockType, options.renderVersion);
   return html;
 }
+
+/** A composition of one section, hero or full-width container: a band of the page. */
+function isPageBandComposition(composition: readonly Block[]): boolean {
+  if (composition.length !== 1) return false;
+  const root = composition[0]!;
+  return root.type === 'core/section' || root.type === 'core/hero'
+    || (root.type === 'core/container' && root.data?.width === 'full');
+}
+
+/**
+ * Render version 36: a custom block type that is a band of the page spans it as
+ * its section does (the wrapper leaves the layout), and one in a grid cell
+ * fills the cell, so a row of cards is equally tall.
+ */
+const COMPOSED_BLOCK_CSS_V36 = `/* A custom block built from one section, hero or full-width container spans the page as that block does. */
+.page-content--blocks > .tr-composed[data-composed-band] { display:contents; }
+/* A custom block in a grid cell fills the cell, so the cards of a row are equally tall. */
+:is([data-block="grid"], [data-block="repeater"][data-layout="grid"]) > .tr-composed:not(:has(> :not(style,script) ~ :not(style,script))) { display:flex; flex-direction:column; }
+:is([data-block="grid"], [data-block="repeater"][data-layout="grid"]) > .tr-composed > :not(style,script) { flex:1 1 auto; }`;
 
 /**
  * Inline a global block's published content. No wrapper element: the blocks
@@ -3063,6 +3085,7 @@ export function collectBlockAssets(
   const styledBlocks = resolveRenderVersion(opts?.renderVersion) >= COMPOSITION_STYLES_RENDER_VERSION
     ? [...blocks, ...withGlobalBlockContent(used.flatMap(id => { const type = getRegistryEntry(registry, id); return isComposedBlockType(type) ? type!.composition! : []; }), opts?.globalBlockSource)]
     : blocks;
+  if (resolveRenderVersion(opts?.renderVersion) >= COMPOSED_BLOCK_LAYOUT_RENDER_VERSION && used.some(id => isComposedBlockType(getRegistryEntry(registry, id)))) css.push(`/* custom block layout */\n${COMPOSED_BLOCK_CSS_V36}`);
   if (opts?.siteStyles) {
     const partCss = blockPartStylesCss(styledBlocks, registry, used, { ...opts.siteStyles, renderVersion: opts.renderVersion });
     if (partCss) css.push(`/* block parts */\n${partCss}`);
