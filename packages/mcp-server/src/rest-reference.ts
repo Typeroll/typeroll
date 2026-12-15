@@ -54,6 +54,14 @@ const EXAMPLE_ARGS: Record<string, Record<string, unknown>> = {
   get_site_transfer_backup: { transfer_id: TRANSFER },
   confirm_site_transfer_domain_moved: { transfer_id: TRANSFER, domain: '{domain}', reason: '{reason}' },
   upload_font: { filename: 'BrandSans-Regular.woff2', data_base64: '{data_base64}', licence_confirmed: true, licence_note: 'Web licence, order 1234' },
+  // The notebook kind is a path segment; an enum's first value would hide it.
+  read_notebook_document: { kind: '{kind}', section: '{section}' },
+  list_notebook_entries: { kind: '{kind}', page_id: '{page_id}', include_superseded: true, cursor: '{cursor}', limit: 1 },
+  update_notebook_document: { kind: '{kind}', section: '{section}', content: '{content}', expected_updated_at: '{expected_updated_at}' },
+  add_notebook_entry: { kind: '{kind}', data: {}, page_id: '{page_id}', supersedes: '{supersedes}' },
+  update_notebook_entry: { kind: '{kind}', entry_id: '{entry_id}', data: {}, page_id: '{page_id}', expected_updated_at: '{expected_updated_at}' },
+  list_notebook_revisions: { kind: '{kind}', entry_id: '{entry_id}', limit: 1 },
+  restore_notebook_revision: { kind: '{kind}', entry_id: '{entry_id}', revision_id: '{revision_id}' },
 };
 const SITE = '{siteId}';
 

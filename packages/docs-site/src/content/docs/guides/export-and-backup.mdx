@@ -14,9 +14,13 @@ The export is a zip file with the site's content as JSON:
 
 - Site settings, Pages, Content types, Page templates and partials.
 - Forms, redirects, block types and the media records.
+- From Core 0.3.130, the [Site notebook](../site-notebook/) and other Site
+  records, under `records/<namespace>/<type>/<id>.json` beside the site
+  document. They are working data: the site renderer does not read them, and
+  their revisions are not included.
 - `export-manifest.json` with the export's format version, the site and
   version, the time, and a flat list of every media URL, including image
-  variants.
+  variants, and `site_records`, the number of Site records in the zip.
 
 The files use the same layout the open-source site renderer builds from, under
 `organizations/<organization>/sites/<site>/`.

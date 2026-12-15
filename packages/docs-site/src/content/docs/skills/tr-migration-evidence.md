@@ -19,8 +19,10 @@ Use this shared contract with WordPress, Astro, URL and multisite recipes.
 
 ## Choose the migration intent before writes
 
-Record two independent choices in `brief/migration.md` (or the project's
-corresponding brief): `text_intent` and `design_intent`, each `preserve` or `renew`.
+Record two independent choices as decisions in the Site notebook
+(`add_notebook_entry`, kind `decision`, scope `migration`): `text_intent` and
+`design_intent`, each `preserve` or `renew`. Migration material, scripts and
+inventories may stay in local files.
 Design includes images. These are planning labels, not migration API parameters.
 Use the starter's `workflows/interview.md` when guidance or decisions are missing;
 resume existing answers. Do not infer either choice from a vague "migrate" or

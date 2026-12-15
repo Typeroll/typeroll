@@ -12,7 +12,7 @@ Use the skill typeroll-migrate: inventory, model, prototype, import, compare, ha
 Read tr-migration-evidence. Decide the content type and template of every page first. Show me the content
 model before anything is imported, and the prototype before everything is.
 Confirm the target and import readiness before writes. Inventory URLs, content,
-media, templates and integrations; record both choices and exceptions in brief/migration.md.
+media, templates and integrations; record both choices as notebook decisions (scope migration) and exceptions in migration/brief.md.
 Build and verify one prototype per distinct layout before bulk reconstruction.
 Use standard blocks first, editable custom types next, isolated HTML only for
 justified exceptions. Rebuild imported HTML with block tools; a mode switch does not convert it.
@@ -67,7 +67,7 @@ so the owner decides, not you:
    record that you asked (`text_pictures.py asked "OWNER"`): keep applies, with the same file,
    not cropped, and its text not written out on the page. `write_pages.py` waits until the
    owner has been asked.
-3. Write the answer in brief/migration.md, and log every picture whose text you wrote out as
+3. Write the answer in migration/brief.md, and log every picture whose text you wrote out as
    a `reformatted` row.
 4. Whatever the choice, the alt text holds all of the picture's text, and a picture that stays
    links to its full size: small letters are hard to read on a phone.
@@ -129,7 +129,7 @@ Do not request a second approval for a step the owner has already authorized.
 The migration is finished only when its status has no failed media or Pages:
 `read_organization_media_migration` lists no `failed_media` for the Site, and
 no import or inventory row has failed. Otherwise review each failure and record
-its acceptance in brief/migration.md. After the first publication, check the
+its acceptance as a notebook decision. After the first publication, check the
 live Pages' images once (check_assets.py, shoot_hosted.cjs).
 
 
@@ -145,7 +145,7 @@ choose a first-party poster to avoid early provider requests.
 
 ## Video
 
-Record every source video in brief/migration.md as a table: source page, role
+Record every source video in migration/brief.md as a table: source page, role
 (background loop, player with controls, YouTube/Vimeo embed or unused), size and
 decision. Mark a video unused only after checking it against every page, not by
 assumption. The source-media inventory keeps each video's role and pages, so
@@ -192,7 +192,7 @@ MCP tool text are different layers; `call.py` returns the decoded tool result.
 Follow workflows/design.md for palette/font roles and named scales. Run
 `lint_design_tokens` before launch and after major design changes. Review exact
 colour replacements with scripts/typeroll/color_tokens.py; record deliberate
-exceptions in decisions.md. Preserve text independently from design changes.
+exceptions as notebook decisions. Preserve text independently from design changes.
 
 ## Source retirement, analytics and domain preparation
 
@@ -235,12 +235,13 @@ facts for review or keep new Pages in draft; missing evidence does not prove tha
 an event stopped. Link to the actual organiser when relevant. Upload approved
 photos with SHA-256 verification and review focal points at mobile/desktop widths.
 
-## Internal Page notes
+## Page notes
 
-Follow workflows/page-notes.md and pages/README.md. Create notes during migration,
-read before edits, update afterward, check external links at each editorial review,
-and archive notes for confirmed removed Pages under pages/archived/. Refreshing
-generated facts never counts as a completed review. Keep notes out of public output.
+Page notes live in the Site notebook (kind `page_note`, one per Page, with its
+purpose, sources, open questions and dated log lines). Create them during
+migration with `add_notebook_entry`, read them before edits and add a log line
+afterward. Check external links at each editorial review. The notebook is never
+published, so internal notes stay out of public output.
 
 ## Fluid typography and component rhythm
 
@@ -265,7 +266,7 @@ deliberate exceptions. Do not compensate with per-card negative margins.
 Compare 375, 768 and 1280px in Site settings → Design and in a full site preview.
 After a rendering upgrade/rebuild, recheck cards, boxed headings, leading text
 and webfonts. Boxes should get their outer air from padding. Keep exceptions
-in decisions.md, and run lint_design_tokens before launch.
+as notebook decisions, and run lint_design_tokens before launch.
 
 ### Sharing metadata
 

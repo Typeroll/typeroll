@@ -12,8 +12,9 @@ describe_tool and separate call_read_tool/call_write_tool/call_admin_tool wrappe
 Discover the specific tool, read its schema, then call it. Use read_guide with
 sections_only=true and section=<id> rather than loading this whole guide at every
 session. Full mode retains named tools. Load only relevant recipes and app guides.
-The local agent-neutral workspace is project intent, not the generated publishing
-repository; current CMS content remains authoritative.
+The local agent-neutral workspace holds building material (routines, migration
+material, scripts, QA), not the generated publishing repository; current CMS
+content remains authoritative and editor knowledge lives in the Site notebook.
 
 **Start here for site-shaped tasks.** When the user wants to build,
 migrate, redesign, or brand a site, call `list_skills` first — the server
@@ -45,8 +46,10 @@ exceptions. Keep every old public URL working or meaningfully redirected.
 Managed HTML import is only an intermediate step, not completed reconstruction.
 The external agent rebuilds it with ordinary block tools; the owner need not
 manually convert each Page. No automatic converter or editor conversion preview
-is available. The workspace stores owner rules in brief/rules.md, search strategy
-in brief/seo.md and task entry points in workflows/.
+is available. The Site notebook holds the owner's rules, the brief, the voice,
+the search strategy and the content plan, decisions and page notes: call
+`read_site_instructions` after `select_site`, and record new rules, decisions
+and page notes with the notebook tools. Task entry points stay in workflows/.
 Use personal OAuth or a scoped API key with the required Site/Organization access.
 
 ## What this is
@@ -669,7 +672,10 @@ the live page, not from a local draft, unless told otherwise. And if you edit
 copy directly on the live site, sync it back to the corresponding draft file
 in the same pass — otherwise the two diverge and the next agent inherits stale
 text. (This is a real failure mode: a copy draft that had drifted from the live
-page once sent a whole redesign off the approved wording.)
+page once sent a whole redesign off the approved wording.) The Site notebook
+(`read_notebook_document`, `list_notebook_entries`) is the shared record of
+the owner's rules, decisions, sources and page notes. Keep them there rather
+than in local files, so every agent and person on the Site reads the same.
 
 **Don't have a site yet?** With an org-scoped key you can `create_site
 name="Acme"` — it bootstraps settings + a published Home page + a published
@@ -1570,9 +1576,10 @@ information into each article body.
 Personal connections follow live memberships and shares across organizations.
 Confirm one site and version, call `select_site`, and pass its `site_context`
 on every site operation. Do not silently search or switch sites. Use
-`resolve_page_url` for a URL within the selected site. Read current guidance
-with `read_site_instructions` and enabled App guides with
-`read_app_documentation`. Use `tr-edit-site` for the editor workflow.
+`resolve_page_url` for a URL within the selected site. Right after
+`select_site`, read current guidance with `read_site_instructions` (it returns
+the Site's instructions, active rules, voice and notebook index) and enabled
+App guides with `read_app_documentation`. Use `tr-edit-site` for the editor workflow.
 Organization administration requires an explicit `organization_id` and a
 current owner/admin membership. Manual API keys keep their existing scope.
 

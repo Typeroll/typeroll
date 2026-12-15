@@ -35,6 +35,8 @@ export const SITE_COLLECTIONS: Readonly<Record<string, SiteCollectionHandling>> 
   private_settings: 'move',
   owner_proposals: 'move',
   owner_review_groups: 'move',
+  // Site records (the notebook, app records) with their revisions and namespace indexes.
+  records: 'move',
   // Forms.
   forms: 'move',
   form_protection: 'move',

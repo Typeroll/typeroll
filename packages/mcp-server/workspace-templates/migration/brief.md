@@ -1,13 +1,17 @@
 # Migration brief (when applicable)
 
+Local working material for the people who build the migration. What an editor
+needs later (the brief, voice, rules, decisions, sources and Page notes) lives
+in the Site notebook on the server, not here.
+
 ## Independent choices
 
-- text_intent: undecided (preserve or renew)
-- design_intent: undecided (preserve or renew; includes images)
-
+Record text_intent and design_intent, each preserve or renew (design includes
+images), as two notebook decisions with scope migration (`add_notebook_entry`,
+kind `decision`). Read them back with `list_notebook_entries` before writes.
 These are planning labels, not API parameters. Choose each separately. If guidance
 is needed, use workflows/interview.md. A single "renew" must not silently authorize
-both. Expand an older single-choice brief with the owner before dependent writes.
+both. Expand an older single-choice decision with the owner before dependent writes.
 
 ## Source URLs, date and agreed scope
 

@@ -21,6 +21,7 @@ import { resolveSiteId } from './resolve-site-id.js';
 import { buildServer, serverInfo } from './server.js';
 import { VERSION } from './version.js';
 import { runExtensionCli } from './extension-cli.js';
+import { runNotebookCli } from './notebook-cli.js';
 import { apiUrlProblem } from './api-url.js';
 import { doctor, readWorkspace, workspaceClient, verifyWorkspaceBinding } from './workspace.js';
 
@@ -53,6 +54,10 @@ async function main(): Promise<void> {
     const code = await runInitCli(argv.slice(1));
     process.exit(code);
   }
+  if (argv[0] === 'notebook') {
+    const code = await runNotebookCli(argv.slice(1));
+    process.exit(code);
+  }
   if (argv[0] === 'install-skills') {
     const code = await runInstallSkillsCli(argv.slice(1));
     process.exit(code);
@@ -68,6 +73,8 @@ async function main(): Promise<void> {
     console.error('  typeroll-mcp install-skills <dir> [-f]    Copy bundled skill files to <dir>');
     console.error('  typeroll-mcp doctor [dir] [--offline]     Read-only workspace/connection checks');
     console.error('  typeroll-mcp workspace-mcp [dir]          MCP bound to typeroll.json (compact by default)');
+    console.error('  typeroll notebook import [dir] [--dry-run] Move brief/, decisions.md, sources/ and pages/ notes to the Site notebook');
+    console.error('  typeroll notebook pull [dir]              Write a read-only notebook snapshot to notebook/');
     console.error('  typeroll extension <command>              Validate, push, install, configure or promote an Extension');
     console.error('  typeroll-mcp --help                       Show this help');
     process.exit(0);

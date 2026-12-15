@@ -16,7 +16,7 @@ KIND is price_list, timetable, poster, sales_text, press_cutting or other. The c
 Add the pictures while you look at the pages (step 2), and ask the owner once, before
 the prototype; write_pages.py waits for that. Without an answer, keep applies. Whatever
 the choice, the alt text holds all of the picture's text, and a picture that stays links
-to its full size. Write the answer in brief/migration.md, and log every picture whose
+to its full size. Write the answer in migration/brief.md, and log every picture whose
 text you wrote out with content_changes.py add PATH reformatted. It never reads or
 writes the CMS; verify_migration.py compares the new pages with the answer.
 """

@@ -2556,6 +2556,18 @@ export const paths = {
     `organizations/${orgId}/sites/${siteId}/submissions`,
   formWebhookDeliveries: (orgId: string, siteId: string) =>
     `organizations/${orgId}/sites/${siteId}/form_webhook_deliveries`,
+  // Site records (site-records.ts): working data about the Site that is never
+  // published (Core's notebook, later apps' records). Per site, not per
+  // version. The namespace document is its index: counts, sizes and last
+  // changes per type, updated in the same transaction as each record.
+  siteRecordNamespace: (orgId: string, siteId: string, namespace: string) =>
+    `organizations/${orgId}/sites/${siteId}/records/${namespace}`,
+  siteRecords: (orgId: string, siteId: string, namespace: string, type: string) =>
+    `organizations/${orgId}/sites/${siteId}/records/${namespace}/${type}`,
+  siteRecord: (orgId: string, siteId: string, namespace: string, type: string, recordId: string) =>
+    `organizations/${orgId}/sites/${siteId}/records/${namespace}/${type}/${recordId}`,
+  siteRecordRevisions: (orgId: string, siteId: string, namespace: string, type: string, recordId: string) =>
+    `organizations/${orgId}/sites/${siteId}/records/${namespace}/${type}/${recordId}/revisions`,
   // Site-level integration config (email connectors, …) shared across all
   // Typeroll apps and across versions. Single doc; secrets stored encrypted.
   integrations: (orgId: string, siteId: string) =>

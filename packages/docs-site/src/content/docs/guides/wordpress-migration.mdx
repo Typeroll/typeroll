@@ -108,12 +108,14 @@ The migration workflow imports accessible WordPress content (pages, posts and su
 
 The [workspace starter](../../getting-started/agent-workspace/#guided-start) owns
 the detailed migration prompts and routines. Open `workflows/migration.md` there; if you want guidance,
-the agent starts or resumes `workflows/interview.md` and saves progress in
-`brief/interview.md`. The interview asks about text and design/images separately.
+the agent starts or resumes `workflows/interview.md` and saves the answers and
+open questions in the [Site notebook](../site-notebook/). The interview asks
+about text and design/images separately.
 For example, retaining all text while refreshing the design is a supported choice.
 
-Record both choices, source URLs, target Site/Version and exceptions in
-`brief/migration.md`, with owner rules and SEO strategy in their own brief files.
+Record both choices, source URLs, target Site/Version and exceptions in the
+workspace's `migration/brief.md`. Owner rules, decisions and the SEO strategy
+belong in the Site notebook, where editors read them too.
 Configure any WordPress Helper key through the agent's secure credential mechanism,
 never in the prompt or repository. Documentation provides the short starting pointer; detailed prompts
 remain in the starter so you can adapt them in your own repository.

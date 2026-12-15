@@ -4,6 +4,7 @@ import {
   isRuntimeCompatible,
   paths,
   validateExtensionManifest,
+  extensionRecordTypeChanges,
   type ExtensionInstallation,
   type Extension,
   type ExtensionAuditEvent,
@@ -120,6 +121,21 @@ function assertKeepsContract(manifest: ExtensionManifest, versions: ExtensionVer
   const added = [...required(manifest)].filter((scope) => !allowed.has(scope));
   if (added.length) {
     throw new ExtensionRegistryError(`Release ${manifest.version} requires ${added.join(', ')}, which contract ${manifest.contract} did not; declare it optional or publish a new contract`, 409, 'contract_broken');
+  }
+}
+
+/**
+ * Every release of a contract reads the Site records earlier releases wrote,
+ * so record types only grow within it (apps without a contract share their
+ * records across all releases): no type or field a running release reads is
+ * removed, renamed or narrowed. A breaking change is a new contract.
+ */
+function assertAdditiveRecordTypes(manifest: ExtensionManifest, versions: ExtensionVersion[]): void {
+  const earlier = versions.filter((release) => release.version !== manifest.version && release.manifest.contract === manifest.contract &&
+    ['published', 'deprecated'].includes(release.status) && release.manifest.record_types?.length);
+  const problems = [...new Set(earlier.flatMap((release) => extensionRecordTypeChanges(release.manifest, manifest)))];
+  if (problems.length) {
+    throw new ExtensionRegistryError(`Release ${manifest.version} changes record types that earlier releases${manifest.contract !== undefined ? ` of contract ${manifest.contract}` : ''} wrote: ${problems.slice(0, 10).join('; ')}. Record types only grow: add fields and types instead${manifest.contract !== undefined ? ', or publish a new contract' : ''}.`, 409, 'record_types_not_additive');
   }
 }
 
@@ -352,9 +368,9 @@ export async function publishExtensionVersion(args: {
   if (current.status === 'published' || current.status === 'review') return current;
   if (current.status !== 'draft') throw new ExtensionRegistryError('Extension version cannot be published from its current state', 409);
   assertContractDeveloper(current.manifest, args.developerOrgId);
-  if (current.manifest.contract !== undefined) {
-    assertKeepsContract(current.manifest, await getStore().listDocs<ExtensionVersion>(paths.extensionVersions(args.developerOrgId, args.extensionId)));
-  }
+  const releases = await getStore().listDocs<ExtensionVersion>(paths.extensionVersions(args.developerOrgId, args.extensionId));
+  if (current.manifest.contract !== undefined) assertKeepsContract(current.manifest, releases);
+  assertAdditiveRecordTypes(current.manifest, releases);
   await args.verifyAssets(current.manifest);
   const now = new Date().toISOString();
   const requiresReview = current.manifest.distribution === 'public';
@@ -567,6 +583,8 @@ export async function installExtension(args: {
   const existing = (await store.listDocs<ExtensionInstallation>(paths.extensionInstallations(args.ownerOrgId, args.siteId)))
     .find((entry) => entry.extension_id === args.extensionId && entry.status !== 'revoked');
   if (existing) throw new ExtensionRegistryError('Extension is already installed on this site', 409);
+  // Records of an earlier installation whose 30 read-only days are over are deleted, not revived.
+  await (await import('../site-records/app-types')).purgeExpiredAppRecords({ orgId: args.ownerOrgId, siteId: args.siteId }, args.extensionId);
   const now = new Date().toISOString();
   const installation: ExtensionInstallation = {
     id: `inst_${generateDocId()}`,
@@ -791,7 +809,8 @@ export async function uninstallExtension(args: {
   );
   if (version) await provisionExtensionBlocks(args.ownerOrgId, args.siteId, installation, version.manifest, false);
   const now = new Date().toISOString();
-  await getStore().updateDoc(path, { status: 'revoked', updated_at: now });
+  // Its Site records stay read-only for 30 days from revoked_at, then go (lib/site-records/app-types.ts).
+  await getStore().updateDoc(path, { status: 'revoked', updated_at: now, revoked_at: now });
   const credentials = await getStore().listDocs(paths.extensionCredentials(args.ownerOrgId, args.siteId, args.installationId));
   for (const credential of credentials) {
     await getStore().updateDoc(paths.extensionCredential(args.ownerOrgId, args.siteId, args.installationId, credential.id), { revoked_at: now });

@@ -169,6 +169,8 @@ const siteNavigation: SidebarGroup[] = siteId ? [
       settingsNav: 'settings',
     }),
     siteLink('/settings?section=publishing', 'Publishing', 'Globe', { active: onPublishingSection, settingsNav: 'publishing' }),
+    // Everyone with access to the Site reads the notebook, viewers too.
+    siteLink('/notebook', 'Notebook', 'NotebookPen'),
     siteLink('/redirects', 'Redirects', 'ArrowRightLeft'),
     ...(activeSiteMember ? [] : [siteLink('/migration', 'Migration', 'ArrowDownToLine')]),
     ...(analyticsEnabled ? [siteLink('/insights', 'Insights', 'ChartLine')] : []),

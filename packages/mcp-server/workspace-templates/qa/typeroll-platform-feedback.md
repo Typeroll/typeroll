@@ -2,7 +2,7 @@
 
 Record Typeroll product defects and gaps here, without credentials or private
 exports. Distinguish bugs, missing capabilities, unclear instructions and
-project choices; project choices belong in decisions.md.
+project choices; project choices are notebook decisions.
 
 Index:
 

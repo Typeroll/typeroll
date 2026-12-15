@@ -3,8 +3,11 @@ title: Start an agent workspace
 description: Create a small, agent-neutral workspace for a Typeroll site, with project instructions, safe connection settings and on-demand MCP discovery.
 ---
 
-The workspace keeps your brief, decisions and verification across agent sessions.
-Typeroll CMS keeps the actual Pages, Content types, templates and settings.
+The workspace keeps the material for building a site across agent sessions:
+task routines, migration material, design work, scripts and verification.
+Typeroll CMS keeps the actual Pages, Content types, templates and settings, and
+the Site notebook on the server keeps what every editor needs: the brief, voice,
+confirmed rules, decisions, sources and Page notes.
 You can use hosted MCP without a local folder; a workspace is useful for longer
 projects and agents that can read local files.
 
@@ -25,14 +28,21 @@ This planning workspace is separate from the
 Typeroll-managed publication repository; never edit generated publishing source
 to change the website.
 
-The starter has places for the owner's wishes and rules, brand direction,
-content model, SEO strategy, migration plan, decisions, task routines and QA.
-The owner and agent can maintain these together. Current Pages, schema and
-settings remain in the CMS, not in duplicated local exports.
+The starter holds the builder's files: task routines, the migration skills and
+scripts, a local migration brief, design defaults and QA. Current Pages, schema
+and settings remain in the CMS, not in duplicated local exports.
 
-The expanded rules/SEO/routines scaffold requires MCP 0.45.77 or later. If that
-release is not installed yet, create those Markdown files yourself using the
-structure below; hosted MCP editing does not depend on the local scaffold.
+What an editor needs lives in the [Site notebook](../../tools/notebook/) on the
+server, not in the workspace: the brief, voice, search strategy, content plan,
+confirmed rules with who approved them, decisions, sources, open questions,
+Page notes and the work log. Every editor and agent of the Site reads the same
+notebook through MCP, with or without a workspace. The generated `AGENTS.md`
+tells the agent to call `read_site_instructions` after selecting the Site and to
+record rules, decisions, sources and Page notes with the notebook tools.
+
+From Core 0.3.130, `init` no longer writes `brief/`, `decisions.md`,
+`sources/README.md` or `pages/` notes. A workspace created earlier keeps them;
+[move them to the notebook once](#move-an-older-workspace-to-the-notebook).
 `@latest` selects the published starter version. The generated lock records it;
 client adapters pin their generated MCP version. Review upgrades explicitly.
 
@@ -151,40 +161,30 @@ my-site/
 ├── CLAUDE.md
 ├── .claude/skills/
 ├── .agents/skills/
-├── brief/
-│   ├── site.md
-│   ├── brand.md
-│   ├── content-model.md
-│   ├── migration.md
-│   ├── interview.md
-│   ├── rules.md
-│   └── seo.md
 ├── workflows/
 │   ├── README.md
 │   ├── interview.md
 │   ├── new-site.md
-│   └── migration.md
-├── decisions.md
-├── sources/README.md
+│   ├── migration.md
+│   ├── design.md
+│   └── source-media.md
+├── migration/brief.md
 ├── scripts/README.md
+├── scripts/typeroll/
 └── qa/checklist.md
 ```
 
-- **Brief:** purpose, audience, languages, brand, editorial constraints, content
-  authority, types/routes and desktop/mobile navigation intent.
-- **Owner rules:** `brief/rules.md` records confirmed preferences, writing and
-  design constraints, approval boundaries and exceptions, with dates and owners.
-  Distinguish proposals from approved decisions. Local notes do not bypass permissions.
-- **SEO strategy:** `brief/seo.md` records audiences, search intent, research
-  evidence, topic coverage, page roles, URL/indexing policy, editorial standards
-  and measurement. Actual metadata, canonicals and robots settings live in the CMS.
-- **Routines:** `workflows/README.md` maps tasks to the relevant project files and
-  on-demand MCP skills. `workflows/migration.md` includes a copyable kickoff prompt.
-  Add your own routines with inputs, steps, acceptance checks and approval boundaries.
-- **Decisions:** approved scope, design choices and deliberate deviations.
-- **Sources:** research and proposals. Keep private extracts in ignored
-  `sources/private/`. Do not store media libraries or current CMS content as a
-  competing source of truth.
+- **Routines:** `workflows/README.md` maps tasks to the relevant notebook parts,
+  project files and on-demand MCP skills. `workflows/migration.md` includes a
+  copyable kickoff prompt. Add your own routines with inputs, steps, acceptance
+  checks and approval boundaries.
+- **Migration brief:** `migration/brief.md` holds the working detail of a
+  migration: source URLs, text and image exceptions, the video table and
+  verification evidence. The two preservation choices themselves are notebook
+  decisions.
+- **Originals:** keep private extracts and originals before upload in the
+  ignored `sources/private/`. Do not store media libraries or current CMS content
+  as a competing source of truth.
 - **QA:** tested Site/Version, pages, viewports, interaction states, evidence and
   remaining issues. Screenshots/private reports go in ignored `qa/reports/`.
 - **Scripts:** repeatable imports or checks using the REST API when useful.
@@ -200,7 +200,7 @@ does not depend on the portal's optional built-in AI chat:
   and event structured data ([Pages tools](../../tools/pages/#structured-data-tools)).
 - `tr-starter-design` for a blank Site or one that keeps the starter design.
 - For migrations, read `tr-migration-evidence` before the source-specific recipe.
-  Record independent text and design/image choices in `brief/migration.md`; see
+  Record independent text and design/image choices as notebook decisions; see
   [Choose your migration approach](../../guides/migration-approach/).
 - When an AI workflow fails with `ai_not_enabled`, the agent does the same work
   itself with the matching recipe and says so
@@ -289,9 +289,11 @@ files. Adapt your generated copies to your project; updates preserve your edits.
 Open your workspace with your agent and have it read `AGENTS.md`. When guidance
 is needed or an important decision is missing, those instructions lead it into
 the interview. It asks one short question at a time, reuses answers already given
-and saves progress in `brief/interview.md`. You can pause and resume in another
-session; a complete brief skips the interview. It is an agent routine, not a
-portal wizard, and planning can start before connecting MCP.
+and saves them in the Site notebook: confirmed answers in the brief, voice, seo
+and content plan documents or as rules and decisions, and what is still open as
+questions. You can pause and resume in another session, or another editor's
+agent can; a complete brief skips the interview. It is an agent routine, not a
+portal wizard.
 
 The interview covers goals, target Site, text preservation, design and images,
 content/features, SEO, owner rules and acceptance. For a migration, you choose
@@ -300,7 +302,7 @@ image exceptions and metadata rules. The agent recaps confirmed decisions and
 open questions before dependent work. Silence is never approval, and approving
 the brief alone does not authorize publication, DNS changes or messages.
 
-Keep prompts in your project alongside the brief, rules and QA evidence. Read
+Keep prompts in your project alongside the migration material and QA evidence. Read
 only the relevant routine and load MCP recipes on demand. If your client cannot
 read local files, attach the relevant starter files to its project context;
 hosted MCP cannot read your folder automatically.
@@ -433,6 +435,10 @@ The GitHub template's additional README introduction counts as an edit, so the
 updater preserves that README too. No fork, upstream merge or re-clone is needed.
 The updater does not merge client configurations or delete removed recipes.
 There is no destructive `--force` option for the workspace scaffold.
+Files the starter no longer generates, such as `brief/` and `decisions.md`, are
+never deleted. When they hold content, the update lists them under
+`notebook_import` and points you to
+[`notebook import`](#move-an-older-workspace-to-the-notebook).
 
 To update a generated client adapter's pinned MCP version, include the same
 client option: `init ./my-site --update --client cursor` (or `claude`/`vscode`).
@@ -447,12 +453,13 @@ npx @typeroll/mcp-server@latest init ./my-site --recipes --update
 
 They live in neutral `typeroll-skills/` and follow the same hash-based update
 rules. They are Markdown references, not a guarantee of automatic client loading.
-Keep project-specific instructions in `brief/`, `decisions.md` and `AGENTS.md`.
+Keep project-specific instructions in `AGENTS.md` and the Site notebook.
 The runtime capabilities and resolved app versions take precedence over old copies.
 
 ## MCP, CLI or API?
 
-Use MCP for interactive agent work and the CLI for workspace setup/checks.
+Use MCP for interactive agent work and the CLI for workspace setup, checks and
+moving notebook content.
 For repeatable large imports and integration scripts, use the same authenticated
 REST API. The CLI also has Extension commands, but it is not a full site CRUD CLI.
 Both transports use the same CMS; changing transport does not make builds faster.
@@ -477,19 +484,62 @@ See the starter's `workflows/migration.md`, `workflows/design.md`,
 Keep platform findings in `qa/typeroll-platform-feedback.md`. Customer-specific
 conversion scripts are examples, not a universal automatic HTML-to-blocks pipeline.
 
-## Repository-only Page notes
+## Move an older workspace to the notebook
 
-The starter includes `pages/README.md`, `workflows/page-notes.md` and
-`scripts/typeroll/page_notes.py`. Keep sources, review dates, internal decisions
-and dated change logs per stable Page ID in the workspace. Read the note before
-editing and update it afterward. At each editorial review, inspect the rendered
-Page and its external links. Archive notes for confirmed removed Pages under
-`pages/archived/`; retain their history.
+From Core 0.3.130. A workspace created by an earlier `init` may hold editor
+knowledge in `brief/`, `decisions.md`, `sources/` and `pages/<page-id>.md`
+notes. `init --update` keeps those files untouched and lists the ones with
+content. Move them to the Site notebook once:
 
-Run the helper from the workspace root with `--dry-run` first. It reads saved CMS
-content in batches and refreshes only generated facts and the review index.
-It never writes to the CMS, overwrites human sections, advances review dates or
-archives notes automatically. See the starter instructions for private credential
-injection and optional migration URL facts. Keep the workspace private when notes
-are private; these files must never enter public site output. Existing workspaces
-receive the files through the normal `init --update` flow, preserving local edits.
+```sh
+npx @typeroll/mcp-server@latest notebook import ./my-site --dry-run
+npx @typeroll/mcp-server@latest notebook import ./my-site
+```
+
+The dry run reads the files and the notebook and prints the plan; nothing is
+written. The import uses the workspace binding in `typeroll.json` and the
+`TYPEROLL_API_KEY` in your environment, like `doctor`, and first checks that the
+Site, Organization and Version match. The key needs write access to the Site.
+Add `--json` for a machine-readable report.
+
+It maps only what has a clear place:
+
+| Workspace                                                                                                           | Notebook                                                                                          |
+| ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `brief/site.md` sections                                                                                            | `brief` document, same headings                                                                   |
+| `brief/brand.md` › Voice and tone                                                                                   | `voice` document                                                                                  |
+| `brief/content-model.md` › Page plan, Page types and routes, Taxonomy and navigation                                | `content_plan` document (Fields and references and Shared templates go under Page types as `###`) |
+| `brief/seo.md` › Business goals, Search intent, Page roles and URL plan, Indexing and canonical policy, Measurement | `seo` document                                                                                    |
+| `brief/rules.md` items with an approver and a date (`approved by NAME, YYYY-MM-DD`)                                 | `rule` entries; the area comes from the heading (writing, design, operations) or a `[design]` tag |
+| `decisions.md` dated sections, list items or table rows, with `Reason:`, `Scope:` and `Alternatives:` lines         | `decision` entries                                                                                |
+| `sources/README.md` lines and table rows with a URL                                                                 | `source` entries                                                                                  |
+| `pages/<page-id>.md` Purpose, Sources, Open questions and dated Log lines                                           | a `page_note` for that Page                                                                       |
+
+It writes nothing it cannot map and lists every heading, paragraph or file it
+left, with the reason, so you or your agent can place it with the notebook
+tools. Typical leftovers are design direction in `brief/brand.md`, the launch
+basics in `brief/seo.md` (they are Site settings), rules without an approver or
+date, undated decisions, Page notes for Pages that no longer exist and their
+review dates. Text from the starter templates is not copied. `brief/migration.md`
+and `sources/private/` stay local as building material.
+
+The import never overwrites. A notebook section that already has other text is
+reported for you to merge. An entry whose text is already in the notebook is
+skipped, so running the import again adds nothing. The local files are kept;
+archive or delete them yourself once everything is placed.
+
+## Work offline with a notebook snapshot
+
+From Core 0.3.130. An agent that cannot reach MCP can read a snapshot:
+
+```sh
+npx @typeroll/mcp-server@latest notebook pull ./my-site
+```
+
+It writes the notebook to `notebook/`: the four documents, one file per entry
+kind (rules and decisions with superseded ones last), a `README.md` index and
+`snapshot.json` with the raw data. Every file says it was generated, is written
+read-only and is replaced by the next pull; the folder ignores itself in Git.
+There is no two-way sync. Make changes on the server, with the notebook tools or
+in the portal, and pull again. The pull refuses a `notebook/` folder it did not
+write. It needs read access to the Site.

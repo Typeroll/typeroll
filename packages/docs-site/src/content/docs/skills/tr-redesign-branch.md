@@ -27,7 +27,8 @@ branch, preview-checked end-to-end, merged only after user sign-off.
 the design, not the words. Read the existing copy from the live page
 (`read_page`/`batch_read_pages`) and carry it over verbatim. Local
 `sources/*.md` files are drafts — use them only if the user explicitly
-says "apply the copy in `<file>`". Don't invent new headlines, drop
+says "apply the copy in `<file>`". Sources the owner confirmed are `source`
+entries in the Site notebook (`list_notebook_entries`). Don't invent new headlines, drop
 sections, or "restore" text from an old draft; a draft that had drifted
 from the live page once sent a whole redesign off the approved wording.
 When you must change a word, change it on the live page too and keep the
@@ -88,8 +89,7 @@ half-finished redesign won't be indexed.
 ### 2a. Launch basics (ask early)
 
 Ask the user for these once, early in the project. Read `read_site_settings` first and ask only for
-what is missing. Each item is optional. Record a skipped item in
-`decisions.md`, so the launch check in the last step holds no surprises.
+what is missing. Each item is optional. Record a skipped item as a notebook `decision`, so the launch check in the last step holds no surprises.
 
 - **Default share image.** Ask the user to choose or create the image that
   social networks and chat apps show when a page has no image of its own:
@@ -276,7 +276,7 @@ compiled output, the published-address checks in step 6, or merge. Wait for an e
 A site is not finished until this step has run. Call `read_site_readiness`
 before the production publication and again after it. For every item with the
 status `warning` or `suggestion`, either fix it with the tool its `fix` names,
-or record in `decisions.md` (or the starter's `qa/` folder) why it stays open.
+or record why it stays open as a notebook `decision` (QA evidence may stay in the starter's `qa/` folder).
 Tell the user which items remain. A missing default share image is only a
 suggestion; leave it if the user chose to skip it.
 

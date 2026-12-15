@@ -333,6 +333,36 @@ describe('a new site from another site of the organization', () => {
     expect(await mediaOf(ORG, 'client-a')).toHaveLength(2);
   });
 
+  it('copies the notebook\'s documents and active rules by default, and nothing of it with notebook: false', async () => {
+    await clientSite();
+    const { NOTEBOOK_RECORD_TYPES } = await import('@typeroll/shared');
+    const { addSiteRecord, listSiteRecords, readSiteDocument, writeSiteDocument } = await import('../../lib/site-records/store');
+    const type = (name: string) => NOTEBOOK_RECORD_TYPES.find(item => item.type === name)!;
+    const caller = { permission: 'admin' as const, actor: 'owner@example.com' };
+    const source = { orgId: ORG, siteId: 'client-a' };
+    await writeSiteDocument(source, type('brief'), caller, { section: 'Purpose and audience', content: 'Families in Utrecht.' });
+    const old = await addSiteRecord(source, type('rule'), caller, { data: { text: 'Old rule', area: 'writing', approved_by: 'Owner' } });
+    await addSiteRecord(source, type('rule'), caller, { data: { text: 'Active rule', area: 'writing', approved_by: 'Owner' }, supersedes: old.id });
+    await addSiteRecord(source, type('decision'), caller, { data: { decision: 'Keep the shop' } });
+    await addSiteRecord(source, type('source'), caller, { data: { title: 'Price list', url: 'https://client-a.example/prices' } });
+    await addSiteRecord(source, type('page_note'), caller, { data: { purpose: 'Home' }, page_id: 'home' });
+
+    const options = parseNewSiteImportOptions(undefined);
+    const copied = await createSite({ orgId: ORG, name: 'Client C', domain: undefined, from: { source: await loadNewSiteSource(ORG, { kind: 'site', site_id: 'client-a' }, options), options }, actor: 'maker@example.com' });
+    const target = { orgId: ORG, siteId: copied.siteId };
+    expect((await readSiteDocument(target, type('brief'), 'read', 'Purpose and audience')).section?.content).toBe('Families in Utrecht.');
+    const rules = await listSiteRecords(target, type('rule'), 'read', { include_superseded: true });
+    expect(rules.records.map(record => record.data.text)).toEqual(['Active rule']);
+    expect(rules.records[0]!.created_by).toBe('maker@example.com');
+    for (const kind of ['decision', 'source', 'page_note', 'log', 'question']) expect((await listSiteRecords(target, type(kind), 'read')).records).toEqual([]);
+
+    const without = parseNewSiteImportOptions({ notebook: false });
+    const bare = await createSite({ orgId: ORG, name: 'Client D', domain: undefined, from: { source: await loadNewSiteSource(ORG, { kind: 'site', site_id: 'client-a' }, without), options: without }, actor: 'maker@example.com' });
+    expect((await readSiteDocument({ orgId: ORG, siteId: bare.siteId }, type('brief'), 'read')).exists).toBe(false);
+    expect((await listSiteRecords({ orgId: ORG, siteId: bare.siteId }, type('rule'), 'read')).records).toEqual([]);
+    expect(() => parseNewSiteImportOptions({ notebook: 'yes' })).toThrow(/options.notebook must be true or false/);
+  });
+
   it('settings classification: content is copied, the look only with the whole look, infrastructure never', () => {
     const { settings, notes } = siteCopySettings({ site_name: 'X', custom_css: 'a{}', tagline: 'T', scripts_head: '<script>', robots_txt: 'x' } as unknown as SiteSettings, 'content');
     expect(settings).toEqual({ tagline: 'T' });

@@ -16,6 +16,8 @@ import { canUseAiChat } from '../../../../lib/ai/organization-ai';
 import { canUseSiteAi } from '../../../../lib/site-authority';
 import { publicationTargets } from '../../../../lib/publishing/publication-targets';
 import { pageAddress } from '../../../../lib/page-fields';
+import { openNotebookQuestions } from '../../../../lib/notebook-open-questions';
+import '../../../../components/SiteRecords.css';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -79,6 +81,8 @@ const startView = handover && !design ? {
   startPage: startPage ? pageLink(startPage) : null,
   pages: pages.filter(page => page.id !== startPage?.id).slice(0, 12).map(pageLink),
   locked: structureLocked(handover, design),
+  // The notebook's open questions, next to the checklist.
+  openQuestions: await openNotebookQuestions({ orgId, siteId }, permission, async id => pages.find(page => page.id === id)?.title ?? null),
 } : null;
 ---
 <AppLayout title={site.name} siteId={siteId}>
@@ -155,7 +159,7 @@ const startView = handover && !design ? {
 
   {permission !== 'read' && <SharePreviewLink client:load siteId={siteId} versionId={versionId} />}
 
-  {startView && handover && <HandoverStartView siteId={siteId} siteName={site.name} handover={handover} startPage={startView.startPage} pages={startView.pages} locked={startView.locked} />}
+  {startView && handover && <HandoverStartView siteId={siteId} siteName={site.name} handover={handover} startPage={startView.startPage} pages={startView.pages} locked={startView.locked} openQuestions={startView.openQuestions} />}
   {handover && design && <HandoverCard siteId={siteId} handover={handover} />}
 
   <script>

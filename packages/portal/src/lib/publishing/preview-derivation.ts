@@ -177,7 +177,9 @@ export async function previewDerivation(
   }
   const { content, revision: contentRevision } = projection;
   const apps = derivationApps(providers, runtime.extensions);
-  const key = stableDigest({ org: orgId, site: siteId, version: versionId, content: contentRevision, config: configDigest, apps });
+  const key = stableDigest({ org: orgId, site: siteId, version: versionId, content: contentRevision, config: configDigest, apps,
+    // Apps that read their Site records derive again when the records change.
+    records: providers.map(provider => provider.records ? stableDigest(provider.records) : null) });
 
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return { ...(await hit.value), reused: true };
