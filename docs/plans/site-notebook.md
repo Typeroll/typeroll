@@ -1,6 +1,7 @@
 # Site notebook
 
-Status: proposal (2026-12-15), for review before anything is built.
+Status: proposal (2026-12-15), for review before anything is built. Decisions
+made so far are listed at the end.
 
 ## Why
 
@@ -93,14 +94,12 @@ Partials do. A document can be restored. This is the history that
 
 | Action | Who |
 |---|---|
-| Read everything | Everyone with access to the Site, including editors |
-| Add log entries, sources, questions and Page notes | Editors and up |
-| Change documents and record decisions | Builders and up |
-| Add or supersede rules | Builders and up, with `approved_by` naming the person who confirmed it |
+| Read everything | Editors and up |
+| Write documents and entries | Editors and up |
+| Add or supersede rules | Editors and up, with `approved_by` naming the person who confirmed it |
 | Apps and Extensions | Read with a new `site:notebook:read` scope; write only with `site:notebook:write` |
 
-Viewers, such as an owner reviewing the Site, can read the brief, voice and
-rules, but not the log, questions and Page notes. (Open question 3.)
+Viewers: see open question 1.
 
 ### 5. Never published
 
@@ -116,6 +115,67 @@ Site, with its revisions. When a Site is copied or created from another Site,
 `brief`, `voice`, `seo`, `content_plan` and active rules can be copied
 (on by default). Decisions, log, questions, sources and Page notes are not
 copied.
+
+## Site records: one store for the notebook and for apps
+
+The notebook is the first user of a general store for a Site's working data:
+records that describe or support the Site but are not its published content.
+
+### Why apps need it
+
+Apps own their operational data in their own backends today, and Core never
+stores it. That fits bookings, mail queues and analytics, but it means an app
+must run a backend and a database just to keep some metadata, an editor's chat
+reaches that data only through each app's own admin operations, and the data
+does not move with a Site or appear in its export. Examples that would be
+simpler in Core:
+
+- an SEO app's target keywords, Page roles and review notes per Page;
+- a directory app's contact people and verification notes for each listed
+  business, which must never be published;
+- an events app's internal notes on organizers.
+
+### Model
+
+- A **namespace** per owner: `notebook` for Core, the app's ID for an app.
+- **Record types** declared with a JSON Schema: fields, labels, which fields can
+  be filtered, and which are `sensitive` (personal data, hidden from lists and
+  logs, shown only to roles the type allows). An app declares its types in its
+  manifest; Core declares the notebook's.
+- **Records** stored per Site at
+  `organizations/{org}/sites/{site}/records/{namespace}/{type}/{id}`, optionally
+  linked to a Page.
+- **Permissions** per type: which Site roles read and write, and which app
+  scopes. An app reads and writes its own namespace; reading another app's
+  namespace needs that app's declared, granted scope.
+- **Never published.** A build derivation may read records and output only the
+  fields it chooses, so a directory app can publish a listing and keep the
+  contact person private.
+- **History, transfer, export** as in sections 3, 5 and 6, for every namespace.
+- **Schema changes are additive within an app contract,** as for the app's own
+  data: add fields, never rename or remove what a running release reads.
+- **Uninstalling an app** keeps its records read-only for 30 days, then deletes
+  them; the export includes them until then.
+- **Limits** per namespace (for example 50,000 records of at most 16 KB). Large
+  or time-series data, such as ranking history, stays in the app's own backend.
+
+### Records or Page fields?
+
+| Data | Where |
+|---|---|
+| Content of something that is published, even if some fields are hidden | Page fields on a Content type (`rendered: false` for hidden fields) |
+| Working data about the Site, a Page or a business that is never a page of its own | Site records |
+| Large, transactional or time-series data | The app's own backend |
+
+### Tools
+
+The notebook tools below are the notebook's view of the general tools
+`list_site_records`, `read_site_record`, `add_site_record` and
+`update_site_record`, which take a namespace and type, validate against the
+declared schema and apply its permissions. `list_site_record_types` tells an
+agent what an enabled app stores and how to use it, next to the app's guide.
+The portal gets a generic list and form for every declared type, so a simple app
+needs no admin UI of its own.
 
 ## MCP tools
 
@@ -159,23 +219,27 @@ QA workflows.
 
 ## Order
 
-1. Store, permissions, history, transfer, export (Core).
+1. Site records: store, schemas, permissions, history, transfer, export.
+   The notebook as Core's namespace.
 2. MCP and REST tools, `read_site_instructions` extended, skills and server
    instructions updated.
 3. Portal Notebook area and Page notes in the editor.
 4. `typeroll init` slimmed and `notebook import` / `pull`.
+5. Record types in the app manifest, app scopes, generic portal lists and
+   forms, and records as build derivation input.
 
 The notebook is never rendered, so no render version changes and published
 Sites are unaffected.
 
 ## Open questions
 
-1. May editors change the brief and voice documents, or only add entries and
-   propose changes?
-2. Should an organization be able to keep editorial defaults on the server
-   (writing rules shared by all its Sites), or are local routines that seed each
-   new Site's notebook enough for now?
-3. Should viewers (for example the owner) see the whole notebook or only the
-   brief, voice and rules?
-4. Should the work log record agent writes automatically (every Page save), or
-   only what someone chooses to write?
+1. Viewers (the Site role that sees pages and content and changes nothing):
+   should they read the whole notebook, part of it or none of it?
+
+## Decisions (2026-12-15)
+
+- Editors may change documents and rules, not only add entries.
+- Organization-wide editorial defaults stay local: an organization's own
+  routines seed each new Site's notebook. No organization-level store now.
+- The work log holds only what a person or an agent chooses to record. Page
+  saves are not logged automatically; Pages already keep revisions.
