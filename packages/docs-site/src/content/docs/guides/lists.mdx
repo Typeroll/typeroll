@@ -120,8 +120,11 @@ take the list's `filter_button_style_id`.
   category page `limit` or **Items per page** applies to its records.
 - A category page is a generated page of the list Page, like its archive pages:
   it has its own canonical address, is in the sitemap and follows the list
-  Page's `noindex`. A Page at the same address wins; that category gets no
-  page.
+  Page's `noindex`. A Page or other generated page at the same address wins:
+  that category gets no page, its link leads to that Page, and the
+  publication shows the warning `category_page_address_taken` with the
+  category's address, the list Page and the Page that has the address. The
+  warning does not stop publishing.
 - One list per Page has category pages, the first one found, and not a list
   in a global block or custom block type.
 

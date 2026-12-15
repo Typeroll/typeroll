@@ -77,8 +77,14 @@ test('a list with category pages publishes a page per value, linked, paginated a
   assert.match(second, /data-page-number="2"/);
   assert.equal(titleOf(second), 'News: Events');
 
-  // A real Page keeps its address; the category page is not generated there.
+  // A real Page keeps its address; the category page is not generated there,
+  // which the publication reports as a warning that does not stop it.
   assert.match(await read('news/topic/tools/index.html'), /taken text/);
+  const report = JSON.parse(await fs.readFile(path.join(harness.destination, '.publication-work/seo-report.json'), 'utf8'));
+  assert.equal(report.passed, true);
+  assert.deepEqual(report.warnings.filter(warning => warning.code === 'category_page_address_taken').map(warning => [warning.url, warning.source.page_id, warning.message]), [
+    ['https://example.invalid/news/', 'news', 'Category page /news/topic/tools/ of the list on /news/ is not generated: the Page "Taken" (taken) has that address.'],
+  ]);
 
   // A choice value in another script, under the list's own address segment.
   const kinds = await read('kinds/index.html');
@@ -105,6 +111,8 @@ test('a list with category pages publishes a page per value, linked, paginated a
   publication.pages.find(entry => entry.id === 'taken').path = '/taken/';
   const warm = await harness.run();
   assert.ok(warm.report.reused > 0);
+  const warmReport = JSON.parse(await fs.readFile(path.join(harness.destination, '.publication-work/seo-report.json'), 'utf8'));
+  assert.deepEqual(warmReport.warnings.filter(warning => warning.code === 'category_page_address_taken'), []);
   await assert.rejects(read('news/topic/events/page/2/index.html'));
   const eventsAfter = await read('news/topic/events/index.html');
   assert.deepEqual(titles(eventsAfter), ['Alpha', 'Beta']);

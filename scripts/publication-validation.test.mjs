@@ -211,6 +211,20 @@ test('current validator reports remain readable by the previously released custo
   assert.ok(decoded.warnings.some(issue => issue.code === 'external_route_owned_elsewhere'));
 });
 
+test('a Page at the address of a category page is a warning naming the address, the list Page and the Page', () => {
+  const f = fixture();
+  f.routes.push({ pathname: '/companies/', page_id: 'companies', canonical: origin + '/companies/', breadcrumbs: [],
+    category_conflicts: [{ path: '/companies/abc/', page_id: 'abc', title: 'ABC' }] });
+  const report = validatePublication(f);
+  assert.equal(report.passed, true);
+  assert.deepEqual(report.errors, []);
+  const warnings = report.warnings.filter(warning => warning.code === 'category_page_address_taken');
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0].url, origin + '/companies/');
+  assert.deepEqual(warnings[0].source, { file: 'companies/index.html', line: 1, page_id: 'companies', field: 'category_field' });
+  assert.equal(warnings[0].message, 'Category page /companies/abc/ of the list on /companies/ is not generated: the Page "ABC" (abc) has that address.');
+  assert.deepEqual(validatePublication(fixture()).warnings.filter(warning => warning.code === 'category_page_address_taken'), []);
+});
 test('a demo site publishes links to pages it does not have yet as planned-page warnings', () => {
   const links = '<a href="/nyheter/">Nyheter</a><a href="/matcher/">Matcher</a><a href="https://example.test/nyheter/">Nyheter igen</a>';
   const ordinary = fixture();

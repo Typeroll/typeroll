@@ -69,7 +69,12 @@ facet pages. A path that one of those already has is skipped, the existing
 convention ("real pages and earlier routes win"), so a category page can never
 replace a Page or change an existing generated route. The link to that value
 then leads to the Page that owns the address; rename one of them or set
-`category_path`.
+`category_path`. When the first page of a category is taken, its further
+pages are skipped too. The list Page's route carries the conflicts
+(`category_conflicts: [{ path, page_id, title }]`) into `routes.json`, and
+publication validation reports each as the non-blocking warning
+`category_page_address_taken` on the list Page, naming the category address,
+the list Page and the Page that has the address.
 
 The routes are generated routes of the list Page, not stored Pages: their
 props carry the list Page (with a category title and no hreflang alternates)
@@ -140,5 +145,4 @@ exist, so a cached page cannot point at a route that the planner changed.
 
 - Category pages for lists in global blocks or custom block types (archive
   pagination does not look there either).
-- A publication warning when a real Page takes a category page's address.
 - WordPress URL inventory recognising old category addresses as generated.

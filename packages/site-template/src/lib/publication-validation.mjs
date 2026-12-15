@@ -355,6 +355,14 @@ export function validatePublication({ files, publication, routes = [], sourceHas
     warning.message = `Planned page on a demo site: ${decodeURI(pathname)} is linked from ${linking.size} ${linking.size === 1 ? 'page' : 'pages'} but not built yet. Visitors see a "not built yet" notice instead of a missing page.`.slice(0, 4096);
     warning.remediation = 'Build the page when it is due. A demo can publish with planned links; an ordinary site cannot, so build or remove them before promoting the demo.';
   }
+  // Category pages (render version 37): a route that already had a category
+  // page's address keeps it, and that category gets no page of its own.
+  for (const entry of routes) for (const conflict of entry.category_conflicts ?? []) {
+    const listPage = byFile.get(index.get(key(entry.pathname))) ?? { file: '', html: '', url: new URL(entry.pathname, base).href, info: entry };
+    add('warning', 'category_page_address_taken', listPage, null,
+      `Category page ${conflict.path} of the list on ${entry.pathname} is not generated: the Page "${conflict.title}" (${conflict.page_id}) has that address.`,
+      'Keep it if that Page should show the category. Otherwise move that Page, or change the list\'s category_path, so the category gets its own page.', 'category_field');
+  }
   for (const [field, values] of Object.entries(metadata)) for (const group of values.values()) if (group.length > 1) for (const page of group) add('warning', 'metadata_duplicate', page, null, `${field} duplicates ${group.find(other => other !== page).url}`, 'Review whether these pages need distinct metadata.', field);
   for (const sitemapFile of Object.keys(files).filter(name => /(?:^|\/)sitemap[^/]*\.xml$/.test(name))) {
     const sitemap = read(sitemapFile);

@@ -42,7 +42,7 @@ export async function selectChangedRoutes(routes, resolvers, trailingSlash) {
     const parents = (route.props.breadcrumbs ?? []).filter(crumb => !crumb.current && crumb.href !== '/');
     return { pathname, page_id: page.id, canonical, nofollow: page.nofollow === true, breadcrumbs: pathname === '/' ? [] : [
       { item: new URL('/', base).href }, ...parents.map(crumb => ({ item: new URL(crumb.href, base).href })), { item: canonical },
-    ] };
+    ], ...(route.props.category_conflicts?.length ? { category_conflicts: route.props.category_conflicts } : {}) };
   })));
   const changed = [];
   const dependenciesMatch = createDependencyMatcher(resolvers);

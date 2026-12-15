@@ -9,7 +9,10 @@ import type { Block, CategoryListing, CategoryScope, FacetRoute, Page } from '@t
 // renderer into a third branch.
 // A category page (render version 37) is a generated route of its list Page
 // too: the list Page, with the category shown in `category.current`.
-export type PageProps = { page: Page; breadcrumbs: ReturnType<typeof pageBreadcrumbs>; pageNum?: number; facet?: FacetRoute; category?: CategoryScope };
+// A list Page whose category page addresses other routes already have lists
+// them in `category_conflicts`, which publication validation reports.
+export type CategoryConflict = { path: string; page_id: string; title: string };
+export type PageProps = { page: Page; breadcrumbs: ReturnType<typeof pageBreadcrumbs>; pageNum?: number; facet?: FacetRoute; category?: CategoryScope; category_conflicts?: CategoryConflict[] };
 
 
 export async function getSiteRoutes() {
@@ -35,7 +38,7 @@ export async function getSiteRoutes() {
   const archiveRoutes: Array<{ params: { slug: string }; props: PageProps }> = [];
   // Render version 37: Pages whose list generates category pages, planned
   // after every other route so a Page or an existing generated route wins.
-  const categoryListings: Array<{ page: Page; listing: CategoryListing; scope: CategoryScope }> = [];
+  const categoryListings: Array<{ page: Page; listing: CategoryListing; scope: CategoryScope; ownRoute?: { props: PageProps } }> = [];
   for (const page of pages) {
     if (page.content_mode !== 'blocks' || !page.blocks?.length) continue;
     let effectiveBlocks: Block[] = page.blocks;
@@ -48,9 +51,9 @@ export async function getSiteRoutes() {
     if (categoryListing) {
       const own = urlFor(page, routeSettings.trailing_slash);
       categoryScope = { block_id: categoryListing.block_id, listing_url: own.endsWith('/') ? own : `${own}/` };
-      categoryListings.push({ page, listing: categoryListing, scope: categoryScope });
       // The list page shows the links to its categories.
       const ownRoute = pageRoutes.find(route => route.props.page === page);
+      categoryListings.push({ page, listing: categoryListing, scope: categoryScope, ownRoute });
       // `{{category.…}}` in its SEO title or description is empty on the list page itself.
       const metadata = categoryPageMetadata(page, categoryScope);
       if (ownRoute) Object.assign(ownRoute.props, { category: categoryScope, ...(Object.keys(metadata).length ? { page: { ...page, ...metadata } } : {}) });
@@ -105,15 +108,25 @@ export async function getSiteRoutes() {
 
   // Category pages (render version 37): /<list>/<segment>/<value>/ and its
   // /page/N/, from the same query and values the list renders. A path that
-  // a Page, an archive page or a facet already has is skipped.
+  // a Page, an archive page or a facet already has is skipped, and with its
+  // first page the whole category; the list Page records the conflict.
   const categoryEntries: Array<{ params: { slug: string }; props: PageProps }> = [];
-  for (const { page, listing, scope } of categoryListings) {
+  const occupants = new Map([...pageRoutes, ...archiveRoutes, ...facetEntries].map(route => [route.params.slug ?? '', route.props.page]));
+  for (const { page, listing, scope, ownRoute } of categoryListings) {
+    const conflicts: CategoryConflict[] = [];
+    const taken = new Set<string>();
     const items = archiveSource(listing.query);
     const { values } = categoryValues(items, listing.settings, archiveSource);
     const listingPath = isHomePage(page) ? '' : urlFor(page, routeSettings.trailing_slash).replace(/^\/+|\/+$/g, '');
     const crumbs = pageBreadcrumbs(page, pages, routeSettings.trailing_slash ?? 'always', routeTypes.find(type => type.id === page.content_type));
     for (const route of planCategoryRoutes(listingPath, listing.settings, values, listing.per_page)) {
-      if (reservedSlugs.has(route.route)) continue;
+      if (taken.has(route.slug)) continue;
+      if (reservedSlugs.has(route.route)) {
+        const occupant = occupants.get(route.route);
+        if (route.page === 1) taken.add(route.slug);
+        if (occupant && occupant.id !== page.id) conflicts.push({ path: `/${route.route}${routeSettings.trailing_slash === 'never' ? '' : '/'}`, page_id: occupant.id, title: occupant.title ?? '' });
+        continue;
+      }
       reservedSlugs.add(route.route);
       const current: CategoryScope = { ...scope, current: { value: route.value, label: route.label, slug: route.slug, page: route.page, count: route.count } };
       categoryEntries.push({
@@ -130,6 +143,7 @@ export async function getSiteRoutes() {
         },
       });
     }
+    if (conflicts.length && ownRoute) ownRoute.props.category_conflicts = conflicts;
   }
 
   return [...pageRoutes, ...archiveRoutes, ...facetEntries, ...categoryEntries];
