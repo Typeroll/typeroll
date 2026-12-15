@@ -3,8 +3,8 @@ import MarketingLayout from '../../layouts/MarketingLayout.astro';
 import { getSession } from '../../lib/auth';
 import { listOrganizations } from '../../lib/organization-session';
 import { consentError, requestedScope } from '../../lib/mcp-consent';
-import { needsPassword, needsSignInAgain } from '../../lib/password-confirmation';
-import { PASSWORD_INCORRECT, signInAgainPath } from '../../lib/recent-sign-in';
+import { needsPassword } from '../../lib/password-confirmation';
+import { PASSWORD_INCORRECT } from '../../lib/recent-sign-in';
 import { buildAgentTargets } from '../../lib/builds/agents';
 import { listSiteMemberships } from '../../lib/site-member-access';
 
@@ -19,9 +19,6 @@ if (!error && !session) return Astro.redirect(`/login?next=${encodeURIComponent(
 // A person without an organization connects as a site member of their invited sites.
 const invitedSites = session ? await listSiteMemberships(session.userId) : [];
 if (!error && session && !session.orgId && invitedSites.length === 0) return Astro.redirect(`/onboarding?next=${encodeURIComponent(continuation)}`);
-// Provider-only sign-in: an older sign-in signs in again at the provider first,
-// back to this page (lib/identity/provider-only.ts).
-if (!error && session && needsSignInAgain(session)) return Astro.redirect(signInAgainPath(continuation));
 // An older sign-in confirms the password with the approval.
 const askPassword = !error && !!session && await needsPassword(session);
 const passwordIncorrect = params.get('confirm') === PASSWORD_INCORRECT;

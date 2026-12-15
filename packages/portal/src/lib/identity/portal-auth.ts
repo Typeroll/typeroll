@@ -375,7 +375,7 @@ export function portalAuthOptions(config: PortalAuthConfig) {
         if ((ctx.path === '/sign-in/social' || ctx.path === '/link-social') && (ctx.body as { idToken?: unknown } | undefined)?.idToken !== undefined) {
           throw new APIError('BAD_REQUEST', { code: 'ID_TOKEN_SIGN_IN_NOT_SUPPORTED', message: 'Sign in through the provider.' });
         }
-        if (ctx.path === '/sign-in/social' || ctx.path === '/link-social') refuseAuthorizationParams(config.oidc, ctx.path, ctx.body, mode.kind === 'provider_only');
+        if (ctx.path === '/sign-in/social' || ctx.path === '/link-social') refuseAuthorizationParams(config.oidc, ctx.path, ctx.body);
         if (ctx.path === '/unlink-account' && !passwordSignIn) {
           await refuseUnlinkingLastProvider(ctx);
           return;
@@ -419,22 +419,18 @@ export function portalAuthOptions(config: PortalAuthConfig) {
 /**
  * Better Auth adds a request's `additionalParams` to the provider's authorization request, after the configured
  * ones, so a caller could replace the OpenID Connect provider's `resource` or ask for another `prompt`. For that
- * provider only two pass, and only to sign in (not to link): `{ prompt: 'create' }` with OIDC_SIGNIN_SIGNUP on,
- * and, with provider-only sign-in only, `{ prompt: 'login' }`, which asks the person to sign in again (sent
- * before a credential is created after an older sign-in). Other providers are unchanged.
+ * provider only one passes, and only to sign in (not to link): `{ prompt: 'create' }` with OIDC_SIGNIN_SIGNUP on.
+ * Other providers are unchanged.
  */
-function refuseAuthorizationParams(oidc: OidcSignInConfig | undefined, path: string, body: unknown, providerOnly: boolean): void {
+function refuseAuthorizationParams(oidc: OidcSignInConfig | undefined, path: string, body: unknown): void {
   const { provider, additionalParams } = (body ?? {}) as { provider?: unknown; additionalParams?: unknown };
   if (!oidc || provider !== oidc.providerId || additionalParams === undefined) return;
   if (path === '/sign-in/social' && oidc.signUp && isOnlyPrompt(additionalParams, PROVIDER_SIGN_UP_PARAMS.prompt)) return;
-  if (path === '/sign-in/social' && providerOnly && isOnlyPrompt(additionalParams, PROVIDER_REAUTHENTICATION_PARAMS.prompt)) return;
   throw new APIError('BAD_REQUEST', { code: 'AUTHORIZATION_PARAMS_NOT_ALLOWED', message: 'Sign in through the provider.' });
 }
 
-/** The extra authorization parameters Core sends: account creation at the provider, */
+/** The extra authorization parameters Core sends: account creation at the provider. */
 export const PROVIDER_SIGN_UP_PARAMS = Object.freeze({ prompt: 'create' });
-/** and signing in again (OpenID Connect `prompt=login`). */
-export const PROVIDER_REAUTHENTICATION_PARAMS = Object.freeze({ prompt: 'login' });
 
 function isOnlyPrompt(value: unknown, prompt: string): boolean {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;

@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Copy, Check, KeyRound, Trash2 } from 'lucide-react';
 import PasswordConfirmation from './PasswordConfirmation';
-import { asksForPassword, signInAgainIfAsked } from '../lib/recent-sign-in';
+import { asksForPassword } from '../lib/recent-sign-in';
 
 interface ApiKeySummary {
   id: string;
@@ -52,8 +52,6 @@ export default function OrgApiKeyManager({ initialKeys }: Props) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         // A key outlives the session: after an older sign-in the server asks for the password.
-        // Provider-only sign-in: sign in again at the provider, back to this page.
-        if (signInAgainIfAsked(data.code)) return;
         if (asksForPassword(data.code)) setAskPassword(true);
         setPassword('');
         throw new Error(data.error ?? `Create failed (${res.status})`);

@@ -8,7 +8,7 @@
 // marketing site. Provider-only sign-in (provider-only.ts) starts the same
 // flow, without `prompt=create`, from /login itself (startProviderSignIn).
 
-import { PROVIDER_REAUTHENTICATION_PARAMS, PROVIDER_SIGN_UP_PARAMS, type OidcSignInConfig, type PortalAuth } from './portal-auth';
+import { PROVIDER_SIGN_UP_PARAMS, type OidcSignInConfig, type PortalAuth } from './portal-auth';
 
 /** Where the login page opens account creation, with `next` kept. */
 export function signUpPagePath(next: string | null, extra: Record<string, string> = {}): string {
@@ -43,8 +43,8 @@ export function signInPagePath(next: string | null, extra: Record<string, string
 /**
  * Provider-only sign-in (provider-only.ts): send the browser of `request` straight to the OpenID Connect
  * provider, the same redirect flow as "Continue with <name>" (state, PKCE, nonce), returning to `next`.
- * `signUp` asks the provider for its sign-up page (prompt=create) when OIDC_SIGNIN_SIGNUP is on;
- * `reauthenticate` asks the person to sign in again (prompt=login). A failure returns to the sign-in page
+ * `signUp` asks the provider for its sign-up page (prompt=create) when OIDC_SIGNIN_SIGNUP is on. A failure
+ * returns to the sign-in page
  * with the error (keeping `mode=signup`), which then offers "Try again" instead of starting again.
  */
 export async function startProviderSignIn(
@@ -52,10 +52,10 @@ export async function startProviderSignIn(
   oidc: OidcSignInConfig,
   request: Request,
   next: string | null,
-  { signUp = false, reauthenticate = false }: { signUp?: boolean; reauthenticate?: boolean } = {},
+  { signUp = false }: { signUp?: boolean } = {},
 ): Promise<Response> {
   const page = { ...signUp ? { mode: 'signup' } : {}, provider: oidc.providerId };
-  const params = reauthenticate ? PROVIDER_REAUTHENTICATION_PARAMS : signUp && oidc.signUp === true ? PROVIDER_SIGN_UP_PARAMS : null;
+  const params = signUp && oidc.signUp === true ? PROVIDER_SIGN_UP_PARAMS : null;
   return startProviderFlow(auth, oidc, request, next, params, signInPagePath(next, page), signInPagePath(next, { ...page, error: 'provider_sign_in_unavailable' }));
 }
 

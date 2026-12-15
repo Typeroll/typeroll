@@ -119,16 +119,10 @@ export function signInAttemptCookie(secure: boolean): string {
   return `${SIGN_IN_ATTEMPT_COOKIE}=1; Path=/login; Max-Age=60; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`;
 }
 
-/** Ask the person to sign in again at the provider before a credential that outlives the session is created. */
-export const REAUTHENTICATE_PARAM = 'reauthenticate';
-
-/** What /login does for someone who is not signed in (or asked to sign in again), when sign-in is not standard. */
+/** What /login does for someone who is not signed in, when sign-in is not standard. */
 export type ProviderOnlyLogin =
-  /**
-   * Continue straight to the provider (`signUp`: its sign-up page, with OIDC_SIGNIN_SIGNUP on;
-   * `reauthenticate`: ask the person to sign in again, `prompt=login`).
-   */
-  | { kind: 'start'; signUp: boolean; reauthenticate: boolean }
+  /** Continue straight to the provider (`signUp`: its sign-up page, with OIDC_SIGNIN_SIGNUP on). */
+  | { kind: 'start'; signUp: boolean }
   /** A provider sign-in that failed: the message and a "Try again" link, never a password field. */
   | { kind: 'error'; message: string }
   /** Just signed out: continuing would sign the person in again at the provider at once. */
@@ -146,5 +140,5 @@ export function providerOnlyLogin(mode: SignInMode, params: URLSearchParams, { a
   const error = params.get('error') ?? (attemptPending && params.get('signed_out') !== '1' ? SIGN_IN_NOT_COMPLETED : null);
   if (error) return { kind: 'error', message: oauthErrorMessage(error, { provider: mode.name, passwordSignIn: false })! };
   if (params.get('signed_out') === '1') return { kind: 'signed_out' };
-  return { kind: 'start', signUp: params.get('mode') === 'signup', reauthenticate: params.get(REAUTHENTICATE_PARAM) === '1' };
+  return { kind: 'start', signUp: params.get('mode') === 'signup' };
 }

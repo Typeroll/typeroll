@@ -1,7 +1,7 @@
 // Provider-only sign-in around Better Auth (lib/identity/provider-only.ts):
 // signed-out application pages go through /login (and so the provider) and
 // come back, sign-out lands on "You are signed out" instead of signing in
-// again at once, a credential asks for a new sign-in at the provider instead of a password, confirmation
+// again at once, a credential needs neither a password nor a new sign-in, confirmation
 // mail is closed, the development and E2E sessions are off, and /api/version
 // tells a test harness which flow to use. Unchanged without a deciding provider.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,8 +18,7 @@ import { onRequest } from '../../middleware';
 import { POST as logout } from '../../pages/api/auth/logout';
 import { POST as resendConfirmation } from '../../pages/api/auth/verification-email';
 import { GET as version } from '../../pages/api/version';
-import { confirmPassword, needsPassword, needsSignInAgain } from '../../lib/password-confirmation';
-import { signInAgainPath } from '../../lib/recent-sign-in';
+import { confirmPassword, needsPassword } from '../../lib/password-confirmation';
 import { isDevAuthEnabled } from '../../lib/auth';
 import { isE2EAuthEnabled } from '../../lib/e2e-auth';
 import { setAccessProviderRuntime } from '../../lib/access-provider';
@@ -103,18 +102,10 @@ describe('sign-out', () => {
 describe('password confirmation before a credential', () => {
   const olderSignIn = { userId: 'u1', authSource: 'account' as const, signedInAtMs: Date.now() - 60 * 60_000 };
 
-  it('signs in again at the provider instead of a password with provider-only sign-in', async () => {
+  it('asks neither for a password nor a new sign-in with provider-only sign-in', async () => {
     signInEnv('provider_only');
     expect(await needsPassword(olderSignIn)).toBe(false);
-    expect(needsSignInAgain(olderSignIn)).toBe(true);
-    const refused = await confirmPassword(olderSignIn, 'any password');
-    expect(refused?.status).toBe(403);
-    expect(await refused?.json()).toMatchObject({ code: 'sign_in_again_required' });
-    expect(signInAgainPath('/app/settings?tab=tokens')).toBe('/login?reauthenticate=1&next=%2Fapp%2Fsettings%3Ftab%3Dtokens');
-    // Right after signing in nothing is asked.
-    const recent = { ...olderSignIn, signedInAtMs: Date.now() };
-    expect(needsSignInAgain(recent)).toBe(false);
-    expect(await confirmPassword(recent, undefined)).toBeNull();
+    expect(await confirmPassword(olderSignIn, undefined)).toBeNull();
   });
 
   it('still checks the password in link mode', async () => {
@@ -122,7 +113,6 @@ describe('password confirmation before a credential', () => {
     // The accounts cannot be read in this test: refused, never skipped.
     vi.stubEnv('AUTH_SECRET', '');
     expect((await confirmPassword(olderSignIn, undefined))?.status).toBe(503);
-    expect(needsSignInAgain(olderSignIn)).toBe(false);
   });
 });
 

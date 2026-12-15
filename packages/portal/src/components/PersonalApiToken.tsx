@@ -4,7 +4,7 @@
 
 import { useState } from 'react';
 import PasswordConfirmation from './PasswordConfirmation';
-import { asksForPassword, signInAgainIfAsked } from '../lib/recent-sign-in';
+import { asksForPassword } from '../lib/recent-sign-in';
 
 interface Props { organizations: Array<{ id: string; name: string }> }
 
@@ -32,8 +32,6 @@ export default function PersonalApiToken({ organizations }: Props) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.error ?? `Could not create the token (${res.status})`);
-        // Provider-only sign-in: sign in again at the provider, back to this page.
-        if (signInAgainIfAsked(data.code)) return;
         if (asksForPassword(data.code)) setAskPassword(true);
         setPassword('');
         return;

@@ -273,24 +273,16 @@ describe('provider-only sign-in (enforce)', () => {
     expect(await sessionUser(browser)).toMatchObject({ email: 'mcp@example.test' });
   });
 
-  it('asks the person to sign in again at the provider (prompt=login) before a credential', async () => {
-    const reauthenticate = await startProviderSignIn(portalAuth(), OIDC, new Request(`${ORIGIN}/login?reauthenticate=1`), '/mcp/consent?client_id=c', { reauthenticate: true });
-    expect(reauthenticate.status).toBe(303);
-    expect(new URL(reauthenticate.headers.get('location')!).searchParams.get('prompt')).toBe('login');
-    // A browser may ask for that too, but for nothing else.
+  it('takes no authorization parameter from a browser, a new sign-in (prompt=login) included', async () => {
     const auth = portalAuth();
     let ip = 10;
     const start = (additionalParams: unknown) => new Browser(auth.handler, `198.51.100.${ip++}`).post('/api/auth/sign-in/social', { provider: PROVIDER_ID, callbackURL: '/app', additionalParams });
-    expect((await start({ prompt: 'login' })).status).toBe(200);
-    // Without provider-only sign-in nobody sends it (access-provider-sign-in.test.ts refuses it there).
-    bind(null);
-    expect(await code(await start({ prompt: 'login' }))).toBe('AUTHORIZATION_PARAMS_NOT_ALLOWED');
-    bind('enforce');
-    for (const params of [{ prompt: 'none' }, { prompt: 'create' }, { prompt: 'login', login_hint: 'someone@example.test' }, { max_age: '0' }]) {
+    for (const params of [{ prompt: 'login' }, { prompt: 'none' }, { prompt: 'create' }, { max_age: '0' }]) {
       const refused = await start(params);
       expect(refused.status, JSON.stringify(params)).toBe(400);
       expect(await code(refused)).toBe('AUTHORIZATION_PARAMS_NOT_ALLOWED');
     }
+    expect((await start(undefined)).status).toBe(200);
   });
 
   it('asks the provider for its sign-up page only with provider sign-up on', async () => {
@@ -323,9 +315,8 @@ describe('the sign-in page', () => {
   const page = (mode: Parameters<typeof providerOnlyLogin>[0], query: string) => providerOnlyLogin(mode, new URLSearchParams(query));
 
   it('continues to the provider, or shows only an error, a signed-out note or the misconfiguration', () => {
-    expect(page(only, 'next=%2Fapp')).toEqual({ kind: 'start', signUp: false, reauthenticate: false });
-    expect(page(only, 'mode=signup')).toEqual({ kind: 'start', signUp: true, reauthenticate: false });
-    expect(page(only, 'reauthenticate=1&next=%2Fmcp%2Fconsent')).toEqual({ kind: 'start', signUp: false, reauthenticate: true });
+    expect(page(only, 'next=%2Fapp')).toEqual({ kind: 'start', signUp: false });
+    expect(page(only, 'mode=signup')).toEqual({ kind: 'start', signUp: true });
     expect(page(only, 'signed_out=1')).toEqual({ kind: 'signed_out' });
     expect(page(only, 'error=access_sign_in_required&next=%2Fapp')).toMatchObject({ kind: 'error', message: expect.stringContaining('Sign in again') });
     expect(page(only, 'error=email_not_verified')).toMatchObject({ kind: 'error', message: expect.not.stringContaining('password') });
@@ -337,7 +328,7 @@ describe('the sign-in page', () => {
   it('shows an error instead of starting again when a flow it started came back without a session', () => {
     const pending = (query: string) => providerOnlyLogin(only, new URLSearchParams(query), { attemptPending: true });
     expect(pending('next=%2Fapp')).toEqual({ kind: 'error', message: expect.stringContaining('did not complete') });
-    expect(pending('reauthenticate=1&next=%2Fmcp%2Fconsent')).toMatchObject({ kind: 'error' });
+    expect(pending('mode=signup')).toMatchObject({ kind: 'error' });
     // A provider error wins; signing out is no failed attempt.
     expect(pending('error=email_not_verified')).toMatchObject({ kind: 'error', message: expect.not.stringContaining('did not complete') });
     expect(pending('signed_out=1')).toEqual({ kind: 'signed_out' });

@@ -203,28 +203,12 @@ describe('provider-only sign-in (an access provider in enforce)', () => {
     setAccessProviderRuntime(() => bound ? service : null);
   });
 
-  it('signs in again at the provider after an older sign-in, never with a password, before a token or a connection', async () => {
-    // A password account from before the provider decided access: its password opens nothing.
+  it('creates a token or approves a connection after an older sign-in without a password or a new sign-in', async () => {
+    // A password account from before the provider decided access: its password is no way in, so it is not asked.
     const { userId } = await signedUp('provider-only@example.test');
     await store.setDoc(paths.org('org'), { id: 'org', name: 'Org', slug: 'org', plan: 'free' });
     bound = true;
     session.mockResolvedValue(stale(userId));
-    for (const password of [undefined, PASSWORD]) {
-      const refused = await token(password);
-      expect(refused.status).toBe(403);
-      expect(await refused.json()).toMatchObject({ code: 'sign_in_again_required', error: expect.stringContaining('Example ID') });
-      const consentRefused = await approve(password);
-      expect(consentRefused.status).toBe(303);
-      const location = new URL(consentRefused.headers.get('location')!, ORIGIN);
-      expect(location.pathname).toBe('/login');
-      expect(location.searchParams.get('reauthenticate')).toBe('1');
-      // Back to the same consent page, without the password.
-      const next = new URL(location.searchParams.get('next')!, ORIGIN);
-      expect(next.pathname).toBe('/mcp/consent');
-      expect(Object.fromEntries(next.searchParams)).toEqual(Object.fromEntries(consent()));
-    }
-    // Right after signing in again nothing is asked.
-    session.mockResolvedValue({ ...stale(userId), signedInAtMs: Date.now() });
     expect((await token()).status).toBe(201);
     expect(new URL((await approve()).headers.get('location')!).searchParams.get('code')).toBeTruthy();
   });

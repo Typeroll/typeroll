@@ -182,7 +182,7 @@ describe('account creation at the provider (OIDC_SIGNIN_SIGNUP)', () => {
     expect(await sessionUser(browser)).not.toBeNull();
   });
 
-  it('refuses extra authorization parameters for the provider unless they are exactly prompt=create with sign-up on (or prompt=login, provider-only-sign-in.test.ts)', async () => {
+  it('refuses extra authorization parameters for the provider unless they are exactly prompt=create with sign-up on', async () => {
     // A new address per request: Better Auth allows few sign-in attempts per address.
     let address = 10;
     const start = (auth: PortalAuth, path: string, additionalParams: unknown) =>
@@ -191,8 +191,7 @@ describe('account creation at the provider (OIDC_SIGNIN_SIGNUP)', () => {
     const on = portalAuth({ oidc: { ...OIDC, signUp: true } });
     for (const [auth, params] of [
       [off, { prompt: 'create' }],
-      [on, { prompt: 'none' }],
-      [on, { prompt: 'login', resource: 'https://elsewhere.example.test' }],
+      [on, { prompt: 'login' }],
       [on, { prompt: 'create', resource: 'https://elsewhere.example.test' }],
       [on, { resource: 'https://elsewhere.example.test' }],
     ] as const) {
