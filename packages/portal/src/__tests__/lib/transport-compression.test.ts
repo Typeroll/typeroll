@@ -7,7 +7,7 @@ import { getStore } from '../../lib/datastore';
 import { connectionPath, sealCredentials } from '../../lib/publishing/connections';
 import { ProviderError } from '../../lib/publishing/providers.mjs';
 import {
-  TRANSPORT_RULE_DESCRIPTION, ensureTransportCompressionRule, journaledTransportProvider, legacyTransportRuleRef, prepareTransportCompression, recheckTransportCompression,
+  TRANSPORT_RULE_DESCRIPTION, ensureTransportCompressionRule, journaledTransportProvider, legacyTransportRuleRef, prepareTransportCompression, observeTransportCompression, withCompressionObservation, recheckTransportCompression,
   transportCompressionHosts, transportRuleExpression, transportRuleRef,
 } from '../../lib/publishing/transport-compression';
 import { ConnectionError } from '../../lib/publishing/connections';
@@ -293,6 +293,17 @@ describe('prepareTransportCompression', () => {
     expect(cf.writes).toEqual([]);
   });
 
+  it('compresses the temporary address while the Site has no website host of its own', async () => {
+    await connect(`${BASE} config-settings.read config-settings.write`);
+    zoneProvider(null);
+    const result = await prepareTransportCompression({ ...ctx, host: 'site.example.com', fallbackHost: 'site.example.com', activeHost: null });
+    expect(result.frozen).toEqual({ hosts: ['site.example.com'], zone_id: ZONE, rule_ref: REF });
+    expect(result.report).toMatchObject({ state: 'enabled', code: 'rule_verified', hosts: ['site.example.com'] });
+    // A temporary address that is being replaced by a website host keeps no-transform until that host is live.
+    expect(await prepareTransportCompression({ ...ctx, host: 'site.example.com', fallbackHost: 'site.example.com', activeHost: null, preparingDomain: true }))
+      .toMatchObject({ frozen: null, report: { code: 'domain_not_active' } });
+  });
+
   it('reports a refused rule as unavailable and never throws', async () => {
     await connect(`${BASE} config-settings.read config-settings.write`);
     zoneProvider([{ id: 'c', ref: 'customer', expression: 'true', action: 'set_config', action_parameters: { response_body_buffering: 'standard' }, enabled: true }]);
@@ -303,7 +314,7 @@ describe('prepareTransportCompression', () => {
 
   it.each([
     [{ versionId: 'draft' }, 'version_address'],
-    [{ host: 'site.sites.example.net' }, 'fallback_host'],
+    [{ host: 'site.sites.example.net' }, 'domain_not_active'],
     [{ host: 'site.pages.dev', activeHost: 'site.pages.dev' }, 'fallback_host'],
     [{ preparingDomain: true }, 'domain_not_active'],
     [{ activeHost: 'old.example.com' }, 'domain_not_active'],
@@ -386,5 +397,32 @@ describe('recheckTransportCompression', () => {
       expect(await recheck(value)).toBeNull();
     }
     expect(dns.provider).not.toHaveBeenCalled();
+  });
+});
+
+describe('observeTransportCompression', () => {
+  const report = { state: 'enabled' as const, code: 'rule_verified' as const, message: 'Rule verified.', hosts: ['www.example.com'], checked_at: '2026-12-15T00:00:00.000Z' };
+  const respond = (headers: Record<string, string>, status = 200) => vi.fn(async () => new Response('<html></html>', { status, headers }));
+  const validate = async () => undefined;
+
+  it('records the Content-Encoding the live home page was sent with', async () => {
+    const fetchImpl = respond({ 'content-encoding': 'br', 'content-type': 'text/html' });
+    const observed = await observeTransportCompression('www.example.com', { fetchImpl: fetchImpl as unknown as typeof fetch, validate });
+    expect(observed).toMatchObject({ url: 'https://www.example.com/', content_encoding: 'br', answered: true });
+    const [, init] = fetchImpl.mock.calls[0] as unknown as [URL, RequestInit];
+    expect(new Headers(init.headers).get('accept-encoding')).toBe('br, gzip');
+    expect(withCompressionObservation(report, observed)).toEqual({ ...report, observed });
+  });
+
+  it('says when a verified rule still sent the home page uncompressed, and never throws', async () => {
+    const plain = await observeTransportCompression('www.example.com', { fetchImpl: respond({ 'content-type': 'text/html' }) as unknown as typeof fetch, validate });
+    expect(plain).toMatchObject({ content_encoding: null, answered: true });
+    expect(withCompressionObservation(report, plain).message).toMatch(/still came uncompressed/);
+    // A report that already expected no compression only records the observation.
+    const expected = { ...report, state: 'not_applicable' as const, code: 'external_dns' as const };
+    expect(withCompressionObservation(expected, plain)).toEqual({ ...expected, observed: plain });
+    const failed = await observeTransportCompression('www.example.com', { fetchImpl: vi.fn(async () => { throw new Error('offline'); }) as unknown as typeof fetch, validate });
+    expect(failed).toMatchObject({ content_encoding: null, answered: false });
+    expect(withCompressionObservation(report, failed).message).toBe(report.message);
   });
 });

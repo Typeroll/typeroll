@@ -63,6 +63,17 @@ export interface TransportCompressionReport {
   /** `approve_update`: one Approve update on the connection's Cloudflare card adds the permission. */
   action?: 'approve_update' | null;
   checked_at: string;
+  /** What the home page answered once, right after the publication went live (observeTransportCompression). */
+  observed?: TransportCompressionObservation;
+}
+
+export interface TransportCompressionObservation {
+  checked_at: string;
+  url: string;
+  /** The response's Content-Encoding (br, gzip, zstd …), or null when it came uncompressed. */
+  content_encoding: string | null;
+  /** False when the home page could not be read; content_encoding is then null and says nothing. */
+  answered: boolean;
 }
 
 export type TransportRuleResult = { proof: TransportCompressionProof; reason: null } | { proof: null; reason: Exclude<TransportCompressionCode, 'rule_verified' | 'version_address' | 'fallback_host' | 'domain_not_active' | 'external_dns' | 'zone_unavailable' | 'dry_run' | 'rule_changed'> };
@@ -224,8 +235,11 @@ export async function prepareTransportCompression(ctx: TransportCompressionConte
     ({ frozen: null, report: { state, code, message, checked_at: now(), ...extra } });
   const keeps = 'HTML keeps no-transform and is sent uncompressed.';
   if (ctx.versionId !== 'main') return report('not_applicable', 'version_address', `A Version address is not the live website host. ${keeps}`);
-  if (ctx.host === ctx.fallbackHost || !transportCompressionHosts([ctx.host])) return report('not_applicable', 'fallback_host', `${ctx.host} is not a custom website host. ${keeps}`);
-  if (ctx.preparingDomain || ctx.activeHost !== ctx.host) return report('not_applicable', 'domain_not_active', `${ctx.host} is not the active website host yet. ${keeps}`);
+  if (!transportCompressionHosts([ctx.host])) return report('not_applicable', 'fallback_host', `${ctx.host} is not a host in a zone Typeroll manages. ${keeps}`);
+  // The Site's temporary address (its label under the Hosting Group's site address base) is live while the Site has
+  // no website host of its own, and its zone is the Organization's, so it gets the same rule as a custom host.
+  const live = ctx.host === ctx.fallbackHost ? ctx.activeHost === null || ctx.activeHost === ctx.host : ctx.activeHost === ctx.host;
+  if (ctx.preparingDomain || !live) return report('not_applicable', 'domain_not_active', `${ctx.host} is not the active website host yet. ${keeps}`);
   if (ctx.dnsMode === 'external') return report('not_applicable', 'external_dns', `DNS of ${ctx.host} is managed outside Typeroll. ${keeps}`);
   if (ctx.dryRun) return report('not_applicable', 'dry_run', 'A dry run changes no Cloudflare rule.');
   const hosts = [ctx.host];
@@ -311,4 +325,33 @@ export async function recheckTransportCompression(input: { orgId: string; groupI
   return { ...report, state: 'degraded', code: 'rule_changed', checked_at: now(),
     message: `Typeroll's Configuration Rule ${ref} changed in Cloudflare after this publication verified it, so Cloudflare may change HTML on ${hosts.join(', ')}. ` +
       'This publication was not stopped. The next publication checks the rule again and keeps no-transform unless it is verified.' };
+}
+
+/**
+ * Read the home page once, as a browser would ask for it, and record whether it came compressed. Runs once per
+ * publication, after the deployment is live; it never fails or delays the publication. A publication without a
+ * verified rule is expected to be uncompressed: the observation confirms what its report says.
+ */
+export async function observeTransportCompression(host: string, options: { fetchImpl?: typeof fetch; validate?: (url: URL) => Promise<unknown> } = {}): Promise<TransportCompressionObservation> {
+  const url = `https://${host}/`;
+  const { publicationResponse } = await import('../deploy/public-response');
+  try {
+    const handle = await publicationResponse(new URL(url), {
+      method: 'GET', headers: { 'Accept-Encoding': 'br, gzip', 'Cache-Control': 'no-cache', 'User-Agent': 'Typeroll-Publication-Check/1.0' },
+      signal: AbortSignal.timeout(10_000),
+    }, options as Parameters<typeof publicationResponse>[2]);
+    try {
+      const encoding = handle.response.headers.get('content-encoding')?.trim().toLowerCase() || null;
+      return { checked_at: now(), url, content_encoding: encoding && encoding !== 'identity' ? encoding.slice(0, 32) : null, answered: handle.response.status === 200 };
+    } finally { await handle.close(); }
+  } catch { return { checked_at: now(), url, content_encoding: null, answered: false }; }
+}
+
+/** The publication's report with the observation added, and a clear message when a verified rule did not compress. */
+export function withCompressionObservation(report: TransportCompressionReport, observed: TransportCompressionObservation): TransportCompressionReport {
+  if (report.state === 'enabled' && observed.answered && !observed.content_encoding) {
+    return { ...report, observed, message: `${report.message} The home page still came uncompressed when it was read after publishing (no Content-Encoding). ` +
+      'Check Cloudflare → Speed → Optimization → Content Optimization (compression) and any Compression Rule for this host.' };
+  }
+  return { ...report, observed };
 }

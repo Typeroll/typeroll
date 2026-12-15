@@ -6,7 +6,7 @@
 import {
   DEFAULT_CONTENT_TYPE, checkJsonLd, findMenu, lintSiteCss, locationConflicts, paths, resolveContentPage,
   type Block, type BlockType, type ContentType, type CssLintFinding, type Media, type Menu, type MenuItem, type Page,
-  type AppId, type PageTemplate, type Partial as PartialDoc, type Site, type SiteApps, type SiteFields, type SiteSettings, type Snippet,
+  type AppId, type DeployJob, type PageTemplate, type Partial as PartialDoc, type Site, type SiteApps, type SiteFields, type SiteSettings, type Snippet,
   liveSiteFieldNames, withConventionalRootHome,
 } from '@typeroll/shared';
 import type { ReadWriteStore } from './datastore';
@@ -26,7 +26,7 @@ export const READINESS_ITEM_IDS = [
   'privacy_page', 'contact_page', 'not_found_page',
   'indexable_pages', 'orphan_pages', 'menus', 'site_fields', 'live_snippets', 'demo_media', 'placeholders', 'empty_required_fields', 'time_zone', 'duplicate_titles', 'duplicate_descriptions', 'heading_h1', 'long_descriptions',
   'duplicate_fonts', 'custom_css_overrides',
-  'ai_crawler_zone_conflict', 'structured_data',
+  'ai_crawler_zone_conflict', 'structured_data', 'compressed_pages',
 ] as const;
 export type ReadinessItemId = (typeof READINESS_ITEM_IDS)[number];
 export type ReadinessStatus = 'ok' | 'suggestion' | 'warning';
@@ -82,6 +82,8 @@ export interface ReadinessInput {
   zone: ZoneAiPolicyRead;
   /** The live check of the enabled Analytics app's Web Analytics site; null when there was nothing to check, absent when not run. */
   analyticsSite?: AnalyticsSiteCheck | null;
+  /** The transport compression report of the site's last main publication; null or absent when there is none. */
+  transportCompression?: DeployJob['transport_compression'] | null;
   now?: Date;
 }
 
@@ -340,6 +342,26 @@ export function buildSiteReadiness(input: ReadinessInput): SiteReadinessReport {
       'Choose the site\'s time zone in Settings, next to Language. It decides which day and hour it is at the business.', timed)
     : item('time_zone', 'ok', input.settings.time_zone ? `The site's time zone is ${input.settings.time_zone}.` : 'Nothing on the site depends on the time zone.', 'None needed.'));
 
+  // compressed_pages: what the last publication decided and, after it went live, observed. No provider call.
+  const compression = input.transportCompression;
+  if (!compression) {
+    items.push(item('compressed_pages', 'suggestion', 'No publication of the main version has reported whether its pages are sent compressed.', 'Publish the site; the publication reports it.'));
+  } else {
+    const observedPlain = compression.observed?.answered === true && !compression.observed.content_encoding;
+    const encoding = compression.observed?.content_encoding;
+    if (compression.state === 'enabled' && !observedPlain) {
+      items.push(item('compressed_pages', 'ok', `HTML is sent compressed on ${compression.hosts?.join(', ') ?? 'the website host'}${encoding ? ` (${encoding})` : ''}.`, 'None needed.'));
+    } else {
+      const waiting = compression.state === 'not_applicable' && ['domain_not_active', 'dry_run'].includes(compression.code);
+      const fix = compression.next_step
+        ?? (compression.code === 'permission_required' ? 'Approve the Config Settings permission on the organization\'s Cloudflare connection, then publish again.'
+          : compression.code === 'external_dns' || compression.code === 'zone_unavailable' ? 'Let Typeroll manage the host\'s DNS in a connected Cloudflare account, then publish again.'
+          : waiting ? 'Publish again once the website host is live.' : 'Resolve the cause in the message, then publish again.');
+      items.push({ ...item('compressed_pages', waiting ? 'suggestion' : 'warning',
+        `Pages are sent uncompressed, so they take longer to load on slow connections. ${compression.message}`, fix), code: compression.code });
+    }
+  }
+
   // orphan_pages
   const liveSources = new Set([...live.map(page => `page:${page.id}`), ...partials.map(partial => `partial:${partial.id}`), ...publishedTemplates.map(t => `template:${t.id}`), ...[...placedMenus].map(id => `menu:${id}`)]);
   const listed = new Set<string>();
@@ -501,5 +523,16 @@ export async function readSiteReadiness(args: {
   const snippets = await store.listDocs<Snippet>(paths.snippets(orgId, siteId));
   const liveFiles = snippets.length || liveSiteFieldNames(siteFields.groups).length
     ? await (await import('./snippet-write')).snippetLiveInfo({ orgId, siteId }) : undefined;
-  return buildSiteReadiness({ siteId, settings, pages, partials, templates, contentTypes, blockTypes, menus, siteFields, snippets, liveFiles, media, apps: apps ?? null, links, zone, analyticsSite });
+  const transportCompression = await lastPublicationCompression(store, orgId, siteId);
+  return buildSiteReadiness({ siteId, settings, pages, partials, templates, contentTypes, blockTypes, menus, siteFields, snippets, liveFiles, media, apps: apps ?? null, links, zone, analyticsSite, transportCompression });
+}
+
+/** The compression report of the job that produced the site's current main publication, or null. */
+async function lastPublicationCompression(store: ReadWriteStore, orgId: string, siteId: string): Promise<DeployJob['transport_compression'] | null> {
+  try {
+    const target = await store.getDoc<{ last_publication?: { snapshot_job_id?: string } | null }>(`${paths.site(orgId, siteId)}/publishing_targets/main`);
+    const jobId = target?.last_publication?.snapshot_job_id;
+    if (!jobId) return null;
+    return (await store.getDoc<DeployJob>(paths.deploy(orgId, siteId, jobId)))?.transport_compression ?? null;
+  } catch { return null; }
 }

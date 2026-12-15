@@ -83,7 +83,7 @@ import { prepareStaticProject, saveStaticPublicationVerification, verifyStaticBa
 import { measurePublicationStep, withPublicationCoordinatorTiming } from './coordinator-timing';
 import { SITE_PREVIEW_TARGET, previewTargetId, publicationAddressLabel, pruneReplacedSitePreviews } from './site-preview';
 import { freezeShareMediaFallback } from './share-media-plan';
-import { prepareTransportCompression, recheckTransportCompression, type TransportCompressionReport } from './transport-compression';
+import { observeTransportCompression, prepareTransportCompression, recheckTransportCompression, withCompressionObservation, type TransportCompressionReport } from './transport-compression';
 
 interface GitPublication extends CustomerVerification, PublicationFormProtection {
   bulk_redirects?: BulkPlanReference;
@@ -1308,6 +1308,13 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     if (bulkRules.length && !await measurePublicationStep('redirect_verify', () => verifyBulkRedirects(bulkContext, bulkRules))) {
       await store.updateDoc(jobPath, { phase: 'verifying static redirect overflow' });
       return await waitForPublicationCondition(jobPath, 'verifying static redirect overflow');
+    }
+    // One read of the live home page records whether it is sent compressed; it never fails the publication.
+    const compressionReport = (await store.getDoc<GitJob>(jobPath))?.transport_compression as TransportCompressionReport | null | undefined;
+    if (args.versionId === 'main' && compressionReport && !compressionReport.observed) {
+      const observed = await measurePublicationStep('compression_prepare', () => observeTransportCompression(publication!.website_host));
+      await assertLease();
+      await store.updateDoc(jobPath, { transport_compression: withCompressionObservation(compressionReport, observed) });
     }
     return await finishPublication(publication, domains, frozen);
   } catch (error) {

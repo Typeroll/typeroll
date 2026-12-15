@@ -2276,7 +2276,9 @@ export interface DeployJob {
    * `hosts`. Every other state keeps `no-transform`: HTML stays byte-exact and uncompressed. Never blocks a publication.
    */
   transport_compression?: { state: 'enabled' | 'permission_required' | 'unavailable' | 'not_applicable' | 'degraded'; code: string; message: string;
-    hosts?: string[]; zone_id?: string; rule_ref?: string; next_step?: string | null; action?: 'approve_update' | null; checked_at: string };
+    hosts?: string[]; zone_id?: string; rule_ref?: string; next_step?: string | null; action?: 'approve_update' | null; checked_at: string;
+    /** The live home page read once after publishing: its Content-Encoding, or null when uncompressed or unanswered. */
+    observed?: { checked_at: string; url: string; content_encoding: string | null; answered: boolean } };
   /** True when the build deliberately skipped its hosting upload. */
   dry_run?: boolean;
   /** What app derivation consulted and produced for this publication (dry runs too), without the data. */
