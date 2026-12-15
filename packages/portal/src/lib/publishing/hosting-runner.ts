@@ -263,7 +263,7 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       if (args.dryRun) {
         await publicationSourceTree(frozen);
         assertDryRunValidation(frozen.pages ?? []);
-        await finishDryRun(store, jobPath, args, 'source verified (dry-run, nothing deployed)', contentCutoff);
+        await finishDryRun(store, jobPath, args, 'source verified (dry-run, nothing deployed)', contentCutoff, frozen.pages?.length);
         terminal = true; return 'ran';
       }
       if (priorPublication?.publication_id === frozen.publication_id && (await provider.deployment(ref)).live?.publication_id === frozen.publication_id) {

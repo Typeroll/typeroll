@@ -1032,6 +1032,9 @@ it('says a dry run\'s publication would fail when the build engine cannot build 
   const job = await getStore().getDoc<any>(jobPath);
   expect(job).toMatchObject({ status: 'succeeded', dry_run: true, would_fail: true, build_outlook: { would_fail: true, blockers: expect.arrayContaining([expect.objectContaining({ code: 'build_engine_update_required' })]) } });
   expect(job.phase).toMatch(/^publication would fail: .*Node\.js 22\.23\.1.* Source verified \(dry-run, no Git push\); the build itself was not run\.$/);
+  // The build time budget is for the frozen pages.
+  expect(job.build_outlook.build_budget).toMatchObject({ provider: 'cloudflare', run_limit_ms: 20 * 60_000, page_count_source: 'publication', fits: true, message: expect.stringContaining('stops after 20 minutes') });
+  expect(job.build_outlook.build_budget.page_count).toBeGreaterThan(0);
   expect(mocks.enqueue).not.toHaveBeenCalled();
 });
 

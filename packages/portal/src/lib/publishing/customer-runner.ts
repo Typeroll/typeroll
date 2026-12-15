@@ -705,7 +705,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       if (args.dryRun) {
         await measurePublicationStep('source_tree', () => publicationSourceTree(frozen));
         assertDryRunValidation(frozen.pages ?? []);
-        await finishDryRun(store, jobPath, args, 'source verified (dry-run, no Git push)', contentCutoff);
+        await finishDryRun(store, jobPath, args, 'source verified (dry-run, no Git push)', contentCutoff, frozen.pages?.length);
         terminal = true; return 'ran';
       }
       const servedHost = preparingDomain ? savedDomains.active?.website_host ?? fallback : host;
