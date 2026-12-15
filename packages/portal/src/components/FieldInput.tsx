@@ -633,7 +633,7 @@ function PaletteField({ id, label, value, onChange }: { id: string; label: strin
     </select>
     {isCustom && <>
       <input aria-label={`${label} custom colour`} type="text" value={value} placeholder="#ffffff or color-mix(in srgb, var(--color-surface) 92%, var(--color-primary))" style={textInput} onChange={event => onChange(event.target.value)} />
-      <p style={fieldHelp}>Exception: a fixed colour does not follow palette changes. Record the reason in decisions.md.</p>
+      <p style={fieldHelp}>Exception: a fixed colour does not follow palette changes. Record the reason as a decision in the Site's notebook.</p>
       {value && !validColor(value) && <p role="alert">Unknown colour. Choose a palette name or a valid CSS colour.</p>}
     </>}
   </>;
