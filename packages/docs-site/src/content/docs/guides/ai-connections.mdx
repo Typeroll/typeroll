@@ -35,6 +35,8 @@ approved directory listings.
    installation has turned password sign-in off.
 4. Tell the assistant which site you want to work on. It lists accessible sites,
    confirms the organization, site and version, and selects that context.
+   Right after selecting it, the assistant calls `read_site_instructions` to
+   read the site's guidance and its [notebook](../site-notebook/).
 
 For example:
 
@@ -106,6 +108,11 @@ dispatcher. It need not load every tool or the complete documentation.
   editing conventions for the selected version. Administrators can update it
   in the portal or with `update_site_settings({ agent_instructions: "…" })`.
   `read_site_instructions` retrieves that guidance and editorial constraints.
+  From Core 0.3.129 it also returns the owner's active rules, the voice
+  document and an index of the [Site notebook](../site-notebook/), where the
+  brief, search strategy, decisions, open questions, sources and Page notes
+  are kept. The assistant records new rules, decisions and notes there with
+  `add_notebook_entry` and `update_notebook_document`.
 - `read_app_documentation` retrieves current guides for the selected site's
   enabled Apps. Private App instructions are not bundled in public skills.
 

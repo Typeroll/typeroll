@@ -1,0 +1,112 @@
+---
+title: The Site notebook
+description: Keep a Site's brief, voice, search strategy, confirmed rules, decisions, open questions, sources and Page notes on the server, where every editor and AI connection reads the same.
+---
+
+The **Site notebook** holds what the people working on a Site need to know
+beyond the content itself: who the Site is for, how it should sound, which
+rules the owner has confirmed, what has been decided and where the facts come
+from. It lives on the server with the Site, so an editor who connects an
+ordinary AI chat, picks the Site and starts working reads the same notebook as
+a builder with a local checkout. From Core 0.3.129.
+
+The notebook is never published. No build, publication or preview reads it.
+
+## What it holds
+
+**Documents** are Markdown with fixed headings, one of each kind:
+
+| Document       | Headings                                                                                                               |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `brief`        | Purpose and audience; Languages and scope; Primary user journeys; Content authority and sources; Editorial constraints |
+| `voice`        | Voice and tone; Words to use and avoid; Examples                                                                       |
+| `seo`          | Business goals and markets; Search intent and topics; Page roles and URL plan; Indexing policy; Measurement            |
+| `content_plan` | Page plan; Page types; Taxonomy and navigation                                                                         |
+
+**Entries** are small records in lists:
+
+| Entry       | What it records                                                                                    |
+| ----------- | -------------------------------------------------------------------------------------------------- |
+| `rule`      | A rule the owner confirmed, with its area (writing, design, operations), who confirmed it and when |
+| `decision`  | A decision with its date, reason, scope and the alternatives considered                            |
+| `log`       | A line in the work log: what a person or an agent chose to record                                  |
+| `question`  | A question for the owner or someone else, its status and answer                                    |
+| `source`    | A source of facts: a URL or a media item, how authoritative it is and what it is used for          |
+| `page_note` | Notes on one Page: its purpose, sources, open questions and dated log lines                        |
+
+Rules and decisions are never deleted. A changed rule is added again and
+supersedes the old one, so the history of why the Site looks the way it does
+survives. Log entries cannot be changed. Page saves are not logged
+automatically; Pages keep their own revisions.
+
+A document holds at most 40,000 characters and an entry 4,000. Each entry kind
+holds at most 2,000 entries.
+
+## Who can read and write it
+
+| Action                                  | Who                                           |
+| --------------------------------------- | --------------------------------------------- |
+| Read the whole notebook                 | Everyone with access to the Site, viewers too |
+| Write documents, add and change entries | Editors and up                                |
+| Restore an earlier revision             | Administrators of the Site                    |
+
+Because the notebook moves with the Site, it should hold nothing that the
+Site's people may not read. A rule names the person who confirmed it in
+`approved_by`.
+
+## Working with it from an AI chat
+
+After choosing a Site with `select_site`, an agent calls
+`read_site_instructions` first. It returns the Site's agent instructions and
+editorial constraints with the active rules, the `voice` document and an index
+of the notebook: how many entries of each kind there are, their size and when
+they last changed. From there the agent reads only what the task needs:
+
+- `read_notebook_document` for the brief, the voice, the search strategy or the
+  content plan, or one section of it;
+- `list_notebook_entries` for one kind, such as open questions or the notes on
+  the Page it is about to edit.
+
+While it works, it records what it learns:
+
+- a rule the owner confirms with `add_notebook_entry` (kind `rule`, naming who
+  confirmed it);
+- a decision, an open question, a source or a Page note the same way;
+- a changed section of a document with `update_notebook_document`.
+
+The [notebook tools](../../tools/notebook/) describe every tool and the REST
+routes.
+
+## History and restore
+
+Every write keeps a revision with the time, who made it and the previous
+value. `list_notebook_revisions` lists them. An administrator can return a
+document or an entry to an earlier value with `restore_notebook_revision`;
+the restore is itself a revision, so it can be undone the same way.
+
+## Export, transfer and copies
+
+- The notebook is part of the Site's [content export](../export-and-backup/).
+- It moves with the Site, revisions included, when the Site is
+  [transferred](../transfer-a-site/) to another Organization.
+- When a Site is created from another Site, the `brief`, `voice`, `seo` and
+  `content_plan` documents and the active rules are copied unless you turn it
+  off (`copy_notebook: false` in `create_site`). Decisions, the log, questions,
+  sources and Page notes stay with the original Site.
+
+## The notebook and local files
+
+A local workspace may still hold builder material: migration inventories,
+design exploration, QA evidence and an Organization's own routines. A local
+file is never the source of truth for something an editor needs. When a local
+workflow produces a confirmed rule, a decision or a source, it writes it to
+the notebook.
+
+## Site records
+
+The notebook is the first namespace of **Site records**, Core's store for a
+Site's working data. Each record type is declared with a JSON Schema, its
+filterable fields, fields that hold personal data and are hidden from lists,
+and which Site roles may read and write it. `list_site_record_types` lists the
+types on a Site, and `list_site_records`, `read_site_record`,
+`add_site_record` and `update_site_record` work on any of them.
