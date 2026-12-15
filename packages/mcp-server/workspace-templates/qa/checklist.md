@@ -15,8 +15,10 @@
   shows no active_jobs.
 - Compare preserved text with capture_text.cjs + compare_text.py and an explicit
   selector. Check intentional additions, source comments and images separately.
-- Inspect desktop/mobile previews and actual hosted output around breakpoints.
-  Use shootframe.cjs / shoot_hosted.cjs and inspect full screenshots, not only tiles.
+- Inspect desktop/mobile previews and actual hosted output around breakpoints
+  and at about 480, 640 and 900 px, with hover states, open dialogs and empty
+  lists. A word broken in the middle is a defect (workflows/design.md). Use
+  shootframe.cjs / shoot_hosted.cjs and inspect full screenshots, not only tiles.
 - Use the signed preview for content/layout review only: it is a sandboxed,
   opaque-origin frame. Verify third-party embeds, consent, analytics, cookies,
   fonts and measured design checks on the published test address.

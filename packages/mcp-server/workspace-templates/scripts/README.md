@@ -86,7 +86,7 @@ and find out whose they are before publishing.
 ```sh
 python3 scripts/typeroll/check_url_parity.py https://YOUR-TEST-HOST
 python3 scripts/typeroll/check_assets.py https://YOUR-TEST-HOST
-node scripts/typeroll/shoot_hosted.cjs https://YOUR-TEST-HOST qa/reports/hosted /,/about/ 390 768 1023 1024 1280
+node scripts/typeroll/shoot_hosted.cjs https://YOUR-TEST-HOST qa/reports/hosted /,/about/ 390 480 640 768 900 1023 1024 1280
 node scripts/typeroll/card-stacking-check.cjs https://YOUR-TEST-HOST/listing/ 390
 ```
 

@@ -148,7 +148,7 @@ async function screenshot(page, file) {
   return pictures(page, file);
 }
 function widths(args) {
-  const values = (args.length ? args : ['390', '768', '1023', '1024', '1280']).map(Number);
+  const values = (args.length ? args : ['390', '480', '640', '768', '900', '1023', '1024', '1280']).map(Number);
   if (values.some(w => !Number.isInteger(w) || w < 240 || w > 4000)) throw Error('Invalid viewport width');
   return values;
 }
