@@ -7,7 +7,7 @@ import { colorCss, tokenScale, scaleValue } from './design-tokens.js';
 import { linkTargetAttributes } from './link-attributes.js';
 export { linkTargetAttributes };
 import { platformLayer, usesCascadeLayers } from './cascade-layers.js';
-import { BLOCK_DEFAULTS_V14_CSS, BLOCK_TYPE_DEFAULTS_V14, BLOCK_TYPE_DEFAULTS_V16 } from './block-defaults.js';
+import { BLOCK_DEFAULTS_V14_CSS, BLOCK_DEFAULTS_V36_CSS, BLOCK_TYPE_DEFAULTS_V14, BLOCK_TYPE_DEFAULTS_V16, BLOCK_TYPE_DEFAULTS_V36 } from './block-defaults.js';
 import { queryDerivedSource, type DerivedQuery } from './derived-source.js';
 import { prepareTabs } from './tabs.js';
 import { prepareNavigationForm } from './navigation-form.js';
@@ -2527,7 +2527,8 @@ export function blockCssForVersion(blockType: BlockType, css: string, renderVers
 /** Version 16 CSS of a type: own styles plus platform defaults, for the attribute pass. */
 function versionCssOf(blockType: BlockType, renderVersion: number | undefined): string {
   const id = blockType.id;
-  return blockCssForVersion(blockType, [blockOutputForVersion(blockType, renderVersion).styles, BLOCK_TYPE_DEFAULTS_V14[id] ?? '', BLOCK_TYPE_DEFAULTS_V16[id] ?? ''].join('\n'), renderVersion);
+  const v36 = resolveRenderVersion(renderVersion) >= SPACING_DEFAULTS_RENDER_VERSION ? [BLOCK_TYPE_DEFAULTS_V36[id] ?? ''] : [];
+  return blockCssForVersion(blockType, [blockOutputForVersion(blockType, renderVersion).styles, BLOCK_TYPE_DEFAULTS_V14[id] ?? '', BLOCK_TYPE_DEFAULTS_V16[id] ?? '', ...v36].join('\n'), renderVersion);
 }
 
 /** Data attributes for the settings a version 16 core block's CSS reads. */
@@ -2981,6 +2982,7 @@ export function collectBlockAssets(
   // Lists whose pictures share one shape (render version 31); a list left at Original adds no CSS.
   if (usesImageShape(blocks, type => getRegistryEntry(registry, type)?.container === 'repeater', opts?.renderVersion)) css.push(`/* image shape */\n${IMAGE_SHAPE_CSS}`);
   // Today's opening hours and the like refresh in the browser; other site fields need no script.
+    if (resolveRenderVersion(opts?.renderVersion) >= SPACING_DEFAULTS_RENDER_VERSION && BLOCK_TYPE_DEFAULTS_V36[id]) css.push(`/* ${id} defaults v36 */\n${versioned(BLOCK_TYPE_DEFAULTS_V36[id])}`);
   if (used.includes('core/site_field') && usesSiteFieldClock(blocks, opts?.siteFieldValues)) {
     js.push(`/* core/site_field opening hours */\n${SITE_FIELD_CLOCK_SCRIPT}`);
   }
@@ -3012,6 +3014,7 @@ export function collectBlockAssets(
   // of the org that owns the site, because preview HTML renders on the
   // portal's own origin next to the session cookie. See render-preview.ts.
   if (opts?.includeScripts !== false) {
+  if (resolveRenderVersion(opts?.renderVersion) >= SPACING_DEFAULTS_RENDER_VERSION && css.length) css.push(`/* block defaults v36 */\n${BLOCK_DEFAULTS_V36_CSS}`);
     for (const { block, code } of collectInstanceScripts(blocks, registry)) {
       const bid = sanitizeCssId(block.id);
       const bt = getRegistryEntry(registry, block.type);
