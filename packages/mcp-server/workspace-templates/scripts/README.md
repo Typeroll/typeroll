@@ -60,7 +60,8 @@ typeroll-migrate says how to use them. Each step saves `qa/migration/<step>.json
 | `page_source.py` | shows one saved page with its empty lines (`empty_lines`), or hands out one exact part of it (`page_part.cjs`) | no |
 | `migration.py approve` | records the owner's approval of the model or the prototype | no |
 | `write_pages.py` | writes the page files the agent made; only with `--apply` | drafts |
-| `content_changes.py` | the log of every change in the content compared with the old site; `write` makes `qa/migration/content-changes.md` for the owner, and `handover` refuses without it | no |
+| `text_pictures.py` | pictures with text on the old site and the owner's choice for them: keep, text or both; `write_pages.py` waits until the owner was asked | no |
+| `content_changes.py` | the log of every change in the content compared with the old site, suggestions and temporary solutions included; `labels` lets you translate its headings, `write` makes `qa/migration/content-changes.md` for the owner, and `handover` refuses without it | no |
 | `verify_migration.py` | compares the published test site with the old one; sample pages also element by element at 390, 768, 1024 and 1440 px (position, size, font size, line height, gap), with old \| new pictures in `qa/reports/migration/layout/` | no |
 | `css_report.py` | site CSS and deviations from the design, each with a reason | no |
 | `migration.py handover` | reads the launch report and writes handover.md | no |

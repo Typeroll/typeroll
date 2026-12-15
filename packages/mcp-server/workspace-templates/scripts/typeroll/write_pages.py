@@ -27,6 +27,7 @@ import media_fit
 import migration
 import page_source
 import pages as worksheet
+import text_pictures
 import trlib
 
 PATH = re.compile(r'^/(?:[a-z0-9_-]+(?:/[a-z0-9_-]+)*)?$')
@@ -526,6 +527,9 @@ def run(step, chosen, apply):
         # One page of every kind, so that the owner sees every layout before the rest is made.
         kinds = {page['type'] for page in model['pages'].values()} - {None, 'skip'}
         missing = sorted(kinds - {page['content_type'] for page in selected})
+    waiting = text_pictures.unasked()
+    if waiting:
+        raise migration.StepError(waiting)
     journal = Journal()
     # The saved pages are opened in a browser first: without one, nothing has been written yet.
     builder = Builder(model, inventory, journal, selected)

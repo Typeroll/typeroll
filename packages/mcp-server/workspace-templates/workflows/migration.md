@@ -41,10 +41,40 @@ change what is said. Changes made before the migration, such as in a first draft
 page, belong in the log too.
 
 Text that you kept but that looks wrong, contradicts another page or is out of date is a
-`check` row: the owner decides, you do not. `content_changes.py write` makes
-`qa/migration/content-changes.md`; `migration.py handover` refuses while the log is empty or
-an accepted difference is missing from it. Give it to the owner in their language: it is what
-they show whoever owns the content.
+`check` row: the owner decides, you do not. These suggestions go in the same log, never in a
+second file. A stand-in until somebody decides is a `temporary` row, such as your own copy of
+another site's banner: say in `--why` whether its use is allowed or not yet confirmed.
+
+The log is one document for the owner and their client, so write every row in the owner's
+language and in words the client can read. Run `content_changes.py labels` once and translate
+the headings in `qa/migration/content-changes-labels.json`. `content_changes.py write` makes
+`qa/migration/content-changes.md`. Give it to the owner before they review the content on the
+test address (step 5), and again at the handover. `migration.py handover` refuses while the log
+is empty, an accepted difference is missing from it, or a picture whose text was written out
+has no `reformatted` row.
+
+## Pictures with text
+
+A price list, a timetable, a poster, sales text or a press cutting can be a picture on the old
+site. Turning it into text or a table, or writing its text out beside it, changes the content,
+so the owner decides, not you:
+
+1. While you look at the pages (step 2), list every picture with text:
+   `text_pictures.py add PATH SRC KIND "what it says"`. `text_pictures.py list` shows them.
+2. Ask the owner once, before the prototype: **keep the picture**, **make it text or a table**,
+   or **both**, for the whole site and, where needed, per picture:
+   `text_pictures.py choose keep|text|both "OWNER" [--picture SRC]`. If they do not answer,
+   record that you asked (`text_pictures.py asked "OWNER"`): keep applies, with the same file,
+   not cropped, and its text not written out on the page. `write_pages.py` waits until the
+   owner has been asked.
+3. Write the answer in brief/migration.md, and log every picture whose text you wrote out as
+   a `reformatted` row.
+4. Whatever the choice, the alt text holds all of the picture's text, and a picture that stays
+   links to its full size: small letters are hard to read on a phone.
+
+`verify_migration.py` lists the pictures of each old page that are missing on the new one, and
+compares the pictures with text with the answer: a kept one that is missing, has no alt text or
+no link to its full size, or one the owner wanted as text that is still a picture, is a problem.
 
 ## Import and reconstruction
 

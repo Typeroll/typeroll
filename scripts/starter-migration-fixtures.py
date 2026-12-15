@@ -19,6 +19,7 @@ import media_fit
 import migration
 import page_source
 import pages
+import text_pictures
 import trlib
 import verify_migration
 import write_pages
@@ -584,12 +585,13 @@ class Migration(unittest.TestCase):
         with self.assertRaisesRegex(migration.StepError, 'another site'):
             self.run_import(Cms(), 'prototype')
 
-    def compare(self, old, new, kind=None, **row):
+    def compare(self, old, new, kind=None, outline=(), media=None, **row):
         answers = {'ok': True, 'hops': [], 'final_url': 'https://new.example.com/about/'}
         row = {'path': '/about/', 'url': BASE + '/about/', 'status': 200, **row}
         with patch.object(verify_migration, 'probe', return_value={**answers, **row.pop('answer', {})}), \
                 patch.object(verify_migration, 'fetch', return_value=(200, None, new.encode())):
-            return verify_migration.check_page(row, BASE, 'https://new.example.com', {'html': old, 'forms': 0, 'videos': re.findall(r'src="(https://www.youtube[^"]+)', old)}, kind)[0]
+            saved = {'html': old, 'forms': 0, 'videos': re.findall(r'src="(https://www.youtube[^"]+)', old), 'outline': list(outline)}
+            return verify_migration.check_page(row, BASE, 'https://new.example.com', saved, kind, media)[0]
 
     def test_comparison_finds_lost_text_and_ignores_menus(self):
         old = '<header data-tr-chrome="">Menu<br></header><p data-tr-hidden="">Gone</p><h1>T</h1><p>One two three four</p><footer data-tr-chrome="">Foot</footer>'
@@ -608,6 +610,47 @@ class Migration(unittest.TestCase):
             self.assertIn(expected, text)
         fine = self.compare(old, '<h1>T</h1><button data-video="https://www.youtube-nocookie.com/embed/abcdef1">Play</button>')
         self.assertNotIn('videos missing', '; '.join(fine['problems']))
+
+    def test_pictures_with_text_wait_for_the_owner_and_are_compared_with_the_answer(self):
+        self.model()
+        prices, poster = BASE + '/wp-content/uploads/prices-1024x768.jpg', BASE + '/poster.png'
+        self.assertEqual(text_pictures.add('/about/', prices, 'price_list', 'Prices 2026'), 1)
+        self.assertEqual(text_pictures.add('/about/', BASE + '/wp-content/uploads/prices.jpg', 'price_list'), 1)
+        text_pictures.add('/about/', poster, 'poster')
+        with self.assertRaisesRegex(migration.StepError, 'KIND is one of'):
+            text_pictures.add('/about/', poster, 'unknown')
+        # The prototype waits until the owner has been asked.
+        cms = Cms()
+        with self.assertRaisesRegex(migration.StepError, '2 pictures with text are listed, and the owner has not been asked'):
+            self.run_import(cms, 'prototype')
+        self.assertEqual(cms.calls, ['get_import_readiness'])
+        text_pictures.asked('Owner')
+        self.assertEqual((text_pictures.choice_of(prices), text_pictures.choice_of(poster)), ('keep', 'keep'))
+        text_pictures.choose('text', 'Owner', picture=prices)
+        self.assertEqual(text_pictures.choice_of(BASE + '/prices-300x200.jpg'), 'text')
+        with self.assertRaisesRegex(migration.StepError, 'not in the list'):
+            text_pictures.choose('both', 'Owner', picture=BASE + '/other.jpg')
+        self.assertIn('| /about/ | ' + prices + ' | price_list | Prices 2026 | text |', text_pictures.table())
+        ok, data = self.run_import(Cms(), 'prototype')
+        self.assertTrue(ok, data)
+        # A picture whose text was written out needs its row in the content change log.
+        content_changes.add('/people/person-1/', 'corrected', 'A name')
+        self.assertEqual(content_changes.problems(), [f'/about/ has a picture whose text was written out ({prices}), but no reformatted row'])
+        content_changes.add('/about/', 'reformatted', 'The price list is a table now')
+        self.assertEqual(content_changes.problems(), [])
+        # The comparison checks the new page against the answer.
+        outline = [{'kind': 'image', 'src': prices}, {'kind': 'image', 'src': poster}, {'kind': 'image', 'src': BASE + '/team.jpg'}]
+        media = {'moved': {'poster': 'poster-copy'}, 'text': text_pictures.by_key()}
+        right = self.compare('<h1>T</h1>', '<h1>T</h1><a href="/media/poster-copy.png"><img src="/media/poster-copy-640w.webp" alt="Summer party, 1 June"></a>'
+                             '<img src="/media/team.jpg" alt="">', outline=outline, media=media)
+        self.assertEqual((right['problems'], right['notes']), ([], []))
+        wrong = self.compare('<h1>T</h1>', '<h1>T</h1><img src="/media/prices.jpg" alt=""><img src="/media/poster-copy.png" alt="">',
+                             outline=outline, media=media)
+        self.assertEqual(wrong['problems'], [f'a picture with text is still a picture, though the owner chose text: {prices}',
+                                             f'a picture with text has no alt text: {poster}', f'a picture with text does not link to its full size: {poster}'])
+        self.assertEqual(wrong['notes'], [f'1 pictures of the old page are not here, such as {BASE}/team.jpg'])
+        gone = self.compare('<h1>T</h1>', '<h1>T</h1>', outline=outline, media=media)
+        self.assertEqual(gone['problems'], [f'1 pictures with text missing, which the owner chose to keep, such as {poster}'])
 
     def test_comparison_reports_dead_addresses_and_accepts_redirects(self):
         dead = self.compare('', '', answer={'ok': False, 'status': 404})
@@ -680,6 +723,31 @@ class Migration(unittest.TestCase):
                 content_changes.add(*bad)
         content_changes.remove(1)
         self.assertEqual(len(content_changes.load()['changes']), 0)
+
+    def test_content_change_log_is_written_in_the_owners_language_with_temporary_solutions(self):
+        content_changes.add('*', 'temporary', 'A copy of the league table banner', why='Its sender has not allowed the copy yet')
+        content_changes.add('/a/', 'check', 'Opening hours from 2019')
+        english = content_changes.write().read_text()
+        self.assertIn('## Temporary solutions: to replace or confirm', english)
+        self.assertIn('| 1 | The whole site | A copy of the league table banner |  |  | Its sender has not allowed the copy yet |', english)
+        self.assertLess(english.index('## To check'), english.index('## Temporary'))
+        path = content_changes.start_labels()
+        labels = migration.read_json(path)
+        labels.update(title='Innehållsändringar', whole_site='Hela webbplatsen', columns=['Nr', 'Sida', 'Vad', 'Förut', 'Nu', 'Varför'])
+        labels['kinds']['temporary'] = 'Tillfälliga lösningar'
+        del labels['kinds']['check']
+        migration.write_json(path, labels)
+        # A second call keeps the translation.
+        content_changes.start_labels()
+        written = content_changes.write().read_text()
+        self.assertTrue(written.startswith('# Innehållsändringar\n'))
+        self.assertIn('## Tillfälliga lösningar\n\n| Nr | Sida | Vad | Förut | Nu | Varför |', written)
+        self.assertIn('| 1 | Hela webbplatsen |', written)
+        # What the translation lacks stays in English rather than disappearing.
+        self.assertIn('## To check: unchanged, but looks wrong or out of date', written)
+        migration.write_json(path, {**labels, 'columns': ['Nr']})
+        with self.assertRaisesRegex(migration.StepError, 'columns in content-changes-labels.json has 6 names'):
+            content_changes.write()
 
     def test_css_report_groups_findings_and_wants_reasons(self):
         answers = {'read_site_settings': {'settings': {'custom_css': '.a{color:#123456}'}},
