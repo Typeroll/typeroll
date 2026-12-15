@@ -78,6 +78,32 @@ export function normalizeDiagnostic(value) {
   return cause || lines.length ? { cause: cause || null, lines } : undefined;
 }
 
+/**
+ * A refused build file that says which file and which rule. The message stays
+ * the bare code, which is matched; `detail` names the path relative to the
+ * build's work or output directory (never an absolute or host path) and the
+ * rule, and becomes the failure's diagnostic.
+ * @param {string} code @param {string} relative @param {string} rule
+ */
+export function unsafeFileError(code, relative, rule) {
+  const name = String(relative ?? '').slice(0, 200);
+  return Object.assign(Error(code), { detail: `${code === 'unsafe_build_work_file' ? 'Unsafe build work file' : 'Unsafe build output file'} ${JSON.stringify(name)}: ${rule}` });
+}
+
+/**
+ * Which rule a file breaks, or null when it is a single-link regular file within the limit.
+ * @param {{ isSymbolicLink(): boolean, isFile(): boolean, isDirectory(): boolean, isFIFO?(): boolean, isSocket?(): boolean, nlink: number, size: number }} stat
+ * @param {number} [limit]
+ */
+export function fileRule(stat, limit = Infinity) {
+  if (stat.isSymbolicLink()) return 'it is a symbolic link';
+  if (stat.isDirectory()) return 'it is a directory, not a regular file';
+  if (!stat.isFile()) return `it is not a regular file (${stat.isFIFO?.() ? 'a FIFO' : stat.isSocket?.() ? 'a socket' : 'a device or other special file'})`;
+  if (stat.nlink !== 1) return `it is a hard link (${stat.nlink} links)`;
+  if (stat.size > limit) return `it is ${stat.size} bytes, over the ${limit}-byte limit`;
+  return null;
+}
+
 /** Older installed engines sanitize DOMException timeouts to build_failed.
  * Recover that specific transient cause without retrying arbitrary failures,
  * cancelled operations, integrity errors or a different build stage. The queue

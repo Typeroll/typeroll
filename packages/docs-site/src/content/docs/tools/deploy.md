@@ -121,6 +121,10 @@ before the build and after it:
   the page), `link_relative` (no leading slash), `link_redirected` and
   `link_fragment_missing` (such as `/#x` written for `#x` on the same page).
 
+From Core 0.3.131, the Publish menu lists the warnings of `job.link_warnings`
+under **Link warnings**, collapsed, with the message, the link, the page (opened
+in the editor), the block and the field.
+
 Only what the build already refuses blocks, so a site that published before is
 not newly blocked. A link in a value that may not render as a link (a `url`
 field or custom page field) only warns. Links to files and archive pages

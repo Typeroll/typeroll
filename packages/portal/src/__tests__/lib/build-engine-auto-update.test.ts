@@ -111,6 +111,10 @@ describe('retrying a failed build once on an updated engine', () => {
     expect(engineUpdateFixes('dependencies_build_process_exit_1', procRefused)).toBe(true);
     expect(engineUpdateFixes('sandbox_build_process_exit_1', { cause: null, lines: ["bwrap: Can't mount devpts on /newroot/dev/pts: Operation not permitted"] })).toBe(true);
     expect(engineUpdateFixes('artifact_artifact_format_unsupported')).toBe(true);
+    // Engines up to Core 0.3.130 refused a large site's publication marker without naming it; a current engine names any refused file.
+    expect(engineUpdateFixes('artifact_unsafe_build_work_file', null)).toBe(true);
+    expect(engineUpdateFixes('artifact_unsafe_build_work_file', { cause: 'Unsafe build work file "dist": it is a symbolic link', lines: ['Unsafe build work file "dist": it is a symbolic link'] })).toBe(false);
+    expect(engineUpdateFixes('media_unsafe_build_work_file', null)).toBe(false);
     for (const code of ['rendering_build_process_exit_1', 'publication_validation_failed', 'artifact_static_output_size_limit', 'build_enospc'])
       expect(engineUpdateFixes(code, { cause: 'TypeError: x is undefined', lines: [] })).toBe(false);
   });

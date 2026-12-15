@@ -25,6 +25,7 @@ import { cacheSummary, forecastSummary } from '../lib/publishing/cache-summary';
 import { startPublication } from './startPublication';
 import { customerDeployError, customerDeployWarnings, customerPhase, customerPlanNote, customerQueueNotice, customerVerificationNotice } from '../lib/publishing/customer-messages';
 import { DeployErrorView, VerificationNoticeView } from './DeployErrorView';
+import { PublicationLinkWarnings } from './PublicationLinkWarnings';
 
 export interface StatusOption {
   value: string;
@@ -522,6 +523,7 @@ export default function PublishMenu({
               {warnings.notes.map((note, index) => <p key={index}>{note}</p>)}
               {warnings.technical.length > 0 && <details className="pmenu__tech"><summary>Technical details</summary>{warnings.technical.map((line, index) => <p key={index}>{line}</p>)}</details>}
             </details>; })()}
+            <PublicationLinkWarnings siteId={siteId} warnings={job?.link_warnings} total={job?.link_warnings_total} />
             {job?.seo_report && <details className="pmenu__hint pmenu__validation">
               <summary>Publication checks: {job.seo_report.error_count} errors · {job.seo_report.warning_count} editorial warnings</summary>
               <p>{job.seo_report.checked_pages} built pages checked. Editorial warnings need review; no content was rewritten.</p>

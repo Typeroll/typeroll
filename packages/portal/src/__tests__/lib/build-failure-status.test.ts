@@ -97,3 +97,12 @@ it('a retry that times out in the queue reports the earlier attempt\'s cause', (
   expect(message).toMatch(/earlier attempt failed/);
   expect(message).toMatch(/\(build_queue_timeout\)$/);
 });
+
+it('names a refused build file, and tells an older engine to update', () => {
+  const detail = 'Unsafe build work file "dist": it is a symbolic link';
+  expect(buildFailureMessage('artifact_unsafe_build_work_file', { cause: detail, lines: [detail] }))
+    .toBe(`The build failed while uploading the built site: the build engine refused a file in the build directory. Cause: ${detail}. Resolve the cause, then retry publishing. (artifact_unsafe_build_work_file)`);
+  const old = buildFailureMessage('artifact_unsafe_build_work_file');
+  expect(old).toContain('build engines before Core 0.3.131 refuse the publication marker');
+  expect(old).toContain('Update the build engine in Publishing → Builds');
+});

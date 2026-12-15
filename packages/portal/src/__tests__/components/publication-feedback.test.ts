@@ -139,3 +139,35 @@ it('shows a compression rule that changed before go-live in deployment history',
   expect(note?.textContent).toContain('Compression rule changed before going live');
   expect(note?.textContent).toContain('changed in Cloudflare after this publication verified it');
 });
+
+it('lists the pre-build link warnings in the Publish menu, collapsed, with page, block and field', async () => {
+  const longHref = 'https://www.example.com/' + 'very-long-segment/'.repeat(12) + '?utm_source=newsletter';
+  const linkJob = { id: 'links', status: 'succeeded', environment: 'production', started_at: '2026-12-15T09:00:00Z',
+    warnings: ['Links the build tolerates but visitors may not: 2 with a space (link_whitespace). job.link_warnings lists where they are; check_internal_links reports the same.'],
+    link_warnings_total: 3,
+    link_warnings: [
+      { code: 'link_whitespace', message: 'The link contains a space.', href: '/contact us/', from: 'page:p1', page_id: 'p1', page_title: 'About us', path: '/about/', block_id: 'b1', block_type: 'Hero', field: 'cta_href' },
+      { code: 'link_scheme_slashes', message: 'The link has missing or extra slashes.', href: longHref, from: 'menu:main', page_id: null, page_title: null, path: null, block_id: null, block_type: null, field: null },
+    ] };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url.endsWith('/deploy')
+    ? { latest_job: linkJob } : url.endsWith('changes-since-deploy') ? { total: 0, changes: [] } : { ready: true, required: [] })));
+  const container = await mount(createElement(PublishMenu, { siteId: 'synthetic', pubStatus: 'published', statusOptions: PAGE_STATUS_OPTIONS, hasUnsaved: false, onSave: vi.fn(), onDiscard: vi.fn(), onStatusChange: vi.fn() }));
+  await act(async () => (container.querySelector('.pmenu__trigger') as HTMLButtonElement).click());
+  const list = container.querySelector<HTMLDetailsElement>('details[data-link-warnings]')!;
+  expect(list.classList.contains('pmenu__validation')).toBe(true);
+  expect(list.open).toBe(false);
+  expect(list.querySelector('summary')?.textContent).toBe('Link warnings: 3 links to check');
+  const items = [...list.querySelectorAll('li')];
+  expect(items).toHaveLength(2);
+  expect(items[0].textContent).toContain('The link contains a space.');
+  expect(items[0].querySelector('code')?.textContent).toBe('/contact us/');
+  const page = items[0].querySelector('a')!;
+  expect(page.textContent).toBe('About us');
+  expect(page.getAttribute('href')).toBe('/app/sites/synthetic/pages/p1?block=b1');
+  expect(items[0].textContent).toContain('About us · /about/ · Hero block · field cta_href');
+  // A link outside a page names where it is; a long address wraps instead of widening the menu.
+  expect(items[1].textContent).toContain('Menu');
+  expect(items[1].querySelector('code')?.textContent).toBe(longHref);
+  expect(list.querySelector('style')?.textContent).toMatch(/\.pmenu-links__href \{[^}]*word-break: break-all/);
+  expect(list.textContent).toContain('1 more link is not listed here.');
+});

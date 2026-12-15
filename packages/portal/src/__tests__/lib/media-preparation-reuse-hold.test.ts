@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { getStore } from '../../lib/datastore';
-import { completedBuild, enqueueBuild, mediaReuseHoldPath } from '../../lib/builds/jobs';
+import { completedBuild, enqueueBuild, mediaPreparationProofPath, mediaReuseHoldPath } from '../../lib/builds/jobs';
 import { buildTasksPath } from '../../lib/builds/queue';
 import { buildInputPath, type EngineConfiguration } from '../../lib/builds/state';
 import { mediaPreparationScope } from '../../../../../scripts/fixtures/static-publication/media-preparation.mjs';
@@ -70,4 +70,50 @@ it('does not hold a Site whose reusing build failed after the media stage', asyn
   await finish(first.key, { status: 'failed', error_code: 'rendering_build_process_exit_1' });
   await completedBuild('org', first.key).catch(() => {});
   expect((await publish('job-2')).task).toMatchObject({ media_reused: 3 });
+});
+
+// A publication without an earlier verified one: nothing in the frozen source proves its preparation.
+const unproven = { settings: {}, contentTypes: [], media_manifest: manifest } as any;
+unproven.media_preparation_scope = { ...mediaPreparationScope(unproven), reused: false, cursor: 0 };
+const unprovenFiles = { ...files, 'publication.json': JSON.stringify(unproven) };
+const publishUnproven = (job: string, options = {}) => enqueueBuild(config, identity(job), unprovenFiles, 'publication', options);
+
+it('reuses the media a failed build prepared when the unchanged publication is retried', async () => {
+  const first = await publishUnproven('job-1');
+  expect(first.task).toMatchObject({ media_total: 3, media_reused: 0, media_cursor: 0 });
+  // Preparation finished; the build then failed after rendering, while uploading.
+  await finish(first.key, { status: 'failed', media_cursor: 3, error_code: 'artifact_unsafe_build_work_file' });
+  await expect(completedBuild('org', first.key)).rejects.toMatchObject({ code: 'artifact_unsafe_build_work_file' });
+  expect(await getStore().getDoc(mediaPreparationProofPath('org', 'site'))).toMatchObject({ ...mediaPreparationScope(unproven), task: first.key });
+
+  // Publishing the same content again skips preparation; materialization still verifies every file.
+  const second = await publishUnproven('job-2');
+  expect(second.task).toMatchObject({ media_total: 3, media_reused: 3, media_cursor: 3 });
+
+  // The same frozen build run again after an engine update keeps its finished preparation too.
+  const retried = await publishUnproven('job-1', { requeueFailed: true });
+  expect(retried.key).toBe(first.key);
+  expect(retried.task).toMatchObject({ status: 'queued', media_reused: 3, media_cursor: 3 });
+
+  // Prepared media that went missing removes the proof and holds the Site to a full preparation.
+  await finish(second.key, { status: 'failed', error_code: 'media_build_process_exit_1' });
+  await completedBuild('org', second.key).catch(() => {});
+  expect(await getStore().getDoc(mediaPreparationProofPath('org', 'site'))).toBeNull();
+  expect((await publishUnproven('job-3')).task).toMatchObject({ media_reused: 0, media_cursor: 0 });
+});
+
+it('does not reuse media whose build failed before preparation finished, or a different media scope', async () => {
+  const first = await publishUnproven('job-1');
+  await finish(first.key, { status: 'failed', media_cursor: 2, error_code: 'media_build_process_timeout' });
+  await completedBuild('org', first.key).catch(() => {});
+  expect((await publishUnproven('job-2')).task).toMatchObject({ media_reused: 0 });
+  const retried = await publishUnproven('job-1', { requeueFailed: true });
+  expect(retried.task).toMatchObject({ media_reused: 0, media_cursor: 0 });
+
+  const other = await publishUnproven('job-3');
+  await finish(other.key, { status: 'failed', media_cursor: 3, error_code: 'rendering_build_process_exit_1' });
+  await completedBuild('org', other.key).catch(() => {});
+  const changed = { ...unproven, media_manifest: { ...manifest, entries: manifest.entries.slice(0, 2) } };
+  const task = await enqueueBuild(config, identity('job-4'), { ...files, 'publication.json': JSON.stringify(changed) });
+  expect(task.task).toMatchObject({ media_total: 2, media_reused: 0 });
 });
