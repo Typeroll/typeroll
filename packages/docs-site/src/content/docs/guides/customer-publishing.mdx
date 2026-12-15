@@ -836,6 +836,23 @@ are updated. Images and generated variants remain outside
 Git. Corruption, conflicting immutable paths and access errors stop publication;
 retry after fixing the reported problem. Verified preparation is retained.
 
+From Core 0.3.131, the engine checks the whole build output before the first
+file is uploaded and logs `output check passed` with the file count and size.
+A file it refuses is named with its path relative to the build directory and
+the rule it breaks (a symbolic link, a hard link, a special file, a parent that
+is not a real directory, or a size limit), in the build log and in
+`job.failure.diagnostic`. Engines up to Core 0.3.130 refused the publication
+marker of a site with about 2,000 or more pages after uploading it, with only
+`artifact_unsafe_build_work_file`; update the build engine to publish such a
+site. With automatic engine updates on, that failure updates the engine and
+retries the same publication once.
+
+From Core 0.3.131, a build that finished preparing images also proves that
+preparation when a later step fails. Publishing the same content again, or the
+same publication retried after an engine update, skips image preparation; the
+build still reads and verifies every prepared file. A build that then finds a
+prepared file missing prepares everything again, as before.
+
 For an existing organization, after upgrading Core, go to **Publishing → Builds**
 and select **Update build engine** when no build is running. From Core 0.2.74 the
 Builds card says **Build engine update available** when the engine runs older

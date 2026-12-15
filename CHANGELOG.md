@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+Publishing:
+
+- Large sites upload again. Build engines up to Core 0.3.130 read the publication marker (`.well-known/typeroll/publication.json`, which lists every page route) with a 64 KiB limit, so a site of about 2,000 pages failed after uploading everything with `artifact_unsafe_build_work_file`. The engine now reads the marker before the upload, up to the 25 MiB file limit, and checks it against the hashed output. Needs a build engine update; with automatic engine updates on, that failure from an older engine updates the engine and retries the publication once.
+- A refused build file is named. `unsafe_build_work_file` and `unsafe_build_output` carry the path relative to the build directory and the rule (symbolic link, hard link, special file, parent not a real directory, size limit) in the build log and `job.failure.diagnostic`. Before uploading, the engine logs `output check passed` with the file count and size. Needs a build engine update.
+- Prepared images are reused on a retry. A build that finished preparing images proves that preparation for its media scope even when a later step fails, so publishing the same content again, or retrying the same publication after an engine update, skips image preparation. Materialization still verifies every prepared file, and a missing one holds the site to a full preparation as before.
+- The Publish menu lists link warnings (`job.link_warnings`, `job.link_warnings_total`) in a collapsed list with the message, the link, the page, the block and the field.
+
 ## 0.3.130
 
 Publishing:
