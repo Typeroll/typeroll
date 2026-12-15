@@ -9,6 +9,7 @@
 // Rendered on the server (no client state); the copy is the portal's.
 
 import { handoverProgress, isHandoverPortalPath, type SiteHandover } from '@typeroll/shared';
+import { OpenQuestions, type OpenQuestion } from './OpenQuestions';
 
 export interface HandoverPageLink { id: string; title: string; path?: string }
 
@@ -22,11 +23,13 @@ export interface HandoverStartViewProps {
   pages: HandoverPageLink[];
   /** The structure lock applies to this person. */
   locked: boolean;
+  /** The notebook's first open questions, shown next to the checklist. */
+  openQuestions?: { questions: OpenQuestion[]; more: boolean };
 }
 
 const editorHref = (siteId: string, pageId: string) => `/app/sites/${encodeURIComponent(siteId)}/pages/${encodeURIComponent(pageId)}`;
 
-export function HandoverStartView({ siteId, siteName, handover, startPage, pages, locked }: HandoverStartViewProps) {
+export function HandoverStartView({ siteId, siteName, handover, startPage, pages, locked, openQuestions }: HandoverStartViewProps) {
   const progress = handoverProgress(handover);
   const items = handover.checklist ?? [];
   return (
@@ -40,18 +43,23 @@ export function HandoverStartView({ siteId, siteName, handover, startPage, pages
           <a className="btn" href={editorHref(siteId, startPage.id)} data-handover-start-page>Start editing {startPage.title}</a>
         </p>
       )}
-      {progress.total > 0 && (
-        <div style={{ marginBottom: '1.25rem' }}>
-          <h3 style={{ fontSize: '1rem', margin: '0 0 0.5rem' }}>Checklist <span className="muted text-sm">· {progress.done} of {progress.total} done</span></h3>
-          <progress value={progress.done} max={progress.total} aria-label={`${progress.done} of ${progress.total} done`} style={{ width: '100%', maxWidth: 360 }} />
-          <ul style={{ listStyle: 'none', padding: 0, margin: '0.5rem 0 0' }}>
-            {items.map(item => (
-              <li key={item.id} data-checklist-item={item.id} style={{ padding: '0.2rem 0' }}>
-                <span role="img" aria-label={item.done ? 'Done' : 'To do'}>{item.done ? '✓' : '○'}</span>{' '}
-                {isHandoverPortalPath(item.href) ? <a href={item.href}>{item.label}</a> : item.label}
-              </li>
-            ))}
-          </ul>
+      {(progress.total > 0 || !!openQuestions?.questions.length) && (
+        <div className={openQuestions?.questions.length ? 'handover-with-questions' : undefined} style={{ marginBottom: '1.25rem' }}>
+          {progress.total > 0 ? (
+            <div>
+              <h3 style={{ fontSize: '1rem', margin: '0 0 0.5rem' }}>Checklist <span className="muted text-sm">· {progress.done} of {progress.total} done</span></h3>
+              <progress value={progress.done} max={progress.total} aria-label={`${progress.done} of ${progress.total} done`} style={{ width: '100%', maxWidth: 360 }} />
+              <ul style={{ listStyle: 'none', padding: 0, margin: '0.5rem 0 0' }}>
+                {items.map(item => (
+                  <li key={item.id} data-checklist-item={item.id} style={{ padding: '0.2rem 0' }}>
+                    <span role="img" aria-label={item.done ? 'Done' : 'To do'}>{item.done ? '✓' : '○'}</span>{' '}
+                    {isHandoverPortalPath(item.href) ? <a href={item.href}>{item.label}</a> : item.label}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : <div />}
+          {!!openQuestions?.questions.length && <OpenQuestions siteId={siteId} questions={openQuestions.questions} more={openQuestions.more} headingLevel={3} />}
         </div>
       )}
       {pages.length > 0 && (

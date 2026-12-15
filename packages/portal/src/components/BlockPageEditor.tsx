@@ -22,7 +22,7 @@ import PageDraftRecovery from './PageDraftRecovery';
 
 import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { groupBlockTemplates, importedFromLabel, templateKindLabel } from './block-template-model';
-import type { Block, BlockTemplate, BlockType, Page, PageTemplate, Breakpoint, WorkingCopy, FieldDefinition, ContentType, SiteSettings, SiteStyle } from '@typeroll/shared';
+import type { Block, BlockTemplate, BlockType, Page, PageTemplate, Breakpoint, WorkingCopy, FieldDefinition, ContentType, SharePermission, SiteSettings, SiteStyle } from '@typeroll/shared';
 import { resolveTemplateH1Conflict, CORE_BLOCK_TYPES, GLOBAL_BLOCK_TYPE_ID, inlineEditableTextFields, videoSourceForAddress, fieldDefaultAt, resolveResponsive, isResponsiveValue, resolveBreakpointWidths, breakpointPreviewWidth, type ResponsiveBreakpoints } from '@typeroll/shared';
 import {
   DndContext, DragOverlay, useDraggable, useDroppable, type Announcements, type UniqueIdentifier,
@@ -48,6 +48,7 @@ import ContentModeSwitcher from './ContentModeSwitcher';
 import TemplatePicker from './TemplatePicker';
 import { PageSettingsActions } from './PageActions';
 import PageContentTypePicker from './PageContentTypePicker';
+import PageNotesPanel from './PageNotesPanel';
 import SharingImageField from './SharingImageField';
 import './BlockPageEditor.css';
 import CustomCssEditor from './CustomCssEditor';
@@ -98,6 +99,8 @@ interface Props {
   address?: string | null;
   /** Write access: a reader gets no address, duplicate or delete actions. */
   canWrite?: boolean;
+  /** The person's permission on the Site, for the Page notes (administrators restore their history). */
+  permission?: SharePermission;
 }
 
 export const STRUCTURE_LOCKED_NOTE = "The site's structure is locked; you can edit text and images.";
@@ -178,7 +181,7 @@ function stableBlocks(blocks: readonly Block[] | undefined): string {
   return stableJson(blocks ?? []);
 }
 
-function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, contentType, responsiveBreakpoints, siteStyles, renderVersion, siteFonts, siteColors, globalBlocks: initialGlobalBlocks = [], blockTemplates: initialTemplates = [], canManageBlockTypes = false, structureLocked = false, address = null, canWrite = true }: Props) {
+function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, contentType, responsiveBreakpoints, siteStyles, renderVersion, siteFonts, siteColors, globalBlocks: initialGlobalBlocks = [], blockTemplates: initialTemplates = [], canManageBlockTypes = false, structureLocked = false, address = null, canWrite = true, permission }: Props) {
   const lastDeployedAt = useLastDeployedAt(initialDeployedAt);
   const [globalBlocks, setGlobalBlocks] = useState(initialGlobalBlocks);
   const [blockTemplates, setBlockTemplates] = useState(initialTemplates);
@@ -1696,6 +1699,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
               beforeLeave={flushPendingDraft}
               beforeModeSwitch={() => saveAll({ announce: false })}
               canWrite={canWrite}
+              permission={permission ?? (canWrite ? 'write' : 'read')}
               onFixHeadings={() => { void replaceBlocks(current => resolveTemplateH1Conflict(current, draftRef.current.title ?? page.title), 'fix-headings'); }}
               structureLocked={structureLocked}
             />
@@ -2370,8 +2374,10 @@ export function countAllBlocks(blocks: readonly Block[]): number {
 }
 
 function MetaPanel({
-  siteId, page, draft, onChange, onFixHeadings, beforeLeave, beforeModeSwitch, canWrite = true, contentType, hasUnsaved, structureLocked = false,
+  siteId, page, draft, onChange, onFixHeadings, beforeLeave, beforeModeSwitch, canWrite = true, permission = canWrite ? 'write' : 'read', contentType, hasUnsaved, structureLocked = false,
 }: {
+  /** The person's permission on the Site, for the Page notes. */
+  permission?: SharePermission;
   /** Commits the working copy before a mode switch, so the History copy includes it. */
   beforeModeSwitch?: () => Promise<boolean>;
   /** Replaces the page's blocks: the template picker's one-step heading fix. */
@@ -2399,6 +2405,12 @@ function MetaPanel({
       <p style={{ margin: '0 0 1rem', fontSize: '.72rem', color: '#a1a1aa' }}>
         Edits are kept as you work; <strong>Save changes</strong> makes them part of the page. Status and going live are under <strong>Publish</strong>.
       </p>
+
+      {/* The Page's notes and open questions from the Site's notebook: read them before editing. */}
+      <details className="block-field-settings block-page-notes" open style={{ marginTop: 0, marginBottom: '1rem' }}>
+        <summary>Notes and questions</summary>
+        <PageNotesPanel siteId={siteId} pageId={page.id} permission={permission} dark />
+      </details>
 
       <div style={fieldGroup}>
         <label htmlFor="block-page-title" style={fieldLabel}>Page title</label>
