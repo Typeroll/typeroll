@@ -23,13 +23,10 @@ still checked against the current complete artifact, including reused HTML.
 Previous validation verdicts are not reused. This optimization travels with the
 frozen publication and also works on older compatible organization engines.
 
-The check runs in a process of its own and reads one page at a time, so its
-memory does not grow with the number of pages. Before, a site with a few
-thousand pages could build every page and then stop with "JavaScript heap out
-of memory" (`rendering_build_process_exit_134`) while it was checked. This also
-travels with the frozen publication: a site that failed this way can be
-published again without a build engine update. A build that still runs out of
-memory says so in its failure message instead of naming only the exit code.
+The check runs in its own process and reads one page at a time, so its memory
+does not grow with the number of pages. This travels with the frozen
+publication too: a large site that ran out of memory here
+(`rendering_build_process_exit_134`) publishes again without an engine update.
 
 The publication status includes `seo_report` in the portal, deployment API and
 `get_deploy_status`. Each issue includes a URL, generated file and line, a field
@@ -46,15 +43,10 @@ Publish menu keeps this list until the next deploy, so you can fix the pages
 before deploying again. Pages beyond the first three of a problem are behind
 **Show the other pages**.
 
-A failed job lists every finding in `job.failure.validation_issues`, so a large
-import does not have to be fixed one failure message at a time. Each entry has
+A failed job lists up to 100 findings in `job.failure.validation_issues`, with
 `code`, `message`, `page_id`, `path`, `block_id`, `block_type` and `field`
-(`null` when unknown), at most 100 entries, and `validation_issues_total`
-counts them all. A build names the block, not its type; a dry run, which checks
-the saved source, also names the block type and the field, such as `alt` for an
-Image block with a link. The failure message still names the first finding and
-how many more there are. The list comes from the report the build already
-sends, so it needs no build engine update.
+(`null` when unknown), and `validation_issues_total` counts them all; see
+[get_deploy_status](../../tools/deploy/).
 
 Technical failures include broken internal page targets (on a demo site,
 planned links; see below), redirect loops, malformed

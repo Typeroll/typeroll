@@ -48,16 +48,12 @@ provider can still restrict embedding to specific domains, require consent,
 block third-party cookies or depend on scripts. The editing canvas does not run
 custom page or block scripts; use **Preview site** to test those integrations.
 
-External iframes have a small preview-only help icon over their top corner. It
-sits outside the page flow, so the embed keeps the place and height it has on
-the published page, and it stays closed until you select it. Its label says
-whether the embed shows anything. The help follows the page's language: English
-and Swedish today, English for other languages. **Open provider separately**
+External iframes have a small preview-only help icon over their top corner,
+outside the page flow, closed until you select it. **Open provider separately**
 opens the original URL; **Reload embed** asks before discarding unsent answers.
-Typeroll cannot reliably detect a provider's iframe security rejection and does
-not claim that a blank embed works on the live site. Check the published page
-separately before launch. Help never bypasses consent or appears in published
-output, and a preview link's bare `frame_url` leaves it out.
+Typeroll cannot reliably detect a provider's iframe security rejection, so
+check the published page before launch. Help never bypasses consent or appears
+in published output or a preview link's bare `frame_url`.
 
 Without a configured preview domain, previews retain the secure opaque sandbox.
 Some third-party embeds cannot run there. Historic revision and block-definition
@@ -86,16 +82,10 @@ The header provides undo/redo, preview devices, **Meta** for page settings and
 
 ## Records without their own page
 
-A record whose content type has no URL pattern, or whose **Has its own page**
-is off, appears only in lists on other pages. Its editor therefore shows a
-form of its fields instead of a preview: title, excerpt, the content type's
-fields, its order in lists, and the page actions. **Save** and **Publish**
-(status and scheduling) stay in the header. There is no canvas, address,
-template or SEO settings, because the record is never shown on its own. This
-follows from the content type automatically; there is nothing to configure.
-
-When the content type has a URL pattern, **Has its own page** appears in the
-form. Turn it on and save to open the full editor at the record's address. See
+A record that appears only in lists (its content type has no URL pattern, or
+**Has its own page** is off) opens as a form of its fields instead of a
+preview, with **Save** and **Publish** in the header. Turn on **Has its own
+page**, when offered, to get the full editor. See
 [Records with or without their own page](../lists/#records-with-or-without-their-own-page).
 
 ## On a phone

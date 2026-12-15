@@ -316,6 +316,17 @@ A job that failed with `job.failure.code` `media_missing` lists the referenced
 files whose copy to media storage failed in `job.failure.missing_media`; see
 [Missing media](#missing-media).
 
+A job that failed publication validation lists every finding in
+`job.failure.validation_issues`, so a large import does not have to be fixed one
+failure message at a time. Each entry has `code`, `message`, `page_id`, `path`,
+`block_id`, `block_type` and `field` (`null` when unknown), at most 100 entries;
+`job.failure.validation_issues_total` counts them all. A build names the block,
+not its type; a dry run, which checks the saved source, also names the block
+type and the field, such as `alt` for an Image block with a link. The failure
+message still names the first finding and how many more there are. The list
+comes from the report the build already sends, so it needs no build engine
+update.
+
 ### Queued builds
 
 While the build or verification step waits for a runner, `build_progress.queue`
