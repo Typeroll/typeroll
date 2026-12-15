@@ -87,7 +87,7 @@ import { countBlockH1s, demoteBodyH1s, normalizePageH1s } from './page-heading-p
 import { renderFieldList } from './field-list.js';
 import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
 import { clickableCardContent } from './clickable-cards.js';
-import { BLOCK_ROOT_NAME_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { BLOCK_ROOT_NAME_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { FEATURED_IMAGE_ASPECTS } from './template-blocks.js';
 import { styleElementText } from './custom-css.js';
 import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, type GlobalBlockSource } from './reusable-blocks.js';
@@ -2597,6 +2597,22 @@ function compileResponsiveData(
       continue;
     }
 
+    // Render version 36: a choice the block's CSS reads from a data attribute
+    // (which holds the phone value) repeats that choice's declarations per width.
+    const choiceCss = field.type === 'select' && version >= RESPONSIVE_CHOICE_RENDER_VERSION ? responsiveChoiceCss(blockType, field.name, renderVersion) : null;
+    if (choiceCss) {
+      let previous: unknown = undefined;
+      for (const bp of bps) {
+        const v = resolveResponsive(raw as never, bp);
+        if (v === undefined) continue;
+        if (bp !== 'mobile' && v !== previous) {
+          const decls = choiceCss(String(v));
+          if (decls) { mappedCss[bp] = (mappedCss[bp] ?? '') + decls; hasOverrides = true; }
+        }
+        previous = v;
+      }
+    }
+
     // Render version 23: a container's heading spacing set only from a larger
     // breakpoint is unset below it, so phones keep the default heading space.
     const from = block.type === 'core/container' && HEADING_SPACE_FIELDS.has(field.name) && resolveRenderVersion(renderVersion) >= HEADING_SPACE_RENDER_VERSION
@@ -2622,6 +2638,76 @@ function compileResponsiveData(
   }
 
   return { flatData, cssVars, mappedCss, hasOverrides };
+}
+
+const choiceRuleCache = new WeakMap<BlockType, Map<string, Map<string, Record<string, string>>>>();
+
+/** The declarations of the rules at the top level of `css` whose selector list holds exactly `selector`, later ones winning. */
+function topLevelDeclarations(css: string, selectors: readonly string[]): Map<string, Record<string, string>> {
+  const out = new Map<string, Record<string, string>>(selectors.map(selector => [selector, {}]));
+  let depth = 0, start = 0;
+  for (let i = 0; i < css.length; i++) {
+    const ch = css[i];
+    if (ch === '{') {
+      if (depth === 0) {
+        const selectorText = css.slice(start, i);
+        const close = css.indexOf('}', i);
+        if (close < 0) break;
+        const body = css.slice(i + 1, close);
+        if (!body.includes('{') && !selectorText.includes('@')) {
+          const list = selectorText.split(',').map(item => item.replace(/\/\*[\s\S]*?\*\//g, '').trim().replace(/\s+/g, ' '));
+          for (const selector of list) {
+            const target = out.get(selector);
+            if (!target) continue;
+            for (const declaration of body.split(';')) {
+              const colon = declaration.indexOf(':');
+              if (colon > 0) target[declaration.slice(0, colon).trim()] = declaration.slice(colon + 1).trim();
+            }
+          }
+          i = close; start = close + 1;
+          continue;
+        }
+      }
+      depth++;
+    } else if (ch === '}') {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) start = i + 1;
+    }
+  }
+  return out;
+}
+
+/**
+ * Render version 36: for a responsive choice field whose block CSS reads it as
+ * `[data-block="<name>"][data-<field>="<value>"] { … }`, the declarations to
+ * apply at a width that chooses `value`: that rule's declarations, and for a
+ * value without a rule the block's base declarations of the same properties.
+ * Null when the CSS has no such rule, so other choices compile as before.
+ */
+function responsiveChoiceCss(blockType: BlockType, fieldName: string, renderVersion: number | undefined): ((value: string) => string) | null {
+  if (blockType.origin !== 'core' || resolveRenderVersion(renderVersion) < DATA_ATTRIBUTE_RENDER_VERSION) return null;
+  const field = blockType.schema.find(candidate => candidate.name === fieldName);
+  const options = (field?.options ?? []).map(String);
+  if (!options.length) return null;
+  let byField = choiceRuleCache.get(blockType);
+  if (!byField) choiceRuleCache.set(blockType, byField = new Map());
+  const key = `${fieldName}@${resolveRenderVersion(renderVersion)}`;
+  let rules = byField.get(key);
+  if (!rules) {
+    const base = `[data-block="${blockType.name}"]`;
+    const attr = `data-${fieldName.replace(/_/g, '-')}`;
+    const parsed = topLevelDeclarations(versionCssOf(blockType, renderVersion), [base, ...options.map(option => `${base}[${attr}="${option}"]`)]);
+    rules = new Map(options.map(option => [option, parsed.get(`${base}[${attr}="${option}"]`)!]));
+    rules.set('', parsed.get(base)!);
+    byField.set(key, rules);
+  }
+  const properties = [...new Set(options.flatMap(option => Object.keys(rules!.get(option) ?? {})))];
+  if (!properties.length) return null;
+  const baseRule = rules.get('')!;
+  return value => properties.flatMap(property => {
+    const declared = rules!.get(value)?.[property] ?? baseRule[property];
+    return declared === undefined ? [] : [`${property}:${declared};`];
+  }).join('');
 }
 
 /**

@@ -39,3 +39,25 @@ describe('responsive columns on every root of a list (render version 36)', () =>
     expect(render(list({}), 36)).toBe(render(list({}), 35));
   });
 });
+
+describe('choice settings per screen width (render version 36)', () => {
+  it('gives a grid the gap of each width', () => {
+    const grid: Block = { id: 'g1', type: 'core/grid', data: { cols: 3, gap: { mobile: 'md', desktop: 'lg' } }, children: [] };
+    expect(render(grid, 35)).not.toContain('--container-gap');
+    const html = render(grid, 36);
+    expect(html).toContain('data-gap="md"');
+    expect(html).toMatch(/@media \(min-width: 1280px\) \{ \[data-bid="g1"\] \{ --gap: lg; \} \[data-bid="g1"\]\[data-bid="g1"\] \{ --container-gap:2rem; \} \}/);
+  });
+
+  it('gives a list the gap of each width, and the default gap where the choice is auto', () => {
+    const list: Block = { id: 'r2', type: 'core/repeater', data: { source_type: 'static', item_block: 'core/logo_item', items: [{ src: '/a.png' }], gap: { mobile: 'sm', tablet: 'auto', desktop: 'xl' } } };
+    const html = render(list, 36);
+    expect(html).toContain('[data-bid="r2"][data-bid="r2"] { --rep-gap:var(--grid-gap, 1rem); }');
+    expect(html).toContain('[data-bid="r2"][data-bid="r2"] { --rep-gap:3rem; }');
+  });
+
+  it('leaves a single gap as it was', () => {
+    const grid: Block = { id: 'g2', type: 'core/grid', data: { cols: 3, gap: 'lg' }, children: [] };
+    expect(render(grid, 36)).toBe(render(grid, 35));
+  });
+});

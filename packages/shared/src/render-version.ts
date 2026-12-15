@@ -381,9 +381,20 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
     version: 36, core_version: '0.3.129', title: 'Calmer card hover, fluid spacing and complete lists',
     changes: [
       'A list grouped by a field (group_by) or with visitor filters takes its columns per screen width on every group. Before, the phone column count stayed on each group and won at every width, so a list set to one column on phones and three from tablets showed one column everywhere.',
+      'A choice set per screen width that names a size, such as the Gap of a Grid, list or Container ({ mobile: "md", desktop: "lg" }), a Container\'s or Feature row\'s vertical and side padding, a Spacer\'s height or an Icon\'s size, applies at each width. Before, the phone value applied at every width; the pixel settings (gap_px and others) already worked per width.',
     ],
   },
 ];
+
+/**
+ * Render version from which a choice setting set per screen width (a grid's,
+ * list's or container's gap, a container's padding, a spacer's height) takes
+ * effect at each width. Its CSS reads the value from a data attribute, which
+ * holds only the phone value, so the per-width value never applied; the
+ * instance layer now repeats the declarations of the chosen value for each
+ * width (render-blocks.ts, compileResponsiveData).
+ */
+export const RESPONSIVE_CHOICE_RENDER_VERSION = 36;
 
 /**
  * Render version from which every root of a grouped or filtered list (one per

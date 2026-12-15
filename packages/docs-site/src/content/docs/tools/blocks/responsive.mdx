@@ -31,6 +31,16 @@ Mobile-first inheritance: missing breakpoints inherit upward from the previous d
        value={mobile:1, tablet:2, desktop:3}
 ```
 
+Up to render version 35, a choice setting given per breakpoint that the
+block's CSS reads as a named size (the `gap` of a Grid, Repeater or
+Container, a Container's or Feature row's `padding_y` and `padding_x`, a
+Spacer's `height`, an Icon's `size`) kept its phone value at every width; use
+`gap_px` or the other pixel settings there. From render version 36 the value
+of each breakpoint applies, for example `gap: { "mobile": "md", "desktop": "lg" }`.
+
+A Repeater's `cols` per breakpoint also applies on every group of a list
+grouped with `group_by` and with visitor filters from render version 36.
+
 `Block.hidden_on: ['mobile']` hides the entire block at a breakpoint — no BlockType opt-in needed.
 
 ## Responsive defaults and CSS order
