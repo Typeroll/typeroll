@@ -1,4 +1,5 @@
 import { customCssWarnings } from '../../../../../../lib/custom-css-write';
+import { writtenLinkIssues } from '../../../../../../lib/internal-link-check';
 import { validateAnswerSources } from '../../../../../../lib/answer-source-input';
 import { pageAddress } from '../../../../../../lib/page-fields';
 // /api/v1/sites/{siteId}/pages/{pageId}
@@ -196,7 +197,8 @@ export const PATCH: APIRoute = async ({ request, params }) => {
     const mismatch = contentModeMismatch((payload.page as Page | null)?.content_mode, body, `/api/v1/sites/${ctx.siteId}/pages/${pageId}/mode`);
     const warnings: unknown[] = [...await treeWriteWarnings(ctx, body.blocks), ...(mismatch ? [mismatch] : []), ...await anchorWarnings(ctx, existing, before, payload)];
     const cssWarnings = customCssWarnings(body.custom_css).map(({ line, message }) => ({ line, message }));
-    return apiResponse(ctx, { ...payload, ...(warnings.length ? { warnings } : {}), ...(cssWarnings.length ? { css_warnings: cssWarnings } : {}) }, 200, body);
+    const linkIssues = writtenLinkIssues(existing, update);
+    return apiResponse(ctx, { ...payload, ...(warnings.length ? { warnings } : {}), ...(cssWarnings.length ? { css_warnings: cssWarnings } : {}), ...(linkIssues.length ? { validation_issues: linkIssues } : {}) }, 200, body);
   } catch (e) {
     if (e instanceof WorkingCopyError) return apiError(e.message, e.status, ctx, e);
     throw e;
@@ -243,7 +245,8 @@ export const PUT: APIRoute = async ({ request, params }) => {
     const mismatch = contentModeMismatch((payload.page as Page | null)?.content_mode, body, `/api/v1/sites/${ctx.siteId}/pages/${pageId}/mode`);
     const warnings: unknown[] = [...await treeWriteWarnings(ctx, body.blocks), ...(mismatch ? [mismatch] : []), ...await anchorWarnings(ctx, existing, before, payload)];
     const cssWarnings = customCssWarnings(body.custom_css).map(({ line, message }) => ({ line, message }));
-    return apiResponse(ctx, { ...payload, ...(warnings.length ? { warnings } : {}), ...(cssWarnings.length ? { css_warnings: cssWarnings } : {}) }, 200, body);
+    const linkIssues = writtenLinkIssues(existing, update);
+    return apiResponse(ctx, { ...payload, ...(warnings.length ? { warnings } : {}), ...(cssWarnings.length ? { css_warnings: cssWarnings } : {}), ...(linkIssues.length ? { validation_issues: linkIssues } : {}) }, 200, body);
   } catch (e) {
     if (e instanceof WorkingCopyError) return apiError(e.message, e.status, ctx, e);
     throw e;

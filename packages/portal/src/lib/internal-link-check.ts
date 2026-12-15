@@ -543,3 +543,20 @@ function resolveRoute(
 function normalizeRoute(path: string): string {
   return normalizeLinkPath(path);
 }
+
+/** A written Page's link finding in the shape page writes return as `validation_issues`. */
+export type WrittenLinkIssue = Pick<LinkIssue, 'code' | 'severity' | 'message' | 'href' | 'page_id' | 'page_title' | 'path' | 'block_id' | 'block_type' | 'field'>;
+
+/**
+ * The malformed-URL findings of the content a write supplies (create_page,
+ * update_page, replace_page, batch writes), for its response. The content is
+ * stored exactly as written; `severity: 'error'` means a publication will be
+ * refused until the link is fixed.
+ */
+export function writtenLinkIssues(page: { id: string; title?: string | null; path?: string | null }, written: { html_content?: unknown; blocks?: unknown; fields?: unknown }): WrittenLinkIssue[] {
+  const issues = pageLinkSyntaxIssues({ id: page.id, title: page.title ?? '', path: page.path ?? null,
+    ...(typeof written.html_content === 'string' ? { html_content: written.html_content } : {}),
+    ...(Array.isArray(written.blocks) ? { blocks: written.blocks as Page['blocks'] } : {}),
+    ...(written.fields && typeof written.fields === 'object' ? { fields: written.fields as Page['fields'] } : {}) } as Parameters<typeof pageLinkSyntaxIssues>[0]);
+  return issues.map(({ code, severity, message, href, page_id, page_title, path, block_id, block_type, field }) => ({ code, severity, message, href, page_id, page_title, path, block_id, block_type, field }));
+}

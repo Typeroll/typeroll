@@ -4,13 +4,14 @@
 // post-build link validation passes.
 
 import { describe, expect, it } from 'vitest';
-import type { Page, Partial as PartialDoc, Redirect, Site } from '@typeroll/shared';
+import type { Page, Partial as PartialDoc, Redirect, Site, SiteSettings } from '@typeroll/shared';
 // @ts-ignore -- the validator is plain JavaScript shared with the frozen publication build.
-import { validatePublication } from '../../../../site-template/src/lib/publication-validation.mjs';
+import { validatePublication as validateArtifact } from '../../../../site-template/src/lib/publication-validation.mjs';
 import { linkReport, pageLinkSyntaxIssues } from '../../lib/internal-link-check';
 import { publicationGate, publicationLinkReport } from '../../lib/publishing/publication-link-gate';
 import { sanitizeBody } from '../../lib/sanitize';
 
+const validatePublication = validateArtifact as unknown as (input: Record<string, unknown>) => { passed: boolean; errors: Array<{ code: string; message: string }>; warnings: Array<{ code: string; message: string }> };
 const SITE_URL = 'https://www.example.com';
 const site = { id: 'site', name: 'Site', domain: 'www.example.com', hosting_adapter: 'cloudflare', created_at: '2026-12-01T00:00:00Z' } as Site;
 const page = (id: string, path: string, html: string): Page => ({ id, title: id, slug: id, path, status: 'published', content_mode: 'html', html_content: html } as Page);
@@ -37,7 +38,7 @@ const moved = { id: 'old', from_path: '/old', to_path: '/history', status_code: 
 const loop = [{ id: 'loop-a', from_path: '/loop-a', to_path: '/loop-b', status_code: 301 }, { id: 'loop-b', from_path: '/loop-b', to_path: '/loop-a', status_code: 301 }] as Redirect[];
 const redirectsOf = (pages: Page[]) => pages === refused ? [moved, ...loop] : [moved];
 
-const content = (pages: Page[]) => ({ pages, partials, pageTemplates: [], redirects: redirectsOf(pages), menus: [], contentTypes: [], settings: { trailing_slash: 'always' as const } });
+const content = (pages: Page[]) => ({ pages, partials, pageTemplates: [], redirects: redirectsOf(pages), menus: [], contentTypes: [], settings: { trailing_slash: 'always' } as SiteSettings });
 
 /** The artifact the build would validate: each page's sanitized body under its route, plus `_redirects`. */
 function artifact(pages: Page[]) {
@@ -109,7 +110,7 @@ describe('link checks agree before and after the build', () => {
     const links = publicationLinkReport({ host: 'www.example.com', site: demo, resolved: content(pages) });
     expect(links.issues.map(issue => [issue.code, issue.severity])).toEqual([['link_target_planned', 'warning']]);
     const report = validatePublication({ files: artifact(pages), publication: { site_url: SITE_URL, publication_id: 'p', site: { kind: 'demo' } } });
-    expect(report.errors.filter((issue: { code: string }) => issue.code === 'internal_target_missing')).toEqual([]);
+    expect(report.errors.filter(issue => issue.code === 'internal_target_missing')).toEqual([]);
   });
 
   it('a link in a value that may not render as a link never blocks', () => {
@@ -128,5 +129,15 @@ describe('link checks agree before and after the build', () => {
       ['link_scheme_doubled', 'warning', 'b1', 'core/button', 'href'],
     ]);
     expect((written.blocks as any)[0].data.html).toContain('http:// www.example.com');
+  });
+});
+
+describe('savedLinkWarnings', () => {
+  it('gives the editor one line per malformed link a save reports', async () => {
+    const { savedLinkWarnings } = await import('../../lib/saved-link-warnings');
+    expect(savedLinkWarnings([{ message: 'Malformed link: "http:// www.example.com" is not a valid URL.', severity: 'error' }, { message: 'Relative link.', severity: 'warning' }, null])).toEqual([
+      'Malformed link: "http:// www.example.com" is not a valid URL. Publishing is refused until this link is fixed.', 'Relative link.',
+    ]);
+    expect(savedLinkWarnings(undefined)).toEqual([]);
   });
 });
