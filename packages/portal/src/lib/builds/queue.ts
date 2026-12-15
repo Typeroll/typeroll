@@ -160,14 +160,18 @@ export class OrganizationBuildQueue {
     return { key, task: existing };
   }
   /** Run a failed or cancelled task again, unchanged, on another engine revision (after an engine update). */
-  async requeue(org: string, key: string, engineRevision: string) {
+  async requeue(org: string, key: string, engineRevision: string, options: { keepPreparedMedia?: boolean } = {}) {
     const path = `${buildTasksPath(org)}/${pathPart(key)}`;
     const existing = await this.store.getDoc<BuildTask>(path);
     if (!existing || !['failed', 'cancelled'].includes(existing.status)) return existing;
     const now = this.clock();
+    // Media preparation that finished before a later stage failed stays done: the prepared files are kept,
+    // and materialization still verifies each one. A failure in the media stage prepares from the start again.
+    // Only a publication prepares media; a static verification counts its checks in the same fields.
+    const prepared = options.keepPreparedMedia === true && (existing.media_total ?? 0) > 0 && existing.media_cursor === existing.media_total && !/^media_/.test(existing.error_code ?? '');
     await this.store.compareAndUpdateDoc<BuildTask>(path, value => value.status === existing.status && value.engine_revision === existing.engine_revision && value.attempt === existing.attempt, {
       engine_revision: engineRevision, status: 'queued', queued_at: now, deadline: now + (existing.media_total ? MEDIA_BUILD_DEADLINE_MS : 45 * 60_000),
-      media_cursor: existing.media_reused ?? 0, media_batches: 0, attempt: 0, lease_id: null, lease_until: 0, token_hash: null, artifact_sha256: null, artifact_key: null, error_code: null, error_detail: null,
+      ...(prepared ? { media_cursor: existing.media_total, media_reused: existing.media_total } : { media_cursor: existing.media_reused ?? 0 }), media_batches: 0, attempt: 0, lease_id: null, lease_until: 0, token_hash: null, artifact_sha256: null, artifact_key: null, error_code: null, error_detail: null,
       render_checkpoint: null, render_remaining: null, render_routes: null, render_continuations: 0, render_restarted: false, render_batching_disabled: false, render_plan: null });
     return this.store.getDoc<BuildTask>(path);
   }

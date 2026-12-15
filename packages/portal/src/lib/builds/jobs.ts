@@ -1,5 +1,5 @@
 import { dependencyCacheKey } from './dependency-cache-key.mjs';
-import { mediaPreparationScope } from '../../../../../scripts/fixtures/static-publication/media-preparation.mjs';
+import { mediaPreparationScope, type MediaPreparationScope } from '../../../../../scripts/fixtures/static-publication/media-preparation.mjs';
 import { DIRECT_RECEIPT, validateDirectReceipt } from './direct-upload.mjs';
 import { randomUUID } from 'node:crypto';
 import { paths, type DeployJob } from '@typeroll/shared';
@@ -43,13 +43,16 @@ export async function enqueueBuild(config: EngineConfiguration, identity: Omit<B
   } : {};
   const supportsMediaBatches = files['scripts/media.mjs']?.includes('export async function prepareMediaBatch(');
   const mediaTotal = kind === 'static_verification' ? JSON.parse(files['verification.json']).checks.length : supportsMediaBatches ? (publication?.media_manifest?.entries?.length ?? 0) + (publication?.retained_media_manifests ?? []).reduce((sum: number, manifest: any) => sum + manifest.entries.length, 0) : 0;
-  const scope = publication && kind === 'publication' ? mediaPreparationScope(publication) : null;
-  const proven = scope && publication.media_preparation_scope?.reused === true && publication.media_preparation_scope.scope === scope.scope && publication.media_preparation_scope.recipe === scope.recipe && scope.total === mediaTotal ? mediaTotal : 0;
+  const preparedScope = publication && mediaTotal && ['publication', 'media_preparation'].includes(kind) ? mediaPreparationScope(publication) : null;
+  const scope = kind === 'publication' ? preparedScope : null;
+  const frozenProof = scope && publication.media_preparation_scope?.reused === true && publication.media_preparation_scope.scope === scope.scope && publication.media_preparation_scope.recipe === scope.recipe;
+  const proven = scope && scope.total === mediaTotal && (frozenProof || await mediaPreparationProven(identity.org_id, identity.site_id, scope)) ? mediaTotal : 0;
   const reuse = proven && await mediaReuseHeld(identity.org_id, identity.site_id) ? 0 : proven;
   const dependencyScope = kind === 'publication' ? dependencyCacheKey(files, BUILD_RUNTIME) : null;
   const installScope = kind === 'publication' ? dependencyCacheKey(files, BUILD_RUNTIME, { format: 3 }) : null;
   const queued = await new OrganizationBuildQueue().enqueue(frozen, config.revision, mediaTotal, kind === 'static_verification' || kind === 'media_preparation' ? kind : undefined, reuse);
   await getStore().createDocIfMissing(buildInputPath(identity.org_id, queued.key), { ...validation, ...(dependencyScope ? { dependency_cache_scope: dependencyScope } : {}), ...(installScope ? { dependency_cache_install_scope: installScope } : {}), source_key: sourceKey, kind, storage_account_id: config.account_id, provider: config.provider ?? 'cloudflare',
+    ...(preparedScope && preparedScope.total === mediaTotal ? { media_scope: preparedScope } : {}),
     ...(mediaHash ? { media_source_sha256: mediaHash, media_batched: files['scripts/media.mjs']?.includes('materialize = false') === true,
       ...(mediaKeyFormat === null ? {} : { media_key_format: mediaKeyFormat }) } : {}),
     ...(options.directUpload === false ? { direct_upload: false } : {}),
@@ -57,7 +60,7 @@ export async function enqueueBuild(config: EngineConfiguration, identity: Omit<B
   if (options.requeueFailed && ['failed', 'cancelled'].includes(queued.task.status)) {
     // The same frozen build, retried once on an updated engine: a fresh dispatch, not the failed one's.
     await getStore().updateDoc(buildInputPath(identity.org_id, queued.key), { dispatch_id: null, dispatch_uncertain: false, dispatch_attempt: 0, dispatch_lease_until: 0, dispatch_nonce: null, provider_status: null, provider_status_at: null, storage_account_id: config.account_id });
-    queued.task = (await new OrganizationBuildQueue().requeue(identity.org_id, queued.key, config.revision))!;
+    queued.task = (await new OrganizationBuildQueue().requeue(identity.org_id, queued.key, config.revision, { keepPreparedMedia: kind === 'publication' }))!;
   }
   try { await dispatchPendingBuild(identity.org_id, queued.key, config); }
   catch (error) { await new OrganizationBuildQueue().cancel(identity.org_id, queued.key); throw error; }
@@ -84,13 +87,51 @@ async function mediaReuseHeld(org: string, site: string) {
   catch { return true; }
 }
 
+/**
+ * The frozen proof above needs an earlier publication that was verified. A
+ * build whose media stage finished proves the same thing for its exact media
+ * scope even when a later stage failed, and its prepared files are kept. So a
+ * retry of an unchanged publication, or a new one with the same media, skips
+ * preparation instead of preparing every image again. Only the newest proof
+ * per Site is kept; a reusing build that finds prepared media missing removes
+ * it, and the hold above applies to both proofs.
+ */
+export const mediaPreparationProofPath = (org: string, site: string) => `organizations/${org}/media_preparation_proofs/${site}`;
+export interface MediaPreparationProof extends MediaPreparationScope { task: string; queued_at: number }
+
+/** Unreadable state never grants reuse. */
+async function mediaPreparationProven(org: string, site: string, scope: MediaPreparationScope) {
+  try {
+    const proof = await getStore().getDoc<MediaPreparationProof>(mediaPreparationProofPath(org, site));
+    return proof?.scope === scope.scope && proof.recipe === scope.recipe && proof.total === scope.total;
+  } catch { return false; }
+}
+
+async function recordMediaPreparationProof(org: string, key: string, task: BuildTask) {
+  const prepared = (task.media_total ?? 0) > 0 && task.media_cursor === task.media_total &&
+    (task.status === 'completed' || (task.status === 'failed' && !/^media_/.test(task.error_code ?? '')));
+  if (!prepared || !task.identity?.site_id) return;
+  const store = getStore(), input = await store.getDoc<BuildInput>(buildInputPath(org, key));
+  // Static verification counts its checks in media_total; only these kinds prepare media.
+  if (!input?.media_scope || !['publication', 'media_preparation'].includes(input.kind) || input.media_scope.total !== task.media_total) return;
+  const path = mediaPreparationProofPath(org, task.identity.site_id), queuedAt = task.created_at ?? 0;
+  const proof = await store.getDoc<MediaPreparationProof>(path);
+  if (proof && proof.queued_at > queuedAt) return;
+  const { scope, recipe, total } = input.media_scope;
+  await store.setDoc(path, { scope, recipe, total, task: key, queued_at: queuedAt } satisfies MediaPreparationProof);
+}
+
 async function recordMediaReuseOutcome(org: string, key: string, task: BuildTask) {
   const failedReuse = task.status === 'failed' && (task.media_reused ?? 0) > 0 && /^media_/.test(task.error_code ?? '');
   const fullPreparation = task.status === 'completed' && (task.media_reused ?? 0) === 0 && (task.media_total ?? 0) > 0;
+  if (!failedReuse) await recordMediaPreparationProof(org, key, task);
   if ((!failedReuse && !fullPreparation) || !task.identity?.site_id) return;
   const store = getStore(), path = mediaReuseHoldPath(org, task.identity.site_id), queuedAt = task.created_at ?? 0;
   const hold = await store.getDoc<MediaReuseHold>(path);
   if (failedReuse) {
+    // A proof from before this failure may name the files that are missing now.
+    const proofPath = mediaPreparationProofPath(org, task.identity.site_id), proof = await store.getDoc<MediaPreparationProof>(proofPath);
+    if (proof && proof.queued_at <= queuedAt) await store.deleteDoc(proofPath);
     if (hold && (hold.cleared_queued_at > queuedAt || (hold.held && hold.failed_queued_at >= queuedAt))) return;
     await store.setDoc(path, { held: true, failed_task: key, failed_queued_at: queuedAt, cleared_queued_at: hold?.cleared_queued_at ?? 0 } satisfies MediaReuseHold);
     return;
