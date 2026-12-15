@@ -54,6 +54,49 @@ Because the notebook moves with the Site, it should hold nothing that the
 Site's people may not read. A rule names the person who confirmed it in
 `approved_by`.
 
+## Working with it in the portal
+
+From Core 0.3.130, open the Site and select **Notebook** in the sidebar,
+under **Website**. Everyone with access to the Site sees it, viewers too.
+
+- **Documents** (Brief, Voice, SEO strategy, Content plan) show their fixed
+  sections. Editors and up select **Edit** beside a section, change its
+  Markdown and select **Save section**. Each save changes only that section,
+  so two people can work on different sections at once. If someone changed the
+  document after you opened it, the save is refused and nothing is lost:
+  reload and apply your change again.
+- **Entries** (Rules, Decisions, Questions, Sources, Page notes, Log) are
+  listed oldest first, a page at a time; **Show more** loads the next page.
+  Filter rules by area, questions by status or who should answer, and sources
+  by authority. Questions open on the open ones.
+- **Add** opens a form with the kind's fields. A rule needs who approved it.
+- **Edit** corrects an entry. When a rule or a decision changes, select
+  **Supersede** instead: the form starts with the old text, and the new entry
+  replaces the old one, which stays in the list under **Show superseded**.
+- **Answer** on a question saves the answer and marks it answered; **Drop
+  question** marks it dropped and **Reopen** opens it again.
+- Log entries are only added, never changed.
+- **History** lists every change with who made it and when; **Earlier
+  version** shows the value before that change. Administrators of the Site can
+  **Restore** it; the restore is a change of its own and can be undone.
+
+Viewers read everything and see no buttons that change it. Nothing in the
+notebook is published, and nothing is sent to anyone when it changes.
+
+### Beside the Page in the editor
+
+In the block editor, deselect the block to see the Page's settings: **Notes
+and questions** at the top lists the Page notes for this Page and the open
+questions that name it. Editors and up add a note, change it, ask a question
+or answer one there. In HTML mode the same panel is the **Notes** tab. See
+[The editor](../the-editor/#notes-and-questions).
+
+### Next to the handover checklist
+
+The [handover](../handover/#open-questions) settings and the start view that
+editors see after a handover list the Site's open questions beside the
+checklist, with a link to answer them in the notebook.
+
 ## Working with it from an AI chat
 
 After choosing a Site with `select_site`, an agent calls
