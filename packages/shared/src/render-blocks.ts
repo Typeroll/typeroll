@@ -3061,7 +3061,7 @@ export function collectBlockAssets(
   // Render version 36: the blocks inside the custom block types on the page
   // bring their own part styles and custom CSS, as the page's blocks do.
   const styledBlocks = resolveRenderVersion(opts?.renderVersion) >= COMPOSITION_STYLES_RENDER_VERSION
-    ? [...blocks, ...used.flatMap(id => { const type = getRegistryEntry(registry, id); return isComposedBlockType(type) ? type!.composition! : []; })]
+    ? [...blocks, ...withGlobalBlockContent(used.flatMap(id => { const type = getRegistryEntry(registry, id); return isComposedBlockType(type) ? type!.composition! : []; }), opts?.globalBlockSource)]
     : blocks;
   if (opts?.siteStyles) {
     const partCss = blockPartStylesCss(styledBlocks, registry, used, { ...opts.siteStyles, renderVersion: opts.renderVersion });
