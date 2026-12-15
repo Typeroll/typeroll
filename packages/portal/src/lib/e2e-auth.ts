@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { AstroCookies } from 'astro';
-import { isIdentityConfigured } from './identity/portal-auth';
+import { isIdentityConfigured, signInMode } from './identity/portal-auth';
 import { isLocalE2EMode } from './local-e2e';
 
 export const E2E_SESSION_PERSONAS = {
@@ -28,9 +28,12 @@ function secret(): string | null {
   return value && value.length >= 32 ? value : null;
 }
 
-/** Only in local E2E mode (lib/local-e2e.ts), never on a portal with accounts. */
+/**
+ * Only in local E2E mode (lib/local-e2e.ts), never on a portal with accounts
+ * or one where an external access provider decides access.
+ */
 export function isE2EAuthEnabled(): boolean {
-  return isLocalE2EMode() && !isIdentityConfigured() && secret() !== null;
+  return isLocalE2EMode() && !isIdentityConfigured() && secret() !== null && signInMode().kind === 'standard';
 }
 
 export function matchesE2EAuthSecret(supplied: string | null): boolean {

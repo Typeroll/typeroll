@@ -8,6 +8,8 @@ import { getSessionIdentity } from '../../../lib/auth';
 import { authClientAddress, limitAuthRequest, readAuthBody, requireAuthOrigin } from '../../../lib/auth-request';
 import { safeReturnPath } from '../../../lib/return-path';
 import { sendVerificationEmail } from '../../../lib/email-verification';
+import { signInMode } from '../../../lib/identity/portal-auth';
+import { SIGN_IN_MANAGED_EXTERNALLY, SIGN_IN_NOT_CONFIGURED } from '../../../lib/identity/provider-only';
 
 export const prerender = false;
 const json = (body: unknown, status: number) => new Response(JSON.stringify(body), {
@@ -22,6 +24,10 @@ const RESEND_WINDOW_MS = 10 * 60_000;
 export const POST: APIRoute = async ({ request, cookies, clientAddress }) => {
   const origin = requireAuthOrigin(request);
   if (origin) return origin;
+  // A confirmation link signs in: closed with provider-only sign-in (lib/identity/provider-only.ts).
+  const mode = signInMode();
+  if (mode.kind === 'misconfigured') return json({ error: mode.message, code: SIGN_IN_NOT_CONFIGURED }, 503);
+  if (mode.kind === 'provider_only') return json({ error: `Sign in with ${mode.name}.`, code: SIGN_IN_MANAGED_EXTERNALLY }, 403);
   const identity = await getSessionIdentity(cookies);
   if (!identity) return json({ error: 'Sign in again to continue.' }, 401);
   if (identity.emailVerified) return json({ ok: true, verified: true }, 200);

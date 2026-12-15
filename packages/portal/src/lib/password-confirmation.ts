@@ -3,13 +3,16 @@
 // form. An account without a password (GitHub or OIDC sign-in only) has
 // nothing to confirm and continues, and so does every account when the
 // deployment turned password sign-in off (AUTH_PASSWORD_SIGNIN=off): a
-// password it can no longer reset is not asked for. Wrong passwords are limited per person, together with
+// password it can no longer reset is not asked for. The same holds with
+// provider-only sign-in (identity/provider-only.ts), where a password is no way
+// in: a signed-in person creates the credential without signing in again.
+// Wrong passwords are limited per person, together with
 // those for changing the password, so a stolen session cannot guess it here.
 
 import type { Session } from './auth';
 import { getStore } from './datastore';
 import { reservePasswordAttempt, returnPasswordAttempt } from './identity/password-attempts';
-import { getPortalAuth, passwordSignInConfig, verifyAccountPassword } from './identity/portal-auth';
+import { getPortalAuth, passwordSignInConfig, signInMode, verifyAccountPassword } from './identity/portal-auth';
 import { hasRecentSignIn, PASSWORD_INCORRECT, PASSWORD_REQUIRED } from './recent-sign-in';
 
 type ConfirmingSession = Pick<Session, 'userId' | 'authSource' | 'signedInAtMs'>;
@@ -17,7 +20,7 @@ const MAX_PASSWORD_LENGTH = 128;
 
 /** The account's password hash; null when it has none or passwords are off. Throws when accounts cannot be read. */
 async function passwordHash(userId: string): Promise<string | null> {
-  if (!passwordSignInConfig().signIn) return null;
+  if (!passwordSignInConfig().signIn || signInMode().kind === 'provider_only') return null;
   const auth = getPortalAuth();
   if (!auth) throw new Error('Sign-in is not configured');
   const accounts = await (await auth.$context).internalAdapter.findAccounts(userId);

@@ -5,7 +5,8 @@
 // Create): the provider shows its sign-up page instead of its sign-in page and
 // returns to the same callback. The login form posts that request itself;
 // `GET /signup/provider` starts it from a plain link, for example on a
-// marketing site.
+// marketing site. Provider-only sign-in (provider-only.ts) starts the same
+// flow, without `prompt=create`, from /login itself (startProviderSignIn).
 
 import { PROVIDER_SIGN_UP_PARAMS, type OidcSignInConfig, type PortalAuth } from './portal-auth';
 
@@ -28,6 +29,45 @@ export async function startProviderSignUp(
   next: string | null,
 ): Promise<Response> {
   if (!auth || !oidc?.signUp) return redirect(signUpPagePath(next));
+  return startProviderFlow(auth, oidc, request, next, PROVIDER_SIGN_UP_PARAMS, signUpPagePath(next, { provider: oidc.providerId }), signUpPagePath(next, { provider: oidc.providerId, error: 'provider_sign_up_unavailable' }));
+}
+
+/** Where the sign-in page shows a provider's error, with `next` kept (provider-only sign-in's fallback). */
+export function signInPagePath(next: string | null, extra: Record<string, string> = {}): string {
+  const params = new URLSearchParams(extra);
+  if (next) params.set('next', next);
+  const query = params.toString();
+  return `/login${query ? `?${query}` : ''}`;
+}
+
+/**
+ * Provider-only sign-in (provider-only.ts): send the browser of `request` straight to the OpenID Connect
+ * provider, the same redirect flow as "Continue with <name>" (state, PKCE, nonce), returning to `next`.
+ * `signUp` asks the provider for its sign-up page (prompt=create) when OIDC_SIGNIN_SIGNUP is on. A failure
+ * returns to the sign-in page
+ * with the error (keeping `mode=signup`), which then offers "Try again" instead of starting again.
+ */
+export async function startProviderSignIn(
+  auth: PortalAuth,
+  oidc: OidcSignInConfig,
+  request: Request,
+  next: string | null,
+  { signUp = false }: { signUp?: boolean } = {},
+): Promise<Response> {
+  const page = { ...signUp ? { mode: 'signup' } : {}, provider: oidc.providerId };
+  const params = signUp && oidc.signUp === true ? PROVIDER_SIGN_UP_PARAMS : null;
+  return startProviderFlow(auth, oidc, request, next, params, signInPagePath(next, page), signInPagePath(next, { ...page, error: 'provider_sign_in_unavailable' }));
+}
+
+async function startProviderFlow(
+  auth: PortalAuth,
+  oidc: OidcSignInConfig,
+  request: Request,
+  next: string | null,
+  additionalParams: Readonly<Record<string, string>> | null,
+  errorCallbackURL: string,
+  notStarted: string,
+): Promise<Response> {
   const origin = new URL(String(auth.options.baseURL ?? request.url)).origin;
   const headers = new Headers({ origin, 'content-type': 'application/json' });
   for (const name of ['cookie', 'cf-connecting-ip', 'user-agent']) {
@@ -40,15 +80,15 @@ export async function startProviderSignUp(
     body: JSON.stringify({
       provider: oidc.providerId,
       callbackURL: next ?? '/app',
-      errorCallbackURL: signUpPagePath(next, { provider: oidc.providerId }),
-      additionalParams: PROVIDER_SIGN_UP_PARAMS,
+      errorCallbackURL,
+      ...additionalParams ? { additionalParams } : {},
     }),
   }));
   const body = await started.json().catch(() => null) as { url?: unknown; code?: unknown } | null;
   const url = started.ok && typeof body?.url === 'string' ? body.url : null;
   if (!url) {
-    console.warn(JSON.stringify({ event: 'provider_sign_up_not_started', status: started.status, code: typeof body?.code === 'string' ? body.code.slice(0, 80) : null }));
-    return redirect(signUpPagePath(next, { provider: oidc.providerId, error: 'provider_sign_up_unavailable' }));
+    console.warn(JSON.stringify({ event: additionalParams === PROVIDER_SIGN_UP_PARAMS ? 'provider_sign_up_not_started' : 'provider_sign_in_not_started', status: started.status, code: typeof body?.code === 'string' ? body.code.slice(0, 80) : null }));
+    return redirect(notStarted);
   }
   const response = redirect(url);
   for (const cookie of started.headers.getSetCookie()) response.headers.append('set-cookie', cookie);

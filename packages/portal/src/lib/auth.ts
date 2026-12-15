@@ -21,8 +21,9 @@
 import type { AstroCookies } from 'astro';
 import { resolveOrganizationSession, clearOrganization } from './organization-session';
 import { readE2ESessionCookie } from './e2e-auth';
-import { getPortalAuth, isIdentityConfigured } from './identity/portal-auth';
+import { getPortalAuth, isIdentityConfigured, signInMode } from './identity/portal-auth';
 import { PORTAL_COOKIE_PREFIX } from './identity/constants';
+import type { EndedSession } from './identity/oidc-logout';
 import { isLocalE2EMode } from './local-e2e';
 
 export interface Session {
@@ -69,10 +70,11 @@ export function isAccountSignInConfigured(): boolean {
 /**
  * The development user: outside production builds, and in the production
  * Worker build only in local E2E mode (lib/local-e2e.ts), whose suite still
- * drives most specs as that user.
+ * drives most specs as that user. Never while an external access provider
+ * decides access (lib/identity/provider-only.ts).
  */
 export function isDevAuthEnabled(): boolean {
-  return (process.env.NODE_ENV !== 'production' || isLocalE2EMode()) && !isIdentityConfigured();
+  return (process.env.NODE_ENV !== 'production' || isLocalE2EMode()) && !isIdentityConfigured() && signInMode().kind === 'standard';
 }
 
 /**
@@ -123,7 +125,7 @@ export async function getSessionIdentity(cookies: AstroCookies): Promise<Session
 
 interface AccountSession {
   user: { id: string; email: string; name?: string | null; emailVerified: boolean; disabled?: boolean | null };
-  session: { id: string; expiresAt: string | Date; createdAt: string | Date };
+  session: { id: string; expiresAt: string | Date; createdAt: string | Date; signInProvider?: string | null };
 }
 
 /**
@@ -206,15 +208,26 @@ export function clearSession(cookies: AstroCookies): void {
  * Sign-out on the server: delete the session row behind the cookie so every
  * copy of it stops working. The person's other sessions and their OAuth/MCP
  * connections are unaffected. Development and E2E identities have no row.
- * Returns whether a session was ended. Throws when the store cannot be written.
+ * Returns the ended session (with the OpenID Connect provider it began at,
+ * if any, and its sealed ID token for the provider's sign-out), or null.
+ * Throws when the store cannot be written.
  */
-export async function revokeCurrentSession(cookies: AstroCookies): Promise<boolean> {
+export async function revokeCurrentSession(cookies: AstroCookies): Promise<EndedSession | null> {
   const cookieHeader = sessionCookieHeader(cookies);
   const auth = getPortalAuth();
-  if (!cookieHeader || !auth) return false;
+  if (!cookieHeader || !auth) return null;
   const current = await accountSession(cookies, cookieHeader);
   sessionsByRequest.delete(cookies);
-  if (!current) return false;
+  if (!current) return null;
+  const signInProvider = typeof current.session.signInProvider === 'string' ? current.session.signInProvider : null;
+  // The ID token is never part of a session answer: read it from the row before the row goes.
+  const oidcIdToken = signInProvider ? await sessionIdToken(auth, current.session.id).catch(() => null) : null;
   await auth.api.signOut({ headers: new Headers({ cookie: cookieHeader }) });
-  return true;
+  return { signInProvider, oidcIdToken };
+}
+
+async function sessionIdToken(auth: NonNullable<ReturnType<typeof getPortalAuth>>, sessionId: string): Promise<string | null> {
+  const context = await auth.$context;
+  const row = await context.adapter.findOne<{ oidcIdToken?: unknown }>({ model: 'session', where: [{ field: 'id', value: sessionId }] });
+  return typeof row?.oidcIdToken === 'string' ? row.oidcIdToken : null;
 }

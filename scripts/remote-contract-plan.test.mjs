@@ -20,12 +20,13 @@ test('remote qualification runs server contracts once and browser contracts in e
     else byTitle.set(spec.title, { ...spec, tests: [...spec.tests] });
   }
   const specs = [...byTitle.values()];
-  assert.equal(specs.length, 12, 'all original contracts remain');
+  // Twelve original contracts and the provider-only login and logout check.
+  assert.equal(specs.length, 13, 'all original contracts remain');
   for (const spec of specs) {
     const projects = spec.tests.map(item => item.projectName);
     assert.deepEqual(projects, spec.tags.includes('server') ? ['chromium-desktop'] :
       ['chromium-desktop', 'chromium-mobile-390', 'chromium-mobile-320', 'firefox-desktop', 'webkit-desktop']);
   }
   assert.equal(specs.filter(spec => spec.tags.includes('server')).length, 10);
-  assert.equal(specs.reduce((sum, spec) => sum + spec.tests.length, 0), 20);
+  assert.equal(specs.reduce((sum, spec) => sum + spec.tests.length, 0), 25);
 });
