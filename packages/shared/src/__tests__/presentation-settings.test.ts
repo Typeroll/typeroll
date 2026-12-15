@@ -254,6 +254,8 @@ describe('every core block field changes what renders', () => {
   /** Fields that only apply when another field has a value. */
   const WHEN: Record<string, Record<string, unknown>> = {
     'core/post_card.image_alt': { image:'/card.webp', show_image:true },
+    // From render version 36 a card without a title writes no heading, where its link lives.
+    'core/post_card.href': { title: 'Card title' },
     'core/video.click_to_load': { source:'youtube', video_url:'https://youtu.be/dQw4w9WgXcQ' },
     // From render version 31 a file or provider address decides; source still decides an address it cannot tell.
     'core/video.source': { source: 'url', video_url: 'https://stream.example.test/live' },
