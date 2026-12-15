@@ -51,11 +51,8 @@ A failed job lists up to 100 findings in `job.failure.validation_issues`, with
 Technical failures include broken internal page targets (on a demo site,
 planned links; see below), redirect loops, malformed
 JSON-LD, unsupported schema mappings, incorrect generated breadcrumb routes,
-conflicting canonicals, invalid sitemap routes, unnamed linked images and,
-from render version 37, a missing or altered
-[shared stylesheet](../customer-publishing/#shared-stylesheets)
-(`stylesheet_missing`, `stylesheet_mismatch`). A missing stylesheet the site
-links itself is a warning.
+conflicting canonicals, invalid sitemap routes, unnamed linked images and
+missing shared stylesheets.
 Explicit canonical overrides are checked against your configuration, including
 cross-domain originals. An intentionally noindex page may stay public and linked;
 it simply stays out of the indexable sitemap. Fragment filters and client-created

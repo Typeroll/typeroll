@@ -1029,7 +1029,9 @@ not change. The build writes the files from every page's HTML, including pages
 reused by a [partial build](#partial-builds); this travels with the frozen
 publication, so it also works on organization build engines that have not been
 updated. [Publication checks](../publication-validation/) stop a publication
-whose page links a shared stylesheet that is missing or does not match its name.
+whose page links a shared stylesheet that is missing or does not match its name
+(`stylesheet_missing`, `stylesheet_mismatch`); a missing stylesheet the site
+links itself is a warning.
 Sites on render version 36 or earlier keep their inline CSS byte for byte until
 they [upgrade their render version](../../tools/settings/#render-versions).
 
