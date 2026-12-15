@@ -267,8 +267,11 @@ must pass the chosen Site/Version in its calls.
 
 Never put API keys, cookies or provider credentials in `typeroll.json`.
 Use private client settings or environment injection. `.gitignore` excludes
-`.env`, local client configurations and temporary/private output. Ignore rules
-cannot remove secrets that were already committed; inspect existing repositories.
+`.env`, local client configurations and temporary/private output. It also
+excludes common picture, video, PDF and archive files, because media belongs in
+the Typeroll media library; add a `!path` line after those rules to keep one
+file in Git. Ignore rules cannot remove secrets or files that were already
+committed; inspect existing repositories.
 
 ## Guided start
 

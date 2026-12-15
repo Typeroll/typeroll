@@ -21,6 +21,12 @@ export const defaultWorkspace: Workspace = { schema_version: 1, portal: 'https:/
 const lockSchema = z.object({ schema_version: z.literal(1), generator_version: z.string(), files: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)) }).strict();
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 export const ignores = ['.typeroll/', '.env', '.env.*', '!.env.example', '.mcp.json', '.cursor/mcp.json', '.vscode/mcp.json', 'qa/reports/', 'sources/private/', '**/__pycache__/', 'scripts/typeroll/node_modules/'];
+/**
+ * Pictures, films, PDFs and archives belong in the Typeroll media library, not in Git. Added by
+ * init but not required by doctor: an owner can keep one file with a `!path` line after them.
+ */
+const MEDIA_EXTENSIONS = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'heic', 'heif', 'tif', 'tiff', 'bmp', 'svg', 'psd', 'mp4', 'mov', 'm4v', 'webm', 'avi', 'mkv', 'mp3', 'wav', 'pdf', 'zip', 'rar', '7z', 'tar', 'gz', 'tgz'];
+export const mediaIgnores = MEDIA_EXTENSIONS.flatMap(extension => [`*.${extension}`, `*.${extension.toUpperCase()}`]).filter((rule, index, all) => all.indexOf(rule) === index);
 
 export const agentInstructions = `# Working on this website
 
@@ -196,8 +202,14 @@ export async function writeWorkspaceFiles(dir: string, templates: Record<string,
   }
   const ignoreFile = path.join(root, '.gitignore');
   const current = await fs.readFile(ignoreFile, 'utf8').catch(error => { if (error.code !== 'ENOENT') throw error; return ''; });
-  const missing = ignores.filter(rule => !current.split(/\r?\n/).includes(rule));
-  if (missing.length) await fs.writeFile(ignoreFile, current + (current && !current.endsWith('\n') ? '\n' : '') + '\n# Typeroll workspace private files\n' + missing.join('\n') + '\n');
+  const lines = current.split(/\r?\n/);
+  const missing = ignores.filter(rule => !lines.includes(rule));
+  const media = mediaIgnores.filter(rule => !lines.includes(rule));
+  const blocks = [
+    ...(missing.length ? ['# Typeroll workspace private files\n' + missing.join('\n')] : []),
+    ...(media.length ? ['# Media: upload it to the Typeroll media library instead. To keep one file in Git,\n# add a line with ! and its path after these.\n' + media.join('\n')] : []),
+  ];
+  if (blocks.length) await fs.writeFile(ignoreFile, current + (current && !current.endsWith('\n') ? '\n' : '') + blocks.map(block => '\n' + block + '\n').join(''));
   // Config is always user-owned, never replaced by an update.
   delete files['typeroll.json'];
   await fs.writeFile(lockFile, JSON.stringify({ schema_version: 1, generator_version: VERSION, files }, null, 2) + '\n');

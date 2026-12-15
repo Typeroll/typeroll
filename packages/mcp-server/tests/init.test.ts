@@ -3,7 +3,8 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runInit, runInitCli } from '../src/init.js';
-import { doctor, readWorkspace, defaultWorkspace, writeWorkspaceFiles, workspaceClient, workspaceSchema, verifyWorkspaceBinding, UntrustedPortalError } from '../src/workspace.js';
+import { workspaceTemplates } from '../src/workspace.js';
+import { doctor, readWorkspace, defaultWorkspace, writeWorkspaceFiles, workspaceClient, workspaceSchema, verifyWorkspaceBinding, UntrustedPortalError, ignores, mediaIgnores } from '../src/workspace.js';
 
 describe('agent-neutral workspace', () => {
   let dir: string;
@@ -76,6 +77,22 @@ describe('agent-neutral workspace', () => {
     await runInit({ dir, update: true });
     expect(await read('AGENTS.md')).toBe('My project rules');
     expect(await read('.gitignore')).toBe(ignore);
+  });
+  it('ignores media files by default, keeps an owner exception and does not require the media rules', async () => {
+    await fs.writeFile(path.join(dir, '.gitignore'), 'node_modules/\n!brief/logo.svg\n');
+    await runInit({ dir });
+    const lines = (await read('.gitignore')).split('\n');
+    for (const rule of ['*.jpg', '*.JPG', '*.jpeg', '*.png', '*.webp', '*.svg', '*.mp4', '*.mov', '*.pdf', '*.PDF', '*.zip', '*.tar', '*.gz']) expect(lines).toContain(rule);
+    expect(lines.slice(0, 2)).toEqual(['node_modules/', '!brief/logo.svg']);
+    expect(lines.filter(line => line === '*.jpg')).toHaveLength(1);
+    // Templates the workspace ships are never ignored by these rules.
+    for (const name of Object.keys(workspaceTemplates)) expect(mediaIgnores.some(rule => name.toLowerCase().endsWith(rule.slice(1).toLowerCase()))).toBe(false);
+    await runInit({ dir, update: true });
+    expect((await read('.gitignore')).split('\n').filter(line => line === '*.png')).toHaveLength(1);
+    // A workspace from before the media rules still passes doctor's ignore check.
+    await fs.writeFile(path.join(dir, '.gitignore'), ignores.join('\n') + '\n');
+    const report = await doctor(dir, true, {});
+    expect(report.checks.find(row => row.check === 'ignore_entries')?.status).toBe('passed');
   });
   it.each(['claude', 'cursor', 'vscode'] as const)('writes opt-in %s configuration without keys and preserves custom servers', async client => {
     const file = client === 'claude' ? '.mcp.json' : client === 'cursor' ? '.cursor/mcp.json' : '.vscode/mcp.json';
