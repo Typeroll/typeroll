@@ -420,7 +420,7 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
     ],
   },
   {
-    version: 37, core_version: '0.3.130', title: 'Shared stylesheets, steady embeds and sharper logos',
+    version: 37, core_version: '0.3.131', title: 'Shared stylesheets, steady embeds and sharper logos',
     changes: [
       'A stacked hero (centred, or a split hero shown above each other on a narrow screen or in a narrow column) keeps 1rem between its text and image instead of 2rem to 3rem, less than the space between blocks, so the next block no longer seems to belong to the hero\'s text. The hero\'s gap setting still applies.',
       'The platform CSS every page shares (reset, theme, content well, the block styles and the site\'s styles) is published as content-hashed stylesheets in /_astro/ on the website\'s own address, cached for a year, instead of inline in every page. Each page\'s HTML is typically 70 to 100 KB smaller and later pages reuse the cached files; a block\'s own CSS, site and page CSS stay inline, and the cascade is unchanged.',

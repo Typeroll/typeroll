@@ -192,7 +192,7 @@ The result has three lists: `fonts` (catalog families with `weights`,
 (uploaded families, `source: "upload"`) and `services` (service families,
 `source: "service"`).
 
-`condensed: true` marks a condensed (narrow) face, such as Oswald, Bebas Neue,
+From Core 0.3.131, `condensed: true` marks a condensed (narrow) face, such as Oswald, Bebas Neue,
 Roboto Condensed or PT Sans Narrow. For an uploaded family it comes from the
 files' width class (OS/2 `usWidthClass` below 5) or a name with Condensed,
 Narrow or Compressed. Condensed faces suit headings and display text; long
