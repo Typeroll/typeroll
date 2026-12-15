@@ -48,6 +48,15 @@ it('tells an operator to retry an outage and never to retry a substitution', () 
   expect(buildFailureMessage('shared_build_failed')).toMatch(/failed or cancelled attempt/);
 });
 
+it('says a build ran out of memory instead of naming its exit code', () => {
+  const diagnostic = { cause: 'FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory', lines: ['<--- Last few GCs --->', 'FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory'] };
+  const message = buildFailureMessage('rendering_build_process_exit_134', diagnostic);
+  expect(message).toMatch(/^The build failed while rendering the static pages: the build process ran out of memory\. Nothing was published/);
+  expect(message).toMatch(/\(rendering_build_process_exit_134\)$/);
+  expect(buildFailureMessage('rendering_build_process_exit_1', { cause: 'Error: Publication validation ran out of memory checking 2040 pages. The output was built but not published.', lines: [] })).toMatch(/ran out of memory/);
+  expect(buildFailureMessage('rendering_build_process_exit_134')).not.toMatch(/memory/);
+});
+
 it('names the step, the reason and the cause of every reported failure', () => {
   const diagnostic = { cause: 'Error: Invalid media completion receipt', lines: [] };
   expect(buildFailureMessage('media_build_process_exit_1', diagnostic)).toBe('The build failed while preparing images and files: the step exited with code 1. Cause: Error: Invalid media completion receipt. Resolve the cause, then retry publishing. (media_build_process_exit_1)');
