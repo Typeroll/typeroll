@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describeStaticOutput, validateDirectReceipt, availablePagesAssets, mediaAvailabilityReceipt, retainPagesAssets, reusedMediaReceipt, mergeDirectReceipt, planUploadChunks, withUploadChunk, DIRECT_RECEIPT } from './direct-upload.mjs';
-import { buildDiagnostic, secretValues, transientFailureCode } from './diagnostics.mjs';
+import { buildDiagnostic, redactDiagnosticLine, secretValues, transientFailureCode, fileRule, unsafeFileError, DIAGNOSTIC_CAUSE_LENGTH } from './diagnostics.mjs';
 import { RUN_LIMITS, RENDER_DEADLINE_ENV, runSafeEnd, renderStepBudget, renderRate, planRender } from './build-budget.mjs';
 import { prepareUploader } from './uploader-install.mjs';
 import { BUILD_RUNTIME, CLAIM_WAIT_MS, CLAIM_WAIT_INTERVAL_MS, MAX_SOURCE_BYTES, MAX_ARTIFACT_BYTES, MAX_RENDER_CACHE_BYTES, MAX_SEO_REPORT_BYTES, decodeSource, decodeArtifact, encodeArtifact, sha256, assertFilePath, renderReport, seoReport, outputDigest } from './contract.mjs';
@@ -140,19 +140,20 @@ export async function responseBytes(response, limit) {
  * directory inside work, reads open only a single-link regular file, and
  * writes replace whatever the sandbox left with a new file.
  */
-const workFileError = () => Error('unsafe_build_work_file');
+const workFileError = (relative, rule) => unsafeFileError('unsafe_build_work_file', relative, rule);
 async function workTarget(work, relative) {
   const real = await fs.realpath(work);
   const parts = relative.split('/');
-  if (!relative || path.isAbsolute(relative) || parts.some(part => !part || part === '.' || part === '..')) throw workFileError();
+  if (!relative || path.isAbsolute(relative) || parts.some(part => !part || part === '.' || part === '..')) throw workFileError(relative, 'the path is not a plain path inside work');
   let dir = real;
-  for (const part of parts.slice(0, -1)) {
+  for (const [index, part] of parts.slice(0, -1).entries()) {
     dir = path.join(dir, part);
     const stat = await fs.lstat(dir);
-    if (!stat.isDirectory() || stat.isSymbolicLink()) throw workFileError();
+    if (stat.isSymbolicLink()) throw workFileError(relative, `its parent ${parts.slice(0, index + 1).join('/')} is a symbolic link`);
+    if (!stat.isDirectory()) throw workFileError(relative, `its parent ${parts.slice(0, index + 1).join('/')} is not a directory`);
   }
   const parent = await fs.realpath(dir);
-  if (parent !== dir || (parent !== real && !parent.startsWith(real + path.sep))) throw workFileError();
+  if (parent !== dir || (parent !== real && !parent.startsWith(real + path.sep))) throw workFileError(relative, 'its parent resolves outside work');
   return path.join(dir, parts[parts.length - 1]);
 }
 /** Create `relative` and its parents as real directories under work. */
@@ -160,11 +161,11 @@ export async function workDirectory(work, relative) {
   const real = await fs.realpath(work);
   let dir = real;
   for (const part of relative.split('/')) {
-    if (!part || part === '.' || part === '..') throw workFileError();
+    if (!part || part === '.' || part === '..') throw workFileError(relative, 'the path is not a plain path inside work');
     dir = path.join(dir, part);
     try { await fs.mkdir(dir); } catch (error) { if (error?.code !== 'EEXIST') throw error; }
     const stat = await fs.lstat(dir);
-    if (!stat.isDirectory() || stat.isSymbolicLink() || await fs.realpath(dir) !== dir) throw workFileError();
+    if (!stat.isDirectory() || stat.isSymbolicLink() || await fs.realpath(dir) !== dir) throw workFileError(path.relative(real, dir), stat.isSymbolicLink() ? 'it is a symbolic link' : stat.isDirectory() ? 'it resolves outside work' : 'it is not a directory');
   }
   return dir;
 }
@@ -172,13 +173,15 @@ export async function workDirectory(work, relative) {
 export async function assertWorkDirectory(work, relative) {
   const target = await workTarget(work, relative);
   const stat = await fs.lstat(target);
-  if (!stat.isDirectory() || stat.isSymbolicLink() || await fs.realpath(target) !== target) throw workFileError();
+  if (stat.isSymbolicLink()) throw workFileError(relative, 'it is a symbolic link');
+  if (!stat.isDirectory()) throw workFileError(relative, 'it is not a directory');
+  if (await fs.realpath(target) !== target) throw workFileError(relative, 'it resolves outside work');
   return target;
 }
 export async function writeWorkFile(work, relative, data) {
   const target = await workTarget(work, relative);
   try {
-    if ((await fs.lstat(target)).isDirectory()) throw workFileError();
+    if ((await fs.lstat(target)).isDirectory()) throw workFileError(relative, 'a directory is in its place');
     await fs.unlink(target);
   } catch (error) { if (error?.code !== 'ENOENT') throw error; }
   const handle = await fs.open(target, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o644);
@@ -191,10 +194,17 @@ export async function writeWorkFile(work, relative, data) {
 export async function readWorkFile(work, relative, limit = 64 * 1024 * 1024, encoding = /** @type {BufferEncoding | null} */ ('utf8')) {
   const target = await workTarget(work, relative);
   // Non-blocking, so a FIFO left in place of the file cannot stall the supervisor.
-  const handle = await fs.open(target, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  let handle;
+  try { handle = await fs.open(target, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK); }
+  catch (error) {
+    // O_NOFOLLOW refuses a symlink (ELOOP); a socket cannot be opened (ENXIO).
+    if (error?.code === 'ELOOP' || error?.code === 'ENXIO') throw workFileError(relative, fileRule(await fs.lstat(target)) ?? 'it cannot be opened as a regular file');
+    throw error;
+  }
   try {
     const stat = await handle.stat();
-    if (!stat.isFile() || stat.nlink !== 1 || stat.size > limit) throw workFileError();
+    const rule = fileRule(stat, limit);
+    if (rule) throw workFileError(relative, rule);
     return await handle.readFile(encoding ? { encoding } : {});
   } finally { await handle.close(); }
 }
@@ -205,14 +215,34 @@ export async function outputFiles(root) {
     for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
       const name = prefix + entry.name; assertFilePath(name, { artifact: true });
       const target = path.join(dir, entry.name), stat = await fs.lstat(target);
-      if (stat.isSymbolicLink() || (!stat.isFile() && !stat.isDirectory()) || (stat.isFile() && stat.nlink !== 1)) throw Error('unsafe_build_output');
       if (stat.isDirectory()) { await walk(target, name + '/'); continue; }
+      const rule = fileRule(stat);
+      if (rule) throw unsafeFileError('unsafe_build_output', name, rule);
       size += stat.size;
       if (stat.size > 25 * 1024 * 1024 || size > MAX_ARTIFACT_BYTES || Object.keys(files).length >= 20000) throw Error('build_output_limit');
       files[name] = await fs.readFile(target);
     }
   }
   await walk(root); return files;
+}
+
+const PUBLICATION_MARKER = '.well-known/typeroll/publication.json', MAX_OUTPUT_FILE_BYTES = 25 * 1024 * 1024;
+/**
+ * The publication marker sent with the upload receipt, read before the upload.
+ * It lists every page route, so it grows with the site: about 2,000 pages
+ * exceeded the 64 KiB this read used to allow, and Core 0.3.130 and older
+ * engines refused it after uploading the whole site (unsafe_build_work_file).
+ * It may be as large as any other output file; its bytes must be the ones the
+ * output description hashed, which the coordinator checks against the receipt.
+ * @param {string} work @param {{ files: Record<string, { sha256: string, size: number }> }} description
+ */
+export async function publicationMarker(work, description) {
+  const relative = `dist/${PUBLICATION_MARKER}`;
+  const expected = description.files[PUBLICATION_MARKER];
+  if (!expected) throw workFileError(relative, 'the publication marker is missing from the output');
+  const marker = await readWorkFile(work, relative, MAX_OUTPUT_FILE_BYTES, null);
+  if (sha256(marker) !== expected.sha256) throw workFileError(relative, 'it changed after the output was checked');
+  return marker;
 }
 
 /** Only the trusted supervisor can authenticate to the coordinator or upload artifacts. */
@@ -1142,6 +1172,10 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
       const description = await describeStaticOutput(dist);
       validation = await readSeoReport(work, job.identity.publication_id);
       if (!validation.passed || validation.artifact_tree_sha256 !== outputDigest({ ...description.files, ...reused.files })) throw Error('publication_validation_failed');
+      // Everything the supervisor reads from the output is checked before the first byte is uploaded.
+      const marker = await publicationMarker(work, description);
+      console.log(`TYPEROLL_BUILD_LOG output check passed: ${Object.keys(description.files).length} files, ` +
+        `${Object.values(description.files).reduce((total, file) => total + file.size, 0)} bytes, no links or special files; publication marker ${marker.length} bytes`);
       if (typeof grant.jwt !== 'string' || grant.jwt.length > 16384) throw Error('invalid_pages_upload_grant');
       // In the agent container the uploader runs as the build user, never as the root supervisor: it cannot read the
       // supervisor's memory, environment or files. Its home is a sticky directory like /tmp; it reads each chunk as other.
@@ -1179,8 +1213,7 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
       if (!await retainPagesAssets(reused, grant, fetchImpl)) console.log('TYPEROLL_MEDIA_CACHE availability index refresh failed; future builds may download files again');
       mediaReport.reused_files = Object.keys(reused.files).length;
       mediaReport.reused_bytes = Object.values(reused.files).reduce((total, file) => total + file.size, 0);
-      artifactFiles = { [DIRECT_RECEIPT]: Buffer.from(JSON.stringify(receipt)),
-        '.well-known/typeroll/publication.json': await readWorkFile(work, 'dist/.well-known/typeroll/publication.json', 64 * 1024, null) };
+      artifactFiles = { [DIRECT_RECEIPT]: Buffer.from(JSON.stringify(receipt)), [PUBLICATION_MARKER]: marker };
     } else {
       artifactFiles = await outputFiles(await assertWorkDirectory(work, 'dist'));
       if (job.kind === 'publication') {
@@ -1284,6 +1317,11 @@ export async function reportBuildFailure(request, token, attempt, report) {
  * say, so it yields no diagnostic.
  */
 export function failureDiagnostic(error, code, secrets = []) {
+  // A refused file names itself and the rule (unsafeFileError): that line is the cause.
+  if (typeof error?.detail === 'string' && error.detail.trim()) {
+    const line = redactDiagnosticLine(error.detail.trim(), secrets);
+    return { cause: line.slice(0, DIAGNOSTIC_CAUSE_LENGTH), lines: [line] };
+  }
   const output = typeof error?.output === 'string' && error.output.trim() ? error.output
     : error?.message && error.message !== code && !/^[a-z0-9_]{1,120}$/.test(error.message) ? `${error.name ?? 'Error'}: ${error.message}` : '';
   if (!output) return undefined;
