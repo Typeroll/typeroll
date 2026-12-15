@@ -124,7 +124,7 @@ export async function getSessionIdentity(cookies: AstroCookies): Promise<Session
 
 interface AccountSession {
   user: { id: string; email: string; name?: string | null; emailVerified: boolean; disabled?: boolean | null };
-  session: { id: string; expiresAt: string | Date; createdAt: string | Date };
+  session: { id: string; expiresAt: string | Date; createdAt: string | Date; signInProvider?: string | null };
 }
 
 /**
@@ -207,15 +207,16 @@ export function clearSession(cookies: AstroCookies): void {
  * Sign-out on the server: delete the session row behind the cookie so every
  * copy of it stops working. The person's other sessions and their OAuth/MCP
  * connections are unaffected. Development and E2E identities have no row.
- * Returns whether a session was ended. Throws when the store cannot be written.
+ * Returns the ended session (with the OpenID Connect provider it began at,
+ * if any), or null. Throws when the store cannot be written.
  */
-export async function revokeCurrentSession(cookies: AstroCookies): Promise<boolean> {
+export async function revokeCurrentSession(cookies: AstroCookies): Promise<{ signInProvider: string | null } | null> {
   const cookieHeader = sessionCookieHeader(cookies);
   const auth = getPortalAuth();
-  if (!cookieHeader || !auth) return false;
+  if (!cookieHeader || !auth) return null;
   const current = await accountSession(cookies, cookieHeader);
   sessionsByRequest.delete(cookies);
-  if (!current) return false;
+  if (!current) return null;
   await auth.api.signOut({ headers: new Headers({ cookie: cookieHeader }) });
-  return true;
+  return { signInProvider: typeof current.session.signInProvider === 'string' ? current.session.signInProvider : null };
 }

@@ -112,8 +112,11 @@ test('remote provider-only login and logout use the real browser flow', async ({
     await expect(signOut).toBeInViewport();
   }
   await signOut.click();
-  // Signed out stays signed out: no automatic return to the provider.
-  await expect(page).toHaveURL(/\/login\?signed_out=1$/);
+  // Signed out stays signed out: no automatic return to the provider. A
+  // provider with an end_session_endpoint signs the persona out there too and
+  // returns here with its state (RP-Initiated Logout).
+  await expect(page).toHaveURL(url => url.origin === new URL(portalOrigin).origin && url.pathname === '/login'
+    && url.searchParams.get('signed_out') === '1', { timeout: 20_000 });
   await expect(page.getByRole('heading', { name: 'You are signed out' })).toBeVisible();
   await expect(page.locator('input[type="password"]')).toHaveCount(0);
 });

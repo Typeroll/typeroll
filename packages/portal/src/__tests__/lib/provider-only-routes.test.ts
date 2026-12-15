@@ -47,11 +47,11 @@ function signInEnv(mode: 'provider_only' | 'link' | 'standard' | 'misconfigured'
   vi.stubEnv('ACCESS_PROVIDER_MODE', mode === 'link' ? 'link' : 'enforce');
 }
 
-async function middleware(pathname: string, method = 'GET') {
+async function middleware(pathname: string, method = 'GET', headers: Record<string, string> = { origin: ORIGIN }) {
   const url = new URL(pathname, ORIGIN);
   const redirect = vi.fn((location: string) => new Response(null, { status: 302, headers: { location } }));
   const next = vi.fn(async () => new Response('page', { headers: { 'Content-Type': 'text/plain' } }));
-  const context = { url, request: new Request(url, { method, headers: { origin: ORIGIN } }), cookies: { get: () => undefined }, locals: {}, redirect };
+  const context = { url, request: new Request(url, { method, headers }), cookies: { get: () => undefined }, locals: {}, redirect };
   const response = await onRequest(context as never, next as never) as Response;
   return { response, next };
 }
@@ -85,6 +85,20 @@ describe('signed-out application pages', () => {
     expect((await middleware('/app/sites/s1', 'POST')).next).toHaveBeenCalled();
     auth.identity = { userId: 'u1', email: 'ada@example.test', orgId: 'o1', emailVerified: true };
     expect((await middleware('/app/sites/s1')).next).toHaveBeenCalled();
+  });
+});
+
+describe('back-channel logout', () => {
+  it('reaches its route from the provider, without an Origin or a cookie, in every mode', async () => {
+    for (const mode of ['provider_only', 'link', 'standard'] as const) {
+      signInEnv(mode);
+      const { response, next } = await middleware('/api/auth/backchannel-logout', 'POST', { 'content-type': 'application/x-www-form-urlencoded' });
+      expect(next, mode).toHaveBeenCalled();
+      expect(response.status, mode).toBe(200);
+    }
+    // Other auth routes still need the portal's Origin.
+    const { response } = await middleware('/api/auth/sign-out', 'POST', {});
+    expect(response.status).toBe(403);
   });
 });
 

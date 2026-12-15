@@ -36,6 +36,7 @@ import { sendAccountMail, verificationMail, passwordResetMail, existingAccountSi
 import { forgetProviderPerson, handOverProviderSignIn } from '../access-provider/sign-in';
 import { boundAccessProvider } from '../access-provider';
 import { closedAuthRoute, signInModeFor, type SignInMode } from './provider-only';
+import { idTokenSessionId, rememberOidcLogoutEndpoints } from './oidc-logout';
 import { firebaseScryptParamsFromEnv, isFirebaseScryptHash, verifyFirebaseScrypt } from './firebase-scrypt';
 import { consumeRateLimit, storeAdapter, storeRateLimitStorage } from './store-adapter';
 import { reservePasswordAttempt, returnPasswordAttempt } from './password-attempts';
@@ -280,6 +281,13 @@ export function portalAuthOptions(config: PortalAuthConfig) {
       updateAge: 24 * 60 * 60,
       freshAge: 5 * 60,
       cookieCache: { enabled: false },
+      // A session that began at the OpenID Connect provider records it, and the provider's session id
+      // (`sid`) when its ID token has one: sign-out continues to the provider, and the provider's
+      // back-channel logout ends exactly these sessions (oidc-logout.ts).
+      additionalFields: {
+        signInProvider: { type: 'string', required: false, input: false },
+        oidcSid: { type: 'string', required: false, input: false, returned: false },
+      },
     },
     // Better Auth serves this route to browsers although the portal never uses it: it would check
     // passwords outside the shared budget (password-attempts.ts). Without password sign-in
@@ -325,6 +333,7 @@ export function portalAuthOptions(config: PortalAuthConfig) {
           before: async (account, ctx) => {
             if (account.providerId === 'credential') return;
             if (ctx) await claimUnconfirmedAccount(ctx.context.internalAdapter, store, String(account.userId));
+            rememberProviderSignIn(config.oidc?.providerId, account, ctx);
             // An external access provider receives the sign-in's tokens before they are dropped.
             await handOverProviderSignIn(config.oidc?.providerId, account, ctx as never);
             return { data: withoutProviderTokens(account) };
@@ -336,6 +345,7 @@ export function portalAuthOptions(config: PortalAuthConfig) {
           // Every provider sign-in brings fresh tokens; none is kept (an
           // external access provider receives them first).
           before: async (account, ctx) => {
+            rememberProviderSignIn(config.oidc?.providerId, account, ctx);
             await handOverProviderSignIn(config.oidc?.providerId, account, ctx as never);
             return { data: withoutProviderTokens(account) };
           },
@@ -346,6 +356,8 @@ export function portalAuthOptions(config: PortalAuthConfig) {
           before: async (session, ctx) => {
             const user = await ctx?.context.internalAdapter.findUserById(session.userId) as { disabled?: boolean } | null;
             if (!user || user.disabled) return false;
+            const providerSignIn = ctx ? providerSignIns.get(ctx) : undefined;
+            if (providerSignIn) return { data: { ...session, signInProvider: providerSignIn.providerId, oidcSid: providerSignIn.sid } };
           },
         },
       },
@@ -438,6 +450,15 @@ function isOnlyPrompt(value: unknown, prompt: string): boolean {
   return entries.length === 1 && entries[0]![0] === 'prompt' && entries[0]![1] === prompt;
 }
 
+/** The OpenID Connect sign-in of a request (its endpoint context), for the session it then creates. */
+const providerSignIns = new WeakMap<object, { providerId: string; sid: string | null }>();
+
+/** The provider's account is written with the ID token Better Auth has just verified: keep its `sid`. */
+function rememberProviderSignIn(oidcProviderId: string | undefined, account: { providerId?: unknown; idToken?: unknown }, ctx: object | null | undefined): void {
+  if (!ctx || !oidcProviderId || account.providerId !== oidcProviderId || typeof account.idToken !== 'string') return;
+  providerSignIns.set(ctx, { providerId: oidcProviderId, sid: idTokenSessionId(account.idToken) });
+}
+
 /** Better Auth routes that take or set a password. */
 const PASSWORD_PATHS = ['/sign-in/email', '/sign-up/email', '/request-password-reset', '/reset-password', '/change-password'];
 
@@ -472,9 +493,14 @@ type OidcDiscovery = {
   userinfo_endpoint?: unknown;
   jwks_uri?: unknown;
   id_token_signing_alg_values_supported?: unknown;
+  end_session_endpoint?: unknown;
 };
 
-type DiscoveredEndpoints = { authorizationUrl: string; tokenUrl: string; userInfoUrl?: string; jwksUrl: string; algorithms: string[] };
+type DiscoveredEndpoints = {
+  authorizationUrl: string; tokenUrl: string; userInfoUrl?: string; jwksUrl: string; algorithms: string[];
+  /** RP-Initiated Logout; null without one, or when it is not an https URL (sign-out then stays local). */
+  endSessionUrl: string | null;
+};
 
 /**
  * The discovery document's endpoints, or the reason it cannot be used: it
@@ -498,6 +524,7 @@ export function checkOidcDiscovery(oidc: Pick<OidcSignInConfig, 'issuer'>, docum
     userInfoUrl: document.userinfo_endpoint as string | undefined,
     jwksUrl: endpoints.jwks_uri as string,
     algorithms: algorithms as string[],
+    endSessionUrl: typeof document.end_session_endpoint === 'string' && isSecureUrl(document.end_session_endpoint) ? document.end_session_endpoint : null,
   };
 }
 
@@ -558,8 +585,10 @@ function externalOidc(oidc: OidcSignInConfig, discoveryTimeoutMs: number) {
         config.userInfoUrl = checked.userInfoUrl;
         const built = (await init(ctx)).context.socialProviders.find(candidate => candidate.id === oidc.providerId);
         if (!built?.idToken || built.issuer !== oidc.issuer) throw new Error('the provider could not be set up from its discovery document');
-        // Verify ID tokens against what was checked, whatever the plugin read.
-        built.idToken = { ...built.idToken, issuer: oidc.issuer, jwks: createRemoteJWKSet(new URL(checked.jwksUrl)), algorithms: checked.algorithms } as typeof built.idToken;
+        // Verify ID tokens against what was checked, whatever the plugin read; logout tokens too.
+        const jwks = createRemoteJWKSet(new URL(checked.jwksUrl));
+        built.idToken = { ...built.idToken, issuer: oidc.issuer, jwks, algorithms: checked.algorithms } as typeof built.idToken;
+        rememberOidcLogoutEndpoints(oidc.discoveryUrl, { endSessionUrl: checked.endSessionUrl, jwks, algorithms: checked.algorithms });
         return built;
       });
       if (!provider) ctx.logger.error(`OIDC sign-in "${oidc.providerId}": discovery took longer than ${discoveryTimeoutMs} ms; retrying at its next sign-in`);

@@ -98,7 +98,7 @@ describe('account sessions', () => {
     const copy = new Map(browser.cookies);
 
     const cookies = requestCookies(browser.cookies);
-    expect(await revokeCurrentSession(cookies)).toBe(true);
+    expect(await revokeCurrentSession(cookies)).toEqual({ signInProvider: null });
     clearSession(cookies);
     expect(await getSession(requestCookies(copy))).toBeNull();
     expect(await getSession(requestCookies(other.cookies))).not.toBeNull();
