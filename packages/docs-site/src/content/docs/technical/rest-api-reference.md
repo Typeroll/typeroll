@@ -4797,6 +4797,7 @@ Create a named style. Do this whenever a look could recur — an eyebrow, a lead
 | `at` | body | object | no | Overrides from each site breakpoint upward (tablet, laptop, desktop, wide). |
 | `hover` | body | object | no |  |
 | `visited` | body | object | no | Link role only: the colour of visited links (:visited). Hover still wins on a visited link. |
+| `on_dark` | body | object | no | Button styles only (targets include button), from render version 37 (Core 0.3.131): the colours on a dark surface. base/hover are the light-surface colours. A button inside a core/section or core/container whose background colour is dark (white text reaches 4.5:1 on it), or whose surface_tone is "dark", uses these; a light section or container inside it uses base/hover again. Colours left out are derived so text and background reach 4.5:1 and hover visibly changes (a solid button turns light, an outline button gets white text). A pair you set below 4.5:1 is saved and returned in `warnings`. update_style: merges per colour, null removes one, on_dark: null removes all. |
 | `css` | body | string | no | Advanced CSS scoped to the style: bare declarations, or rules where `&` is the style selector (e.g. "&amp;::before { content: '—' }"). Prefer structured properties. |
 | `surface` | body | string | no | Contrast checks only, never rendered: the background the style's text sits on when the style sets no background, as a colour token or hex, e.g. "primary" for a light text style used on dark bands. Without it the text is checked on the site background. update_style: null removes it. |
 | `parts` | body | string[] | no | Block parts this style applies to SITE-WIDE, on every instance, as "&lt;block type&gt;.&lt;part&gt;" (e.g. "core/rich_heading.link", "core/hero.primary_button"); read_block_type lists a block's `parts` with their targets. The style's targets must include each part's target; a part takes one site-wide style; not for element roles (body, h1–h6, link). Unknown parts are refused with the closest names. Precedence, lowest first: the block's own CSS and fields; this site-wide part style, replaced on one block by its `data.part_styles` choice; a style class on the element itself (a heading's eyebrow_style_id, a button's style_id). |
@@ -4808,7 +4809,7 @@ Create a named style. Do this whenever a look could recur — an eyebrow, a lead
 
 Permission: `write`
 
-Update a style. `base`, `hover`, `visited` and each breakpoint in `at` merge property by property (pass null to remove one); name, targets, description, css, parts and surface replace (parts: [] removes the style from every part; surface: null removes it). Every page using the style changes at once — tell the user which pages that affects when it matters.
+Update a style. `base`, `hover`, `visited`, `on_dark` and each breakpoint in `at` merge property by property (pass null to remove one); name, targets, description, css, parts and surface replace (parts: [] removes the style from every part; surface: null removes it). Every page using the style changes at once — tell the user which pages that affects when it matters.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -4821,6 +4822,7 @@ Update a style. `base`, `hover`, `visited` and each breakpoint in `at` merge pro
 | `at` | body | object | no | Per-breakpoint property patches; null removes a breakpoint or property. |
 | `hover` | body | object | no |  |
 | `visited` | body | object | no |  |
+| `on_dark` | body | object \| null | no | Patch for the dark-surface colours (background, color, hover_background, hover_color); null removes one, or all when on_dark is null. See create_style. |
 | `css` | body | string | no |  |
 | `parts` | body | string[] | no | Block parts this style applies to SITE-WIDE, on every instance, as "&lt;block type&gt;.&lt;part&gt;" (e.g. "core/rich_heading.link", "core/hero.primary_button"); read_block_type lists a block's `parts` with their targets. The style's targets must include each part's target; a part takes one site-wide style; not for element roles (body, h1–h6, link). Unknown parts are refused with the closest names. Precedence, lowest first: the block's own CSS and fields; this site-wide part style, replaced on one block by its `data.part_styles` choice; a style class on the element itself (a heading's eyebrow_style_id, a button's style_id). |
 | `surface` | body | string \| null | no |  |

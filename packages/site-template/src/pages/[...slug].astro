@@ -250,7 +250,7 @@ if (bodyHtml) bodyHtml = resolveAuthoredVariables(bodyHtml, { year: getBuildYear
     // Live snippets and live site fields ship their script only with a live base URL.
     liveBaseUrl, siteFieldDefinitions: siteFields.definitions,
     // Block part styles (site-wide and per instance), the same CSS the preview emits.
-    siteStyles: { styles: settings.styles, breakpoints: resolveBreakpointWidths(settings.responsive_breakpoints) },
+    siteStyles: { styles: settings.styles, breakpoints: resolveBreakpointWidths(settings.responsive_breakpoints), colors: settings.colors },
   });
   // Same tree as the asset pass — a header banner and a footer banner both
   // asking for addresses must produce one loader, not two.

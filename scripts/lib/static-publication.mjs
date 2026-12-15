@@ -38,7 +38,14 @@ function projectStyleProps(value) {
   if (value.border !== undefined) output.border = projectStrings(value.border, ['width', 'style', 'color', 'sides']);
   return output;
 }
-export function projectStyle(style) {
+// Button colours on dark surfaces render from render version 37 (BUTTON_SURFACE_COLORS_RENDER_VERSION).
+const BUTTON_SURFACE_COLORS_RENDER_VERSION = 37;
+/**
+ * `renderVersion`: the site's. A button style's on_dark colours travel only
+ * from render version 37, where they render, so a build engine older than
+ * them never meets the field on a site that does not use it.
+ */
+export function projectStyle(style, renderVersion) {
   if (!style || typeof style !== 'object' || Array.isArray(style)) throw new Error('Invalid public style');
   const output = projectStrings(style, ['id', 'name', 'role', 'description', 'css']);
   output.targets = projectStringArray(style.targets ?? [], 'style.targets');
@@ -49,6 +56,7 @@ export function projectStyle(style) {
   if (style.hover !== undefined) output.hover = projectStyleProps(style.hover);
   // Link role only; without it the published CSS has no :visited rule (SE-04).
   if (style.visited !== undefined) output.visited = projectStyleProps(style.visited);
+  if (style.on_dark !== undefined && Number(renderVersion) >= BUTTON_SURFACE_COLORS_RENDER_VERSION) output.on_dark = projectStrings(style.on_dark, ['background', 'color', 'hover_background', 'hover_color']);
   return output;
 }
 
@@ -365,7 +373,7 @@ export function projectStaticPublication(input, { siteUrl, coreCommit, published
   // The site's style library: structured values, re-validated at render.
   if (input.settings?.styles !== undefined) {
     if (!Array.isArray(input.settings.styles)) throw new Error('Invalid public settings: styles');
-    settings.styles = input.settings.styles.map(projectStyle);
+    settings.styles = input.settings.styles.map(style => projectStyle(style, input.settings.render_version));
   }
   // The render version selects platform output; without it a build would render version 1.
   Object.assign(settings, projectNumbers(input.settings, ['render_version']));

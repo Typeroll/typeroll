@@ -125,6 +125,34 @@ describe('style library API', () => {
     expect((await call('[styleId]', 'DELETE', '/eyebrow', { styleId: 'eyebrow' })).status).toBe(404);
   });
 
+  it('stores a button style\'s dark-surface colours, merges them per colour and warns only for a chosen pair below 4.5:1', async () => {
+    await setup({ render_version: 37 });
+    const cta = { id: 'cta', name: 'CTA', targets: ['button'], base: { background: 'primary', color: 'on_primary' } };
+    const created = await call('index', 'POST', '', {}, { ...cta, on_dark: { background: '#ffffff', color: 'primary' } });
+    expect(created.status).toBe(201);
+    const body = await created.json() as { style: SiteStyle; warnings?: string[] };
+    expect(body.style.on_dark).toEqual({ background: '#ffffff', color: 'primary' });
+    expect(body.warnings).toBeUndefined();
+    const low = await call('[styleId]', 'PATCH', '/cta', { styleId: 'cta' }, { on_dark: { color: '#d1d5db', hover_color: 'text' } });
+    expect(low.status).toBe(200);
+    const lowBody = await low.json() as { style: SiteStyle; warnings: string[] };
+    expect(lowBody.style.on_dark).toEqual({ background: '#ffffff', color: '#d1d5db', hover_color: 'text' });
+    expect(lowBody.warnings).toEqual([expect.stringContaining('CTA (on dark surfaces, text): on_dark.color #d1d5db on on_dark.background #ffffff is WCAG 2 1.')]);
+    const list = await (await call('index', 'GET', '')).json() as { warnings: string[] };
+    expect(list.warnings.join('\n')).toContain('(on dark surfaces, text)');
+    const removed = await (await call('[styleId]', 'PATCH', '/cta', { styleId: 'cta' }, { on_dark: { color: null } })).json() as { style: SiteStyle; warnings?: string[] };
+    expect(removed.style.on_dark).toEqual({ background: '#ffffff', hover_color: 'text' });
+    expect(removed.warnings).toBeUndefined();
+    const cleared = await (await call('[styleId]', 'PATCH', '/cta', { styleId: 'cta' }, { on_dark: null })).json() as { style: SiteStyle };
+    expect(cleared.style.on_dark).toBeUndefined();
+    const refused = await call('[styleId]', 'PATCH', '/cta', { styleId: 'cta' }, { on_dark: { background: 'url(x)' } });
+    expect(refused.status).toBe(400);
+    expect(((await refused.json()) as { errors: string[] }).errors.join()).toContain('on_dark.background must be');
+    const text = await call('index', 'POST', '', {}, { id: 'note', name: 'Note', targets: ['text'], base: {}, on_dark: { color: '#ffffff' } });
+    expect(text.status).toBe(400);
+    expect(((await text.json()) as { errors: string[] }).errors).toContain('on_dark applies to button styles only: add button to targets');
+  });
+
   it('adds missing standard styles without touching the author\'s own', async () => {
     await setup({ styles: [{ ...eyebrow, role: 'eyebrow' } as never] });
     const res = await (await call('standard', 'POST', '/standard', {}, {})).json() as { added: string[]; replaced: string[] };

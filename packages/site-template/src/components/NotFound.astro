@@ -46,7 +46,7 @@ const { css: blockCss, js: blockJs, shared_css: blockSharedCss, instance_css: bl
     globalBlockSource: globalBlockSourceFromPartials(freeBlocks),
     siteFieldValues: siteFields.values,
     liveBaseUrl, siteFieldDefinitions: siteFields.definitions,
-    siteStyles: { styles: settings.styles, breakpoints: resolveBreakpointWidths(settings.responsive_breakpoints) },
+    siteStyles: { styles: settings.styles, breakpoints: resolveBreakpointWidths(settings.responsive_breakpoints), colors: settings.colors },
   },
 );
 

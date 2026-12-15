@@ -430,7 +430,7 @@ async function renderPreviewDocument(
     siteFieldValues: renderCtx.site?.fields,
     liveBaseUrl: live.liveBaseUrl, siteFieldDefinitions: siteFields.groups,
     // Block part styles, as the published build emits them.
-    siteStyles: { styles: settings.styles, breakpoints: resolveBreakpointWidths(settings.responsive_breakpoints) },
+    siteStyles: { styles: settings.styles, breakpoints: resolveBreakpointWidths(settings.responsive_breakpoints), colors: settings.colors },
   });
   blockCss = assets.css;
   blockJs = assets.js;
@@ -612,7 +612,7 @@ export async function renderBlockTypePreview(
   );
   const css = collectBlockAssets([block], registry, {
     includeScripts: false, renderVersion, globalBlockSource,
-    siteStyles: { styles: settings.styles, breakpoints: resolveBreakpointWidths(settings.responsive_breakpoints) },
+    siteStyles: { styles: settings.styles, breakpoints: resolveBreakpointWidths(settings.responsive_breakpoints), colors: settings.colors },
   }).css;
   const page = {
     id: 'block-preview', title: `${type.label} preview`, slug: 'block-preview', status: 'draft',

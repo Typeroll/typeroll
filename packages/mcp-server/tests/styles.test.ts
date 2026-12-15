@@ -48,6 +48,23 @@ describe('style tools', () => {
     expect(calls[0]).toMatchObject({ method: 'PATCH', url: `${BASE}/styles/quiet-link`, body: { parts: [] } });
   });
 
+  it('forwards a button style\'s dark-surface colours on create and as a per-colour patch on update', async () => {
+    const cta = { id: 'cta', name: 'CTA', targets: ['button'], base: { background: 'primary' }, on_dark: { background: '#ffffff', color: 'primary', hover_background: 'surface', hover_color: 'text' } };
+    const created = z.object(tool('create_style').inputSchema as z.ZodRawShape).parse(cta);
+    expect(created).toEqual(cta);
+    const { deps, calls } = setup();
+    await tool('create_style').handler(created as never, deps);
+    expect(calls[0]).toMatchObject({ method: 'POST', url: `${BASE}/styles`, body: cta });
+    const schema = z.object(tool('update_style').inputSchema as z.ZodRawShape);
+    for (const patch of [{ on_dark: { color: null, hover_color: '#111827' } }, { on_dark: null }]) {
+      const parsed = schema.parse({ style_id: 'cta', ...patch });
+      await tool('update_style').handler(parsed as never, deps);
+      expect(calls.at(-1)).toMatchObject({ method: 'PATCH', url: `${BASE}/styles/cta`, body: patch });
+    }
+    const description = (tool('create_style').inputSchema as Record<string, z.ZodTypeAny>).on_dark!.description ?? '';
+    for (const needle of ['render version 37', 'Core 0.3.131', 'surface_tone', '4.5:1', 'warnings']) expect(description).toContain(needle);
+  });
+
   it('describes site-wide part styles and their precedence', () => {
     const parts = (tool('create_style').inputSchema as Record<string, z.ZodTypeAny>).parts!.description ?? '';
     for (const needle of ['core/rich_heading.link', 'read_block_type', 'part_styles', 'eyebrow_style_id']) expect(parts).toContain(needle);

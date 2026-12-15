@@ -86,9 +86,10 @@ import { prepareHeadingOutline } from './heading-outline.js';
 import { comparePageValues, pageSort } from './page-options.js';
 import { countBlockH1s, demoteBodyH1s, normalizePageH1s } from './page-heading-policy.js';
 import { renderFieldList } from './field-list.js';
-import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
+import { STYLE_ID_PATTERN, blockSurfaceTone, styleClassName, type SiteColors } from './site-styles.js';
+import { defaultSiteSettings } from './defaults.js';
 import { clickableCardContent } from './clickable-cards.js';
-import { BLOCK_ROOT_NAME_RENDER_VERSION, CARD_TITLE_DISPLAY_RENDER_VERSION, LONG_MONTH_DATE_RENDER_VERSION, SITE_LOGO_HEIGHT_ATTRIBUTE, SITE_LOGO_SIZES_RENDER_VERSION, LOGO_VARIANTS_RENDER_VERSION, SITE_LOGO_VARIANTS_ATTRIBUTE, SPACING_DEFAULTS_RENDER_VERSION, STACKED_HERO_GAP_RENDER_VERSION, EMBED_FALLBACK_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion, GROUP_CHOICE_ORDER_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, REFERENCE_LIST_FILTER_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, COMPOSED_BLOCK_LAYOUT_RENDER_VERSION, CONDITION_BINDINGS_RENDER_VERSION, EMPTY_HEADING_HIDDEN_RENDER_VERSION, EMPTY_IMAGE_HIDDEN_RENDER_VERSION } from './render-version.js';
+import { BLOCK_ROOT_NAME_RENDER_VERSION, BUTTON_SURFACE_COLORS_RENDER_VERSION, CARD_TITLE_DISPLAY_RENDER_VERSION, LONG_MONTH_DATE_RENDER_VERSION, SITE_LOGO_HEIGHT_ATTRIBUTE, SITE_LOGO_SIZES_RENDER_VERSION, LOGO_VARIANTS_RENDER_VERSION, SITE_LOGO_VARIANTS_ATTRIBUTE, SPACING_DEFAULTS_RENDER_VERSION, STACKED_HERO_GAP_RENDER_VERSION, EMBED_FALLBACK_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion, GROUP_CHOICE_ORDER_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, REFERENCE_LIST_FILTER_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, COMPOSED_BLOCK_LAYOUT_RENDER_VERSION, CONDITION_BINDINGS_RENDER_VERSION, EMPTY_HEADING_HIDDEN_RENDER_VERSION, EMPTY_IMAGE_HIDDEN_RENDER_VERSION } from './render-version.js';
 import { FEATURED_IMAGE_ASPECTS } from './template-blocks.js';
 import { styleElementText } from './custom-css.js';
 import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, type GlobalBlockSource } from './reusable-blocks.js';
@@ -944,6 +945,12 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
       rootAttrs['data-block-data'] = JSON.stringify(effectiveBlock.data ?? {});
     }
   }
+  // Render version 37: a section or container says whether it is a light or a
+  // dark surface, so button styles use their colours for it (site-styles.ts).
+  if ((blockType.id === 'core/section' || blockType.id === 'core/container') && resolveRenderVersion(options.renderVersion) >= BUTTON_SURFACE_COLORS_RENDER_VERSION) {
+    const tone = blockSurfaceTone(effectiveBlock.data ?? {}, surfacePalette(options.context?.site?.colors), resolveRenderVersion(options.renderVersion));
+    if (tone) rootAttrs['data-surface'] = tone;
+  }
   if (blockType.id === 'core/section') {
     const list = sectionOfEmptyList(html);
     html = list.html;
@@ -1613,6 +1620,11 @@ function wrapRepeater(
  * `site_name` stays reachable too: a site that already worked around this
  * with `{{site.site_name}}` keeps working.
  */
+/** The site palette with the default colours for any it leaves out, for surface measurements. */
+export function surfacePalette(colors: unknown): SiteColors {
+  return { ...defaultSiteSettings.colors, ...(colors && typeof colors === 'object' && !Array.isArray(colors) ? colors as SiteColors : {}) } as SiteColors;
+}
+
 export function siteContext(
   settings: Record<string, unknown> | null | undefined,
   year: number = new Date().getUTCFullYear(),
@@ -3176,7 +3188,8 @@ export interface CollectAssetsOptions {
    * (block-parts.ts): site-wide part styles of the block types on the page
    * and each instance's `part_styles`. Without it no part CSS is emitted.
    */
-  siteStyles?: { styles: readonly unknown[] | undefined; breakpoints: BreakpointWidths };
+  /** `colors`: the site palette, for button styles' dark-surface colours (render version 37). */
+  siteStyles?: { styles: readonly unknown[] | undefined; breakpoints: BreakpointWidths; colors?: SiteColors };
   /**
    * The site field values (`site.fields`), so a `core/site_field` with an
    * automatic format ships the opening-hours script only for opening hours.
@@ -3242,7 +3255,7 @@ export function collectBlockAssets(
     : blocks;
   if (resolveRenderVersion(opts?.renderVersion) >= COMPOSED_BLOCK_LAYOUT_RENDER_VERSION && used.some(id => isComposedBlockType(getRegistryEntry(registry, id)))) css.push(`/* custom block layout */\n${COMPOSED_BLOCK_CSS_V36}`);
   if (opts?.siteStyles) {
-    const partCss = blockPartStylesCss(styledBlocks, registry, used, { ...opts.siteStyles, renderVersion: opts.renderVersion });
+    const partCss = blockPartStylesCss(styledBlocks, registry, used, { ...opts.siteStyles, renderVersion: opts.renderVersion, ...(opts.siteStyles.colors ? { colors: surfacePalette(opts.siteStyles.colors) } : {}) });
     if (partCss) css.push(`/* block parts */\n${partCss}`);
   }
 
