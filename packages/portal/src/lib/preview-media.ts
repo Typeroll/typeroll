@@ -1,4 +1,5 @@
 import { Parser } from 'htmlparser2';
+import { isOfficeDocumentType } from '@typeroll/shared';
 
 /**
  * Rewrite this site's private media references in signed-preview HTML to the
@@ -24,7 +25,7 @@ export function rewritePreviewMediaUrls(html: string, siteId: string, token: str
   });
 }
 
-/** Resolve imported PDF paths before a preview navigates them as site pages.
+/** Resolve imported PDF and Office document paths before a preview navigates them as site pages.
  * Match stored aliases exactly; a same-named file on a foreign host is never
  * replaced. No publication or public copy is needed for a private preview.
  *
@@ -38,7 +39,7 @@ export function rewritePreviewMediaUrls(html: string, siteId: string, token: str
 export function rewritePreviewFileLinks(html: string, media: import('@typeroll/shared').Media[], browseRoot = '', liveOrigin?: string): string {
   const exact = new Map<string, string>(), paths = new Map<string, string>();
   for (const item of media) {
-    if (item.mime_type !== 'application/pdf') continue;
+    if (item.mime_type !== 'application/pdf' && !isOfficeDocumentType(item.mime_type)) continue;
     const aliases = [item.cdn_url, item.file_publication?.url, item.public_path, ...item.source_aliases ?? []];
     for (const alias of aliases) {
       if (typeof alias !== 'string') continue;
@@ -46,7 +47,7 @@ export function rewritePreviewFileLinks(html: string, media: import('@typeroll/s
       try { paths.set(new URL(alias, 'https://preview.invalid').pathname, item.cdn_url); } catch { /* not a URL */ }
     }
   }
-  const note = '<span data-preview-file-help="1" role="note"> This PDF could not be resolved in the preview library. It is only available on the published website.</span>';
+  const note = '<span data-preview-file-help="1" role="note"> This file could not be resolved in the preview library. It is only available on the published website.</span>';
   const edits: Array<{ start: number; end: number; text: string }> = [];
   // One entry per open anchor; `note` is inserted after its end tag.
   const open: Array<{ note: boolean }> = [];
@@ -79,6 +80,9 @@ export function rewritePreviewFileLinks(html: string, media: import('@typeroll/s
   return out + html.slice(cursor);
 }
 
+/** Links to files a preview opens from the library instead of navigating them as pages: PDFs and Office documents. */
+export const PREVIEW_FILE_LINK = /\.(?:pdf|docx?|xlsx|pptx)(?:[?#]|$)/i;
+
 /** Where a preview anchor should point, or null to leave it untouched. */
 function previewFileLinkTarget(rawHref: string | undefined, exact: Map<string, string>, paths: Map<string, string>, browseRoot: string, liveOrigin?: string): { href: string | null; note: boolean } | null {
   if (typeof rawHref !== 'string') return null;
@@ -91,7 +95,7 @@ function previewFileLinkTarget(rawHref: string | undefined, exact: Map<string, s
     source = paths.get(localPath);
   }
   let note = false;
-  if (!source && /\.pdf(?:[?#]|$)/i.test(href)) {
+  if (!source && PREVIEW_FILE_LINK.test(href)) {
     if (/^https?:\/\//i.test(href)) source = href.split('#')[0];
     else if (localPath) {
       source = liveOrigin ? new URL(localPath, liveOrigin).href : undefined;

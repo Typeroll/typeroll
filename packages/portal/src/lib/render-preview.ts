@@ -878,9 +878,10 @@ async function resolvePreviewMediaDocument(html: string, orgId: string, siteId: 
     const media = await getStore().listDocs<import('@typeroll/shared').Media>(paths.media(orgId, siteId)).catch(() => []);
     html = resolveLibraryAltMarkers(html, buildMediaLookup(media));
   }
-  if (/<a\b[^>]*href\s*=\s*["'][^"']*(?:\.pdf(?:[?#"'])|\/api\/sites\/[^/]+\/media\/)/i.test(html)) {
+  if (/<a\b[^>]*href\s*=\s*["'][^"']*(?:\.(?:pdf|docx?|xlsx|pptx)(?:[?#"'])|\/api\/sites\/[^/]+\/media\/)/i.test(html)) {
     const { rewritePreviewFileLinks } = await import('./preview-media');
-    const media = await getStore().listDocs<import('@typeroll/shared').Media>(paths.media(orgId, siteId), { filters: [{ field: 'mime_type', op: '==', value: 'application/pdf' }] });
+    const { OFFICE_DOCUMENT_TYPES } = await import('@typeroll/shared');
+    const media = await getStore().listDocs<import('@typeroll/shared').Media>(paths.media(orgId, siteId), { filters: [{ field: 'mime_type', op: 'in', value: ['application/pdf', ...Object.keys(OFFICE_DOCUMENT_TYPES)] }] });
     const { getSiteDomains } = await import('./publishing/domain-config');
     const domains = await getSiteDomains(orgId, siteId);
     const host = domains.active?.website_host;
