@@ -69,6 +69,11 @@ The returned Page ID is used for every later read, edit, preview and deletion.
 use it. `change_page_content_type` reassigns a saved Page; an explicit `fields`
 object replaces its entire custom-field set, so review it before submitting.
 
+Removing a field from a type keeps each Page's value for it, so adding the
+field back restores the values. Such a value is not published, not checked by
+`check_internal_links` and cannot be set. To remove it from a Page, save
+`null` for it, for example `fields: { "old_field": null }` with `update_page`.
+
 ## URLs
 
 `route_template` can contain `{slug}` and custom field tokens, such as
@@ -129,8 +134,11 @@ Set `sort_by`, `sort_order` and `limit` to control the list. `paginate`
 (**Items per page** in the editor) replaces `limit` with an archive: the build
 adds `/page/2/`, `/page/3/` and so on for the Page that holds the list.
 
-Related and backlink repeaters use Page reference fields. Content types can
-also declare facets for generated topic listing pages. These are derived
+Related and backlink repeaters use Page reference fields. From render version
+36 their own `filter_field` with `filter_value` (or `filter_values`) narrows the
+referenced Pages as it does in a list of Pages; before, it was ignored. A
+preview with drafts in lists shows draft backlinks too. Content types can also
+declare facets for generated topic listing pages. These are derived
 routes; the editable source remains the same Page records.
 
 ## Versions and saving

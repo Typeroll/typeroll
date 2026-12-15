@@ -7,7 +7,7 @@ import { mediaKind, mediaMatches, searchWords, type MediaKind } from '../lib/med
 export { mediaKind, type MediaKind } from '../lib/media/media-search';
 export type MediaFilter = 'all' | MediaKind;
 
-const LABELS: Record<MediaFilter, string> = { all: 'All', image: 'Images', video: 'Videos', pdf: 'PDFs', audio: 'Audio', other: 'Other files' };
+const LABELS: Record<MediaFilter, string> = { all: 'All', image: 'Images', video: 'Videos', pdf: 'PDFs', document: 'Documents', audio: 'Audio', other: 'Other files' };
 
 export { thumbnailSource } from '../lib/media/thumbnail-source';
 
@@ -75,7 +75,7 @@ export function MediaThumb({ item, size = 160 }: { item: Media; size?: number })
 /** Buttons that narrow a media list to one kind, with how many of each there are. */
 export function MediaKindFilter({ items, value, onChange, kinds }: { items: Media[]; value: MediaFilter; onChange: (next: MediaFilter) => void; kinds?: MediaKind[] }) {
   const counts = items.reduce<Record<string, number>>((all, item) => { const kind = mediaKind(item); all[kind] = (all[kind] ?? 0) + 1; return all; }, {});
-  const offered: MediaFilter[] = kinds && kinds.length === 1 ? [] : ['all', ...(kinds ?? (['image', 'video', 'pdf', 'audio', 'other'] as MediaKind[])).filter((kind) => counts[kind])];
+  const offered: MediaFilter[] = kinds && kinds.length === 1 ? [] : ['all', ...(kinds ?? (['image', 'video', 'pdf', 'document', 'audio', 'other'] as MediaKind[])).filter((kind) => counts[kind])];
   if (offered.length <= 2) return null;
   return (
     <div className="mfilter" role="group" aria-label="Show">

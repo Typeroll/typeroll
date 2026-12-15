@@ -3,6 +3,7 @@ import { ConnectionError } from '../publishing/connections';
 import { getStore } from '../datastore';
 import { buildTasksPath, type BuildTask } from '../builds/queue';
 import { readBuildQueue } from '../builds/queue-state';
+import { followBuildProgress } from '../builds/progress-phase';
 
 export interface Continuation { token: string; reason: string; due_at: number | null; attempt: number;
   /** Consecutive condition polls since the publication last made progress, across phase names. */
@@ -60,11 +61,14 @@ export async function waitForBuild(path: string, org: string, key: string): Prom
       phase = queue.message;
       buildWait = { key, phase: queue.message, resume_phase: showingQueue ? wait.resume_phase : job.phase ?? null };
     } else if (showingQueue && wait.resume_phase) phase = wait.resume_phase;
+    // A restored or still-current working phase reports the step's saved media count, not the one it was written with.
+    const progress = !queue && task ? followBuildProgress({ ...job, phase, build_wait: buildWait }, key, task) : null;
+    if (progress?.phase) phase = progress.phase;
     const polled = queue ? (queue.queued_for_seconds < QUEUED_BUILD_POLL_MS.settle_seconds ? QUEUED_BUILD_POLL_MS.first : QUEUED_BUILD_POLL_MS.steady) : null;
     // A step kept for a local build agent is rechecked when its fallback is due, so the cloud engine starts on time.
     const fallback = queue?.fallback_at ? Math.max(1000, Date.parse(queue.fallback_at) - Date.now() + 1000) : null;
     const delay = polled !== null && fallback !== null && Number.isFinite(fallback) ? Math.min(polled, fallback) : polled;
-    if (await store.compareAndReplaceDoc(path, job, { ...job, phase, build_wait: buildWait, continuation: {
+    if (await store.compareAndReplaceDoc(path, job, { ...job, ...progress, phase, build_wait: buildWait, continuation: {
       token: randomUUID(), reason: complete ? 'build_result' : `build:${key}`,
       due_at: complete ? Date.now() : delay === null ? null : Date.now() + delay, attempt: 0,
     } satisfies Continuation })) return 'waiting';

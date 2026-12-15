@@ -256,6 +256,14 @@ const EXTRA_SAMPLES: Array<{ name: string; block: Block; from?: number; options?
     name: 'core__post_card--linked-hover-colours', from: 34,
     block: { id: 'ref', type: 'core/post_card', data: { title: 'Sample news', href: '/news/sample/', hover_background: '#f5f5f5', hover_border_color: '#111111' } },
   },
+  {
+    name: 'core__post_card--border-hover', from: 36,
+    block: { id: 'ref', type: 'core/post_card', data: { title: 'Sample news', href: '/news/sample/', appearance: 'card', hover_effect: 'border' } },
+  },
+  {
+    name: 'template__site_logo--image', from: 36,
+    block: { id: 'ref', type: 'template/site_logo', data: { image: '/media/logo.png', height: 'lg' } },
+  },
 ];
 
 function render(type: BlockType, renderVersion: number, sample?: Block, options: Partial<RenderBlocksOptions> = {}): string {

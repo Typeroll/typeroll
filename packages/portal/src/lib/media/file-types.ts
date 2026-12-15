@@ -35,9 +35,15 @@ export const MEDIA_EXTENSIONS: Readonly<Record<string, readonly string[]>> = Obj
   'image/heif': ['heif', 'heic'],
   'image/jxl': ['jxl'],
   'application/pdf': ['pdf'],
-  // Uploads accept image/*, application/pdf, video/mp4, video/webm, audio/mpeg,
-  // audio/mp4, audio/x-m4a and audio/ogg (UPLOADABLE_MEDIA_TYPE). The rest are
-  // listed so existing records stay publishable.
+  // Office documents (OFFICE_DOCUMENT_TYPES), served as downloads. Macro-enabled
+  // variants (.docm, .xlsm, .pptm) are not listed and stay refused.
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['docx'],
+  'application/msword': ['doc'],
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['xlsx'],
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': ['pptx'],
+  // Uploads accept image/*, application/pdf, the Office documents above,
+  // video/mp4, video/webm, audio/mpeg, audio/mp4, audio/x-m4a and audio/ogg
+  // (UPLOADABLE_MEDIA_TYPE). The rest are listed so existing records stay publishable.
   'video/mp4': ['mp4', 'm4v'],
   'video/webm': ['webm'],
   'video/quicktime': ['mov'],

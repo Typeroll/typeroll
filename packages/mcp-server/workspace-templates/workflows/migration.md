@@ -18,6 +18,7 @@ Use standard blocks first, editable custom types next, isolated HTML only for
 justified exceptions. Rebuild imported HTML with block tools; a mode switch does not convert it.
 Keep preserved text unchanged even when the design is new. Record which images
 may change. Preserve every old public URL or redirect to a relevant destination.
+Log every content change compared with the old site (content_changes.py), from the first page.
 Protect existing CMS edits. Review text and design/images against their own
 acceptance references, plus mobile/desktop behavior, downloads, forms and URL coverage.
 Report unverified items separately. Do not publish, switch DNS or send messages
@@ -27,6 +28,55 @@ without explicit approval.
 The six steps, their commands and what makes each pass are in the skill
 typeroll-migrate. Results are saved in qa/migration/; `migration.py status` says
 what comes next. The scripts refuse to go on without the owner's approvals.
+
+## The content change log
+
+Every migration keeps one, whether the text is preserved or renewed, from the first page
+you build: `content_changes.py add PATH KIND "WHAT" --old "..." --new "..." --why "..."`.
+Write one row for everything a reader of the old site would miss, find changed or find new:
+a corrected error, words you wrote, a person, picture, file or page left out, two pages that
+became one, a picture of text that became text, a new menu or overview page. Write the row
+when you make the change, not from memory at the end. Log design changes only when they
+change what is said. Changes made before the migration, such as in a first draft of the home
+page, belong in the log too.
+
+Text that you kept but that looks wrong, contradicts another page or is out of date is a
+`check` row: the owner decides, you do not. These suggestions go in the same log, never in a
+second file. A stand-in until somebody decides is a `temporary` row, such as your own copy of
+another site's banner: say in `--why` whether its use is allowed or not yet confirmed.
+
+The log is one document for the owner and their client, so write every row in the owner's
+language and in words the client can read. Run `content_changes.py labels` once and translate
+the headings in `qa/migration/content-changes-labels.json`. `content_changes.py write` makes
+`qa/migration/content-changes.md`. Give it to the owner before they review the content on the
+test address (step 5), and again at the handover. `migration.py handover` refuses while the log
+is empty, an accepted difference is missing from it, or a picture whose text was written out
+has no `reformatted` row.
+
+## Pictures with text
+
+A price list, a timetable, a poster, sales text or a press cutting can be a picture on the old
+site. Turning it into text or a table, or writing its text out beside it, changes the content,
+so the owner decides, not you:
+
+1. While you look at the pages (step 2), list every picture with text:
+   `text_pictures.py add PATH SRC KIND "what it says"`. `text_pictures.py list` shows them.
+2. Ask the owner once, before the prototype: **keep the picture**, **make it text or a table**,
+   or **both**, for the whole site and, where needed, per picture:
+   `text_pictures.py choose keep|text|both "OWNER" [--picture SRC]`. If they do not answer,
+   record that you asked (`text_pictures.py asked "OWNER"`): keep applies, with the same file,
+   not cropped, and its text not written out on the page. `write_pages.py` waits until the
+   owner has been asked.
+3. Write the answer in brief/migration.md, and log every picture whose text you wrote out as
+   a `reformatted` row.
+4. Whatever the choice, the alt text holds all of the picture's text, and a picture that stays
+   links to its full size: small letters are hard to read on a phone.
+
+`verify_migration.py` lists the pictures of each old page that are missing on the new one, and
+compares the pictures with text with the answer: a kept one that is missing, has no alt text or
+no link to its full size, or one the owner wanted as text that is still a picture, is a problem.
+
+## Import and reconstruction
 
 The managed importer stages cleaned HTML, media and shared references in Review.
 The external agent can then reconstruct those Pages; no manual editor conversion
@@ -52,6 +102,9 @@ Crawl and copy slowly on your own computer: an ISP, router or DNS resolver can
 throttle or block many rapid requests to the old site. Fetch a few pages at a
 time with pauses, back off on 429/503, and prefer a cloud session (Claude Code on
 the web, Codespaces) for large crawls and media copies. See scripts/README.md.
+Read with an honest identity and save each page once; before you conclude that
+the old site is closed, follow "Read the old site politely" in
+typeroll-migrate-sources.
 
 Discard HTML comments before extracting text, resolve relative links against
 the source, and keep an explicit old URL map. Do not redirect deleted content
@@ -63,7 +116,10 @@ then `trigger_deploy` with `dry_run: true` and read `get_publication_impact`. A
 publication ships everything saved on the Site, including other people's and
 other sessions' changes; stop and ask about any change you did not make.
 Deploy saved content to the agreed protected test host, then run check_url_parity.py,
-check_assets.py and shoot_hosted.cjs. Check whole-card targets with
+check_assets.py, shoot_hosted.cjs and check_delivery.cjs. check_delivery.cjs
+checks compression, page weight, LCP on a slow phone connection, the logo and
+hero files and every embed, in Chromium and WebKit; until it passes, the site is
+not ready to deliver (scripts/README.md). Check whole-card targets with
 card-stacking-check.cjs and inspect actual desktop/mobile screenshots. Record a
 QA round and platform findings. Review on the owner's phone when possible.
 Domain preparation/cutover and production indexing follow their own explicit

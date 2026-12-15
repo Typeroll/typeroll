@@ -10,6 +10,11 @@ describe('media kinds', () => {
     expect(mediaKind(item('loop', 'video/webm'))).toBe('video');
     expect(mediaKind(item('prices.pdf', 'application/octet-stream'))).toBe('pdf');
     expect(mediaKind(item('episode.mp3', 'audio/mpeg'))).toBe('audio');
+    expect(mediaKind(item('plan.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'))).toBe('document');
+    expect(mediaKind(item('form.DOC'))).toBe('document');
+    expect(mediaKind(item('budget.xlsx', 'application/octet-stream'))).toBe('document');
+    expect(mediaKind(item('slides.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'))).toBe('document');
+    expect(mediaKind(item('macro.docm'))).toBe('other');
     expect(mediaKind(item('data.csv', 'text/csv'))).toBe('other');
   });
   it('filters by kind, by what a field takes, and by name or description', () => {

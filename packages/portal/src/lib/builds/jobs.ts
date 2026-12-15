@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { paths, type DeployJob } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { ConnectionError } from '../publishing/connections';
+import { validationIssuesFromReport } from '../publishing/validation-issues';
 import { buildFailureMessage } from './failure-message';
 import { cloudflareClient } from '../publishing/cloudflare-oauth';
 import { dispatchCloudflareBuild } from './cloudflare';
@@ -304,8 +305,9 @@ export async function completedBuild(org: string, key: string) {
   await recordMediaReuseOutcome(org, key, task).catch(error => console.warn(`[builds] media preparation hold for ${key} not recorded: ${error instanceof Error ? error.message : String(error)}`));
   if (['failed', 'cancelled'].includes(task.status)) {
     if (task.seo_report && !task.seo_report.passed) {
-      const issue = task.seo_report.errors[0];
-      throw new ConnectionError(`Publication validation failed: ${issue?.message ?? 'Invalid static output'} (${issue?.url ?? ''}). ${issue?.remediation ?? 'Review the validation report.'}`, 422, 'publication_validation_failed');
+      const issue = task.seo_report.errors[0], more = Math.max(task.seo_report.error_count, task.seo_report.errors.length) - 1;
+      throw new ConnectionError(`Publication validation failed: ${issue?.message ?? 'Invalid static output'} (${issue?.url ?? ''})${more > 0 ? ` and ${more} more` : ''}. ${issue?.remediation ?? 'Review the validation report.'}`, 422, 'publication_validation_failed',
+        validationIssuesFromReport(task.seo_report) ?? undefined);
     }
     if (task.error_code === 'artifact_static_output_size_limit') throw new ConnectionError('The finished site exceeds this build engine’s static output limit or contains a file larger than 25 MiB. The provider log line TYPEROLL_OUTPUT_LIMIT names the limit, the totals and the largest files; reduce those before retrying. Prepared images are retained.', 413, task.error_code);
     const code = task.error_code ?? 'shared_build_failed', diagnostic = task.error_detail ?? undefined;

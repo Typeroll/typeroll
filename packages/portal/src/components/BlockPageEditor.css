@@ -253,3 +253,13 @@
   .block-editor__fields input:is([type="checkbox"], [type="radio"]) { width: 22px; height: 22px; margin: 0; flex-shrink: 0; }
   .block-editor__fields label:has(> input:is([type="checkbox"], [type="radio"])) { min-height: 44px; }
 }
+
+/* A record without a page of its own: one scrolling column with its fields,
+   no blocks panel or canvas. Save stays in the bar on a phone too. */
+.block-editor__record { flex: 1; min-height: 0; overflow: auto; padding: 24px 16px; padding-bottom: max(24px, env(safe-area-inset-bottom)); overscroll-behavior: contain; overflow-wrap: anywhere; }
+.block-editor__record-form { max-width: 40rem; margin: 0 auto; }
+.block-editor__record-heading { margin: 0 0 .25rem; font-size: 1.05rem; color: #fafafa; }
+.block-editor__record-note { margin: 0 0 1.25rem; font-size: .85rem; line-height: 1.5; color: #a1a1aa; }
+@media (max-width: 599px) {
+  .block-editor--record .block-editor__save { display: inline-flex; }
+}

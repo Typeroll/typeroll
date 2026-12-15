@@ -38,7 +38,7 @@ export async function getSiteRoutes() {
       const tpl = await getPageTemplate(page.template);
       if (tpl?.blocks?.length) effectiveBlocks = composePageWithTemplate(tpl.blocks, page.blocks);
     }
-    const listing = findPaginatedListing(effectiveBlocks, archiveRegistry);
+    const listing = findPaginatedListing(effectiveBlocks, archiveRegistry, routeSettings.render_version);
     if (!listing) continue;
     const total = archiveSource({
       content_type: listing.content_type,
@@ -46,6 +46,7 @@ export async function getSiteRoutes() {
       sort_order: listing.sort_order,
       filter_field: listing.filter_field,
       filter_value: listing.filter_value,
+      filter_values: listing.filter_values,
     }).length;
     const totalPages = Math.ceil(total / listing.per_page);
     const base = isHomePage(page) ? '' : `${urlFor(page, routeSettings.trailing_slash).replace(/^\/+|\/+$/g, '')}/`;

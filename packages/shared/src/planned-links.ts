@@ -110,7 +110,10 @@ export function markPlannedLinks(html: string, isPlanned: (href: string) => bool
 // is announced as a modal dialog; focus returns to the link on close.
 // Listeners run on window in the capture phase, ahead of every document
 // listener (the preview's navigation bridge, card scripts).
-const PLANNED_LINK_CSS = '[data-tr-planned-dialog]{padding:0;border:0;border-radius:12px;max-width:min(26rem,calc(100vw - 2rem));color:#1a1a1a;background:#fff;box-shadow:0 20px 50px rgba(0,0,0,.25);font:inherit}'
+// The site reset (`* { margin: 0 }`) removes the browser's `margin: auto`
+// that centres a modal dialog, so the dialog sets it again; without it the
+// dialog sat in the top left corner.
+const PLANNED_LINK_CSS = '[data-tr-planned-dialog]{margin:auto;padding:0;border:0;border-radius:12px;max-width:min(26rem,calc(100vw - 2rem));color:#1a1a1a;background:#fff;box-shadow:0 20px 50px rgba(0,0,0,.25);font:inherit}'
   + '[data-tr-planned-dialog]::backdrop{background:rgba(0,0,0,.45)}'
   + '[data-tr-planned-dialog]>div{padding:1.5rem}'
   + '[data-tr-planned-dialog] h2{margin:0 0 .5rem;font:inherit;font-size:1.25rem;font-weight:700;line-height:1.3;color:inherit}'

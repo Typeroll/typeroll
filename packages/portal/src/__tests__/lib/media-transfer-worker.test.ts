@@ -87,8 +87,8 @@ it('accepts copy jobs without a verify grant and still refuses a verify grant fo
   expect(() => validateJob({ ...job(), verify_url: storage.replace('/incoming?', '/other?') })).toThrow();
 });
 it('copies pictures, PDF and MP4 or WebM films, and nothing else', () => {
-  for (const content_type of ['image/jpeg', 'application/pdf', 'video/mp4', 'video/webm']) expect(validateJob({ ...job(), content_type })).toBeTruthy();
-  for (const content_type of ['text/html', 'application/zip', 'video/quicktime']) expect(() => validateJob({ ...job(), content_type })).toThrow('media_grant_invalid');
+  for (const content_type of ['image/jpeg', 'application/pdf', 'video/mp4', 'video/webm', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.openxmlformats-officedocument.presentationml.presentation']) expect(validateJob({ ...job(), content_type })).toBeTruthy();
+  for (const content_type of ['text/html', 'application/zip', 'video/quicktime', 'application/vnd.ms-word.document.macroEnabled.12']) expect(() => validateJob({ ...job(), content_type })).toThrow('media_grant_invalid');
 });
 it('rejects expired, oversized and redirected grants before copying bytes', async () => {
   expect(() => validateJob({ ...job(), expires_at: 1 })).toThrow();

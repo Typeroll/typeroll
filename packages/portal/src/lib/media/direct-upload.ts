@@ -13,7 +13,7 @@ import { getStore } from '../datastore';
 import { siteMediaPrefix } from '../media-keys';
 import { organizationUploadTtl } from '../organization-access';
 import { usesPrivateMedia } from '../publishing/media-policy';
-import { createMediaUpload, directUploadSignedHeaders, storageClient, UPLOADABLE_MEDIA_TYPE } from '../publishing/media-storage';
+import { createMediaUpload, directUploadSignedHeaders, storageClient } from '../publishing/media-storage';
 import { DeleteObjectCommand } from '../net/s3';
 import { requestMediaMigration } from '../publishing/media-migration';
 import { ConnectionError } from '../publishing/connections';
@@ -68,7 +68,9 @@ export async function mintMediaUpload(input: UploadRequest): Promise<MintedUploa
   const contentType = canonicalMediaType(input.contentType);
   if (!input.filename || !contentType) throw new UploadRequestError('filename and content_type are required', 400);
   if (size && size > MAX_UPLOAD_BYTES) throw new UploadRequestError(uploadTooLargeReason(size)!, 413, 'media_too_large');
-  if (!UPLOADABLE_MEDIA_TYPE.test(contentType)) throw new UploadRequestError(unsupportedUploadReason(contentType, input.filename)!, 415, 'media_type_unsupported');
+  // Also refuses an Office file with macros (.docm) by its name.
+  const refused = unsupportedUploadReason(contentType, String(input.filename));
+  if (refused) throw new UploadRequestError(refused, 415, 'media_type_unsupported');
   // Static website hosts serve media by file extension: a name without the
   // type's extension gets it appended (415 for a type that cannot be published).
   const filename = withMediaExtension(String(input.filename), contentType);

@@ -43,6 +43,10 @@ test('frozen customer publication validates real Astro HTML, resolved routes, ro
     const first = await run();
     assert.equal(first.result.status, 0, first.result.stderr + first.result.stdout);
     assert.equal(first.report.passed, true);
+    // Validation runs in its own process and receives no pages, media or render cache.
+    const validationInput = JSON.parse(await fs.readFile(path.join(destination, '.publication-work/validation-input.json'), 'utf8'));
+    assert.deepEqual(Object.keys(validationInput.options.publication).sort(), ['contentTypes', 'publication_id', 'robots_blocked', 'settings', 'site_url']);
+    assert.deepEqual(Object.keys(validationInput.options.publication.settings).sort(), ['external_routes', 'sitewide_nofollow', 'sitewide_noindex']);
     assert.ok(first.report.warnings.some(issue => issue.code === 'external_route_owned_elsewhere'));
     const suffix = slash === 'always' ? '/' : '';
     const html = await fs.readFile(path.join(destination, 'dist/companies/abc/index.html'), 'utf8');

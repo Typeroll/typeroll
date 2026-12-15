@@ -344,6 +344,30 @@ exception is an unknown `data` key in `add_block` or `update_block`, which is
 rejected (see below), and so is a select value outside its options
 ([Select values](#select-values)).
 
+### Block CSS outside any rule
+
+A block's own CSS (`style_overrides.custom_css`) is added to the page as
+written. It is not scoped to the block, so it needs selectors like any
+stylesheet. Declarations on their own, such as `color: red; padding: 4px`, sit
+outside any rule; browsers drop them and they have no effect. The write still
+lands with a `custom_css_outside_rule` warning that shows the rule to write,
+using the block's CSS class or anchor id where it has one:
+
+```json
+{
+  "code": "custom_css_outside_rule",
+  "block_id": "b1",
+  "path": "blocks[0].style_overrides.custom_css",
+  "key": "custom_css",
+  "message": "style_overrides.custom_css has \"color: red; padding: 4px\" outside any rule, so it never applies: a block's CSS is added to the page as written, not scoped to the block. Wrap it in a selector, e.g. .note { color: red; padding: 4px; }."
+}
+```
+
+Give the block a class (`style_overrides.custom_class`, see
+[Classes and anchors](#classes-and-anchors)) and wrap the declarations in it:
+`.note { color: red; padding: 4px; }`. The editor shows the same warning under
+the block's **Advanced settings**.
+
 ### Unknown data fields
 
 A `data` key that no field of the block's type declares is stored and never

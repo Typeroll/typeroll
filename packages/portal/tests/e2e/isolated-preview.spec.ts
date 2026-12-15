@@ -23,8 +23,11 @@ test('isolated origin keeps the actual editor and shared preview working without
     const preview = iframe.contentFrame();
     await expect(preview.getByRole('heading', { name: 'Original heading' })).toBeVisible();
     await expect(preview.frameLocator('iframe[title="Partner form"]').getByRole('button', { name: 'Continue' })).toBeVisible();
-    await expect(preview.getByText('External content in preview · www.youtube.com')).toBeVisible();
-    await expect(preview.locator('[data-preview-embed-help] details')).toHaveAttribute('open', '');
+    // The embed note is a closed icon over the embed, outside the page flow.
+    const note = preview.locator('[data-preview-embed-help]');
+    await expect(note.locator('summary')).toHaveAttribute('title', 'External content in preview · www.youtube.com');
+    await expect(note.locator('details')).not.toHaveAttribute('open', '');
+    await note.locator('summary').click();
     await expect(preview.getByText(/Typeroll cannot confirm/)).toBeVisible();
     const file = preview.getByRole('link', { name: 'Preview PDF', exact: true });
     await expect(file).toHaveAttribute('data-preview-file-link', '1');

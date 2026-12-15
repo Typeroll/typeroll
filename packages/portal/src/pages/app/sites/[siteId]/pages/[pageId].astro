@@ -4,7 +4,7 @@ import { isolatedPreviewOrigin } from '../../../../../lib/preview-origin';
 import AppLayout from '../../../../../layouts/AppLayout.astro';
 import { vstore } from '../../../../../lib/version-store';
 import HtmlPageEditor from '../../../../../components/HtmlPageEditor.tsx';
-import BlockPageEditor from '../../../../../components/BlockPageEditor.tsx';
+import BlockPageEditor, { isRecordOnly } from '../../../../../components/BlockPageEditor.tsx';
 import { loadSiteContext } from '../../../../../lib/access';
 import { getStore } from '../../../../../lib/datastore';
 import { pagePreviewUrl, pageLiveUrl } from '../../../../../lib/site-urls';
@@ -44,6 +44,9 @@ const previewOrigin = isolatedPreviewOrigin({ org_id: orgId, site_id: siteId, ve
 const address = await pageAddress({ orgId, siteId, versionId }, page);
 const addressed = address ? { ...page, path: address } : page;
 const previewUrl = pagePreviewUrl(siteId, addressed);
+// A record without a page of its own opens as a form of its fields in the
+// block editor, whatever its content mode: there is nothing to preview.
+const recordOnly = isRecordOnly(page, contentType);
 
 // The editor's status indicator compares each page's date_updated to the
 // version's last_deployed_at to surface "pending deploy" state.
@@ -74,7 +77,7 @@ const slugNotice = requestedSlug && page.slug !== requestedSlug ? {
 } : null;
 ---
 <AppLayout title={`${page.title} — ${site.name}`} siteId={siteId} bare>
-  {page.content_mode === 'blocks' ? (
+  {page.content_mode === 'blocks' || recordOnly ? (
     <BlockPageEditor responsiveBreakpoints={editorSettings?.responsive_breakpoints} siteStyles={editorSettings?.styles ?? []} renderVersion={resolveRenderVersion(editorSettings?.render_version)} siteFonts={editorSettings?.fonts} siteColors={editorSettings?.colors} globalBlocks={globalBlocks} blockTemplates={blockTemplates} canManageBlockTypes={permission !== 'read' && !locked} structureLocked={locked} address={address} canWrite={permission !== 'read'} client:load siteId={siteId} page={page} contentType={contentType ?? undefined} workingCopy={workingCopy} previewUrl={previewUrl} previewOrigin={previewOrigin} liveUrl={liveUrl} lastDeployedAt={lastDeployedAt} />
   ) : (
     <HtmlPageEditor client:load structureLocked={locked} canWrite={permission !== 'read'} siteId={siteId} aiChatEnabled={aiChatEnabled} ownPageOptional={Boolean(contentType && contentType.id !== 'page' && contentType.route_template)} contentTypeHasExcerpt={contentType?.fields.some(field => field.name === 'excerpt') ?? false} page={page} workingCopy={workingCopy} previewUrl={previewUrl} previewOrigin={previewOrigin} liveUrl={liveUrl} lastDeployedAt={lastDeployedAt} />

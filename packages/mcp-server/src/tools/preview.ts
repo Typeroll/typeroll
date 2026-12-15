@@ -33,7 +33,7 @@ export const previewTools: ToolDef[] = [
       drafts_in_lists: z
         .boolean()
         .optional()
-        .describe('Lists (page lists, repeaters, related records) show draft pages and records too, so a site or section made of drafts, such as a migration prototype, can be checked before anything is published. Signed into the token. A plain link lists published records only, as a publication would.'),
+        .describe('Lists (page lists, repeaters, related records and backlinks) show draft pages and records too, so a site or section made of drafts, such as a migration prototype, can be checked before anything is published. Signed into the token. A plain link lists published records only, as a publication would.'),
       include_frame_url: z
         .boolean()
         .optional()

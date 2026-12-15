@@ -470,6 +470,14 @@ where it has one (a hero's `background`), else the colour the block paints
 behind the part (the primary colour behind a primary button), else the site
 background. Layout parts and the overlay hold no text and are not measured.
 
+A palette colour name as the block's background (`background: "primary"`, or
+the name of one of the site's own colours) is measured as that colour of the
+site's palette, so it is checked exactly like the same colour written as a hex
+code. When the background cannot be measured, such as a `color-mix()`, a
+translucent colour or a colour name the site does not have, the write is not
+refused: it carries a `part_style_contrast` warning that the contrast was not
+checked.
+
 ### Apply a style to a part on every block
 
 A style's `parts` (**Block parts** in the style editor) lists parts as

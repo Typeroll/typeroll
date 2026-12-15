@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dryRunValidationIssues, publicationLanguageWarnings } from '../../lib/publishing/dry-run-validation';
+import { assertDryRunValidation, dryRunValidationIssues, publicationLanguageWarnings } from '../../lib/publishing/dry-run-validation';
 import { publicationCookieReopenWarnings } from '../../lib/publishing/content-preflight';
 
 it('finds unnamed image links in image blocks and stored HTML, including nested blocks', () => {
@@ -9,9 +9,26 @@ it('finds unnamed image links in image blocks and stored HTML, including nested 
     { id: 'c', path: '/c', html_content: '<a href="/f"><img src="/f.png"> Visible text</a>', blocks: [{ type: 'core/image', data: { src: '/x.png', link: '/g', alt: 'Described' } }] },
   ];
   expect(dryRunValidationIssues(pages)).toEqual([
-    { code: 'image_link_unnamed', page: '/a', href: 'https://partner.example', source: 'image_block' },
-    { code: 'image_link_unnamed', page: '/b', href: '/c', source: 'html' },
+    { code: 'image_link_unnamed', page: '/a', href: 'https://partner.example', source: 'image_block', page_id: 'a', block_id: null, block_type: 'core/image', field: 'alt' },
+    { code: 'image_link_unnamed', page: '/b', href: '/c', source: 'html', page_id: 'b', block_id: null, block_type: 'core/prose', field: 'html' },
   ]);
+});
+
+it('names the page, block and field of every finding and lists them all on the failure', () => {
+  const pages = Array.from({ length: 120 }, (_, index) => ({ id: `p${index}`, path: `/p${index}`, html_content: '<a href="/x"><img src="/x.png" alt=""></a>',
+    blocks: [{ id: `b${index}`, type: 'core/columns', data: {}, children: [{ id: `img${index}`, type: 'core/image', data: { src: '/i.png', link: '/partner' } }] }] }));
+  const issues = dryRunValidationIssues(pages);
+  expect(issues.slice(0, 2)).toEqual([
+    { code: 'image_link_unnamed', page: '/p0', href: '/x', source: 'html', page_id: 'p0', block_id: null, block_type: null, field: 'html_content' },
+    { code: 'image_link_unnamed', page: '/p0', href: '/partner', source: 'image_block', page_id: 'p0', block_id: 'img0', block_type: 'core/image', field: 'alt' },
+  ]);
+  let error: any;
+  try { assertDryRunValidation(pages); } catch (caught) { error = caught; }
+  expect(error.message).toMatch(/^Publication validation failed: Image link has no accessible name: \/x \(\/p0\) and 239 more\./);
+  expect(error.details.validation_issues_total).toBe(240);
+  expect(error.details.validation_issues).toHaveLength(100);
+  expect(error.details.validation_issues[1]).toEqual({ code: 'image_link_unnamed', message: 'Image link has no accessible name: /partner', page_id: 'p0', path: '/p0',
+    block_id: 'img0', block_type: 'core/image', field: 'alt' });
 });
 
 describe('publication language warnings', () => {

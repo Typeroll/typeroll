@@ -3,7 +3,8 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runInit, runInitCli } from '../src/init.js';
-import { doctor, readWorkspace, defaultWorkspace, writeWorkspaceFiles, workspaceClient, workspaceSchema, verifyWorkspaceBinding, UntrustedPortalError } from '../src/workspace.js';
+import { workspaceTemplates } from '../src/workspace.js';
+import { doctor, readWorkspace, defaultWorkspace, writeWorkspaceFiles, workspaceClient, workspaceSchema, verifyWorkspaceBinding, UntrustedPortalError, ignores, mediaIgnores } from '../src/workspace.js';
 
 describe('agent-neutral workspace', () => {
   let dir: string;
@@ -77,6 +78,22 @@ describe('agent-neutral workspace', () => {
     expect(await read('AGENTS.md')).toBe('My project rules');
     expect(await read('.gitignore')).toBe(ignore);
   });
+  it('ignores media files by default, keeps an owner exception and does not require the media rules', async () => {
+    await fs.writeFile(path.join(dir, '.gitignore'), 'node_modules/\n!brief/logo.svg\n');
+    await runInit({ dir });
+    const lines = (await read('.gitignore')).split('\n');
+    for (const rule of ['*.jpg', '*.JPG', '*.jpeg', '*.png', '*.webp', '*.svg', '*.mp4', '*.mov', '*.pdf', '*.PDF', '*.zip', '*.tar', '*.gz']) expect(lines).toContain(rule);
+    expect(lines.slice(0, 2)).toEqual(['node_modules/', '!brief/logo.svg']);
+    expect(lines.filter(line => line === '*.jpg')).toHaveLength(1);
+    // Templates the workspace ships are never ignored by these rules.
+    for (const name of Object.keys(workspaceTemplates)) expect(mediaIgnores.some(rule => name.toLowerCase().endsWith(rule.slice(1).toLowerCase()))).toBe(false);
+    await runInit({ dir, update: true });
+    expect((await read('.gitignore')).split('\n').filter(line => line === '*.png')).toHaveLength(1);
+    // A workspace from before the media rules still passes doctor's ignore check.
+    await fs.writeFile(path.join(dir, '.gitignore'), ignores.join('\n') + '\n');
+    const report = await doctor(dir, true, {});
+    expect(report.checks.find(row => row.check === 'ignore_entries')?.status).toBe('passed');
+  });
   it.each(['claude', 'cursor', 'vscode'] as const)('writes opt-in %s configuration without keys and preserves custom servers', async client => {
     const file = client === 'claude' ? '.mcp.json' : client === 'cursor' ? '.cursor/mcp.json' : '.vscode/mcp.json';
     await runInit({ dir, client });
@@ -149,6 +166,26 @@ describe('agent-neutral workspace', () => {
     const confirmed = await doctor(dir, false, { TYPEROLL_API_KEY: 'secret', TYPEROLL_API_URL: 'https://attacker.example/' }, fetchImpl);
     expect(requests).toBeGreaterThan(0);
     expect(confirmed.checks.find(row => row.check === 'authentication')?.status).toBe('passed');
+  });
+  it('skips the connection without a key instead of failing it, and says how to check it through hosted MCP', async () => {
+    await runInit({ dir });
+    await fs.writeFile(path.join(dir, 'typeroll.json'), JSON.stringify({ ...defaultWorkspace, site_id: 'site', organization_id: 'org' }));
+    let requests = 0;
+    const report = await doctor(dir, false, {}, async () => { requests++; return Response.json({}); });
+    expect(requests).toBe(0);
+    const connection = report.checks.find(row => row.check === 'connection');
+    expect(connection?.status).toBe('not_checked');
+    expect(connection?.message).toMatch(/Skipped, not failed: no TYPEROLL_API_KEY/);
+    expect(connection?.message).toMatch(/get_site/);
+    expect(report.passed).toBe(true);
+    // An empty site_id is still required, with or without a key.
+    await fs.writeFile(path.join(dir, 'typeroll.json'), JSON.stringify(defaultWorkspace));
+    expect((await doctor(dir, false, {})).passed).toBe(false);
+    // A key that the portal refuses is a failed connection.
+    await fs.writeFile(path.join(dir, 'typeroll.json'), JSON.stringify({ ...defaultWorkspace, site_id: 'site', organization_id: 'org' }));
+    const refused = await doctor(dir, false, { TYPEROLL_API_KEY: 'secret' }, async () => new Response('{}', { status: 401 }));
+    expect(refused.passed).toBe(false);
+    expect(refused.checks.find(row => row.check === 'connection')).toMatchObject({ status: 'required', message: expect.stringMatching(/^The connection failed: portal HTTP 401/) });
   });
   it('reports offline checks honestly and rejects environment conflicts', async () => {
     await runInit({ dir }); const report = await doctor(dir, true, {});

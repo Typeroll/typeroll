@@ -2,7 +2,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { S3Client, GetObjectCommand, PutObjectCommand, getSignedUrl } from '../net/s3';
 import { mediaReceiptKey } from '../../../../../scripts/fixtures/static-publication/media-receipt.mjs';
 
-import { MEDIA_VARIANT_SLOTS, MEDIA_RASTER_TYPES, CURRENT_RASTER_TYPES, mediaRecipe, mediaVariantSuffix, preparedImageReceiptKey, shareCopyTarget } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
+import { MEDIA_VARIANT_SLOTS, MEDIA_RASTER_TYPES, CURRENT_RASTER_TYPES, mediaContentDisposition, mediaRecipe, mediaVariantSuffix, preparedImageReceiptKey, shareCopyTarget } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
 
 /**
  * Grants authorize exact objects and methods, never a bucket, listing, deletion, or parent key.
@@ -66,9 +66,11 @@ export async function createBuildMediaGrants(client: S3Client, scope: any, publi
         const key = base + suffix;
         if (objects[key] || materializeOnly && suffix.endsWith('.receipt.json') && !suffix.startsWith(`.prepared-${version}.`) && !suffix.includes('.share-')) continue;
         if (materializeOnly) { objects[key] = { get: await read(manifest.public_bucket, key) }; continue; }
-        const headers = { 'content-type': mime, 'cache-control': 'public, max-age=31536000, immutable', 'if-none-match': '*' };
+        // An Office document is stored as a download; the frozen media script sends the granted headers as they are.
+        const disposition = suffix ? undefined : mediaContentDisposition(mime);
+        const headers: Record<string, string> = { 'content-type': mime, 'cache-control': 'public, max-age=31536000, immutable', 'if-none-match': '*', ...(disposition ? { 'content-disposition': disposition } : {}) };
         objects[key] = { get: await read(manifest.public_bucket, key), headers,
-          put: await getSignedUrl(client, new PutObjectCommand({ Bucket: manifest.public_bucket, Key: key, ContentType: mime, CacheControl: headers['cache-control'], IfNoneMatch: '*' }),
+          put: await getSignedUrl(client, new PutObjectCommand({ Bucket: manifest.public_bucket, Key: key, ContentType: mime, ContentDisposition: disposition, CacheControl: headers['cache-control'], IfNoneMatch: '*' }),
             { expiresIn: ttlSeconds, signableHeaders: new Set(Object.keys(headers)) }) };
       }
     }

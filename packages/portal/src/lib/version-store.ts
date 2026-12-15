@@ -34,6 +34,15 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { applyFieldAuthority, conflictResponse, readProvenance, type WriteActor } from './field-authority';
 
+/**
+ * Names a Page write clears although its content type no longer defines them
+ * (the field was removed): their value in the write is null. Such a value
+ * stays on the Page until it is cleared this way.
+ */
+export function clearedUndefinedFields(fields: Record<string, unknown>, type: Pick<ContentType, 'fields'>): string[] {
+  return Object.keys(fields).filter(name => fields[name] === null && !type.fields.some(field => field.name === name));
+}
+
 export class PageWriteConflict extends Error { readonly status = 409; }
 /** A menu save lost a race or was based on an older menu. */
 export class MenuWriteConflict extends Error { readonly status = 409; }
@@ -428,7 +437,10 @@ export const vstore = {
       overrideReason: context?.overrideReason, sourceUrl: context?.sourceUrl, importRunId: context?.importRunId, sources: context?.sources,
       ...(promotion ? { persistedProvenance: readProvenance(promotion.page ?? undefined) } : {}) });
     if (result.rejected.length) throw new PageWriteConflict(conflictResponse(result.rejected).error);
-    if (update.fields) next.fields = { ...existing?.fields, ...Object.fromEntries(Object.entries(result.update).filter(([name]) => !PAGE_BUILTIN_FIELDS.has(name))) };
+    if (update.fields) {
+      next.fields = { ...existing?.fields, ...Object.fromEntries(Object.entries(result.update).filter(([name]) => !PAGE_BUILTIN_FIELDS.has(name))) };
+      for (const name of clearedUndefinedFields(update.fields, type)) delete next.fields[name];
+    }
     for (const [name, value] of Object.entries(result.update)) if (PAGE_BUILTIN_FIELDS.has(name)) (next as Record<string, unknown>)[name] = value;
     next._provenance = result.provenance;
     const changed = !isDeepStrictEqual(existing?._provenance ?? {}, result.provenance);

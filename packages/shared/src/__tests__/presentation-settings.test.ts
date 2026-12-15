@@ -254,6 +254,8 @@ describe('every core block field changes what renders', () => {
   /** Fields that only apply when another field has a value. */
   const WHEN: Record<string, Record<string, unknown>> = {
     'core/post_card.image_alt': { image:'/card.webp', show_image:true },
+    // From render version 36 a card without a title writes no heading, where its link lives.
+    'core/post_card.href': { title: 'Card title' },
     'core/video.click_to_load': { source:'youtube', video_url:'https://youtu.be/dQw4w9WgXcQ' },
     // From render version 31 a file or provider address decides; source still decides an address it cannot tell.
     'core/video.source': { source: 'url', video_url: 'https://stream.example.test/live' },
@@ -265,6 +267,17 @@ describe('every core block field changes what renders', () => {
       .map(name => [`core/repeater.${name}`, { source_type: 'pages', item_block: 'core/post_card' }])),
     ...Object.fromEntries(['group_sort_order', 'group_heading_level', 'ungrouped_label'].map(name => [`core/repeater.${name}`, { group_by: 'group' }])),
     'core/repeater.empty_state': { items: [] },
+    // Render version 36: several filter values, and a logo cloud of Pages (the stand-in Pages give their url as logo and link).
+    'core/repeater.filter_values': { source_type: 'pages', item_block: 'core/post_card', filter_field: 'kind' },
+    'core/repeater.order_by_filter_values': { source_type: 'pages', item_block: 'core/post_card', filter_field: 'kind', filter_values: ['a', 'b'] },
+    'core/page_list.order_by_filter_values': { filter_field: 'kind', filter_values: ['a', 'b'] },
+    'core/logo_cloud.source_type': { logo_field: 'url', items: [{ src: '/static-logo.png' }] },
+    ...Object.fromEntries(['logo_field', 'name_field', 'url_field', 'sort_by', 'sort_order', 'filter_field', 'link_logos', 'link_rel', 'new_tab']
+      .map(name => [`core/logo_cloud.${name}`, { source_type: 'pages', logo_field: 'url', url_field: 'url' }])),
+    'core/logo_cloud.filter_value': { ...{ source_type: 'pages', logo_field: 'url', url_field: 'url' }, filter_field: 'kind' },
+    'core/logo_cloud.filter_values': { ...{ source_type: 'pages', logo_field: 'url', url_field: 'url' }, filter_field: 'kind' },
+    'core/logo_cloud.order_by_filter_values': { ...{ source_type: 'pages', logo_field: 'url', url_field: 'url' }, filter_field: 'kind', filter_values: ['a', 'b'] },
+    ...Object.fromEntries(['link_rel', 'new_tab'].map(name => [`core/logo_item.${name}`, { link: '/partner/' }])),
     ...Object.fromEntries(['background_focal_x', 'background_focal_y', 'background_overlay'].map(name => [`core/section.${name}`, { background_image: '/bg.jpg' }])),
     ...Object.fromEntries(['section', 'container', 'cta'].flatMap(type => ['background_overlay', 'background_video_phones', 'background_video_pause'].map(name => [`core/${type}.${name}`, { background_video: '/bg.mp4' }]))),
     'core/hero.background_video_pause': { video_url: '/bg.mp4' },
@@ -308,6 +321,7 @@ describe('every core block field changes what renders', () => {
     'core/repeater.derived_source': 'needs app-computed derived data (derived-repeater.test.ts)',
     'core/repeater.field': 'needs a page with reference fields (related source)',
     'core/repeater.show_pagination': 'needs archive pagination context',
+    'core/logo_cloud.limit': 'counts logos shown, after Pages without a logo are left out; the stand-in source returns three Pages (blocks-and-lists-v36.test.ts)',
     'core/post_card.date_field': 'reads a date from the item; the stand-in item answers every date the same',
     'template/page_title.fallback_text': 'shown only when the page has no title',
     'template/page_date.field': 'needs page dates that differ per field',

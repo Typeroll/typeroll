@@ -89,11 +89,12 @@ const readyStorage = (key: string) => ({ provider: 'organization_r2' as const, a
 describe('extension policy', () => {
   it('accepts only extensions that belong to the media type', () => {
     for (const [name, type] of [['photo.jpg', 'image/jpeg'], ['PHOTO.JPEG', 'image/jpeg'], ['a.png', 'image/png; charset=binary'], ['logo.svg', 'image/SVG+xml'],
-      ['doc.pdf', 'application/pdf'], ['/archive/2023/photo.webp', 'image/webp'], ['icon.ico', 'image/x-icon']] as const) {
+      ['doc.pdf', 'application/pdf'], ['/archive/2023/photo.webp', 'image/webp'], ['icon.ico', 'image/x-icon'], ['plan.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'], ['form.doc', 'application/msword'],
+      ['budget.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'], ['slides.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation']] as const) {
       expect(mediaNameMatchesType(name, type), `${name} ${type}`).toBe(true);
     }
     for (const [name, type] of [['x.html', 'image/png'], ['x.svg', 'image/png'], ['x.xml', 'image/svg+xml'], ['x.xhtml', 'image/svg+xml'], ['x.js', 'image/jpeg'],
-      ['x.png.html', 'image/png'], ['/x.ht%6Dl', 'image/png'], ['/x.png%2Ehtml', 'image/png'], ['noextension', 'image/png'], ['x.', 'image/png'], ['x.pdf', 'image/png']] as const) {
+      ['x.png.html', 'image/png'], ['/x.ht%6Dl', 'image/png'], ['/x.png%2Ehtml', 'image/png'], ['noextension', 'image/png'], ['x.', 'image/png'], ['x.pdf', 'image/png'], ['plan.docm', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'], ['plan.html', 'application/msword']] as const) {
       expect(mediaNameMatchesType(name, type), `${name} ${type}`).toBe(false);
     }
     expect(() => assertMediaName('x.html', 'image/png')).toThrow(expect.objectContaining({ status: 400, code: 'media_extension_mismatch' }));
@@ -173,6 +174,12 @@ describe('routes that set media names', () => {
     expect(publishableMediaPath('media/memo.m4a', undefined)).toEqual({ path: 'media/memo.m4a', mime_type: 'audio/mp4', renamed: false });
   });
 
+  it('publishes an Office document under its own extension and type, never as .bin', () => {
+    expect(publishableMediaPath('media/plan.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')).toEqual({ path: 'media/plan.docx', mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', renamed: false });
+    expect(publishableMediaPath('media/form.doc', undefined)).toEqual({ path: 'media/form.doc', mime_type: 'application/msword', renamed: false });
+    expect(publishableMediaPath('media/plan', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')).toEqual({ path: 'media/plan.docx', mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', renamed: true });
+  });
+
   it.each([['cookie', 'contentType'], ['api', 'content_type']] as const)('appends the extension on the platform storage path of a hosted site too (%s)', async (surface, typeField) => {
     const { token } = await createApiKey({ orgId: 'org', siteId: 'site', name: 'test', createdBy: 'test' });
     await getStore().updateDoc(paths.site('org', 'site'), { publishing_mode: 'hosted' });
@@ -234,6 +241,9 @@ describe('routes that set media names', () => {
     expect(await getStore().getDoc<Media>(mediaPath(html.mediaId))).toMatchObject({ filename: 'x.html.png', mime_type: 'image/png' });
     expect((await createMediaUpload('org', 'site', { filename: 'x.svg', contentType: 'image/jpeg', size: 3, actor: 'test' })).filename).toBe('x.svg.jpg');
     expect((await createMediaUpload('org', 'site', { filename: 'x.jpeg', contentType: 'image/jpeg', size: 3, actor: 'test' })).filename).toBe('x.jpeg');
+    expect((await createMediaUpload('org', 'site', { filename: 'plan.docx', contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', size: 3, actor: 'test' })).filename).toBe('plan.docx');
+    expect((await createMediaUpload('org', 'site', { filename: 'plan', contentType: 'application/msword', size: 3, actor: 'test' })).filename).toBe('plan.doc');
+    await expect(createMediaUpload('org', 'site', { filename: 'plan.docm', contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', size: 3, actor: 'test' })).rejects.toMatchObject({ status: 415, code: 'media_type_unsupported' });
     await expect(createMediaUpload('org', 'site', { filename: 'x.png', contentType: 'image/x-unknown', size: 3, actor: 'test' })).rejects.toMatchObject({ status: 415 });
   });
 });

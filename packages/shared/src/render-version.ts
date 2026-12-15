@@ -377,7 +377,213 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A form no longer computes a proof-of-work in the background.',
     ],
   },
+  {
+    version: 36, core_version: '0.3.129', title: 'Calmer card hover, fluid spacing and complete lists',
+    changes: [
+      'A linked post card no longer flashes a dark outline on hover: hover and taps tint its background and/or colour a border the card always has (transparent at rest), which its image never covers. The outline is only the keyboard focus ring, drawn outside the card in the hover colour, and no longer animates.',
+      'Post cards have a hover_effect setting: automatic (as before: background and border on a card with a panel or hover colours, an underlined title on a plain card), none, underline, background or border.',
+      'A clickable card (a container with a card link) underlines its link on hover and tap; the outline stays the keyboard focus ring.',
+      'A post card\'s image_fit contain keeps the whole picture inside the image frame too, instead of being cropped to cover it.',
+      'A post card without a title writes no empty heading.',
+      'Post cards have a title_display setting: without_image leaves the title out of a card that shows an image (a logo list), and the image link is named by its alt text or the title.',
+      'A post card\'s meta line wraps between the date and the author, never inside the date, and uses the site\'s small text size instead of a fixed 14px. Its buttons sit a little further from the text.',
+      'A Swedish post card without a site date format writes the month in full ("3 april 2027" instead of "3 apr. 2027").',
+      'The small text steps of the fluid type scale never shrink below 14px (sm) and 12px (xs) on large screens.',
+      'Headings no longer hyphenate automatically: they break between words, or inside a word only when it is wider than its line.',
+      'Button labels keep their words whole; a label wraps between words, never inside one.',
+      'Running text (paragraphs, list items, quotes and captions) avoids a lone word on its last line (text-wrap: pretty).',
+      'Section padding md, lg and xl follows the screen width: phones get less space, desktops keep it.',
+      'Container padding steps follow the container\'s own width, so a narrow card gets less space than a wide band.',
+      'Card padding follows the card\'s own width (12px on a narrow card, up to 24px), shared by post cards, testimonials, pricing plans and audio players through --card-padding.',
+      'A grid keeps a minimum cell width (10rem, 12rem for containers, 14rem for cards), so it shows fewer, usable columns in a narrow column or on a phone.',
+      'A split hero stacks while it is narrower than about 768px, measured by its own width, also inside a column, with a smaller gap between text and image.',
+      'A button after text in a container keeps at least 16px from it, also when the container\'s gap is smaller.',
+      'Blocks in a column are spaced like blocks in a section, so a heading has the same distance from the text before and after it in both.',
+      'A navigation dropdown has side padding, so its links no longer touch its edge.',
+      'Focus rings show after keyboard input only, not after a tap or click: the page marks the last input type on <html data-tr-input>.',
+      'A site logo image asks for a file of its displayed width (sizes from its height and aspect ratio), loads first with high priority in the header and lazily in the footer, and never takes the page\'s leading image slot.',
+      'A list grouped by a field (group_by) or with visitor filters takes its columns per screen width on every group. Before, the phone column count stayed on each group and won at every width, so a list set to one column on phones and three from tablets showed one column everywhere.',
+      'A choice set per screen width that names a size, such as the Gap of a Grid, list or Container ({ mobile: "md", desktop: "lg" }), a Container\'s or Feature row\'s vertical and side padding, a Spacer\'s height or an Icon\'s size, applies at each width. Before, the phone value applied at every width; the pixel settings (gap_px and others) already worked per width.',
+      'Part styles (part_styles) and custom CSS (style_overrides.custom_css) on blocks inside a custom block type built from blocks apply wherever the block type is shown, also through a global block. Before, they were saved but missing from the page\'s CSS.',
+      'A custom block type built from one section, hero or full-width container spans the page like that block placed directly on the page. Before, its wrapper made it a narrow block in the page column with white space beside it. A custom block type in a Grid cell or a list in grid layout fills its cell, so its cards in a row are equally tall.',
+      'A Heading block whose text is empty, for example bound to a field that is empty on this record, renders nothing. Before, it wrote an empty heading element.',
+      'An Image block without a picture, for example bound to an empty field, renders nothing. Before, it wrote an <img> without a source, which browsers show as a broken image.',
+      'A condition (Show if, and a site\'s own conditional block types) may write a value as a binding, {{props.logo}} or {{item.logo}}, and a site\'s conditional block type uses the default of its condition field. Before, such a condition was always false, so the blocks inside never showed.',
+      'A hero\'s aspect ratio set per screen width shapes its image beside or above the text, as the phone value already did, and the whole hero only behind a full image. Before, a wider screen\'s ratio applied to the whole section, so a split hero was cut off or padded out.',
+      'A grid list (List, Logo cloud) takes a minimum item width (min_item_width_px): a narrow column or screen shows fewer columns once items would be narrower. Without it the default for the item block applies as before.',
+      'Navigation links take a row gap (row_gap_px) apart from the gap, for links that wrap onto more rows or stand in a column.',
+      'A post card in a list of Pages shows the Page\'s publication date: the date field defaults to date_published. Before, it defaulted to published_at, which no Page has, so the date stayed empty unless the field was set.',
+      'A list of Pages can show the records with any of several values of its filter field (filter_values) and, optionally, in the order of those values (order_by_filter_values), so one list can hold, for example, gold partners followed by silver partners.',
+      'A list of related Pages or backlinks applies its own filter (filter_field with filter_value or filter_values), as a list of Pages does. Before, the filter was ignored.',
+      'A list grouped by a choice field of its content type shows the groups in the order of the field\'s choices, values that are not choices after them. Before, groups were always alphabetical.',
+      'A logo cloud can show the logos of the Pages of a content type (logo, name and link fields, with filter, sort and limit), leaves out logos without a picture, uses the name as alt text, can show its logos unlinked or set their links to nofollow or sponsored and a new tab, and can put every logo on an equal white tile. A logo without a link is no longer an empty link.',
+    ],
+  },
 ];
+
+/** Render version from which a Heading block whose text is empty (an unset field it is bound to) renders nothing instead of an empty heading element (render-blocks.ts). */
+export const EMPTY_HEADING_HIDDEN_RENDER_VERSION = 36;
+
+/** Render version from which an Image block without a picture (an empty field it is bound to) renders nothing instead of an <img> without a source (render-blocks.ts). */
+export const EMPTY_IMAGE_HIDDEN_RENDER_VERSION = 36;
+
+/**
+ * Render version from which a condition (core/show_if, template/show_if and
+ * custom conditional block types) may write its values as bindings
+ * (`{{props.logo}}`, `{{item.logo}}`), and a custom conditional block type's
+ * default condition applies. Before, a braced condition and an unset one were
+ * always false, so the blocks inside never showed (render-blocks.ts).
+ */
+export const CONDITION_BINDINGS_RENDER_VERSION = 36;
+
+/**
+ * Render version from which a custom (composed) block type built from one
+ * section, hero or full-width container spans the page like that block, and
+ * one in a grid cell fills the cell, so its card is as tall as the others in
+ * the row (render-blocks.ts renderComposedBlock, COMPOSED_BLOCK_CSS_V36).
+ */
+export const COMPOSED_BLOCK_LAYOUT_RENDER_VERSION = 36;
+
+/**
+ * Render version from which a page's CSS includes the custom CSS
+ * (`style_overrides.custom_css`) and the part styles (`part_styles`) of the
+ * blocks inside the custom (composed) block types it uses. Before, only the
+ * blocks of the page itself and its global blocks were read, so such styles
+ * were saved and shown nowhere (render-blocks.ts, collectBlockAssets).
+ */
+export const COMPOSITION_STYLES_RENDER_VERSION = 36;
+
+/**
+ * Render version from which a choice setting set per screen width (a grid's,
+ * list's or container's gap, a container's padding, a spacer's height) takes
+ * effect at each width. Its CSS reads the value from a data attribute, which
+ * holds only the phone value, so the per-width value never applied; the
+ * instance layer now repeats the declarations of the chosen value for each
+ * width (render-blocks.ts, compileResponsiveData).
+ */
+export const RESPONSIVE_CHOICE_RENDER_VERSION = 36;
+
+/**
+ * Render version from which every root of a grouped or filtered list (one per
+ * group, inside the list's filter wrapper) takes the list's responsive column
+ * count and other per-breakpoint values. Before, only the first element got
+ * them, so the mobile value stayed inline on each list and won at every width
+ * (render-blocks.ts, repeater branch).
+ */
+export const REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION = 36;
+
+/**
+ * Render version where a hero's aspect ratio set per screen width shapes its
+ * image beside or above the text (and the whole hero only behind a full
+ * image), as the phone value has since HERO_IMAGE_ASPECT_RENDER_VERSION.
+ * Before, a wider screen's ratio applied to the whole section.
+ */
+export const HERO_RESPONSIVE_ASPECT_RENDER_VERSION = 36;
+
+/**
+ * Render version where a grid list (core/repeater, core/logo_cloud) takes
+ * its own minimum item width, `min_item_width_px`, instead of the default
+ * for its item block.
+ */
+export const LIST_MIN_ITEM_WIDTH_RENDER_VERSION = 36;
+
+/**
+ * Render version where a list of navigation links takes a row gap of its
+ * own, `row_gap_px`, apart from `gap_px`.
+ */
+export const NAVIGATION_ROW_GAP_RENDER_VERSION = 36;
+
+/**
+ * Render version where a post card's `date_field` defaults to
+ * `date_published`, the field that holds a Page's publication date, and an
+ * item without the selected field gives the date under the other name
+ * (`date_published` or `published_at`). Before, the default `published_at`
+ * matched no Page, so a card in a list of Pages showed no date.
+ */
+export const POST_CARD_DATE_FIELD_RENDER_VERSION = 36;
+
+/**
+ * Render version where a list of Pages filters on several values of its
+ * filter field (`filter_values`, any of them) and can order its Pages by
+ * those values (`order_by_filter_values`).
+ */
+export const LIST_FILTER_VALUES_RENDER_VERSION = 36;
+
+/**
+ * Render version where a list of related Pages or backlinks applies its own
+ * `filter_field` with `filter_value` or `filter_values`, as a list of Pages
+ * does. Before, the filter was ignored.
+ */
+export const REFERENCE_LIST_FILTER_RENDER_VERSION = 36;
+
+/**
+ * Render version where a list grouped by a choice field of its content type
+ * shows the groups in the order of the field's choices (other values follow,
+ * alphabetically). Before, groups were always alphabetical.
+ */
+export const GROUP_CHOICE_ORDER_RENDER_VERSION = 36;
+
+/**
+ * Render version where a logo cloud (a list of core/logo_item) can list the
+ * Pages of a content type (logo, name and link fields), skips logos without
+ * a picture, takes the name as alt text, sets its links' rel and new tab or
+ * leaves logos unlinked, and can show every logo on an equal white tile
+ * (`display: "tiles"`). A logo without a link renders without an empty link.
+ */
+export const LOGO_CLOUD_SOURCES_RENDER_VERSION = 36;
+
+/**
+ * Render version from which a post card's hover and taps tint its background
+ * or colour its border instead of animating an outline, its keyboard focus
+ * ring sits outside the card at rest colour, `hover_effect` chooses the
+ * feedback, and a clickable card in a grid underlines its link on hover
+ * (tier1-blocks.ts, block-defaults.ts).
+ */
+export const CARD_HOVER_RENDER_VERSION = 36;
+
+/** Render version from which a post card's image_fit contain also applies to an image inside its frame (tier1-blocks.ts). */
+export const POST_CARD_CONTAIN_RENDER_VERSION = 36;
+
+/** Render version from which a post card without a title writes no heading (tier1-blocks.ts, render-blocks.ts). */
+export const EMPTY_CARD_TITLE_RENDER_VERSION = 36;
+
+/** Render version from which a post card's title_display can leave the title out when the card shows an image (render-blocks.ts). */
+export const CARD_TITLE_DISPLAY_RENDER_VERSION = 36;
+
+/** Render version from which a post card's meta line wraps between its items, follows the small text size and its actions sit further from the text (tier1-blocks.ts). */
+export const CARD_TEXT_RENDER_VERSION = 36;
+
+/** Render version from which a Swedish card or page date without a site date format spells out the month ("3 april 2027", render-blocks.ts). */
+export const LONG_MONTH_DATE_RENDER_VERSION = 36;
+
+/** Render version from which the xs and sm type steps never shrink below 12px and 14px on larger screens (design-tokens.ts). */
+export const SMALL_TEXT_FLOOR_RENDER_VERSION = 36;
+
+/** Render version from which headings break only between words, or inside a word that is wider than its line, without automatic hyphens (fonts.ts, block-defaults.ts). */
+export const HEADING_WRAP_RENDER_VERSION = 36;
+
+/**
+ * Render version from which spacing, wrapping and stacking defaults follow
+ * the screen or the block's own width: fluid section and container steps, a
+ * shared card padding, grid cells with a minimum card width, heroes that stack
+ * by their width, buttons that keep words whole and keep space from text,
+ * columns spaced like sections and body text without lone last words
+ * (BLOCK_DEFAULTS_V36_CSS and BLOCK_TYPE_DEFAULTS_V36 in block-defaults.ts,
+ * contentWellCss).
+ */
+export const SPACING_DEFAULTS_RENDER_VERSION = 36;
+
+/** Render version from which focus rings show after keyboard input only, not after a tap or click (input-modality.ts, contentWellCss). */
+export const KEYBOARD_FOCUS_RING_RENDER_VERSION = 36;
+
+/** Render version from which a site logo image asks for a file of its displayed width and loads first in the header, last in the footer (render-blocks.ts, seo-transform.ts). */
+export const SITE_LOGO_SIZES_RENDER_VERSION = 36;
+
+/**
+ * Attribute on a site logo image (render version 36) with the CSS height in
+ * px it is shown at. The SEO transform turns it into `sizes` and removes it.
+ */
+export const SITE_LOGO_HEIGHT_ATTRIBUTE = 'data-tr-logo-height';
 
 /**
  * Render version from which a form fetches a per-page-view ticket, runs

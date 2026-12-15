@@ -31,6 +31,16 @@ starting points, not permission to overwrite an approved design.
   comments, links with ../, and the home SEO title/suffix. Shared headings and
   titles must not be duplicated in body content.
 
+- A word broken in the middle, without a hyphen, in a button, card, heading or
+  label is always a defect, at any width. Find the cause, in this order: too
+  much padding or gap around the text; the responsive layout (fewer columns,
+  stacking earlier, another text size step); then whether the long word is
+  needed or the text can be worded differently, with the owner's approval for
+  preserved text. Hyphenation is the last resort.
+- Review the in-between widths too, about 480, 640 and 900 px, not only the
+  breakpoints, in pictures large enough to read. Check hover states, open
+  dialogs and menus, and lists that are empty.
+
 Record deliberate departures in decisions.md with scope and owner approval.
 Use a QA round per review: method, pages/viewports, expected differences, results,
 unverified items and remaining defects. Record platform findings in

@@ -7,6 +7,7 @@ import { githubBuildClient, readGithubDispatch } from './github';
 import { dispatchPendingBuild } from './jobs';
 import { ConnectionError } from '../publishing/connections';
 import { buildFailureMessage } from './failure-message';
+import { validationIssuesFromReport } from '../publishing/validation-issues';
 import { recordProviderStatus } from './queue-state';
 import { observePublicationServing } from '../publishing/publication-serving';
 import { resumeStoppedPreviousHostVerification } from '../publishing/verification-retry';
@@ -83,7 +84,7 @@ export async function refreshBuildFailure(org: string, site: string, job: Deploy
   // that stops at the first terminal status would otherwise never see why.
   const patch = { status: 'failed', finished_at: new Date(now).toISOString(),
     error: buildFailureMessage(code, diagnostic),
-    failure: { stage: job.phase ?? 'building', code, ...(diagnostic ? { diagnostic } : {}) },
+    failure: { stage: job.phase ?? 'building', code, ...(diagnostic ? { diagnostic } : {}), ...(validationIssuesFromReport(task.seo_report) ?? {}) },
     ...(task.seo_report ? { seo_report: task.seo_report } : {}) };
   await store.compareAndUpdateDoc<any>(paths.deploy(org, site, job.id), current => ['queued', 'running'].includes(current.status) &&
     (current.git_publication?.verification_task_key ?? current.git_publication?.build_task_key) === key, patch);

@@ -27,6 +27,23 @@ const UNSAFE = [
   { pattern: /-moz-binding|(?<![\w-])behavior\s*:/i, message: 'Script bindings (-moz-binding, behavior) are not allowed.' },
 ];
 
+/** The text outside any rule behind each such problem (cssOutsideRules). */
+const OUTSIDE_RULE = new WeakMap<CustomCssProblem, string>();
+function outside(problem: CustomCssProblem, text: string): CustomCssProblem {
+  OUTSIDE_RULE.set(problem, text);
+  return problem;
+}
+
+/**
+ * Text of a stylesheet that sits outside any rule, in source order, such as
+ * bare declarations (`color: red; padding: 4px`) or a selector without a
+ * block. Browsers drop it, so it never applies. Empty when every
+ * declaration is inside a rule.
+ */
+export function cssOutsideRules(css: string): string[] {
+  return checkCustomCss(css).flatMap(problem => OUTSIDE_RULE.has(problem) ? [OUTSIDE_RULE.get(problem)!] : []);
+}
+
 /** Problems in a custom stylesheet, in source order. Empty for valid CSS without warnings. */
 export function checkCustomCss(css: string): CustomCssProblem[] {
   const problems: CustomCssProblem[] = [];
@@ -82,7 +99,7 @@ export function checkCustomCss(css: string): CustomCssProblem[] {
     if (ch === ';' && inSelectorContext) {
       const text = prelude.trim();
       if (/^@import\b/i.test(text)) problems.push({ severity: 'warning', code: 'import', line: lineAt(preludeStart), message: '@import delays the page while another stylesheet loads. Choose web fonts in site settings instead.' });
-      else if (text && !text.startsWith('@')) problems.push({ severity: 'error', code: 'syntax', line: lineAt(preludeStart), message: `"${text.slice(0, 60)}" is outside any rule. Put declarations inside a selector's { }.` });
+      else if (text && !text.startsWith('@')) problems.push(outside({ severity: 'error', code: 'syntax', line: lineAt(preludeStart), message: `"${text.slice(0, 60)}" is outside any rule. Put declarations inside a selector's { }.` }, text));
       prelude = '';
       continue;
     }
@@ -92,7 +109,7 @@ export function checkCustomCss(css: string): CustomCssProblem[] {
     }
   }
   if (stack.length) problems.push({ severity: 'error', code: 'syntax', line: stack[stack.length - 1].line, message: 'A "{" is not closed with "}".' });
-  else if (prelude.trim() && !/^@/.test(prelude.trim())) problems.push({ severity: 'error', code: 'syntax', line: lineAt(preludeStart), message: `"${prelude.trim().slice(0, 60)}" is incomplete: a selector needs { declarations }.` });
+  else if (prelude.trim() && !/^@/.test(prelude.trim())) problems.push(outside({ severity: 'error', code: 'syntax', line: lineAt(preludeStart), message: `"${prelude.trim().slice(0, 60)}" is incomplete: a selector needs { declarations }.` }, prelude.trim()));
   return problems.sort((a, b) => a.line - b.line);
 }
 
