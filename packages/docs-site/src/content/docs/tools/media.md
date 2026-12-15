@@ -5,13 +5,16 @@ description: Upload images and other media through Typeroll’s media storage.
 
 Media storage follows the selected Organization. Before customer storage is ready, uploads can use the configured Typeroll runtime storage. As soon as R2 is connected and verified, new uploads go directly to the Organization's storage. Public media hosts are applied during publishing. See [Publishing setup](../../guides/customer-publishing/).
 
-## Publish a PDF without a website build
+## Publish a PDF or document without a website build
 
 From Core 0.3.44 / MCP 0.45.147, `publish_media_file { media_id }` copies a
 finalized PDF to the connected organization's public R2 bucket and verifies
 its anonymous HTTPS response, MIME type and SHA-256 before returning
 `public_url`. The REST equivalent is
-`POST /api/v1/sites/{site_id}/media/{media_id}/publish`.
+`POST /api/v1/sites/{site_id}/media/{media_id}/publish`. From Core 0.3.129 it
+also publishes Word, Excel and PowerPoint documents (`.docx`, `.doc`, `.xlsx`,
+`.pptx`), with their own `Content-Type` and `Content-Disposition: attachment`,
+so visitors download them; a PDF still opens in the browser.
 
 This needs site admin permission, the same as a deploy, and a configured
 organization media domain; it does not need a build engine or GitHub. Editors,
@@ -26,7 +29,8 @@ Retry the same operation after `media_file_copy_failed` or
 address is retained for deletion and recovery. `media_domain_required` and
 `media_storage_unavailable` need Publishing setup; `media_file_not_ready`
 needs upload finalization; `media_file_busy` means another publication or
-removal must finish first. Non-PDF files return `media_file_type_unsupported`.
+removal must finish first. Other files (images, video, audio) return
+`media_file_type_unsupported`.
 A file that has been [replaced](#replace-a-file-everywhere) returns 409
 `media_replaced`; publish the replacement instead.
 The endpoint never starts a website build or changes DNS.
@@ -240,30 +244,42 @@ When media is published on the website host, the static host chooses each file's
 in an extension that belongs to the file's type. Extensions are compared without
 regard to case.
 
-| Type                                       | Allowed extensions               |
-| ------------------------------------------ | -------------------------------- |
-| `image/jpeg`                               | `.jpg`, `.jpeg`, `.jpe`, `.jfif` |
-| `image/png`                                | `.png`                           |
-| `image/apng`                               | `.apng`, `.png`                  |
-| `image/gif`                                | `.gif`                           |
-| `image/webp`                               | `.webp`                          |
-| `image/avif`                               | `.avif`                          |
-| `image/svg+xml`                            | `.svg` (stored only sanitized)   |
-| `image/x-icon`, `image/vnd.microsoft.icon` | `.ico`                           |
-| `image/bmp`                                | `.bmp`                           |
-| `image/tiff`                               | `.tif`, `.tiff`                  |
-| `image/heic`, `image/heif`                 | `.heic`, `.heif`                 |
-| `image/jxl`                                | `.jxl`                           |
-| `application/pdf`                          | `.pdf`                           |
-| `video/mp4`                                | `.mp4`, `.m4v`                   |
-| `video/webm`                               | `.webm`                          |
-| `audio/mpeg`                               | `.mp3`                           |
-| `audio/mp4`, `audio/x-m4a`                 | `.m4a`                           |
-| `audio/ogg`                                | `.ogg`, `.oga`                   |
+| Type                                        | Allowed extensions               |
+| ------------------------------------------- | -------------------------------- |
+| `image/jpeg`                                | `.jpg`, `.jpeg`, `.jpe`, `.jfif` |
+| `image/png`                                 | `.png`                           |
+| `image/apng`                                | `.apng`, `.png`                  |
+| `image/gif`                                 | `.gif`                           |
+| `image/webp`                                | `.webp`                          |
+| `image/avif`                                | `.avif`                          |
+| `image/svg+xml`                             | `.svg` (stored only sanitized)   |
+| `image/x-icon`, `image/vnd.microsoft.icon`  | `.ico`                           |
+| `image/bmp`                                 | `.bmp`                           |
+| `image/tiff`                                | `.tif`, `.tiff`                  |
+| `image/heic`, `image/heif`                  | `.heic`, `.heif`                 |
+| `image/jxl`                                 | `.jxl`                           |
+| `application/pdf`                           | `.pdf`                           |
+| Word (`…wordprocessingml.document`)         | `.docx`                          |
+| `application/msword`                        | `.doc`                           |
+| Excel (`…spreadsheetml.sheet`)              | `.xlsx`                          |
+| PowerPoint (`…presentationml.presentation`) | `.pptx`                          |
+| `video/mp4`                                 | `.mp4`, `.m4v`                   |
+| `video/webm`                                | `.webm`                          |
+| `audio/mpeg`                                | `.mp3`                           |
+| `audio/mp4`, `audio/x-m4a`                  | `.m4a`                           |
+| `audio/ogg`                                 | `.ogg`, `.oga`                   |
 
-Uploads accept images, PDFs, MP4 or WebM video and MP3, M4A or OGG audio of
-these types, up to 25 MB per file. Publishing serves audio as a passive file
-with its own type, like video. A longer or larger video is compressed to fit
+Uploads accept images, PDFs, Word, Excel and PowerPoint documents, MP4 or WebM
+video and MP3, M4A or OGG audio of these types, up to 25 MB per file. Publishing
+serves audio as a passive file with its own type, like video. The full Office
+types are `application/vnd.openxmlformats-officedocument.wordprocessingml.document`,
+`…spreadsheetml.sheet` and `…presentationml.presentation`. From Core 0.3.129
+documents are stored on the organization media host with
+`Content-Disposition: attachment`, so they download; on the website host the
+static host serves them by extension. Office files with macros (`.docm`,
+`.dotm`, `.xlsm`, `.xlsb`, `.pptm` and their templates) are refused with
+`media_type_unsupported`, whatever type they are sent as; save them without
+macros first. A longer or larger video is compressed to fit
 first (`ffmpeg` with H.264 for MP4 or VP9 for WebM; a 1080p clip of about 90
 seconds fits at 2 Mbit/s). Records from earlier imports can also be QuickTime
 video (`.mov`), WAV audio (`.wav`) or fonts (`.woff`, `.woff2`).
@@ -458,7 +474,8 @@ Returns this site’s media assets with stable media URLs, filenames and sizes. 
 
 From Core 0.3.94 it can search: `q` keeps files whose filename, title, alt
 text or caption contain every word, ignoring case and accents, and `type`
-keeps one kind of file: `image`, `video`, `pdf`, `audio` or `other`. The same
+keeps one kind of file: `image`, `video`, `pdf`, `document` (Word, Excel and
+PowerPoint files, from Core 0.3.129), `audio` or `other`. The same
 parameters work on `GET /api/v1/sites/{site}/media`, where `type` also takes
 several kinds separated by commas; send them again with each `cursor`.
 
