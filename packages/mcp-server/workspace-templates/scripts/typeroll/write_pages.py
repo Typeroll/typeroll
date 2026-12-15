@@ -318,15 +318,32 @@ def make_redirects(rows, apply):
     return problems
 
 
+def differences(entry, have):
+    """How an existing content type differs from the model in what decides its pages: the
+    address, the template and the order. Fields are compared on their own."""
+    found = []
+    route = lambda value: (value or '').rstrip('/')
+    if route(entry.get('route_template')) != route(have.get('route_template')):
+        found.append(f"route_template is {have.get('route_template') or 'empty'!r}, the model says {entry.get('route_template') or 'empty'!r}")
+    if entry.get('template') and entry['template'] != have.get('template'):
+        found.append(f"template is {have.get('template') or 'none'!r}, the model says {entry['template']!r}")
+    for key in ('sort_field', 'sort_dir'):
+        if entry.get(key) and entry[key] != have.get(key):
+            found.append(f"{key} is {have.get(key) or 'not set'!r}, the model says {entry[key]!r}")
+    return found
+
+
 def ensure_types(model, apply):
-    """Create the content types of the model that do not exist. Never change one."""
+    """Create the content types of the model that do not exist. Never change one: an existing
+    type that differs stops everything, with a question for the owner. Nothing is made while
+    one type has a problem."""
     answer = trlib.call('list_content_types')
     rows = answer if isinstance(answer, list) else answer.get('content_types') or []
     existing = {row['name']: row for row in rows}
     answer = trlib.call('list_page_templates')
     rows = answer if isinstance(answer, list) else answer.get('templates') or answer.get('page_templates') or []
     templates = {row['id'] for row in rows}
-    problems, made = [], []
+    problems, made, create = [], [], []
     wanted = {page['template'] for page in model['pages'].values() if page['template']}
     problems += [f'The template {name} does not exist. Create it, or change the note of its pages' for name in sorted(wanted - templates)]
     # Every approved type is made, also one that has no pages yet: its list and its first record need it.
@@ -343,12 +360,19 @@ def ensure_types(model, apply):
             wrong = [field['name'] for field in fields if have.get(field['name']) != field['type']]
             if wrong:
                 problems.append(f"{name} exists without these fields, or with another type: {', '.join(wrong)}")
+            # A type made earlier, for example for a first draft of the site, may have other addresses or another template.
+            other = differences(entry, existing[name])
+            if other:
+                problems.append(f"{name} exists, but its {'; '.join(other)}. Ask the owner which is right, then change the model or the type")
         else:
             made.append(name)
-            if apply and not problems:
-                trlib.call('create_content_type', {'name': name, 'label_singular': entry['label_singular'], 'label_plural': entry['label_plural'],
-                                                   'fields': fields, 'route_template': entry.get('route_template') or '',
-                                                   **({'template': entry['template']} if entry.get('template') else {})})
+            create.append({'name': name, 'label_singular': entry['label_singular'], 'label_plural': entry['label_plural'],
+                           'fields': fields, 'route_template': entry.get('route_template') or '',
+                           **({'template': entry['template']} if entry.get('template') else {}),
+                           **{key: entry[key] for key in ('sort_field', 'sort_dir') if entry.get(key)}})
+    if apply and not problems:
+        for item in create:
+            trlib.call('create_content_type', item)
     return problems, made
 
 

@@ -523,6 +523,30 @@ class Migration(unittest.TestCase):
         self.assertEqual((cms.types, cms.pages), ({}, {}))
         self.assertNotIn('create_content_type', cms.calls)
 
+    def test_an_existing_type_with_other_addresses_or_template_stops_with_a_question(self):
+        self.model()
+        model = migration.result('model')
+        model['types'][0]['sort_field'] = 'title'
+        pages.store(model)
+        migration.approve('model', 'Owner')
+        fields = [{'name': 'email', 'type': 'email'}, {'name': 'photo', 'type': 'image'}, {'name': 'boss', 'type': 'page_ref'}]
+        cms = Cms()
+        # Made earlier, for example for a first draft: the same fields, another address and template.
+        cms.types['people'] = {'name': 'people', 'fields': fields, 'route_template': '/team/{slug}', 'template': 'page'}
+        with self.assertRaises(migration.StepError) as stop:
+            self.run_import(cms, 'prototype')
+        message = str(stop.exception)
+        self.assertIn("people exists, but its route_template is '/team/{slug}', the model says '/people/{slug}/'", message)
+        self.assertIn("template is 'page', the model says 'people'", message)
+        self.assertIn("sort_field is 'not set', the model says 'title'", message)
+        self.assertIn('Ask the owner which is right', message)
+        self.assertNotIn('create_content_type', cms.calls)
+        self.assertEqual(cms.pages, {})
+        # The same type, spelled with or without the closing slash, passes.
+        cms.types['people'].update(route_template='/people/{slug}', template='people', sort_field='title')
+        ok, data = self.run_import(cms, 'prototype')
+        self.assertTrue(ok, data)
+
     def test_a_field_every_page_has_is_found_before_the_owner_is_asked(self):
         model = self.answered()
         model['types'][0]['fields'].append({'name': 'body', 'label': 'Body', 'type': 'richtext'})
