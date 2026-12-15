@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { build } from 'esbuild';
-import { validatePublicationDirectory } from '../packages/site-template/src/lib/publication-validation.mjs';
+import { validationPublication } from '../packages/site-template/src/lib/publication-validation.mjs';
 import { prepareMedia } from './media.mjs';
 import { writeSiteIcons, readFrozenIcon } from './site-icons.mjs';
 import { writeShareImages, readFrozenShareImage } from './share-images.mjs';
@@ -171,6 +171,8 @@ markPhase('cache_restore');
 const report = { format: 1, mode: reused ? 'partial' : 'full', rendered, reused, total: rendered + reused,
   removed: Object.keys(previousCache?.routes ?? {}).filter(name => !currentRoutes.has(name)).length,
   reason: process.env.TYPEROLL_FULL_BUILD === '1' ? 'forced_full' : !previousCache ? 'no_valid_cache' : reused ? 'unchanged_routes_reused' : 'dependencies_changed', cache: cacheReport };
+// The previous cache's HTML is not needed after restoring unchanged routes.
+previousCache = null;
 await build({ entryPoints: [path.join(root, 'scripts/postprocess.ts')], outfile: path.join(work, 'postprocess.mjs'), bundle: true, platform: 'node', format: 'esm', packages: 'external', alias: { '@typeroll/shared': path.join(root, 'packages/shared/src/index.ts') } });
 const { postprocess, markPlannedLinks } = await import(path.join(work, 'postprocess.mjs'));
 await postprocess(dist, publication);
@@ -214,12 +216,27 @@ if (publication.site?.kind === 'demo') {
   console.log('TYPEROLL_PLANNED_LINKS ' + JSON.stringify(planned));
   markPhase('planned_links');
 }
-const validation = await validatePublicationDirectory(dist, {
-  publication, configurationHash, routes: renderedRoutes,
+// Validate in a separate process: this one holds the whole frozen publication,
+// which together with the validator's work exceeded the build's memory limit
+// on sites with a few thousand pages. The validator gets only what it reads.
+const validationInput = path.join(work, 'validation-input.json'), seoReportFile = path.join(work, 'seo-report.json');
+await fs.writeFile(validationInput, JSON.stringify({ dist, options: {
+  publication: validationPublication(publication), configurationHash, routes: renderedRoutes,
   sourceHash: createHash('sha256').update(JSON.stringify(manifest.files)).digest('hex'),
   reusedFiles,
+} }));
+await fs.rm(seoReportFile, { force: true });
+const validationRun = spawnSync(process.execPath, [path.join(root, 'scripts/validate.mjs'), validationInput, seoReportFile], {
+  cwd: root, stdio: 'inherit', timeout: 20 * 60 * 1000,
+  env: { PATH: process.env.PATH, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}), ...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}) },
 });
-await fs.writeFile(path.join(work, 'seo-report.json'), JSON.stringify(validation));
+if (validationRun.error || validationRun.status !== 0) {
+  const outOfMemory = validationRun.status === 134 || validationRun.signal === 'SIGABRT';
+  throw new Error(outOfMemory
+    ? `Publication validation ran out of memory checking ${currentRoutes.size} pages. The output was built but not published.`
+    : `Publication validation stopped (${validationRun.error?.code ?? validationRun.signal ?? `exit ${validationRun.status}`}). The output was built but not published.`);
+}
+const validation = JSON.parse(await fs.readFile(seoReportFile, 'utf8'));
 console.log('TYPEROLL_SEO_RESULT ' + JSON.stringify({ passed: validation.passed, errors: validation.error_count, warnings: validation.warning_count }));
 if (!validation.passed) { console.error(JSON.stringify(validation.errors.slice(0, 10))); throw new Error('publication_validation_failed'); }
 markPhase('validation');
