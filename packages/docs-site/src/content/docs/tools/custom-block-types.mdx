@@ -146,6 +146,11 @@ wrapped in a link:
 it rather than a text block when a value comes from a field, so the value is
 never treated as HTML.
 
+Blocks inside the composition can carry their own part styles
+(`data.part_styles`) and custom CSS (`style_overrides.custom_css`). From
+render version 36 every page that shows the block type includes them; before,
+only styles of blocks placed on the page itself were included.
+
 Composed block types can use other composed block types, four levels deep,
 never in a loop. In the editor a placed composed block is one unit: you select
 it and edit its fields.

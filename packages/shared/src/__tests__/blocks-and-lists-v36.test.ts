@@ -3,8 +3,8 @@
  * effect, and gaps in custom (composed) block types and lists.
  */
 import { describe, it, expect } from 'vitest';
-import { buildCoreBlockRegistry, renderBlock } from '../index.js';
-import type { Block } from '../types.js';
+import { buildCoreBlockRegistry, collectBlockAssets, defaultBreakpointWidths, renderBlock } from '../index.js';
+import type { Block, BlockType } from '../types.js';
 
 const registry = buildCoreBlockRegistry();
 const render = (block: Block, renderVersion: number, extra: Record<string, unknown> = {}) => renderBlock(block, { registry, renderVersion, ...extra } as never);
@@ -59,5 +59,27 @@ describe('choice settings per screen width (render version 36)', () => {
   it('leaves a single gap as it was', () => {
     const grid: Block = { id: 'g2', type: 'core/grid', data: { cols: 3, gap: 'lg' }, children: [] };
     expect(render(grid, 36)).toBe(render(grid, 35));
+  });
+});
+
+describe('styles inside custom block types (render version 36)', () => {
+  const card: BlockType = { id: 'site/partner_card', name: 'partner_card', label: 'Partner card', category: 'content', container: false, origin: 'site', created_at: '',
+    schema: [{ name: 'title', type: 'text', label: 'Title' }], template: '',
+    composition: [{ id: 'card', type: 'core/post_card', data: { title: '{{props.title}}', part_styles: { title: 'loud' } }, style_overrides: { custom_css: '.inner-rule { color: red; }' } }] };
+  const sites = new Map(registry);
+  sites.set(card.id, card);
+  const loud = { id: 'loud', name: 'Loud', targets: ['heading', 'text', 'link'], base: { weight: 700 } };
+  // A page that shows the card through a global block, as in a shared footer band.
+  const page: Block[] = [{ id: 'g', type: 'core/global_block', data: { global_block_id: 'band' } }];
+  const globalBlockSource = (id: string) => id === 'band' ? { name: 'Band', blocks: [{ id: 'c1', type: card.id, data: { title: 'Partner' }, style_overrides: { custom_css: '.outer-rule { color: blue; }' } }] } : undefined;
+  const css = (renderVersion: number) => collectBlockAssets(page, sites, { renderVersion, globalBlockSource, siteStyles: { styles: [loud], breakpoints: defaultBreakpointWidths } }).css;
+
+  it('includes the custom CSS and part styles of the blocks inside the type', () => {
+    expect(css(35)).toContain('.outer-rule');
+    expect(css(35)).not.toContain('.inner-rule');
+    expect(css(35)).not.toContain('data-part-title');
+    expect(css(36)).toContain('.outer-rule');
+    expect(css(36)).toContain('.inner-rule');
+    expect(css(36)).toContain('data-part-title');
   });
 });

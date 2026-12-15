@@ -382,9 +382,19 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
     changes: [
       'A list grouped by a field (group_by) or with visitor filters takes its columns per screen width on every group. Before, the phone column count stayed on each group and won at every width, so a list set to one column on phones and three from tablets showed one column everywhere.',
       'A choice set per screen width that names a size, such as the Gap of a Grid, list or Container ({ mobile: "md", desktop: "lg" }), a Container\'s or Feature row\'s vertical and side padding, a Spacer\'s height or an Icon\'s size, applies at each width. Before, the phone value applied at every width; the pixel settings (gap_px and others) already worked per width.',
+      'Part styles (part_styles) and custom CSS (style_overrides.custom_css) on blocks inside a custom block type built from blocks apply wherever the block type is shown, also through a global block. Before, they were saved but missing from the page\'s CSS.',
     ],
   },
 ];
+
+/**
+ * Render version from which a page's CSS includes the custom CSS
+ * (`style_overrides.custom_css`) and the part styles (`part_styles`) of the
+ * blocks inside the custom (composed) block types it uses. Before, only the
+ * blocks of the page itself and its global blocks were read, so such styles
+ * were saved and shown nowhere (render-blocks.ts, collectBlockAssets).
+ */
+export const COMPOSITION_STYLES_RENDER_VERSION = 36;
 
 /**
  * Render version from which a choice setting set per screen width (a grid's,
