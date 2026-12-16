@@ -139,14 +139,20 @@ export function projectPublicationBlocks(blocks, definitions, depth = 0) {
 
 
 /** Renderer declarations are public code; editor ownership and provenance are excluded. */
-// A choice field's taxonomy (render version 37, shared taxonomy-terms.ts):
-// the archive address and the terms with their public texts and their own
+// The site's taxonomies (render version 37, shared taxonomy-terms.ts): id,
+// label, archive address and the terms with their public texts and their own
 // content blocks (projected as a Page's blocks), nothing else.
 const TERM_STRINGS = ['id', 'label', 'slug', 'heading', 'intro', 'seo_title', 'seo_description'];
 const TERM_BLOCKS = ['blocks_before', 'blocks_after'];
+const TAXONOMY_ID = /^[a-z][a-z0-9_-]{0,62}$/;
+export function projectPublicationTaxonomies(taxonomies, definitions) {
+  if (!Array.isArray(taxonomies) || taxonomies.length > 50) throw new Error('Invalid publication taxonomies');
+  return taxonomies.map(taxonomy => projectPublicationTaxonomy(taxonomy, definitions));
+}
 function projectPublicationTaxonomy(taxonomy, definitions) {
-  if (!object(taxonomy) || typeof taxonomy.archive_path !== 'string' || !Array.isArray(taxonomy.terms) || taxonomy.terms.length > 500) throw new Error('Invalid publication taxonomy');
-  return { archive_path: taxonomy.archive_path, terms: taxonomy.terms.map(term => {
+  if (!object(taxonomy) || typeof taxonomy.id !== 'string' || !TAXONOMY_ID.test(taxonomy.id) || typeof taxonomy.label !== 'string'
+    || typeof taxonomy.archive_path !== 'string' || !Array.isArray(taxonomy.terms) || taxonomy.terms.length > 500) throw new Error('Invalid publication taxonomy');
+  return { id: taxonomy.id, label: taxonomy.label, archive_path: taxonomy.archive_path, terms: taxonomy.terms.map(term => {
     if (!object(term) || typeof term.id !== 'string' || typeof term.label !== 'string' || typeof term.slug !== 'string') throw new Error('Invalid publication taxonomy term');
     const projected = Object.fromEntries(TERM_STRINGS.filter(name => typeof term[name] === 'string').map(name => [name, term[name]]));
     for (const name of TERM_BLOCKS) {
@@ -158,10 +164,7 @@ function projectPublicationTaxonomy(taxonomy, definitions) {
   }) };
 }
 
-/**
- * `definitions`: the block types, for a taxonomy's term blocks (a content
- * type's fields); block type schemas have none.
- */
+/** `definitions`: the block types, for field defaults; block type schemas have none. */
 export function projectPublicationSchema(schema, definitions) {
   if (!Array.isArray(schema)) throw new Error('Invalid publication schema');
   return schema.filter(field => field.rendered !== false).map(field => {
@@ -175,7 +178,11 @@ export function projectPublicationSchema(schema, definitions) {
       result[name] = [...field[name]];
     }
     if (field.fields !== undefined) result.fields = projectPublicationSchema(field.fields, definitions);
-    if (field.taxonomy !== undefined) result.taxonomy = projectPublicationTaxonomy(field.taxonomy, definitions);
+    // A choice field's link to a site taxonomy (render version 37): its id.
+    if (field.taxonomy !== undefined) {
+      if (typeof field.taxonomy !== 'string' || !TAXONOMY_ID.test(field.taxonomy)) throw new Error('Invalid publication field taxonomy');
+      result.taxonomy = field.taxonomy;
+    }
     if (field.responsive_css !== undefined) {
       if (!object(field.responsive_css) || Object.values(field.responsive_css).some(value => typeof value !== 'string')) throw new Error('Invalid publication responsive CSS');
       result.responsive_css = Object.fromEntries(Object.entries(field.responsive_css));

@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { digest } from './customer-publishing.mjs';
-import { projectPublicationBlocks, projectPublicationBlockTypes, projectPublicationData, projectPublicationSchema } from './publication-blocks.mjs';
+import { projectPublicationBlocks, projectPublicationBlockTypes, projectPublicationData, projectPublicationSchema, projectPublicationTaxonomies } from './publication-blocks.mjs';
 
 import { externalRoutesError } from '../../packages/shared/src/external-routes.mjs';
 
@@ -343,6 +343,8 @@ export function projectStaticPublication(input, { siteUrl, coreCommit, published
     });
   }
   if (input.settings?.iframe_allowed_hosts !== undefined) settings.iframe_allowed_hosts = projectStringArray(input.settings.iframe_allowed_hosts, 'iframe_allowed_hosts');
+  // Render version 37: the site's taxonomies, with their terms' public texts and own blocks.
+  if (Array.isArray(input.settings?.taxonomies) && input.settings.taxonomies.length) settings.taxonomies = projectPublicationTaxonomies(input.settings.taxonomies, definitions);
   if (input.settings?.seo_review) settings.seo_review = {
     forbidden_markers: projectStringArray(input.settings.seo_review.forbidden_markers ?? [], 'seo_review.forbidden_markers'),
     notes: projectStringArray(input.settings.seo_review.notes ?? [], 'seo_review.notes'),

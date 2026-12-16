@@ -8,7 +8,7 @@
 // This reads each embedded address once, per publication, and records what it
 // found on the job. It never fails, delays or repeats a publication.
 
-import { DEFAULT_IFRAME_ALLOWED_HOSTS, normalizeIframeAllowedHosts, taxonomyFields, termArchiveRedirectPath, TERM_BLOCK_FIELDS } from '@typeroll/shared';
+import { DEFAULT_IFRAME_ALLOWED_HOSTS, normalizeIframeAllowedHosts, siteTaxonomies, termArchiveRedirectPath, TERM_BLOCK_FIELDS } from '@typeroll/shared';
 import { createSafeFetch } from '../net/safe-fetch';
 
 export const MAX_EMBED_CHECKS = 20;
@@ -40,7 +40,7 @@ interface FoundEmbed { url: string; pages: Set<string> }
 const IFRAME = /<iframe\b[^>]*?\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
 
 /** The iframe addresses of every core/embed block in published pages and shared parts, in order of first use. */
-export function collectEmbeds(frozen: { pages?: any[]; partials?: any[]; contentTypes?: any[] }): FoundEmbed[] {
+export function collectEmbeds(frozen: { pages?: any[]; partials?: any[]; contentTypes?: any[]; settings?: any }): FoundEmbed[] {
   const found = new Map<string, FoundEmbed>();
   const visit = (blocks: unknown, where: string) => {
     if (!Array.isArray(blocks)) return;
@@ -63,8 +63,8 @@ export function collectEmbeds(frozen: { pages?: any[]; partials?: any[]; content
   for (const partial of frozen.partials ?? []) if (partial?.status !== 'draft') visit(partial.blocks, partial.kind ?? partial.id ?? 'shared part');
   for (const page of frozen.pages ?? []) if (page?.status === 'published' || page?.status === 'unlisted') visit(page.blocks, typeof page.path === 'string' ? page.path : `/${page.slug ?? ''}`);
   // A taxonomy term's own blocks show on its archive page (render version 37).
-  for (const type of frozen.contentTypes ?? []) for (const field of taxonomyFields(type)) for (const term of field.taxonomy.terms)
-    for (const key of TERM_BLOCK_FIELDS) visit(term[key], termArchiveRedirectPath(field.taxonomy, term.slug));
+  for (const taxonomy of siteTaxonomies(frozen.settings)) for (const term of taxonomy.terms)
+    for (const key of TERM_BLOCK_FIELDS) visit(term[key], termArchiveRedirectPath(taxonomy, term.slug));
   return [...found.values()];
 }
 
@@ -128,7 +128,7 @@ export async function checkEmbed(url: string, host: string, allowedHosts: string
 }
 
 /** Check every embedded address of a publication once. Never throws. */
-export async function checkPublicationEmbeds(frozen: { pages?: any[]; partials?: any[]; contentTypes?: any[]; settings?: { iframe_allowed_hosts?: unknown } }, host: string,
+export async function checkPublicationEmbeds(frozen: { pages?: any[]; partials?: any[]; contentTypes?: any[]; settings?: { iframe_allowed_hosts?: unknown; taxonomies?: unknown } }, host: string,
   options: { fetchImpl?: typeof fetch; now?: () => Date } = {}): Promise<EmbedCheckReport | null> {
   const found = collectEmbeds(frozen);
   if (!found.length) return null;

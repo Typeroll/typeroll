@@ -12,7 +12,7 @@ import { contentPagePath, DEFAULT_CONTENT_TYPE } from '@typeroll/shared';
 //   - the inventory entry's `excluded` flag
 // so it never goes stale.
 
-import { paths, MAIN_VERSION_ID, isRedirectPattern, isQueryRedirect, matchRedirect, sortRedirectsForEmit, buildCoreBlockRegistry, composePageWithTemplate, findPaginatedListing, findCategoryListing, categoryValues, planCategoryRoutes, createPageSource, globalBlockSourceFromPartials, inlineGlobalBlocks, resolveRenderVersion, CATEGORY_PAGES_RENDER_VERSION, COMPOSED_LIST_PAGES_RENDER_VERSION, pageContentValues, siteContext } from '@typeroll/shared';
+import { paths, MAIN_VERSION_ID, isRedirectPattern, isQueryRedirect, matchRedirect, sortRedirectsForEmit, buildCoreBlockRegistry, composePageWithTemplate, findPaginatedListing, findCategoryListing, categoryValues, planCategoryRoutes, createPageSource, siteTaxonomies, globalBlockSourceFromPartials, inlineGlobalBlocks, resolveRenderVersion, CATEGORY_PAGES_RENDER_VERSION, COMPOSED_LIST_PAGES_RENDER_VERSION, pageContentValues, siteContext } from '@typeroll/shared';
 import { vstore } from '../version-store';
 import type {
   ContentType,
@@ -475,7 +475,7 @@ export async function analyzeCoverage(
     for (const type of blockTypes) if (type?.id) registry.set(type.id, type);
     const templateBlocks = new Map(templates.filter(template => template.status === 'published').map(template => [template.id, template.blocks ?? []]));
     const globalBlocks = readCategories ? globalBlockSourceFromPartials(partials) : undefined;
-    const pageSource = readCategories || composedLists ? createPageSource(collections, pages, settings?.trailing_slash ?? 'always') : undefined;
+    const pageSource = readCategories || composedLists ? createPageSource(collections, pages, settings?.trailing_slash ?? 'always', { taxonomies: siteTaxonomies(settings) }) : undefined;
     const planSite = composedLists ? siteContext(settings as unknown as Record<string, unknown> | null, undefined, siteFields) : undefined;
     for (const [url, page] of pageByUrl) {
       if (page.content_mode !== 'blocks' || !page.blocks?.length) continue;

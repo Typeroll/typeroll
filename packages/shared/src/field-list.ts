@@ -99,9 +99,9 @@ export function renderFieldList(
       case 'select': case 'multiselect': {
         // Render version 37: a taxonomy's terms link to their archive pages
         // (an option link of the row still wins) and keep the terms' order.
-        const taxonomy = isTaxonomyField(field) && rendersTaxonomies(options.renderVersion) ? field.taxonomy : undefined;
+        const taxonomy = isTaxonomyField(field) && rendersTaxonomies(options.renderVersion) ? options.pageSource?.taxonomy?.get(field.taxonomy) : undefined;
         const archives = options.context?.taxonomy_archives;
-        const archived = !!taxonomy && (!Array.isArray(archives) || archives.includes(`${String(options.context?.content_type?.id ?? '')}.${field.name}`));
+        const archived = !!taxonomy && (!Array.isArray(archives) || archives.includes(taxonomy.id));
         const trailingSlash = options.context?.pagination?.trailing_slash ?? 'always';
         const option = (v: string) => {
           const term = taxonomy?.terms.find(candidate => candidate.id === v);

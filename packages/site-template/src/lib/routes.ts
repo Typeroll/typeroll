@@ -1,6 +1,6 @@
 import { selectChangedRoutes } from './publication-route-cache.mjs';
 import { getDerivedDataUrl, getDerived, buildBacklinks, buildMenuPages, buildPageSource, getBuildNow, getBuildYear, getSiteFields, getSnippetFiles, getAllPages, getMediaLookup, getSiteSettings, getContentTypes, getBlockTypes, getPageTemplate, getPages, getPartials, pageForFacet, isHomePage, urlFor } from './content';
-import { queryDerivedSource, siteFieldClockHtml, snippetReceipt, snippetSourceFrom, pageNavigation, buildCoreBlockRegistry, composePageWithTemplate, findPaginatedListing, findCategoryListing, globalBlockSourceFromPartials, inlineGlobalBlocks, CATEGORY_PAGES_RENDER_VERSION, resolveRenderVersion, categoryValues, categoryPageMetadata, categoryPageUrl, planCategoryRoutes, facetRoutes, pageBreadcrumbs, pageContentValues, siteContext, COMPOSED_LIST_PAGES_RENDER_VERSION, categoryCurrent, categoryUrl, rendersTaxonomies, taxonomyFields, taxonomyLookup } from '@typeroll/shared';
+import { queryDerivedSource, siteFieldClockHtml, snippetReceipt, snippetSourceFrom, pageNavigation, buildCoreBlockRegistry, composePageWithTemplate, findPaginatedListing, findCategoryListing, globalBlockSourceFromPartials, inlineGlobalBlocks, CATEGORY_PAGES_RENDER_VERSION, resolveRenderVersion, categoryValues, categoryPageMetadata, categoryPageUrl, planCategoryRoutes, facetRoutes, pageBreadcrumbs, pageContentValues, siteContext, COMPOSED_LIST_PAGES_RENDER_VERSION, categoryCurrent, categoryUrl, rendersTaxonomies, rendersArchivePageSeo } from '@typeroll/shared';
 import type { Block, CategoryListing, CategoryScope, FacetRoute, Page, PaginatedListingPlan } from '@typeroll/shared';
 
 // A taxonomy page IS a page — synthetic Page doc, optional PageTemplate,
@@ -13,8 +13,8 @@ import type { Block, CategoryListing, CategoryScope, FacetRoute, Page, Paginated
 // them in `category_conflicts`, which publication validation reports.
 export type CategoryConflict = { path: string; page_id: string; title: string };
 // On a site with a taxonomy (render version 37) every route also carries
-// `taxonomy_archives`: the taxonomies whose term archive pages this build
-// generates, so field lists and menus link only to pages that exist.
+// `taxonomy_archives`: the ids of the taxonomies whose term archive pages
+// this build generates, so field lists and menus link only to pages that exist.
 export type PageProps = { page: Page; breadcrumbs: ReturnType<typeof pageBreadcrumbs>; pageNum?: number; facet?: FacetRoute; category?: CategoryScope; category_conflicts?: CategoryConflict[]; taxonomy_archives?: string[] };
 
 
@@ -51,8 +51,8 @@ export async function getSiteRoutes() {
   // conditions read the Page's values and the site (as [...slug].astro).
   const composedLists = resolveRenderVersion(routeSettings.render_version) >= COMPOSED_LIST_PAGES_RENDER_VERSION;
   const planSite = composedLists ? siteContext(routeSettings as unknown as Record<string, unknown>, getBuildYear(), await getSiteFields()) : undefined;
-  // A list over a taxonomy field plans its terms' archive pages at the taxonomy's address.
-  const taxonomies = taxonomyLookup(routeTypes);
+  // A list over a field linked to a site taxonomy plans its terms' archive pages at the taxonomy's address.
+  const taxonomies = archiveSource.taxonomy;
   for (const page of pages) {
     if (page.content_mode !== 'blocks' || !page.blocks?.length) continue;
     let effectiveBlocks: Block[] = page.blocks;
@@ -83,6 +83,7 @@ export async function getSiteRoutes() {
     if (!listing) continue;
     const total = archiveSource({
       content_type: listing.content_type,
+      ...(listing.content_types ? { content_types: listing.content_types } : {}),
       sort_by: listing.sort_by,
       sort_order: listing.sort_order,
       filter_field: listing.filter_field,
@@ -133,13 +134,15 @@ export async function getSiteRoutes() {
   // first page the whole category; the list Page records the conflict.
   const categoryEntries: Array<{ params: { slug: string }; props: PageProps }> = [];
   const occupants = new Map([...pageRoutes, ...archiveRoutes, ...facetEntries].map(route => [route.params.slug ?? '', route.props.page]));
-  // A taxonomy's archive pages come from the first list over its field; later lists link to them.
+  // A taxonomy's archive pages come from the first list over a field linked
+  // to it, whichever content types that list shows; later lists link to them.
   const taxonomyArchives = new Set<string>();
+  const archiveSeo = rendersArchivePageSeo(routeSettings.render_version);
   for (const { page, listing, scope, ownRoute } of categoryListings) {
-    if (listing.settings.taxonomy) {
-      const key = `${listing.query.content_type}.${listing.settings.field}`;
-      if (taxonomyArchives.has(key)) continue;
-      taxonomyArchives.add(key);
+    const taxonomy = listing.settings.taxonomy;
+    if (taxonomy) {
+      if (taxonomyArchives.has(taxonomy.id)) continue;
+      taxonomyArchives.add(taxonomy.id);
     }
     const conflicts: CategoryConflict[] = [];
     const taken = new Set<string>();
@@ -161,8 +164,12 @@ export async function getSiteRoutes() {
         params: { slug: route.route },
         props: {
           // The list Page in its own layout, titled by the category. Its
-          // hreflang alternates name the list page, not this category.
-          page: { ...page, ...categoryPageMetadata(page, current), alternates: undefined },
+          // hreflang alternates name the list page, not this category. A
+          // term's archive page is its own canonical address (it does not
+          // inherit the list Page's canonical_url), and while no Page has the
+          // term it is noindex, so it stays out of search and the sitemap.
+          page: { ...page, ...categoryPageMetadata(page, current), alternates: undefined,
+            ...(taxonomy && archiveSeo ? { canonical_url: undefined, ...(route.count === 0 ? { noindex: true } : {}) } : {}) },
           breadcrumbs: [
             ...crumbs.map(crumb => ({ ...crumb, current: false })),
             { label: route.label, href: categoryUrl(listing.settings, scope.listing_url, route.slug, 1, routeSettings.trailing_slash ?? 'always'), current: true },
@@ -176,7 +183,7 @@ export async function getSiteRoutes() {
 
   const routes: Array<{ params: { slug: string | undefined }; props: PageProps }> = [...pageRoutes, ...archiveRoutes, ...facetEntries, ...categoryEntries];
   // Render version 37: a site with a taxonomy tells every route which term archives exist.
-  if (rendersTaxonomies(routeSettings.render_version) && routeTypes.some(type => taxonomyFields(type).length > 0)) {
+  if (rendersTaxonomies(routeSettings.render_version) && (taxonomies?.all.length ?? 0) > 0) {
     const archives = [...taxonomyArchives].sort();
     for (const route of routes) route.props.taxonomy_archives = archives;
   }

@@ -22,7 +22,7 @@ const menus = storedMenus.sort((a, b) => a.name.localeCompare(b.name) || a.id.lo
 // unpublished pages left out, as the editor's preview shows them.
 const linkable = menuPages(pages, definitions, settings?.trailing_slash);
 const renderVersion = resolveRenderVersion(settings?.render_version);
-const taxonomies = menuTaxonomyLookup(menuTaxonomies(definitions));
+const taxonomies = menuTaxonomyLookup(menuTaxonomies(settings), definitions);
 const taken = new Set(menus.flatMap((menu) => menu.locations ?? []));
 const freeLocations = MENU_LOCATIONS.filter((location) => !taken.has(location));
 // Locations another menu fills can be chosen too: the new menu takes them

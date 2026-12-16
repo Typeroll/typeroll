@@ -9,7 +9,8 @@ import { interactionText } from './interaction-text.js';
 import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
 import { applyTrailingSlash, type TrailingSlashPolicy } from './url-policy.js';
 import type { Block } from './types.js';
-import { TERM_BLOCK_FIELDS, rendersTaxonomies, termArchiveRoute, termArchiveUrl, termDescription, termHeading, termIdsOf, type FieldTaxonomy, type TaxonomyLookup, type TaxonomyTerm } from './taxonomy-terms.js';
+import { TERM_BLOCK_FIELDS, rendersTaxonomies, termArchiveRoute, termArchiveUrl, termDescription, termHeading, termIdsOf, type SiteTaxonomy, type TaxonomyIndex, type TaxonomyTerm } from './taxonomy-terms.js';
+import { listedContentTypes } from './page-source.js';
 
 type Values = Record<string, unknown>;
 const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
@@ -27,10 +28,17 @@ export interface CategoryListSettings {
   /** Order of the links, as a visitor filter on the field orders its choices. */
   order: 'alphabetical' | 'list';
   /**
-   * The field's taxonomy (render version 37): every term is a category, in
-   * term order, with its archive page at the taxonomy's archive_path.
+   * The taxonomy the field links to (render version 37): every term is a
+   * category, in term order, with its archive page at the taxonomy's
+   * archive_path.
    */
-  taxonomy?: FieldTaxonomy;
+  taxonomy?: SiteTaxonomy;
+  /**
+   * With a taxonomy: the field each listed content type links it from. A
+   * record's terms are read from its own type's field, so a list over
+   * videos, posts and press releases files each under the same terms.
+   */
+  taxonomy_fields?: Record<string, string>;
 }
 
 /**
@@ -38,7 +46,7 @@ export interface CategoryListSettings {
  * Only a list of the Pages of a content type other than ordinary pages, from
  * render version 37.
  */
-export function categoryListSettings(data: Values, renderVersion: number | undefined, taxonomies?: TaxonomyLookup): CategoryListSettings | null {
+export function categoryListSettings(data: Values, renderVersion: number | undefined, taxonomies?: TaxonomyIndex): CategoryListSettings | null {
   if (resolveRenderVersion(renderVersion) < CATEGORY_PAGES_RENDER_VERSION) return null;
   const field = text(data.category_field);
   const contentType = text(data.content_type);
@@ -48,8 +56,15 @@ export function categoryListSettings(data: Values, renderVersion: number | undef
   const filter = Array.isArray(data.visitor_filters)
     ? data.visitor_filters.find((row): row is Values => Boolean(row) && typeof row === 'object' && text((row as Values).field) === field)
     : undefined;
-  const taxonomy = taxonomies && rendersTaxonomies(renderVersion) ? taxonomies(contentType, field) : undefined;
-  return { field, segment, label: text(data.category_label) || text(filter?.label), allLabel: text(filter?.all_label), order: taxonomy || filter?.order === 'list' ? 'list' : 'alphabetical', ...(taxonomy ? { taxonomy } : {}) };
+  // The field of the list's (first) content type names the taxonomy; every
+  // listed type that links it contributes its own linked field.
+  const taxonomy = taxonomies && rendersTaxonomies(renderVersion) ? taxonomies.ofField(contentType, field) : undefined;
+  const taxonomyFields = taxonomy ? Object.fromEntries(listedContentTypes(data, renderVersion).flatMap(type => {
+    const linked = taxonomies!.fieldOf(type, taxonomy.id);
+    return linked ? [[type, linked] as const] : [];
+  })) : undefined;
+  return { field, segment, label: text(data.category_label) || text(filter?.label), allLabel: text(filter?.all_label), order: taxonomy || filter?.order === 'list' ? 'list' : 'alphabetical',
+    ...(taxonomy ? { taxonomy, taxonomy_fields: taxonomyFields } : {}) };
 }
 
 /**
@@ -86,8 +101,8 @@ export interface CategoryValue {
  * code-point order of the values, so a collision is resolved the same way
  * whatever the link order: the first keeps the slug, later ones get -2, -3…
  */
-export function categoryValues(items: Values[], settings: Pick<CategoryListSettings, 'field' | 'order' | 'taxonomy'>, pages: PageLookup | undefined, language?: unknown): { perItem: string[][]; values: CategoryValue[] } {
-  if (settings.taxonomy) return taxonomyCategoryValues(items, settings.field, settings.taxonomy);
+export function categoryValues(items: Values[], settings: Pick<CategoryListSettings, 'field' | 'order' | 'taxonomy' | 'taxonomy_fields'>, pages: PageLookup | undefined, language?: unknown): { perItem: string[][]; values: CategoryValue[] } {
+  if (settings.taxonomy) return taxonomyCategoryValues(items, settings.field, settings.taxonomy, settings.taxonomy_fields);
   const choices = listChoices(items, [{ field: settings.field, label: settings.field, control: 'select', allLabel: '' }], pages);
   const counts = new Map<string, number>();
   const perItem = choices.map(row => {
@@ -113,13 +128,17 @@ export function categoryValues(items: Values[], settings: Pick<CategoryListSetti
 /**
  * A taxonomy's categories: every term in term order, also those no record
  * has yet (their archive page lists nothing), keyed by term id. A record's
- * value that is no term makes no category.
+ * terms come from the field its content type links the taxonomy from
+ * (`fields`, by content type), else from `field`. A value that is no term
+ * makes no category.
  */
-function taxonomyCategoryValues(items: Values[], field: string, taxonomy: FieldTaxonomy): { perItem: string[][]; values: CategoryValue[] } {
+function taxonomyCategoryValues(items: Values[], field: string, taxonomy: SiteTaxonomy, fields?: Record<string, string>): { perItem: string[][]; values: CategoryValue[] } {
   const known = new Set(taxonomy.terms.map(term => term.id));
   const counts = new Map<string, number>();
   const perItem = items.map(item => {
-    const ids = [...new Set(termIdsOf(item[field]))].filter(id => known.has(id));
+    const own = fields && typeof item.content_type === 'string' ? fields[item.content_type] : undefined;
+    if (fields && !own) return [];
+    const ids = [...new Set(termIdsOf(item[own ?? field]))].filter(id => known.has(id));
     for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
     return ids;
   });
@@ -209,11 +228,15 @@ export function categoryCurrent(route: CategoryRoutePlan): CategoryCurrent {
   const current: CategoryCurrent = { value: route.value, label: route.label, slug: route.slug, page: route.page, count: route.count };
   if (route.term) {
     const description = termDescription(route.term);
-    current.term = { heading: termHeading(route.term), ...(route.term.intro ? { intro: route.term.intro } : {}),
+    current.term = { heading: termHeading(route.term),
       ...(route.term.seo_title ? { seo_title: route.term.seo_title } : {}), ...(description ? { seo_description: description } : {}) };
-    // The term's own content blocks belong to the archive's first page, so a
-    // numbered page does not repeat them (and does not change when they do).
-    if (route.page === 1) for (const key of TERM_BLOCK_FIELDS) if (route.term[key]?.length) current.term[key] = route.term[key];
+    // The term's intro and own content blocks belong to the archive's first
+    // page, so a numbered page does not repeat them (and does not change when
+    // they do).
+    if (route.page === 1) {
+      if (route.term.intro) current.term.intro = route.term.intro;
+      for (const key of TERM_BLOCK_FIELDS) if (route.term[key]?.length) current.term[key] = route.term[key];
+    }
   }
   return current;
 }

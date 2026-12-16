@@ -455,6 +455,12 @@ export const PART_SCOPE_ROOTS_RENDER_VERSION = 37;
 /** Render version from which a paginated list inside a composed block type gets its numbered pages (/page/N/), planned with the instance's props and show-if conditions as rendered (findPaginatedListing in render-blocks.ts). */
 export const COMPOSED_LIST_PAGES_RENDER_VERSION = 37;
 
+/** Render version from which a list of Pages can show several content types together (`content_types`), merged, sorted and paginated as one list (page-source.ts, render-blocks.ts). */
+export const MULTI_TYPE_LIST_RENDER_VERSION = 37;
+
+/** Render version from which a numbered archive page (/page/N/) gets its own title ("… – Page 2") and no meta description, and an empty term archive is noindex and left out of the sitemap (archive-seo.ts, SEOHead.astro, site-template routes.ts). */
+export const ARCHIVE_PAGE_SEO_RENDER_VERSION = 37;
+
 /** Render version from which a choice field's taxonomy renders: term archive pages at archive_path with the term's heading, intro and SEO texts, term links in field lists and `terms` menu items (taxonomy-terms.ts). */
 export const TAXONOMY_RENDER_VERSION = 37;
 

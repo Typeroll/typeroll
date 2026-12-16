@@ -80,7 +80,7 @@ export function conflictKind(message: string): 'stale' | 'location' {
 
 export default function MenuEditor({ siteId, menu, pages, takenLocations: initialTaken, canEdit, renderVersion, taxonomies = [] }: Props) {
   const taxonomyLookup = useMemo(() => menuTaxonomyLookup(taxonomies), [taxonomies]);
-  const taxonomyOf = (item: MenuItem) => taxonomies.find((entry) => entry.content_type === item.content_type && entry.field === item.field);
+  const taxonomyOf = (item: MenuItem) => taxonomies.find((entry) => entry.id === item.taxonomy);
   // Locations other menus fill; a save that moves one here drops it.
   const [takenLocations, setTakenLocations] = useState(initialTaken);
   const menuUrl = `/api/sites/${encodeURIComponent(siteId)}/menus/${encodeURIComponent(menu.id)}`;
@@ -139,7 +139,7 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
     if (item.type === 'page') return pagesById.get(item.page_id ?? '')?.title ?? 'Missing page';
     if (item.type === 'children') return `Children of ${pagesById.get(item.page_id ?? '')?.title ?? 'a missing page'}`;
     if (item.type === 'url') return item.href || 'Link';
-    if (item.type === 'terms') return `All ${taxonomyOf(item)?.label ?? `${item.content_type ?? ''} › ${item.field ?? ''}`}`;
+    if (item.type === 'terms') return `All ${taxonomyOf(item)?.label ?? item.taxonomy ?? ''}`;
     return 'Heading';
   };
 
@@ -559,10 +559,10 @@ function ItemFields({ id, item, pages, pagesById, label, taxonomies, onChange, o
       {item.type === 'terms' && (
         <div className="field">
           <label htmlFor={`${base}-taxonomy`}>Categories of</label>
-          <select id={`${base}-taxonomy`} value={`${item.content_type ?? ''}.${item.field ?? ''}`}
-            onChange={(event) => { const entry = taxonomies.find((candidate) => `${candidate.content_type}.${candidate.field}` === event.target.value); if (entry) onChange({ content_type: entry.content_type, field: entry.field }); }}>
-            {!taxonomies.some((entry) => entry.content_type === item.content_type && entry.field === item.field) && <option value={`${item.content_type ?? ''}.${item.field ?? ''}`}>A taxonomy that no longer exists</option>}
-            {taxonomies.map((entry) => <option key={`${entry.content_type}.${entry.field}`} value={`${entry.content_type}.${entry.field}`}>{entry.label}</option>)}
+          <select id={`${base}-taxonomy`} value={item.taxonomy ?? ''}
+            onChange={(event) => { const entry = taxonomies.find((candidate) => candidate.id === event.target.value); if (entry) onChange({ taxonomy: entry.id }); }}>
+            {!taxonomies.some((entry) => entry.id === item.taxonomy) && <option value={item.taxonomy ?? ''}>A taxonomy that no longer exists</option>}
+            {taxonomies.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
           </select>
           <span className="muted text-sm">Every term links to its archive page, in the terms' order. Add, rename or sort terms in the content type; the menu follows.</span>
         </div>
@@ -693,8 +693,8 @@ function AddPanel({ items, pages, linkedPages, labelOf, atLimit, onAdd, taxonomi
           <p className="muted text-sm">Lists every category or tag of a taxonomy, linked to its archive page, and keeps the list up to date when terms are added, renamed or sorted.</p>
           <ul className="menu-editor__results" aria-label="Taxonomies">
             {taxonomies.map((entry) => (
-              <li key={`${entry.content_type}.${entry.field}`}>
-                <button type="button" disabled={atLimit} onClick={() => onAdd({ type: 'terms', content_type: entry.content_type, field: entry.field }, parentId)}>
+              <li key={entry.id}>
+                <button type="button" disabled={atLimit} onClick={() => onAdd({ type: 'terms', taxonomy: entry.id }, parentId)}>
                   <strong>{entry.label}</strong> <span className="muted text-sm">{`${entry.taxonomy.terms.length} ${entry.taxonomy.terms.length === 1 ? 'term' : 'terms'}`}</span>
                 </button>
               </li>

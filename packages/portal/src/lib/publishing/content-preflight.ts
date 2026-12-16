@@ -1,10 +1,10 @@
-import { globalBlockRefs, liveListProblem, blockTreeError, cookieReopenLinkWarning, CORE_BLOCK_TYPES, findMenu, unknownSiteFieldReferences, unknownSnippetReferences, type SiteFieldGroup, isMenuNavigation, locationConflicts, resolveMenu, resolveRenderVersion, validateMenu, withGlobalBlockContent, globalBlockSourceFromPartials, taxonomyFields, TERM_BLOCK_FIELDS, type Block, type BlockType, type ContentType, type Menu, type MenuPage } from '@typeroll/shared';
+import { globalBlockRefs, liveListProblem, blockTreeError, cookieReopenLinkWarning, CORE_BLOCK_TYPES, findMenu, unknownSiteFieldReferences, unknownSnippetReferences, type SiteFieldGroup, isMenuNavigation, locationConflicts, resolveMenu, resolveRenderVersion, validateMenu, withGlobalBlockContent, globalBlockSourceFromPartials, siteTaxonomies, TERM_BLOCK_FIELDS, type Block, type BlockType, type ContentType, type Menu, type MenuPage } from '@typeroll/shared';
 import { projectPublicationBlocks, projectPublicationBlockTypes, projectPublicationSchema } from '../../../../../scripts/lib/publication-blocks.mjs';
 import { listBlocksUsedInHtml } from '../block-html-refs';
 import { ConnectionError } from './connections';
 
 type Document = { id: string; [key: string]: any };
-export interface ExportContent { pages: Document[]; partials: Document[]; menus?: Document[]; pageTemplates: Document[]; blockTypes: Document[]; contentTypes: Document[] }
+export interface ExportContent { pages: Document[]; partials: Document[]; menus?: Document[]; pageTemplates: Document[]; blockTypes: Document[]; contentTypes: Document[]; settings?: unknown }
 
 /** Pure export validation: no render, media copy, provider call or publication. */
 export function assertContentExportable(content: ExportContent): void {
@@ -60,14 +60,14 @@ export function assertContentExportable(content: ExportContent): void {
     try { projectPublicationBlocks(blocks, template ? [...definitions, { id: 'template_content_slot', schema: [] }] : definitions); }
     catch (error) { fail(path, error instanceof Error ? error.message : 'Invalid blocks'); }
   }
+  // A taxonomy term's own blocks (render version 37) are checked as a Page's blocks.
+  for (const taxonomy of siteTaxonomies(content.settings as never)) for (const term of taxonomy.terms) for (const key of TERM_BLOCK_FIELDS) {
+    if (!term[key]?.length) continue;
+    const path = `settings/taxonomies/${taxonomy.id}/terms/${term.id}/${key}`;
+    tree({ id: term.id, blocks: term[key] }, path);
+    globalBlockReferences({ id: term.id, blocks: term[key] }, path, false);
+  }
   for (const type of content.contentTypes) {
-    // A taxonomy term's own blocks (render version 37) are checked as a Page's blocks.
-    for (const field of taxonomyFields(type as ContentType)) for (const term of field.taxonomy.terms) for (const key of TERM_BLOCK_FIELDS) {
-      if (!term[key]?.length) continue;
-      const path = `content_types/${type.id}/fields/${field.name}/terms/${term.id}/${key}`;
-      tree({ id: term.id, blocks: term[key] }, path);
-      globalBlockReferences({ id: term.id, blocks: term[key] }, path, false);
-    }
     try { projectPublicationSchema(type.fields, definitions); }
     catch (error) { fail(`content_types/${type.id}`, error instanceof Error ? error.message : 'Invalid field schema.'); }
   }

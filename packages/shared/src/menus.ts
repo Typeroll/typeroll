@@ -8,7 +8,7 @@
  * See docs/plans/fonts-menus-fields-snippets-templates.md.
  */
 import { MENU_AUTO_ADD_PAGES_ONLY_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
-import { rendersTaxonomies, termArchiveUrl, type TaxonomyLookup } from './taxonomy-terms.js';
+import { rendersTaxonomies, termArchiveUrl, type TaxonomyIndex } from './taxonomy-terms.js';
 import type { TrailingSlashPolicy } from './url-policy.js';
 
 const escapeHtml = (value: unknown) => String(value ?? '')
@@ -23,9 +23,8 @@ export interface MenuItem {
   page_id?: string;
   /** `url`: an address, path or anchor. */
   href?: string;
-  /** `terms` (render version 37): the content type and choice field whose taxonomy terms are listed. */
-  content_type?: string;
-  field?: string;
+  /** `terms` (render version 37): the id of the site taxonomy whose terms are listed. */
+  taxonomy?: string;
   /** Overrides the page's title (`page`); required for `url` and `heading`. */
   label?: string;
   /** A short line under the label in wide submenus. */
@@ -90,16 +89,13 @@ export function validateMenu(input: unknown): { menu: Menu | null; errors: MenuV
       if (!label) add(`${path}.label`, 'Give the link a label');
     }
     if (type === 'heading' && !label) add(`${path}.label`, 'Give the heading a label');
-    if (type === 'terms') {
-      if (!String(entry.content_type ?? '').trim()) add(`${path}.content_type`, 'Choose the content type');
-      if (!String(entry.field ?? '').trim()) add(`${path}.field`, 'Choose the field that holds the categories');
-    }
+    if (type === 'terms' && !String(entry.taxonomy ?? '').trim()) add(`${path}.taxonomy`, 'Choose the taxonomy whose categories or tags to list');
     const children = Array.isArray(entry.children) ? entry.children : [];
     if (children.length && depth >= MAX_MENU_DEPTH) add(`${path}.children`, `Menus are at most ${MAX_MENU_DEPTH} levels deep`);
     if (children.length && type === 'children') add(`${path}.children`, 'A page-children item lists its pages by itself');
     if (children.length && type === 'terms') add(`${path}.children`, 'A terms item lists its terms by itself');
     const out: MenuItem = { id: itemId, type };
-    const keys: Array<'page_id' | 'href' | 'description' | 'icon' | 'link_rel' | 'content_type' | 'field'> = ['page_id', 'href', 'description', 'icon', 'link_rel', ...(type === 'terms' ? ['content_type', 'field'] as const : [])];
+    const keys: Array<'page_id' | 'href' | 'description' | 'icon' | 'link_rel' | 'taxonomy'> = ['page_id', 'href', 'description', 'icon', 'link_rel', ...(type === 'terms' ? ['taxonomy'] as const : [])];
     for (const key of keys)
       if (typeof entry[key] === 'string' && entry[key].trim()) out[key] = (entry[key] as string).trim();
     if (label) out.label = label;
@@ -147,9 +143,9 @@ export interface MenuPage {
 export interface ResolveMenuOptions {
   /** The site's render version; missing means 1 (see render-version.ts). */
   renderVersion?: unknown;
-  /** The content types' taxonomies, for `terms` items (render version 37). */
-  taxonomies?: TaxonomyLookup;
-  /** Which taxonomies have archive pages (`<content type>.<field>`, RenderContext.taxonomy_archives); absent: all. */
+  /** The site's taxonomies, for `terms` items (render version 37). */
+  taxonomies?: TaxonomyIndex;
+  /** Which taxonomies (ids) have archive pages (RenderContext.taxonomy_archives); absent: all. */
   taxonomyArchives?: string[];
   /** The site's trailing-slash policy for term addresses. */
   trailingSlash?: TrailingSlashPolicy;
@@ -209,10 +205,10 @@ export function resolveMenu(menu: Menu, pages: MenuPage[], currentPath: string, 
       resolved = { id: item.id, label: item.label, href: parent.path, current: normalizePath(parent.path) === current, current_ancestor: false, children: kids };
     } else if (item.type === 'terms') {
       // Every term of a taxonomy, linked to its archive page, in term order (render version 37).
-      const key = `${item.content_type ?? ''}.${item.field ?? ''}`;
-      const taxonomy = rendersTaxonomies(options.renderVersion) ? options.taxonomies?.(item.content_type ?? '', item.field ?? '') : undefined;
+      const key = item.taxonomy ?? '';
+      const taxonomy = rendersTaxonomies(options.renderVersion) ? options.taxonomies?.get(key) : undefined;
       if (!taxonomy || (options.taxonomyArchives && !options.taxonomyArchives.includes(key))) {
-        warnings.push(`Menu "${menu.name}": item ${item.id} lists the terms of ${key}, which ${taxonomy ? 'has no archive pages: no list of its Pages names the field as category_field' : 'is not a taxonomy field at this render version'}; it is left out.`);
+        warnings.push(`Menu "${menu.name}": item ${item.id} lists the terms of the taxonomy "${key}", which ${taxonomy ? 'has no archive pages: no list of Pages names a field linked to it as category_field' : 'does not exist at this render version'}; it is left out.`);
         return [];
       }
       const terms = taxonomy.terms.map((term): ResolvedMenuItem => {

@@ -8,7 +8,7 @@ import { pixels } from './presentation-fields.js';
 // with curated defaults — see `BlockType.expand_to`.
 
 import type { BlockType, FieldDefinition } from './types.js';
-import { blockOutputForVersion, CATEGORY_PAGES_RENDER_VERSION, EMPTY_BLOCKS_HIDDEN_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, LIST_MIN_ITEM_WIDTH_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, CATEGORY_PAGES_RENDER_VERSION, MULTI_TYPE_LIST_RENDER_VERSION, EMPTY_BLOCKS_HIDDEN_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, LIST_MIN_ITEM_WIDTH_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION } from './render-version.js';
 import { LIST_LIVE_FIELD } from './live-list.js';
 import { LIST_DATE_FIELDS, LIST_FILTER_FIELDS } from './list-view.js';
 import { CAROUSEL_RUNTIME, CAROUSEL_RUNTIME_V14 } from './block-media.js';
@@ -34,12 +34,19 @@ const LIST_FILTER_VALUES_FIELDS: FieldDefinition[] = [
 ];
 
 /**
+ * Render version 37: a list of Pages shows the Pages of several content types
+ * together, merged, sorted and paginated as one list (page-source.ts).
+ */
+const LIST_CONTENT_TYPES_FIELD: FieldDefinition = { name: 'content_types', type: 'list_simple', label: 'Also list these content types', min_render_version: MULTI_TYPE_LIST_RENDER_VERSION,
+  help: 'Content type ids whose Pages this list shows too, merged with the content type above and sorted and paginated together (newest first by publication date unless they share a default sort or a sort field is set). Items show the fields they share, such as title, address, date, excerpt and image; {{item.content_type_label}} names each item\'s type.' };
+
+/**
  * Render version 37: a list of Pages gives each value of one field a page of
  * its own and links to them (category-pages.ts, docs/plans/category-pages.md).
  */
 const LIST_CATEGORY_FIELDS: FieldDefinition[] = [
   { name: 'category_field', type: 'text', label: 'Category pages for field', min_render_version: CATEGORY_PAGES_RENDER_VERSION,
-    help: 'Each value of this field gets a page of its own, at the list page\'s address followed by the field and the value (/news/topic/events/), with only the Pages that have it, paginated like the list. The list links to them. Use a reference, choice or text field of the content type; a reference uses the referenced Page\'s slug and title.' },
+    help: 'Each value of this field gets a page of its own, at the list page\'s address followed by the field and the value (/news/topic/events/), with only the Pages that have it, paginated like the list. The list links to them. Use a reference, choice or text field of the content type; a reference uses the referenced Page\'s slug and title. A field linked to a site taxonomy gives each of its terms an archive page at the taxonomy\'s address instead, listing the Pages of every listed content type that links the taxonomy.' },
   { name: 'category_path', type: 'text', label: 'Address segment of the category pages', min_render_version: CATEGORY_PAGES_RENDER_VERSION,
     help: 'The part of the address between the list page and the value. Empty: the field name (topic, service-area).' },
   { name: 'category_label', type: 'text', label: 'Label of the category links', min_render_version: CATEGORY_PAGES_RENDER_VERSION,
@@ -104,6 +111,7 @@ const repeater: BlockType = {
       // array of objects without caring about the shape.
       fields: [] },
     { name: 'content_type', type: 'content_type_ref', label: 'Content type (empty = all types)' },
+    LIST_CONTENT_TYPES_FIELD,
     { name: 'field', type: 'text', label: 'Related Page reference field' },
     { name: 'page_ids', type: 'page_ref_list', label: 'Selected Pages (optional, in order)' },
     { name: 'exclude_current', type: 'boolean', label: 'Exclude current Page', default: false },
@@ -510,6 +518,7 @@ const collectionList: BlockType = {
   },
   schema: [
     { name: 'content_type', type: 'content_type_ref', label: 'Content type', required: true },
+    LIST_CONTENT_TYPES_FIELD,
     { name: 'limit', type: 'number', label: 'Max items', default: 12 },
     // The repeater's archive pagination, offered here so the editor shows it.
     { name: 'paginate', type: 'number', label: 'Items per page (archive)', min: 1 },

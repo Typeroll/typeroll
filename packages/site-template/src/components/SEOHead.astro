@@ -1,6 +1,6 @@
 ---
 import type { BreadcrumbItem, ContentType, Page, PostalAddress, SiteSettings } from '@typeroll/shared';
-import { socialMetadata, resolveAlternates, pageRobots, schemaDate, shareImageType, isSocialImageType, breadcrumbJsonLd as buildBreadcrumbJsonLd } from '@typeroll/shared';
+import { socialMetadata, resolveAlternates, pageRobots, schemaDate, shareImageType, isSocialImageType, breadcrumbJsonLd as buildBreadcrumbJsonLd, archivePageTitle, rendersArchivePageSeo } from '@typeroll/shared';
 import { isVersionRobotsBlocked, urlFor } from '../lib/content';
 import { markdownPathFor } from '../lib/agent-pages';
 
@@ -25,9 +25,16 @@ interface Props {
    * notices when the image changes.
    */
   mediaByUrl?: { get(url: string): { width?: number; height?: number; mime_type?: string; alt?: string } | undefined };
+  /**
+   * A numbered archive page (/page/N/, N from 2). From render version 37 its
+   * title names the page ("Sport – Page 2") and it has no meta description:
+   * page 1 carries the description, so the pages are not duplicates.
+   */
+  archivePage?: number;
 }
 
-const { page, contentType, settings, extraJsonLd, breadcrumbs = [], mediaByUrl } = Astro.props;
+const { page, contentType, settings, extraJsonLd, breadcrumbs = [], mediaByUrl, archivePage } = Astro.props;
+const numberedPage = archivePage && archivePage > 1 && rendersArchivePageSeo(settings.render_version) ? archivePage : undefined;
 const publishedDate = schemaDate(page.date_published);
 const modifiedDate = schemaDate(page.date_updated);
 
@@ -35,7 +42,7 @@ const isHome = Astro.url.pathname === '/';
 const isArticle = page.kind === 'article';
 
 const title = (() => {
-  const base = page.seo_title || page.title;
+  const base = archivePageTitle(page.seo_title || page.title, numberedPage, page.language || settings.language, settings.render_version);
   if (!settings.default_seo_suffix || page.append_seo_suffix === false) return base;
   return base.endsWith(settings.default_seo_suffix) ? base : `${base}${settings.default_seo_suffix}`;
 })();
@@ -210,7 +217,7 @@ const articleJsonLd = articleSchema();
 const breadcrumbJsonLd = breadcrumbSchema();
 ---
 <title>{title}</title>
-<meta name="description" content={description} />
+{numberedPage ? null : <meta name="description" content={description} />}
 <meta name="robots" content={robots} />
 <link rel="canonical" href={canonical} />
 {alternates.map((a) => (

@@ -19,7 +19,7 @@ import {
   paths,
   sortRedirectsForEmit,
   rendersTaxonomies,
-  taxonomyFields,
+  siteTaxonomies,
   termArchiveUrl,
   TERM_BLOCK_FIELDS,
 } from '@typeroll/shared';
@@ -207,9 +207,9 @@ export function linkReport(content: LinkContent, options: { includeLinks?: boole
     sources.push({ label: `template:${template.id}`, parts: [{ value: template.blocks, field: 'blocks' }], basePath: '/', live: usedTemplates.has(template.id) });
   }
   // A taxonomy term's own blocks show on its archive page from render version 37; their links resolve from there.
-  for (const type of contentTypes) for (const field of taxonomyFields(type)) for (const term of field.taxonomy.terms) {
+  for (const taxonomy of siteTaxonomies(settings)) for (const term of taxonomy.terms) {
     const parts = TERM_BLOCK_FIELDS.filter(key => term[key]?.length).map(key => ({ value: term[key], field: key }));
-    if (parts.length) sources.push({ label: `term:${type.id}.${field.name}.${term.id}`, parts, basePath: termArchiveUrl(field.taxonomy, term.slug, 1, trailingSlash), live: rendersTaxonomies(settings?.render_version) });
+    if (parts.length) sources.push({ label: `term:${taxonomy.id}.${term.id}`, parts, basePath: termArchiveUrl(taxonomy, term.slug, 1, trailingSlash), live: rendersTaxonomies(settings?.render_version) });
   }
   // Menu addresses are checked like any other href; page items below.
   for (const menu of menus) sources.push({ label: `menu:${menu.id}`, parts: [{ value: urlItems(menu.items), field: 'items' }], basePath: '/', live: true });

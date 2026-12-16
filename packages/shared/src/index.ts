@@ -53,6 +53,7 @@ export * from './page-refs.js';
 export * from './taxonomy.js';
 export * from './category-pages.js';
 export * from './taxonomy-terms.js';
+export * from './archive-seo.js';
 export * from './consent-scripts.js';
 export * from './cookie-consent.js';
 export * from './consent-embed.js';

@@ -27,6 +27,7 @@ import type {
 } from '@typeroll/shared';
 import { isDemoSite, markPlannedLinks, withPlannedLinksScript } from '@typeroll/shared';
 import { plannedLinkTarget, siteRouteIndex } from './internal-link-check';
+import { archiveHostsFrom } from './taxonomy-archives';
 import { vstore } from './version-store';
 import { siteSnippets } from './publishing/publication-snippets';
 import {
@@ -51,9 +52,10 @@ import {
   categoryTermBlocks,
   categoryValues,
   planCategoryRoutes,
-  taxonomyFields,
   termArchiveRoute,
-  taxonomyLookup,
+  siteTaxonomies,
+  archivePageTitle,
+  rendersArchivePageSeo,
   defaultSiteSettings,
   resolveRenderVersion,
   languageDirection,
@@ -187,10 +189,11 @@ export interface PreviewOptions {
   /**
    * Render version 37: render the page as the archive page of this taxonomy
    * term (page N of it), as the build generates it from the page's list over
-   * the field: the term's heading, intro and own blocks. The page renders
-   * nothing (null) when its list does not make that archive page.
+   * a field linked to the taxonomy: the term's heading, intro and own blocks.
+   * The page renders nothing (null) when its list does not make that
+   * archive page.
    */
-  categoryTerm?: { content_type: string; field: string; term_id: string; page: number };
+  categoryTerm?: { taxonomy: string; term_id: string; page: number };
   /** App-derived data for this version, computed as its next publication
    *  would (lib/publishing/preview-derivation). `dataUrl` serves the dataset
    *  as {{site.derived_data_url}}. Absent: derived listings render empty. */
@@ -310,7 +313,7 @@ async function renderPreviewDocument(
 
   // Pre-load collection items so collection-backed repeaters work in
   // preview the same way they do at build time.
-  const pageSource = createPageSource(contentTypes, previewPages, settings.trailing_slash ?? 'always', { includeDrafts: opts.draftsInLists === true });
+  const pageSource = createPageSource(contentTypes, previewPages, settings.trailing_slash ?? 'always', { includeDrafts: opts.draftsInLists === true, taxonomies: siteTaxonomies(settings) });
   // Site menus for Navigation links blocks that show one (render version 15).
   const menuSource = { menus };
   // The version's site fields: values as {{site.fields.*}}, definitions for core/site_field formats.
@@ -418,13 +421,14 @@ async function renderPreviewDocument(
     if (opts.categoryTerm) {
       const term = opts.categoryTerm;
       const settingsOfList = categoryListing?.settings;
-      if (!categoryListing || !renderCtx.category || !settingsOfList?.taxonomy || categoryListing.query.content_type !== term.content_type || settingsOfList.field !== term.field) return null;
+      if (!categoryListing || !renderCtx.category || settingsOfList?.taxonomy?.id !== term.taxonomy) return null;
       const { values } = categoryValues(pageSource(categoryListing.query), settingsOfList, pageSource);
       const route = planCategoryRoutes('', settingsOfList, values.filter(value => value.value === term.term_id), categoryListing.per_page).find(candidate => candidate.page === term.page);
       if (!route) return null;
       renderCtx.category = { ...renderCtx.category, current: categoryCurrent(route) };
       const metadata = categoryPageMetadata(page, renderCtx.category);
-      page = { ...page, ...metadata };
+      // As published: the term's own address is canonical, and an empty term is noindex (site-template routes.ts).
+      page = { ...page, ...metadata, ...(rendersArchivePageSeo(renderVersion) ? { canonical_url: undefined, ...(route.count === 0 ? { noindex: true } : {}) } : {}) };
       renderCtx.page = { ...renderCtx.page, ...metadata };
     }
     // A numbered page exists when the build plans it (site-template routes.ts):
@@ -435,7 +439,7 @@ async function renderPreviewDocument(
       const listing = findPaginatedListing(composedBlocks, blockRegistry, renderVersion, plan)
         ?? (categoryListing && categoryListing.per_page > 0 && shownBlocks !== composedBlocks ? findPaginatedListing(shownBlocks, blockRegistry, renderVersion, plan) : null);
       const total = listing ? pageSource({
-        content_type: listing.content_type, sort_by: listing.sort_by, sort_order: listing.sort_order,
+        content_type: listing.content_type, ...(listing.content_types ? { content_types: listing.content_types } : {}), sort_by: listing.sort_by, sort_order: listing.sort_order,
         filter_field: listing.filter_field, filter_value: listing.filter_value, filter_values: listing.filter_values,
       }).length : 0;
       if (!listing || pageNum > Math.ceil(total / listing.per_page)) return null;
@@ -535,6 +539,7 @@ async function renderPreviewDocument(
   const scriptLayout = (html: string) => opts.allowScripts === true ? html : withScriptEnhancedLayout(html);
   const documentHtml = buildHtml({
     page,
+    archivePage: pageNum ?? (opts.categoryTerm && opts.categoryTerm.page > 1 ? opts.categoryTerm.page : undefined),
     versionId,
     settings,
     fonts,
@@ -651,7 +656,7 @@ export async function renderBlockTypePreview(
   const globalBlockSource = globalBlockSourceFromPartials(partials.filter(p => p.kind === 'free'));
   const contentTypes = await vstore.contentTypes(orgId, siteId, versionId);
   const pages = await vstore.pages(orgId, siteId, versionId);
-  const pageSource = createPageSource(contentTypes, pages, settings.trailing_slash ?? 'always');
+  const pageSource = createPageSource(contentTypes, pages, settings.trailing_slash ?? 'always', { taxonomies: siteTaxonomies(settings) });
   const menuSource = { menus: await vstore.menus(orgId, siteId, versionId) };
   const siteFields = await vstore.siteFields(orgId, siteId, versionId);
   const live = await previewLiveContent(orgId, siteId);
@@ -735,38 +740,28 @@ async function renderPreviewBySlugUncached(
     if (listPage) return renderPreview(orgId, siteId, listPage.id, versionId, { ...opts, pageNum: Number(numbered[2]) }, { pages: loadedPages, types: loadedTypes });
   }
 
-  // Render version 37: a taxonomy term's archive page (/news/{term}/ and its
-  // /page/N/) is the first published list Page over the field showing the
-  // term, as the build plans it (site-template routes.ts).
-  const archive = termArchiveFor(loadedTypes, slugPath);
+  // Render version 37: a taxonomy term's archive page (/topics/{term}/ and
+  // its /page/N/) is the first published list Page over a field linked to the
+  // taxonomy, showing the term, as the build plans it (site-template routes.ts).
+  const settings = await vstore.settings(orgId, siteId, versionId);
+  const archive = termArchiveFor(siteTaxonomies(settings), slugPath);
   if (archive) {
-    const [templates, partials, blockTypes, settings] = await Promise.all([
-      vstore.pageTemplates(orgId, siteId, versionId), vstore.partials(orgId, siteId, versionId), vstore.blockTypes(orgId, siteId, versionId), vstore.settings(orgId, siteId, versionId),
+    const [templates, partials, blockTypes] = await Promise.all([
+      vstore.pageTemplates(orgId, siteId, versionId), vstore.partials(orgId, siteId, versionId), vstore.blockTypes(orgId, siteId, versionId),
     ]);
-    const renderVersion = resolveRenderVersion(opts.renderVersion ?? settings?.render_version);
-    const registry = buildCoreBlockRegistry();
-    for (const type of blockTypes) registry.set(type.id, type);
-    const globalBlocks = globalBlockSourceFromPartials(partials.filter(partial => partial.kind === 'free'));
-    const taxonomies = taxonomyLookup(loadedTypes);
-    for (const page of pages) {
-      if ((page.status !== 'published' && page.status !== 'unlisted') || page.content_mode !== 'blocks' || !page.blocks?.length) continue;
-      const template = page.template ? templates.find(candidate => candidate.id === page.template) : undefined;
-      const blocks = inlineGlobalBlocks(template?.blocks?.length ? composePageWithTemplate(template.blocks, page.blocks) : page.blocks, globalBlocks);
-      const listing = findCategoryListing(blocks, registry, renderVersion, page.id, taxonomies);
-      if (!listing?.settings.taxonomy || listing.query.content_type !== archive.content_type || listing.settings.field !== archive.field) continue;
-      return renderPreview(orgId, siteId, page.id, versionId, { ...opts, categoryTerm: archive }, { pages: loadedPages, types: loadedTypes });
-    }
+    const host = archiveHostsFrom({ pages: loadedPages, types: loadedTypes, templates, partials, blockTypes, settings, renderVersion: opts.renderVersion }).get(archive.taxonomy);
+    if (host) return renderPreview(orgId, siteId, host.page.id, versionId, { ...opts, categoryTerm: archive }, { pages: loadedPages, types: loadedTypes });
   }
   return null;
 }
 
 /** The taxonomy term whose archive address (or one of its numbered pages) a path is. */
-function termArchiveFor(types: ReadonlyArray<import('@typeroll/shared').ContentType>, slugPath: string): NonNullable<PreviewOptions['categoryTerm']> | null {
+function termArchiveFor(taxonomies: ReadonlyArray<import('@typeroll/shared').SiteTaxonomy>, slugPath: string): NonNullable<PreviewOptions['categoryTerm']> | null {
   const numbered = /^(.*)\/page\/([1-9]\d{0,5})$/.exec(slugPath);
-  for (const type of types) for (const field of taxonomyFields(type)) for (const term of field.taxonomy.terms) {
-    const route = termArchiveRoute(field.taxonomy, term.slug);
+  for (const taxonomy of taxonomies) for (const term of taxonomy.terms) {
+    const route = termArchiveRoute(taxonomy, term.slug);
     const page = route === slugPath ? 1 : numbered && numbered[1] === route && Number(numbered[2]) >= 2 ? Number(numbered[2]) : 0;
-    if (page) return { content_type: type.id, field: field.name, term_id: term.id, page };
+    if (page) return { taxonomy: taxonomy.id, term_id: term.id, page };
   }
   return null;
 }
@@ -791,8 +786,8 @@ interface BannerArgs {
  * preview drifts from the live site (an agent setting default_seo_suffix and
  * checking the preview would conclude the setting is broken).
  */
-function composePageTitle(page: Page, settings: SiteSettings): string {
-  const base = page.seo_title || page.title;
+function composePageTitle(page: Page, settings: SiteSettings, archivePage?: number): string {
+  const base = archivePageTitle(page.seo_title || page.title, archivePage, page.language || settings.language, settings.render_version);
   if (!settings.default_seo_suffix || page.append_seo_suffix === false) return base;
   return base.endsWith(settings.default_seo_suffix) ? base : `${base}${settings.default_seo_suffix}`;
 }
@@ -831,6 +826,8 @@ function buildHtml(args: {
   banner: BannerArgs | null;
   /** The page's identity contract on `<body>`, the same attributes the published build writes. */
   bodyAttributes?: Record<string, string>;
+  /** A numbered archive page (/page/N/): from render version 37 titled with its number and without a meta description, as published. */
+  archivePage?: number;
 }): string {
   const { page, settings, headerHtml, footerHtml, bodyHtml, blocksBody, blockCss, blockJs, allowScripts, editorCanvasId, editorCanvasParentOrigin, editorCanvasInteractive, extensionRuntime, editorExtensionRuntime, hideExtensionPlaceholders, previewNavigationBridge, embedHelp, cookieConsentHtml, consentPreset, robotsBlocked, banner } = args;
   const direction = languageDirection(page.language || settings.language || 'en');
@@ -839,6 +836,7 @@ function buildHtml(args: {
   const renderVersion = resolveRenderVersion(settings.render_version);
   const layered = usesCascadeLayers(renderVersion);
   const robots = pageRobots(page, settings, robotsBlocked);
+  const numberedPage = args.archivePage && args.archivePage > 1 && rendersArchivePageSeo(settings.render_version) ? args.archivePage : undefined;
 
   // Head CSS mirrors the published page (site-template BaseLayout): theme
   // tokens, content well, webfont fallback, block CSS, site and page CSS, then
@@ -850,8 +848,8 @@ function buildHtml(args: {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>${escapeHtml(composePageTitle(page, settings))}</title>
-<meta name="description" content="${escapeAttr(page.seo_description || settings.default_meta_description || settings.tagline || '')}" />
+<title>${escapeHtml(composePageTitle(page, settings, numberedPage))}</title>
+${numberedPage ? '' : `<meta name="description" content="${escapeAttr(page.seo_description || settings.default_meta_description || settings.tagline || '')}" />`}
 <meta name="robots" content="${robots}" />
 ${args.seoHead ?? ''}
 ${settings.favicon ? `<link rel="icon" href="${escapeAttr(settings.favicon)}" />` : ''}

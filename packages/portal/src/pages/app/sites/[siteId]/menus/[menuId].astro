@@ -36,5 +36,5 @@ for (const other of menus) if (other.id !== menu.id) for (const location of othe
       <p class="muted text-sm">Menu <code style="font-family: var(--font-mono);">{menu.id}</code></p>
     </div>
   </div>
-  <MenuEditor client:load siteId={siteId} menu={menu} pages={editorPages} takenLocations={takenLocations} canEdit={ctx.permission !== 'read'} renderVersion={resolveRenderVersion(settings?.render_version)} taxonomies={menuTaxonomies(definitions)} />
+  <MenuEditor client:load siteId={siteId} menu={menu} pages={editorPages} takenLocations={takenLocations} canEdit={ctx.permission !== 'read'} renderVersion={resolveRenderVersion(settings?.render_version)} taxonomies={menuTaxonomies(settings)} />
 </AppLayout>

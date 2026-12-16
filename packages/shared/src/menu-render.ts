@@ -9,7 +9,7 @@ import { linkTargetAttributes } from './link-attributes.js';
 import { renderIconHtml } from './icons.js';
 import { uiText } from './ui-text.js';
 import type { Block } from './types.js';
-import type { TaxonomyLookup } from './taxonomy-terms.js';
+import type { TaxonomyIndex } from './taxonomy-terms.js';
 import type { TrailingSlashPolicy } from './url-policy.js';
 
 /** The menus a render can show, with what they need to know about pages. */
@@ -26,7 +26,7 @@ export interface MenuSource {
   onWarning?: (message: string) => void;
 }
 
-type PageSource = ((config: Record<string, never>) => Record<string, unknown>[]) & { taxonomy?: TaxonomyLookup };
+type PageSource = ((config: Record<string, never>) => Record<string, unknown>[]) & { taxonomy?: TaxonomyIndex };
 
 const text = (value: unknown) => typeof value === 'string' ? value : '';
 
@@ -102,7 +102,7 @@ export function renderMenuNavigation(
   }
   const pages = source?.pages ? source.pages() : menuPagesFromSource(options.pageSource);
   const resolved = resolveMenu(menu, pages, options.currentPath, { renderVersion: options.renderVersion,
-    // `terms` items (render version 37) list a taxonomy's terms from the content types.
+    // `terms` items (render version 37) list a site taxonomy's terms.
     taxonomies: options.pageSource?.taxonomy, taxonomyArchives: options.taxonomyArchives, trailingSlash: options.trailingSlash });
   for (const warning of resolved.warnings) source?.onWarning?.(warning);
   const display = submenuDisplay(block.data?.submenus, block.data?.direction);

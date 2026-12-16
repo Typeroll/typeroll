@@ -18,7 +18,8 @@ import { CONSENT_EMBED_CSS, consentEmbedHtml, consentEmbedScript, isConsentGated
 import { EMBED_FALLBACK_RUNTIME, embedFallbackHtml, embedRootAttributes, hasEmbedFallback } from './embed-fallback.js';
 import { datedItems, filterOptions, initiallyShown, listChoices, listItemAttributes, listView, LIST_VIEW_CSS, LIST_VIEW_RUNTIME, sectionOfEmptyList, usesListView, wrapListView, type ListView } from './list-view.js';
 import { CATEGORY_PAGES_CSS, categoryBindingValues, categoryListSettings, categoryUrl, categoryValues, renderCategoryIntro, renderCategoryNav, usesCategoryPages, type CategoryListSettings, type CategoryScope } from './category-pages.js';
-import { rendersTaxonomies, type TaxonomyLookup } from './taxonomy-terms.js';
+import { rendersTaxonomies, type TaxonomyIndex } from './taxonomy-terms.js';
+import { listedContentTypes } from './page-source.js';
 import { dependsOnPage, isLiveList, liveListAddress, liveListHash, liveListKey, LIVE_LIST_RUNTIME, MAX_LIVE_ITEMS, type RenderedLiveList } from './live-list.js';
 import { shareButtonsHtml, sharedPageUrl } from './share-blocks.js';
 import { backgroundMedia, backgroundVideoPauseButton, backgroundVideoSound, effectAssets, hoverZoom, insertAfterFirstTag, lightboxAttributes, motionAttributes, textOverMedia, type EffectContext } from './block-effects.js';
@@ -160,8 +161,8 @@ export interface RenderContext {
    */
   category?: CategoryScope;
   /**
-   * Render version 37: the taxonomies (`<content type>.<field>`) whose term
-   * archive pages this publication generates. Set by the SSG on every route
+   * Render version 37: the taxonomies (their ids) whose term archive pages
+   * this publication generates. Set by the SSG on every route
    * of a site with a taxonomy; field lists and `terms` menu items link only
    * to these. Without it (previews) every taxonomy counts as generated.
    */
@@ -236,11 +237,15 @@ export interface RenderBlocksOptions {
     order_by_filter_values?: boolean;
     pinned_ids?: string[];
     exclude_id?: string;
+    /** Render version 37: the Pages of several content types, merged (page-source.ts). */
+    content_types?: string[];
   }) => Record<string, unknown>[]) & {
     /** The choices of a content type's choice field in their defined order (createPageSource). */
     choiceOrder?: (contentType: string, field: string) => string[] | undefined;
-    /** The taxonomy of a content type's choice field (createPageSource; render version 37). */
-    taxonomy?: TaxonomyLookup;
+    /** The site's taxonomies and the fields that link them (createPageSource; render version 37). */
+    taxonomy?: TaxonomyIndex;
+    /** A content type's singular label (createPageSource), for lists over several content types. */
+    contentTypeLabel?: (contentType: string) => string | undefined;
   };
   /**
    * Forms 2.0: resolver for core/form blocks. Receives the block's form_id
@@ -1237,7 +1242,9 @@ function renderRepeater(
   let view = listView(viewData, { language, site: options.context?.site as { time_zone?: unknown; language?: unknown } | undefined, now: options.now, paginated: sourceType === 'pages' && typeof data.paginate === 'number' && data.paginate > 0 });
   // A live list is the same wherever it is shown, and only the main version has live files.
   // A list with category pages shows what the publication planned (render version 37).
-  if (view?.live && (categories || (options.context?.facet?.filters?.length && !data.filter_field) || options.context?.site?.live_lists === false
+  // Render version 37: a list over several content types (content_types) shows what the publication planned.
+  const listedTypes = sourceType === 'pages' ? listedContentTypes(data, options.renderVersion) : [];
+  if (view?.live && (categories || listedTypes.length > 1 || (options.context?.facet?.filters?.length && !data.filter_field) || options.context?.site?.live_lists === false
     || dependsOnPage(itemTemplate ?? [itemBlockType.template, itemBlockType.composition]))) view = { ...view, live: false };
   // Resolve items: static array from data, or external collection source.
   let items: Record<string, unknown>[] = [];
@@ -1286,6 +1293,7 @@ function renderRepeater(
     if (childrenOf) filterValue = String(pageId);
     items = options.pageSource({
       content_type: String(data.content_type ?? ''),
+      ...(listedTypes.length > 1 ? { content_types: listedTypes } : {}),
       ids: Array.isArray(data.page_ids) && data.page_ids.length ? refIds(data.page_ids) : undefined,
       exclude_id: data.exclude_current === true ? String(options.context?.page?.id ?? '') : undefined,
       // paginate supersedes limit: the archive owns the full item list and
@@ -1301,6 +1309,12 @@ function renderRepeater(
       ...(filterValues && !childrenOf && filterField === data.filter_field ? { filter_values: filterValues, ...(data.order_by_filter_values === true ? { order_by_filter_values: true } : {}) } : {}),
       pinned_ids: Array.isArray(data.pinned_ids) ? (data.pinned_ids as string[]) : undefined,
     });
+    // Several content types in one list: each item also names its type's
+    // label ({{item.content_type_label}}), for cards that show it.
+    if (listedTypes.length > 1) {
+      const label = options.pageSource.contentTypeLabel;
+      items = items.map(item => ({ ...item, content_type_label: label?.(String(item.content_type ?? '')) ?? String(item.content_type ?? '') }));
+    }
     // A combination page carries more than one filter; apply the remainder
     // in-process rather than widening the source contract for a rare shape.
     for (const extra of (options.context?.facet?.filters ?? []).slice(1)) {
@@ -3510,6 +3524,8 @@ function listFilterValues(data: Record<string, unknown>, renderVersion: number |
  *  generation needs from a page's block tree. */
 export interface PaginatedListing {
   content_type: string;
+  /** Render version 37: every content type the list shows, when it shows several. */
+  content_types?: string[];
   per_page: number;
   sort_by?: string;
   sort_order?: 'asc' | 'desc';
@@ -3560,8 +3576,10 @@ export function findPaginatedListing(
 /** A list's pagination for route planning, from its (expanded) data; null when it does not paginate Pages. */
 function paginatedListingFrom(data: Record<string, unknown>, renderVersion: number | undefined): PaginatedListing | null {
   if (data.source_type !== 'pages' || typeof data.paginate !== 'number' || !(data.paginate > 0) || !data.content_type) return null;
+  const types = listedContentTypes(data, renderVersion);
   return {
     content_type: String(data.content_type),
+    ...(types.length > 1 ? { content_types: types } : {}),
     per_page: Math.floor(data.paginate),
     sort_by: typeof data.sort_by === 'string' ? data.sort_by : undefined,
     sort_order: data.sort_order === 'asc' || data.sort_order === 'desc' ? data.sort_order : undefined,
@@ -3652,8 +3670,8 @@ export function findCategoryListing(
   registry: RenderBlocksOptions['registry'],
   renderVersion?: number,
   pageId?: string,
-  /** The content types' taxonomies: a list over a taxonomy field plans its terms' archive pages. */
-  taxonomies?: TaxonomyLookup,
+  /** The site's taxonomies: a list over a field linked to one plans its terms' archive pages. */
+  taxonomies?: TaxonomyIndex,
 ): CategoryListing | null {
   if (resolveRenderVersion(renderVersion) < CATEGORY_PAGES_RENDER_VERSION) return null;
   for (const b of blocks) {
@@ -3665,12 +3683,14 @@ export function findCategoryListing(
     if (data && settings) {
       const filterField = typeof data.filter_field === 'string' && data.filter_field ? data.filter_field : undefined;
       const filterValues = filterField ? listFilterValues(data, renderVersion) : undefined;
+      const types = listedContentTypes(data, renderVersion);
       return {
         block_id: b.id,
         settings,
         per_page: typeof data.paginate === 'number' && data.paginate > 0 ? Math.floor(data.paginate) : 0,
         query: {
           content_type: String(data.content_type),
+          ...(types.length > 1 ? { content_types: types } : {}),
           ids: Array.isArray(data.page_ids) && data.page_ids.length ? refIds(data.page_ids) : undefined,
           exclude_id: data.exclude_current === true && pageId ? pageId : undefined,
           sort_by: typeof data.sort_by === 'string' ? data.sort_by : undefined,

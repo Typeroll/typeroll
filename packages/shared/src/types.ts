@@ -474,6 +474,12 @@ export interface Site {
 // ─── Site Settings ───────────────────────────────────────────────────────
 
 export interface SiteSettings {
+  /**
+   * The site's taxonomies (render version 37): categories and tags that the
+   * choice fields of several content types link to. Written only by the
+   * taxonomy endpoints and tools, never by a settings save.
+   */
+  taxonomies?: import('./taxonomy-terms.js').SiteTaxonomy[];
   /** Site-specific agent guidance; read live, never an authorization grant. */
   agent_instructions?: string;
   /** Public Extension settings follow the site version; secrets and grants remain site-wide. */
@@ -1339,12 +1345,13 @@ export interface FieldDefinition {
    * remain the corresponding option so labels can be localized safely. */
   option_labels?: string[];
   /**
-   * Content type `select` and `multiselect` fields: a taxonomy (categories or
-   * tags) whose terms the field's values are. `options` and `option_labels`
-   * then mirror the terms. Managed with the taxonomy endpoints and tools
-   * (taxonomy-terms.ts).
+   * Content type `select` and `multiselect` fields (render version 37): the
+   * id of the site taxonomy (`SiteSettings.taxonomies`) whose terms the
+   * field's values are. `options` and `option_labels` then mirror the terms.
+   * Linked and unlinked with the taxonomy endpoints and tools
+   * (taxonomy-terms.ts), which keep the mirror current.
    */
-  taxonomy?: import('./taxonomy-terms.js').FieldTaxonomy;
+  taxonomy?: string;
   fields?: FieldDefinition[];
   /** Help text shown under the field in the editor. */
   help?: string;
