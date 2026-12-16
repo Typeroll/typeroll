@@ -27,6 +27,7 @@ import { customerDeployError, customerDeployWarnings, customerPhase, customerPla
 import { DeployErrorView, VerificationNoticeView } from './DeployErrorView';
 import { NO_PUBLISH_TEXT, RETRY_LABEL, RETRY_TITLE, UPLOAD_MISMATCH_TEXT, UPLOAD_RETRY_TEXT, VERIFICATION_RETRY_TEXT, uploadMismatch, uploadRecoveryText, uploadedPartsText, usePublicationRetry } from './publicationRetry';
 import { PublicationLinkWarnings } from './PublicationLinkWarnings';
+import { PublicationReceiptView } from './PublicationReceiptView';
 
 export interface StatusOption {
   value: string;
@@ -543,6 +544,7 @@ export default function PublishMenu({
               {warnings.technical.length > 0 && <details className="pmenu__tech"><summary>Technical details</summary>{warnings.technical.map((line, index) => <p key={index}>{line}</p>)}</details>}
             </details>; })()}
             <PublicationLinkWarnings siteId={siteId} warnings={job?.link_warnings} total={job?.link_warnings_total} />
+            <PublicationReceiptView siteId={siteId} className="pmenu__hint" receipt={job?.publication_receipt} />
             {job?.seo_report && <details className="pmenu__hint pmenu__validation">
               <summary>Publication checks: {job.seo_report.error_count} errors · {job.seo_report.warning_count} editorial warnings</summary>
               <p>{job.seo_report.checked_pages} built pages checked. Editorial warnings need review; no content was rewritten.</p>

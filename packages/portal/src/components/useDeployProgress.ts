@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CacheRecovery } from '../lib/publishing/cache-recovery';
 import type { DeployJob } from '@typeroll/shared';
+import type { PublicationReceipt } from '../lib/publishing/publication-receipt';
 
 export interface UploadRecovery { kept: boolean; parts: number; files: number; uploaded_parts: number; uploading_again: boolean; upload_retries: number; message: string }
 
@@ -19,6 +20,8 @@ export interface DeployProgress {
   link_warnings?: DeployJob['link_warnings'];
   link_warnings_total?: DeployJob['link_warnings_total'];
   pages_cache_retention?: DeployJob['pages_cache_retention'];
+  /** What a succeeded publication verified and what remains for a reviewer (lib/publishing/publication-receipt.ts). */
+  publication_receipt?: PublicationReceipt | null;
   id?: string;
   status: 'queued' | 'running' | 'succeeded' | 'failed';
   phase?: string;
