@@ -472,6 +472,13 @@ element (a heading's eyebrow, a button's link, a card's surface through
 `style_id`), that field chooses the part's style on one block. This table is
 checked against the block definitions in the test suite.
 
+The parts of Breadcrumbs, Page author, Site logo and Page featured image take
+part styles from render version 37 (Core 0.3.132). Their root element is named
+differently from the type (`data-block="breadcrumbs"`, `"page-author"`,
+`"site-logo"`, and the featured image's `data-template-block`), so on render
+version 36 and earlier a part style chosen for them matches nothing and the
+page looks as if none were chosen.
+
 ### Choose a style for a part on one block
 
 In the editor: select the block, then **Appearance → Part styles**. Through MCP
