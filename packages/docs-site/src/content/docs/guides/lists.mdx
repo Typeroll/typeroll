@@ -142,8 +142,11 @@ list with `category_path`. The first such list over the taxonomy makes the
 archive pages; later lists link to them. If the list shows several content
 types, each one that links the taxonomy adds its Pages with the term, so one
 archive lists news, videos and press releases together. A term's page is titled
-by its heading, shows its intro (first page only) in
-`<div class="tr-list-category-intro">` and uses its SEO title and description;
+by its heading, shows its intro (first page only) as a Text block in
+`<div class="tr-list-category-intro">` just above the term's own blocks and
+the category links, and uses its SEO title and description. A term no Page has
+yet shows the list's empty-state message, or "Nothing here yet." in the
+page's language;
 `{{category.heading}}`, `{{category.intro}}` and `{{category.description}}`
 bind them. A term archive is always its own canonical address, and one whose
 term no published Page has is `noindex` and left out of the sitemap.
@@ -184,7 +187,9 @@ further content type ids, merged with `content_type`:
   publication date (`date_published`, descending).
 - Items show the fields the types share, such as title, address, dates,
   excerpt and image. `{{item.content_type_label}}` gives each item its content
-  type's singular name, for a label such as "Video" on the card.
+  type's singular name, for a label such as "Video" on the card. Post cards
+  show it before the date by default; turn off **Show each item's content
+  type** (`show_content_type: false`) to hide it.
 - [Update without publishing](#update-without-publishing) is off for such a
   list: it shows what the publication built.
 - `category_field` and `filter_field` read the field of that name in each

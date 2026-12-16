@@ -112,6 +112,12 @@ row still wins. Multiselect values show in term order. A taxonomy without
 archive pages is shown unlinked. Before render version 37 the field renders as
 before (label from `option_labels`, no link).
 
+A binding of a linked field shown as text, `{{item.category}}` or
+`{{page.category}}` in a heading, text or button (render version 37), shows
+the term's label; tags show their labels in term order, separated by commas.
+Conditions (`show_if`) and structured bindings still compare and pass the
+stored ids. Before render version 37 a binding shows the stored id.
+
 A route template using a linked field (`/news/{category}/{slug}`) still uses
 the stored id.
 
@@ -125,8 +131,10 @@ may show several content types (`content_types`, below): each listed type
 that links T contributes its own linked field, so a shared taxonomy's archive
 shows the items of every listed type that have the term. For that list:
 
-- every term is a category, in term order, also terms no Page has yet (their
-  page shows an empty list): a new category has a page at once;
+- every term is a category, in term order, also terms no Page has yet: a new
+  category has a page at once. Its list shows the list's own empty-state
+  message (`empty_state`), else "Nothing here yet." in the page's language
+  (`<p class="tr-list-empty-term">`);
 - addresses are `archive_path` with the slug (`/topics/sport/`,
   `/topics/sport/page/2/`), not `<list>/<segment>/<slug>/`; `category_path`
   is not used;
@@ -160,7 +168,10 @@ including the pagination of composed lists.
   else `date_published` descending.
 - **Items** show the fields they share (title, address, dates, excerpt,
   image). Each item also has `{{item.content_type_label}}`: its content type's
-  singular label (the id when there is none).
+  singular label (the id when there is none). A `core/post_card` item shows
+  it at the start of its meta row (`<span class="block-postcard-type">`),
+  unless the list sets `show_content_type: false` (**Show each item's content
+  type**). Lists of one content type are unchanged.
 - **Live lists** are off for a list over several types; it renders what the
   publication planned.
 - `category_field` names a field of the first type (`content_type`); with a
@@ -176,9 +187,12 @@ On a term's archive page the list Page renders with:
   Page's SEO title, else `<list title>: <label>`;
 - meta description = the term's SEO description, else the intro's first
   paragraph, else as for category pages;
-- on the first page only, the term's intro, escaped, as paragraphs in
-  `<div class="tr-list-category-intro">` after the category links, and the
-  term's own blocks (below);
+- on the first page only, the term's intro, escaped, as the paragraphs of a
+  Text block (`core/prose`) in `<div class="tr-list-category-intro">`, and
+  the term's own blocks (below). The page then reads: the heading (from the
+  list Page), the intro, `blocks_before`, the category links, the list,
+  `blocks_after`. The intro and blocks sit where the list sits, as siblings
+  in its container, so the container's block spacing separates them;
 - bindings `{{category.heading}}`, `{{category.intro}}` and
   `{{category.description}}` besides `label`, `slug`, `value`, `count`, `page`.
 
@@ -201,8 +215,8 @@ Page's and stays shared. A term may also carry its own content blocks:
   select values among their options (`invalidSelectValues`, a value the stored
   blocks hold stays), ids assigned with `ensureBlockIds`. Limits as above.
   Empty lists are not stored.
-- **Placement.** On a term's archive page the renderer puts `blocks_before`
-  just before and `blocks_after` just after the block that makes the archive
+- **Placement.** On a term's archive page the renderer puts the intro and
+  `blocks_before` just before and `blocks_after` just after the block that makes the archive
   (`RenderContext.category.block_id`), in the same container, wherever the
   list sits (page, template, global block). They render with the page's
   context, so `{{category.*}}` binds, and with a context whose term has no
@@ -312,8 +326,10 @@ portal's `/api/sites/{site}/`.
 | Menu item | menus API, item type `terms` | `update_menu`, `add_menu_item` | Menu editor › Categories |
 
 Deleting a term that saved Pages or working copies of any linked content type
-use is refused (409 `term_in_use`, listing them): give them another term
-first.
+use is refused (409 `term_in_use`, listing them). The message follows the
+linked fields: for tags (multiselect) "Remove the tag from them first", for
+categories (select) "Give them another category first", and both when the
+taxonomy is linked from both kinds.
 
 ## Out of scope
 

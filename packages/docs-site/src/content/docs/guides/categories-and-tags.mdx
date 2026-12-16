@@ -121,8 +121,9 @@ page:
 ```
 
 The publication then builds an archive page for **every** category at the
-archive address, also for a category no Page has yet (its page shows an empty
-list), with `/topics/sport/page/2/` and on for further pages. Each archive
+archive address, also for a category no Page has yet (its page says "Nothing
+here yet." in the site's language, or the list's own **Empty-state
+message**), with `/topics/sport/page/2/` and on for further pages. Each archive
 page uses the list Page's own layout and its list shows only that category's
 Pages. The list also shows links to all Pages and to each category, in the
 categories' order.
@@ -154,7 +155,9 @@ the list show both types with **Also list these content types**
 
 `/topics/sport/` now lists the news and the videos about sport, merged, sorted
 and paginated together. Each listed type contributes its own field linked to
-the taxonomy, whatever it is called. See
+the taxonomy, whatever it is called. Each card names its content type (such
+as Video) before the date; turn off **Show each item's content type** to hide
+it. See
 [Lists over several content types](../lists/#lists-over-several-content-types).
 
 ### 5. Show the category on each Page
@@ -168,6 +171,14 @@ with the field shows the category's name, linked to its archive page:
 
 No `item_links` are needed. A row's own `item_links` entry still wins for that
 value. Tags show in the order of the taxonomy.
+
+A heading, text or button bound to the field, such as `{{page.topic}}` or
+`{{item.topic}}` on a card, shows the category's name too (tags separated by
+commas), not its stored id. Conditions still compare the stored id.
+
+In the portal, **Create a template that shows Topics** in the content type
+editor makes such a template: the page title, the Page's content, then a field
+list with the field.
 
 ### 6. A menu item with every category
 
@@ -224,8 +235,9 @@ and how many Pages use it, counting every linked content type.
   numbered pages, to the new ones, whichever content types use the category.
   See [Search engines](#search-engines).
 - **Heading, intro and SEO.** The archive page's main heading is the
-  category's heading, else its name. The intro is shown above the list on the
-  first page; a blank line starts a new paragraph. The SEO title and
+  category's heading, else its name. The intro is shown on the first page
+  where the list sits, above the category's own content and the category
+  links; a blank line starts a new paragraph. The SEO title and
   description are the archive page's; without them the title is "News: Sport"
   (the list Page's title and the name) and the description the intro's first
   paragraph.
@@ -245,7 +257,8 @@ and how many Pages use it, counting every linked content type.
 - **Delete a category.** Only a category that no Page of any linked content
   type uses can be deleted, counting saved Pages and unsaved changes.
   Otherwise the portal lists the Pages, and the API refuses with 409
-  `term_in_use`: give those Pages another category first. The deleted
+  `term_in_use`: give those Pages another category first, or for tags remove
+  the tag from them. The deleted
   category's address then redirects to the list Page.
 - **Unlink a field.** The field becomes a plain choice field again with the
   categories as its choices; no Page value changes. That type's Pages leave the

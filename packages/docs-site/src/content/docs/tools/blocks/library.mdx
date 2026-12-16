@@ -621,7 +621,8 @@ show only upcoming or past records (`date_condition`), hide their section when
 empty (`hide_section_when_empty`) and update without a publication
 (`live_updates`). From render version 37 they can also list the Pages of
 several content types together (`content_types`, merged with `content_type`;
-each item gets `{{item.content_type_label}}`), and `category_field` gives each
+each item gets `{{item.content_type_label}}`, which post cards show before
+the date unless `show_content_type` is `false`), and `category_field` gives each
 category or tag its own archive page. See
 [Lists, filters and events](../../../guides/lists/).
 

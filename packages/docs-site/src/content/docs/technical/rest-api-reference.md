@@ -5234,7 +5234,7 @@ Rename a term, change its address (slug) or edit its heading, intro, SEO texts o
 
 Permission: `write`
 
-Delete a term no Page uses. A term that saved Pages or working copies of any linked content type still have is refused (409 term_in_use, listing them): give those Pages another term first. Its archive address (and numbered pages) then redirects (301) to the list Page that made the archive pages, or to the archive root when a Page has that address; the result reports the redirects.
+Delete a term no Page uses. A term that saved Pages or working copies of any linked content type still have is refused (409 term_in_use, listing them): remove the tag from those Pages, or give them another category, first. Its archive address (and numbered pages) then redirects (301) to the list Page that made the archive pages, or to the archive root when a Page has that address; the result reports the redirects.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |

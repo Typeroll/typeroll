@@ -148,10 +148,11 @@ On a term's archive page the list Page renders with:
 - the bindings `{{category.heading}}`, `{{category.intro}}` and
   `{{category.description}}` (the meta description), besides `label`, `slug`,
   `value` (the term id), `count` and `page`;
-- on the archive's **first page only**, the intro, escaped, as paragraphs in
-  `<div class="tr-list-category-intro">` after the category links, and the
-  term's `blocks_before` just above the list block that makes the archive and
-  its `blocks_after` just below it, in the same container as the list. The
+- on the archive's **first page only**, the intro, escaped, as the paragraphs
+  of a Text block in `<div class="tr-list-category-intro">`, then the term's
+  `blocks_before`, just above the list block that makes the archive (and its
+  category links), and its `blocks_after` just below it, in the same
+  container as the list. The
   blocks render as a Page's blocks do, with styles, parts, media, links and
   the `{{category.*}}` bindings. Numbered pages, the list page itself and
   other terms' pages do not show them. The rest of the page is the list Page's
@@ -333,7 +334,7 @@ update_taxonomy_term taxonomy="topics" term_id="sport"
 Deletes a term no Page uses. A term that saved Pages or working copies of any
 linked content type have is refused with 409 `term_in_use` and
 `details: { pages: [{ page_id, title, content_type, status, working_copy? }], total }`:
-give those Pages another term first. Returns `{ deleted, taxonomy, redirects }`
+remove the tag from those Pages, or give them another category, first. Returns `{ deleted, taxonomy, redirects }`
 with the [redirects](#redirects) from its archive address.
 
 ## `reorder_taxonomy_terms`
