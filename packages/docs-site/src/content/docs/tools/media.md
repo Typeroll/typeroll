@@ -586,6 +586,17 @@ publication, from the image in Organization storage, so the response says
 still in draft storage gets its variants after it moves to Organization
 storage. Non-image files are skipped.
 
+From render version 37 (Core 0.3.131), the image set as the site logo (the
+`logo` setting, or the image a Site logo block in the header or footer sets)
+also gets logo variants 80, 160 and 240 pixels wide in WebP and AVIF, only those
+narrower than the image. They are published next to the logo as
+`<name>.logo-l1.w<width>.<hash>.webp`/`.avif` with one receipt, and the site
+logo's `srcset` lists them beside the ordinary variants, so a logo shown 40 to
+60 pixels tall no longer downloads a 320 pixel or wider file. The ordinary
+variants and their recipe are unchanged, so no other image is prepared again.
+A page lists only logo variants its publication prepared and verified; without
+them the logo keeps its earlier markup. Animated logos and SVG logos get none.
+
 ## `suggest_alt_text_context`
 
 Returns what an agent needs to write alt text for one image: the image URL, a
@@ -620,8 +631,8 @@ Deletes a media item by `media_id`, and everything it left behind:
 - its stored original and its prepared image variants (an original that another
   media record still uses, because the same file was imported twice, is kept);
 - every published copy in the organization's public R2 bucket: the file, its
-  `.v2.` and `.v3.` `<width>.<hash>.webp`/`.avif` variants, their receipts and
-  share copies,
+  `.v2.` and `.v3.` `<width>.<hash>.webp`/`.avif` variants, their receipts,
+  share copies and logo variants,
   at every media host address a publication served it from, and the copies a
   build that served the file from the website host itself wrote into the
   bucket (`media/<media_id>/media/<name>`, from Core 0.3.109);

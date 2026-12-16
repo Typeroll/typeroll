@@ -6,11 +6,14 @@
 // answers 409 { error, code: 'slug_in_use' | 'path_in_use', details: { page_id, path } }.
 // Only a title-derived slug is numbered; the 201 then carries
 // warnings: [{ code: 'slug_adjusted', requested, slug, path, conflicting_page_id }].
+// The 201 also lists what a publication will refuse in the written content
+// (validation_issues: malformed links and linked images without a name, with
+// validation_issues_total beyond 100); the page is created regardless.
 
 import type { APIRoute } from 'astro';
 import { pageSort, comparePageValues, pageContentValues, pageExcerpt, invalidFieldValuesBody, invalidSelectValues, DEFAULT_CONTENT_TYPE, type Page } from '@typeroll/shared';
 import { siteBlockRegistry } from '../../../../../../lib/block-write-warnings';
-import { writtenLinkIssues } from '../../../../../../lib/internal-link-check';
+import { writtenValidationIssues } from '../../../../../../lib/written-validation';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
 import { vstore } from '../../../../../../lib/version-store';
 import { createPage } from '../../../../../../lib/page-create';
@@ -145,8 +148,8 @@ export const POST: APIRoute = async ({ request, params }) => {
   try {
     const result = await createPage(ctx, input, body.write_mode === 'import' ? 'import' : authority.actor, `api-key:${ctx.keyPrefix}`);
     // Malformed links are stored as written and reported; an error-severity one will refuse publication until fixed.
-    const linkIssues = writtenLinkIssues(result.page, input);
-    return apiResponse(ctx, { ...result, page: { ...projectPage(result.page, true), url: await pageAddress(ctx, result.page) }, ...(linkIssues.length ? { validation_issues: linkIssues } : {}) }, 201, body);
+    const written = writtenValidationIssues(result.page, input);
+    return apiResponse(ctx, { ...result, page: { ...projectPage(result.page, true), url: await pageAddress(ctx, result.page) }, ...written }, 201, body);
   } catch (error) {
     if (error instanceof WorkingCopyError) return apiError(error.message, error.status, ctx, error);
     throw error;

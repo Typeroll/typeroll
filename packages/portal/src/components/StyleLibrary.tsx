@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { announceSaved } from './saved-notice';
-import type { BlockType, BreakpointWidths, SiteColors, SiteStyle, StyleBorder, StyleBreakpoint, StyleProps, StyleShadow, StyleTarget } from '@typeroll/shared';
+import type { BlockType, BreakpointWidths, SiteColors, SiteStyle, StyleBorder, StyleBreakpoint, StyleProps, StyleShadow, StyleSurfaceColors, StyleTarget } from '@typeroll/shared';
 import {
+  BUTTON_SURFACE_COLORS_RENDER_VERSION,
   COLOR_TOKENS,
   STYLE_BREAKPOINTS,
   STYLE_ELEMENT_ROLES,
@@ -9,10 +10,14 @@ import {
   STYLE_TARGETS,
   blockPartIndex,
   breakpointPreviewWidth,
+  buttonSurfaceColors,
+  buttonSurfaceWarnings,
+  isButtonStyle,
   ownColorNames,
   siteStyleLibraryErrors,
   siteStylesCss,
   styleContrastReport,
+  surfaceToneOf,
   validateSiteStyle,
 } from '@typeroll/shared';
 import { describeFontValue, effectiveRoleFamilies, fontRoleChoices, previewFontStack, type SiteFonts } from './font-picker-model';
@@ -87,7 +92,13 @@ const SAMPLE_IMAGE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http:
 const isElementRole = (style: SiteStyle) => (STYLE_ELEMENT_ROLES as readonly string[]).includes(style.role ?? '');
 const slugify = (name: string) => name.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').replace(/^(\d)/, 's-$1').slice(0, 48) || 'style';
 
-function sampleMarkup(style: SiteStyle): string {
+/** A palette colour that is a dark surface, to preview a button style on (render version 37); a near-black band without one. */
+export function darkPreviewSurface(colors: SiteColors, renderVersion: number): string {
+  const token = (['secondary', 'text', 'primary', 'accent'] as const).find(name => surfaceToneOf(name, colors, renderVersion) === 'dark');
+  return token ? `var(--color-${token})` : '#111827';
+}
+
+function sampleMarkup(style: SiteStyle, darkSurface?: string): string {
   const cls = `s-${style.id}`;
   switch (style.role) {
     case 'body': return '<p>Body text sets the reading size and rhythm of the whole site. A second sentence shows how lines wrap.</p>';
@@ -97,7 +108,7 @@ function sampleMarkup(style: SiteStyle): string {
   const target = style.targets[0] ?? 'text';
   if (target === 'heading') return `<h2 class="${cls}">Heading with this style</h2>`;
   if (target === 'list') return `<ul class="${cls}"><li>First item</li><li>Second item</li></ul>`;
-  if (target === 'button') return `<p><a class="${cls}" href="#">Button label</a></p>`;
+  if (target === 'button') return `<p><a class="${cls}" href="#">Button label</a></p>${darkSurface ? `<div data-surface="dark" style="background:${darkSurface};padding:12px 16px;margin-top:12px"><a class="${cls}" href="#">Button on a dark surface</a></div>` : ''}`;
   if (target === 'link') return `<p>Text with <a class="${cls}" href="#">a link in this style</a> inside it.</p>`;
   if (target === 'image') return `<p><img class="${cls}" src="${SAMPLE_IMAGE}" alt="Sample image" width="320" height="160"></p>`;
   if (target === 'container') return `<section class="${cls}"><h2>Section heading</h2><p>Section content.</p></section>`;
@@ -130,13 +141,14 @@ export default function StyleLibrary({ siteId, initialStyles, colors, breakpoint
     const { style, errors: shape } = validateSiteStyle(draft, { colorNames: ownColorNames(colors as unknown as Record<string, unknown>, renderVersion) });
     if (!style) return [shape, []];
     const report = styleContrastReport(style, colors, { renderVersion });
-    return [[...draftPartErrors(style, styles, blockParts, isNew), ...report.errors], report.warnings];
+    return [[...draftPartErrors(style, styles, blockParts, isNew), ...report.errors], [...report.warnings, ...buttonSurfaceWarnings(style, colors, renderVersion)]];
   }, [draft, colors, renderVersion, styles, blockParts, isNew]);
 
   const previewDoc = useMemo(() => {
     if (!draft?.id) return '';
     const css = siteStylesCss([draft], { breakpoints, colors, renderVersion });
-    return `<!doctype html><html><head><meta name="viewport" content="width=device-width">${fontHead}<style>${baseCss}</style><style>${css}</style><style>body{margin:0;padding:16px}</style></head><body><main class="page-content">${sampleMarkup(draft)}</main></body></html>`;
+    const dark = renderVersion >= BUTTON_SURFACE_COLORS_RENDER_VERSION && isButtonStyle(draft) ? darkPreviewSurface(colors, renderVersion) : undefined;
+    return `<!doctype html><html><head><meta name="viewport" content="width=device-width">${fontHead}<style>${baseCss}</style><style>${css}</style><style>body{margin:0;padding:16px}</style></head><body><main class="page-content">${sampleMarkup(draft, dark)}</main></body></html>`;
   }, [draft, baseCss, breakpoints, colors, renderVersion, fontHead]);
 
   const previewWidth = tab === 'base' ? 390 : breakpointPreviewWidth(tab, breakpoints);
@@ -281,6 +293,10 @@ export default function StyleLibrary({ siteId, initialStyles, colors, breakpoint
 
           <PropsEditor props={props} inherited={inherited} disabled={!canEdit} onChange={setProp} fontContext={{ siteId, fonts, language, renderVersion, files: fontFiles }} />
 
+          {isButtonStyle(draft) && (
+            <DarkSurfaceFields draft={draft} colors={colors} renderVersion={renderVersion} disabled={!canEdit} onChange={on_dark => setDraft({ ...draft, on_dark })} />
+          )}
+
           {liveErrors.length > 0 && <ul role="alert" style={{ margin: 0, color: 'var(--color-danger)' }}>{liveErrors.map(e => <li key={e}>{e}</li>)}</ul>}
           {liveWarnings.length > 0 && <ul role="status" style={{ margin: 0 }}>{liveWarnings.map(w => <li key={w}>{w}</li>)}</ul>}
 
@@ -325,7 +341,44 @@ function withRemovals(before: SiteStyle | undefined, after: SiteStyle): Record<s
   return {
     name: after.name, targets: after.targets, description: after.description ?? null, css: after.css ?? null,
     base: layer(before?.base, after.base), at, hover: after.hover ?? null, visited: after.visited ?? null, parts: after.parts ?? null,
+    on_dark: after.on_dark ? layer(before?.on_dark as StyleProps | undefined, after.on_dark as StyleProps) : null,
   };
+}
+
+/** The style's `on_dark` after setting one colour; undefined when none is left. */
+export function setSurfaceColor(set: StyleSurfaceColors | undefined, key: keyof StyleSurfaceColors, value: string | undefined): StyleSurfaceColors | undefined {
+  const next: StyleSurfaceColors = { ...set };
+  if (value === undefined || value === '') delete next[key]; else next[key] = value;
+  return Object.keys(next).length ? next : undefined;
+}
+
+const SURFACE_FIELDS: Array<[keyof StyleSurfaceColors, string]> = [['background', 'Background'], ['color', 'Text colour'], ['hover_background', 'Hover background'], ['hover_color', 'Hover text colour']];
+
+/**
+ * A button style's colours on dark surfaces (render version 37). An empty
+ * field uses the derived colour, shown as its placeholder; derived colours
+ * always reach 4.5:1.
+ */
+function DarkSurfaceFields({ draft, colors, renderVersion, disabled, onChange }: {
+  draft: SiteStyle; colors: SiteColors; renderVersion: number; disabled: boolean;
+  onChange: (value: StyleSurfaceColors | undefined) => void;
+}) {
+  const derived = buttonSurfaceColors({ ...draft, on_dark: undefined }, colors, renderVersion);
+  return (
+    <fieldset className="stack" style={{ gap: '.5rem', border: 0, padding: 0, margin: 0 }} aria-describedby="style-on-dark-help">
+      <legend className="text-sm" style={{ fontWeight: 500, marginBottom: '.25rem' }}>On dark surfaces</legend>
+      <p id="style-on-dark-help" className="muted text-sm" style={{ margin: 0 }}>
+        Colours for this button on a dark section or container. The colours above are for light surfaces. Leave a field empty for an automatic colour that reads (4.5:1) and changes on hover.
+        {renderVersion < BUTTON_SURFACE_COLORS_RENDER_VERSION && ` They apply from render version ${BUTTON_SURFACE_COLORS_RENDER_VERSION}; this site renders with version ${renderVersion}.`}
+      </p>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: '.75rem' }}>
+        {SURFACE_FIELDS.map(([key, label]) => (
+          <ColorField key={key} label={`${label} on dark`} value={draft.on_dark?.[key]} emptyLabel={derived ? `Automatic (${derived[key]})` : 'Automatic'} disabled={disabled}
+            onChange={value => onChange(setSurfaceColor(draft.on_dark, key, value))} />
+        ))}
+      </div>
+    </fieldset>
+  );
 }
 
 interface FontContext { siteId: string; fonts?: SiteFonts; language?: string; renderVersion: number; files: SiteFontFile[] | null }
@@ -463,13 +516,13 @@ function BorderFields({ value, inherited, disabled, onChange }: {
   </>;
 }
 
-function ColorField({ label, value, inherited, disabled, onChange }: { label: string; value?: string; inherited?: string; disabled: boolean; onChange: (v: string | undefined) => void }) {
+function ColorField({ label, value, inherited, emptyLabel, disabled, onChange }: { label: string; value?: string; inherited?: string; emptyLabel?: string; disabled: boolean; onChange: (v: string | undefined) => void }) {
   const isToken = !value || (COLOR_TOKENS as readonly string[]).includes(value);
   return (
     <div className="field">
       <label>{label}</label>
       <select aria-label={label} value={isToken ? value ?? '' : 'custom'} disabled={disabled} onChange={e => onChange(e.target.value === 'custom' ? '#000000' : e.target.value || undefined)}>
-        <option value="">{inherited ? `Inherit (${inherited})` : 'Default'}</option>
+        <option value="">{emptyLabel ?? (inherited ? `Inherit (${inherited})` : 'Default')}</option>
         {COLOR_TOKENS.map(token => <option key={token} value={token}>{token.replace('_', ' ')}</option>)}
         <option value="custom">Custom…</option>
       </select>

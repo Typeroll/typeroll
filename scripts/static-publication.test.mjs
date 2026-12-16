@@ -8,6 +8,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRenderPlan } from '../packages/site-template/src/lib/publication-render-cache.mjs';
 import { projectStaticPublication, createStaticPublicationProject, sealPublicationProject } from './lib/static-publication.mjs';
+import { publicationBuildHarness } from './lib/publication-build-harness.mjs';
+import { createHash } from 'node:crypto';
 
 function input() {
   return {
@@ -334,6 +336,9 @@ test('generated projects contain real renderer source, no Firebase dependency an
   assert.ok(manifest.files['packages/site-template/src/pages/[...slug].astro']);
   assert.ok(manifest.files['scripts/source/bundle-blocks.ts']);
   assert.ok(manifest.files['scripts/source/search-index.ts']);
+  // Shared stylesheets (render version 37) are written by the frozen postprocess from frozen shared code.
+  assert.ok(manifest.files['packages/shared/src/shared-stylesheets.ts']);
+  assert.match(await fs.readFile(path.join(destination, 'scripts/postprocess.ts'), 'utf8'), /await writeSharedStylesheets\(dist\)/);
   assert.ok(manifest.files['publication.json']);
   assert.equal(sealed.files, Object.keys(manifest.files).length);
   await assert.rejects(createStaticPublicationProject(projectStaticPublication(input(), identity), destination), { code: 'EEXIST' });
@@ -833,4 +838,69 @@ test('frozen publication image sitemap groups typed Page and block images at res
     assert.ok(groups.some(group => group.includes('<loc>https://example.invalid/explicit/nested/</loc>')));
     assert.ok(!/private.jpg|\/excluded\/|\/unlisted\/|\/draft\//.test(xml));
   }
+});
+
+test('render version 37 publishes shared platform CSS as content-hashed stylesheets; version 36 keeps it inline', { timeout: 300_000 }, async t => {
+  const { build } = await import('esbuild');
+  const source = await build({ entryPoints: [fileURLToPath(new URL('../packages/shared/src/core-blocks.ts', import.meta.url))], bundle: true, platform: 'node', format: 'esm', write: false });
+  const { CORE_BLOCK_TYPES } = await import(`data:text/javascript;base64,${Buffer.from(source.outputFiles[0].text).toString('base64')}`);
+  const site = renderVersion => {
+    const value = input();
+    value.settings.render_version = renderVersion;
+    value.settings.styles = [{ id: 'lead', name: 'Lead', role: 'lead', targets: ['text'], base: { size: '1.25rem' } }];
+    const page = (id, slug, blocks) => ({ id, slug, title: id, seo_description: `${id} page`, status: 'published', content_mode: 'blocks', blocks });
+    value.pages = [
+      page('home', '', [{ id: 'intro', type: 'core/section', data: { width: 'normal' }, children: [
+        { id: 'title', type: 'core/heading', data: { text: 'Shared stylesheets', level: 'h1' } },
+        { id: 'own', type: 'core/prose', data: { html: '<p>Home</p>' }, style_overrides: { custom_css: '[data-block-id="own"] { color: rebeccapurple; }' } },
+      ] }]),
+      page('about', 'about', [{ id: 'about-text', type: 'core/prose', data: { html: '<p>About</p>' } }]),
+    ];
+    value.partials = [{ id: 'header', name: 'Header', kind: 'header', status: 'published', content_mode: 'blocks', blocks: [{ id: 'nav', type: 'core/navigation_links', data: { links: [{ label: 'Home', url: '/' }, { label: 'About', url: '/about/' }] } }] }];
+    return projectStaticPublication(value, { ...identity, coreBlockTypes: CORE_BLOCK_TYPES });
+  };
+  const sheets = html => [...html.matchAll(/<link rel="stylesheet" href="(\/_astro\/typeroll-([a-z-]+)\.([a-f0-9]{16})\.css)">/g)].map(([, href, name, hash]) => ({ href, name, hash }));
+
+  const harness = await publicationBuildHarness(site(37)); t.after(harness.cleanup);
+  const dist = path.join(harness.destination, 'dist');
+  const check = async () => {
+    const home = await fs.readFile(path.join(dist, 'index.html'), 'utf8'), about = await fs.readFile(path.join(dist, 'about/index.html'), 'utf8');
+    for (const html of [home, about]) {
+      assert.deepEqual(sheets(html).map(sheet => sheet.name), ['platform', 'blocks', 'site-styles']);
+      assert.ok(!html.includes('data-tr-shared-css'), 'no marked style is left in a page');
+      const head = html.slice(0, html.indexOf('</head>'));
+      assert.ok(!/blocks-runtime|@layer typeroll\.(?:base|reset|tokens|content|styles|instance)\b/.test(head), 'no shared CSS stays inline in <head>');
+      for (const sheet of sheets(html)) {
+        const bytes = await fs.readFile(path.join(dist, sheet.href.slice(1)));
+        assert.equal(createHash('sha256').update(bytes).digest('hex').slice(0, 16), sheet.hash, sheet.href);
+      }
+    }
+    // Site-wide files are shared; each page's block CSS follows its blocks; a block's own CSS stays inline after them.
+    assert.deepEqual(sheets(home).filter(sheet => sheet.name !== 'blocks'), sheets(about).filter(sheet => sheet.name !== 'blocks'));
+    assert.match(home, /\/_astro\/typeroll-blocks\.[a-f0-9]{16}\.css"><style>\/\* instance own \*\/\n\[data-block-id="own"\] \{ color: rebeccapurple; \}<\/style>/);
+    const platform = await fs.readFile(path.join(dist, sheets(home)[0].href.slice(1)), 'utf8');
+    assert.ok(platform.startsWith('@layer typeroll.'), 'the layer order comes first');
+    assert.ok(platform.indexOf('@layer typeroll.base') < platform.indexOf('@layer typeroll.tokens'));
+    const headers = await fs.readFile(path.join(dist, '_headers'), 'utf8');
+    assert.ok(headers.includes('/_astro/*\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable'));
+    assert.equal(JSON.parse(await fs.readFile(path.join(harness.destination, '.publication-work/seo-report.json'), 'utf8')).passed, true);
+    return (await fs.readdir(path.join(dist, '_astro'))).sort();
+  };
+  const first = await harness.run();
+  assert.equal(first.report.reused, 0);
+  const files = await check();
+  // A build that reuses every page from the render cache writes the same files again.
+  const second = await harness.run();
+  assert.equal(second.report.rendered, 0, JSON.stringify(second.report));
+  assert.ok(second.report.reused >= 2);
+  assert.deepEqual(await check(), files);
+
+  // Render version 36 is unchanged: platform CSS inline, no shared files.
+  const older = await publicationBuildHarness(site(36)); t.after(older.cleanup);
+  await older.run(true);
+  const html = await fs.readFile(path.join(older.destination, 'dist/index.html'), 'utf8');
+  assert.deepEqual(sheets(html), []);
+  assert.ok(!html.includes('data-tr-shared-css'));
+  assert.ok(html.includes('/* blocks-runtime */') && html.includes('<style data-site-styles>'));
+  await assert.rejects(fs.readdir(path.join(older.destination, 'dist/_astro')), { code: 'ENOENT' });
 });

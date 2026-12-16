@@ -27,7 +27,8 @@ export const fontTools: ToolDef[] = [
     name: 'search_fonts',
     description:
       'Search the font catalog (250 open-licence Google Fonts families with their weights, italics, variable weight axis and extended Latin support) and the site\'s own families: uploaded files (`library`) and font services (`services`), matching the same query. ' +
-      'Exact names rank first, then names starting with the query. Use it before set_site_fonts to check a family exists and has the weights the design needs. Swedish, Norwegian, Danish, Finnish and German are covered by every catalog family; latin_ext adds Polish, Czech, Turkish and more. ' + SOURCES,
+      'Exact names rank first, then names starting with the query. Use it before set_site_fonts to check a family exists and has the weights the design needs. Swedish, Norwegian, Danish, Finnish and German are covered by every catalog family; latin_ext adds Polish, Czech, Turkish and more. ' +
+      'condensed: true marks a narrow face (Oswald, Bebas Neue, Roboto Condensed …; for uploaded families from the files\' width class or the name): use it for headings or display, not body text. ' + SOURCES,
     inputSchema: {
       query: z.string().max(80).optional().describe('Part of a family name, e.g. "grotesk" or "Playfair".'),
       category: z.union([z.enum(['sans', 'serif', 'display', 'handwriting', 'mono']), z.array(z.enum(['sans', 'serif', 'display', 'handwriting', 'mono'])).max(5)]).optional(),
@@ -52,7 +53,7 @@ export const fontTools: ToolDef[] = [
       'From render version 15 a publication loads only the weights and italics the site uses (from its styles, block weight settings and bold or italic text), so there is nothing to list for normal use; `load` adds extra weights per role, for example for custom CSS: { body: { weights: [300], italic: [400] } }. Before version 15 every family loads 400–700. ' +
       SOURCES + ' ' +
       'Only the keys you pass change; null clears mono, display, accent, load, delivery or services. Requires admin permission, like update_site_settings. Pass `version` to change a branch instead of main. ' +
-      'The response warns about a family that is not in the catalog, the Fonts library or a font service. Check the result with get_preview_link before publishing.',
+      'The response warns about a family that is not in the catalog, the Fonts library or a font service, and about a condensed (narrow) body font, which makes running text harder to read; the change is still saved. Check the result with get_preview_link before publishing.',
     inputSchema: {
       version: versionParam,
       heading: role.optional(),
@@ -77,7 +78,7 @@ export const fontTools: ToolDef[] = [
     name: 'upload_font',
     description:
       'Add a font file to the site\'s Fonts library (not the media library), so a role can use its family with set_site_fonts. WOFF2, WOFF, TTF or OTF up to 10 MB, one font per file (no .ttc collections); anything but WOFF2 is converted to WOFF2 and the original kept. ' +
-      'Family, weight and style default from the file; pass them to correct the file\'s names. A variable font covers a weight range ("100-900"). Upload one file per style (regular, italic) and, for static fonts, per weight. ' +
+      'Family, weight and style default from the file; pass them to correct the file\'s names. A variable font covers a weight range ("100-900"). Upload one file per style (regular, italic) and, for static fonts, per weight. The result\'s width_class is the file\'s OS/2 width class (5 normal); below 5 it is marked condensed: true. ' +
       'licence_confirmed must be true and means the user confirmed the font\'s licence allows use on this website (a webfont or web licence; most desktop licences do not include it). Ask the user before uploading; never assume it. It is stored with who confirmed it and when. ' +
       'Send the file as data_base64 with filename, or as source_url (https; downloaded by Typeroll). Requires admin permission. The library belongs to the site, not to a branch. ' +
       'Adobe Fonts cannot be uploaded (its licence does not allow self-hosting): add the kit with set_site_fonts services instead.',

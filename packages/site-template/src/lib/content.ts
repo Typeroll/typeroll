@@ -483,7 +483,7 @@ const partialHtmlCache = new Map<string, string>();
  * is deliberately absent: it is the same for every page in a build, so a
  * header using {{site.name}} stays cacheable.
  */
-const ROUTE_VARYING_TOKEN = /\{\{\{?\s*(page|item|content_type|facet|pagination)\./;
+const ROUTE_VARYING_TOKEN = /\{\{\{?\s*(page|item|content_type|facet|pagination|category)\./;
 
 /**
  * Can this partial's output differ between routes?

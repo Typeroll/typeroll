@@ -14,7 +14,7 @@
  */
 
 import type { BreakpointWidths } from './breakpoints.js';
-import { apcaContrast, contrastRatio, formatContrast, onColorApca, onColorWcag, textContrast, type TextContrast, type TextSpec, type TextUse } from './contrast.js';
+import { apcaContrast, contrastRatio, formatContrast, onColorApca, onColorWcag, parseColor, textContrast, ON_DARK, ON_LIGHT, type TextContrast, type TextSpec, type TextUse } from './contrast.js';
 
 export const STYLE_ELEMENT_ROLES = ['body', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'link'] as const;
 export type StyleElementRole = typeof STYLE_ELEMENT_ROLES[number];
@@ -36,7 +36,7 @@ export type StyleBreakpoint = typeof STYLE_BREAKPOINTS[number];
 
 export { PALETTE_TOKENS, ON_COLOR_TOKENS, COLOR_TOKENS } from './design-tokens.js';
 import { PALETTE_TOKENS, ON_COLOR_TOKENS, COLOR_TOKENS, TOKEN_SCALES, colorCss as siteColorCss, isOwnColorName, validColor, scaleCss, scaleValue, spacingCss } from './design-tokens.js';
-import { HEADING_LEADING_RENDER_VERSION, OWN_PALETTE_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, STYLE_CSS_SIZE_RENDER_VERSION } from './render-version.js';
+import { BUTTON_SURFACE_COLORS_RENDER_VERSION, HEADING_LEADING_RENDER_VERSION, OWN_PALETTE_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, STYLE_CSS_SIZE_RENDER_VERSION } from './render-version.js';
 
 export interface StyleBorder {
   width?: string;
@@ -72,6 +72,21 @@ export interface StyleProps {
   gap?: string;
 }
 
+/**
+ * A button style's colours on one kind of surface (render version 37). Each
+ * is a colour token, a colour or a colour of the site's own palette, as in
+ * StyleProps; any left out is derived (see `buttonSurfaceColors`).
+ */
+export interface StyleSurfaceColors {
+  background?: string;
+  color?: string;
+  hover_background?: string;
+  hover_color?: string;
+}
+
+/** The colours a button style's dark-surface set (`on_dark`) holds. */
+export const STYLE_SURFACE_COLOR_KEYS = ['background', 'color', 'hover_background', 'hover_color'] as const;
+
 export const STYLE_SHADOWS = { none: 'none', sm: '0 1px 2px rgb(0 0 0 / .08)', md: '0 4px 12px rgb(0 0 0 / .12)', lg: '0 12px 32px rgb(0 0 0 / .16)' } as const;
 export type StyleShadow = keyof typeof STYLE_SHADOWS;
 
@@ -92,6 +107,13 @@ export interface SiteStyle {
   hover?: Pick<StyleProps, 'color' | 'background' | 'decoration'>;
   /** Link role only: colour of visited links. Browsers allow only colours under `:visited`. */
   visited?: Pick<StyleProps, 'color'>;
+  /**
+   * Button styles only (render version 37): the colours on a dark surface, a
+   * section or container whose background is dark or that is set to dark.
+   * `base` and `hover` are the colours on light surfaces. Colours left out
+   * are derived so text and background reach 4.5:1.
+   */
+  on_dark?: StyleSurfaceColors;
   /** Advanced CSS. `&` is the style's selector; only declarations and nested
    *  `&…` rules are allowed. */
   css?: string;
@@ -200,7 +222,7 @@ function cssFieldError(css: unknown): string | null {
 
 /** Validate an untrusted style. Returns the normalized style or errors. */
 /** Every stored SiteStyle field. A publication projects all of them except updated_at (scripts/lib/static-publication.mjs). */
-export const SITE_STYLE_FIELDS = ['id', 'name', 'role', 'targets', 'description', 'base', 'at', 'hover', 'visited', 'css', 'parts', 'surface', 'updated_at'] as const;
+export const SITE_STYLE_FIELDS = ['id', 'name', 'role', 'targets', 'description', 'base', 'at', 'hover', 'visited', 'on_dark', 'css', 'parts', 'surface', 'updated_at'] as const;
 /**
  * Stored style fields that never reach a publication: build engines older
  * than this Core refuse a style with a field they do not know.
@@ -239,6 +261,16 @@ export function validateSiteStyle(input: unknown, options: StyleValidationOption
     for (const key of Object.keys((s.visited ?? {}) as object)) if (key !== 'color') errors.push('visited supports only color');
     if (s.role !== 'link') errors.push('visited applies to the link role only');
   }
+  if (s.on_dark !== undefined) {
+    if (!s.on_dark || typeof s.on_dark !== 'object' || Array.isArray(s.on_dark)) errors.push('on_dark must be an object with background, color, hover_background and hover_color');
+    else {
+      for (const [key, value] of Object.entries(s.on_dark as Record<string, unknown>)) {
+        if (!(STYLE_SURFACE_COLOR_KEYS as readonly string[]).includes(key)) errors.push(`on_dark.${key} is not a colour of the set; on_dark has ${STYLE_SURFACE_COLOR_KEYS.join(', ')}`);
+        else if (value !== undefined) errors.push(...propsErrors({ color: value }, 'on_dark', colorNames).map(error => error.replace('on_dark.color', `on_dark.${key}`)));
+      }
+      if (!isButtonStyle({ role: s.role as StyleRole | undefined, targets: Array.isArray(targets) ? targets as StyleTarget[] : [] })) errors.push('on_dark applies to button styles only: add button to targets');
+    }
+  }
   const cssError = cssFieldError(s.css);
   if (cssError) errors.push(cssError);
   if (s.parts !== undefined) {
@@ -264,12 +296,25 @@ export function validateSiteStyle(input: unknown, options: StyleValidationOption
       ...(s.at ? { at: s.at as SiteStyle['at'] } : {}),
       ...(s.hover ? { hover: s.hover as SiteStyle['hover'] } : {}),
       ...(s.visited ? { visited: s.visited as SiteStyle['visited'] } : {}),
+      ...(onDarkOf(s.on_dark) ? { on_dark: onDarkOf(s.on_dark) } : {}),
       ...(s.css ? { css: s.css as string } : {}),
       ...(Array.isArray(s.parts) && s.parts.length ? { parts: [...new Set(s.parts as string[])] } : {}),
       ...(typeof s.surface === 'string' ? { surface: s.surface } : {}),
       ...(typeof s.updated_at === 'string' ? { updated_at: s.updated_at } : {}),
     },
   };
+}
+
+/** The set colours of a validated `on_dark`, or undefined when it sets none. */
+function onDarkOf(value: unknown): StyleSurfaceColors | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const set = Object.fromEntries(STYLE_SURFACE_COLOR_KEYS.flatMap(key => typeof (value as Record<string, unknown>)[key] === 'string' ? [[key, (value as Record<string, string>)[key]]] : []));
+  return Object.keys(set).length ? set as StyleSurfaceColors : undefined;
+}
+
+/** A style for buttons: a standard button role, or one that targets buttons. */
+export function isButtonStyle(style: Pick<SiteStyle, 'role' | 'targets'>): boolean {
+  return style.role === 'button' || style.role === 'button_secondary' || (style.targets ?? []).includes('button');
 }
 
 /** Errors that concern the library as a whole (duplicate ids, roles or block parts). */
@@ -521,6 +566,187 @@ export function onColorWarnings(colors: SiteColors, renderVersion = 1): string[]
   });
 }
 
+// ── Button colours per surface (render version 37) ──────────────────────
+
+/** A section's or container's surface for buttons: automatic (from its background), light or dark. */
+export const SURFACE_TONES = ['auto', 'light', 'dark'] as const;
+export type SurfaceTone = typeof SURFACE_TONES[number];
+
+/** WCAG 2 ratio every derived dark-surface pair reaches, and the level below which an author's own pair is reported. */
+export const BUTTON_SURFACE_CONTRAST = 4.5;
+/** WCAG 2 ratio between a derived hover background and its resting background, so hover visibly changes the button. */
+export const BUTTON_HOVER_CHANGE = 1.2;
+
+/** An opaque colour whose contrast can be measured, as #rrggbb, or null. */
+function measurable(value: string | undefined, colors: SiteColors, renderVersion: number): string | null {
+  const rgba = parseColor(resolveStyleColor(value, colors, renderVersion));
+  if (!rgba || rgba[3] < 1) return null;
+  return `#${rgba.slice(0, 3).map(channel => Math.round(channel).toString(16).padStart(2, '0')).join('')}`;
+}
+
+const ratio = (a: string | null, b: string | null) => a && b ? contrastRatio(a, b) ?? 0 : 0;
+
+/**
+ * Whether a background is a light or a dark surface for buttons, or null when
+ * it cannot be measured (a gradient stop, an image, an unknown colour). It is
+ * dark when white text is the better choice on it, by the measure that picks
+ * the site's automatic on_* colours (APCA from render version 8), and white
+ * also reaches 4.5:1 on it; so derived dark-surface colours always read.
+ */
+export function surfaceToneOf(background: string | undefined, colors: SiteColors, renderVersion: number): 'light' | 'dark' | null {
+  const bg = measurable(background, colors, renderVersion);
+  if (!bg) return null;
+  return onColor(bg, renderVersion) === ON_DARK && ratio(ON_DARK, bg) >= BUTTON_SURFACE_CONTRAST ? 'dark' : 'light';
+}
+
+/**
+ * The surface a section or container gives the buttons in it: its own choice
+ * (`surface_tone` light or dark), else measured from its background colour,
+ * else from both stops of its gradient when they agree. Null when it has no
+ * background to measure: it then takes the surface around it.
+ */
+export function blockSurfaceTone(data: { surface_tone?: unknown; background?: unknown; background_gradient?: unknown }, colors: SiteColors, renderVersion: number): 'light' | 'dark' | null {
+  if (data.surface_tone === 'light' || data.surface_tone === 'dark') return data.surface_tone;
+  if (typeof data.background === 'string' && data.background.trim() && !data.background.includes('{{')) return surfaceToneOf(data.background.trim(), colors, renderVersion);
+  const gradient = data.background_gradient as { from?: unknown; to?: unknown } | undefined;
+  if (gradient && typeof gradient === 'object' && typeof gradient.from === 'string' && typeof gradient.to === 'string') {
+    const from = surfaceToneOf(gradient.from, colors, renderVersion);
+    return from && from === surfaceToneOf(gradient.to, colors, renderVersion) ? from : null;
+  }
+  return null;
+}
+
+/** The first candidate with 4.5:1 on `background`, else near-black or white, else black or white. */
+function readableOn(background: string, candidates: readonly (string | undefined)[], colors: SiteColors, renderVersion: number): string {
+  const bg = measurable(background, colors, renderVersion);
+  if (!bg) return candidates.find(Boolean) ?? ON_LIGHT;
+  for (const candidate of candidates) if (candidate && ratio(measurable(candidate, colors, renderVersion), bg) >= BUTTON_SURFACE_CONTRAST) return candidate;
+  const automatic = onColor(bg, renderVersion);
+  if (ratio(automatic, bg) >= BUTTON_SURFACE_CONTRAST) return automatic;
+  return ratio('#000000', bg) >= ratio('#ffffff', bg) ? '#000000' : '#ffffff';
+}
+
+/** `amount` (0–1) of `ink` mixed into `paper`, as #rrggbb. */
+function mix(paper: string, ink: string, amount: number): string {
+  const a = parseColor(paper)!, b = parseColor(ink)!;
+  return `#${[0, 1, 2].map(i => Math.round(a[i] * (1 - amount) + b[i] * amount).toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** A hover background that visibly differs from `background` and keeps 4.5:1 for `text` (or a readable replacement). */
+function hoverOf(background: string, text: string, colors: SiteColors, renderVersion: number): { background: string; color: string } {
+  const bg = measurable(background, colors, renderVersion);
+  const ink = measurable(text, colors, renderVersion);
+  if (!bg) return { background, color: text };
+  // Toward the text colour on a light background; toward white on a dark one.
+  const toward = onColor(bg, renderVersion) === ON_DARK ? '#ffffff' : ink && ratio(ink, bg) >= BUTTON_SURFACE_CONTRAST ? ink : ON_LIGHT;
+  for (const amount of [0.12, 0.2, 0.3, 0.45]) {
+    const next = mix(bg, toward, amount);
+    if (ratio(next, bg) < BUTTON_HOVER_CHANGE) continue;
+    return { background: next, color: readableOn(next, [text], colors, renderVersion) };
+  }
+  const next = mix(bg, toward, 0.6);
+  return { background: next, color: readableOn(next, [text], colors, renderVersion) };
+}
+
+/** The resolved dark-surface colours of a button style, and which of them the author chose. */
+export interface ButtonSurfaceColors extends Required<StyleSurfaceColors> {
+  explicit: Array<typeof STYLE_SURFACE_COLOR_KEYS[number]>;
+}
+
+/**
+ * A button style's colours on a dark surface: its own `on_dark` colours,
+ * with the rest derived. A solid button (an opaque background) turns light
+ * on a dark surface, its background colour becoming the text when that
+ * reads; a transparent or outline button keeps no background and gets white
+ * text, filling white on hover. Derived pairs reach 4.5:1 (WCAG 2) and the
+ * hover background differs visibly. Null for a style that is not for
+ * buttons or that sets no colours to start from.
+ */
+export function buttonSurfaceColors(style: SiteStyle, colors: SiteColors, renderVersion: number): ButtonSurfaceColors | null {
+  if (!isButtonStyle(style)) return null;
+  const own = style.on_dark ?? {};
+  if (!style.base.background && !style.base.color && !Object.keys(own).length) return null;
+  const surfaceBg = measurable('background', colors, renderVersion);
+  const light = surfaceBg && surfaceToneOf(surfaceBg, colors, renderVersion) === 'light' && ratio(ON_LIGHT, surfaceBg) >= BUTTON_SURFACE_CONTRAST ? 'background' : '#ffffff';
+  const solidBg = style.base.background && style.base.background !== 'transparent';
+  const brand = [style.base.background, style.base.color, 'primary'].filter((value): value is string => !!value && value !== 'transparent');
+  const solid = () => {
+    const color = readableOn(light, brand, colors, renderVersion);
+    const hover = hoverOf(light, color, colors, renderVersion);
+    return { background: light, color, hover_background: hover.background, hover_color: hover.color };
+  };
+  const outline = () => ({ background: 'transparent', color: ON_DARK, hover_background: light, hover_color: readableOn(light, brand, colors, renderVersion) });
+  let derived = solidBg ? solid() : outline();
+  // A light text colour of the author's own reads on the dark surface itself, not on a light button.
+  if (own.color && !own.background && derived.background !== 'transparent' && ratio(measurable(own.color, colors, renderVersion), measurable(derived.background, colors, renderVersion)) < BUTTON_SURFACE_CONTRAST && surfaceToneOf(own.color, colors, renderVersion) === 'light') derived = outline();
+  const background = own.background ?? derived.background;
+  const color = own.color ?? (own.background ? readableOn(own.background, [derived.color, ...brand], colors, renderVersion) : derived.color);
+  let hoverBackground = own.hover_background ?? derived.hover_background;
+  if (!own.hover_background && own.background) hoverBackground = own.background === 'transparent' ? light : hoverOf(own.background, color, colors, renderVersion).background;
+  const hoverColor = own.hover_color ?? (hoverBackground === 'transparent' ? color : readableOn(hoverBackground, [own.hover_background || own.background ? color : derived.hover_color, color, ...brand], colors, renderVersion));
+  return {
+    background, color, hover_background: hoverBackground, hover_color: hoverColor,
+    explicit: STYLE_SURFACE_COLOR_KEYS.filter(key => own[key] !== undefined),
+  };
+}
+
+/**
+ * Warnings for a button style's dark-surface colours: only a pair with a
+ * colour the author chose (text on background, hover text on hover
+ * background) that stays below 4.5:1. Derived colours are never reported:
+ * they always reach it. A pair with a transparent background sits on the
+ * section itself and is not measured.
+ */
+export function buttonSurfaceWarnings(style: SiteStyle, colors: SiteColors, renderVersion = 1): string[] {
+  if (!style.on_dark || !Object.keys(style.on_dark).length) return [];
+  const set = buttonSurfaceColors(style, colors, renderVersion);
+  if (!set) return [];
+  const warnings: string[] = [];
+  const pair = (label: string, text: 'color' | 'hover_color', background: 'background' | 'hover_background') => {
+    if (!set.explicit.includes(text) && !set.explicit.includes(background)) return;
+    const fg = measurable(set[text], colors, renderVersion);
+    const bg = measurable(set[background], colors, renderVersion);
+    const measured = ratio(fg, bg);
+    if (!fg || !bg || measured >= BUTTON_SURFACE_CONTRAST) return;
+    warnings.push(`${style.name} (on dark surfaces, ${label}): on_dark.${text} ${set[text]} on on_dark.${background} ${set[background]} is WCAG 2 ${measured.toFixed(2)}:1, below ${BUTTON_SURFACE_CONTRAST}:1. Choose colours with more contrast, or remove them to use derived colours that reach it.`);
+  };
+  pair('text', 'color', 'background');
+  pair('hover', 'hover_color', 'hover_background');
+  if (renderVersion < BUTTON_SURFACE_COLORS_RENDER_VERSION) warnings.push(`${style.name}: on_dark colours render from render version ${BUTTON_SURFACE_COLORS_RENDER_VERSION}; this site renders with version ${renderVersion}.`);
+  return warnings;
+}
+
+const DARK_SURFACE = ':where([data-surface="dark"])';
+const LIGHT_IN_DARK = ':where([data-surface="dark"] [data-surface="light"])';
+
+/**
+ * Render version 37: a button style's rules on dark surfaces, for the same
+ * selectors as its other rules, and its light colours again on a light
+ * surface inside a dark one. The surface selectors add no specificity, so
+ * these follow the style's own rules and win by order.
+ */
+function surfaceRules(style: SiteStyle, selectors: readonly string[], colors: SiteColors, renderVersion: number): string[] {
+  const set = buttonSurfaceColors(style, colors, renderVersion);
+  if (!set) return [];
+  const colorCss = (value: string) => siteColorCss(value, renderVersion) || value;
+  const under = (scope: string, suffix = '') => selectors.map(one => `${scope} ${one}${suffix}`).join(',');
+  const border = style.base.border?.color && style.base.border.style !== 'none' ? `;border-color:${colorCss(set.color)}` : '';
+  const rules = [
+    `${under(DARK_SURFACE)}{background-color:${colorCss(set.background)};color:${colorCss(set.color)}${border}}`,
+    `${under(DARK_SURFACE, ':hover')}{background-color:${colorCss(set.hover_background)};color:${colorCss(set.hover_color)}${border ? `;border-color:${colorCss(set.hover_color)}` : ''}}`,
+  ];
+  const restore = (props: Pick<StyleProps, 'color' | 'background'>, withBorder: boolean) => [
+    props.background && siteColorCss(props.background, renderVersion) ? `background-color:${siteColorCss(props.background, renderVersion)}` : '',
+    props.color && siteColorCss(props.color, renderVersion) ? `color:${siteColorCss(props.color, renderVersion)}` : '',
+    withBorder && style.base.border?.color && siteColorCss(style.base.border.color, renderVersion) ? `border-color:${siteColorCss(style.base.border.color, renderVersion)}` : '',
+  ].filter(Boolean).join(';');
+  const rest = restore(style.base, !!border);
+  if (rest) rules.push(`${under(LIGHT_IN_DARK)}{${rest}}`);
+  const hover = restore({ background: style.hover?.background ?? style.base.background, color: style.hover?.color ?? style.base.color }, !!border);
+  if (hover) rules.push(`${under(LIGHT_IN_DARK, ':hover')}{${hover}}`);
+  return rules;
+}
+
 // ── CSS generation ──────────────────────────────────────────────────────
 
 
@@ -608,7 +834,7 @@ function scopedCss(css: string, selector: string): string {
  * one complex selector (no top-level comma), since hover and `&` attach to it.
  * Block parts reuse this with their own selectors (block-parts.ts).
  */
-export function styleRules(style: SiteStyle, selectors: readonly string[], breakpoints: BreakpointWidths, renderVersion?: number): string[] {
+export function styleRules(style: SiteStyle, selectors: readonly string[], breakpoints: BreakpointWidths, renderVersion?: number, colors?: SiteColors): string[] {
   const rules: string[] = [];
   const selector = selectors.join(',');
   // Native grids size both auto-fill tracks and centered flex cells from
@@ -641,6 +867,8 @@ export function styleRules(style: SiteStyle, selectors: readonly string[], break
     const hover = declarations(style.hover, renderVersion);
     if (hover.length) rules.push(`${selectors.map(one => `${one}:hover`).join(",")}{${hover.join(";")}}`);
   }
+  // Render version 37: a button style's colours on dark surfaces, before its own CSS, which still wins.
+  if (colors && (renderVersion ?? 1) >= BUTTON_SURFACE_COLORS_RENDER_VERSION) rules.push(...surfaceRules(style, selectors, colors, renderVersion ?? 1));
   if (style.css) for (const one of selectors) rules.push(scopedCss(style.css, one));
   return rules;
 }
@@ -756,7 +984,7 @@ export function siteStylesCss(input: readonly unknown[] | undefined, opts: SiteS
       defaultRoles.add(role);
       selectors.push(`.tr-role-${role}:not(#\\#)`);
     }
-    rules.push(...styleRules(style, selectors, opts.breakpoints, renderVersion));
+    rules.push(...styleRules(style, selectors, opts.breakpoints, renderVersion, opts.colors));
   }
   // Version 14: the heading right after the breadcrumbs opens the page. After
   // the role rules, which have the same specificity.

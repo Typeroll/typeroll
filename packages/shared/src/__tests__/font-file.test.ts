@@ -18,12 +18,12 @@ function table(size: number, write: (view: DataView, bytes: Uint8Array) => void)
 const utf16 = (text: string) => { const out = new Uint8Array(text.length * 2); text.split('').forEach((c, i) => { out[i * 2] = c.charCodeAt(0) >> 8; out[i * 2 + 1] = c.charCodeAt(0) & 0xff; }); return out; };
 
 /** A minimal TrueType font: "Test Sans" Semibold Italic, space 250 and letters 600 wide. */
-function testFont(): Uint8Array {
+function testFont(widthClass = 0): Uint8Array {
   const family = utf16('Test Sans'), style = utf16('Semibold Italic');
   const tables: Record<string, Uint8Array> = {
     head: table(54, v => { v.setUint32(0, 0x00010000); v.setUint16(18, 1000); }),
     hhea: table(36, v => { v.setInt16(4, 800); v.setInt16(6, -200); v.setInt16(8, 0); v.setUint16(34, 3); }),
-    'OS/2': table(96, v => { v.setUint16(0, 4); v.setInt16(2, 500); v.setUint16(4, 600); v.setUint16(62, 1); v.setInt16(86, 500); v.setInt16(88, 700); }),
+    'OS/2': table(96, v => { v.setUint16(0, 4); v.setInt16(2, 500); v.setUint16(4, 600); v.setUint16(6, widthClass); v.setUint16(62, 1); v.setInt16(86, 500); v.setInt16(88, 700); }),
     name: table(30 + family.length + style.length, (v, b) => {
       v.setUint16(2, 2); v.setUint16(4, 30);
       [[1, family.length, 0], [2, style.length, family.length]].forEach(([id, length, offset], i) => {
@@ -90,6 +90,14 @@ describe('readFontFile', () => {
     expect(info.metrics).toMatchObject({ units_per_em: 1000, ascent: 800, descent: -200, line_gap: 0, x_height: 500, cap_height: 700 });
     // Space (250) weighs 180 of 1000; every letter is 600 wide.
     expect(info.metrics.x_width_avg).toBe(Math.round((250 * 180 + 600 * 820) / 1000));
+  });
+
+  it('reads the width class, so a condensed upload can be told apart', () => {
+    expect(readFontFile(testFont(3), codecs).width_class).toBe(3);
+    expect(readFontFile(testFont(5), codecs).width_class).toBe(5);
+    // Missing or out of range: no width class.
+    expect(readFontFile(testFont(), codecs)).not.toHaveProperty('width_class');
+    expect(readFontFile(testFont(12), codecs)).not.toHaveProperty('width_class');
   });
 
   it('reads WOFF and WOFF2 files', () => {

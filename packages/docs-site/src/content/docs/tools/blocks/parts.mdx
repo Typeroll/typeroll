@@ -93,6 +93,44 @@ consent itself, so the visitor is not asked twice. The note has the classes
 its default styles have no specificity, so any site rule restyles it. A
 consent-aware site script can also listen for the `typeroll:consent` event.
 
+## Embeds that load late or not at all
+
+From render version 37 (Core 0.3.131) an embed has two more settings:
+
+- **Reserved height** (`reserved_height`) keeps space for the widget while it
+  loads, so the content below does not jump when it appears: pixels (`480` or
+  `"480px"`), `rem` or `vh`. Left empty, the embed keeps the tallest pixel
+  height its iframes set (`height="600"`). An embed waiting for cookie consent
+  keeps the same space, so the widget appears without moving the page.
+- **Fallback content** (`fallback`, rich text) is shown in the embed's place
+  when it does not work in the visitor's browser: its iframe has not loaded
+  four seconds after the block came into view, the published page dropped the
+  iframe's address (a host the site does not allow), or a script widget has
+  drawn nothing by then. The iframe is hidden while the fallback shows and
+  comes back if it loads after all. Write a sentence with a link to the same
+  content, such as the vendor's own page:
+
+```json
+{
+  "type": "core/embed",
+  "data": {
+    "html": "<iframe src=\"https://widgets.vendor.example/compare\" title=\"Compare prices\" width=\"100%\" height=\"640\"></iframe>",
+    "fallback": "<p>The comparison does not load here. <a href=\"https://vendor.example/compare\">Open it on the vendor's site</a>.</p>"
+  }
+}
+```
+
+A browser can also show an iframe that loaded but stays blank, for example
+when the widget needs third-party cookies or storage that Safari on iPhone
+blocks; the page cannot see inside such a frame, so the fallback does not
+appear then. Test a vendor widget in Safari, and prefer the vendor's link or
+button over its iframe when it stays blank there.
+
+Only an embed with fallback content adds a small script to its page. The
+fallback has the class `.tr-embed-fallback`, styled like the page's text, and
+the block has `data-tr-embed-state="fallback"` while it shows. Sites on render
+version 36 or earlier render embeds as before.
+
 ## Block parts
 
 A **part** is a named element inside a block that a [named style](../../styles/)

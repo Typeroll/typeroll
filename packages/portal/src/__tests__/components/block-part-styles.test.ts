@@ -6,7 +6,7 @@ import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { PART_STYLES_FIELD_DEFINITION, defaultBreakpointWidths, type BlockType, type SiteStyle } from '@typeroll/shared';
 import FieldInput, { EditedBlockTypeContext, RenderVersionContext, SiteStylesContext, setPartStyle, stylableParts } from '../../components/FieldInput';
-import StyleLibrary, { blockPartChoices, draftPartErrors, setBorderPart, togglePart, type BlockPartChoice } from '../../components/StyleLibrary';
+import StyleLibrary, { blockPartChoices, draftPartErrors, setBorderPart, setSurfaceColor, togglePart, type BlockPartChoice } from '../../components/StyleLibrary';
 
 const type: Pick<BlockType, 'id' | 'parts'> = {
   id: 'site/teaser',
@@ -93,6 +93,28 @@ describe('style library block parts', () => {
     expect(errors.some(error => error.includes('core/nope.x is not a block part'))).toBe(true);
     expect(errors.some(error => error.includes('"quiet-link" and "loud-link"'))).toBe(true);
     expect(draftPartErrors({ ...draft, parts: ['site/teaser.link'], id: 'quiet-link' }, styles, choices, false)).toEqual([]);
+  });
+
+  it('edits a button style\'s dark-surface colours, showing the derived ones, and previews them on a dark band', () => {
+    const buttonStyle: SiteStyle = { id: 'cta', name: 'CTA', targets: ['button'], base: { background: 'primary', color: 'on_primary' }, on_dark: { color: 'primary' } };
+    const html = renderToStaticMarkup(createElement(StyleLibrary, {
+      siteId: 'site-1', initialStyles: [buttonStyle], colors: { primary: '#2563eb', secondary: '#1e293b', background: '#ffffff', text: '#0f172a' }, breakpoints: defaultBreakpointWidths,
+      renderVersion: 37, baseCss: '', canEdit: true,
+    }));
+    expect(html).toContain('On dark surfaces</legend>');
+    for (const label of ['Background on dark', 'Text colour on dark', 'Hover background on dark', 'Hover text colour on dark']) expect(html).toContain(`aria-label="${label}"`);
+    expect(html).toContain('Automatic (background)');
+    expect(html).toContain('data-surface=&quot;dark&quot;');
+    const text = renderToStaticMarkup(createElement(StyleLibrary, {
+      siteId: 'site-1', initialStyles: [styles[2]!], colors: {}, breakpoints: defaultBreakpointWidths, renderVersion: 37, baseCss: '', canEdit: true,
+    }));
+    expect(text).not.toContain('On dark surfaces');
+  });
+
+  it('sets and clears one dark-surface colour', () => {
+    expect(setSurfaceColor(undefined, 'color', '#ffffff')).toEqual({ color: '#ffffff' });
+    expect(setSurfaceColor({ color: '#ffffff', background: 'primary' }, 'color', undefined)).toEqual({ background: 'primary' });
+    expect(setSurfaceColor({ color: '#ffffff' }, 'color', '')).toBeUndefined();
   });
 
   it('renders the new targets, properties and the block parts picker', () => {

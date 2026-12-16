@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { MEDIA_RECIPE_VERSION } from './media-recipe.mjs';
+import { MEDIA_RECIPE_VERSION, LOGO_RECIPE_VERSION, logoVariantTarget } from './media-recipe.mjs';
 import { mediaReceiptKey } from './media-receipt.mjs';
 
 /** A prior completed build proves preparation, not current availability.
@@ -7,7 +7,10 @@ import { mediaReceiptKey } from './media-receipt.mjs';
  */
 function receiptKeys(publication) {
   const manifests = [...publication.retained_media_manifests ?? [], ...publication.media_manifest ? [publication.media_manifest] : []];
-  const keys = manifests.flatMap(manifest => manifest.entries.map(entry => mediaReceiptKey(manifest, entry))).sort();
+  // A site logo also names its logo recipe, so the first publication that
+  // marks it prepares its logo variants; every other entry keeps its key.
+  const keys = manifests.flatMap(manifest => manifest.entries.map(entry => mediaReceiptKey(manifest, entry) +
+    (logoVariantTarget(manifest, entry) ? `#logo-${LOGO_RECIPE_VERSION}` : ''))).sort();
   return keys;
 }
 export function mediaPreparationScope(publication) {

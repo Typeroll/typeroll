@@ -168,3 +168,66 @@ export function shareCopyTarget(manifest, entry) {
   return { kind, suffix, key: entry.public_key + suffix, url: entry.cdn_url + suffix, receipt_key: entry.public_key + suffix + '.receipt.json',
     receipt_url: entry.cdn_url + suffix + '.receipt.json', mime_type: kind === 'card' ? 'image/png' : 'image/jpeg' };
 }
+
+// Logo variants: copies of the site logo 80, 160 and 240 px wide, so a logo
+// shown 40 to 60 px tall (render version 37) does not download a 320 px or
+// larger variant. They are a role of their own beside the ordinary variants,
+// whose MEDIA_RECIPE_VERSION and widths are unchanged: no other image is
+// prepared again. Keys derive from the source bytes and this recipe only, so
+// Typeroll grants the exact objects before the build and an unchanged logo is
+// never encoded again. One receipt names every copy of a source.
+export const LOGO_RECIPE_VERSION = 'l1';
+export const LOGO_VARIANT_WIDTHS = [80, 160, 240];
+export const LOGO_VARIANT_QUALITY = { webp: 80, avif: 60 };
+export function logoVariantSuffix(width, sourceHash, format) {
+  if (!LOGO_VARIANT_WIDTHS.includes(width) || !/^[a-f0-9]{64}$/.test(sourceHash) || !['webp', 'avif'].includes(format)) throw new Error('Invalid logo variant');
+  return `.logo-${LOGO_RECIPE_VERSION}.w${width}.${sourceHash.slice(0, 16)}.${format}`;
+}
+/** The logo widths a prepared image of this width gets: only smaller ones, never upscaled. */
+export function logoVariantWidths(width) {
+  return Number.isSafeInteger(width) && width > 0 ? LOGO_VARIANT_WIDTHS.filter(candidate => candidate < width) : [];
+}
+/**
+ * Every logo variant object an entry may have, and their receipt, or null.
+ * Only entries the portal marked as the site logo (`logo_source`) with a
+ * raster type the v3 recipe prepares have them.
+ */
+export function logoVariantTarget(manifest, entry) {
+  if (entry?.logo_source !== true || manifest?.media_recipe !== 'v3' || !CURRENT_RASTER_TYPES.includes(entry.mime_type) ||
+      !/^[a-f0-9]{64}$/.test(entry.sha256 ?? '') || typeof entry.public_key !== 'string' || typeof entry.cdn_url !== 'string') return null;
+  const receiptSuffix = `.logo-${LOGO_RECIPE_VERSION}.${entry.sha256.slice(0, 16)}.receipt.json`;
+  return { receipt_suffix: receiptSuffix, receipt_key: entry.public_key + receiptSuffix,
+    variants: LOGO_VARIANT_WIDTHS.flatMap(width => ['webp', 'avif'].map(format => {
+      const suffix = logoVariantSuffix(width, entry.sha256, format);
+      return { width, format, suffix, key: entry.public_key + suffix, url: entry.cdn_url + suffix, mime_type: `image/${format}` };
+    })) };
+}
+/** The variants a prepared image of `width` gets, in receipt order (width, then WebP and AVIF). */
+export function expectedLogoVariants(target, width) {
+  const widths = logoVariantWidths(width);
+  return target ? target.variants.filter(variant => widths.includes(variant.width)) : [];
+}
+/** A complete, source-bound logo receipt for a prepared image of `width`. */
+export function validLogoVariantReceipt(value, sourceHash, width) {
+  const expected = logoVariantWidths(width).flatMap(candidate => ['webp', 'avif'].map(format => ({ width: candidate, format })));
+  return Boolean(value) && value.format === 1 && value.recipe === LOGO_RECIPE_VERSION && value.source_sha256 === sourceHash && value.width === width &&
+    expected.length > 0 && Array.isArray(value.variants) && value.variants.length === expected.length && expected.every((variant, index) => {
+      const actual = value.variants[index];
+      return actual && actual.width === variant.width && actual.format === variant.format && /^[a-f0-9]{64}$/.test(actual.sha256 ?? '') &&
+        Number.isSafeInteger(actual.size_bytes) && actual.size_bytes > 0 && actual.size_bytes <= 25 * 1024 * 1024;
+    });
+}
+/**
+ * Whether prepared metadata carries the exact logo variants this entry needs.
+ * An animated or narrow logo needs none.
+ */
+export function validPreparedLogoVariants(manifest, entry, media) {
+  const expected = media?.animated === true ? [] : expectedLogoVariants(logoVariantTarget(manifest, entry), media?.width);
+  if (!expected.length) return media?.logo_variants === undefined;
+  const actual = media.logo_variants;
+  return Array.isArray(actual) && actual.length === expected.length && expected.every((variant, index) => {
+    const value = actual[index];
+    return value && value.width === variant.width && value.format === variant.format && value.cdn_url === variant.url &&
+      /^[a-f0-9]{64}$/.test(value.sha256 ?? '') && Number.isSafeInteger(value.size_bytes) && value.size_bytes > 0;
+  });
+}

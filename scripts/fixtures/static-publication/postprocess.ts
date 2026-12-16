@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { bundleBlockAssets } from './source/bundle-blocks';
 import { buildSearchIndexIfUsed } from './source/search-index';
@@ -8,7 +9,7 @@ import { publicationPagesHeaders } from './source/pages-headers';
 import { vendorExtensionAssets } from './source/extensions/assets';
 import { vendorThemeFonts, writeFrozenThemeFonts, type FrozenThemeFonts } from './source/extensions/theme-fonts';
 import type { ExtensionRuntimeSnapshot, FrozenExtensionMarkup } from '@typeroll/shared';
-import { withPlannedLinks } from '@typeroll/shared';
+import { extractSharedStylesheets, withPlannedLinks } from '@typeroll/shared';
 // @ts-ignore -- the validator is plain JavaScript; planned links resolve exactly as it does.
 import { artifactIndex, artifactTargets, externalRouteOwners, plannedTarget } from '../packages/site-template/src/lib/publication-validation.mjs';
 
@@ -16,6 +17,8 @@ export async function postprocess(dist: string, publication: { bulk_redirects_en
   // App contract default markup was frozen with the publication: write it (and its files) before search indexing.
   if (publication.extension_markup) await writeExtensionMarkup(dist, publication.extension_markup);
   await bundleBlockAssets(dist);
+  // Render version 37: shared platform CSS becomes content-hashed files, also for pages restored from the render cache.
+  await writeSharedStylesheets(dist);
   await buildSearchIndexIfUsed(dist);
   if (publication.extensions?.installations?.length) await vendorExtensionAssets(dist, publication.extensions);
   // Typeroll froze the font files with the publication; older snapshots and
@@ -69,6 +72,40 @@ export async function postprocess(dist: string, publication: { bulk_redirects_en
     read: relative => fs.readFile(path.join(dist, relative), 'utf8'),
     write: (relative, text) => fs.writeFile(path.join(dist, relative), text),
   });
+}
+
+/**
+ * Moves every `<style data-tr-shared-css>` of every page (render version 37)
+ * into its content-hashed file under /_astro/ and links it in its place
+ * (shared-stylesheets.ts). One page at a time, so memory does not grow with
+ * the site; each file is written once.
+ */
+export async function writeSharedStylesheets(dist: string): Promise<{ pages: number; files: number }> {
+  const written = new Set<string>();
+  let pages = 0;
+  const sha256 = (css: string) => createHash('sha256').update(css, 'utf8').digest('hex');
+  async function walk(directory: string): Promise<void> {
+    for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+      const file = path.join(directory, entry.name);
+      if (entry.isDirectory()) await walk(file);
+      else if (entry.isFile() && entry.name.endsWith('.html')) {
+        const html = await fs.readFile(file, 'utf8');
+        if (!html.includes('data-tr-shared-css=')) continue;
+        const result = extractSharedStylesheets(html, sha256);
+        for (const sheet of result.stylesheets) {
+          if (written.has(sheet.path)) continue;
+          const target = path.join(dist, sheet.path.slice(1));
+          await fs.mkdir(path.dirname(target), { recursive: true });
+          await fs.writeFile(target, sheet.css);
+          written.add(sheet.path);
+        }
+        await fs.writeFile(file, result.html);
+        pages++;
+      }
+    }
+  }
+  await walk(dist);
+  return { pages, files: written.size };
 }
 
 async function writeExtensionMarkup(dist: string, frozen: FrozenExtensionMarkup) {

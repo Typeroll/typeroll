@@ -7,7 +7,7 @@ import { colorCss, tokenScale, scaleValue } from './design-tokens.js';
 import { linkTargetAttributes } from './link-attributes.js';
 export { linkTargetAttributes };
 import { platformLayer, usesCascadeLayers } from './cascade-layers.js';
-import { BLOCK_DEFAULTS_V14_CSS, BLOCK_DEFAULTS_V36_CSS, BLOCK_TYPE_DEFAULTS_V14, BLOCK_TYPE_DEFAULTS_V16, BLOCK_TYPE_DEFAULTS_V36 } from './block-defaults.js';
+import { BLOCK_DEFAULTS_V14_CSS, BLOCK_DEFAULTS_V36_CSS, BLOCK_TYPE_DEFAULTS_V14, BLOCK_TYPE_DEFAULTS_V16, BLOCK_TYPE_DEFAULTS_V36, BLOCK_TYPE_DEFAULTS_V37 } from './block-defaults.js';
 import { queryDerivedSource, type DerivedQuery } from './derived-source.js';
 import { prepareTabs } from './tabs.js';
 import { prepareNavigationForm } from './navigation-form.js';
@@ -15,7 +15,9 @@ import { coerceFieldValue } from './block-field-types.js';
 import { carouselControlsHtml, carouselRegionLabel, heroVideoHtml, ratingHtml, videoPlayerHtml, videoSource } from './block-media.js';
 import { prepareStoryBlock } from './story-blocks.js';
 import { CONSENT_EMBED_CSS, consentEmbedHtml, consentEmbedScript, isConsentGatedEmbed } from './consent-embed.js';
+import { EMBED_FALLBACK_RUNTIME, embedFallbackHtml, embedRootAttributes, hasEmbedFallback } from './embed-fallback.js';
 import { datedItems, filterOptions, initiallyShown, listChoices, listItemAttributes, listView, LIST_VIEW_CSS, LIST_VIEW_RUNTIME, sectionOfEmptyList, usesListView, wrapListView, type ListView } from './list-view.js';
+import { CATEGORY_PAGES_CSS, categoryBindingValues, categoryListSettings, categoryPageUrl, categoryValues, renderCategoryNav, usesCategoryPages, type CategoryListSettings, type CategoryScope } from './category-pages.js';
 import { dependsOnPage, isLiveList, liveListAddress, liveListHash, liveListKey, LIVE_LIST_RUNTIME, MAX_LIVE_ITEMS, type RenderedLiveList } from './live-list.js';
 import { shareButtonsHtml, sharedPageUrl } from './share-blocks.js';
 import { backgroundMedia, backgroundVideoPauseButton, backgroundVideoSound, effectAssets, hoverZoom, insertAfterFirstTag, lightboxAttributes, motionAttributes, textOverMedia, type EffectContext } from './block-effects.js';
@@ -85,9 +87,10 @@ import { prepareHeadingOutline } from './heading-outline.js';
 import { comparePageValues, pageSort } from './page-options.js';
 import { countBlockH1s, demoteBodyH1s, normalizePageH1s } from './page-heading-policy.js';
 import { renderFieldList } from './field-list.js';
-import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
+import { STYLE_ID_PATTERN, blockSurfaceTone, styleClassName, type SiteColors } from './site-styles.js';
+import { defaultSiteSettings } from './defaults.js';
 import { clickableCardContent } from './clickable-cards.js';
-import { BLOCK_ROOT_NAME_RENDER_VERSION, CARD_TITLE_DISPLAY_RENDER_VERSION, LONG_MONTH_DATE_RENDER_VERSION, SITE_LOGO_HEIGHT_ATTRIBUTE, SITE_LOGO_SIZES_RENDER_VERSION, SPACING_DEFAULTS_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion, GROUP_CHOICE_ORDER_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, REFERENCE_LIST_FILTER_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, COMPOSED_BLOCK_LAYOUT_RENDER_VERSION, CONDITION_BINDINGS_RENDER_VERSION, EMPTY_HEADING_HIDDEN_RENDER_VERSION, EMPTY_IMAGE_HIDDEN_RENDER_VERSION } from './render-version.js';
+import { BLOCK_ROOT_NAME_RENDER_VERSION, BUTTON_SURFACE_COLORS_RENDER_VERSION, CATEGORY_PAGES_RENDER_VERSION, CARD_TITLE_DISPLAY_RENDER_VERSION, LONG_MONTH_DATE_RENDER_VERSION, SITE_LOGO_HEIGHT_ATTRIBUTE, SITE_LOGO_SIZES_RENDER_VERSION, LOGO_VARIANTS_RENDER_VERSION, SITE_LOGO_VARIANTS_ATTRIBUTE, SPACING_DEFAULTS_RENDER_VERSION, STACKED_HERO_GAP_RENDER_VERSION, EMBED_FALLBACK_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion, GROUP_CHOICE_ORDER_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, REFERENCE_LIST_FILTER_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, COMPOSED_BLOCK_LAYOUT_RENDER_VERSION, CONDITION_BINDINGS_RENDER_VERSION, EMPTY_HEADING_HIDDEN_RENDER_VERSION, EMPTY_IMAGE_HIDDEN_RENDER_VERSION } from './render-version.js';
 import { FEATURED_IMAGE_ASPECTS } from './template-blocks.js';
 import { styleElementText } from './custom-css.js';
 import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, type GlobalBlockSource } from './reusable-blocks.js';
@@ -147,6 +150,14 @@ export interface RenderContext {
    * the author having to hand-configure a filter per generated page.
    */
   facet?: { filters: Array<{ field: string; value: string; label_singular: string }> };
+  /**
+   * Render version 37: the list that generates category pages on this route
+   * (its block id), the list page's address and, on a category page, the
+   * category shown. Set by the SSG from route planning (findCategoryListing),
+   * so a list elsewhere, in a partial or on another page, never links to
+   * category pages that do not exist. See category-pages.ts.
+   */
+  category?: CategoryScope;
   /**
    * Data an installed app computed from this publication's frozen accepted
    * content — see lib/publishing/build-derivation.ts. Keyed by derived source
@@ -548,8 +559,10 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
     // SEO transform can ask for a file of the logo's own width (seo-transform.ts).
     const logoHeight = resolveRenderVersion(options.renderVersion) >= SITE_LOGO_SIZES_RENDER_VERSION
       ? siteLogoHeight(compiled.flatData, Object.values(effectiveBlock.responsive ?? {}).map(override => override?.data_overrides ?? {})) : 0;
+    // From render version 37 it may also list its small logo variants.
+    const logoVariants = logoHeight && resolveRenderVersion(options.renderVersion) >= LOGO_VARIANTS_RENDER_VERSION;
     compiled.flatData.site_logo_html = compiled.flatData.mode !== 'text' && logo
-      ? `<img src="${escapeHtml(logo)}" alt="${escapeHtml(name)}"${logoHeight ? ` ${SITE_LOGO_HEIGHT_ATTRIBUTE}="${logoHeight}"` : ''} />` : escapeHtml(name);
+      ? `<img src="${escapeHtml(logo)}" alt="${escapeHtml(name)}"${logoHeight ? ` ${SITE_LOGO_HEIGHT_ATTRIBUTE}="${logoHeight}"` : ''}${logoVariants ? ` ${SITE_LOGO_VARIANTS_ATTRIBUTE}="1"` : ''} />` : escapeHtml(name);
     // The logo links to the home page of the page's language section.
     compiled.flatData.site_logo_href = sectionHomeHref(site, options.context?.page?.language);
   }
@@ -635,6 +648,11 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
     compiled.flatData.hero_video_html = still ? '' : heroVideoHtml(compiled.flatData, options.context?.page?.language ?? options.context?.site?.language,
       backgroundVideoPauseButton(compiled.flatData, resolveRenderVersion(options.renderVersion)),
       backgroundVideoSound(compiled.flatData, resolveRenderVersion(options.renderVersion)) ? { startMuted: compiled.flatData.background_video_start_muted !== false } : undefined);
+  }
+  // Render version 37: an embed keeps its height while loading and can show fallback content (embed-fallback.ts).
+  if (blockType.id === 'core/embed' && resolveRenderVersion(options.renderVersion) >= EMBED_FALLBACK_RENDER_VERSION) {
+    compiled.flatData.embed_attrs = embedRootAttributes(compiled.flatData);
+    compiled.flatData.embed_fallback_html = embedFallbackHtml(compiled.flatData.fallback);
   }
   // An embed that waits for cookie consent keeps its html inert (consent-embed.ts).
   const consentGated = blockType.id === 'core/embed' && compiled.flatData.consent === 'optional';
@@ -936,6 +954,12 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
       rootAttrs['data-block-data'] = JSON.stringify(effectiveBlock.data ?? {});
     }
   }
+  // Render version 37: a section or container says whether it is a light or a
+  // dark surface, so button styles use their colours for it (site-styles.ts).
+  if ((blockType.id === 'core/section' || blockType.id === 'core/container') && resolveRenderVersion(options.renderVersion) >= BUTTON_SURFACE_COLORS_RENDER_VERSION) {
+    const tone = blockSurfaceTone(effectiveBlock.data ?? {}, surfacePalette(options.context?.site?.colors), resolveRenderVersion(options.renderVersion));
+    if (tone) rootAttrs['data-surface'] = tone;
+  }
   if (blockType.id === 'core/section') {
     const list = sectionOfEmptyList(html);
     html = list.html;
@@ -1166,9 +1190,19 @@ function renderRepeater(
   }
 
   const language = options.context?.page?.language ?? options.context?.site?.language;
-  let view = listView(data, { language, site: options.context?.site as { time_zone?: unknown; language?: unknown } | undefined, now: options.now, paginated: sourceType === 'pages' && typeof data.paginate === 'number' && data.paginate > 0 });
+  // Render version 37: the list that generates category pages on this route
+  // links to them; a visitor filter on the same field gives way to the links.
+  const categoryScope = sourceType === 'pages' && block.id && options.context?.category?.block_id === block.id && !options.context?.facet ? options.context.category : undefined;
+  const categories = categoryScope ? categoryListSettings(data, options.renderVersion) : null;
+  const viewData = categories && Array.isArray(data.visitor_filters)
+    ? { ...data, visitor_filters: data.visitor_filters.filter(row => !(row && typeof row === 'object' && String((row as Record<string, unknown>).field ?? '').trim() === categories.field)) }
+    : data;
+  let categoryNav = '';
+  const withCategories = (html: string) => categoryNav ? `<div class="tr-list-categories-view">${categoryNav}${html}</div>` : html;
+  let view = listView(viewData, { language, site: options.context?.site as { time_zone?: unknown; language?: unknown } | undefined, now: options.now, paginated: sourceType === 'pages' && typeof data.paginate === 'number' && data.paginate > 0 });
   // A live list is the same wherever it is shown, and only the main version has live files.
-  if (view?.live && ((options.context?.facet?.filters?.length && !data.filter_field) || options.context?.site?.live_lists === false
+  // A list with category pages shows what the publication planned (render version 37).
+  if (view?.live && (categories || (options.context?.facet?.filters?.length && !data.filter_field) || options.context?.site?.live_lists === false
     || dependsOnPage(itemTemplate ?? [itemBlockType.template, itemBlockType.composition]))) view = { ...view, live: false };
   // Resolve items: static array from data, or external collection source.
   let items: Record<string, unknown>[] = [];
@@ -1223,7 +1257,8 @@ function renderRepeater(
       // slices per page; a limit would silently cap the archive.
       // A date condition decides before the limit does.
       // Render version 36: a logo list counts its limit in logos shown (logoListItems).
-      limit: perPage > 0 || view?.condition || logoLimit ? undefined : (typeof data.limit === 'number' ? data.limit : undefined),
+      // Render version 37: categories come from every record; the limit applies after.
+      limit: perPage > 0 || view?.condition || logoLimit || categories ? undefined : (typeof data.limit === 'number' ? data.limit : undefined),
       sort_by: typeof data.sort_by === 'string' ? data.sort_by : undefined,
       sort_order: data.sort_order === 'asc' || data.sort_order === 'desc' ? data.sort_order : undefined,
       filter_field: childrenOf ? 'parent' : filterField,
@@ -1239,19 +1274,31 @@ function renderRepeater(
         return Array.isArray(v) ? v.includes(extra.value) : String(v ?? '') === extra.value;
       });
     }
+    // Render version 37: the categories in use, and on a category page only its records.
+    const shownCategory = categoryScope?.current;
+    if (categories && categoryScope) {
+      const { perItem, values } = categoryValues(items, categories, options.pageSource, language);
+      if (shownCategory) items = items.filter((_item, index) => perItem[index]!.includes(shownCategory.value));
+      if (perPage === 0 && !view?.condition && !logoLimit && typeof data.limit === 'number' && data.limit > 0) items = items.slice(0, data.limit);
+      categoryNav = renderCategoryNav({ id: sanitizeCssId(block.id), settings: categories, values, scope: categoryScope,
+        trailingSlash: options.context?.pagination?.trailing_slash, language, buttonStyleId: data.filter_button_style_id });
+    }
     if (view?.condition) {
       const ordered = Boolean(data.sort_by) || (Array.isArray(data.page_ids) && data.page_ids.length > 0) || (Array.isArray(data.pinned_ids) && data.pinned_ids.length > 0);
       items = datedItems(items, view, undefined, ordered, perPage > 0);
     }
     if (perPage > 0) {
-      const current = Math.max(1, options.context?.pagination?.current ?? 1);
+      // A category page numbers its own pages under its own address.
+      const current = categories && shownCategory ? Math.max(1, shownCategory.page) : Math.max(1, options.context?.pagination?.current ?? 1);
       const totalPages = Math.max(1, Math.ceil(items.length / perPage));
-      const baseUrl = options.context?.pagination?.base_url ?? '';
+      const baseUrl = categories && shownCategory && categoryScope
+        ? categoryPageUrl(categoryScope.listing_url, categories.segment, shownCategory.slug, 1, 'always')
+        : options.context?.pagination?.base_url ?? '';
       items = items.slice((current - 1) * perPage, current * perPage);
       const pager = totalPages > 1
         ? renderPager(current, totalPages, baseUrl, options.context?.pagination?.trailing_slash, data.pager_link_style_id, options.context?.page?.language ?? options.context?.site?.language)
         : '';
-      return renderRepeaterItems(block, blockType, itemBlockType, data, items, options, view?.hideSection ? { ...view, condition: '' } : null) + pager;
+      return withCategories(renderRepeaterItems(block, blockType, itemBlockType, data, items, options, view?.hideSection ? { ...view, condition: '' } : null) + pager);
     }
   } else if (sourceType === 'related' || sourceType === 'backlinks') {
     // Reference-driven sources. Both reduce to "render exactly this list of
@@ -1313,7 +1360,7 @@ function renderRepeater(
 
   if (view && (sourceType === 'static' || sourceType === 'derived')) items = datedItems(items, view, undefined, sourceType === 'static');
   if (view?.live) items = items.slice(0, MAX_LIVE_ITEMS);
-  return renderRepeaterItems(block, blockType, itemBlockType, data, items, options, view);
+  return withCategories(renderRepeaterItems(block, blockType, itemBlockType, data, items, options, view));
 }
 
 /**
@@ -1605,6 +1652,11 @@ function wrapRepeater(
  * `site_name` stays reachable too: a site that already worked around this
  * with `{{site.site_name}}` keeps working.
  */
+/** The site palette with the default colours for any it leaves out, for surface measurements. */
+export function surfacePalette(colors: unknown): SiteColors {
+  return { ...defaultSiteSettings.colors, ...(colors && typeof colors === 'object' && !Array.isArray(colors) ? colors as SiteColors : {}) } as SiteColors;
+}
+
 export function siteContext(
   settings: Record<string, unknown> | null | undefined,
   year: number = new Date().getUTCFullYear(),
@@ -1765,6 +1817,8 @@ function resolveDottedToken(
       case 'item':       return context?.item;
       case 'props':      return context?.props;
       case 'content_type': return context?.content_type;
+      // Render version 37: only a route with category pages has this namespace.
+      case 'category':   return context?.category ? categoryBindingValues(context.category) : data[head!] as Record<string, unknown> | undefined;
       default:           return data[head!] as Record<string, unknown> | undefined;
     }
   })();
@@ -1797,6 +1851,9 @@ const STRUCTURED_BINDING_TYPES = new Set(['array', 'object', 'list', 'link', 'bo
 const INLINE_BINDING_TYPES = new Set(['text', 'textarea', 'url', 'email']);
 // `site.*` is not here: resolveAuthoredVariables expands it in the finished text.
 const INLINE_TOKEN = /(?<!\{)\{\{\s*((?:page|item|props|content_type)\.[\w.-]+)\s*\}\}(?!\})/g;
+// Render version 37: on a route with category pages (RenderContext.category) `{{category.…}}` binds too.
+const BINDING_WITH_CATEGORY = /^\s*\{\{\s*((?:page|site|item|props|content_type|category)\.[\w.-]+)\s*\}\}\s*$/;
+const INLINE_TOKEN_WITH_CATEGORY = /(?<!\{)\{\{\s*((?:page|item|props|content_type|category)\.[\w.-]+)\s*\}\}(?!\})/g;
 
 /** True when the template prints the field as markup: its tokens then resolve, escaped, when the template is filled in. */
 function isRawField(blockType: BlockType, field: FieldDefinition): boolean {
@@ -1805,9 +1862,9 @@ function isRawField(blockType: BlockType, field: FieldDefinition): boolean {
 }
 
 /** Tokens among other text. A value without a text form shows nothing. One pass: an inserted value is never read as a token. */
-function resolveInlineTokens(value: string, data: Record<string, unknown>, context: RenderContext | undefined): string {
+function resolveInlineTokens(value: string, data: Record<string, unknown>, context: RenderContext | undefined, withCategory = false): string {
   if (!value.includes('{{')) return value;
-  return value.replace(INLINE_TOKEN, (_, token: string) => {
+  return value.replace(withCategory ? INLINE_TOKEN_WITH_CATEGORY : INLINE_TOKEN, (_, token: string) => {
     const resolved = resolveDottedToken(token, data, context);
     if (resolved == null) return '';
     if (typeof resolved !== 'object') return String(resolved);
@@ -1828,12 +1885,14 @@ function resolveFieldBindings(blockType: BlockType, data: Record<string, unknown
   const context = options.context;
   // Blocks that carry their own code keep their text exactly as written.
   const inlineTokens = resolveRenderVersion(options.renderVersion) >= INLINE_BINDINGS_RENDER_VERSION && !blockType.script_fields?.length;
+  // Render version 37: `{{category.…}}` binds on a route with category pages.
+  const withCategory = Boolean(context?.category) && resolveRenderVersion(options.renderVersion) >= CATEGORY_PAGES_RENDER_VERSION;
   for (const field of blockType.schema ?? []) {
     const value = data[field.name];
     if (typeof value !== 'string') continue;
-    const match = value.match(BINDING);
+    const match = value.match(withCategory ? BINDING_WITH_CATEGORY : BINDING);
     if (!match) {
-      if (inlineTokens && INLINE_BINDING_TYPES.has(field.type) && !isRawField(blockType, field)) data[field.name] = resolveInlineTokens(value, data, context);
+      if (inlineTokens && INLINE_BINDING_TYPES.has(field.type) && !isRawField(blockType, field)) data[field.name] = resolveInlineTokens(value, data, context, withCategory);
       continue;
     }
     const resolved = resolveDottedToken(match[1]!, data, context);
@@ -2669,7 +2728,8 @@ export function blockCssForVersion(blockType: BlockType, css: string, renderVers
 function versionCssOf(blockType: BlockType, renderVersion: number | undefined): string {
   const id = blockType.id;
   const v36 = resolveRenderVersion(renderVersion) >= SPACING_DEFAULTS_RENDER_VERSION ? [BLOCK_TYPE_DEFAULTS_V36[id] ?? ''] : [];
-  return blockCssForVersion(blockType, [blockOutputForVersion(blockType, renderVersion).styles, BLOCK_TYPE_DEFAULTS_V14[id] ?? '', BLOCK_TYPE_DEFAULTS_V16[id] ?? '', ...v36].join('\n'), renderVersion);
+  const v37 = resolveRenderVersion(renderVersion) >= STACKED_HERO_GAP_RENDER_VERSION ? [BLOCK_TYPE_DEFAULTS_V37[id] ?? ''] : [];
+  return blockCssForVersion(blockType, [blockOutputForVersion(blockType, renderVersion).styles, BLOCK_TYPE_DEFAULTS_V14[id] ?? '', BLOCK_TYPE_DEFAULTS_V16[id] ?? '', ...v36, ...v37].join('\n'), renderVersion);
 }
 
 /** Data attributes for the settings a version 16 core block's CSS reads. */
@@ -3130,6 +3190,15 @@ export interface BlockAssetBundle {
   js: string;
   /** The block type ids actually included, in the order they appear in the bundle. */
   used_ids: string[];
+  /**
+   * `css` in two parts: the platform CSS of the page's block types (the same
+   * for every page with the same blocks) and the CSS of block instances
+   * (`style_overrides.custom_css`). `css` is `shared_css` and `instance_css`
+   * joined by a blank line. Render version 37 publishes `shared_css` as a
+   * shared stylesheet (shared-stylesheets.ts) and keeps `instance_css` inline.
+   */
+  shared_css: string;
+  instance_css: string;
 }
 
 /**
@@ -3158,7 +3227,8 @@ export interface CollectAssetsOptions {
    * (block-parts.ts): site-wide part styles of the block types on the page
    * and each instance's `part_styles`. Without it no part CSS is emitted.
    */
-  siteStyles?: { styles: readonly unknown[] | undefined; breakpoints: BreakpointWidths };
+  /** `colors`: the site palette, for button styles' dark-surface colours (render version 37). */
+  siteStyles?: { styles: readonly unknown[] | undefined; breakpoints: BreakpointWidths; colors?: SiteColors };
   /**
    * The site field values (`site.fields`), so a `core/site_field` with an
    * automatic format ships the opening-hours script only for opening hours.
@@ -3186,8 +3256,8 @@ export function collectBlockAssets(
   opts?: CollectAssetsOptions,
 ): BlockAssetBundle {
   blocks = applyRouteOverridesToTree(withGlobalBlockContent(blocks, opts?.globalBlockSource), opts?.route);
-  let listViews = false, liveLists = false;
-  const ids = [...collectBlockAssetTypeIds(blocks, registry, opts?.renderVersion, data => { listViews ||= usesListView(data); liveLists ||= isLiveList(data); })].sort();
+  let listViews = false, liveLists = false, categoryLists = false;
+  const ids = [...collectBlockAssetTypeIds(blocks, registry, opts?.renderVersion, data => { listViews ||= usesListView(data); liveLists ||= isLiveList(data); categoryLists ||= usesCategoryPages(data, opts?.renderVersion); })].sort();
   const css: string[] = [];
   const js: string[] = [];
   const used: string[] = [];
@@ -3213,6 +3283,7 @@ export function collectBlockAssets(
     if (resolveRenderVersion(opts?.renderVersion) >= 14 && BLOCK_TYPE_DEFAULTS_V14[id]) css.push(`/* ${id} defaults */\n${versioned(BLOCK_TYPE_DEFAULTS_V14[id])}`);
     if (resolveRenderVersion(opts?.renderVersion) >= 16 && BLOCK_TYPE_DEFAULTS_V16[id]) css.push(`/* ${id} defaults v16 */\n${versioned(BLOCK_TYPE_DEFAULTS_V16[id])}`);
     if (resolveRenderVersion(opts?.renderVersion) >= SPACING_DEFAULTS_RENDER_VERSION && BLOCK_TYPE_DEFAULTS_V36[id]) css.push(`/* ${id} defaults v36 */\n${versioned(BLOCK_TYPE_DEFAULTS_V36[id])}`);
+    if (resolveRenderVersion(opts?.renderVersion) >= STACKED_HERO_GAP_RENDER_VERSION && BLOCK_TYPE_DEFAULTS_V37[id]) css.push(`/* ${id} defaults v37 */\n${versioned(BLOCK_TYPE_DEFAULTS_V37[id])}`);
     if (output.script) js.push(`/* ${id} */\n${output.script}`);
   }
 
@@ -3223,11 +3294,13 @@ export function collectBlockAssets(
     : blocks;
   if (resolveRenderVersion(opts?.renderVersion) >= COMPOSED_BLOCK_LAYOUT_RENDER_VERSION && used.some(id => isComposedBlockType(getRegistryEntry(registry, id)))) css.push(`/* custom block layout */\n${COMPOSED_BLOCK_CSS_V36}`);
   if (opts?.siteStyles) {
-    const partCss = blockPartStylesCss(styledBlocks, registry, used, { ...opts.siteStyles, renderVersion: opts.renderVersion });
+    const partCss = blockPartStylesCss(styledBlocks, registry, used, { ...opts.siteStyles, renderVersion: opts.renderVersion, ...(opts.siteStyles.colors ? { colors: surfacePalette(opts.siteStyles.colors) } : {}) });
     if (partCss) css.push(`/* block parts */\n${partCss}`);
   }
 
   if (listViews) { css.push(`/* list view */\n${LIST_VIEW_CSS}`); js.push(`/* list view */\n${LIST_VIEW_RUNTIME}`); }
+  // Render version 37: the links of a list with category pages.
+  if (categoryLists) css.push(`/* list categories */\n${CATEGORY_PAGES_CSS}`);
   const effects = effectAssets(blocks, resolveRenderVersion(opts?.renderVersion));
   css.push(...effects.css);
   js.push(...effects.js);
@@ -3237,6 +3310,8 @@ export function collectBlockAssets(
   }
   // The placeholder of an embed that waits for cookie consent; other embeds ship no CSS.
   if (used.includes('core/embed') && usesConsentGatedEmbed(blocks)) css.push(`/* core/embed consent */\n${CONSENT_EMBED_CSS}`);
+  // Render version 37: only an embed with fallback content brings the script that shows it.
+  if (used.includes('core/embed') && resolveRenderVersion(opts?.renderVersion) >= EMBED_FALLBACK_RENDER_VERSION && usesEmbedFallback(blocks)) js.push(`/* core/embed fallback */\n${EMBED_FALLBACK_RUNTIME}`);
   // Lists whose pictures share one shape (render version 31); a list left at Original adds no CSS.
   if (usesImageShape(blocks, type => getRegistryEntry(registry, type)?.container === 'repeater', opts?.renderVersion)) css.push(`/* image shape */\n${IMAGE_SHAPE_CSS}`);
   // Today's opening hours and the like refresh in the browser; other site fields need no script.
@@ -3256,6 +3331,7 @@ export function collectBlockAssets(
   if (usesCascadeLayers(opts?.renderVersion) && css.length) css.splice(0, css.length, platformLayer('blocks', css.join('\n\n'), opts?.renderVersion));
   // Render version 16: authored spacing and image widths apply from the instance layer instead of inline styles.
   if (resolveRenderVersion(opts?.renderVersion) >= DATA_ATTRIBUTE_RENDER_VERSION && css.length) css.push(platformLayer('instance', used.includes('core/image') ? `${INSTANCE_RUNTIME_CSS_V16}\n${IMAGE_INSTANCE_CSS_V16}` : INSTANCE_RUNTIME_CSS_V16, opts?.renderVersion));
+  const sharedParts = css.length;
   for (const block of collectInstanceStyles(styledBlocks)) {
     css.push(`/* instance ${sanitizeCssId(block.id)} */\n${styleElementText(block.style_overrides!.custom_css!)}`);
   }
@@ -3282,7 +3358,7 @@ export function collectBlockAssets(
     js.length = 0;
   }
 
-  return { css: css.join('\n\n'), js: js.join('\n\n'), used_ids: used };
+  return { css: css.join('\n\n'), js: js.join('\n\n'), used_ids: used, shared_css: css.slice(0, sharedParts).join('\n\n'), instance_css: css.slice(sharedParts).join('\n\n') };
 }
 
 function collectInstanceStyles(blocks: Block[], out: Block[] = []): Block[] {
@@ -3324,6 +3400,12 @@ function neutraliseScriptClose(code: string): string {
 }
 
 /** True when the tree holds a core/embed that waits for cookie consent. */
+function usesEmbedFallback(blocks: Block[]): boolean {
+  return blocks.some(block => (block.type === 'core/embed' && hasEmbedFallback(block.data?.fallback))
+    || (block.children ? usesEmbedFallback(block.children) : false)
+    || (block.slots ?? []).some(slot => usesEmbedFallback(slot)));
+}
+
 function usesConsentGatedEmbed(blocks: Block[]): boolean {
   return blocks.some(block => isConsentGatedEmbed(block.type, block.data)
     || (block.children ? usesConsentGatedEmbed(block.children) : false)
@@ -3419,6 +3501,64 @@ export function findPaginatedListing(
     const nested =
       (b.children && findPaginatedListing(b.children, registry, renderVersion)) ||
       (b.slots ?? []).map((s) => findPaginatedListing(s, registry, renderVersion)).find(Boolean);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+/** A list that generates category pages (render version 37): what route planning needs from a page's block tree. */
+export interface CategoryListing {
+  block_id: string;
+  settings: CategoryListSettings;
+  /** The list's `paginate`; 0 for one page per category. */
+  per_page: number;
+  /** The query the list renders, without its limit (every record counts towards the categories). */
+  query: Parameters<NonNullable<RenderBlocksOptions['pageSource']>>[0];
+}
+
+/**
+ * Find the first list of Pages with category pages in a block tree (repeater
+ * or an alias, expand_to defaults under the authored data), as
+ * findPaginatedListing does. `pageId` is the page the tree renders on, for
+ * `exclude_current`. The SSG plans the category routes from it and tells the
+ * renderer which list links to them (RenderContext.category).
+ */
+export function findCategoryListing(
+  blocks: Block[],
+  registry: RenderBlocksOptions['registry'],
+  renderVersion?: number,
+  pageId?: string,
+): CategoryListing | null {
+  if (resolveRenderVersion(renderVersion) < CATEGORY_PAGES_RENDER_VERSION) return null;
+  for (const b of blocks) {
+    const bt = getRegistryEntry(registry, b.type);
+    let data: Record<string, unknown> | null = null;
+    if (b.type === 'core/repeater') data = b.data ?? {};
+    else if (bt?.expand_to?.target === 'core/repeater') data = { ...bt.expand_to.defaults, ...(b.data ?? {}) };
+    const settings = data && b.id ? categoryListSettings(data, renderVersion) : null;
+    if (data && settings) {
+      const filterField = typeof data.filter_field === 'string' && data.filter_field ? data.filter_field : undefined;
+      const filterValues = filterField ? listFilterValues(data, renderVersion) : undefined;
+      return {
+        block_id: b.id,
+        settings,
+        per_page: typeof data.paginate === 'number' && data.paginate > 0 ? Math.floor(data.paginate) : 0,
+        query: {
+          content_type: String(data.content_type),
+          ids: Array.isArray(data.page_ids) && data.page_ids.length ? refIds(data.page_ids) : undefined,
+          exclude_id: data.exclude_current === true && pageId ? pageId : undefined,
+          sort_by: typeof data.sort_by === 'string' ? data.sort_by : undefined,
+          sort_order: data.sort_order === 'asc' || data.sort_order === 'desc' ? data.sort_order : undefined,
+          filter_field: filterField,
+          filter_value: typeof data.filter_value === 'string' ? data.filter_value : undefined,
+          ...(filterValues ? { filter_values: filterValues, ...(data.order_by_filter_values === true ? { order_by_filter_values: true } : {}) } : {}),
+          pinned_ids: Array.isArray(data.pinned_ids) ? (data.pinned_ids as string[]) : undefined,
+        },
+      };
+    }
+    const nested =
+      (b.children && findCategoryListing(b.children, registry, renderVersion, pageId)) ||
+      (b.slots ?? []).map((s) => findCategoryListing(s, registry, renderVersion, pageId)).find(Boolean);
     if (nested) return nested;
   }
   return null;

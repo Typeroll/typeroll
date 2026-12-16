@@ -7,7 +7,7 @@ import { getStore } from '../../lib/datastore';
 import { connectionPath, sealCredentials } from '../../lib/publishing/connections';
 import { ProviderError } from '../../lib/publishing/providers.mjs';
 import {
-  TRANSPORT_RULE_DESCRIPTION, ensureTransportCompressionRule, journaledTransportProvider, legacyTransportRuleRef, prepareTransportCompression, observeTransportCompression, withCompressionObservation, recheckTransportCompression,
+  TRANSPORT_RULE_DESCRIPTION, ensureTransportCompressionRule, journaledTransportProvider, legacyTransportRuleRef, prepareTransportCompression, observeTransportCompression, withCompressionObservation, recheckTransportCompression, compressionTargets, observePublicationCompression,
   transportCompressionHosts, transportRuleExpression, transportRuleRef,
 } from '../../lib/publishing/transport-compression';
 import { ConnectionError } from '../../lib/publishing/connections';
@@ -424,5 +424,37 @@ describe('observeTransportCompression', () => {
     const failed = await observeTransportCompression('www.example.com', { fetchImpl: vi.fn(async () => { throw new Error('offline'); }) as unknown as typeof fetch, validate });
     expect(failed).toMatchObject({ content_encoding: null, answered: false });
     expect(withCompressionObservation(report, failed).message).toBe(report.message);
+  });
+
+  it('picks the heaviest other page and one own stylesheet, else script, from the build output', () => {
+    const files = [
+      { route: '/', status: 200, size: 90_000 }, { route: '/about/', status: 200, size: 20_000 }, { route: '/guide/', status: 200, size: 60_000 },
+      { route: '/old/', status: 404 }, { route: '/moved/', status: 200, size: 99_000, redirect_target: '/guide/' }, { route: '/.well-known/typeroll/publication.json', status: 200, size: 500 },
+      { route: '/_astro/typeroll-a1b2.css', status: 200, size: 9_000 }, { route: '/_astro/page.css', status: 200, size: 4_000 },
+      { route: '/pagefind/pagefind-ui.js', status: 200, size: 80_000 }, { route: '/media/photo.jpg', status: 200, size: 900_000 }, { route: '/robots.txt', status: 200, size: 100 },
+    ];
+    expect(compressionTargets(files)).toEqual({ page: { path: '/guide/', size: 60_000 }, asset: { path: '/_astro/typeroll-a1b2.css', size: 9_000 } });
+    // Without a stylesheet a script is read; without sizes the first address is, so the same build gives the same choice.
+    expect(compressionTargets([{ route: '/b/', status: 200 }, { route: '/a', status: 200 }, { route: '/pagefind/pagefind-ui.js', status: 200 }]))
+      .toEqual({ page: { path: '/a' }, asset: { path: '/pagefind/pagefind-ui.js' } });
+    expect(compressionTargets([{ route: '/', status: 200 }, { route: '/logo.svg', status: 200 }])).toEqual({ page: null, asset: null });
+  });
+
+  it('reads the home page, the other page and the asset once each, and flags whichever came uncompressed', async () => {
+    const fetchImpl = vi.fn(async (url: URL) => new Response('x', { status: 200, headers: url.pathname.endsWith('.css') ? { 'content-type': 'text/css' } : { 'content-encoding': 'gzip', 'content-type': 'text/html' } }));
+    const observation = await observePublicationCompression('www.example.com', { page: { path: '/guide/', size: 60_000 }, asset: { path: '/_astro/site.css', size: 9_000 } },
+      { fetchImpl: fetchImpl as unknown as typeof fetch, validate });
+    expect(fetchImpl.mock.calls.map(([url]) => String(url)).sort()).toEqual(['https://www.example.com/', 'https://www.example.com/_astro/site.css', 'https://www.example.com/guide/']);
+    expect(observation).toMatchObject({ observed: { url: 'https://www.example.com/', content_encoding: 'gzip', answered: true },
+      observed_pages: [{ url: 'https://www.example.com/guide/', content_encoding: 'gzip', answered: true, size: 60_000 }],
+      observed_assets: [{ url: 'https://www.example.com/_astro/site.css', content_encoding: null, answered: true, size: 9_000 }] });
+    const recorded = withCompressionObservation(report, observation);
+    expect(recorded).toMatchObject({ observed: observation.observed, observed_pages: observation.observed_pages, observed_assets: observation.observed_assets });
+    expect(recorded.message).toBe('Rule verified. The stylesheet /_astro/site.css still came uncompressed when it was read after publishing (no Content-Encoding). ' +
+      'Check Cloudflare → Speed → Optimization → Content Optimization (compression) and any Compression Rule for this host.');
+    // A build output without other pages or assets reads the home page alone, as before.
+    const home = await observePublicationCompression('www.example.com', null, { fetchImpl: respond({}) as unknown as typeof fetch, validate });
+    expect(Object.keys(home)).toEqual(['observed']);
+    expect(withCompressionObservation(report, home).message).toMatch(/^Rule verified\. The home page still came uncompressed when it was read/);
   });
 });

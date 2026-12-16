@@ -439,8 +439,8 @@ it('grants a media slice that spans retained and current manifests with each ent
   expect(vi.mocked(customerBuildMediaAccess).mock.calls[1][4]).toEqual([]);
 });
 
-const CURRENT_MEDIA_SCRIPT = 'export const PREPARED_ENTRY_KEY_FORMAT = 3;\nexport async function prepareMediaBatch(materialize = false) {}';
-async function sparseMediaFixture({ kind = 'publication', batched = true, advertise = true, completed = true, engineSource = CLOUDFLARE_ENGINE_SOURCE as string | null, keyFormat = 3 as number | null } = {}) {
+const CURRENT_MEDIA_SCRIPT = 'export const PREPARED_ENTRY_KEY_FORMAT = 4;\nexport async function prepareMediaBatch(materialize = false) {}';
+async function sparseMediaFixture({ kind = 'publication', batched = true, advertise = true, completed = true, engineSource = CLOUDFLARE_ENGINE_SOURCE as string | null, keyFormat = 4 as number | null } = {}) {
   const retained = { media_host: 'old.example.com', entries: Array.from({ length: 30 }, (_, id) => ({ id: `r${id}` })) };
   const current = { media_host: 'media.example.com', entries: Array.from({ length: 200 }, (_, id) => ({ id: `c${id}` })) };
   const publication = { publication_id: identity.publication_id, media_manifest: current, retained_media_manifests: [retained] };
@@ -486,7 +486,7 @@ it.each([['an older engine source', 'f'.repeat(64)], ['an engine with no recorde
   expect(f.grant.mock.calls[0][2].entries).toHaveLength(20); expect(f.grant.mock.calls[0][4]![0].entries).toHaveLength(80);
 });
 
-it.each([['declares no key format', null], ['declares another key format', 4]])('keeps full grants for a current engine when the frozen source %s', async (_name, keyFormat) => {
+it.each([['declares no key format', null], ['declares another key format', 3]])('keeps full grants for a current engine when the frozen source %s', async (_name, keyFormat) => {
   const f = await sparseMediaFixture({ keyFormat }); expect(f.claim.media_access_subset).toBeUndefined();
 });
 

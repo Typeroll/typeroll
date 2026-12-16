@@ -8,13 +8,13 @@
 
 import {
   ADOBE_KIT_PATTERN, FAMILY_PATTERN, FONT_PLAN_RENDER_VERSION, MAX_FONT_SERVICES, SITE_FONT_ROLES, catalogFont, fontFamilyCss, fontFileWeightRange,
-  fontRoleFamilies, fontSampleText, fontServiceProvider, fontServiceStylesheet, isSystemFont, matchFontWeight, searchFontCatalog,
+  fontRoleFamilies, fontSampleText, fontServiceProvider, fontServiceStylesheet, isCondensedFamily, isSystemFont, matchFontWeight, searchFontCatalog,
   type CatalogFont, type FontService, type SiteFontFile, type SiteFontRole, type SiteSettings,
 } from '@typeroll/shared';
 
 export type SiteFonts = Partial<Pick<SiteSettings['fonts'], 'heading' | 'body' | 'mono' | 'display' | 'accent' | 'services'>>;
 export type FontOptionSource = 'upload' | 'service' | 'system' | 'catalog' | 'custom';
-type LibraryFile = Pick<SiteFontFile, 'id' | 'family' | 'weight' | 'style' | 'category'>;
+type LibraryFile = Pick<SiteFontFile, 'id' | 'family' | 'weight' | 'style' | 'category'> & Partial<Pick<SiteFontFile, 'condensed' | 'width_class'>>;
 
 /** One family the picker offers. `family` is the value written to the settings. */
 export interface FontOption {
@@ -26,6 +26,8 @@ export interface FontOption {
   italic: boolean;
   variable?: [number, number];
   provider?: FontService['provider'];
+  /** A condensed (narrow) face: shown in the meta line; the settings warn when it is the body font. */
+  condensed?: boolean;
 }
 
 export const SYSTEM_FAMILY = 'system';
@@ -60,6 +62,7 @@ export function uploadedFontOptions(files: readonly LibraryFile[] | null | undef
       weights: unique(ranges.flatMap(range => hundreds(range).length ? hundreds(range) : [range[0]])),
       italic: group.some(file => file.style === 'italic'),
       variable: variable.length ? [Math.min(...variable.map(r => r[0])), Math.max(...variable.map(r => r[1]))] : undefined,
+      ...(isCondensedFamily(group[0]!.family, group) ? { condensed: true } : {}),
     };
   }).sort((a, b) => a.family.localeCompare(b.family));
 }
@@ -77,7 +80,7 @@ export function serviceFontOptions(services: readonly FontService[] | null | und
 }
 
 export function catalogFontOption(font: CatalogFont): FontOption {
-  return { family: font.family, source: 'catalog', category: font.category, weights: font.weights, italic: !!font.italic?.length, variable: font.variable };
+  return { family: font.family, source: 'catalog', category: font.category, weights: font.weights, italic: !!font.italic?.length, variable: font.variable, ...(font.condensed ? { condensed: true } : {}) };
 }
 
 export const SYSTEM_OPTION: FontOption = { family: SYSTEM_FAMILY, source: 'system', weights: [400, 700], italic: true };
@@ -106,6 +109,7 @@ export function describeWeights(option: FontOption): string {
   else if (option.weights.length === 1) parts.push(`weight ${option.weights[0]}`);
   else if (option.weights.length) parts.push(`weights ${option.weights.join(', ')}`);
   if (option.italic) parts.push('italic');
+  if (option.condensed) parts.push('condensed');
   if (option.source === 'upload') parts.push('your font');
   return parts.join(' · ');
 }

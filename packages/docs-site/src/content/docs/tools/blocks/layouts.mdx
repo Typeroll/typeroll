@@ -726,6 +726,10 @@ and `wide` keys.
 - `core/hero` supports `focal_x`, `focal_y`, `image_fit`, `aspect_ratio`,
   `text_vertical` and `text_align`. Full-image headings inherit the surface color.
   Background containers also support focal points and `background_fit`.
+- A stacked `core/hero` (layout `centered`, or a split hero shown text above
+  image on a narrow screen or in a narrow column) keeps 1rem between text and
+  image from render version 37, less than the 1.5–2rem between blocks. Earlier
+  versions keep 2rem to 3rem. `gap` overrides it at every version.
 - `core/post_card.image_alt` supplies the image description. Listing cards can
   map `image_alt_field`; an empty decorative image retains the link-title fallback.
 - `core/post_card.date_field` names the field of a listed item that holds the

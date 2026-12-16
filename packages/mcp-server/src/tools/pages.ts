@@ -154,9 +154,10 @@ export const pageTools: ToolDef[] = [
       '(see tr-blog), but for a small group of bespoke pages sharing a URL prefix, ' +
       '`path` is the right primitive. ' +
       'Returns the created page (blocks for blocks-mode, html_content for html-mode) including ' +
-      '`url` (the resolved live URL). Malformed links in the content are stored as written and listed in ' +
+      '`url` (the resolved live URL). Malformed links and linked images without alt text or other name are stored as written and listed in ' +
       '`validation_issues` ({ code, severity, message, href, page_id, page_title, path, block_id, block_type, field }); ' +
-      'severity error (e.g. link_invalid for "http:// www.example.com") refuses publication until fixed. update_page, replace_page and batch_update_pages report the same.',
+      'severity error (e.g. link_invalid for "http:// www.example.com", image_link_unnamed for a linked image without alt) refuses publication until fixed; ' +
+      'validation_issues_total appears beyond 100. update_page, replace_page and batch_update_pages report the same.',
     inputSchema: {
       write_mode: z.enum(['editor', 'import']).optional().describe('Default editor. Use import for research/migration seeding so later owner answers outrank it. Fields must explicitly allow import; server assigns provenance. Does not reclassify existing pages.'),
       title: z.string().min(1),
@@ -308,7 +309,7 @@ export const pageTools: ToolDef[] = [
   {
     name: 'batch_update_pages',
     description:
-      'Apply per-page patches in one call (up to 200 entries). Each entry is { page_id, patch, save?, answer_sources? }; failures are reported per-row, the rest still apply. BUFFER MODEL: content patches land in each page\'s unsaved draft; per-entry save:true (or the top-level save flag) commits — typical for a user-approved sweep. Returns results with saved (whether this patch reached saved storage), staged (draft field names), applied_immediately (status/schedule field names) and, when the content of the entry has malformed links, validation_issues (see create_page). A status-only patch is saved immediately and does not commit earlier drafts. content_mode is rejected per-row; switch each page with set_page_mode.',
+      'Apply per-page patches in one call (up to 200 entries). Each entry is { page_id, patch, save?, answer_sources? }; failures are reported per-row, the rest still apply. BUFFER MODEL: content patches land in each page\'s unsaved draft; per-entry save:true (or the top-level save flag) commits — typical for a user-approved sweep. Returns results with saved (whether this patch reached saved storage), staged (draft field names), applied_immediately (status/schedule field names) and, when the content of the entry has malformed links or linked images without a name, validation_issues (see create_page). A status-only patch is saved immediately and does not commit earlier drafts. content_mode is rejected per-row; switch each page with set_page_mode.',
     inputSchema: {
       updates: z
         .array(

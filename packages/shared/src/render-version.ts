@@ -419,7 +419,42 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A logo cloud can show the logos of the Pages of a content type (logo, name and link fields, with filter, sort and limit), leaves out logos without a picture, uses the name as alt text, can show its logos unlinked or set their links to nofollow or sponsored and a new tab, and can put every logo on an equal white tile. A logo without a link is no longer an empty link.',
     ],
   },
+  {
+    version: 37, core_version: '0.3.131', title: 'Shared stylesheets, steady embeds and sharper logos',
+    changes: [
+      'A stacked hero (centred, or a split hero shown above each other on a narrow screen or in a narrow column) keeps 1rem between its text and image instead of 2rem to 3rem, less than the space between blocks, so the next block no longer seems to belong to the hero\'s text. The hero\'s gap setting still applies.',
+      'An embed keeps space while it loads: its Reserved height, or the height its iframe sets, so the page no longer jumps when a widget appears. Its new Fallback content is shown instead when the embed has not loaded a few seconds after it came into view, when its iframe has no allowed address, or when a script widget has drawn nothing; the embed comes back if it loads later. Without fallback content the block adds no script.',
+      'The platform CSS every page shares (reset, theme, content well, the block styles and the site\'s styles) is published as content-hashed stylesheets in /_astro/ on the website\'s own address, cached for a year, instead of inline in every page. Each page\'s HTML is typically 70 to 100 KB smaller and later pages reuse the cached files; a block\'s own CSS, site and page CSS stay inline, and the cascade is unchanged.',
+      'A site logo image in the header or footer also offers small copies of itself, 80, 160 and 240 px wide in WebP and AVIF, which Typeroll prepares for the image set as the site logo. A logo shown 40 to 60 px tall no longer downloads a copy 320 px or more wide; without these copies the logo is shown as before.',
+      'A button style has colours for dark surfaces: on a section or container whose background is dark (white text reaches 4.5:1 on it), or that is set to a dark surface (surface_tone), a button uses the style\'s on_dark colours, or colours derived from its own that reach 4.5:1 and change visibly on hover. A light section or container inside a dark one uses the normal colours again. Sections and containers with a background colour carry data-surface="light" or "dark".',
+      'A list of Pages can give each value of one of its fields a page of its own (category_field): /<list page>/<field>/<value>/, paginated like the list, in the list page\'s layout. The list links to these pages with plain links, so filtering works without JavaScript; lists without the setting are unchanged.',
+    ],
+  },
 ];
+
+/** Render version from which shared platform CSS is published as content-hashed stylesheets in /_astro/ instead of inline (shared-stylesheets.ts). */
+export const SHARED_STYLESHEETS_RENDER_VERSION = 37;
+
+/** Render version from which core/embed keeps a reserved height while loading and can show fallback content (embed-fallback.ts). */
+export const EMBED_FALLBACK_RENDER_VERSION = 37;
+
+/** Render version from which a stacked hero keeps 1rem between text and image by default (BLOCK_TYPE_DEFAULTS_V37 in block-defaults.ts). */
+export const STACKED_HERO_GAP_RENDER_VERSION = 37;
+
+/** Render version from which button styles use their dark-surface colours (on_dark, or derived) inside a section or container with a dark surface, marked data-surface (site-styles.ts, render-blocks.ts). */
+export const BUTTON_SURFACE_COLORS_RENDER_VERSION = 37;
+
+/** Render version from which a list of Pages can generate a static page per value of one field (category_field) and link to them (category-pages.ts, render-blocks.ts, site-template routes.ts). */
+export const CATEGORY_PAGES_RENDER_VERSION = 37;
+
+/** Render version from which a site logo image lists its logo variants, 80, 160 and 240 px wide, in its srcset (render-blocks.ts, seo-transform.ts). */
+export const LOGO_VARIANTS_RENDER_VERSION = 37;
+
+/**
+ * Attribute on a site logo image (render version 37): the SEO transform may
+ * add the image's prepared logo variants to its srcset, and removes it.
+ */
+export const SITE_LOGO_VARIANTS_ATTRIBUTE = 'data-tr-logo-variants';
 
 /** Render version from which a Heading block whose text is empty (an unset field it is bound to) renders nothing instead of an empty heading element (render-blocks.ts). */
 export const EMPTY_HEADING_HIDDEN_RENDER_VERSION = 36;

@@ -1439,6 +1439,19 @@ async function engineJobWithMedia() {
   mocks.direct.mockImplementation(async () => { complete(); return mocks.deployment; });
 }
 
+it('marks the site logo for its logo variants, and no other file', async () => {
+  await getStore().updateDoc(paths.settings('org', 'site'), { logo: 'https://media.example.com/photo.png' });
+  await engineJobWithMedia();
+  const frozen = mocks.source.mock.calls[0][0];
+  expect(frozen.media_manifest.entries).toEqual([expect.objectContaining({ id: 'photo', logo_source: true })]);
+});
+
+it('marks no logo source without a site logo', async () => {
+  await engineJobWithMedia();
+  const frozen = mocks.source.mock.calls[0][0];
+  expect(frozen.media_manifest.entries.some((entry: any) => 'logo_source' in entry)).toBe(false);
+});
+
 it('freezes the share fallback plan into the source passed to any organization engine', async () => {
   await getStore().updateDoc(paths.page('org', 'site', 'home'), { og_image: 'https://media.example.com/photo.png' });
   await engineJobWithMedia();

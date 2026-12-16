@@ -7,6 +7,7 @@
 // measured on each part's background (block-parts.ts).
 
 import {
+  buttonSurfaceWarnings,
   standardStylesFor,
   STYLE_ELEMENT_ROLES,
   defaultSiteSettings,
@@ -93,12 +94,15 @@ export function libraryProblems(styles: SiteStyle[], colors: SiteColors, renderV
 export function libraryWarnings(styles: SiteStyle[], colors: SiteColors, renderVersion = 1, registry?: Registry, fonts?: SiteSettings['fonts']): string[] {
   return [
     ...styles.flatMap(style => contrastOf(style, colors, renderVersion, registry, styles).warnings),
+    ...styles.flatMap(style => buttonSurfaceWarnings(style, colors, renderVersion)),
     ...(fonts ? styles.flatMap(style => styleFontWeightWarnings(style, fonts)) : []),
   ];
 }
 
 const warningsFor = (style: SiteStyle, site: StyleSite, library: readonly SiteStyle[] = []) => [
   ...contrastOf(style, site.colors, site.renderVersion, site.registry, library).warnings,
+  // A button style's own dark-surface colours below 4.5:1; derived ones always reach it.
+  ...buttonSurfaceWarnings(style, site.colors, site.renderVersion),
   ...styleFontWeightWarnings(style, site.fonts),
 ];
 
@@ -142,8 +146,9 @@ const mergeProps = (current: StyleProps | undefined, patch: unknown): StyleProps
 };
 
 /**
- * Update a style. `base`, `hover` and each breakpoint under `at` merge
- * property by property (null removes one); other fields replace.
+ * Update a style. `base`, `hover`, `visited`, `on_dark` and each breakpoint
+ * under `at` merge property by property (null removes one); other fields
+ * replace.
  */
 export async function updateStyle(ctx: StyleCtx, id: string, patch: unknown): Promise<{ style: SiteStyle; warnings: string[] }> {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new StyleError('Body must be an object', 400);
@@ -163,11 +168,12 @@ export async function updateStyle(ctx: StyleCtx, id: string, patch: unknown): Pr
   }
   const merged = {
     ...current,
-    ...Object.fromEntries(Object.entries(p).filter(([key]) => !['base', 'at', 'hover', 'visited', 'updated_at'].includes(key))),
+    ...Object.fromEntries(Object.entries(p).filter(([key]) => !['base', 'at', 'hover', 'visited', 'on_dark', 'updated_at'].includes(key))),
     base: p.base === undefined ? current.base : mergeProps(current.base, p.base),
     ...(Object.keys(at).length ? { at } : { at: undefined }),
     ...(p.hover === undefined ? {} : { hover: p.hover === null ? undefined : mergeProps(current.hover, p.hover) }),
     ...(p.visited === undefined ? {} : { visited: p.visited === null ? undefined : mergeProps(current.visited, p.visited) }),
+    ...(p.on_dark === undefined ? {} : { on_dark: p.on_dark === null ? undefined : mergeProps(current.on_dark as StyleProps | undefined, p.on_dark) }),
   };
   for (const key of ['description', 'css', 'role', 'parts', 'surface'] as const) if ((merged as Record<string, unknown>)[key] === null) delete (merged as Record<string, unknown>)[key];
   const style = parse(JSON.parse(JSON.stringify(merged)), site);

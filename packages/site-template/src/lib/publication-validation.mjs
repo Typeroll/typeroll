@@ -9,7 +9,7 @@ import { LINK_ISSUE_SEVERITY, POST_BUILD_LINK_CODE, linkTargetIssue } from '../.
 import { robotsAllows } from './robots-policy.mjs';
 
 // Change with every change in validation semantics; never cache a prior verdict.
-export const SEO_VALIDATOR_VERSION = 4;
+export const SEO_VALIDATOR_VERSION = 5;
 // This is the report's wire shape, not the validator semantics. Existing customer
 // executors read format 1; source/configuration/artifact hashes bind each verdict.
 const SEO_REPORT_FORMAT_VERSION = 1;
@@ -194,6 +194,11 @@ export function validatePublication({ files, publication, routes = [], sourceHas
   }
   const headersSource = String(read('_headers') ?? ''), robotsSource = String(read('robots.txt') ?? '');
   for (const name of Object.keys(reusedFiles)) index.set(key('/' + name), name);
+  // Shared stylesheets (render version 37) are named by their content: the bytes must match the name.
+  for (const [file, descriptor] of Object.entries(descriptors)) {
+    const named = /^_astro\/typeroll-[a-z][a-z0-9-]{0,31}\.([a-f0-9]{16})\.css$/.exec(file);
+    if (named && !descriptor.sha256.startsWith(named[1])) add('error', 'stylesheet_mismatch', { file, html: '', url: new URL('/' + file, base).href }, null, `Shared stylesheet /${file} does not match its content hash.`, 'Rebuild the publication; the build writes each shared stylesheet from the pages that link it.');
+  }
   const byFile = new Map(pages.map(page => [page.file, page]));
   const { redirects, target: resolveTarget } = artifactTargets({ base, index, redirectsSource: String(read('_redirects') ?? '') });
   const target = (href, from) => {
@@ -268,6 +273,16 @@ export function validatePublication({ files, publication, routes = [], sourceHas
       });
       if (expectedCrumbs && expectedCrumbs.length !== items.length) add('error', 'breadcrumb_route', page, node, 'Breadcrumb ancestors differ from resolved routes.', 'Use the resolved breadcrumb structure.', 'breadcrumbs');
     }
+    // A stylesheet on this website's own address must be in the artifact. The
+    // shared platform stylesheets in /_astro/ (render version 37) fail closed;
+    // a missing stylesheet a site links itself is a warning.
+    for (const link of all.filter(n => n.name === 'link' && attr(n, 'href') && attr(n, 'rel').toLowerCase().split(/\s+/).includes('stylesheet'))) {
+      const href = attr(link, 'href'), result = target(href, page.url);
+      if (result.external || (!result.invalid && !result.loop && result.file)) continue;
+      if (result.url && externalRoutes.has(result.url.pathname)) continue;
+      const shared = result.url?.pathname.startsWith('/_astro/') === true;
+      add(shared ? 'error' : 'warning', 'stylesheet_missing', page, link, `Stylesheet not in this publication: ${href}`, shared ? 'Rebuild the publication; the build writes the shared stylesheets its pages link.' : 'Publish the stylesheet with the site or remove the link.');
+    }
     const links = all.filter(n => n.name === 'a' && attr(n, 'href'));
     for (const link of links) {
       const href = attr(link, 'href');
@@ -339,6 +354,14 @@ export function validatePublication({ files, publication, routes = [], sourceHas
   for (const [pathname, { warning, pages: linking }] of plannedPaths) {
     warning.message = `Planned page on a demo site: ${decodeURI(pathname)} is linked from ${linking.size} ${linking.size === 1 ? 'page' : 'pages'} but not built yet. Visitors see a "not built yet" notice instead of a missing page.`.slice(0, 4096);
     warning.remediation = 'Build the page when it is due. A demo can publish with planned links; an ordinary site cannot, so build or remove them before promoting the demo.';
+  }
+  // Category pages (render version 37): a route that already had a category
+  // page's address keeps it, and that category gets no page of its own.
+  for (const entry of routes) for (const conflict of entry.category_conflicts ?? []) {
+    const listPage = byFile.get(index.get(key(entry.pathname))) ?? { file: '', html: '', url: new URL(entry.pathname, base).href, info: entry };
+    add('warning', 'category_page_address_taken', listPage, null,
+      `Category page ${conflict.path} of the list on ${entry.pathname} is not generated: the Page "${conflict.title}" (${conflict.page_id}) has that address.`,
+      'Keep it if that Page should show the category. Otherwise move that Page, or change the list\'s category_path, so the category gets its own page.', 'category_field');
   }
   for (const [field, values] of Object.entries(metadata)) for (const group of values.values()) if (group.length > 1) for (const page of group) add('warning', 'metadata_duplicate', page, null, `${field} duplicates ${group.find(other => other !== page).url}`, 'Review whether these pages need distinct metadata.', field);
   for (const sitemapFile of Object.keys(files).filter(name => /(?:^|\/)sitemap[^/]*\.xml$/.test(name))) {
