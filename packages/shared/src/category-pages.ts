@@ -332,19 +332,25 @@ export const CATEGORY_PAGES_CSS = `
 .tr-list-category:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
 `.trim();
 
-/** A term's intro above the records of its archive page (render version 37), escaped, one paragraph per blank-line block. */
-export function renderCategoryIntro(scope: CategoryScope | undefined): string {
+/**
+ * A term's intro on the first page of its archive (render version 37), as a
+ * Text block: escaped, one paragraph per blank-line block. It renders just
+ * above the term's `blocks_before` (render-blocks.ts), so the page reads
+ * heading, intro, the term's own content, the category links, the list.
+ */
+export function categoryIntroBlock(scope: CategoryScope | undefined): Block | null {
   const intro = scope?.current?.term?.intro;
   const paragraphs = intro ? intro.split(/\n\s*\n/).map(paragraph => paragraph.replace(/\s+/g, ' ').trim()).filter(Boolean) : [];
-  return paragraphs.length ? `<div class="tr-list-category-intro">${paragraphs.map(paragraph => `<p>${escape(paragraph)}</p>`).join('')}</div>` : '';
+  return paragraphs.length && scope ? { id: `${scope.block_id}__term-intro`, type: 'core/prose', data: { html: paragraphs.map(paragraph => `<p>${escape(paragraph)}</p>`).join('') } } : null;
 }
 
 /**
  * The blocks a term's archive page adds around its list (render version 37),
  * for what the page's own block tree feeds: CSS, scripts and client
- * capabilities of the block types they use.
+ * capabilities of the block types they use, the intro's Text block included.
  */
 export function categoryTermBlocks(scope: CategoryScope | undefined): Block[] {
   const term = scope?.current?.term;
-  return term ? [...(term.blocks_before ?? []), ...(term.blocks_after ?? [])] : [];
+  const intro = categoryIntroBlock(scope);
+  return term ? [...(intro ? [intro] : []), ...(term.blocks_before ?? []), ...(term.blocks_after ?? [])] : [];
 }

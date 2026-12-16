@@ -126,9 +126,36 @@ describe('term archive pages', () => {
     const html = renderBlock(list(), { registry, renderVersion: 37, pageSource,
       context: { pagination: { current: 1, base_url: '/news/', trailing_slash: 'always' }, category: { block_id: 'news-list', listing_url: '/news/', current: categoryCurrent(route) } } } as never);
     expect([...html.matchAll(/class="tr-list-category[^"]*" href="([^"]+)"/g)].map(match => match[1])).toEqual(['/news/', '/news/sport/', '/news/culture/', '/news/economy/']);
-    expect(html).toContain('<div class="tr-list-category-intro"><p>Matches.</p><p>Results daily.</p></div>');
+    // The intro is a Text block above the category links.
+    expect(html).toMatch(/^<div class="tr-list-category-intro"><div data-block="prose"[^>]*><p>Matches\.<\/p><p>Results daily\.<\/p><\/div><\/div><div class="tr-list-categories-view"><nav/);
     expect(html).toContain('href="/news/sport/page/2/"');
     expect(html).toContain('aria-current="page">Sports<');
+  });
+  const termPage = (slug: string, extra: Record<string, unknown> = {}, term: Partial<SiteTaxonomy['terms'][number]> = {}, language?: string) => {
+    const settings = categoryListSettings(listData(), 37, index)!;
+    const { values } = categoryValues(pageSource({ content_type: 'news' }), settings, pageSource);
+    const route = planCategoryRoutes('news', settings, values, 2).find(entry => entry.slug === slug)!;
+    return renderBlock(list(extra), { registry, renderVersion: 37, pageSource,
+      context: { ...(language ? { page: { language } } : {}), pagination: { current: 1, base_url: '/news/', trailing_slash: 'always' },
+        category: { block_id: 'news-list', listing_url: '/news/', current: categoryCurrent({ ...route, term: { ...route.term!, ...term } }) } } } as never);
+  };
+  it('put the intro above the term’s own blocks, and those above the category links', () => {
+    const html = termPage('sport', {}, { blocks_before: [{ id: 'b1', type: 'core/heading', data: { text: 'Own heading', level: 'h2' } }] });
+    const at = (text: string) => html.indexOf(text);
+    expect(at('Results daily.')).toBeGreaterThan(-1);
+    expect(at('Results daily.')).toBeLessThan(at('Own heading'));
+    expect(at('Own heading')).toBeLessThan(at('<nav class="tr-list-categories"'));
+    // Once each.
+    expect(html.split('Results daily.')).toHaveLength(2);
+    expect(html.split('Own heading')).toHaveLength(2);
+  });
+  it('say that a term without Pages has nothing yet, in the page language, unless the list has its own message', () => {
+    expect(termPage('economy')).toContain('<p class="tr-list-empty-term">Nothing here yet.</p>');
+    expect(termPage('economy', {}, {}, 'sv')).toContain('Här finns inget ännu.');
+    const own = termPage('economy', { empty_state: '<p>No economy news.</p>' });
+    expect(own).toContain('No economy news.');
+    expect(own).not.toContain('tr-list-empty-term');
+    expect(termPage('sport')).not.toContain('tr-list-empty-term');
   });
 });
 
@@ -246,6 +273,24 @@ describe('a taxonomy shared by three content types', () => {
     expect(html).toContain('<a href="/topics/sport/">Sport</a>');
     const { items } = resolveMenu({ id: 'm', name: 'M', items: [{ id: 't', type: 'terms', taxonomy: 'topics' }] }, [], '/topics/food/', { renderVersion: 37, taxonomies: source.taxonomy });
     expect(items.map(entry => [entry.label, entry.href, entry.current])).toEqual([['Sport', '/topics/sport/', false], ['Food', '/topics/food/', true], ['Empty', '/topics/empty/', false]]);
+  });
+  it('names each post card’s content type in a list over several types, unless turned off', () => {
+    const render = (data: Record<string, unknown>) => renderBlock({ id: 'mixed', type: 'core/page_list', data: { content_type: 'news', paginate: 10, ...data } },
+      { registry, renderVersion: 37, pageSource: source, context: { pagination: { current: 1, base_url: '/', trailing_slash: 'always' } } } as never);
+    const labels = (html: string) => [...html.matchAll(/<div class="block-postcard-meta[^"]*"[^>]*><span class="block-postcard-type">([^<]+)<\/span>\s*<time/g)].map(match => match[1]);
+    expect(labels(render({ content_types: ['events'] }))).toEqual(['news', 'events', 'events', 'news']);
+    expect(render({ content_types: ['events'], show_content_type: false })).not.toContain('block-postcard-type');
+    expect(render({})).not.toContain('block-postcard-type');
+  });
+  it('shows a linked field’s term labels where it is bound as text, from render version 37', () => {
+    const heading = (text: string, renderVersion = 37, item: Page = all[4]!) => renderBlock({ id: 'h', type: 'core/heading', data: { text, level: 'h2' } },
+      { registry, renderVersion, pageSource: source, context: { page: pageContentValues(all[0]!), item: pageContentValues(item), pagination: { current: 1, base_url: '/', trailing_slash: 'always' } } } as never);
+    expect(heading('{{page.category}}')).toContain('>Sport<');
+    expect(heading('{{item.subjects}}')).toContain('>Sport, Food<');
+    expect(heading('Filed under {{item.subjects}}')).toContain('>Filed under Sport, Food<');
+    expect(heading('{{item.subjects}}', 36)).not.toContain('Sport, Food');
+    // A field that links no taxonomy shows its stored value.
+    expect(heading('{{item.category}}', 37, all[5]!)).toContain('>sport<');
   });
   it('a list over several types works without a taxonomy, and needs render version 37', () => {
     const plain: Block = { id: 'mixed', type: 'core/page_list', data: { content_type: 'news', content_types: ['events'], paginate: 10 } };

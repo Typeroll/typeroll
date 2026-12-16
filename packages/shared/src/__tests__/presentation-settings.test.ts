@@ -319,6 +319,7 @@ describe('every core block field changes what renders', () => {
     ...Object.fromEntries(['repeater', 'page_list'].flatMap(type => ['filter_empty_text', 'filter_button_style_id', 'date_condition', 'date_start_field', 'date_end_field']
       .map(name => [`core/${type}.${name}`, 'needs records with values to filter or dates (list-view.test.ts)']))),
     ...Object.fromEntries(['repeater', 'page_list'].map(type => [`core/${type}.live_updates`, 'needs a site with live files (live-list.test.ts)'])),
+    ...Object.fromEntries(['repeater', 'page_list'].map(type => [`core/${type}.show_content_type`, 'needs Pages of several content types with labels (taxonomy-terms.test.ts)'])),
     ...Object.fromEntries(['repeater', 'page_list'].flatMap(type => ['category_field', 'category_path', 'category_label']
       .map(name => [`core/${type}.${name}`, 'needs the category scope the build gives the list page (category-pages.test.ts)']))),
     'core/container.clickable': 'applies only to a container in a grid whose links go to one address (clickable-cards-v26.test.ts)',

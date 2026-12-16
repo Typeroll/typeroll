@@ -17,9 +17,10 @@ import { prepareStoryBlock } from './story-blocks.js';
 import { CONSENT_EMBED_CSS, consentEmbedHtml, consentEmbedScript, isConsentGatedEmbed } from './consent-embed.js';
 import { EMBED_FALLBACK_RUNTIME, embedFallbackHtml, embedRootAttributes, hasEmbedFallback } from './embed-fallback.js';
 import { datedItems, filterOptions, initiallyShown, listChoices, listItemAttributes, listView, LIST_VIEW_CSS, LIST_VIEW_RUNTIME, sectionOfEmptyList, usesListView, wrapListView, type ListView } from './list-view.js';
-import { CATEGORY_PAGES_CSS, categoryBindingValues, categoryListSettings, categoryUrl, categoryValues, renderCategoryIntro, renderCategoryNav, usesCategoryPages, type CategoryListSettings, type CategoryScope } from './category-pages.js';
+import { CATEGORY_PAGES_CSS, categoryBindingValues, categoryListSettings, categoryUrl, categoryIntroBlock, categoryValues, renderCategoryNav, usesCategoryPages, type CategoryListSettings, type CategoryScope } from './category-pages.js';
 import { rendersTaxonomies, type TaxonomyIndex } from './taxonomy-terms.js';
 import { listedContentTypes } from './page-source.js';
+import { interactionText } from './interaction-text.js';
 import { dependsOnPage, isLiveList, liveListAddress, liveListHash, liveListKey, LIVE_LIST_RUNTIME, MAX_LIVE_ITEMS, type RenderedLiveList } from './live-list.js';
 import { shareButtonsHtml, sharedPageUrl } from './share-blocks.js';
 import { backgroundMedia, backgroundVideoPauseButton, backgroundVideoSound, effectAssets, hoverZoom, insertAfterFirstTag, lightboxAttributes, motionAttributes, textOverMedia, type EffectContext } from './block-effects.js';
@@ -274,6 +275,11 @@ export interface RenderBlocksOptions {
    */
   editable?: boolean;
   /**
+   * Internal (render version 37): a term's intro and own blocks are already
+   * placed around this list (termBlocksAround), so they are not placed again.
+   */
+  termBlocksPlacedFor?: string;
+  /**
    * Platform render version (render-version.ts). Output changes that would
    * alter existing pages are gated on this. Defaults to the baseline.
    */
@@ -431,19 +437,25 @@ export function renderBlock(block: Block, options: RenderBlocksOptions): string 
 }
 
 /**
- * On a term's archive page (render version 37), the term's `blocks_before`
- * and `blocks_after` render just above and below the list that makes the
- * archive (RenderContext.category.block_id), through the same renderer as a
- * Page's blocks. They render, and the list then renders, with a context
- * whose term has no blocks, so nothing inserts them twice.
+ * On a term's archive page (render version 37), the term's intro and
+ * `blocks_before` render just above, and `blocks_after` just below, the list
+ * that makes the archive (RenderContext.category.block_id), through the same
+ * renderer as a Page's blocks: heading, intro, the term's content, the
+ * category links, the list. The intro is a Text block in
+ * `<div class="tr-list-category-intro">`, spaced like the blocks around it.
+ * They render, and the list then renders, with a context whose term has no
+ * blocks and that marks them placed, so nothing inserts them twice.
  */
 function termBlocksAround(block: Block, options: RenderBlocksOptions): { before: string; after: string; options: RenderBlocksOptions } | null {
   const scope = options.context?.category;
   const term = scope?.current?.term;
-  if (!term || !block.id || block.id !== scope.block_id || !(term.blocks_before?.length || term.blocks_after?.length) || !rendersTaxonomies(options.renderVersion)) return null;
+  if (!term || !block.id || block.id !== scope.block_id || options.termBlocksPlacedFor === block.id || !(term.intro || term.blocks_before?.length || term.blocks_after?.length) || !rendersTaxonomies(options.renderVersion)) return null;
   const { blocks_before: before, blocks_after: after, ...rest } = term;
-  const inner: RenderBlocksOptions = { ...options, context: { ...options.context, category: { ...scope, current: { ...scope.current!, term: rest } } } };
-  return { before: before?.length ? renderBlocks(before, inner) : '', after: after?.length ? renderBlocks(after, inner) : '', options: inner };
+  const inner: RenderBlocksOptions = { ...options, termBlocksPlacedFor: block.id, context: { ...options.context, category: { ...scope, current: { ...scope.current!, term: rest } } } };
+  // Not part of the Page's block tree, so the editor never offers it for editing.
+  const introBlock = categoryIntroBlock(scope);
+  const intro = introBlock ? `<div class="tr-list-category-intro">${renderBlock(introBlock, { ...inner, annotate: false, editable: false })}</div>` : '';
+  return { before: intro + (before?.length ? renderBlocks(before, inner) : ''), after: after?.length ? renderBlocks(after, inner) : '', options: inner };
 }
 
 function renderBlockContent(block: Block, options: RenderBlocksOptions): string {
@@ -1217,7 +1229,7 @@ function renderRepeater(
   blockType: BlockType,
   options: RenderBlocksOptions,
 ): string {
-  const data = block.data ?? {};
+  let data = block.data ?? {};
   const sourceType = (data.source_type as string) || 'static';
   const itemBlockId = String(data.item_block ?? '');
   // Without an item_block, a repeater's children are the item template: they
@@ -1330,9 +1342,12 @@ function renderRepeater(
       if (shownCategory) items = items.filter((_item, index) => perItem[index]!.includes(shownCategory.value));
       if (perPage === 0 && !view?.condition && !logoLimit && typeof data.limit === 'number' && data.limit > 0) items = items.slice(0, data.limit);
       categoryNav = renderCategoryNav({ id: sanitizeCssId(block.id), settings: categories, values, scope: categoryScope,
-        trailingSlash: options.context?.pagination?.trailing_slash, language, buttonStyleId: data.filter_button_style_id })
-        // A term's archive page shows the term's intro (render version 37 taxonomies).
-        + (categories.taxonomy ? renderCategoryIntro(categoryScope) : '');
+        trailingSlash: options.context?.pagination?.trailing_slash, language, buttonStyleId: data.filter_button_style_id });
+      // A term with no Pages yet: its archive page says so in the page's
+      // language, unless the list has an empty-state message of its own
+      // (render version 37 taxonomies; the intro renders above the list).
+      if (categories.taxonomy && shownCategory && items.length === 0 && !data.empty_state)
+        data = { ...data, empty_state: `<p class="tr-list-empty-term">${escapeHtml(interactionText(language, 'nothing_here'))}</p>` };
     }
     if (view?.condition) {
       const ordered = Boolean(data.sort_by) || (Array.isArray(data.page_ids) && data.page_ids.length > 0) || (Array.isArray(data.pinned_ids) && data.pinned_ids.length > 0);
@@ -1504,6 +1519,13 @@ function renderRepeaterItems(
   const editSource = editable && block.id && data.item_block ? inlineEditableRepeaterSource(block, options.registry) : null;
   const sourceIndex = editSource ? new Map(editSource.items.map((item, index) => [item, index])) : null;
   const editLock: RepeaterItemEditLock = ((data.source_type as string) || 'static') === 'static' ? 'panel' : 'source';
+  // Render version 37: in a list over several content types a post card
+  // names its item's type in its meta row, unless the list turns it off.
+  const typeLabels = itemBlockType.id === 'core/post_card' && data.source_type === 'pages' && data.show_content_type !== false && listedContentTypes(data, options.renderVersion).length > 1;
+  const withTypeLabel = (html: string, item: Record<string, unknown>) => {
+    const label = typeLabels && typeof item.content_type_label === 'string' ? item.content_type_label.trim() : '';
+    return label ? html.replace(/<div class="block-postcard-meta\b[^>]*>/, tag => `${tag}<span class="block-postcard-type">${escapeHtml(label)}</span>`) : html;
+  };
   const withEditLock = (html: string) => editable && /^\s*<[a-zA-Z]/.test(html) ? injectAttrsIntoFirstTag(html.trimStart(), { 'data-edit-locked': editLock }) : html;
   const renderItems = (source: Record<string, unknown>[], offset = 0) => source
     .map((item, i) => {
@@ -1538,7 +1560,7 @@ function renderRepeaterItems(
         ...iterOptions,
         repeaterItemEdit: { itemId: itemBlock.id, repeaterId: block.id, index, locked: Object.keys(overrides) },
       };
-      return marked(withImageSizes(withEditLock(renderBlock(itemBlock, itemOptions)), itemSizes), item);
+      return marked(withImageSizes(withEditLock(withTypeLabel(renderBlock(itemBlock, itemOptions), item)), itemSizes), item);
     })
     .map(html => { renderedItems.push(html); return html; })
     .join('');
@@ -1912,11 +1934,37 @@ function isRawField(blockType: BlockType, field: FieldDefinition): boolean {
     [blockType.template, ...(blockType.render_versions ?? []).map(entry => entry.template)].join('\n'));
 }
 
+/**
+ * Render version 37: `{{item.<field>}}` or `{{page.<field>}}` of a field
+ * linked to a site taxonomy, shown as text, gives the terms' labels (in term
+ * order, comma-separated for tags) instead of the stored term ids. Values
+ * that are no term show as stored. Conditions and structured bindings keep
+ * the ids.
+ */
+function termLabelText(token: string, resolved: unknown, options: Pick<RenderBlocksOptions, 'context' | 'renderVersion' | 'pageSource'>): unknown {
+  const taxonomies = options.pageSource?.taxonomy;
+  if (resolved == null || !taxonomies || !rendersTaxonomies(options.renderVersion)) return resolved;
+  const match = /^(item|page)\.([\w-]+)$/.exec(token);
+  if (!match) return resolved;
+  const record = (match[1] === 'item' ? options.context?.item : options.context?.page) as Record<string, unknown> | undefined;
+  const ownType = typeof record?.content_type === 'string' ? record.content_type : '';
+  const contextType = match[1] === 'page' ? options.context?.content_type as Record<string, unknown> | undefined : undefined;
+  const type = ownType || (typeof contextType?.name === 'string' ? contextType.name : typeof contextType?.id === 'string' ? contextType.id : '');
+  const taxonomy = type ? taxonomies.ofField(type, match[2]!) : undefined;
+  if (!taxonomy) return resolved;
+  const rank = (id: string) => { const index = taxonomy.terms.findIndex(term => term.id === id); return index < 0 ? Infinity : index; };
+  const label = (id: string) => taxonomy.terms.find(term => term.id === id)?.label ?? id;
+  if (typeof resolved === 'string') return label(resolved);
+  if (!Array.isArray(resolved)) return resolved;
+  const ids = [...new Set(resolved.filter((id): id is string => typeof id === 'string' && id !== ''))];
+  return ids.sort((a, b) => rank(a) - rank(b)).map(label).join(', ');
+}
+
 /** Tokens among other text. A value without a text form shows nothing. One pass: an inserted value is never read as a token. */
-function resolveInlineTokens(value: string, data: Record<string, unknown>, context: RenderContext | undefined, withCategory = false): string {
+function resolveInlineTokens(value: string, data: Record<string, unknown>, context: RenderContext | undefined, withCategory = false, display: (token: string, resolved: unknown) => unknown = (_token, resolved) => resolved): string {
   if (!value.includes('{{')) return value;
   return value.replace(withCategory ? INLINE_TOKEN_WITH_CATEGORY : INLINE_TOKEN, (_, token: string) => {
-    const resolved = resolveDottedToken(token, data, context);
+    const resolved = display(token, resolveDottedToken(token, data, context));
     if (resolved == null) return '';
     if (typeof resolved !== 'object') return String(resolved);
     return typeof (resolved as { href?: unknown }).href === 'string' ? (resolved as { href: string }).href : '';
@@ -1932,7 +1980,7 @@ function resolveInlineTokens(value: string, data: Record<string, unknown>, conte
  * fields receive text; arrays, objects, links, booleans and numbers keep their
  * value so a repeater can loop over `{{props.items}}`.
  */
-function resolveFieldBindings(blockType: BlockType, data: Record<string, unknown>, options: Pick<RenderBlocksOptions, 'context' | 'renderVersion'>): void {
+function resolveFieldBindings(blockType: BlockType, data: Record<string, unknown>, options: Pick<RenderBlocksOptions, 'context' | 'renderVersion' | 'pageSource'>): void {
   const context = options.context;
   // Blocks that carry their own code keep their text exactly as written.
   const inlineTokens = resolveRenderVersion(options.renderVersion) >= INLINE_BINDINGS_RENDER_VERSION && !blockType.script_fields?.length;
@@ -1943,10 +1991,14 @@ function resolveFieldBindings(blockType: BlockType, data: Record<string, unknown
     if (typeof value !== 'string') continue;
     const match = value.match(withCategory ? BINDING_WITH_CATEGORY : BINDING);
     if (!match) {
-      if (inlineTokens && INLINE_BINDING_TYPES.has(field.type) && !isRawField(blockType, field)) data[field.name] = resolveInlineTokens(value, data, context, withCategory);
+      if (inlineTokens && INLINE_BINDING_TYPES.has(field.type) && !isRawField(blockType, field)) data[field.name] = resolveInlineTokens(value, data, context, withCategory, (token, resolved) => termLabelText(token, resolved, options));
       continue;
     }
     const resolved = resolveDottedToken(match[1]!, data, context);
+    if (!STRUCTURED_BINDING_TYPES.has(field.type)) {
+      const shown = termLabelText(match[1]!, resolved, options);
+      if (shown !== resolved) { data[field.name] = String(shown); continue; }
+    }
     if (STRUCTURED_BINDING_TYPES.has(field.type)) {
       data[field.name] = field.type === 'boolean' ? resolved === true
         : field.type === 'number' ? (typeof resolved === 'number' && Number.isFinite(resolved) ? resolved : undefined)

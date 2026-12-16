@@ -63,7 +63,7 @@ describe('a term’s own blocks', () => {
   it('travel with the first page’s route and feed its block assets', () => {
     const first = scopeFor('sport');
     expect(first.current?.term?.blocks_before).toEqual(TAXONOMY.terms[0]!.blocks_before);
-    expect(categoryTermBlocks(first).map(block => block.id)).toEqual(['sport-top', 'sport-end']);
+    expect(categoryTermBlocks(first).map(block => block.id)).toEqual(['news-list__term-intro', 'sport-top', 'sport-end']);
     expect(categoryTermBlocks(scopeFor('sport', 2))).toEqual([]);
     expect(categoryTermBlocks(scopeFor(null))).toEqual([]);
     expect(categoryTermBlocks(undefined)).toEqual([]);
