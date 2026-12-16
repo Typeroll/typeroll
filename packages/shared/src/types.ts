@@ -2314,6 +2314,29 @@ export interface DeployJob {
     block_id: string | null; block_type: string | null; field: string | null }>;
   link_warnings_total?: number;
   /**
+   * What the pre-build link check read, recorded when it passed (from Core 0.3.132): the links it checked in the
+   * version content, the distinct internal targets, the addresses it planned and the warnings it found. Absent on
+   * older jobs and when no link check ran (a domain change republishes the last publication).
+   */
+  link_check?: { checked_at: string; checked_links: number; unique_internal_links: number; routes: number; errors: number; warnings: number };
+  /** When the build engine's result (render, validation and build reports) was recorded on the job. */
+  build_receipt_at?: string;
+  /**
+   * The built site's file list as the publication recorded it before the upload (from Core 0.3.132): counts, and
+   * how it differs from the previous publication of the same version. `list_published_files` lists the files.
+   */
+  published_files?: PublishedFilesSummary;
+  /**
+   * Pages whose built HTML differs from the previous publication of the same version, at most 200 (from Core 0.3.132).
+   * `compared: false` when there was no previous file list to compare with (a first publication).
+   */
+  changed_pages?: ChangedPagesRecord;
+  /**
+   * Byte checks of the published files at an address, once each completed: the address, how many files were requested
+   * and compared, and when. `scope` is `candidate` (the exact deployment before it goes live) or `public`.
+   */
+  static_verifications?: Array<{ origin: string; scope: 'candidate' | 'public'; checked: number; checked_at: string }>;
+  /**
    * Whether this publication sends compressed HTML on its website host. `enabled`: Typeroll's Configuration Rule
    * (`response_body_buffering: "none"`) was read back in the host's zone and the publication drops `no-transform` for
    * `hosts`. Every other state keeps `no-transform`: HTML stays byte-exact and uncompressed. Never blocks a publication.
@@ -2367,6 +2390,46 @@ export interface DeployJob {
   cost?: DeployCost;
   /** Public, non-secret evidence used to verify the exact uploaded files. */
   availability?: DeploymentAvailability;
+}
+
+/** Counts of a publication's built files (DeployJob.published_files). */
+export interface PublishedFilesSummary {
+  format: 1;
+  recorded_at: string;
+  /** HTML pages of the build. */
+  pages: number;
+  /** Every other file: media variants, styles, scripts, feeds, the publication marker. */
+  files: number;
+  /** Sum of the file sizes; null when an older build engine did not report every size. */
+  bytes: number | null;
+  /** Old addresses answered by a redirect to a published file (checked like the file itself). */
+  file_redirects: number;
+  /** Rules in the deployment's `_redirects` file. */
+  redirect_rules: number;
+  /** Addresses of the previous publication this one no longer serves (each must answer 404). */
+  removed: number;
+  previous_publication_id: string | null;
+  /**
+   * Entries (new or changed files, redirects and removals; every entry when nothing could be reused) the build engine
+   * compares byte for byte at the exact deployment before it goes live. Null for an engine without that check.
+   */
+  candidate_checks: number | null;
+  /** Files compared again at the public address after the switch (at most 16, always the publication marker and the home page). */
+  public_probes: number | null;
+  /** Against the previous publication's file list; null without one. */
+  changes: { added_pages: number; changed_pages: number; removed_pages: number; added_files: number; changed_files: number; removed_files: number } | null;
+}
+
+/** Pages whose published HTML changed since the previous publication (DeployJob.changed_pages). */
+export interface ChangedPagesRecord {
+  compared: boolean;
+  previous_publication_id: string | null;
+  total: number;
+  added: number;
+  changed: number;
+  removed: number;
+  pages: Array<{ path: string; change: 'added' | 'changed' | 'removed' }>;
+  truncated: boolean;
 }
 
 /** Who built a step: a local build agent, or the Organization's Cloudflare or GitHub engine. */

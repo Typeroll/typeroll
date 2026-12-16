@@ -79,6 +79,20 @@ it('list_deploys passes on the upload-recovery part count of a failed publicatio
   expect(JSON.parse((result.content[0] as { text: string }).text)).toEqual({ jobs });
 });
 
+it('list_published_files reads the recorded file list page by page with its filters, and is a read tool', async () => {
+  const page = { job_id: 'job', total: 3, files: [{ path: '/about/', kind: 'page', size: 210, sha256: 'a'.repeat(64), change: 'changed' }], next_cursor: 'L2Fib3V0Lw', compared: true };
+  const { client, siteId, calls } = setup(() => jsonResponse(page));
+  const tool = find(deployTools, 'list_published_files');
+  const result = await tool.handler({ job_id: 'job 1', cursor: 'L2Fib3V0Lw', limit: 100, changed_only: true, kind: 'page', prefix: '/blog/' } as never, { client, siteId });
+  expect(result.isError).toBeFalsy();
+  expect(calls).toEqual([{ method: 'GET', url: 'https://example.test/api/v1/sites/mysite/deploys/job%201/files?cursor=L2Fib3V0Lw&limit=100&changed_only=true&kind=page&prefix=%2Fblog%2F', body: null }]);
+  expect(JSON.parse((result.content[0] as { text: string }).text)).toEqual(page);
+  await tool.handler({ job_id: 'job' } as never, { client, siteId });
+  expect(calls[1]!.url).toBe('https://example.test/api/v1/sites/mysite/deploys/job/files');
+  expect(effectFor('list_published_files')).toBe('read');
+  expect(find(deployTools, 'get_deploy_status').description).toContain('publication_receipt');
+});
+
 it('requests numeric build diagnostics through the scoped deploy endpoint', async () => {
   const { client, siteId, calls } = setup(() => jsonResponse({ job: { status: 'succeeded', build_report: { format: 1, source: 'provider_log', phases: {} } } }));
   const result = await find(deployTools, 'get_deploy_status').handler({ job_id: 'job', diagnostics: true } as never, { client, siteId });

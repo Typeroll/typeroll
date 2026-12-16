@@ -106,3 +106,19 @@ it('isolates concurrently prepared lists by organization without a shared mutabl
   expect(first.static_checks_key).toMatch(/^builds\/org-a\//); expect(second.static_checks_key).toMatch(/^builds\/org-b\//);
   expect(io.objects.get(first.static_checks_key)).not.toEqual(io.objects.get(second.static_checks_key)); expect(io.read).toHaveBeenCalledTimes(2);
 });
+
+it('hands the saved lists to the caller for the job summary without another storage read', async () => {
+  const { previous, direct } = fixture();
+  const observe = vi.fn();
+  const result = await saveStaticPublicationVerification('org', scope, {}, previous, direct, true, observe);
+  expect(io.read).toHaveBeenCalledTimes(1);
+  expect(observe).toHaveBeenCalledTimes(1);
+  const lists = observe.mock.calls[0]![0];
+  expect(lists.checks).toEqual(JSON.parse(io.objects.get(result.static_checks_key)!.toString()));
+  expect(lists.previous).toEqual(JSON.parse(io.objects.get(previous.static_checks_key)!.toString()));
+  expect(lists.candidate_checks).toBe(JSON.parse(io.objects.get(result.verification_checks_key!)!.toString()).length);
+  expect(lists.public_probes).toBe(JSON.parse(io.objects.get(result.probe_checks_key!)!.toString()).length);
+  const first = vi.fn();
+  await saveStaticPublicationVerification('org', scope, { 'index.html': Buffer.from('archive') }, undefined, null, false, first);
+  expect(first.mock.calls[0]![0]).toMatchObject({ previous: null, candidate_checks: null, public_probes: null });
+});
