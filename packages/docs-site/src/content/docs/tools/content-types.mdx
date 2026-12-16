@@ -132,7 +132,12 @@ with [`live_updates`](../../guides/lists/#update-without-publishing) follows sav
 records without a build.
 Set `sort_by`, `sort_order` and `limit` to control the list. `paginate`
 (**Items per page** in the editor) replaces `limit` with an archive: the build
-adds `/page/2/`, `/page/3/` and so on for the Page that holds the list.
+adds `/page/2/`, `/page/3/` and so on for the Page that holds the list, as many
+as its records fill. One paginated list per Page gets these pages, the first
+one in the Page or its Page template. From render version 37 a list inside a
+[custom block type](../custom-block-types/#paginated-lists) placed on the Page
+counts too, when the Page has none outside one. The site preview serves the
+same numbered pages, so a pager can be tried before publishing.
 
 Related and backlink repeaters use Page reference fields. From render version
 36 their own `filter_field` with `filter_value` (or `filter_values`) narrows the

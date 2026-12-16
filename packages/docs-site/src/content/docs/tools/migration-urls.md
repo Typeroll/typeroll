@@ -46,7 +46,9 @@ Returns the inventory with a live coverage status per entry:
 
 - `migrated` — a Page answers at that path, or the build writes it: archive
   pagination of a published Page with a paginated listing (`/blog/page/2`,
-  marked `generated: "archive_pagination"`), a category page of a list with
+  marked `generated: "archive_pagination"`; from render version 37 also a
+  paginated list inside a custom block type the Page shows, unless a show-if
+  hides it), a category page of a list with
   [category pages](../../guides/lists/#category-pages) from render version 37
   (`/news/topic/events`, `/news/topic/events/page/2`, marked
   `generated: "category_page"` with the list Page in `category_list_page_id`),
