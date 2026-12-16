@@ -386,13 +386,20 @@ export async function linkField(ctx: ContentTypeContext, id: string, contentType
     const stored = await store(ctx, state, state.taxonomies.map((candidate, i) => i === index ? next : candidate), [linked]);
     fields = links(stored, id);
     if (rewrite.size) rewritten = await rewriteValues(ctx, contentType, fieldName, rewrite);
-  } else fields = [...fields, { content_type: contentType, field: fieldName, multiple: field.type === 'multiselect' }];
+  } else {
+    fields = [...fields, { content_type: contentType, field: fieldName, multiple: field.type === 'multiselect' }];
+    // Count Pages, not values: a Page storing two rewritten values changes once.
+    if (rewrite.size) rewritten = await rewriteValues(ctx, contentType, fieldName, rewrite, { dryRun: true });
+  }
   return { taxonomy: summary(next, fields, await termUsage(ctx, dryRun ? fields.slice(0, -1) : fields)), field: { content_type: contentType, field: fieldName }, dry_run: dryRun,
-    matches, unmatched_values: unmatched, added_terms: added, rewritten_pages: dryRun ? [...pageValues.entries()].filter(([value]) => rewrite.has(value)).reduce((sum, [, pages]) => sum + pages, 0) : rewritten };
+    matches, unmatched_values: unmatched, added_terms: added, rewritten_pages: rewritten };
 }
 
-/** Rewrite the stored values of a field (saved Pages and working copies) by a value → term id map. */
-async function rewriteValues(ctx: ContentTypeContext, contentType: string, fieldName: string, rewrite: Map<string, string>): Promise<number> {
+/**
+ * Rewrite the stored values of a field (saved Pages and working copies) by a
+ * value → term id map. Returns how many Pages change; `dryRun` only counts.
+ */
+async function rewriteValues(ctx: ContentTypeContext, contentType: string, fieldName: string, rewrite: Map<string, string>, { dryRun = false } = {}): Promise<number> {
   const map = (value: unknown): unknown => {
     if (typeof value === 'string') return rewrite.get(value) ?? value;
     if (Array.isArray(value)) return [...new Set(value.map(entry => typeof entry === 'string' ? rewrite.get(entry) ?? entry : entry))];
@@ -404,15 +411,17 @@ async function rewriteValues(ctx: ContentTypeContext, contentType: string, field
   for (const page of pages) {
     const value = page.fields?.[fieldName];
     if (!changed(value)) continue;
-    await vstore.writePage(ctx.orgId, ctx.siteId, ctx.versionId, page.id, { fields: { [fieldName]: map(value) } }, { actor: 'portal', actorId: 'taxonomy-link' });
+    if (!dryRun) await vstore.writePage(ctx.orgId, ctx.siteId, ctx.versionId, page.id, { fields: { [fieldName]: map(value) } }, { actor: 'portal', actorId: 'taxonomy-link' });
     touched.add(page.id);
   }
   const ids = new Set(pages.map(page => page.id));
   for (const copy of await workingCopies(ctx)) {
     const values = copy.fields?.fields as Record<string, unknown> | undefined;
     if (copy.kind !== 'page' || !ids.has(copy.target_id) || !values || typeof values !== 'object' || !changed(values[fieldName])) continue;
-    const { id: key, ...rest } = copy;
-    await getStore().setDoc(paths.workingCopy(ctx.orgId, ctx.siteId, key, ctx.versionId), { ...rest, fields: { ...copy.fields, fields: { ...values, [fieldName]: map(values[fieldName]) } } });
+    if (!dryRun) {
+      const { id: key, ...rest } = copy;
+      await getStore().setDoc(paths.workingCopy(ctx.orgId, ctx.siteId, key, ctx.versionId), { ...rest, fields: { ...copy.fields, fields: { ...values, [fieldName]: map(values[fieldName]) } } });
+    }
     touched.add(copy.target_id);
   }
   return touched.size;

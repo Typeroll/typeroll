@@ -313,6 +313,19 @@ describe('taxonomies', () => {
       expect((await link('missing', 'events', 'topic')).status).toBe(404);
     });
 
+    it('counts a Page with two rewritten values once in the dry run', async () => {
+      const clips = { name: 'clips', label_singular: 'Clip', label_plural: 'Clips', route_template: '/clips/{slug}', fields: [
+        { name: 'tags', label: 'Tags', type: 'multiselect', options: ['sports', 'Kultur'], option_labels: ['Sport', 'Culture'] },
+      ] };
+      expect((await call(typeRoute(), 'POST', `${root}/content-types`, { siteId: SITE }, clips)).status).toBe(200);
+      const clip = await page('Clip', 'clips', { tags: ['sports', 'Kultur'] });
+      const plan = await (await link('category', 'clips', 'tags', { dry_run: true })).json();
+      expect(plan.matches.map((entry: Record<string, unknown>) => [entry.value, entry.by, entry.pages])).toEqual([['sports', 'label', 1], ['Kultur', 'label', 1]]);
+      expect(plan.rewritten_pages).toBe(1);
+      expect((await (await link('category', 'clips', 'tags')).json()).rewritten_pages).toBe(1);
+      expect((await readPage(clip.id)).fields.tags).toEqual(['Sport', 'Culture']);
+    });
+
     it('counts term usage across every linked type, working copies included', async () => {
       await link('category', 'events', 'topic');
       const event = await page('Match', 'events', { topic: 'Culture' });
