@@ -25,8 +25,15 @@ New fields on `core/repeater` and `core/page_list` (`min_render_version: 37`):
 
 The list must be a list of Pages (`source_type: "pages"`) of a content type
 other than `page`. One list per Page generates category pages; the first one
-found (Page blocks composed with the Page template, in tree order) wins, like
-archive pagination.
+found (Page blocks composed with the Page template, with each global block
+reference replaced by the global block's blocks, in tree order) wins.
+
+A list in a global block (`inlineGlobalBlocks`, same depth limit and loop
+check as the renderer) generates category pages under the address of every
+Page that shows it. Archive pagination still reads only the Page and its
+template, except that a Page whose paginated list with category pages comes
+from a global block also gets its `/page/N/` routes, which that list's pager
+links to. Before render version 37 route planning never reads global blocks.
 
 ## Which fields are taxonomy fields
 
@@ -143,6 +150,16 @@ exist, so a cached page cannot point at a route that the planner changed.
 
 ## Out of scope / follow-ups
 
-- Category pages for lists in global blocks or custom block types (archive
-  pagination does not look there either).
-- WordPress URL inventory recognising old category addresses as generated.
+- Category pages for lists in custom block types (a list in a global block
+  has them since the follow-up to Core 0.3.131).
+
+## Migration URL inventory
+
+`analyzeCoverage` (`portal/src/lib/wp/url-inventory.ts`) plans the same
+category routes from the working version (Page, template, global blocks,
+published records) and counts an inventory address they cover as `migrated`
+with `generated: "category_page"` and `category_list_page_id`. An old
+WordPress category section kept at its addresses (for example a list on the
+home page with `category_path: "category"`, giving `/category/<slug>/`) is
+then accounted for without a redirect per category. A Page or a redirect at
+the same address wins, as in the build.

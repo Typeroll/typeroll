@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+Render version 37 follow-ups. Only sites on render version 37 change; sites on version 36 or earlier render byte for byte as before:
+
+- Button colours per surface nest three levels. A dark section or container inside a light one inside a dark one uses the button style's dark-surface colours again, where 0.3.131 kept the light colours there. The site styles get one more pair of rules per button style (about 0.5 KB for the standard button styles), so the shared `typeroll-site-styles` file of a render version 37 site changes once; pages without such nesting look the same. The render version 37 site style reference is updated for this fix.
+- Category pages for lists in global blocks. A `core/page_list` or `core/repeater` with `category_field` inside a global block now gives each Page that shows the global block its category pages, as a list in the Page or its Page template does: route planning and the portal preview read the global blocks the Page shows (with the renderer's depth limit and loop check) and take the first such list in the order the Page shows it. With **Items per page**, that Page also gets the numbered pages its pager links to. A paginated list in a global block without category pages, and every site on render version 36 or earlier, is planned as before.
+- Migration URL inventory: `list_migration_urls` (and the portal's URL coverage) counts an old address that a category page will answer as `migrated`, with `generated: "category_page"` and the list Page in `category_list_page_id`, on render version 37. It plans the routes the build plans: the list in the Page, its template or a global block it shows, only values that records use and as many numbered pages as each category fills. A WordPress category section kept at its old addresses (a list on the home page with `category_path: "category"` answers `/category/<slug>/`) no longer needs a redirect per category to leave the work list. A list with category pages and **Items per page** also counts its list Page's numbered pages as `archive_pagination`.
+
+Release checks:
+
+- The publication upgrade check (`scripts/publication-upgrade-check.mjs`) prepares its media library a second time with recipe `v3` for every earlier release that has it, and that library has a site logo, so the logo variants (logo recipe `l1`) are prepared, verified from their receipt and published from an earlier release's state. It fails when this source publishes no logo variants for the logo, or writes them again after a release that already wrote them. The legacy `v2` library is checked as before.
+
 ## 0.3.131
 
 Publishing:

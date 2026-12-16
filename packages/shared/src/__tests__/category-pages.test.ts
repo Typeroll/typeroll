@@ -14,6 +14,7 @@ import {
   collectBlockAssets,
   createPageSource,
   findCategoryListing,
+  inlineGlobalBlocks,
   planCategoryRoutes,
   renderBlock,
   renderBlocks,
@@ -125,6 +126,25 @@ describe('finding the list with category pages', () => {
     expect(found).toMatchObject({ block_id: 'news-list', per_page: 2, settings: { field: 'kind', segment: 'kind' },
       query: { content_type: 'post', sort_by: 'title', sort_order: 'asc', exclude_id: 'news-page' } });
     expect(found!.query.limit).toBeUndefined();
+  });
+
+  it('finds a list inside a global block where the page shows it, nested and without loops', () => {
+    const ref = (id: string, blockId = `ref-${id}`): Block => ({ id: blockId, type: 'core/global_block', data: { global_block_id: id } });
+    const globals: Record<string, Block[]> = {
+      outer: [{ id: 'outer-section', type: 'core/section', data: {}, children: [ref('inner')] }],
+      inner: [list({ paginate: 3 })],
+      loop: [ref('loop', 'loop-again')],
+    };
+    const source = (id: string) => globals[id] ? { blocks: globals[id] } : undefined;
+    const tree: Block[] = [{ id: 'intro', type: 'core/prose', data: { html: '<p>Hi</p>' } }, ref('loop'), ref('missing'), ref('outer')];
+    expect(findCategoryListing(tree, registry, 37)).toBeNull();
+    expect(findCategoryListing(inlineGlobalBlocks(tree, source), registry, 37)).toMatchObject({ block_id: 'news-list', per_page: 3 });
+    // A tree without references, or without a source, is returned as it is.
+    const plain: Block[] = [list()];
+    expect(inlineGlobalBlocks(plain, source)).toBe(plain);
+    expect(inlineGlobalBlocks(tree, undefined)).toBe(tree);
+    // References that render nothing stay; a loop stops like the renderer's.
+    expect(inlineGlobalBlocks([ref('missing'), ref('loop')], source).map(block => block.id)).toEqual(['ref-missing', 'loop-again']);
   });
 
   it('finds nothing before render version 37, without the setting or for ordinary pages', () => {
