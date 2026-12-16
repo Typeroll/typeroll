@@ -23,7 +23,13 @@ interface Item { comment: string; redirect: { source_url: string; target_url: st
  * coordinator and is reconstructed with that coordinator's per-host ownership.
  */
 interface Pending { job: string; publication: string; base: Slot | null; slot: Slot; hash: string; operation?: string; prepared?: boolean; format?: 2; prune?: string[] }
-interface State { lease: string | null; until: number; pending?: Pending | null; owners?: Record<string, string> }
+/**
+ * The list and rule that serve the account's overflow, as the last settled
+ * publication (or prune) read them back. Staging a rewrite clears it, so a
+ * redirect receipt verified against an earlier list is never reused after one.
+ */
+export interface ActiveListState { id: string; list_id: string; list: string; modified_on: string | null; hash: string; rule_id: string | null; rule_version: string | null; recorded_at: number }
+interface State { lease: string | null; until: number; pending?: Pending | null; owners?: Record<string, string>; active_state?: ActiveListState | null }
 export interface BulkRedirectContext { org: string; account: string; site: string; version: string; host: string; publication: string; job: string }
 /** A rollback journal entry names the host it was served on; older journals omit it. */
 export type JournalRedirect = PagesPathRedirect & { host?: string };
@@ -287,8 +293,17 @@ async function stageBulkRedirects(ctx: BulkRedirectContext, rules: JournalRedire
   if (!locked) return false;
   let state = (await store.getDoc<State>(stateKey))!;
   const save = async (pending: Pending | null) => {
-    if (!await store.compareAndUpdateDoc<State>(stateKey, current => current.lease === lease && current.until > Date.now(), { pending, until: Date.now() + 120000 })) throw new ConnectionError('Bulk Redirect ownership changed; retrying from its checkpoint.', 409, 'bulk_redirect_conflict');
-    state = { ...state, pending };
+    // A pending operation rewrites the account's list: receipts verified against the current one no longer hold.
+    const cleared = pending ? { active_state: null } : {};
+    if (!await store.compareAndUpdateDoc<State>(stateKey, current => current.lease === lease && current.until > Date.now(), { pending, until: Date.now() + 120000, ...cleared })) throw new ConnectionError('Bulk Redirect ownership changed; retrying from its checkpoint.', 409, 'bulk_redirect_conflict');
+    state = { ...state, pending, ...cleared };
+  };
+  /** Record the list and rule now serving, read back under this lease. Best effort: without it nothing is reused. */
+  const recordActive = async (list: any, hash: string, rule: any) => {
+    if (!list?.id) return;
+    const active_state: ActiveListState = { id: digest(JSON.stringify([ctx.account, list.id, list.name, list.modified_on ?? null, hash, rule?.id ?? null, rule?.version ?? null])),
+      list_id: String(list.id), list: String(list.name), modified_on: list.modified_on ?? null, hash, rule_id: rule?.id ?? null, rule_version: rule?.version ?? null, recorded_at: Date.now() };
+    await store.compareAndUpdateDoc<State>(stateKey, current => current.lease === lease && current.until > Date.now() && !current.pending, { active_state }).catch(() => null);
   };
   const call: ProviderClient = async (route, options) => {
     if (!await store.compareAndUpdateDoc<State>(stateKey, current => current.lease === lease && current.until > Date.now(), { until: Date.now() + 120000 })) throw new ConnectionError('Bulk Redirect ownership changed.', 409, 'bulk_redirect_conflict');
@@ -352,9 +367,13 @@ async function stageBulkRedirects(ctx: BulkRedirectContext, rules: JournalRedire
       // and record the new owner under the same lease instead of rewriting an
       // account-wide list for a page-only edit. The owner ledger also prevents
       // an old rollback from treating an inherited comment as current authority.
-      if (!prune.length && sameMappings(previousOwned, items)) { if (activate) await recordOwner(); return true; }
+      const unchanged = async () => {
+        if (activate) { await recordOwner(); await recordActive(active ? listFor(active) : null, hashItems(previous), rule); }
+        return true;
+      };
+      if (!prune.length && sameMappings(previousOwned, items)) return await unchanged();
       const desired = [...previous.filter(keepFor(ctx, { format: 2, prune }, pruneOnly)), ...items];
-      if (hashItems(previous) === hashItems(desired)) { if (activate) await recordOwner(); return true; }
+      if (hashItems(previous) === hashItems(desired)) return await unchanged();
       const sources = desired.map(item => item.redirect.source_url);
       if (new Set(sources).size !== sources.length) throw new ConnectionError('Another published Site already owns an overflow source URL.', 409, 'bulk_redirect_conflict');
       const slot = active === 'a' ? 'b' : 'a';
@@ -408,6 +427,7 @@ async function stageBulkRedirects(ctx: BulkRedirectContext, rules: JournalRedire
     if (actual?.enabled !== true || actual?.expression !== body.expression || actual?.action_parameters?.from_list?.name !== target.name) return false;
     await recordOwner();
     await save(null);
+    await recordActive(target, pending.hash, actual);
     return true;
   } catch (error) {
     // Lists allows one asynchronous item mutation at a time. A lost response
@@ -506,11 +526,25 @@ export async function rollbackBulkRedirects(ctx: BulkRedirectContext, provider: 
   return ready;
 }
 
-/** One bounded part of publication verification, not a recurring site monitor. */
 /** Rules checked in parallel at a time; the cursor is saved after each batch that passed. */
 export const BULK_REDIRECT_CHECK_BATCH = 10;
 /** Rules one attempt checks at most: a few batches, well inside a Worker invocation's subrequest budget. */
 export const BULK_REDIRECT_CHECKS_PER_ATTEMPT = 50;
+/** A verified rule is reused for this long, like a media delivery receipt; its original time is kept, never slid forward. */
+export const BULK_REDIRECT_RECEIPT_TTL_MS = 24 * 60 * 60_000;
+/** Reused rules checked again on every publication (at least one on each host), chosen per publication. */
+export const BULK_REDIRECT_REUSE_SAMPLE = 5;
+
+/**
+ * What a Site's last fully verified publication proved on one host: each
+ * rule's digest with the time it was answered as planned, against the
+ * account's list and rule state named by `active_state`. Written only when
+ * every rule of the publication is verified; never refreshed by a monitor.
+ */
+export interface BulkRedirectReceipt { format: 1; host: string; active_state: string | null; rules: Record<string, number>; saved_at: number }
+export const bulkRedirectReceiptPath = (org: string, site: string, host: string) => `${paths.site(org, site)}/bulk_redirect_receipts/${digest(host.toLowerCase()).slice(0, 32)}`;
+const ruleHost = (ctx: BulkRedirectContext, rule: PagesPathRedirect) => ((rule as JournalRedirect).host ?? ctx.host).toLowerCase();
+const ruleDigest = (host: string, rule: PagesPathRedirect) => digest(JSON.stringify([host, rule.from_path, rule.to_path, rule.status_code]));
 
 /**
  * `verified`: every rule answered as planned. `progress`: the saved cursor
@@ -518,20 +552,78 @@ export const BULK_REDIRECT_CHECKS_PER_ATTEMPT = 50;
  * first unchecked batch did not answer as planned yet, so the caller waits.
  */
 export type BulkRedirectVerification = 'verified' | 'progress' | 'failed';
+export interface BulkRedirectCheck {
+  status: BulkRedirectVerification;
+  /** Rules of the publication. */
+  total: number;
+  /** New or changed rules (or all, when the list was rewritten or no receipt holds), and how many of them are checked. */
+  changed: number;
+  changed_checked: number;
+  /** Rules reused from the receipt without a request, and reused rules checked again as a sample. */
+  reused: number;
+  sampled: number;
+  /** The job phase that says so. */
+  phase: string;
+}
+
+interface Plan { checks: Array<{ rule: PagesPathRedirect; host: string; digest: string; sample: boolean }>; reused: Map<string, Map<string, number>>; identity: string | null; changed: number }
+
+/** Which rules this publication checks: every new or changed one, and a small sample of those a valid receipt vouches for. */
+async function planBulkRedirectChecks(ctx: BulkRedirectContext, rules: PagesPathRedirect[], now: number): Promise<Plan> {
+  const store = getStore();
+  const identity = /^[a-f0-9]{32}$/.test(ctx.account) && ctx.site ? (await store.getDoc<State>(statePath(ctx.org, ctx.account)))?.active_state?.id ?? null : null;
+  const hosts = [...new Set(rules.map(rule => ruleHost(ctx, rule)))];
+  const receipts = new Map<string, BulkRedirectReceipt | null>();
+  await Promise.all(hosts.map(async host => {
+    let receipt: BulkRedirectReceipt | null = null;
+    // A receipt that cannot be read grants no reuse.
+    if (identity && ctx.site) receipt = await store.getDoc<BulkRedirectReceipt>(bulkRedirectReceiptPath(ctx.org, ctx.site, host)).catch(() => null);
+    receipts.set(host, receipt?.format === 1 && receipt.host === host && receipt.active_state === identity && receipt.rules && typeof receipt.rules === 'object' ? receipt : null);
+  }));
+  const fresh: Plan['checks'] = [], reusable: Plan['checks'] = [];
+  for (const rule of rules) {
+    const host = ruleHost(ctx, rule), key = ruleDigest(host, rule), at = receipts.get(host)?.rules[key];
+    const valid = typeof at === 'number' && Number.isFinite(at) && at <= now && now - at < BULK_REDIRECT_RECEIPT_TTL_MS;
+    (valid ? reusable : fresh).push({ rule, host, digest: key, sample: valid });
+  }
+  // Deterministic per publication: a retry checks the same sample, the next publication another one.
+  const order = (check: Plan['checks'][number]) => digest(`${ctx.publication}\0${check.digest}`);
+  const ranked = [...reusable].sort((a, b) => order(a).localeCompare(order(b)));
+  const sample = new Set(ranked.slice(0, BULK_REDIRECT_REUSE_SAMPLE));
+  for (const host of hosts) if (![...sample].some(check => check.host === host)) { const first = ranked.find(check => check.host === host); if (first) sample.add(first); }
+  const reused = new Map<string, Map<string, number>>();
+  for (const check of reusable) if (!sample.has(check)) {
+    const entries = reused.get(check.host) ?? new Map<string, number>();
+    entries.set(check.digest, receipts.get(check.host)!.rules[check.digest]!);
+    reused.set(check.host, entries);
+  }
+  // The sample first: a broken list or rewrite shows before the new rules are fetched.
+  return { checks: [...ranked.filter(check => sample.has(check)), ...fresh], reused, identity, changed: fresh.length };
+}
 
 /**
- * Check the published redirects from the saved cursor on, batch by batch,
- * until all are verified, a batch fails or this attempt's share is checked.
+ * Check the published redirects this publication has to prove, from the saved
+ * cursor on, batch by batch, until all are verified, a batch fails or this
+ * attempt's share is checked. Once all are verified, the receipt for each host
+ * is saved; it is reused only against the same list and rule state.
  */
-export async function checkBulkRedirects(ctx: BulkRedirectContext, rules: PagesPathRedirect[], fetchImpl = createSafeFetch({ label: 'Published redirect', maxRedirects: 0, timeoutMs: 10000, maxBytes: 1024 })): Promise<BulkRedirectVerification> {
-  const store = getStore(), key = `${ctx.job}/bulk_redirect_checks/progress`, hash = digest(JSON.stringify(rules));
-  const saved = await store.getDoc<{ hash: string; cursor: number }>(key);
-  const start = saved?.hash === hash ? saved.cursor : 0;
+export async function inspectBulkRedirects(ctx: BulkRedirectContext, rules: PagesPathRedirect[], fetchImpl = createSafeFetch({ label: 'Published redirect', maxRedirects: 0, timeoutMs: 10000, maxBytes: 1024 }), now = Date.now()): Promise<BulkRedirectCheck> {
+  const store = getStore(), key = `${ctx.job}/bulk_redirect_checks/progress`;
+  const plan = await planBulkRedirectChecks(ctx, rules, now);
+  const hash = digest(JSON.stringify([plan.identity, plan.checks.map(check => check.digest)]));
+  const saved = await store.getDoc<{ hash: string; cursor: number; started_at?: number }>(key);
+  const resumed = saved?.hash === hash;
+  const start = resumed ? saved.cursor : 0, startedAt = resumed && Number.isFinite(saved.started_at) ? saved.started_at! : now;
+  const sampled = plan.checks.length - plan.changed, reused = rules.length - plan.checks.length;
+  const report = (status: BulkRedirectVerification, cursor: number): BulkRedirectCheck => {
+    const changedChecked = Math.max(0, Math.min(plan.changed, cursor - sampled));
+    return { status, total: rules.length, changed: plan.changed, changed_checked: changedChecked, reused, sampled,
+      phase: `verifying static redirect overflow (${changedChecked} of ${plan.changed} new or changed, ${reused + sampled} reused${sampled ? `, ${sampled} of them checked again` : ''})` };
+  };
   let cursor = start;
-  while (cursor < rules.length && cursor - start < BULK_REDIRECT_CHECKS_PER_ATTEMPT) {
-    const batch = rules.slice(cursor, cursor + Math.min(BULK_REDIRECT_CHECK_BATCH, start + BULK_REDIRECT_CHECKS_PER_ATTEMPT - cursor));
-    const results = await mapPublicationParts(batch, async rule => {
-      const host = (rule as JournalRedirect).host ?? ctx.host;
+  while (cursor < plan.checks.length && cursor - start < BULK_REDIRECT_CHECKS_PER_ATTEMPT) {
+    const batch = plan.checks.slice(cursor, cursor + Math.min(BULK_REDIRECT_CHECK_BATCH, start + BULK_REDIRECT_CHECKS_PER_ATTEMPT - cursor));
+    const results = await mapPublicationParts(batch, async ({ rule, host }) => {
       try {
         const response = await fetchImpl(`https://${host}${rule.from_path}`, { method: 'GET', redirect: 'manual' });
         await response.body?.cancel();
@@ -539,14 +631,36 @@ export async function checkBulkRedirects(ctx: BulkRedirectContext, rules: PagesP
       } catch { return false; }
     }, 5);
     // A failing batch after passing ones is still progress: the next attempt starts at the failing batch.
-    if (results.some(result => !result)) return cursor > start ? 'progress' : 'failed';
+    if (results.some(result => !result)) return report(cursor > start ? 'progress' : 'failed', cursor);
     cursor += batch.length;
-    await store.setDoc(key, { hash, cursor });
+    await store.setDoc(key, { hash, cursor, started_at: startedAt });
   }
-  return cursor >= rules.length ? 'verified' : 'progress';
+  if (cursor < plan.checks.length) return report('progress', cursor);
+  await saveBulkRedirectReceipts(ctx, plan, startedAt);
+  return report('verified', cursor);
 }
 
-/** True once every rule is verified; see checkBulkRedirects. */
-export async function verifyBulkRedirects(ctx: BulkRedirectContext, rules: PagesPathRedirect[], fetchImpl?: Parameters<typeof checkBulkRedirects>[2]): Promise<boolean> {
+/** Checked rules count from when this publication's checks started; reused ones keep their original time. */
+async function saveBulkRedirectReceipts(ctx: BulkRedirectContext, plan: Plan, verifiedAt: number) {
+  if (!ctx.site) return;
+  const store = getStore();
+  // Only a list and rule state that held for the whole check is vouched for; otherwise the next publication checks again.
+  const current = /^[a-f0-9]{32}$/.test(ctx.account) ? (await store.getDoc<State>(statePath(ctx.org, ctx.account)).catch(() => null))?.active_state?.id ?? null : null;
+  const identity = current === plan.identity ? plan.identity : null;
+  const byHost = new Map<string, Record<string, number>>();
+  for (const [host, entries] of plan.reused) byHost.set(host, Object.fromEntries(entries));
+  for (const check of plan.checks) byHost.set(check.host, { ...byHost.get(check.host), [check.digest]: verifiedAt });
+  await Promise.all([...byHost].map(([host, rules]) => store.setDoc(bulkRedirectReceiptPath(ctx.org, ctx.site, host),
+    { format: 1, host, active_state: identity, rules, saved_at: Date.now() } satisfies BulkRedirectReceipt)
+    .catch(() => { /* Only the next publication loses the optimization. */ })));
+}
+
+/** The status of inspectBulkRedirects alone. */
+export async function checkBulkRedirects(ctx: BulkRedirectContext, rules: PagesPathRedirect[], fetchImpl?: Parameters<typeof inspectBulkRedirects>[2]): Promise<BulkRedirectVerification> {
+  return (await inspectBulkRedirects(ctx, rules, fetchImpl)).status;
+}
+
+/** True once every rule is verified; see inspectBulkRedirects. */
+export async function verifyBulkRedirects(ctx: BulkRedirectContext, rules: PagesPathRedirect[], fetchImpl?: Parameters<typeof inspectBulkRedirects>[2]): Promise<boolean> {
   return await checkBulkRedirects(ctx, rules, fetchImpl) === 'verified';
 }

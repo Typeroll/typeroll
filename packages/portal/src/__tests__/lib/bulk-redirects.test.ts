@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { getStore } from '../../lib/datastore';
-import { bulkRedirectItems, preflightBulkRedirects, prepareBulkRedirects, rollbackBulkRedirects, publicationBulkRedirects, saveBulkPlan, readBulkPlan, verifyBulkRedirects, checkBulkRedirects, BULK_REDIRECT_CHECKS_PER_ATTEMPT, releaseStagedBulkRedirects, pruneBulkRedirects, pruneBulkRedirectsAfter, type BulkRedirectContext } from '../../lib/publishing/bulk-redirects';
+import { bulkRedirectItems, preflightBulkRedirects, prepareBulkRedirects, rollbackBulkRedirects, publicationBulkRedirects, saveBulkPlan, readBulkPlan, verifyBulkRedirects, checkBulkRedirects, inspectBulkRedirects, bulkRedirectReceiptPath, BULK_REDIRECT_CHECKS_PER_ATTEMPT, BULK_REDIRECT_RECEIPT_TTL_MS, BULK_REDIRECT_REUSE_SAMPLE, type BulkRedirectReceipt, releaseStagedBulkRedirects, pruneBulkRedirects, pruneBulkRedirectsAfter, type BulkRedirectContext } from '../../lib/publishing/bulk-redirects';
 import { pagesRedirectsFile, paths, siteTransferPaths, type PagesPathRedirect } from '@typeroll/shared';
 import { siteDomainConfigPath } from '../../lib/publishing/domain-config';
 import { digest, ProviderError, type ProviderClient } from '../../lib/publishing/providers.mjs';
@@ -333,6 +333,151 @@ it('verifies a large overflow in a few attempts', async () => {
   const outcomes: string[] = [];
   for (let attempt = 0; attempt < 20 && outcomes.at(-1) !== 'verified'; attempt++) outcomes.push(await checkBulkRedirects({ ...ctx, job: ctx.job + '-large' }, redirects, edge));
   expect(outcomes).toEqual([...Array(6).fill('progress'), 'verified']);
+});
+
+// Receipts: a verified publication vouches for its rules against the list and rule state it was verified on.
+const overflow = (count: number) => Array.from({ length: count }, (_, i) => ({ from_path: `/old-${i}`, to_path: '/new/', status_code: 301 as const }));
+function servingEdge(serve: (path: string) => boolean = () => true) {
+  const checked: string[] = [];
+  const edge = (async (url: string) => {
+    const path = new URL(url).pathname;
+    checked.push(path);
+    return serve(path) ? new Response(null, { status: 301, headers: { location: '/new/' } }) : new Response('old page', { status: 200 });
+  }) as unknown as typeof fetch;
+  return { checked, edge };
+}
+async function verifyAll(context: BulkRedirectContext, redirects: PagesPathRedirect[], edge: typeof fetch, now = Date.now()) {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const result = await inspectBulkRedirects(context, redirects, edge, now);
+    if (result.status === 'verified') return result;
+    if (result.status === 'failed') throw Error('verification failed');
+  }
+  throw Error('did not verify');
+}
+const publication = (n: number) => ({ ...ctx, publication: `p${n}`, job: `${ctx.job}-p${n}` });
+const receipt = async (host = ctx.host) => (await getStore().getDoc<BulkRedirectReceipt>(bulkRedirectReceiptPath(ctx.org, ctx.site, host)))!;
+
+it('reuses unchanged rules of the last verified publication and checks only a small sample again', async () => {
+  const p = provider(), redirects = overflow(332), { checked, edge } = servingEdge(), verifiedAt = Date.now() - 3_600_000;
+  await finish(p, publication(1), redirects);
+  expect((await verifyAll(publication(1), redirects, edge, verifiedAt)).changed).toBe(332);
+  expect(checked).toHaveLength(332);
+  // Nothing changed: the next publication keeps the active list as it is.
+  const writes = p.state.writes.length;
+  await finish(p, publication(2), redirects);
+  expect(p.state.writes.slice(writes).filter(write => write.includes('/items'))).toEqual([]);
+  checked.length = 0;
+  const result = await inspectBulkRedirects(publication(2), redirects, edge);
+  expect(result).toMatchObject({ status: 'verified', total: 332, changed: 0, reused: 332 - BULK_REDIRECT_REUSE_SAMPLE, sampled: BULK_REDIRECT_REUSE_SAMPLE });
+  expect(result.phase).toBe(`verifying static redirect overflow (0 of 0 new or changed, 332 reused, ${BULK_REDIRECT_REUSE_SAMPLE} of them checked again)`);
+  expect(checked).toHaveLength(BULK_REDIRECT_REUSE_SAMPLE);
+  // The sample is chosen per publication: the next one checks others.
+  const { checked: next, edge: nextEdge } = servingEdge();
+  await finish(p, publication(3), redirects);
+  await inspectBulkRedirects(publication(3), redirects, nextEdge);
+  expect(next).toHaveLength(BULK_REDIRECT_REUSE_SAMPLE);
+  expect(next).not.toEqual(checked);
+  // Reused rules keep the time they were checked; the TTL never slides on reuse.
+  const times = Object.values((await receipt()).rules);
+  expect(times).toHaveLength(332);
+  expect(times.filter(time => time === verifiedAt).length).toBe(332 - 2 * BULK_REDIRECT_REUSE_SAMPLE + next.filter(path => checked.includes(path)).length);
+});
+
+it('checks every rule the receipt does not vouch for, first the sample, and blocks on any of them', async () => {
+  const p = provider(), redirects = overflow(40), { edge } = servingEdge();
+  await finish(p, publication(1), redirects);
+  await verifyAll(publication(1), redirects, edge);
+  // Two rules the receipt does not hold, under the same list state.
+  const changed = redirects.map(rule => rule.from_path === '/old-7' ? { ...rule, to_path: '/moved/' } : rule).concat({ from_path: '/added', to_path: '/new/', status_code: 301 as const });
+  const served = servingEdge(path => path !== '/old-7');
+  const result = await inspectBulkRedirects(publication(2), changed, served.edge);
+  expect(result).toMatchObject({ status: 'failed', changed: 2, changed_checked: 0, sampled: BULK_REDIRECT_REUSE_SAMPLE, reused: 39 - BULK_REDIRECT_REUSE_SAMPLE });
+  expect(served.checked).toHaveLength(BULK_REDIRECT_REUSE_SAMPLE + 2);
+  expect(served.checked.slice(-2).sort()).toEqual(['/added', '/old-7']);
+  // Served as planned, it is verified and joins the receipt.
+  const fixed = servingEdge(path => path !== '/old-7');
+  const moved = (async (url: string) => new URL(url).pathname === '/old-7' ? new Response(null, { status: 301, headers: { location: '/moved/' } }) : fixed.edge(url)) as unknown as typeof fetch;
+  expect(await inspectBulkRedirects(publication(2), changed, moved)).toMatchObject({ status: 'verified', changed_checked: 2,
+    phase: `verifying static redirect overflow (2 of 2 new or changed, 39 reused, ${BULK_REDIRECT_REUSE_SAMPLE} of them checked again)` });
+  expect(Object.keys((await receipt()).rules)).toHaveLength(41);
+});
+
+it('checks every rule again once the shared list is rewritten, by this Site or another', async () => {
+  const p = provider(), redirects = overflow(30), { checked, edge } = servingEdge();
+  await finish(p, publication(1), redirects);
+  await verifyAll(publication(1), redirects, edge);
+  // Another Site's publication replaces the account's list with a new one, items and all.
+  await finish(p, { ...ctx, site: 'two', host: 'second.example.test', publication: 'two', job: ctx.job + '-two' }, [{ from_path: '/x', to_path: '/y', status_code: 301 }]);
+  await finish(p, publication(2), redirects);
+  checked.length = 0;
+  expect(await verifyAll(publication(2), redirects, edge)).toMatchObject({ changed: 30, reused: 0, sampled: 0 });
+  expect(checked).toHaveLength(30);
+  // Verified against the new list, the next unchanged publication reuses them again.
+  await finish(p, publication(3), redirects);
+  checked.length = 0;
+  expect(await inspectBulkRedirects(publication(3), redirects, edge)).toMatchObject({ status: 'verified', changed: 0, sampled: BULK_REDIRECT_REUSE_SAMPLE });
+  // This Site's own change rewrites the list too: no rule is reused.
+  const changed = redirects.map(rule => rule.from_path === '/old-0' ? { ...rule, status_code: 302 as const } : rule);
+  await finish(p, publication(4), changed);
+  checked.length = 0;
+  const any = (async (url: string) => { checked.push(new URL(url).pathname); return new Response(null, { status: new URL(url).pathname === '/old-0' ? 302 : 301, headers: { location: '/new/' } }); }) as unknown as typeof fetch;
+  expect(await verifyAll(publication(4), changed, any)).toMatchObject({ changed: 30, reused: 0 });
+  expect(checked).toHaveLength(30);
+  // A staged rewrite clears the state, so a publication verified meanwhile saves nothing reusable.
+  await finish(p, publication(5), redirects, false);
+  expect((await getStore().getDoc<any>(`organizations/${ctx.org}/publishing/bulk_redirects_${ctx.account}`))?.active_state).toBeNull();
+  expect(await inspectBulkRedirects(publication(5), changed, any)).toMatchObject({ changed: 30, reused: 0 });
+});
+
+it('blocks the publication when a reused rule of the sample no longer answers as planned', async () => {
+  const p = provider(), redirects = overflow(60), { edge } = servingEdge();
+  await finish(p, publication(1), redirects);
+  const verifiedAt = Date.now() - 60_000;
+  await verifyAll(publication(1), redirects, edge, verifiedAt);
+  await finish(p, publication(2), redirects);
+  // The list or the edge broke: no rule answers any more.
+  const broken = servingEdge(() => false);
+  for (let attempt = 0; attempt < 3; attempt++) expect((await inspectBulkRedirects(publication(2), redirects, broken.edge)).status).toBe('failed');
+  // Only the sample was fetched each time, and the receipt still holds the last verified state.
+  expect(broken.checked).toHaveLength(3 * BULK_REDIRECT_REUSE_SAMPLE);
+  expect(new Set(broken.checked).size).toBe(BULK_REDIRECT_REUSE_SAMPLE);
+  expect(Object.values((await receipt()).rules).every(time => time === verifiedAt)).toBe(true);
+  expect(await verifyBulkRedirects(publication(2), redirects, broken.edge)).toBe(false);
+});
+
+it('samples at least one reused rule on every host', async () => {
+  const { organizationDomainConfigPath } = await import('../../lib/publishing/domain-config');
+  await getStore().setDoc(organizationDomainConfigPath(ctx.org), { revision: 'r', default_domain: null, sites_domain: null, media_host: 'media.example.net', dns_mode: 'automatic', verified_at: null });
+  const p = provider(), media = { from_path: '/media/abc/old.jpg', to_path: 'https://media.example.net/media/abc/new.jpg', status_code: 301 as const, host: 'media.example.net' };
+  const redirects = [...overflow(50), media];
+  const seen: string[] = [];
+  const edge = (async (url: string) => { seen.push(url); return url.startsWith('https://media.example.net/') ? new Response(null, { status: 301, headers: { location: media.to_path } }) : new Response(null, { status: 301, headers: { location: '/new/' } }); }) as unknown as typeof fetch;
+  await finish(p, publication(1), redirects);
+  await verifyAll(publication(1), redirects, edge);
+  expect(Object.keys((await receipt('media.example.net')).rules)).toHaveLength(1);
+  await finish(p, publication(2), redirects);
+  seen.length = 0;
+  expect(await inspectBulkRedirects(publication(2), redirects, edge)).toMatchObject({ status: 'verified', changed: 0 });
+  expect(seen).toContain('https://media.example.net/media/abc/old.jpg');
+  expect(seen.length).toBeLessThanOrEqual(BULK_REDIRECT_REUSE_SAMPLE + 1);
+});
+
+it('reuses a rule for 24 hours from when it was checked, then checks it again', async () => {
+  const p = provider(), redirects = overflow(20), { checked, edge } = servingEdge(), verifiedAt = Date.now() - BULK_REDIRECT_RECEIPT_TTL_MS;
+  await finish(p, publication(1), redirects);
+  await verifyAll(publication(1), redirects, edge, verifiedAt);
+  await finish(p, publication(2), redirects);
+  checked.length = 0;
+  expect(await inspectBulkRedirects(publication(2), redirects, edge, verifiedAt + BULK_REDIRECT_RECEIPT_TTL_MS - 1)).toMatchObject({ changed: 0, sampled: BULK_REDIRECT_REUSE_SAMPLE });
+  // Reuse kept the original time, so the receipt expires on schedule.
+  expect(Object.values((await receipt()).rules).filter(time => time === verifiedAt)).toHaveLength(20 - BULK_REDIRECT_REUSE_SAMPLE);
+  await finish(p, publication(3), redirects);
+  checked.length = 0;
+  expect(await inspectBulkRedirects(publication(3), redirects, edge, verifiedAt + BULK_REDIRECT_RECEIPT_TTL_MS)).toMatchObject({ status: 'verified', changed: 20 - BULK_REDIRECT_REUSE_SAMPLE, sampled: BULK_REDIRECT_REUSE_SAMPLE, reused: 0 });
+  expect(checked).toHaveLength(20);
+  // A receipt from the future (a skewed clock) grants nothing.
+  await getStore().updateDoc(bulkRedirectReceiptPath(ctx.org, ctx.site, ctx.host), { rules: Object.fromEntries(Object.keys((await receipt()).rules).map(key => [key, Date.now() + 60_000])) });
+  expect(await inspectBulkRedirects(publication(4), redirects, edge)).toMatchObject({ changed: 20, reused: 0 });
 });
 
 it('releases a parked candidate and rebases it on sites published during approval', async () => {

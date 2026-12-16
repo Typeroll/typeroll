@@ -2,7 +2,7 @@ import { freezeMediaPreparation } from '../../../../../scripts/fixtures/static-p
 import { freezeMediaRedirects } from './media-redirect-policy';
 import { mediaPathRedirects } from './media-path-redirects';
 import { pagesRedirectsFile, pagesBulkRedirects } from '@typeroll/shared';
-import { preflightBulkRedirects, prepareBulkRedirects, publicationBulkRedirects, saveBulkPlan, readBulkPlan, checkBulkRedirects, rollbackBulkRedirects, releaseStagedBulkRedirects, type BulkPlanReference } from './bulk-redirects';
+import { preflightBulkRedirects, prepareBulkRedirects, publicationBulkRedirects, saveBulkPlan, readBulkPlan, inspectBulkRedirects, rollbackBulkRedirects, releaseStagedBulkRedirects, type BulkPlanReference } from './bulk-redirects';
 import { previousHostHolders, previousWebsiteHosts, preparePreviousHosts, retirePreviousHosts } from './previous-hosts';
 import { refreshBuildFailure } from '../builds/failure-status';
 import { buildTaskPhase, buildingPhase } from '../builds/progress-phase';
@@ -825,8 +825,8 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         return await waitForPublicationCondition(jobPath, 'retrying public verification');
       }
       const bulk = await readBulkPlan(jobPath, publication.bulk_redirects);
-      const redirects = bulk.length ? await checkBulkRedirects({ org: args.orgId, account: publication.account_id, site: args.siteId, version: sharedPreview ? SITE_PREVIEW_TARGET : args.versionId,
-        host: publication.website_host, publication: publication.publication_id, job: jobPath }, bulk) : 'verified';
+      const redirects = bulk.length ? (await inspectBulkRedirects({ org: args.orgId, account: publication.account_id, site: args.siteId, version: sharedPreview ? SITE_PREVIEW_TARGET : args.versionId,
+        host: publication.website_host, publication: publication.publication_id, job: jobPath }, bulk)).status : 'verified';
       // Checked rules are progress: continue at once. Only a batch that does not answer yet waits on the backoff.
       if (redirects === 'progress') return await schedulePublication(jobPath, 'retrying public redirect verification');
       if (redirects === 'failed') return await waitForPublicationCondition(jobPath, 'retrying public redirect verification');
@@ -1310,9 +1310,12 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       }
     }
     if (await measurePublicationStep('redirect_verify', () => pendingRedirect(jobPath, publication!, redirectPreparations))) return await waitForPublicationCondition(jobPath, (await store.getDoc<GitJob>(jobPath))?.phase ?? 'provider');
-    const redirects = bulkRules.length ? await measurePublicationStep('redirect_verify', () => checkBulkRedirects(bulkContext, bulkRules)) : 'verified';
+    const overflow = bulkRules.length ? await measurePublicationStep('redirect_verify', () => inspectBulkRedirects(bulkContext, bulkRules)) : null;
+    const redirects = overflow?.status ?? 'verified';
+    // Counts of new or changed rules checked and of rules reused from the last verified publication's receipt.
+    if (overflow) await store.updateDoc(jobPath, { redirect_overflow_checks: { total: overflow.total, changed: overflow.changed, checked: overflow.changed_checked, reused: overflow.reused + overflow.sampled, sampled: overflow.sampled },
+      ...(redirects === 'verified' ? {} : { phase: overflow.phase }) });
     if (redirects !== 'verified') {
-      await store.updateDoc(jobPath, { phase: 'verifying static redirect overflow' });
       // Checked rules are progress: continue at once. Only a batch that does not answer yet waits on the backoff.
       if (redirects === 'progress') return await schedulePublication(jobPath, 'verifying static redirect overflow');
       return await waitForPublicationCondition(jobPath, 'verifying static redirect overflow');
