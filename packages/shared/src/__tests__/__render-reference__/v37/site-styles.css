@@ -22,11 +22,15 @@
 :where([data-surface="dark"]) .s-button:not(#\#):hover{background-color:#d3e0fb;color:#111827}
 :where([data-surface="dark"] [data-surface="light"]) .s-button:not(#\#){background-color:var(--color-primary);color:var(--color-on-primary)}
 :where([data-surface="dark"] [data-surface="light"]) .s-button:not(#\#):hover{background-color:var(--color-primary);color:var(--color-on-primary)}
+:where([data-surface="dark"] [data-surface="light"] [data-surface="dark"]) .s-button:not(#\#){background-color:var(--color-background);color:var(--color-primary)}
+:where([data-surface="dark"] [data-surface="light"] [data-surface="dark"]) .s-button:not(#\#):hover{background-color:#d3e0fb;color:#111827}
 .s-button-secondary:not(#\#){font-weight:600;color:var(--color-primary);background-color:transparent;text-decoration:none;padding:0.6875rem 1.1875rem;border-radius:0.5rem;border:1px solid var(--color-primary)}
 :where([data-surface="dark"]) .s-button-secondary:not(#\#){background-color:transparent;color:#ffffff;border-color:#ffffff}
 :where([data-surface="dark"]) .s-button-secondary:not(#\#):hover{background-color:var(--color-background);color:var(--color-primary);border-color:var(--color-primary)}
 :where([data-surface="dark"] [data-surface="light"]) .s-button-secondary:not(#\#){background-color:transparent;color:var(--color-primary);border-color:var(--color-primary)}
 :where([data-surface="dark"] [data-surface="light"]) .s-button-secondary:not(#\#):hover{background-color:transparent;color:var(--color-primary);border-color:var(--color-primary)}
+:where([data-surface="dark"] [data-surface="light"] [data-surface="dark"]) .s-button-secondary:not(#\#){background-color:transparent;color:#ffffff;border-color:#ffffff}
+:where([data-surface="dark"] [data-surface="light"] [data-surface="dark"]) .s-button-secondary:not(#\#):hover{background-color:var(--color-background);color:var(--color-primary);border-color:var(--color-primary)}
 .s-section:not(#\#){padding:var(--space-xl) var(--space-lg)}
 :where([data-block="breadcrumbs"] + :is([data-block="heading"],[data-block="rich_heading"])) :is(h1,h2,h3,h4,h5,h6):not(#\#){margin-block-start:0}
 
@@ -65,10 +69,14 @@
 :where([data-surface="dark"]) .s-button:not(#\#):hover{background-color:#e2e3e5;color:#111827}
 :where([data-surface="dark"] [data-surface="light"]) .s-button:not(#\#){background-color:var(--color-primary);color:var(--color-on-primary)}
 :where([data-surface="dark"] [data-surface="light"]) .s-button:not(#\#):hover{background-color:var(--color-primary);color:var(--color-on-primary)}
+:where([data-surface="dark"] [data-surface="light"] [data-surface="dark"]) .s-button:not(#\#){background-color:var(--color-background);color:#111827}
+:where([data-surface="dark"] [data-surface="light"] [data-surface="dark"]) .s-button:not(#\#):hover{background-color:#e2e3e5;color:#111827}
 .s-button-secondary:not(#\#){font-weight:600;color:var(--color-primary);background-color:transparent;text-decoration:none;padding:0.6875rem 1.1875rem;border-radius:0.5rem;border:1px solid var(--color-primary)}
 :where([data-surface="dark"]) .s-button-secondary:not(#\#){background-color:transparent;color:#ffffff;border-color:#ffffff}
 :where([data-surface="dark"]) .s-button-secondary:not(#\#):hover{background-color:var(--color-background);color:#111827;border-color:#111827}
 :where([data-surface="dark"] [data-surface="light"]) .s-button-secondary:not(#\#){background-color:transparent;color:var(--color-primary);border-color:var(--color-primary)}
 :where([data-surface="dark"] [data-surface="light"]) .s-button-secondary:not(#\#):hover{background-color:transparent;color:var(--color-primary);border-color:var(--color-primary)}
+:where([data-surface="dark"] [data-surface="light"] [data-surface="dark"]) .s-button-secondary:not(#\#){background-color:transparent;color:#ffffff;border-color:#ffffff}
+:where([data-surface="dark"] [data-surface="light"] [data-surface="dark"]) .s-button-secondary:not(#\#):hover{background-color:var(--color-background);color:#111827;border-color:#111827}
 .s-section:not(#\#){padding:var(--space-xl) var(--space-lg)}
 :where([data-block="breadcrumbs"] + :is([data-block="heading"],[data-block="rich_heading"])) :is(h1,h2,h3,h4,h5,h6):not(#\#){margin-block-start:0}

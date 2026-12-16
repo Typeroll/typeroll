@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+Render version 37 follow-ups. Only sites on render version 37 change; sites on version 36 or earlier render byte for byte as before:
+
+- Button colours per surface nest three levels. A dark section or container inside a light one inside a dark one uses the button style's dark-surface colours again, where 0.3.131 kept the light colours there. The site styles get one more pair of rules per button style (about 0.5 KB for the standard button styles), so the shared `typeroll-site-styles` file of a render version 37 site changes once; pages without such nesting look the same. The render version 37 site style reference is updated for this fix.
+
 ## 0.3.131
 
 Publishing:

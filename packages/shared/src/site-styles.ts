@@ -799,12 +799,20 @@ export function buttonSurfaceWarnings(style: SiteStyle, colors: SiteColors, rend
 
 const DARK_SURFACE = ':where([data-surface="dark"])';
 const LIGHT_IN_DARK = ':where([data-surface="dark"] [data-surface="light"])';
+/**
+ * The third level: a dark surface inside a light one inside a dark one. Its
+ * rules follow the light ones, so the innermost surface wins by order (the
+ * selectors add no specificity).
+ */
+const DARK_IN_LIGHT_IN_DARK = ':where([data-surface="dark"] [data-surface="light"] [data-surface="dark"])';
 
 /**
  * Render version 37: a button style's rules on dark surfaces, for the same
  * selectors as its other rules, and its light colours again on a light
- * surface inside a dark one. The surface selectors add no specificity, so
- * these follow the style's own rules and win by order.
+ * surface inside a dark one, and its dark colours again on a dark surface
+ * inside that light one (three levels). The surface selectors add no
+ * specificity, so these follow the style's own rules and the innermost
+ * surface wins by order.
  */
 function surfaceRules(style: SiteStyle, selectors: readonly string[], colors: SiteColors, renderVersion: number): string[] {
   const set = buttonSurfaceColors(style, colors, renderVersion);
@@ -812,9 +820,9 @@ function surfaceRules(style: SiteStyle, selectors: readonly string[], colors: Si
   const colorCss = (value: string) => siteColorCss(value, renderVersion) || value;
   const under = (scope: string, suffix = '') => selectors.map(one => `${scope} ${one}${suffix}`).join(',');
   const border = style.base.border?.color && style.base.border.style !== 'none' ? `;border-color:${colorCss(set.color)}` : '';
-  const rules = [
-    `${under(DARK_SURFACE)}{background-color:${colorCss(set.background)};color:${colorCss(set.color)}${border}}`,
-    `${under(DARK_SURFACE, ':hover')}{background-color:${colorCss(set.hover_background)};color:${colorCss(set.hover_color)}${border ? `;border-color:${colorCss(set.hover_color)}` : ''}}`,
+  const dark = (scope: string) => [
+    `${under(scope)}{background-color:${colorCss(set.background)};color:${colorCss(set.color)}${border}}`,
+    `${under(scope, ':hover')}{background-color:${colorCss(set.hover_background)};color:${colorCss(set.hover_color)}${border ? `;border-color:${colorCss(set.hover_color)}` : ''}}`,
   ];
   const restore = (props: Pick<StyleProps, 'color' | 'background'>, withBorder: boolean) => [
     props.background && siteColorCss(props.background, renderVersion) ? `background-color:${siteColorCss(props.background, renderVersion)}` : '',
@@ -822,10 +830,13 @@ function surfaceRules(style: SiteStyle, selectors: readonly string[], colors: Si
     withBorder && style.base.border?.color && siteColorCss(style.base.border.color, renderVersion) ? `border-color:${siteColorCss(style.base.border.color, renderVersion)}` : '',
   ].filter(Boolean).join(';');
   const rest = restore(style.base, !!border);
-  if (rest) rules.push(`${under(LIGHT_IN_DARK)}{${rest}}`);
   const hover = restore({ background: style.hover?.background ?? style.base.background, color: style.hover?.color ?? style.base.color }, !!border);
-  if (hover) rules.push(`${under(LIGHT_IN_DARK, ':hover')}{${hover}}`);
-  return rules;
+  return [
+    ...dark(DARK_SURFACE),
+    ...(rest ? [`${under(LIGHT_IN_DARK)}{${rest}}`] : []),
+    ...(hover ? [`${under(LIGHT_IN_DARK, ':hover')}{${hover}}`] : []),
+    ...dark(DARK_IN_LIGHT_IN_DARK),
+  ];
 }
 
 // ── CSS generation ──────────────────────────────────────────────────────

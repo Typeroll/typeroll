@@ -192,8 +192,11 @@ surface:
 - **Surface for buttons** (`surface_tone`) on the section or container sets
   `light` or `dark` instead, for example over a background image.
 
-A light section or container inside a dark one uses the light colours again.
-Sections and containers carry `data-surface="light"` or `"dark"`.
+A light section or container inside a dark one uses the light colours again,
+and a dark one inside that light one uses the dark set again (three levels: for
+example a dark band, a light card in it and a dark panel in the card). Deeper
+surfaces follow the third level. Sections and containers carry
+`data-surface="light"` or `"dark"`.
 
 Heroes and calls to action are surfaces too, with the same **Surface for
 buttons** setting. Automatic measures a hero's background colour under its
