@@ -362,6 +362,20 @@ comes from the report the build already sends, so it needs no build engine
 update. From Core 0.3.131 page writes and imports see the same content
 findings earlier, in their `validation_issues`; see [pages](../pages/).
 
+From Core 0.3.132, a failed job that can continue without a build names the
+call in `job.failure.retry`: `without_build` (always `true`), the MCP `action`,
+the `rest` endpoint, the request `body` and the `scope`. It is set for an upload
+that stopped with a kept built site (`retry_publication_upload`, scope `upload`)
+and for the verification failures in
+[`retry_deploy_verification`](#retry_deploy_verification) that it accepts by
+failure code (scope `verification`). Verification start failures are not
+named; check that section before publishing again. While a build
+engine keeps the built site for an upload retry, `build_progress.upload_recovery`
+reports `kept`, `parts`, `files`, `uploaded_parts`, `uploading_again`,
+`upload_retries` and a `message`; see
+[`retry_publication_upload`](#retry_publication_upload). Both fields are
+additive.
+
 ### Queued builds
 
 While the build or verification step waits for a runner, `build_progress.queue`
@@ -638,6 +652,46 @@ Core 0.2.16 public probes do not require immediate deletion of retired versioned
 Extension or hashed Astro CSS/JavaScript bundles, which Cloudflare may retain.
 The exact candidate still checks their absence. Removed Pages/media and all
 current files remain verified. See [verification and retired bundles](../../guides/customer-publishing/#verification-and-retired-static-bundles).
+
+## `retry_publication_upload`
+
+From **Core 0.3.132**, uploads a failed publication's built site again without
+building it. It applies only when `job.failure.retry.action` is
+`retry_publication_upload`: the build finished and passed validation, the build
+engine (with the `upload_retry` capability) kept the checked output in the
+Organization's private build storage, and the upload stopped before the
+deployment existed.
+
+The retry keeps the same job ID, publication ID, Git commit, frozen content and
+validation result. The build engine downloads the kept parts, checks every file
+against the recorded index and tree digest, skips parts the host already holds
+and uploads the rest; nothing is rendered and no media is prepared again. A
+file that does not match fails the job with
+`artifact_upload_artifact_mismatch` instead of being uploaded. Poll
+`get_deploy_status` for the same job; `build_progress.upload_recovery` shows
+`parts`, `uploaded_parts` and `uploading_again`.
+
+```json
+{ "job_id": "deployment-id", "version": "main" }
+```
+
+The equivalent authenticated API call is
+`POST /api/v1/sites/{siteId}/deploy?version=main` with
+`{ "retry_upload_job_id": "deployment-id" }`. Do not combine it with `dry_run` or
+`retry_verification_job_id`. Requesting it again while the upload retry runs
+returns the same job. It needs the `publish` capability, like
+`trigger_deploy`.
+
+It is refused with 409 `upload_retry_unavailable` when the build did not stop in
+the upload, the kept site was deleted (after a newer publication of the same
+Site version started, or after six days), or a newer publication of the version
+exists, and with `upload_retry_engine_changed` when the Organization's build
+engine changed since the failed run. Publish again in those cases.
+
+Typeroll already retries such an upload automatically at most twice per
+publication, within its attempt limit, so call this tool only for a job that
+has failed. See
+[An upload that stopped](../../guides/customer-publishing/#an-upload-that-stopped-retry-without-building).
 
 ## `retry_deploy_verification`
 

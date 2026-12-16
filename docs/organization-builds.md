@@ -204,6 +204,59 @@ engines that report `build_process_exit_1` (`rendererFailureCode`), whose
 failure message asks for an engine update. `build_progress.render_recovery`
 reports the retry.
 
+### Upload retries without building
+
+From Core 0.3.132 an engine that claims with `upload_retry` keeps a
+publication's checked output until its direct upload succeeded, so a stopped
+upload is repeated without rendering (`direct-upload.mjs`, `queue.ts`
+`uploadRetry`, `upload-artifact.ts`). The claim says `upload_retry_supported`
+for a direct-upload publication; older engines never see it and upload as
+before.
+
+- **Keep.** After the output check, `retainUploadArtifact` rereads every file
+  (regular, single link, size and SHA-256 equal to the checked description,
+  else `upload_artifact_changed`) and writes one artifact part per upload run
+  (`planUploadChunks`, at most 120 MiB and 64 parts) plus `index.json` to
+  `builds/{org}/tasks/{key}/{lease}/upload/` with grants from the
+  `upload-artifact` action. The index binds the build identity, the validation
+  report (`seo_report`, with the frozen source and configuration digests), the
+  tree digest (`outputDigest` of new plus reused files), the marker and each
+  part's names, bytes and SHA-256.
+- **Prove.** `upload-checkpoint` with `mode: 'artifact'` reads the index,
+  checks its SHA-256, runs `validateUploadArtifactIndex` against the claimed
+  identity and the task's frozen source and configuration digests (the
+  validation must have passed, the marker must carry the publication ID, the
+  parts must cover every non-control file once), checks each part's stored
+  size, then records `upload_artifact` on the task once and points the Site
+  version's `build_upload_artifacts` document at it. Only then does the engine
+  upload. A part the host accepted is recorded with its Pages manifest
+  (`mode: 'part'`). Keeping is optional: if it fails the engine logs
+  `TYPEROLL_UPLOAD_ARTIFACT not retained` and uploads as before.
+- **Retry.** A `fail` in the artifact stage with a transient upload code
+  (`UPLOAD_RETRY_CODES`), or a lease that expired in that stage, requeues the
+  task with `upload_retry_pending` at most twice (`MAX_UPLOAD_RETRIES`), within
+  the attempt limit and six days of recording. `retry_publication_upload`
+  (`POST …/deploy` with `retry_upload_job_id`) requeues a failed publication
+  the same way when the engine revision is unchanged and no newer publication
+  of the version exists. The claim then carries `upload_retry` (index and tree
+  digests, part digests, recorded parts) and the engine skips source, media
+  and rendering: `uploadRetainedArtifact` verifies the index digest, the
+  recorded part digests and the tree, skips recorded parts whose hashes Pages
+  reports present (`check-missing`), downloads and verifies every other part
+  file by file against the index, uploads it and records it. `complete` must
+  report the recorded tree digest. Any mismatch fails with
+  `upload_artifact_mismatch`, which is not retried.
+- **Delete.** `complete` deletes the parts, manifests and index through the
+  batched `DeleteObjects` path and clears the record. Queuing a newer
+  publication of the same Site version, or recording its artifact, deletes the
+  older one unless its step is still queued or running. The seven-day lifecycle
+  on task objects removes anything missed.
+
+Resume works per part: Wrangler already skips individual files whose content
+hash Pages holds, so the coordinator only needs to remember which parts
+completed. `build_progress.upload_recovery` and `job.failure.retry`
+(`{ without_build, action, rest, body, scope }`) report the state.
+
 ## Isolation, storage and static hosting
 
 The Linux x64 supervisor pins Node and a SHA-256-verified Bubblewrap package.

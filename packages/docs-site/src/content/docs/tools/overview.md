@@ -55,7 +55,7 @@ the installation tools above. Historical private funnel tools have been removed.
 All tool calls go through the MCP server, which forwards your `TYPEROLL_API_KEY` to the portal API. Organization and site keys have different scopes; each call is limited to the sites and operations the key permits. Tools that manage keys, sharing, site members and workflows apply the same permission checks as the portal, and a key never creates a key or share that reaches further than itself; see [Organization, access and workflow tools](../organization/).
 
 A few tools need a site **capability** rather than a permission level:
-`trigger_deploy` and `retry_deploy_verification` need `publish`, and
+`trigger_deploy`, `retry_deploy_verification` and `retry_publication_upload` need `publish`, and
 `list_form_submissions`, `read_form_submission`, `set_form_submission_spam` and
 `delete_form_submission` need `forms`, and the
 [DNS record](../../publishing/dns-records/#mcp-and-rest-api) tools need `dns`. Admin permission holds every capability, and Organization members

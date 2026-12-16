@@ -244,8 +244,8 @@ A site member's personal connection (OAuth MCP or a personal API token) reaches
 only the Sites they were invited to. `list_sites` and `GET /api/v1/sites` report
 `access: "site_member"`, `site_role` and `capabilities` for each, and
 `select_site` returns the same fields. Tools that need a capability check it
-instead of the permission level: `trigger_deploy` and
-`retry_deploy_verification` need `publish`; `list_form_submissions`,
+instead of the permission level: `trigger_deploy`,
+`retry_deploy_verification` and `retry_publication_upload` need `publish`; `list_form_submissions`,
 `read_form_submission`, `set_form_submission_spam` and `delete_form_submission`
 need `forms`; the [DNS record](../../publishing/dns-records/#mcp-and-rest-api)
 tools need `dns`. `publish` and `dns`

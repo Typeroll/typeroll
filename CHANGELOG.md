@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+Publishing:
+
+- A publication whose upload stops is uploaded again without building. A build engine with the new `upload_retry` claim capability keeps the checked output in the Organization's private build storage before the upload (one part per upload run, at most 120 MiB and 64 parts, with an index that binds the publication ID, Git commit, frozen source and configuration digests, validation report, tree digest and every file's checksum). Typeroll verifies the index against the validation before it records it, and the retry verifies every file against the index and the recorded tree digest; anything else fails with `artifact_upload_artifact_mismatch` and nothing unchecked is uploaded. Build engine logs show `TYPEROLL_UPLOAD_ARTIFACT`.
+- Transient upload failures (`artifact_artifact_upload_failed`, `artifact_transfer_timeout`, a lost connection or process timeout during the upload, coordinator 408/429/5xx) are retried upload-only automatically, at most twice per publication and within its attempt limit. The retry skips parts the host already holds completely; the host skips every file it already stores. `build_progress.upload_recovery { kept, parts, files, uploaded_parts, uploading_again, upload_retries, message }` reports it.
+- `job.failure.retry { without_build: true, action, rest, body, scope }` says when a failed job can continue without a build and which call does it: `retry_publication_upload` (scope `upload`) or `retry_deploy_verification` (scope `verification`, for the failure codes it accepts). Additive.
+- New MCP tool `retry_publication_upload` and REST body `{ "retry_upload_job_id": "…" }` on `POST /api/v1/sites/{siteId}/deploy` upload a failed publication's kept site again, with the same job, publication and commit. It needs the `publish` capability, the same build engine revision and no newer publication of the Site version; otherwise 409 `upload_retry_unavailable` or `upload_retry_engine_changed`.
+- The kept site is deleted (batched `DeleteObjects`) once its upload succeeded or a newer publication of the same Site version starts its build; retries are possible for six days and the seven-day build object lifecycle removes anything missed.
+- Needs a build engine update. Older engines are unchanged: they do not keep the built site and a failed upload still needs a new build.
+
 ## 0.3.131
 
 Publishing:
