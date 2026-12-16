@@ -1,7 +1,7 @@
 import { selectChangedRoutes } from './publication-route-cache.mjs';
-import { getDerivedDataUrl, getDerived, buildBacklinks, buildMenuPages, buildPageSource, getBuildNow, getSiteFields, getSnippetFiles, getAllPages, getMediaLookup, getSiteSettings, getContentTypes, getBlockTypes, getPageTemplate, getPages, getPartials, pageForFacet, isHomePage, urlFor } from './content';
-import { queryDerivedSource, siteFieldClockHtml, snippetReceipt, snippetSourceFrom, pageNavigation, buildCoreBlockRegistry, composePageWithTemplate, findPaginatedListing, findCategoryListing, globalBlockSourceFromPartials, inlineGlobalBlocks, CATEGORY_PAGES_RENDER_VERSION, resolveRenderVersion, categoryValues, categoryPageMetadata, categoryPageUrl, planCategoryRoutes, facetRoutes, pageBreadcrumbs, pageContentValues } from '@typeroll/shared';
-import type { Block, CategoryListing, CategoryScope, FacetRoute, Page } from '@typeroll/shared';
+import { getDerivedDataUrl, getDerived, buildBacklinks, buildMenuPages, buildPageSource, getBuildNow, getBuildYear, getSiteFields, getSnippetFiles, getAllPages, getMediaLookup, getSiteSettings, getContentTypes, getBlockTypes, getPageTemplate, getPages, getPartials, pageForFacet, isHomePage, urlFor } from './content';
+import { queryDerivedSource, siteFieldClockHtml, snippetReceipt, snippetSourceFrom, pageNavigation, buildCoreBlockRegistry, composePageWithTemplate, findPaginatedListing, findCategoryListing, globalBlockSourceFromPartials, inlineGlobalBlocks, CATEGORY_PAGES_RENDER_VERSION, resolveRenderVersion, categoryValues, categoryPageMetadata, categoryPageUrl, planCategoryRoutes, facetRoutes, pageBreadcrumbs, pageContentValues, siteContext, COMPOSED_LIST_PAGES_RENDER_VERSION } from '@typeroll/shared';
+import type { Block, CategoryListing, CategoryScope, FacetRoute, Page, PaginatedListingPlan } from '@typeroll/shared';
 
 // A taxonomy page IS a page — synthetic Page doc, optional PageTemplate,
 // same block pipeline. It only differs in carrying a facet scope that
@@ -43,6 +43,11 @@ export async function getSiteRoutes() {
   // (or its template) shows; earlier versions never read global blocks here.
   const globalBlocks = resolveRenderVersion(routeSettings.render_version) >= CATEGORY_PAGES_RENDER_VERSION
     ? globalBlockSourceFromPartials((await getPartials()).freeBlocks) : undefined;
+  // From render version 37 a paginated list inside a custom block type is
+  // planned as the Page renders it: the instance's props and its show-if
+  // conditions read the Page's values and the site (as [...slug].astro).
+  const composedLists = resolveRenderVersion(routeSettings.render_version) >= COMPOSED_LIST_PAGES_RENDER_VERSION;
+  const planSite = composedLists ? siteContext(routeSettings as unknown as Record<string, unknown>, getBuildYear(), await getSiteFields()) : undefined;
   for (const page of pages) {
     if (page.content_mode !== 'blocks' || !page.blocks?.length) continue;
     let effectiveBlocks: Block[] = page.blocks;
@@ -65,8 +70,11 @@ export async function getSiteRoutes() {
     }
     // A paginated list with category pages in a global block gets its list
     // page's archive pages too, which its pager links to.
-    const listing = findPaginatedListing(effectiveBlocks, archiveRegistry, routeSettings.render_version)
-      ?? (categoryListing && categoryListing.per_page > 0 && shownBlocks !== effectiveBlocks ? findPaginatedListing(shownBlocks, archiveRegistry, routeSettings.render_version) : null);
+    const plan: PaginatedListingPlan | undefined = composedLists
+      ? { context: { page: pageContentValues(page), site: planSite }, pageSource: archiveSource }
+      : undefined;
+    const listing = findPaginatedListing(effectiveBlocks, archiveRegistry, routeSettings.render_version, plan)
+      ?? (categoryListing && categoryListing.per_page > 0 && shownBlocks !== effectiveBlocks ? findPaginatedListing(shownBlocks, archiveRegistry, routeSettings.render_version, plan) : null);
     if (!listing) continue;
     const total = archiveSource({
       content_type: listing.content_type,

@@ -45,6 +45,7 @@ import {
   siteTimeZone,
   composePageWithTemplate,
   findCategoryListing,
+  findPaginatedListing,
   defaultSiteSettings,
   resolveRenderVersion,
   languageDirection,
@@ -171,6 +172,10 @@ export interface PreviewOptions {
   /** Render with this platform render version instead of the site's own,
    *  to preview an upgrade before saving it. */
   renderVersion?: number;
+  /** Render page N (2 and on) of the page's paginated list, as its /page/N/
+   *  route is published. The page renders nothing (null) when its build
+   *  would not generate that numbered page. */
+  pageNum?: number;
   /** App-derived data for this version, computed as its next publication
    *  would (lib/publishing/preview-derivation). `dataUrl` serves the dataset
    *  as {{site.derived_data_url}}. Absent: derived listings render empty. */
@@ -311,7 +316,10 @@ async function renderPreviewDocument(
   const breadcrumbs = pageBreadcrumbs(page, breadcrumbPages, settings.trailing_slash ?? 'always', contentType);
   // The page's identity, as [...slug].astro builds it: <body data-route> and
   // the route its blocks' route_overrides apply on come from the same input.
-  const identityInput = { page, defaultContentType: 'page' };
+  // A numbered page exists only for a block-mode page with a paginated list (checked below).
+  const pageNum = opts.pageNum && opts.pageNum > 1 ? Math.floor(opts.pageNum) : undefined;
+  if (pageNum && page.content_mode !== 'blocks') return null;
+  const identityInput = { page, defaultContentType: 'page', ...(pageNum ? { pageNum } : {}) };
   const renderCtx: RenderContext = {
     route: routeKind(identityInput),
     content_type: { ...contentType, ...pageNavigation(page, contentType, previewPages, settings.trailing_slash) },
@@ -328,14 +336,13 @@ async function renderPreviewDocument(
       derived: opts.derived.sources,
       derivedSource: (query: Parameters<typeof queryDerivedSource>[1]) => queryDerivedSource(opts.derived!.sources, query),
     } : {}),
-    // Paginating listings render their first slice in the preview; the
-    // pager appears but its /page/N/ links only exist on the deployed
-    // site (route generation is the SSG's job).
+    // Paginating listings render their first slice, or with pageNum the
+    // numbered page the build generates (/page/N/, checked below).
     pagination: (() => {
       const slug = String((page as { slug?: string }).slug ?? '');
       const path = String((page as { path?: string }).path ?? '') || (slug ? `/${slug}` : '/');
       return {
-        current: 1,
+        current: pageNum ?? 1,
         base_url: path.endsWith('/') ? path : `${path}/`,
         trailing_slash: settings.trailing_slash ?? 'always',
       };
@@ -388,8 +395,23 @@ async function renderPreviewDocument(
     renderCtx.page = { ...renderCtx.page, blocks: pageBlocks };
     // Render version 37: the list with category pages links to them, as on the
     // published list page (the build generates those pages), also from a global block the page shows.
-    const categoryListing = findCategoryListing(inlineGlobalBlocks(templateBlocks.length ? composePageWithTemplate(templateBlocks, pageBlocks) : pageBlocks, globalBlockSource), blockRegistry, renderVersion, page.id);
+    const composedBlocks = templateBlocks.length ? composePageWithTemplate(templateBlocks, pageBlocks) : pageBlocks;
+    const shownBlocks = inlineGlobalBlocks(composedBlocks, globalBlockSource);
+    const categoryListing = findCategoryListing(shownBlocks, blockRegistry, renderVersion, page.id);
     if (categoryListing && renderCtx.pagination) renderCtx.category = { block_id: categoryListing.block_id, listing_url: renderCtx.pagination.base_url };
+    // A numbered page exists when the build plans it (site-template routes.ts):
+    // the page's paginated list, also one inside a custom block type from
+    // render version 37, and as many pages as its records fill.
+    if (pageNum) {
+      const plan = { context: renderCtx, pageSource };
+      const listing = findPaginatedListing(composedBlocks, blockRegistry, renderVersion, plan)
+        ?? (categoryListing && categoryListing.per_page > 0 && shownBlocks !== composedBlocks ? findPaginatedListing(shownBlocks, blockRegistry, renderVersion, plan) : null);
+      const total = listing ? pageSource({
+        content_type: listing.content_type, sort_by: listing.sort_by, sort_order: listing.sort_order,
+        filter_field: listing.filter_field, filter_value: listing.filter_value, filter_values: listing.filter_values,
+      }).length : 0;
+      if (!listing || pageNum > Math.ceil(total / listing.per_page)) return null;
+    }
     // Normalize before deriving the outline so demoted headings retain TOC links.
     renderCtx.page = { ...renderCtx.page, ...pageBodyContext(normalizePageH1s(sanitizeBody(renderBlocks(pageBlocks, {
       registry: blockRegistry, context: renderCtx, pageSource, menuSource, ...siteFieldOptions, formSource, onMissingType, renderVersion, globalBlockSource,
@@ -673,6 +695,16 @@ async function renderPreviewBySlugUncached(
     : pages.find((p) => norm(p.path !== undefined ? p.path : p.slug) === slugPath);
   if (pageMatch) return renderPreview(orgId, siteId, pageMatch.id, versionId, opts, { pages: loadedPages, types: loadedTypes });
 
+  // A numbered page of a paginated list (/<page>/page/N/, N from 2), as the
+  // build generates it. renderPreview answers null when the build would not.
+  const numbered = /^(?:(.*)\/)?page\/([1-9]\d{0,5})$/.exec(slugPath);
+  if (numbered && Number(numbered[2]) >= 2) {
+    const base = numbered[1] ?? '';
+    const listPage = base === ''
+      ? pages.find((p) => ['', 'home', 'index'].includes(norm(p.path !== undefined ? p.path : p.slug)))
+      : pages.find((p) => norm(p.path !== undefined ? p.path : p.slug) === base);
+    if (listPage) return renderPreview(orgId, siteId, listPage.id, versionId, { ...opts, pageNum: Number(numbered[2]) }, { pages: loadedPages, types: loadedTypes });
+  }
   return null;
 }
 

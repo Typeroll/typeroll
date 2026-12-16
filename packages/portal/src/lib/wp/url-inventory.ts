@@ -12,7 +12,7 @@ import { contentPagePath, DEFAULT_CONTENT_TYPE } from '@typeroll/shared';
 //   - the inventory entry's `excluded` flag
 // so it never goes stale.
 
-import { paths, MAIN_VERSION_ID, isRedirectPattern, isQueryRedirect, matchRedirect, sortRedirectsForEmit, buildCoreBlockRegistry, composePageWithTemplate, findPaginatedListing, findCategoryListing, categoryValues, planCategoryRoutes, createPageSource, globalBlockSourceFromPartials, inlineGlobalBlocks, resolveRenderVersion, CATEGORY_PAGES_RENDER_VERSION } from '@typeroll/shared';
+import { paths, MAIN_VERSION_ID, isRedirectPattern, isQueryRedirect, matchRedirect, sortRedirectsForEmit, buildCoreBlockRegistry, composePageWithTemplate, findPaginatedListing, findCategoryListing, categoryValues, planCategoryRoutes, createPageSource, globalBlockSourceFromPartials, inlineGlobalBlocks, resolveRenderVersion, CATEGORY_PAGES_RENDER_VERSION, COMPOSED_LIST_PAGES_RENDER_VERSION, pageContentValues, siteContext } from '@typeroll/shared';
 import { vstore } from '../version-store';
 import type {
   ContentType,
@@ -452,6 +452,10 @@ export async function analyzeCoverage(
   // Page, its template or a global block it shows, writes
   // `<page>/<segment>/<value>` and its `/page/N` (site-template routes.ts).
   // Read only when some entry is neither a Page nor redirected.
+  //
+  // From render version 37 a paginated list inside a custom block type
+  // counts too, planned with the instance's props and show-if conditions
+  // as routes.ts plans it.
   const paginatedBases = new Set<string>();
   const categoryPages = new Map<string, string>();
   const settings = await vstore.settings(orgId, siteId, versionId);
@@ -460,24 +464,27 @@ export async function analyzeCoverage(
   const readArchives = open.some(entry => ARCHIVE_PAGE.test(normalizePath(entry.path)));
   const readCategories = renderVersion >= CATEGORY_PAGES_RENDER_VERSION && open.some(entry => !GENERATED_SITE_FILES.has(normalizePath(entry.path)));
   if (readArchives || readCategories) {
-    const [templates, blockTypes, partials] = await Promise.all([
+    const composedLists = readArchives && renderVersion >= COMPOSED_LIST_PAGES_RENDER_VERSION;
+    const [templates, blockTypes, partials, siteFields] = await Promise.all([
       vstore.pageTemplates(orgId, siteId, versionId),
       vstore.blockTypes(orgId, siteId, versionId),
       readCategories ? vstore.partials(orgId, siteId, versionId) : Promise.resolve([]),
+      composedLists ? vstore.siteFields(orgId, siteId, versionId) : Promise.resolve(null),
     ]);
     const registry = buildCoreBlockRegistry();
     for (const type of blockTypes) if (type?.id) registry.set(type.id, type);
     const templateBlocks = new Map(templates.filter(template => template.status === 'published').map(template => [template.id, template.blocks ?? []]));
     const globalBlocks = readCategories ? globalBlockSourceFromPartials(partials) : undefined;
-    const pageSource = readCategories ? createPageSource(collections, pages, settings?.trailing_slash ?? 'always') : undefined;
+    const pageSource = readCategories || composedLists ? createPageSource(collections, pages, settings?.trailing_slash ?? 'always') : undefined;
+    const planSite = composedLists ? siteContext(settings as unknown as Record<string, unknown> | null, undefined, siteFields) : undefined;
     for (const [url, page] of pageByUrl) {
       if (page.content_mode !== 'blocks' || !page.blocks?.length) continue;
       const template = page.template ? templateBlocks.get(page.template) : undefined;
       const blocks = template?.length ? composePageWithTemplate(template, page.blocks) : page.blocks;
-      if (findPaginatedListing(blocks, registry)) paginatedBases.add(url);
+      if (findPaginatedListing(blocks, registry, renderVersion, composedLists ? { context: { page: pageContentValues(page), site: planSite }, pageSource } : undefined)) paginatedBases.add(url);
       // An old WordPress address (old_wp_url) of the list Page is not where its category pages are written.
       const type = types.get(page.content_type ?? 'page');
-      if (!pageSource || !type || normalizePath(contentPagePath(page, type) ?? '') !== url) continue;
+      if (!readCategories || !pageSource || !type || normalizePath(contentPagePath(page, type) ?? '') !== url) continue;
       const listing = findCategoryListing(inlineGlobalBlocks(blocks, globalBlocks), registry, renderVersion, page.id);
       if (!listing) continue;
       // Its list page then also has numbered pages (routes.ts plans them for a list in a global block too).

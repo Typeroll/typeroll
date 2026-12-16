@@ -448,8 +448,11 @@ export const BUTTON_SURFACE_COLORS_RENDER_VERSION = 37;
 /** Render version from which a list of Pages can generate a static page per value of one field (category_field) and link to them (category-pages.ts, render-blocks.ts, site-template routes.ts). */
 export const CATEGORY_PAGES_RENDER_VERSION = 37;
 
-/** Render version from which part styles of template types whose root is not data-block="<name>" select their real root (PART_SCOPE_ROOTS in block-parts.ts) */
+/** Render version from which part styles of template types whose root is not data-block="<name>" select their real root (PART_SCOPE_ROOTS in block-parts.ts). */
 export const PART_SCOPE_ROOTS_RENDER_VERSION = 37;
+
+/** Render version from which a paginated list inside a composed block type gets its numbered pages (/page/N/), planned with the instance's props and show-if conditions as rendered (findPaginatedListing in render-blocks.ts). */
+export const COMPOSED_LIST_PAGES_RENDER_VERSION = 37;
 
 /** Render version from which a site logo image lists its logo variants, 80, 160 and 240 px wide, in its srcset (render-blocks.ts, seo-transform.ts). */
 export const LOGO_VARIANTS_RENDER_VERSION = 37;

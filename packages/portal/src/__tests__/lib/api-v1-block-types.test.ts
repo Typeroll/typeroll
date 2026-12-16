@@ -135,6 +135,21 @@ describe('v1 block types: create, validate and preview', () => {
     expect(later.problems.filter(problem => problem.message.includes('data-block='))).toEqual([]);
   });
 
+  it('warns on validate and create when a paginated list in a composition gets no numbered pages at the site\'s render version', async () => {
+    const archive = { name: 'post_archive', label: 'Post archive', schema: [], composition: [
+      { id: 'list', type: 'core/repeater', data: { source_type: 'pages', content_type: 'posts', item_block: 'core/post_card', paginate: 6 } },
+    ] };
+    const pagination = (problems: Array<{ path: string; message: string }> = []) => problems.filter(problem => problem.path === '/composition/0/data/paginate');
+    await (await store()).setDoc(paths.settings(ORG, SITE, MAIN_VERSION_ID), { render_version: 36 });
+    const validated = await (await call('validate', 'POST', { body: archive })).json() as { problems: Array<{ path: string; message: string }> };
+    expect(pagination(validated.problems)).toEqual([expect.objectContaining({ severity: 'warning', message: expect.stringContaining('render version 36') })]);
+    const created = await (await call('index', 'POST', { body: archive })).json() as { warnings: Array<{ path: string; message: string }> };
+    expect(pagination(created.warnings)).toHaveLength(1);
+    await (await store()).setDoc(paths.settings(ORG, SITE, MAIN_VERSION_ID), { render_version: 37 });
+    const later = await (await call('validate', 'POST', { body: { ...archive, name: 'post_archive_2' } })).json() as { problems: Array<{ path: string; message: string }> };
+    expect(pagination(later.problems)).toEqual([]);
+  });
+
   it('previews an unsaved template type with sample data, through the sanitizer', async () => {
     const res = await call('preview', 'POST', { body: { definition: { ...card, template: `${card.template}<img src=x onerror="alert(1)">` } } });
     const body = await res.json() as { ok: boolean; html: string; data: Record<string, unknown> };
