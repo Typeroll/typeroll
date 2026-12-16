@@ -46,7 +46,7 @@
 import type { BreakpointWidths } from './breakpoints.js';
 import { parseColor, type TextUse } from './contrast.js';
 import { closestFieldNames } from './closest-names.js';
-import { BUTTON_ROLE_DEFAULT_RENDER_VERSION, BUTTON_SURFACE_COLORS_RENDER_VERSION, LATEST_RENDER_VERSION, OWN_PALETTE_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { BUTTON_ROLE_DEFAULT_RENDER_VERSION, BUTTON_SURFACE_COLORS_RENDER_VERSION, LATEST_RENDER_VERSION, OWN_PALETTE_RENDER_VERSION, PART_SCOPE_ROOTS_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import {
   COLOR_TOKENS,
   STYLE_ELEMENT_ROLES,
@@ -317,10 +317,30 @@ const BOOST = ':not(#\\#):not(#\\#)';
  * for instances that chose `instanceStyle` for the part. Null when the type
  * or part cannot be addressed safely.
  */
-export function blockPartSelector(type: Pick<BlockType, 'name'>, part: BlockPart, instanceStyle?: string): string | null {
+/**
+ * Roots of template types whose markup does not carry data-block="<name>":
+ * the selector their part styles are scoped by from render version 37.
+ * Earlier render versions keep `[data-block="<name>"]`, which matches nothing
+ * for these types, so their published output is unchanged.
+ */
+const PART_SCOPE_ROOTS: Readonly<Record<string, string>> = {
+  'template/page_author': '[data-block="page-author"]',
+  'template/page_breadcrumbs': '[data-block="breadcrumbs"]',
+  'template/site_logo': '[data-block="site-logo"]',
+  // Its root is data-block="image", as an Image block's; data-template-block (render version 16) tells them apart.
+  'template/page_featured_image': '[data-template-block="page_featured_image"]',
+};
+
+/** The selector of a type's root element that part styles are scoped by. */
+export function blockPartScope(type: Pick<BlockType, 'name'> & Partial<Pick<BlockType, 'id'>>, renderVersion?: number): string {
+  const root = type.id !== undefined && resolveRenderVersion(renderVersion) >= PART_SCOPE_ROOTS_RENDER_VERSION ? PART_SCOPE_ROOTS[type.id] : undefined;
+  return root ?? `[data-block="${type.name}"]`;
+}
+
+export function blockPartSelector(type: Pick<BlockType, 'name'> & Partial<Pick<BlockType, 'id'>>, part: BlockPart, instanceStyle?: string, renderVersion?: number): string | null {
   if (!NAME.test(type.name) || !BLOCK_PART_NAME_PATTERN.test(part.name) || blockPartSelectorError(part.selector)) return null;
   if (instanceStyle !== undefined && !STYLE_ID_PATTERN.test(instanceStyle)) return null;
-  const scope = `[data-block="${type.name}"]${instanceStyle === undefined ? `:not([data-part-${part.name}])` : `[data-part-${part.name}="${instanceStyle}"]`}`;
+  const scope = `${blockPartScope(type, renderVersion)}${instanceStyle === undefined ? `:not([data-part-${part.name}])` : `[data-part-${part.name}="${instanceStyle}"]`}`;
   const list = part.selector.split(',').map(item => `${scope} ${item.trim().replace(/\s+/g, ' ')}`).join(',');
   return `:where(${list})${NOT_STYLED}${BOOST}`;
 }
@@ -427,7 +447,7 @@ export function blockPartStylesCss(blocks: readonly Block[], registry: Registry,
       const type = lookup(registry, parsed.type);
       const part = type && blockPartsAt(type, opts.renderVersion).find(candidate => candidate.name === parsed.part);
       if (!type || !part || !styleFitsPart(style, part)) continue;
-      const selector = blockPartSelector(type, part);
+      const selector = blockPartSelector(type, part, undefined, opts.renderVersion);
       if (selector) entries.push({ type: type.id, index: indexOf(type, part), scope: 0, key: '', rules: styleRules(style, [selector], opts.breakpoints, opts.renderVersion, surfaceColors) });
     }
   }
@@ -436,7 +456,7 @@ export function blockPartStylesCss(blocks: readonly Block[], registry: Registry,
   for (const { type, part, style: id } of choices.values()) {
     const style = byId.get(id);
     if (!style || !styleFitsPart(style, part)) continue;
-    const selector = blockPartSelector(type, part, id);
+    const selector = blockPartSelector(type, part, id, opts.renderVersion);
     if (selector) entries.push({ type: type.id, index: indexOf(type, part), scope: 1, key: id, rules: styleRules(style, [selector], opts.breakpoints, opts.renderVersion, surfaceColors) });
   }
   // Stable: site-wide entries keep the library order among themselves.
@@ -468,7 +488,7 @@ function defaultRolePartRules(styles: readonly SiteStyle[], registry: Registry, 
       for (const entry of partDefaultRoles(part)) {
         const style = byRole.get(entry.role);
         if (!style || !BLOCK_PART_NAME_PATTERN.test(part.name) || (entry.when !== undefined && !DEFAULT_ROLE_WHEN.test(entry.when))) continue;
-        const scope = `[data-block="${type.name}"]${entry.when ?? ''}:not([data-part-${part.name}])`;
+        const scope = `${blockPartScope(type, opts.renderVersion)}${entry.when ?? ''}:not([data-part-${part.name}])`;
         const selector = `:where(${part.selector.split(',').map(item => `${scope} ${item.trim().replace(/\s+/g, ' ')}`).join(',')})${NOT_STYLED}:not(#\\#)`;
         if (style.base.border && !style.base.shadow) rules.push(`${selector}{box-shadow:none}`);
         rules.push(...styleRules(style, [selector], opts.breakpoints, opts.renderVersion, surfaceColors));

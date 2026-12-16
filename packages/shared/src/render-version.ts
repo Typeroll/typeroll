@@ -428,6 +428,7 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A site logo image in the header or footer also offers small copies of itself, 80, 160 and 240 px wide in WebP and AVIF, which Typeroll prepares for the image set as the site logo. A logo shown 40 to 60 px tall no longer downloads a copy 320 px or more wide; without these copies the logo is shown as before.',
       'A button style has colours for dark surfaces: on a section or container whose background is dark (white text reaches 4.5:1 on it), or that is set to a dark surface (surface_tone), a button uses the style\'s on_dark colours, or colours derived from its own that reach 4.5:1 and change visibly on hover. A light section or container inside a dark one uses the normal colours again, and a dark one inside that uses the dark colours again. Sections and containers with a background colour carry data-surface="light" or "dark". Heroes and calls to action do too: measured from their background colour (a call to action\'s is the primary colour when it sets none) under the hero\'s overlay, or dark over an image or background video when an even overlay is dark enough for white text; surface_tone sets it.',
       'A list of Pages can give each value of one of its fields a page of its own (category_field): /<list page>/<field>/<value>/, paginated like the list, in the list page\'s layout. The list links to these pages with plain links, so filtering works without JavaScript; lists without the setting are unchanged.',
+      'Part styles reach the breadcrumbs, page author, site logo and featured image blocks. These blocks name their root element differently from their type (data-block="breadcrumbs" for page_breadcrumbs), so a part style chosen for them, site-wide or on one block, matched nothing; it now styles the part. A featured image\'s part styles never reach an Image block.',
     ],
   },
 ];
@@ -446,6 +447,9 @@ export const BUTTON_SURFACE_COLORS_RENDER_VERSION = 37;
 
 /** Render version from which a list of Pages can generate a static page per value of one field (category_field) and link to them (category-pages.ts, render-blocks.ts, site-template routes.ts). */
 export const CATEGORY_PAGES_RENDER_VERSION = 37;
+
+/** Render version from which part styles of template types whose root is not data-block="<name>" select their real root (PART_SCOPE_ROOTS in block-parts.ts) */
+export const PART_SCOPE_ROOTS_RENDER_VERSION = 37;
 
 /** Render version from which a site logo image lists its logo variants, 80, 160 and 240 px wide, in its srcset (render-blocks.ts, seo-transform.ts). */
 export const LOGO_VARIANTS_RENDER_VERSION = 37;
