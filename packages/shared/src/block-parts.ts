@@ -52,10 +52,10 @@ import {
   STYLE_ELEMENT_ROLES,
   STYLE_ID_PATTERN,
   STYLE_TARGETS,
-  blockSurfaceTone,
   resolveStyleColor,
   styleContrastReport,
   styleRules,
+  surfaceToneOfBlock,
   validateSiteStyle,
   type SiteColors,
   type SiteStyle,
@@ -363,17 +363,17 @@ export interface BlockPartStylesCssOptions {
 }
 
 /** Block types that can be a surface for the buttons in them (render version 37, `surface_tone`). */
-export const SURFACE_BLOCK_TYPES: readonly string[] = ['core/section', 'core/container'];
+export const SURFACE_BLOCK_TYPES: readonly string[] = ['core/section', 'core/container', 'core/hero', 'core/cta'];
 
 /**
- * Whether a block tree has a section or container that is a dark surface
- * for buttons (blockSurfaceTone): only then does a page need the button part
- * styles' dark-surface rules.
+ * Whether a block tree has a section, container, hero or call to action that
+ * is a dark surface for buttons (surfaceToneOfBlock): only then does a page
+ * need the button part styles' dark-surface rules.
  */
 export function hasDarkSurface(blocks: readonly Block[], colors: SiteColors, renderVersion: number, depth = 0): boolean {
   if (depth > 50) return false;
   return blocks.some(block => !!block && typeof block === 'object' && (
-    (SURFACE_BLOCK_TYPES.includes(block.type) && blockSurfaceTone(block.data ?? {}, colors, renderVersion) === 'dark')
+    (SURFACE_BLOCK_TYPES.includes(block.type) && surfaceToneOfBlock(block.type, block.data ?? {}, colors, renderVersion) === 'dark')
     || (Array.isArray(block.children) && hasDarkSurface(block.children, colors, renderVersion, depth + 1))
     || (Array.isArray(block.slots) && block.slots.some(slot => Array.isArray(slot) && hasDarkSurface(slot, colors, renderVersion, depth + 1)))));
 }

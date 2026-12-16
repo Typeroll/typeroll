@@ -497,6 +497,11 @@ const iconBox: BlockType = {
 
 // ─── Marketing blocks ────────────────────────────────────────────────────
 
+/** Render version 37: a hero's or call to action's surface for its buttons (site-styles.ts, heroSurfaceTone and ctaSurfaceTone). */
+function surfaceToneField(how: string): FieldDefinition {
+  return { name: 'surface_tone', type: 'select', label: 'Surface for buttons', options: ['auto', 'light', 'dark'], option_labels: ['Automatic', 'Light', 'Dark'], default: 'auto', min_render_version: 37, editor_group: 'appearance', help: `Buttons use their style's colours for dark surfaces on a dark surface. ${how}` };
+}
+
 /**
  * `hero` — top-of-page hero with eyebrow + heading + subheading + buttons.
  * Supports four layouts (split left/right, centered, full-image) — the
@@ -557,6 +562,7 @@ const hero: BlockType = {
     { name: 'overlay_opacity', type: 'number', label: 'Overlay opacity (0-100)', default: 0, min: 0, max: 100 },
     { name: 'background', type: 'color', label: 'Background color' },
     { name: 'text_color', type: 'color', label: 'Text color', min_render_version: 16 },
+    surfaceToneField('Automatic measures the background colour under the overlay; over the image or video only an even overlay dark enough for white text counts. Choose Light or Dark when it cannot be measured.'),
   ],
   template: `<section data-block="hero" data-height="{{height}}" data-aspect="{{aspect_ratio}}" style="--hero-fit:{{image_fit}};--hero-align:{{text_vertical}};--hero-justify:{{text_align}};--hero-text-align:{{text_align}};--layout:{{layout}};--bg:{{background}};--overlay:{{overlay_opacity}}%;--bg-image:url({{image}})">
   <div class="block-hero-inner">
@@ -669,6 +675,7 @@ const cta: BlockType = {
     { name: 'secondary_url', type: 'url', label: 'Secondary button link' },
     { name: 'background', type: 'color', label: 'Background color' },
     { name: 'text_color', type: 'color', label: 'Text color', min_render_version: 16 },
+    surfaceToneField('Automatic measures the background colour (the primary colour when none is set); over a background video only an even darkening dark enough for white text counts. Choose Light or Dark when it cannot be measured, such as over a background image.'),
     { name: 'background_image', type: 'image', label: 'Background image' },
     { name: 'image_alt', type: 'text', label: 'Image alt text (image beside the text)', min_render_version: 16 },
     ...(['x', 'y'] as const).map((axis): FieldDefinition => ({
