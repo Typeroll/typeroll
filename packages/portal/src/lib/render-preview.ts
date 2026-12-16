@@ -397,7 +397,7 @@ async function renderPreviewDocument(
     // published list page (the build generates those pages), also from a global block the page shows.
     const composedBlocks = templateBlocks.length ? composePageWithTemplate(templateBlocks, pageBlocks) : pageBlocks;
     const shownBlocks = inlineGlobalBlocks(composedBlocks, globalBlockSource);
-    const categoryListing = findCategoryListing(shownBlocks, blockRegistry, renderVersion, page.id);
+    const categoryListing = findCategoryListing(shownBlocks, blockRegistry, renderVersion, page.id, pageSource.taxonomy);
     if (categoryListing && renderCtx.pagination) renderCtx.category = { block_id: categoryListing.block_id, listing_url: renderCtx.pagination.base_url };
     // A numbered page exists when the build plans it (site-template routes.ts):
     // the page's paginated list, also one inside a custom block type from

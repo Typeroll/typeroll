@@ -53,6 +53,7 @@ import { siteTransferTools } from './tools/site-transfers.js';
 import { collectionTools } from './tools/collection.js';
 import { clipboardTools } from './tools/clipboard.js';
 import { workflowTools } from './tools/workflows.js';
+import { taxonomyTools } from './tools/taxonomies.js';
 import { fail, ok, type ToolDef, type ToolDeps } from './tools/helpers.js';
 import { VERSION } from './version.js';
 import { compactTools, COMPACT_INSTRUCTIONS, type CallableTool, type ToolEffect } from './compact-tools.js';
@@ -77,6 +78,7 @@ export const ALL_TOOLS: ToolDef[] = [
   ...pageBlockTools,
   ...workingCopyTools,
   ...contentTypeTools,
+  ...taxonomyTools,
   ...pageTemplateTools,
   ...mediaTools,
   ...redirectTools,

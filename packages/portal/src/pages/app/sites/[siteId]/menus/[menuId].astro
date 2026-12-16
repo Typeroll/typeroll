@@ -4,7 +4,7 @@ import MenuEditor, { type MenuEditorPage } from '../../../../../components/MenuE
 import { vstore } from '../../../../../lib/version-store';
 import { loadSiteContext } from '../../../../../lib/access';
 import { resolveRenderVersion } from '@typeroll/shared';
-import { menuPages } from '../../../../../components/menu-list-model';
+import { menuPages, menuTaxonomies } from '../../../../../components/menu-list-model';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -36,5 +36,5 @@ for (const other of menus) if (other.id !== menu.id) for (const location of othe
       <p class="muted text-sm">Menu <code style="font-family: var(--font-mono);">{menu.id}</code></p>
     </div>
   </div>
-  <MenuEditor client:load siteId={siteId} menu={menu} pages={editorPages} takenLocations={takenLocations} canEdit={ctx.permission !== 'read'} renderVersion={resolveRenderVersion(settings?.render_version)} />
+  <MenuEditor client:load siteId={siteId} menu={menu} pages={editorPages} takenLocations={takenLocations} canEdit={ctx.permission !== 'read'} renderVersion={resolveRenderVersion(settings?.render_version)} taxonomies={menuTaxonomies(definitions)} />
 </AppLayout>

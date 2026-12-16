@@ -5,7 +5,7 @@ import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalList
 import { CSS } from '@dnd-kit/utilities';
 import { ArrowDown, ArrowUp, GripVertical, IndentDecrease, IndentIncrease, Pencil, Trash2 } from 'lucide-react';
 import {
-  MAX_MENU_DEPTH, MAX_MENU_ITEMS, MENU_AUTO_ADD_PAGES_ONLY_RENDER_VERSION, MENU_LOCATIONS, resolveMenu, resolveRenderVersion,
+  MAX_MENU_DEPTH, MAX_MENU_ITEMS, MENU_AUTO_ADD_PAGES_ONLY_RENDER_VERSION, MENU_LOCATIONS, TAXONOMY_RENDER_VERSION, resolveMenu, resolveRenderVersion,
   type Menu, type MenuItem, type MenuItemType, type MenuPage, type MenuValidationError, type ResolvedMenuItem,
 } from '@typeroll/shared';
 import HistoryPanel from './HistoryPanel';
@@ -15,7 +15,7 @@ import {
   addItem, canAddTo, canIndent, canMove, canOutdent, countItems, errorsByItem, findItem, flattenItems, hrefProblem,
   indentItem, moveItem, moveToIndex, nextItemId, normalizeLocation, outdentItem, removeItem, updateItem,
 } from './menu-tree';
-import { MENU_LOCATION_LABELS as LOCATION_LABELS, menuCounts, menuLocationLabel } from './menu-list-model';
+import { MENU_LOCATION_LABELS as LOCATION_LABELS, menuCounts, menuLocationLabel, menuTaxonomyLookup, type MenuTaxonomy } from './menu-list-model';
 
 /** What "Add new top-level pages automatically" does at the site's render version. */
 export function autoAddHelp(renderVersion: unknown): string {
@@ -37,6 +37,8 @@ interface Props {
   canEdit: boolean;
   /** The site's render version: from 31 automatic pages leave out content type records. */
   renderVersion?: number;
+  /** The site's taxonomies, for items that list their terms (render version 37). */
+  taxonomies?: MenuTaxonomy[];
 }
 
 interface Draft { name: string; locations: string[]; auto_add_pages: boolean; items: MenuItem[] }
@@ -44,7 +46,7 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 interface Problem { kind: 'stale' | 'location' | 'error'; message: string }
 interface UsageResponse extends BlockUsage { menu_id: string; locations: string[] }
 
-const TYPE_LABELS: Record<MenuItemType, string> = { page: 'Page', url: 'Link', children: "Page's children", heading: 'Heading' };
+const TYPE_LABELS: Record<MenuItemType, string> = { page: 'Page', url: 'Link', children: "Page's children", heading: 'Heading', terms: 'Categories' };
 
 const toDraft = (menu: Menu): Draft => ({
   name: menu.name, locations: menu.locations ?? [], auto_add_pages: menu.auto_add_pages === true, items: menu.items ?? [],
@@ -76,7 +78,9 @@ export function conflictKind(message: string): 'stale' | 'location' {
   return /\blocation\b/i.test(message) && !/saved by someone else/i.test(message) ? 'location' : 'stale';
 }
 
-export default function MenuEditor({ siteId, menu, pages, takenLocations: initialTaken, canEdit, renderVersion }: Props) {
+export default function MenuEditor({ siteId, menu, pages, takenLocations: initialTaken, canEdit, renderVersion, taxonomies = [] }: Props) {
+  const taxonomyLookup = useMemo(() => menuTaxonomyLookup(taxonomies), [taxonomies]);
+  const taxonomyOf = (item: MenuItem) => taxonomies.find((entry) => entry.content_type === item.content_type && entry.field === item.field);
   // Locations other menus fill; a save that moves one here drops it.
   const [takenLocations, setTakenLocations] = useState(initialTaken);
   const menuUrl = `/api/sites/${encodeURIComponent(siteId)}/menus/${encodeURIComponent(menu.id)}`;
@@ -135,6 +139,7 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
     if (item.type === 'page') return pagesById.get(item.page_id ?? '')?.title ?? 'Missing page';
     if (item.type === 'children') return `Children of ${pagesById.get(item.page_id ?? '')?.title ?? 'a missing page'}`;
     if (item.type === 'url') return item.href || 'Link';
+    if (item.type === 'terms') return `All ${taxonomyOf(item)?.label ?? `${item.content_type ?? ''} › ${item.field ?? ''}`}`;
     return 'Heading';
   };
 
@@ -281,15 +286,15 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
   }
 
   const preview = useMemo(
-    () => resolveMenu({ id: menu.id, name: draft.name || menu.id, items: draft.items, auto_add_pages: draft.auto_add_pages }, pages, '', { renderVersion }),
-    [draft.items, draft.auto_add_pages, draft.name, pages, menu.id, renderVersion],
+    () => resolveMenu({ id: menu.id, name: draft.name || menu.id, items: draft.items, auto_add_pages: draft.auto_add_pages }, pages, '', { renderVersion, taxonomies: taxonomyLookup }),
+    [draft.items, draft.auto_add_pages, draft.name, pages, menu.id, renderVersion, taxonomyLookup],
   );
   const menuErrors = itemErrors.get('') ?? [];
   const nameError = menuErrors.find((message) => message.startsWith('name:'));
   const usageCount = usage ? usage.pages.length + usage.templates.length + usage.global_blocks.length : 0;
   const reference = draft.locations[0] ? `location:${draft.locations[0]}` : menu.id;
   const automatic = useMemo(
-    () => (draft.auto_add_pages ? menuCounts({ ...menu, items: draft.items, auto_add_pages: true }, pages, renderVersion).automatic : 0),
+    () => (draft.auto_add_pages ? menuCounts({ ...menu, items: draft.items, auto_add_pages: true }, pages, renderVersion, taxonomyLookup).automatic : 0),
     [draft.items, draft.auto_add_pages, pages, menu, renderVersion],
   );
   const linkedPages = useMemo(() => {
@@ -306,7 +311,10 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
           const label = labelOf(item);
           const errors = itemErrors.get(item.id) ?? [];
           const page = item.page_id ? pagesById.get(item.page_id) : undefined;
-          const detail = item.type === 'url' ? item.href : item.type === 'heading' ? 'No link' : page ? page.path : 'The page no longer exists';
+          const terms = item.type === 'terms' ? taxonomyOf(item)?.taxonomy.terms : undefined;
+          const detail = item.type === 'url' ? item.href : item.type === 'heading' ? 'No link'
+            : item.type === 'terms' ? (terms ? `${terms.length} ${terms.length === 1 ? 'term' : 'terms'}, kept up to date: ${terms.slice(0, 4).map((term) => term.label).join(', ')}${terms.length > 4 ? '…' : ''}` : 'The taxonomy no longer exists')
+            : page ? page.path : 'The page no longer exists';
           return (
             <MenuRow key={item.id} id={item.id} label={label} disabled={!canEdit}>
               {(handle) => (
@@ -338,7 +346,7 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
                   </div>
                   {errors.length > 0 && <ul className="menu-editor__errors" role="alert">{errors.map((message) => <li key={message}>{message}</li>)}</ul>}
                   {open.has(item.id) && canEdit && (
-                    <ItemFields id={ctrlId(item.id, 'panel')} item={item} pages={pages} pagesById={pagesById} label={label}
+                    <ItemFields id={ctrlId(item.id, 'panel')} item={item} pages={pages} pagesById={pagesById} label={label} taxonomies={taxonomies}
                       onChange={(patch) => setItems(updateItem(draft.items, item.id, patch))} onDone={() => { toggle(item.id); pendingFocus.current = ctrlId(item.id, 'edit'); }} />
                   )}
                   {item.children?.length ? renderList(item.children, depth + 1) : null}
@@ -434,7 +442,8 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
           </div>
 
           <aside className="menu-editor__side">
-            {canEdit && <AddPanel items={draft.items} pages={pages} linkedPages={linkedPages} labelOf={labelOf} atLimit={atLimit} onAdd={add} />}
+            {canEdit && <AddPanel items={draft.items} pages={pages} linkedPages={linkedPages} labelOf={labelOf} atLimit={atLimit} onAdd={add}
+              taxonomies={resolveRenderVersion(renderVersion) >= TAXONOMY_RENDER_VERSION ? taxonomies : []} />}
 
             <section className="card stack-sm" aria-labelledby={`${domId}-preview`}>
               <h2 id={`${domId}-preview`} className="menu-editor__h">Preview</h2>
@@ -522,8 +531,8 @@ function MenuRow({ id, label, disabled, children }: {
   );
 }
 
-function ItemFields({ id, item, pages, pagesById, label, onChange, onDone }: {
-  id: string; item: MenuItem; pages: MenuEditorPage[]; pagesById: Map<string, MenuEditorPage>; label: string;
+function ItemFields({ id, item, pages, pagesById, label, taxonomies, onChange, onDone }: {
+  id: string; item: MenuItem; pages: MenuEditorPage[]; pagesById: Map<string, MenuEditorPage>; label: string; taxonomies: MenuTaxonomy[];
   onChange: (patch: Partial<MenuItem>) => void; onDone: () => void;
 }) {
   const base = useId().replace(/[^a-zA-Z0-9_-]/g, '');
@@ -547,6 +556,17 @@ function ItemFields({ id, item, pages, pagesById, label, onChange, onDone }: {
           )}
         </div>
       )}
+      {item.type === 'terms' && (
+        <div className="field">
+          <label htmlFor={`${base}-taxonomy`}>Categories of</label>
+          <select id={`${base}-taxonomy`} value={`${item.content_type ?? ''}.${item.field ?? ''}`}
+            onChange={(event) => { const entry = taxonomies.find((candidate) => `${candidate.content_type}.${candidate.field}` === event.target.value); if (entry) onChange({ content_type: entry.content_type, field: entry.field }); }}>
+            {!taxonomies.some((entry) => entry.content_type === item.content_type && entry.field === item.field) && <option value={`${item.content_type ?? ''}.${item.field ?? ''}`}>A taxonomy that no longer exists</option>}
+            {taxonomies.map((entry) => <option key={`${entry.content_type}.${entry.field}`} value={`${entry.content_type}.${entry.field}`}>{entry.label}</option>)}
+          </select>
+          <span className="muted text-sm">Every term links to its archive page, in the terms' order. Add, rename or sort terms in the content type; the menu follows.</span>
+        </div>
+      )}
       {item.type === 'url' && (
         <div className="field">
           <label htmlFor={`${base}-href`}>Address</label>
@@ -558,10 +578,11 @@ function ItemFields({ id, item, pages, pagesById, label, onChange, onDone }: {
       <div className="field">
         <label htmlFor={`${base}-label`}>{labelRequired ? 'Label' : 'Label (optional)'}</label>
         <input id={`${base}-label`} value={item.label ?? ''} maxLength={120}
-          placeholder={item.type === 'page' ? page?.title ?? '' : item.type === 'children' ? 'No label: the pages sit in place' : ''}
+          placeholder={item.type === 'page' ? page?.title ?? '' : item.type === 'children' ? 'No label: the pages sit in place' : item.type === 'terms' ? 'No label: the terms sit in place' : ''}
           aria-invalid={labelRequired && !(item.label ?? '').trim()} onChange={(event) => onChange({ label: event.target.value })} />
         {item.type === 'page' && <span className="muted text-sm">Leave empty to use the page's title, so the menu follows a rename.</span>}
         {item.type === 'children' && <span className="muted text-sm">With a label the pages become a submenu under it; without one they appear in place of this item.</span>}
+        {item.type === 'terms' && <span className="muted text-sm">With a label the terms become a submenu under it; without one they appear in place of this item, for example as the submenu of a News page item.</span>}
       </div>
       <div className="field">
         <label htmlFor={`${base}-description`}>Description (optional)</label>
@@ -616,8 +637,8 @@ function PageSearch({ pages, label, onPick, onCancel, autoFocus, inMenu, emptyTe
   );
 }
 
-function AddPanel({ items, pages, linkedPages, labelOf, atLimit, onAdd }: {
-  items: MenuItem[]; pages: MenuEditorPage[]; linkedPages: Set<string>; labelOf: (item: MenuItem) => string; atLimit: boolean;
+function AddPanel({ items, pages, linkedPages, labelOf, atLimit, onAdd, taxonomies }: {
+  items: MenuItem[]; pages: MenuEditorPage[]; linkedPages: Set<string>; labelOf: (item: MenuItem) => string; atLimit: boolean; taxonomies: MenuTaxonomy[];
   onAdd: (item: Omit<MenuItem, 'id'>, parentId: string | null) => void;
 }) {
   const base = useId().replace(/[^a-zA-Z0-9_-]/g, '');
@@ -626,7 +647,7 @@ function AddPanel({ items, pages, linkedPages, labelOf, atLimit, onAdd }: {
   const [label, setLabel] = useState('');
   const [href, setHref] = useState('');
   const [touched, setTouched] = useState(false);
-  const targets = flattenItems(items).filter(({ item, depth }) => item.type !== 'children' && depth < MAX_MENU_DEPTH);
+  const targets = flattenItems(items).filter(({ item, depth }) => item.type !== 'children' && item.type !== 'terms' && depth < MAX_MENU_DEPTH);
   const parentId = parent && canAddTo(items, parent) ? parent : null;
   const hrefError = hrefProblem(href);
 
@@ -649,10 +670,10 @@ function AddPanel({ items, pages, linkedPages, labelOf, atLimit, onAdd }: {
         </select>
       </div>
       <div className="menu-editor__kinds" role="radiogroup" aria-label="Kind of item">
-        {(['page', 'children', 'url', 'heading'] as const).map((type) => (
+        {(['page', 'children', 'url', 'heading', ...(taxonomies.length ? ['terms'] as const : [])] as const).map((type) => (
           <label key={type} className={kind === type ? 'is-active' : ''}>
             <input type="radio" name={`${base}-kind`} value={type} checked={kind === type} onChange={() => { setKind(type); setTouched(false); }} />
-            {type === 'page' ? 'Page' : type === 'children' ? "A page's children" : type === 'url' ? 'Custom link' : 'Heading'}
+            {type === 'page' ? 'Page' : type === 'children' ? "A page's children" : type === 'url' ? 'Custom link' : type === 'terms' ? 'Categories' : 'Heading'}
           </label>
         ))}
       </div>
@@ -666,6 +687,20 @@ function AddPanel({ items, pages, linkedPages, labelOf, atLimit, onAdd }: {
             emptyText="No page has child pages yet. Set a page's parent in its page settings."
             onPick={(page) => onAdd({ type: 'children', page_id: page.id }, parentId)} />
         </>
+      )}
+      {kind === 'terms' && (
+        <div className="stack-sm">
+          <p className="muted text-sm">Lists every category or tag of a taxonomy, linked to its archive page, and keeps the list up to date when terms are added, renamed or sorted.</p>
+          <ul className="menu-editor__results" aria-label="Taxonomies">
+            {taxonomies.map((entry) => (
+              <li key={`${entry.content_type}.${entry.field}`}>
+                <button type="button" disabled={atLimit} onClick={() => onAdd({ type: 'terms', content_type: entry.content_type, field: entry.field }, parentId)}>
+                  <strong>{entry.label}</strong> <span className="muted text-sm">{`${entry.taxonomy.terms.length} ${entry.taxonomy.terms.length === 1 ? 'term' : 'terms'}`}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       {(kind === 'url' || kind === 'heading') && (
         <form className="stack-sm" noValidate onSubmit={(event) => { event.preventDefault(); addCustom(kind); }}>

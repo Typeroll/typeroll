@@ -156,6 +156,8 @@ const renderCtx: RenderContext = {
   facet: props.facet ? { filters: props.facet.filters } : undefined,
   // Render version 37: the list with category pages on this route, and the category shown.
   ...(props.category ? { category: props.category } : {}),
+  // Render version 37: the taxonomies whose term archive pages this publication has.
+  ...(props.taxonomy_archives ? { taxonomy_archives: props.taxonomy_archives } : {}),
   pagination: {
         current: props.pageNum ?? 1,
         base_url: (() => {

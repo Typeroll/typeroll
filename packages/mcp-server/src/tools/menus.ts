@@ -14,7 +14,7 @@ const MENU_MODEL =
   'A menu has an id, a name, optional `locations` and a tree of `items` at most 3 levels deep (top level, submenu, and a third level that makes a wide submenu in columns). ' +
   'Item types: `page` (page_id; links by page id, so the label and address follow renames and moves, and an unpublished or deleted page drops out with a warning; `label` overrides the title), ' +
   '`url` (href and label; an external address, a path or an #anchor), `children` (page_id; lists that page\'s published child pages automatically: with a label they form a submenu under it, without one they sit in place) ' +
-  'and `heading` (label only, no link; a column title in a wide submenu). Any item may set `description` (a short line in submenus), `icon` and `link_rel`. Items with `children` get a submenu. ' +
+  '`heading` (label only, no link; a column title in a wide submenu) and `terms` (content_type and field, render version 37: every term of that taxonomy, linked to its archive page and in term order, so a category submenu follows when a term is added, renamed or reordered; with a label they form a submenu under it, without one they sit in place). Any item may set `description` (a short line in submenus), `icon` and `link_rel`. Items with `children` get a submenu. ' +
   'Locations: `primary` (header), `footer` and `mobile`, or another short lowercase name; one menu per location per site. A site can have any number of menus: a menu without locations is shown by its id (menu: "<id>"). To put your own menu in a location another menu fills (a new site\'s `primary` and `footer` menus fill those two), save it with take_locations: true: the location moves to your menu and the other menu keeps its items, so nothing has to be deleted first. ' +
   '`auto_add_pages: true` appends new top-level published pages (other than the home page) to the end automatically; from render version 31 only ordinary Pages, never records of a content type such as news posts. ' +
   'To show a menu, use a `core/navigation_links` block with data { source: "menu", menu: "location:primary" } (or a menu id) and optionally `submenus`: auto (dropdown in a row, accordion in a column and the mobile drawer), dropdown, accordion, expanded or none. It needs render version 15 (read_site_settings → render.version; raise it with tr-upgrade-rendering).';
@@ -23,9 +23,11 @@ const MENU_MODEL =
 // not recursive (the server validates the whole tree and reports each path).
 const itemShape = z.object({
   id: z.string().optional().describe('Unique in the menu (lowercase letters, digits, - and _). Omit for a new item to get one.'),
-  type: z.enum(['page', 'url', 'children', 'heading']),
+  type: z.enum(['page', 'url', 'children', 'heading', 'terms']),
   page_id: z.string().optional().describe('page and children items: the page id (not its slug or URL).'),
   href: z.string().optional().describe('url items: the address, path or #anchor.'),
+  content_type: z.string().optional().describe('terms items: the content type whose taxonomy is listed.'),
+  field: z.string().optional().describe('terms items: the choice field that holds the taxonomy (list_taxonomies).'),
   label: z.string().optional().describe('Required for url and heading; overrides the page title for page items.'),
   description: z.string().optional(),
   icon: z.string().optional(),
@@ -171,7 +173,7 @@ export const menuTools: ToolDef[] = [
     description:
       'Append one item to a menu, at the top level or under a parent item (parent_item_id), and save it. Reads the menu and saves it with its updated_at, so a concurrent save is refused with 409 rather than lost. ' +
       'Example: { menu_id: "primary", item: { type: "page", page_id: "about" } } or a submenu entry { menu_id: "primary", parent_item_id: "services", item: { type: "url", href: "https://shop.example.com", label: "Shop" } }. ' +
-      'Use type "page" with a page_id (it follows renames), "children" for the page\'s child pages as an automatic submenu, "url" for other addresses and "heading" for a column title. Menus are at most 3 levels deep. ' +
+      'Use type "page" with a page_id (it follows renames), "children" for the page\'s child pages as an automatic submenu, "terms" with content_type and field for every category of a taxonomy (render version 37; list_taxonomies), "url" for other addresses and "heading" for a column title. Menus are at most 3 levels deep. ' +
       'Returns the saved menu and the new item\'s id. To restructure or remove items, use read_menu and update_menu.',
     inputSchema: {
       menu_id: z.string(),
@@ -197,6 +199,7 @@ export const menuTools: ToolDef[] = [
           const parent = findItem(items, args.parent_item_id);
           if (!parent) return { content: [{ type: 'text', text: JSON.stringify({ error: `No item ${args.parent_item_id} in the menu ${args.menu_id}. read_menu lists the item ids.`, status: 404 }, null, 2) }], isError: true };
           if (parent.depth >= 3) return { content: [{ type: 'text', text: JSON.stringify({ error: 'Menus are at most 3 levels deep; the parent is already on the third level.', status: 400 }, null, 2) }], isError: true };
+          if (parent.item.type === 'terms') return { content: [{ type: 'text', text: JSON.stringify({ error: 'A "terms" item lists its terms by itself and cannot hold items. Choose another parent.', status: 400 }, null, 2) }], isError: true };
           if (parent.item.type === 'children') return { content: [{ type: 'text', text: JSON.stringify({ error: 'A "children" item lists its pages by itself and cannot hold items. Choose another parent.', status: 400 }, null, 2) }], isError: true };
           parent.item.children = Array.isArray(parent.item.children) ? parent.item.children : [];
           siblings = parent.item.children;

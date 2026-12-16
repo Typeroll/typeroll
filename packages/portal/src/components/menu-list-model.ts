@@ -4,10 +4,23 @@
 // site's own date format.
 
 import {
-  applyTrailingSlash, contentPagePath, DEFAULT_CONTENT_TYPE, formatDisplayDate, localDate, resolveMenu, siteTimeZone,
-  type ContentType, type Menu, type MenuPage, type Page, type ResolvedMenuItem, type TrailingSlashPolicy,
+  applyTrailingSlash, contentPagePath, DEFAULT_CONTENT_TYPE, formatDisplayDate, localDate, resolveMenu, siteTimeZone, taxonomyFields,
+  type ContentType, type FieldTaxonomy, type Menu, type MenuPage, type Page, type ResolvedMenuItem, type TaxonomyLookup, type TrailingSlashPolicy,
 } from '@typeroll/shared';
 import { countItems } from './menu-tree';
+
+/** A taxonomy a `terms` menu item can list (render version 37). */
+export interface MenuTaxonomy { content_type: string; field: string; label: string; taxonomy: FieldTaxonomy }
+
+/** The site's taxonomies for the menu editor: "News › Category". */
+export function menuTaxonomies(types: ContentType[]): MenuTaxonomy[] {
+  return types.flatMap(type => taxonomyFields(type).map(field => ({ content_type: type.id, field: field.name, label: `${type.label_plural} › ${field.label}`, taxonomy: field.taxonomy })));
+}
+
+/** A lookup over menuTaxonomies, for resolveMenu. */
+export function menuTaxonomyLookup(taxonomies: MenuTaxonomy[]): TaxonomyLookup {
+  return (contentType, field) => taxonomies.find(entry => entry.content_type === contentType && entry.field === field)?.taxonomy;
+}
 
 /** Names for the built-in locations; a custom location shows its own name. */
 export const MENU_LOCATION_LABELS: Record<string, string> = { primary: 'Primary', footer: 'Footer', mobile: 'Mobile' };
@@ -49,9 +62,9 @@ export interface MenuCounts {
   hidden: number;
 }
 
-export function menuCounts(menu: Menu, pages: MenuPage[], renderVersion?: unknown): MenuCounts {
-  const resolved = resolveMenu(menu, pages, '', { renderVersion });
-  const withoutAutomatic = menu.auto_add_pages ? resolveMenu({ ...menu, auto_add_pages: false }, pages, '', { renderVersion }) : resolved;
+export function menuCounts(menu: Menu, pages: MenuPage[], renderVersion?: unknown, taxonomies?: TaxonomyLookup): MenuCounts {
+  const resolved = resolveMenu(menu, pages, '', { renderVersion, taxonomies });
+  const withoutAutomatic = menu.auto_add_pages ? resolveMenu({ ...menu, auto_add_pages: false }, pages, '', { renderVersion, taxonomies }) : resolved;
   const shown = countResolved(resolved.items);
   return {
     items: countItems(menu.items),

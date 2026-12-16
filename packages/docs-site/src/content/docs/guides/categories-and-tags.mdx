@@ -1,0 +1,251 @@
+---
+title: Categories and tags
+description: Keep the categories or tags of news, blog posts or products in one place, with an archive page per category, links from every article and a menu that follows.
+---
+
+A news section, blog or product range usually sorts its Pages into categories
+or tags. A **taxonomy** keeps them in one place on the content type: each
+category has a stable id, a name, an address, and optionally a heading, an
+intro and SEO texts. From render version 37 the publication then gives every
+category its own archive page, links each article's category to it, and a menu
+item lists them all.
+
+Without a taxonomy, a site keeps the same list in four places: the options of a
+select field, the `item_links` of a field list, a hand-written submenu and
+hand-made category Pages. A new category takes four edits, and a renamed one
+leaves old addresses behind. With a taxonomy, adding, renaming or moving a
+category is one change, and the old address redirects to the new one.
+
+The tool reference is [Taxonomy tools](../../tools/taxonomies/).
+
+## What you need
+
+- **Render version 37 or later.** Read it under **Site settings › Advanced**
+  (`read_site_settings` → `render.version`). Below 37 a taxonomy is kept and
+  can be edited, but the site renders exactly as before: no archive pages, no
+  links, no category menu items.
+- **A content type with a choice field.** A field of the type **One choice
+  from a list** (`select`) holds categories, one per Page. **Several choices
+  from a list** (`multiselect`) holds tags, several per Page.
+- **Write access** (editor) to change categories, as for content types. Reading
+  needs read access.
+
+Sites without a taxonomy, and sites below render version 37, render byte for
+byte as before. A taxonomy that no list, field list or menu uses changes nothing
+either.
+
+## Set up a news section
+
+The example: articles of the content type `news` at `/news/{slug}`, sorted into
+categories such as Sport and Culture, with each category's articles at
+`/news/sport/`, `/news/culture/` and so on.
+
+### 1. A choice field for the category
+
+In **Content types**, open the type (or create it) and add a field **Category**
+(`category`) of the type **One choice from a list**, with one choice per line.
+Save the content type.
+
+```json
+{
+  "name": "category",
+  "label": "Category",
+  "type": "select",
+  "options": ["sport", "culture"],
+  "option_labels": ["Sport", "Culture"]
+}
+```
+
+If the type already has such a field, keep it: converting it (step 2) keeps
+every Page's value.
+
+### 2. Manage the choices as categories
+
+Under the saved field, choose **Manage these choices as categories…**.
+
+1. Set **Archive address of a category**. It ends with `{term}`, which stands
+   for each category's address, for example `/news/{term}/`. The suggestion is
+   the type's address with the field name, such as `/news/category/{term}/`.
+2. Choose **Preview the categories**. You see each category with its address
+   and how many Pages use it, and any values that Pages have but that are no
+   choice (see [Convert an existing field](#convert-an-existing-select-field)).
+3. Choose **Convert to categories**. Nothing changes until you do.
+
+The field now shows **Categories** (or **Tags**) with a list you edit there.
+Editors still choose a category on each Page exactly as before.
+
+With MCP or REST, preview first, then convert:
+
+```
+configure_taxonomy content_type="news" field="category" archive_path="/news/{term}/" dry_run=true
+configure_taxonomy content_type="news" field="category" archive_path="/news/{term}/"
+```
+
+`PUT /api/v1/sites/{siteId}/content-types/news/taxonomies/category` with
+`{ "archive_path": "/news/{term}/", "dry_run": true }` does the same.
+
+### 3. The list that makes the archive pages
+
+The archive pages are made by a list. On the Page at `/news/`, add a **Page
+list** (`core/page_list`) of the `news` Pages, set **Category pages for field**
+to `category` and **Items per page (archive)** to the number per page:
+
+```json
+{
+  "type": "core/page_list",
+  "data": {
+    "source_type": "pages",
+    "content_type": "news",
+    "category_field": "category",
+    "sort_by": "date_published",
+    "sort_order": "desc",
+    "paginate": 12
+  }
+}
+```
+
+The publication then builds an archive page for **every** category at the
+archive address, also for a category no article has yet (its page shows an
+empty list), with `/news/sport/page/2/` and on for further pages. Each archive
+page uses the `/news/` Page's own layout and its list shows only that
+category's articles. The list also shows links to all articles and to each
+category, in the categories' order.
+
+Only the first list of the type's Pages whose `category_field` names the field
+makes archive pages; it can sit in the Page, its Page template or a global
+block the Page shows. Other lists over the same field link to those pages. A
+`category_path` is not used for a taxonomy: the archive address decides.
+
+### 4. Show the category on each article
+
+In the article's Page template, a **Page field list** (`core/field_list`)
+with the field shows the category's name, linked to its archive page:
+
+```json
+{ "type": "core/field_list", "data": { "fields": [{ "field": "category" }] } }
+```
+
+No `item_links` are needed. A row's own `item_links` entry still wins for that
+value. Tags show in the order of the taxonomy.
+
+### 5. A menu item with every category
+
+In **Menus**, open the menu, choose **Add items › Categories** and pick the
+taxonomy (**Categories of** News: Category). Place the item under the News page
+item, without a label, and the categories appear as its submenu. With a label
+they form their own submenu under that label.
+
+```json
+{
+  "id": "news",
+  "type": "page",
+  "page_id": "news",
+  "children": [
+    {
+      "id": "news-categories",
+      "type": "terms",
+      "content_type": "news",
+      "field": "category"
+    }
+  ]
+}
+```
+
+`add_menu_item menu_id="primary" parent_item_id="news" item={type:"terms", content_type:"news", field:"category"}`
+does the same. The menu follows when a category is added, renamed or moved.
+
+### 6. Publish
+
+Categories are saved at once, like every content type change, and reach the
+live site with the next publication. Preview the `/news/` Page and one article
+first.
+
+## Manage categories
+
+Open the content type and the field. Each category shows its address and how
+many Pages use it.
+
+| To                   | In the portal                         | MCP                      |
+| -------------------- | ------------------------------------- | ------------------------ |
+| Add a category       | **New category**, **Add**             | `create_taxonomy_term`   |
+| Rename or re-address | **Edit**: Name, Address               | `update_taxonomy_term`   |
+| Heading, intro, SEO  | **Edit**                              | `update_taxonomy_term`   |
+| Change the order     | **↑** and **↓**                       | `reorder_taxonomy_terms` |
+| Delete               | **Delete**                            | `delete_taxonomy_term`   |
+| Change every address | **Archive address**, **Save address** | `configure_taxonomy`     |
+| Go back to choices   | **Stop managing as categories**       | `remove_taxonomy`        |
+
+- **Add.** A new category gets its id and address from its name (`Local news`
+  → `local-news`). It has its archive page at the next publication, before any
+  article uses it.
+- **Rename.** Pages store a category's id, which never changes, so a new name
+  changes no Page: field lists, menus and archive pages show it at the next
+  publication. In the portal the address follows the name while it was the
+  name's own address; with MCP or REST it changes only when you send a `slug`.
+- **New address.** A new address, for one category or the whole archive
+  address, writes 301 redirects from the old archive page and its numbered
+  pages to the new ones. Earlier automatic redirects are updated so they do not
+  chain. A redirect someone wrote by hand for the old address is kept, and a
+  redirect that would hide a live Page is skipped; the result says so.
+- **Heading, intro and SEO.** The archive page's main heading is the
+  category's heading, else its name. The intro is shown above the list; a
+  blank line starts a new paragraph. The SEO title and description are the
+  archive page's; without them the title is "News: Sport" and the description
+  the intro's first paragraph.
+- **Order.** The order is the order of category links, menus and tags in a
+  field list.
+- **Delete.** Only a category that no Page uses can be deleted, counting saved
+  Pages and unsaved changes. Otherwise the portal lists the Pages, and the API
+  refuses with 409 `term_in_use`: give those Pages another category first. The
+  deleted category's old address is not redirected.
+- **Stop managing as categories.** The field becomes a plain choice field
+  again with the same choices; no Page value changes. Archive pages, category
+  links and category menu items stop at the next publication.
+
+A content type save cannot change categories: it keeps the stored taxonomy, and
+a different one is refused with 409 `taxonomy_managed`, so every rename goes
+through the category tools that write redirects.
+
+## Convert an existing select field
+
+Nothing converts automatically. Converting is explicit and lossless:
+
+- every choice becomes a category whose id is the value Pages already store
+  (for example `Sport`), so no Page is rewritten;
+- the name comes from the choice's display label, the address from the name,
+  made unique (`sport`, `sport-2`);
+- values that Pages have but that are no choice are listed as
+  `unmatched_values` with their number of Pages. They get no category and no
+  archive page; give those Pages a category after converting.
+
+Always preview first (**Preview the categories**, or `dry_run: true`). If the
+site already has hand-made category Pages or old category addresses, choose an
+archive address that matches them; a Page that has the same address as a
+category's archive page wins, and the publication reports
+`category_page_address_taken` (it does not stop publishing). Then remove the
+hand-made pieces the taxonomy replaces: the `item_links` rows, the copied
+submenu links and, once their addresses are covered, the hand-made category
+Pages.
+
+## Limits
+
+- At most 500 categories per field. Name 120, address 80, heading 200, intro
+  4,000, SEO title 200 and SEO description 500 characters.
+- An address uses lowercase letters, digits and hyphens and is unique in the
+  taxonomy; `page` is reserved for numbered pages.
+- The archive address starts with `/` and ends with the segment `{term}`.
+- Only a top-level choice field can hold a taxonomy. While it does, it cannot
+  change type or be removed; stop managing it as categories first.
+- The taxonomy belongs to the site version: it is copied into branches and
+  moves with exports, imports and transfers like every content type.
+
+## Not included
+
+- Nested categories (a category under another) and categories shared between
+  content types.
+- Archive pages without a list: a taxonomy whose field no list names in
+  `category_field` has no archive pages, and field lists and menus do not link
+  to it.
+- Redirects for a deleted category's address.
+- Visitor filters on other lists show the stored id as the choice name; with a
+  converted field that id is usually the old readable value.

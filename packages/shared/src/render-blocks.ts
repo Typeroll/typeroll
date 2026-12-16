@@ -17,7 +17,8 @@ import { prepareStoryBlock } from './story-blocks.js';
 import { CONSENT_EMBED_CSS, consentEmbedHtml, consentEmbedScript, isConsentGatedEmbed } from './consent-embed.js';
 import { EMBED_FALLBACK_RUNTIME, embedFallbackHtml, embedRootAttributes, hasEmbedFallback } from './embed-fallback.js';
 import { datedItems, filterOptions, initiallyShown, listChoices, listItemAttributes, listView, LIST_VIEW_CSS, LIST_VIEW_RUNTIME, sectionOfEmptyList, usesListView, wrapListView, type ListView } from './list-view.js';
-import { CATEGORY_PAGES_CSS, categoryBindingValues, categoryListSettings, categoryPageUrl, categoryValues, renderCategoryNav, usesCategoryPages, type CategoryListSettings, type CategoryScope } from './category-pages.js';
+import { CATEGORY_PAGES_CSS, categoryBindingValues, categoryListSettings, categoryUrl, categoryValues, renderCategoryIntro, renderCategoryNav, usesCategoryPages, type CategoryListSettings, type CategoryScope } from './category-pages.js';
+import type { TaxonomyLookup } from './taxonomy-terms.js';
 import { dependsOnPage, isLiveList, liveListAddress, liveListHash, liveListKey, LIVE_LIST_RUNTIME, MAX_LIVE_ITEMS, type RenderedLiveList } from './live-list.js';
 import { shareButtonsHtml, sharedPageUrl } from './share-blocks.js';
 import { backgroundMedia, backgroundVideoPauseButton, backgroundVideoSound, effectAssets, hoverZoom, insertAfterFirstTag, lightboxAttributes, motionAttributes, textOverMedia, type EffectContext } from './block-effects.js';
@@ -159,6 +160,13 @@ export interface RenderContext {
    */
   category?: CategoryScope;
   /**
+   * Render version 37: the taxonomies (`<content type>.<field>`) whose term
+   * archive pages this publication generates. Set by the SSG on every route
+   * of a site with a taxonomy; field lists and `terms` menu items link only
+   * to these. Without it (previews) every taxonomy counts as generated.
+   */
+  taxonomy_archives?: string[];
+  /**
    * Data an installed app computed from this publication's frozen accepted
    * content — see lib/publishing/build-derivation.ts. Keyed by derived source
    * id (`directory.profiles`).
@@ -231,6 +239,8 @@ export interface RenderBlocksOptions {
   }) => Record<string, unknown>[]) & {
     /** The choices of a content type's choice field in their defined order (createPageSource). */
     choiceOrder?: (contentType: string, field: string) => string[] | undefined;
+    /** The taxonomy of a content type's choice field (createPageSource; render version 37). */
+    taxonomy?: TaxonomyLookup;
   };
   /**
    * Forms 2.0: resolver for core/form blocks. Receives the block's form_id
@@ -611,6 +621,8 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
         language: page?.language ?? options.context?.site?.language,
         pageSource: options.pageSource as Parameters<typeof renderMenuNavigation>[2]['pageSource'],
         renderVersion: options.renderVersion,
+        taxonomyArchives: options.context?.taxonomy_archives,
+        trailingSlash: options.context?.pagination?.trailing_slash,
       });
       compiled.flatData.navigation_links_html = menu.html;
       if (menu.submenus) compiled.flatData.navigation_submenus = 'true';
@@ -1197,7 +1209,7 @@ function renderRepeater(
   // Render version 37: the list that generates category pages on this route
   // links to them; a visitor filter on the same field gives way to the links.
   const categoryScope = sourceType === 'pages' && block.id && options.context?.category?.block_id === block.id && !options.context?.facet ? options.context.category : undefined;
-  const categories = categoryScope ? categoryListSettings(data, options.renderVersion) : null;
+  const categories = categoryScope ? categoryListSettings(data, options.renderVersion, options.pageSource?.taxonomy) : null;
   const viewData = categories && Array.isArray(data.visitor_filters)
     ? { ...data, visitor_filters: data.visitor_filters.filter(row => !(row && typeof row === 'object' && String((row as Record<string, unknown>).field ?? '').trim() === categories.field)) }
     : data;
@@ -1285,7 +1297,9 @@ function renderRepeater(
       if (shownCategory) items = items.filter((_item, index) => perItem[index]!.includes(shownCategory.value));
       if (perPage === 0 && !view?.condition && !logoLimit && typeof data.limit === 'number' && data.limit > 0) items = items.slice(0, data.limit);
       categoryNav = renderCategoryNav({ id: sanitizeCssId(block.id), settings: categories, values, scope: categoryScope,
-        trailingSlash: options.context?.pagination?.trailing_slash, language, buttonStyleId: data.filter_button_style_id });
+        trailingSlash: options.context?.pagination?.trailing_slash, language, buttonStyleId: data.filter_button_style_id })
+        // A term's archive page shows the term's intro (render version 37 taxonomies).
+        + (categories.taxonomy ? renderCategoryIntro(categoryScope) : '');
     }
     if (view?.condition) {
       const ordered = Boolean(data.sort_by) || (Array.isArray(data.page_ids) && data.page_ids.length > 0) || (Array.isArray(data.pinned_ids) && data.pinned_ids.length > 0);
@@ -1296,7 +1310,7 @@ function renderRepeater(
       const current = categories && shownCategory ? Math.max(1, shownCategory.page) : Math.max(1, options.context?.pagination?.current ?? 1);
       const totalPages = Math.max(1, Math.ceil(items.length / perPage));
       const baseUrl = categories && shownCategory && categoryScope
-        ? categoryPageUrl(categoryScope.listing_url, categories.segment, shownCategory.slug, 1, 'always')
+        ? categoryUrl(categories, categoryScope.listing_url, shownCategory.slug, 1, 'always')
         : options.context?.pagination?.base_url ?? '';
       items = items.slice((current - 1) * perPage, current * perPage);
       const pager = totalPages > 1
@@ -3619,6 +3633,8 @@ export function findCategoryListing(
   registry: RenderBlocksOptions['registry'],
   renderVersion?: number,
   pageId?: string,
+  /** The content types' taxonomies: a list over a taxonomy field plans its terms' archive pages. */
+  taxonomies?: TaxonomyLookup,
 ): CategoryListing | null {
   if (resolveRenderVersion(renderVersion) < CATEGORY_PAGES_RENDER_VERSION) return null;
   for (const b of blocks) {
@@ -3626,7 +3642,7 @@ export function findCategoryListing(
     let data: Record<string, unknown> | null = null;
     if (b.type === 'core/repeater') data = b.data ?? {};
     else if (bt?.expand_to?.target === 'core/repeater') data = { ...bt.expand_to.defaults, ...(b.data ?? {}) };
-    const settings = data && b.id ? categoryListSettings(data, renderVersion) : null;
+    const settings = data && b.id ? categoryListSettings(data, renderVersion, taxonomies) : null;
     if (data && settings) {
       const filterField = typeof data.filter_field === 'string' && data.filter_field ? data.filter_field : undefined;
       const filterValues = filterField ? listFilterValues(data, renderVersion) : undefined;
@@ -3648,8 +3664,8 @@ export function findCategoryListing(
       };
     }
     const nested =
-      (b.children && findCategoryListing(b.children, registry, renderVersion, pageId)) ||
-      (b.slots ?? []).map((s) => findCategoryListing(s, registry, renderVersion, pageId)).find(Boolean);
+      (b.children && findCategoryListing(b.children, registry, renderVersion, pageId, taxonomies)) ||
+      (b.slots ?? []).map((s) => findCategoryListing(s, registry, renderVersion, pageId, taxonomies)).find(Boolean);
     if (nested) return nested;
   }
   return null;

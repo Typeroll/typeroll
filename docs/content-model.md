@@ -101,6 +101,19 @@ shared CSS. Visibility checks precede all custom presentation. The same shared
 renderer drives preview and static output; no storage/model migration is needed.
 See the public Blocks guide for the payload and type semantics.
 
+## Taxonomies on choice fields (render version 37)
+
+A top-level `select` (categories) or `multiselect` (tags) field can carry
+`taxonomy: { archive_path, terms }`, stored in the content type document.
+Terms have a stable `id` (what Pages store), `label`, `slug` and optional
+`heading`, `intro`, `seo_title` and `seo_description`; `options` and
+`option_labels` mirror them. It is not a second content store and not a new
+field type: Pages keep their values, and renames change no Page. From render
+version 37 the list whose `category_field` names the field generates an archive
+page per term, field lists link terms and a `terms` menu item lists them. Terms
+change only through the taxonomy endpoints. Design:
+[plans/taxonomies.md](plans/taxonomies.md).
+
 ## Main heading ownership (Core 0.2.13)
 
 Page templates may provide one H1. Creation and Page write/Save validation reject

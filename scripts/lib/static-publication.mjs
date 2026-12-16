@@ -138,7 +138,7 @@ function assertIdentity(doc) {
 
 // Mirrors validateMenu (packages/shared/src/menus.ts): menus travel with the
 // publication as structured values, and only known fields reach a build.
-const MENU_ITEM_TYPES = ['page', 'url', 'children', 'heading'];
+const MENU_ITEM_TYPES = ['page', 'url', 'children', 'heading', 'terms'];
 const menuId = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 /** A site menu as the renderer reads it (render version 15); timestamps are not render input. */
 export function projectMenu(menu) {
@@ -152,7 +152,7 @@ export function projectMenu(menu) {
   let count = 0;
   const item = (value, depth) => {
     if (!value || typeof value !== 'object' || Array.isArray(value) || !menuId.test(value.id ?? '') || !MENU_ITEM_TYPES.includes(value.type) || ++count > 200 || depth > 3) throw new Error('Invalid publication menu item');
-    const projected = projectStrings(value, ['id', 'type', 'page_id', 'href', 'label', 'description', 'icon', 'link_rel']);
+    const projected = projectStrings(value, ['id', 'type', 'page_id', 'href', 'label', 'description', 'icon', 'link_rel', ...(value.type === 'terms' ? ['content_type', 'field'] : [])]);
     if (projected.href !== undefined && /^\s*(javascript|data|vbscript):/i.test(projected.href)) throw new Error('Invalid publication menu address');
     if (value.children !== undefined) {
       if (!Array.isArray(value.children)) throw new Error('Invalid publication menu item');
