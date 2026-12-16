@@ -266,6 +266,7 @@ describe('every core block field changes what renders', () => {
     'template/site_logo.mode': { image:'/logo.svg' },
     ...Object.fromEntries(['limit', 'sort_by', 'sort_order', 'filter_field', 'filter_value', 'pinned_ids', 'exclude_current', 'paginate']
       .map(name => [`core/repeater.${name}`, { source_type: 'pages', item_block: 'core/post_card' }])),
+    'core/repeater.content_types': { source_type: 'pages', item_block: 'core/post_card', content_type: 'news' },
     ...Object.fromEntries(['group_sort_order', 'group_heading_level', 'ungrouped_label'].map(name => [`core/repeater.${name}`, { group_by: 'group' }])),
     'core/repeater.empty_state': { items: [] },
     // Render version 36: several filter values, and a logo cloud of Pages (the stand-in Pages give their url as logo and link).

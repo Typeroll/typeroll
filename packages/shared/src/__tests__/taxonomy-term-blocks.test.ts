@@ -6,20 +6,20 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildCoreBlockRegistry, categoryCurrent, categoryListSettings, categoryTermBlocks, categoryValues, createPageSource, normalizeTerm,
-  planCategoryRoutes, renderBlocks, taxonomyLookup, taxonomyOptions, validateTaxonomy, TAXONOMY_LIMITS,
-  type CategoryScope, type ContentType, type FieldTaxonomy, type Page,
+  planCategoryRoutes, renderBlocks, taxonomyIndex, taxonomyOptions, validateTaxonomy, TAXONOMY_LIMITS,
+  type CategoryScope, type ContentType, type SiteTaxonomy, type Page,
 } from '../index.js';
 import type { Block } from '../types.js';
 
 const registry = buildCoreBlockRegistry();
 const heading = (id: string, text: string): Block => ({ id, type: 'core/heading', data: { text } });
-const TAXONOMY: FieldTaxonomy = { archive_path: '/news/{term}/', terms: [
+const TAXONOMY: SiteTaxonomy = { id: 'topics', label: 'Topics', archive_path: '/news/{term}/', terms: [
   { id: 'sport', label: 'Sport', slug: 'sport', intro: 'Matches.',
     blocks_before: [heading('sport-top', 'Above {{category.label}}')], blocks_after: [heading('sport-end', 'Below sport')] },
   { id: 'culture', label: 'Culture', slug: 'culture' },
 ] };
 const news: ContentType = { id: 'news', name: 'news', label_singular: 'Article', label_plural: 'Articles', route_template: '/news/{slug}', created_at: '', fields: [
-  { name: 'category', type: 'select', label: 'Category', ...taxonomyOptions(TAXONOMY), taxonomy: TAXONOMY },
+  { name: 'category', type: 'select', label: 'Category', ...taxonomyOptions(TAXONOMY), taxonomy: 'topics' },
 ] };
 const article = (id: string, category: string): Page => ({ id, title: id, slug: id, status: 'published', content_type: 'news', fields: { category }, content_mode: 'blocks', blocks: [] } as Page);
 const pageSource = createPageSource([news], [article('a1', 'sport'), article('a2', 'sport'), article('a3', 'sport'), article('c1', 'culture')], 'always');
@@ -28,7 +28,7 @@ const list: Block = { id: 'news-list', type: 'core/page_list', data: { content_t
 const listPage: Block[] = [heading('page-top', 'News'), { id: 'wrap', type: 'core/section', data: {}, children: [list] }, heading('page-end', 'Contact us')];
 
 function routes() {
-  const settings = categoryListSettings({ source_type: 'pages', ...list.data }, 37, taxonomyLookup([news]))!;
+  const settings = categoryListSettings({ source_type: 'pages', ...list.data }, 37, taxonomyIndex([news], [TAXONOMY]))!;
   const { values } = categoryValues(pageSource({ content_type: 'news' }), settings, pageSource);
   return planCategoryRoutes('news', settings, values, 2);
 }
@@ -58,7 +58,7 @@ describe('a term’s own blocks', () => {
       expect(html).not.toContain('Above');
       expect(html).not.toContain('Below sport');
     }
-    expect(categoryCurrent(routes().find(route => route.slug === 'sport' && route.page === 2)!).term).toEqual({ heading: 'Sport', intro: 'Matches.', seo_description: 'Matches.' });
+    expect(categoryCurrent(routes().find(route => route.slug === 'sport' && route.page === 2)!).term).toEqual({ heading: 'Sport', seo_description: 'Matches.' });
   });
   it('travel with the first page’s route and feed its block assets', () => {
     const first = scopeFor('sport');
@@ -77,7 +77,7 @@ describe('a term’s own blocks', () => {
 });
 
 describe('term block validation', () => {
-  const taxonomy = (term: Record<string, unknown>) => validateTaxonomy({ archive_path: '/news/{term}/', terms: [{ id: 'x', label: 'X', slug: 'x', ...term }] });
+  const taxonomy = (term: Record<string, unknown>) => validateTaxonomy({ id: 'topics', label: 'Topics', archive_path: '/news/{term}/', terms: [{ id: 'x', label: 'X', slug: 'x', ...term }] });
   it('accepts block trees and drops empty lists', () => {
     const blocks = [heading('h', 'Hi')];
     expect(taxonomy({ blocks_before: blocks, blocks_after: [] }).taxonomy?.terms[0]).toEqual({ id: 'x', label: 'X', slug: 'x', blocks_before: blocks });
