@@ -49,13 +49,13 @@ branch can change its menus without affecting main.
 
 An item is one of five types:
 
-| Type       | Fields                            | What it shows                                                                                                                                                                                                |
-| ---------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `page`     | `page_id`, `label`?               | A link to the page with its current title and address. `label` overrides the title. An unpublished or deleted page drops out, with a warning in the publication.                                             |
-| `url`      | `href`, `label`                   | Any other address: an external site, a path or an `#anchor`.                                                                                                                                                 |
-| `children` | `page_id`, `label`?               | The page's published child pages, in their sort order. With a `label` they form a submenu under it; without one they sit in place among their siblings.                                                      |
-| `heading`  | `label`                           | A title without a link, for example a column title in a wide submenu.                                                                                                                                        |
-| `terms`    | `content_type`, `field`, `label`? | Every category or tag of that field's [taxonomy](../taxonomies/), linked to its archive page, in term order (render version 37). With a `label` they form a submenu under it; without one they sit in place. |
+| Type       | Fields               | What it shows                                                                                                                                                                                                         |
+| ---------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `page`     | `page_id`, `label`?  | A link to the page with its current title and address. `label` overrides the title. An unpublished or deleted page drops out, with a warning in the publication.                                                      |
+| `url`      | `href`, `label`      | Any other address: an external site, a path or an `#anchor`.                                                                                                                                                          |
+| `children` | `page_id`, `label`?  | The page's published child pages, in their sort order. With a `label` they form a submenu under it; without one they sit in place among their siblings.                                                               |
+| `heading`  | `label`              | A title without a link, for example a column title in a wide submenu.                                                                                                                                                 |
+| `terms`    | `taxonomy`, `label`? | Every category or tag of the site [taxonomy](../taxonomies/) with that id, linked to its archive page, in term order (render version 37). With a `label` they form a submenu under it; without one they sit in place. |
 
 Every item has an `id` that is unique in the menu; leave it out on a new item
 and one is assigned. An item can also set `description` (a short line under the
@@ -63,9 +63,10 @@ label in submenus), `icon` and `link_rel` (for example `nofollow sponsored`).
 
 A `terms` item follows the taxonomy, so a category submenu changes by itself
 when a term is added, renamed or reordered; it cannot hold items of its own.
-Below render version 37, or when no list of the content type's Pages names the
-field in `category_field` (so the terms have no archive pages), the item is left
-out with a menu warning. In the portal, **Add items › Categories** adds one.
+Below render version 37, for an unknown taxonomy, or when no list names a field
+linked to the taxonomy in `category_field` (so the terms have no archive pages),
+the item is left out with a menu warning. A taxonomy that a menu lists cannot be
+deleted until the item is removed. In the portal, **Add items › Categories** adds one.
 
 Items with `children` get a submenu. A menu is at most three levels deep and
 holds at most 200 items. A submenu whose items have children of their own is
@@ -181,7 +182,7 @@ add_menu_item menu_id="primary" item={type:"page", page_id:"about"}
 add_menu_item menu_id="primary" parent_item_id="services"
   item={type:"url", href:"https://shop.example.com", label:"Shop"}
 add_menu_item menu_id="primary" parent_item_id="news"
-  item={type:"terms", content_type:"news", field:"category"}
+  item={type:"terms", taxonomy:"topics"}
 ```
 
 ## `delete_menu`

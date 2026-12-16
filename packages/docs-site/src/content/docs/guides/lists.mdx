@@ -134,16 +134,19 @@ take the list's `filter_button_style_id`.
   Page numbered pages (see
   [custom block types](../../tools/custom-block-types/#paginated-lists)).
 
-When `category_field` names a choice field that holds a
+When `category_field` names a choice field linked to a site
 [taxonomy](../categories-and-tags/), the categories are its terms instead: every
 term, in term order, also one no record has yet, at the taxonomy's
-`archive_path` (`/news/sport/`, `/news/sport/page/2/`) rather than under the
-list with `category_path`. The first such list of the content type's Pages
-makes the archive pages; later lists over the same field link to them. A term's
-page is titled by its heading, shows its intro in
+`archive_path` (`/topics/sport/`, `/topics/sport/page/2/`) rather than under the
+list with `category_path`. The first such list over the taxonomy makes the
+archive pages; later lists link to them. If the list shows several content
+types, each one that links the taxonomy adds its Pages with the term, so one
+archive lists news, videos and press releases together. A term's page is titled
+by its heading, shows its intro (first page only) in
 `<div class="tr-list-category-intro">` and uses its SEO title and description;
 `{{category.heading}}`, `{{category.intro}}` and `{{category.description}}`
-bind them.
+bind them. A term archive is always its own canonical address, and one whose
+term no published Page has is `noindex` and left out of the sitemap.
 
 The list Page's own blocks, SEO title and meta description can name the
 category with `{{category.label}}` (the link text), `{{category.slug}}` (the
@@ -154,8 +157,39 @@ bindings. On the list page itself they are empty, so a heading
 page. A condition on `category.label` shows content only on category pages.
 
 Without a category binding, a category page's title and meta description are
-the list Page's SEO title (or title) and the category: `News: Events`. Its
-further pages keep that title, like archive pages keep the list's.
+the list Page's SEO title (or title) and the category: `News: Events`. From
+render version 37 every numbered page of a list, category pages included, adds
+the page number to its title (`News: Events – Page 2`, with "Page" in the page's
+language) and has no meta description, so only the first page carries it.
+
+## Lists over several content types
+
+From render version 37 a list of Pages can show the Pages of several content
+types as one list. `content_types` (**Also list these content types**) names
+further content type ids, merged with `content_type`:
+
+```json
+{
+  "source_type": "pages",
+  "content_type": "news",
+  "content_types": ["videos", "press_release"],
+  "paginate": 12
+}
+```
+
+- The Pages are merged, sorted and paginated together, also on numbered pages,
+  category and term archive pages and composed lists.
+- Without `sort_by` the list uses the types' default sort when they all sort by
+  the same field in the same direction, and otherwise the newest first by
+  publication date (`date_published`, descending).
+- Items show the fields the types share, such as title, address, dates,
+  excerpt and image. `{{item.content_type_label}}` gives each item its content
+  type's singular name, for a label such as "Video" on the card.
+- [Update without publishing](#update-without-publishing) is off for such a
+  list: it shows what the publication built.
+- `category_field` and `filter_field` read the field of that name in each
+  type's Pages; for a field linked to a taxonomy, each type's own field linked
+  to it counts, whatever its name.
 
 ## Groups
 

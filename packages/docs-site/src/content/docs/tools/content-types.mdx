@@ -91,16 +91,23 @@ choices, objects and arrays. `page_ref` and `page_ref_list` refer to Page IDs;
 `ref_content_type` optionally limits the selectable type. References do not
 create a second content store.
 
-A top-level choice field (`select` or `multiselect`) can hold a **taxonomy**:
-its choices become categories or tags with a stable id, a name, an address and
-optional archive texts, and from render version 37 each gets an archive page,
-links from field lists and a menu item. Pages still store the id. Convert or
-manage it with the [taxonomy tools](../taxonomies/) or under the field's
-**Manage these choices as categories…**; see
-[Categories and tags](../../guides/categories-and-tags/). A content type write
-keeps a field's taxonomy: send the field without `taxonomy` (or unchanged); a
-different one is refused with 409 `taxonomy_managed`. Such a field cannot change
-type or be removed until its taxonomy is removed.
+A top-level choice field (`select` or `multiselect`) can link a site
+**taxonomy**, the categories or tags of the site, with `"taxonomy": "<taxonomy
+id>"`. Its choices (`options`, `option_labels`) then mirror the taxonomy's terms
+by themselves, and from render version 37 each term gets an archive page, links
+from field lists and a menu item. Pages store the term id. Several content
+types can link the same taxonomy, one field each, and share its terms and
+archive pages. Link a field with `link_taxonomy_field` or convert its choices
+into a new taxonomy with `create_taxonomy` (see the
+[taxonomy tools](../taxonomies/)); in the portal, link or convert the field in
+the content type editor, which previews which values match a term. See
+[Categories and tags](../../guides/categories-and-tags/).
+
+A content type write keeps a field's link: send the field without `taxonomy`
+(or unchanged). Adding or changing a link here is refused with 409
+`taxonomy_managed`; a linked field cannot change type (409
+`taxonomy_field_type`) or be removed (409 `taxonomy_field_removed`) until it is
+unlinked (`unlink_taxonomy_field`).
 
 `required` marks a completeness requirement. `rendered: false` prevents a custom
 field from reaching public rendering. `writable_by` can restrict edits to
