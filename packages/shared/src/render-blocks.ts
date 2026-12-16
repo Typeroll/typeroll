@@ -87,7 +87,7 @@ import { prepareHeadingOutline } from './heading-outline.js';
 import { comparePageValues, pageSort } from './page-options.js';
 import { countBlockH1s, demoteBodyH1s, normalizePageH1s } from './page-heading-policy.js';
 import { renderFieldList } from './field-list.js';
-import { STYLE_ID_PATTERN, blockSurfaceTone, styleClassName, type SiteColors } from './site-styles.js';
+import { STYLE_ID_PATTERN, styleClassName, surfaceToneOfBlock, type SiteColors } from './site-styles.js';
 import { defaultSiteSettings } from './defaults.js';
 import { clickableCardContent } from './clickable-cards.js';
 import { BLOCK_ROOT_NAME_RENDER_VERSION, BUTTON_SURFACE_COLORS_RENDER_VERSION, CATEGORY_PAGES_RENDER_VERSION, CARD_TITLE_DISPLAY_RENDER_VERSION, LONG_MONTH_DATE_RENDER_VERSION, SITE_LOGO_HEIGHT_ATTRIBUTE, SITE_LOGO_SIZES_RENDER_VERSION, LOGO_VARIANTS_RENDER_VERSION, SITE_LOGO_VARIANTS_ATTRIBUTE, SPACING_DEFAULTS_RENDER_VERSION, STACKED_HERO_GAP_RENDER_VERSION, EMBED_FALLBACK_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion, GROUP_CHOICE_ORDER_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, REFERENCE_LIST_FILTER_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, COMPOSED_BLOCK_LAYOUT_RENDER_VERSION, CONDITION_BINDINGS_RENDER_VERSION, EMPTY_HEADING_HIDDEN_RENDER_VERSION, EMPTY_IMAGE_HIDDEN_RENDER_VERSION } from './render-version.js';
@@ -97,7 +97,7 @@ import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, t
 import { parseSections, renderSections, usesExtendedSections } from './template-sections.js';
 import { deriveFieldValues, pageUrlResolverFromSource } from './block-fields.js';
 import { scopeBlockCss, withBlockRootName } from './block-css-scope.js';
-import { blockPartStylesCss, partStyleAttributes } from './block-parts.js';
+import { SURFACE_BLOCK_TYPES, blockPartStylesCss, partStyleAttributes } from './block-parts.js';
 import { COMPOSITION_MAX_DEPTH, instanceTree, isComposedBlockType, walkComposition, withFieldDefaults } from './composed-blocks.js';
 
 /**
@@ -954,10 +954,11 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
       rootAttrs['data-block-data'] = JSON.stringify(effectiveBlock.data ?? {});
     }
   }
-  // Render version 37: a section or container says whether it is a light or a
-  // dark surface, so button styles use their colours for it (site-styles.ts).
-  if ((blockType.id === 'core/section' || blockType.id === 'core/container') && resolveRenderVersion(options.renderVersion) >= BUTTON_SURFACE_COLORS_RENDER_VERSION) {
-    const tone = blockSurfaceTone(effectiveBlock.data ?? {}, surfacePalette(options.context?.site?.colors), resolveRenderVersion(options.renderVersion));
+  // Render version 37: a section, container, hero or call to action says
+  // whether it is a light or a dark surface, so button styles use their
+  // colours for it (site-styles.ts).
+  if (SURFACE_BLOCK_TYPES.includes(blockType.id) && resolveRenderVersion(options.renderVersion) >= BUTTON_SURFACE_COLORS_RENDER_VERSION) {
+    const tone = surfaceToneOfBlock(blockType.id, effectiveBlock.data ?? {}, surfacePalette(options.context?.site?.colors), resolveRenderVersion(options.renderVersion), options.context?.site?.motion);
     if (tone) rootAttrs['data-surface'] = tone;
   }
   if (blockType.id === 'core/section') {

@@ -23,6 +23,7 @@ import {
   resolveStyleColor,
   siteStylesCss,
   surfaceToneOf,
+  surfaceToneOfBlock,
   validateSiteStyle,
   type Block,
   type SiteColors,
@@ -227,6 +228,86 @@ describe('block buttons that take the button styles by default', () => {
     const nested: Block[] = [{ id: 'cols', type: 'core/columns', data: {}, slots: [[], [{ id: 'c', type: 'core/container', data: { background: '#000000' } }]] }];
     expect(hasDarkSurface(nested, colors, V37)).toBe(true);
     expect(hasDarkSurface([{ id: 'c', type: 'core/container', data: { background: '#ffffff' } }], colors, V37)).toBe(false);
+  });
+});
+
+describe('heroes and calls to action', () => {
+  const hero = (data: Record<string, unknown>): Block => ({ id: 'h', type: 'core/hero', data: { heading: 'Hi', primary_label: 'Go', primary_url: '/go/', ...data } });
+  const cta = (data: Record<string, unknown>): Block => ({ id: 'c', type: 'core/cta', data: { heading: 'Hi', primary_label: 'Go', primary_url: '/go/', ...data } });
+  const render = (blocks: Block[], renderVersion: number, motion?: string) => renderBlocks(blocks, { registry, renderVersion, context: { site: { colors, ...(motion ? { motion } : {}) } } });
+  const tone = (block: Block, motion?: string) => surfaceToneOfBlock(block.type, block.data ?? {}, colors, V37, motion);
+  const image = { layout: 'full-image', image: '/media/still.jpg' };
+
+  it('measure a hero\'s background colour, under its overlay', () => {
+    expect(tone(hero({ background: 'secondary' }))).toBe('dark');
+    expect(tone(hero({ background: '#ffffff' }))).toBe('light');
+    expect(tone(hero({}))).toBeNull();
+    // A black overlay at 70% makes a light background dark; the default half-black one at 60% does not.
+    expect(tone(hero({ background: '#ffffff', overlay_color: '#000000', overlay_opacity: 70 }))).toBe('dark');
+    expect(tone(hero({ background: '#ffffff', overlay_opacity: 60 }))).toBe('light');
+  });
+
+  it('count a hero image or video as dark only under an even overlay dark enough over white', () => {
+    expect(tone(hero({ ...image, background: 'secondary' }))).toBeNull();
+    expect(tone(hero({ ...image, overlay_opacity: 100 }))).toBeNull();
+    expect(tone(hero({ ...image, overlay_color: '#000000', overlay_opacity: 70 }))).toBe('dark');
+    expect(tone(hero({ ...image, overlay_color: 'rgb(11 31 58 / 90%)', overlay_opacity: 80 }))).toBe('dark');
+    expect(tone(hero({ ...image, overlay_color: '#000000', overlay_opacity: 40 }))).toBeNull();
+    expect(tone(hero({ ...image, overlay_color: '#000000', overlay_opacity: 90, overlay_style: 'gradient' }))).toBeNull();
+    expect(tone(hero({ ...image, layout: { base: 'centered', md: 'full-image' }, background: 'secondary' }))).toBeNull();
+    // The image beside the text is not behind it: the background colour is measured.
+    expect(tone(hero({ ...image, layout: 'split-left', background: 'secondary' }))).toBe('dark');
+    const video = { video_url: '/media/loop.mp4', background: '#ffffff', overlay_color: '#000000', overlay_opacity: 80 };
+    expect(tone(hero(video))).toBe('dark');
+    expect(tone(hero({ ...video, overlay_opacity: 30 }))).toBeNull();
+    // A site with reduced motion shows no video: the background colour is measured under the overlay.
+    expect(tone(hero({ ...video, overlay_opacity: 30 }), 'reduced')).toBe('light');
+    expect(tone(hero({ ...image, overlay_color: '#000000', overlay_opacity: 70, text_panel: 'light_glass' }))).toBeNull();
+  });
+
+  it('measure a call to action\'s background colour, the primary colour without one', () => {
+    expect(tone(cta({}))).toBe('dark');
+    expect(tone(cta({ background: 'surface' }))).toBe('light');
+    expect(tone(cta({ background: '#0b1f3a' }))).toBe('dark');
+    expect(tone(cta({ image_position: 'background', background_image: '/media/still.jpg', background: '#0b1f3a' }))).toBeNull();
+    expect(tone(cta({ image_position: 'left', background_image: '/media/still.jpg', background: '#0b1f3a' }))).toBe('dark');
+  });
+
+  it('count a call to action\'s background video as dark only under a dark, even darkening', () => {
+    const video = { background_video: '/media/loop.mp4', background: 'surface' };
+    expect(tone(cta({ ...video, background_overlay: 70 }))).toBe('dark');
+    expect(tone(cta(video))).toBeNull();
+    expect(tone(cta({ ...video, background_overlay: 70, overlay_style: 'spot' }))).toBeNull();
+    expect(tone(cta({ ...video, background_overlay: 70 }), 'reduced')).toBe('light');
+  });
+
+  it('let surface_tone win over the measurement', () => {
+    expect(tone(hero({ background: 'secondary', surface_tone: 'light' }))).toBe('light');
+    expect(tone(hero({ ...image, surface_tone: 'dark' }))).toBe('dark');
+    expect(tone(cta({ surface_tone: 'light' }))).toBe('light');
+    expect(tone(cta({ background: 'surface', surface_tone: 'dark' }))).toBe('dark');
+  });
+
+  it('carry data-surface from render version 37 and render as before on 36', () => {
+    expect(render([hero({ background: 'secondary' })], V37)).toMatch(/<section data-block="hero"[^>]* data-surface="dark"/);
+    expect(render([hero({ ...image, overlay_color: '#000000', overlay_opacity: 70 })], V37)).toMatch(/<section data-block="hero"[^>]* data-surface="dark"/);
+    expect(render([hero({ background: '#ffffff' })], V37)).toMatch(/<section data-block="hero"[^>]* data-surface="light"/);
+    expect(render([hero({ ...image })], V37)).not.toContain('data-surface');
+    expect(render([cta({})], V37)).toMatch(/<section data-block="cta"[^>]* data-surface="dark"/);
+    expect(render([cta({ surface_tone: 'light' })], V37)).toMatch(/<section data-block="cta"[^>]* data-surface="light"/);
+    for (const data of [{ background: 'secondary' }, { background: 'secondary', surface_tone: 'light' }]) {
+      expect(render([hero(data)], V36)).toBe(render([hero({ background: data.background })], V36));
+      expect(render([cta(data)], V36)).toBe(render([cta({ background: data.background })], V36));
+    }
+    expect(render([cta({})], V36)).not.toContain('data-surface');
+  });
+
+  it('give their default-role buttons dark-surface rules on the page', () => {
+    const page = (blocks: Block[], renderVersion: number) => collectBlockAssets(blocks, registry, { renderVersion, siteStyles: { styles: STANDARD_STYLES, breakpoints, colors } }).css;
+    expect(page([hero({ background: 'secondary' })], V37)).toContain(':where([data-surface="dark"]) :where([data-block="hero"]');
+    expect(page([hero({ background: '#ffffff' })], V37)).not.toContain('data-surface');
+    expect(page([hero({ background: 'secondary' })], V36)).not.toContain('data-surface');
+    expect(hasDarkSurface([cta({ background: '#0b1f3a' })], colors, V37)).toBe(true);
   });
 });
 

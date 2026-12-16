@@ -195,6 +195,16 @@ surface:
 A light section or container inside a dark one uses the light colours again.
 Sections and containers carry `data-surface="light"` or `"dark"`.
 
+Heroes and calls to action are surfaces too, with the same **Surface for
+buttons** setting. Automatic measures a hero's background colour under its
+overlay, and a call to action's background colour, the primary colour when it
+sets none. Over a hero's image (layout **Image behind the text**) or a
+background video, it is dark only when an even overlay is dark enough for
+white text over white, whatever the image; otherwise the surface around
+applies. A call to action's background image without a video has no overlay
+and is not measured. With a plate behind the text the buttons sit on the
+plate, so the block is not measured either.
+
 Colours left out of `on_dark` are derived from the style: a solid button
 turns light, with its own colour as text when that reads; an outline button
 keeps no background, gets white text and fills on hover. Derived text and

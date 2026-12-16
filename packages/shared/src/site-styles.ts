@@ -36,6 +36,7 @@ export type StyleBreakpoint = typeof STYLE_BREAKPOINTS[number];
 
 export { PALETTE_TOKENS, ON_COLOR_TOKENS, COLOR_TOKENS } from './design-tokens.js';
 import { PALETTE_TOKENS, ON_COLOR_TOKENS, COLOR_TOKENS, TOKEN_SCALES, colorCss as siteColorCss, isOwnColorName, validColor, scaleCss, scaleValue, spacingCss } from './design-tokens.js';
+import { heroVideoFile, mediaAddress, videoFileAddress } from './block-media.js';
 import { BUTTON_SURFACE_COLORS_RENDER_VERSION, HEADING_LEADING_RENDER_VERSION, OWN_PALETTE_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, STYLE_CSS_SIZE_RENDER_VERSION } from './render-version.js';
 
 export interface StyleBorder {
@@ -613,6 +614,86 @@ export function blockSurfaceTone(data: { surface_tone?: unknown; background?: un
     const from = surfaceToneOf(gradient.from, colors, renderVersion);
     return from && from === surfaceToneOf(gradient.to, colors, renderVersion) ? from : null;
   }
+  return null;
+}
+
+/** A colour laid over a block's background or media: its colour, its opacity (0–1) and whether it covers the block evenly. */
+export interface SurfaceOverlay {
+  color: string;
+  opacity: number;
+  even: boolean;
+}
+
+/**
+ * The surface under an overlay (render version 37). `base` is the block's
+ * background colour; without one that can be measured (an image, a video or
+ * the surface around lies under the overlay) the overlay counts only when it
+ * is dark over white, the lightest anything under it can be. An overlay that
+ * does not cover evenly counts only when the covered and uncovered parts agree.
+ */
+export function overlaidSurfaceTone(base: string | undefined, overlay: SurfaceOverlay | null, colors: SiteColors, renderVersion: number): 'light' | 'dark' | null {
+  const paper = base ? measurable(base, colors, renderVersion) : null;
+  const opacity = overlay && Number.isFinite(overlay.opacity) ? Math.min(1, Math.max(0, overlay.opacity)) : 0;
+  if (!overlay || opacity === 0) return paper ? surfaceToneOf(paper, colors, renderVersion) : null;
+  const layer = parseColor(overlay.color);
+  if (!layer) return null;
+  const ink = `#${layer.slice(0, 3).map(channel => Math.round(channel).toString(16).padStart(2, '0')).join('')}`;
+  const amount = layer[3] * opacity;
+  if (!paper) return overlay.even && surfaceToneOf(mix('#ffffff', ink, amount), colors, renderVersion) === 'dark' ? 'dark' : null;
+  const covered = surfaceToneOf(mix(paper, ink, amount), colors, renderVersion);
+  return overlay.even || covered === surfaceToneOf(paper, colors, renderVersion) ? covered : null;
+}
+
+const filled = (value: unknown) => typeof value === 'string' && !!value.trim() && !value.includes('{{');
+/** Every value of a field that may differ per screen size. */
+const everyValue = (value: unknown): unknown[] => value && typeof value === 'object' && !Array.isArray(value) ? Object.values(value) : [value];
+
+/**
+ * The surface a hero gives its buttons (render version 37): `surface_tone`,
+ * else its background colour under its overlay (overlay_opacity, in
+ * overlay_color or the default half-black). Over its image (layout Image
+ * behind the text) or background video only a dark, even overlay counts.
+ * Null with a plate behind the text, whose colours the buttons sit on.
+ */
+export function heroSurfaceTone(data: Record<string, unknown>, colors: SiteColors, renderVersion: number, motion?: unknown): 'light' | 'dark' | null {
+  if (data.surface_tone === 'light' || data.surface_tone === 'dark') return data.surface_tone;
+  if (filled(data.text_panel) && data.text_panel !== 'none') return null;
+  const video = motion !== 'reduced' && !!heroVideoFile(data.video_url);
+  const image = !!mediaAddress(data.image) && everyValue(data.layout).includes('full-image');
+  const opacity = Number(data.overlay_opacity ?? 0) / 100;
+  const color = filled(data.overlay_color) ? String(data.overlay_color).trim() : 'rgba(0,0,0,0.5)';
+  const even = !['gradient', 'spot'].includes(String(data.overlay_style));
+  return overlaidSurfaceTone(video || image || !filled(data.background) ? undefined : String(data.background).trim(), { color, opacity, even }, colors, renderVersion);
+}
+
+/**
+ * The surface a call to action gives its buttons (render version 37):
+ * `surface_tone`, else its background colour, the primary colour when it
+ * sets none. Over its background video only a dark, even darkening
+ * (background_overlay, in overlay_color or black) counts; over its
+ * background image without one it is not measured.
+ */
+export function ctaSurfaceTone(data: Record<string, unknown>, colors: SiteColors, renderVersion: number, motion?: unknown): 'light' | 'dark' | null {
+  if (data.surface_tone === 'light' || data.surface_tone === 'dark') return data.surface_tone;
+  if (filled(data.text_panel) && data.text_panel !== 'none') return null;
+  const sources = Array.isArray(data.background_video_sources) ? data.background_video_sources : [];
+  const video = motion !== 'reduced' && (!!videoFileAddress(data.background_video) || sources.some(source => !!source && typeof source === 'object' && !!videoFileAddress((source as { src?: unknown }).src)));
+  if (!video) return data.image_position === 'background' && mediaAddress(data.background_image) ? null : surfaceToneOf(filled(data.background) ? String(data.background).trim() : 'primary', colors, renderVersion);
+  const opacity = Number(data.background_overlay ?? 40) / 100;
+  const color = filled(data.overlay_color) ? String(data.overlay_color).trim() : '#000000';
+  return overlaidSurfaceTone(undefined, { color, opacity, even: !['gradient', 'spot'].includes(String(data.overlay_style)) }, colors, renderVersion);
+}
+
+/**
+ * The surface a block gives the buttons in it (render version 37): sections
+ * and containers (blockSurfaceTone), heroes and calls to action. Null for
+ * other blocks, and where it cannot be told: the surface around applies.
+ * `motion` is the site's motion setting; reduced shows no background video.
+ */
+export function surfaceToneOfBlock(type: string, data: Record<string, unknown>, colors: SiteColors, renderVersion: number, motion?: unknown): 'light' | 'dark' | null {
+  if (type === 'core/section' || type === 'core/container') return blockSurfaceTone(data, colors, renderVersion);
+  if (type === 'core/hero') return heroSurfaceTone(data, colors, renderVersion, motion);
+  if (type === 'core/cta') return ctaSurfaceTone(data, colors, renderVersion, motion);
   return null;
 }
 
