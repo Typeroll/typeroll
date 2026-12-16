@@ -90,7 +90,7 @@ import { renderFieldList } from './field-list.js';
 import { STYLE_ID_PATTERN, styleClassName, surfaceToneOfBlock, type SiteColors } from './site-styles.js';
 import { defaultSiteSettings } from './defaults.js';
 import { clickableCardContent } from './clickable-cards.js';
-import { BLOCK_ROOT_NAME_RENDER_VERSION, BUTTON_SURFACE_COLORS_RENDER_VERSION, CATEGORY_PAGES_RENDER_VERSION, CARD_TITLE_DISPLAY_RENDER_VERSION, LONG_MONTH_DATE_RENDER_VERSION, SITE_LOGO_HEIGHT_ATTRIBUTE, SITE_LOGO_SIZES_RENDER_VERSION, LOGO_VARIANTS_RENDER_VERSION, SITE_LOGO_VARIANTS_ATTRIBUTE, SPACING_DEFAULTS_RENDER_VERSION, STACKED_HERO_GAP_RENDER_VERSION, EMBED_FALLBACK_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion, GROUP_CHOICE_ORDER_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, REFERENCE_LIST_FILTER_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, COMPOSED_BLOCK_LAYOUT_RENDER_VERSION, CONDITION_BINDINGS_RENDER_VERSION, EMPTY_HEADING_HIDDEN_RENDER_VERSION, EMPTY_IMAGE_HIDDEN_RENDER_VERSION } from './render-version.js';
+import { BLOCK_ROOT_NAME_RENDER_VERSION, BUTTON_SURFACE_COLORS_RENDER_VERSION, CATEGORY_PAGES_RENDER_VERSION, COMPOSED_LIST_PAGES_RENDER_VERSION, CARD_TITLE_DISPLAY_RENDER_VERSION, LONG_MONTH_DATE_RENDER_VERSION, SITE_LOGO_HEIGHT_ATTRIBUTE, SITE_LOGO_SIZES_RENDER_VERSION, LOGO_VARIANTS_RENDER_VERSION, SITE_LOGO_VARIANTS_ATTRIBUTE, SPACING_DEFAULTS_RENDER_VERSION, STACKED_HERO_GAP_RENDER_VERSION, EMBED_FALLBACK_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion, GROUP_CHOICE_ORDER_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, REFERENCE_LIST_FILTER_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, COMPOSED_BLOCK_LAYOUT_RENDER_VERSION, CONDITION_BINDINGS_RENDER_VERSION, EMPTY_HEADING_HIDDEN_RENDER_VERSION, EMPTY_IMAGE_HIDDEN_RENDER_VERSION } from './render-version.js';
 import { FEATURED_IMAGE_ASPECTS } from './template-blocks.js';
 import { styleElementText } from './custom-css.js';
 import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, type GlobalBlockSource } from './reusable-blocks.js';
@@ -504,15 +504,7 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   // template blocks like "only show the featured image section if the
   // page has one".
   if (blockType.container === 'conditional') {
-    // Render version 36: a block type's default condition applies, and values
-    // may be written as bindings ({{props.logo}}), as in other block fields.
-    const bindings = resolveRenderVersion(options.renderVersion) >= CONDITION_BINDINGS_RENDER_VERSION;
-    const conditionData = bindings ? withFieldDefaults(blockType.schema, effectiveBlock.data ?? {}) : effectiveBlock.data ?? {};
-    let cond = String(conditionData.condition ?? '');
-    if (bindings) cond = cond.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, '$1');
-    if (!evaluateCondition(cond, options.context, conditionData)) {
-      return '';
-    }
+    if (!conditionShows(effectiveBlock, blockType, options)) return '';
     return effectiveBlock.children ? renderBlocks(effectiveBlock.children, options) : '';
   }
 
@@ -1013,23 +1005,9 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
  * selectable unit, edited through its props.
  */
 function renderComposedBlock(block: Block, effectiveBlock: Block, blockType: BlockType, options: RenderBlocksOptions): string {
-  const stack = options.compositionStack ?? [];
-  if (stack.includes(blockType.id) || stack.length >= COMPOSITION_MAX_DEPTH) {
-    return `<!-- composed block ${escapeHtml(blockType.id)}: nested too deep -->`;
-  }
-  const compiled = compileResponsiveData(effectiveBlock, blockType, options.renderVersion);
-  resolveFieldBindings(blockType, compiled.flatData, options);
-  const props = deriveFieldValues(blockType.schema, withFieldDefaults(blockType.schema, compiled.flatData), pageUrlResolverFromSource(options.pageSource));
-  const innerOptions: RenderBlocksOptions = {
-    ...options,
-    annotate: false,
-    provenance: false,
-    editable: false,
-    compositionStack: [...stack, blockType.id],
-    context: { ...options.context, props },
-  };
-  const inner = instanceTree(blockType.composition!, sanitizeCssId(effectiveBlock.id || blockType.name))
-    .map(child => renderBlock(child, innerOptions)).join('');
+  const instance = composedInstance(effectiveBlock, blockType, options);
+  if (!instance) return `<!-- composed block ${escapeHtml(blockType.id)}: nested too deep -->`;
+  const inner = instance.blocks.map(child => renderBlock(child, instance.options)).join('');
   const attrs: Record<string, string> = {};
   if (options.provenance && block.id) { attrs['data-source-block-id'] = block.id; attrs['data-source-block-type'] = block.type; }
   if (options.annotate && block.id) { attrs['data-block-id'] = block.id; attrs['data-block-type'] = block.type; }
@@ -1042,6 +1020,31 @@ function renderComposedBlock(block: Block, effectiveBlock: Block, blockType: Blo
   html = applySiteStyle(html, effectiveBlock, blockType, options.renderVersion);
   html = applyStyleOverrides(html, effectiveBlock, blockType, options.renderVersion);
   return html;
+}
+
+/**
+ * The blocks a composed block instance renders and the options they render
+ * with: the composition with instance ids, and the instance's props (with
+ * derived values) in context. Null past the nesting limit or in a loop.
+ * Rendering and route planning (findPaginatedListing) both use it.
+ */
+function composedInstance(effectiveBlock: Block, blockType: BlockType, options: RenderBlocksOptions): { blocks: Block[]; options: RenderBlocksOptions } | null {
+  const stack = options.compositionStack ?? [];
+  if (stack.includes(blockType.id) || stack.length >= COMPOSITION_MAX_DEPTH) return null;
+  const compiled = compileResponsiveData(effectiveBlock, blockType, options.renderVersion);
+  resolveFieldBindings(blockType, compiled.flatData, options);
+  const props = deriveFieldValues(blockType.schema, withFieldDefaults(blockType.schema, compiled.flatData), pageUrlResolverFromSource(options.pageSource));
+  return {
+    blocks: instanceTree(blockType.composition!, sanitizeCssId(effectiveBlock.id || blockType.name)),
+    options: {
+      ...options,
+      annotate: false,
+      provenance: false,
+      editable: false,
+      compositionStack: [...stack, blockType.id],
+      context: { ...options.context, props },
+    },
+  };
 }
 
 /** A composition of one section, hero or full-width container: a band of the page. */
@@ -2559,6 +2562,20 @@ function mergeAttrsIntoFirstTag(
 }
 
 /**
+ * Whether a conditional block (core/show_if) shows its children. Render
+ * version 36: a block type's default condition applies, and values may be
+ * written as bindings ({{props.logo}}), as in other block fields. Rendering
+ * and route planning (findPaginatedListing) both use it.
+ */
+function conditionShows(effectiveBlock: Block, blockType: BlockType, options: Pick<RenderBlocksOptions, 'context' | 'renderVersion'>): boolean {
+  const bindings = resolveRenderVersion(options.renderVersion) >= CONDITION_BINDINGS_RENDER_VERSION;
+  const conditionData = bindings ? withFieldDefaults(blockType.schema, effectiveBlock.data ?? {}) : effectiveBlock.data ?? {};
+  let cond = String(conditionData.condition ?? '');
+  if (bindings) cond = cond.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, '$1');
+  return evaluateCondition(cond, options.context, conditionData);
+}
+
+/**
  * Tiny condition evaluator for `container: 'conditional'` blocks. Keeps
  * the surface area small on purpose — no `eval`, no arbitrary JS. Supports:
  *
@@ -3469,14 +3486,60 @@ export interface PaginatedListing {
 }
 
 /**
+ * What route planning knows of the render context a Page renders with, for
+ * lists inside composed block types (render version 37): the Page's values
+ * (`page`) and the site (`site`), which a block instance's bindings and a
+ * core/show_if condition may read, and the records lists read (`pageSource`),
+ * for derived values of the instance's page links.
+ */
+export interface PaginatedListingPlan {
+  context?: RenderContext;
+  pageSource?: RenderBlocksOptions['pageSource'];
+}
+
+/**
  * Find the first paginating collection listing in a block tree (repeater
  * or any alias that expands to one — expand_to defaults are merged under
  * the authored data, mirroring render-time alias expansion). The SSG uses
  * this to decide which /page/N/ routes a page needs; one paginated listing
  * per page is the supported shape (the first found wins, matching what the
  * renderer's pager links assume).
+ *
+ * From render version 37 a list inside a composed block type counts too,
+ * when the tree has none outside one: planned as the instance renders it,
+ * with its props substituted for `{{props.…}}` and each core/show_if inside
+ * the composition evaluated (a hidden list plans no pages), with the
+ * renderer's nesting limit and loop check. `plan` gives what those read.
+ * A list placed in the tree itself still wins, so earlier plans keep their
+ * pages, and every site on render version 36 or earlier is planned as before.
  */
 export function findPaginatedListing(
+  blocks: Block[],
+  registry: RenderBlocksOptions['registry'],
+  renderVersion?: number,
+  plan?: PaginatedListingPlan,
+): PaginatedListing | null {
+  const direct = findDirectPaginatedListing(blocks, registry, renderVersion);
+  if (direct || resolveRenderVersion(renderVersion) < COMPOSED_LIST_PAGES_RENDER_VERSION) return direct;
+  return findComposedPaginatedListing(blocks, { registry, renderVersion, context: plan?.context, pageSource: plan?.pageSource }, false);
+}
+
+/** A list's pagination for route planning, from its (expanded) data; null when it does not paginate Pages. */
+function paginatedListingFrom(data: Record<string, unknown>, renderVersion: number | undefined): PaginatedListing | null {
+  if (data.source_type !== 'pages' || typeof data.paginate !== 'number' || !(data.paginate > 0) || !data.content_type) return null;
+  return {
+    content_type: String(data.content_type),
+    per_page: Math.floor(data.paginate),
+    sort_by: typeof data.sort_by === 'string' ? data.sort_by : undefined,
+    sort_order: data.sort_order === 'asc' || data.sort_order === 'desc' ? data.sort_order : undefined,
+    filter_field: typeof data.filter_field === 'string' ? data.filter_field : undefined,
+    filter_value: typeof data.filter_value === 'string' ? data.filter_value : undefined,
+    ...(typeof data.filter_field === 'string' && data.filter_field && listFilterValues(data, renderVersion) ? { filter_values: listFilterValues(data, renderVersion) } : {}),
+  };
+}
+
+/** A paginated list placed in the tree itself, as authored (every render version). */
+function findDirectPaginatedListing(
   blocks: Block[],
   registry: RenderBlocksOptions['registry'],
   renderVersion?: number,
@@ -3488,21 +3551,48 @@ export function findPaginatedListing(
     else if (bt?.expand_to?.target === 'core/repeater') {
       data = { ...bt.expand_to.defaults, ...(b.data ?? {}) };
     }
-    if (data && data.source_type === 'pages' && typeof data.paginate === 'number' && data.paginate > 0 && data.content_type) {
-      return {
-        content_type: String(data.content_type),
-        per_page: Math.floor(data.paginate),
-        sort_by: typeof data.sort_by === 'string' ? data.sort_by : undefined,
-        sort_order: data.sort_order === 'asc' || data.sort_order === 'desc' ? data.sort_order : undefined,
-        filter_field: typeof data.filter_field === 'string' ? data.filter_field : undefined,
-        filter_value: typeof data.filter_value === 'string' ? data.filter_value : undefined,
-        ...(typeof data.filter_field === 'string' && data.filter_field && listFilterValues(data, renderVersion) ? { filter_values: listFilterValues(data, renderVersion) } : {}),
-      };
-    }
+    const listing = data ? paginatedListingFrom(data, renderVersion) : null;
+    if (listing) return listing;
     const nested =
-      (b.children && findPaginatedListing(b.children, registry, renderVersion)) ||
-      (b.slots ?? []).map((s) => findPaginatedListing(s, registry, renderVersion)).find(Boolean);
+      (b.children && findDirectPaginatedListing(b.children, registry, renderVersion)) ||
+      (b.slots ?? []).map((s) => findDirectPaginatedListing(s, registry, renderVersion)).find(Boolean);
     if (nested) return nested;
+  }
+  return null;
+}
+
+/**
+ * Render version 37: the first paginated list inside a composed block type,
+ * found as renderBlock renders the tree. Outside a composition the tree is
+ * searched as authored (as findDirectPaginatedListing does); inside one
+ * (`inside`) each block gets its route overrides, a list's settings are
+ * compiled and bound with the instance's props, and a core/show_if whose
+ * condition fails hides what it holds.
+ */
+function findComposedPaginatedListing(blocks: Block[], options: RenderBlocksOptions, inside: boolean): PaginatedListing | null {
+  for (const authored of blocks) {
+    if (!authored || typeof authored !== 'object') continue;
+    const block = inside ? applyRouteOverrides(authored, options.context?.route) : authored;
+    const expanded = expandBlockAlias(block, options.registry);
+    let found: PaginatedListing | null = null;
+    if (expanded && isComposedBlockType(expanded.blockType)) {
+      const instance = composedInstance(expanded.block, expanded.blockType, options);
+      found = instance ? findComposedPaginatedListing(instance.blocks, instance.options, true) : null;
+    } else if (inside && expanded?.blockType.container === 'conditional') {
+      if (!conditionShows(expanded.block, expanded.blockType, options)) continue;
+      found = expanded.block.children ? findComposedPaginatedListing(expanded.block.children, options, true) : null;
+    } else {
+      if (inside && expanded?.block.type === 'core/repeater') {
+        const compiled = compileResponsiveData(expanded.block, expanded.blockType, options.renderVersion);
+        resolveFieldBindings(expanded.blockType, compiled.flatData, options);
+        found = paginatedListingFrom(compiled.flatData, options.renderVersion);
+      }
+      const container = inside && expanded ? expanded.block : block;
+      found ??= (container.children && findComposedPaginatedListing(container.children, options, inside))
+        || (container.slots ?? []).map(slot => findComposedPaginatedListing(slot, options, inside)).find(Boolean)
+        || null;
+    }
+    if (found) return found;
   }
   return null;
 }
