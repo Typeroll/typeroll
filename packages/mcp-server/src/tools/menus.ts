@@ -173,7 +173,7 @@ export const menuTools: ToolDef[] = [
     description:
       'Append one item to a menu, at the top level or under a parent item (parent_item_id), and save it. Reads the menu and saves it with its updated_at, so a concurrent save is refused with 409 rather than lost. ' +
       'Example: { menu_id: "primary", item: { type: "page", page_id: "about" } } or a submenu entry { menu_id: "primary", parent_item_id: "services", item: { type: "url", href: "https://shop.example.com", label: "Shop" } }. ' +
-      'Use type "page" with a page_id (it follows renames), "children" for the page\'s child pages as an automatic submenu, "url" for other addresses and "heading" for a column title. Menus are at most 3 levels deep. ' +
+      'Use type "page" with a page_id (it follows renames), "children" for the page\'s child pages as an automatic submenu, "terms" with content_type and field for every category of a taxonomy (render version 37; list_taxonomies), "url" for other addresses and "heading" for a column title. Menus are at most 3 levels deep. ' +
       'Returns the saved menu and the new item\'s id. To restructure or remove items, use read_menu and update_menu.',
     inputSchema: {
       menu_id: z.string(),
@@ -199,6 +199,7 @@ export const menuTools: ToolDef[] = [
           const parent = findItem(items, args.parent_item_id);
           if (!parent) return { content: [{ type: 'text', text: JSON.stringify({ error: `No item ${args.parent_item_id} in the menu ${args.menu_id}. read_menu lists the item ids.`, status: 404 }, null, 2) }], isError: true };
           if (parent.depth >= 3) return { content: [{ type: 'text', text: JSON.stringify({ error: 'Menus are at most 3 levels deep; the parent is already on the third level.', status: 400 }, null, 2) }], isError: true };
+          if (parent.item.type === 'terms') return { content: [{ type: 'text', text: JSON.stringify({ error: 'A "terms" item lists its terms by itself and cannot hold items. Choose another parent.', status: 400 }, null, 2) }], isError: true };
           if (parent.item.type === 'children') return { content: [{ type: 'text', text: JSON.stringify({ error: 'A "children" item lists its pages by itself and cannot hold items. Choose another parent.', status: 400 }, null, 2) }], isError: true };
           parent.item.children = Array.isArray(parent.item.children) ? parent.item.children : [];
           siblings = parent.item.children;

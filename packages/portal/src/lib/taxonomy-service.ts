@@ -119,9 +119,9 @@ async function writeArchiveRedirects(ctx: ContentTypeContext, moves: Array<{ fro
   for (const rule of existing.filter(rule => rule.auto_generated === true && targets.has(rule.from_path))) await vstore.deleteRedirect(ctx.orgId, ctx.siteId, ctx.versionId, rule.id);
   existing = existing.filter(rule => !(rule.auto_generated === true && targets.has(rule.from_path)));
   for (const move of real) {
-    for (const [from, to] of [[move.from, move.to], [`${move.from}/page/*`, `${move.to}/page/:splat`]] as const) {
+    for (const [from, to, target] of [[move.from, move.to, move.from], [`${move.from}/page/*`, `${move.to}/page/:splat`, `${move.from}/page/:splat`]] as const) {
       // Earlier automatic rules to the old address now go to the new one.
-      for (const rule of existing.filter(rule => rule.auto_generated === true && rule.to_path === from)) {
+      for (const rule of existing.filter(rule => rule.auto_generated === true && rule.to_path === target)) {
         if (rule.from_path === to) { await vstore.deleteRedirect(ctx.orgId, ctx.siteId, ctx.versionId, rule.id); continue; }
         await getStore().setDoc(`${base}/${rule.id}`, { from_path: rule.from_path, to_path: to, status_code: rule.status_code, auto_generated: true });
         rule.to_path = to;
