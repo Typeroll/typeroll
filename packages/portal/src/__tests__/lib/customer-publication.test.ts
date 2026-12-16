@@ -1400,7 +1400,7 @@ it('attaches and verifies the media host before the deployment replaces the live
   // The new media host does not serve the files yet: the live site must stay as it is.
   mediaDomains.mockResolvedValue(mediaPending('dns_missing'));
   expect(await executeCustomerPublication(args)).toBe('waiting');
-  expect(mediaDomains).toHaveBeenCalledWith('org', expect.objectContaining({ media_host: 'media.example.org', delivery: 'r2' }), { reuseVerified: true, domainRevision: expect.any(String) });
+  expect(mediaDomains).toHaveBeenCalledWith('org', expect.objectContaining({ media_host: 'media.example.org', delivery: 'r2' }), { reuseVerified: true, domainRevision: expect.any(String), onProgress: expect.any(Function) });
   expect(mocks.direct).not.toHaveBeenCalled();
   const waiting = await store.getDoc<any>(jobPath);
   // The job names what remains instead of a bare phase.
@@ -1507,6 +1507,47 @@ it('reports what remains when a failed media upload leaves the host without the 
   await getStore().setDoc('organizations/org/build_tasks/task', { status: 'completed', completed_at: Date.now() - 46 * 60_000 });
   expect(await executeCustomerPublication(args)).toBe('ran');
   expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'failed', error: expect.stringContaining('media.example.org has no public DNS answer yet (not_served)') });
+  expect(mocks.direct).not.toHaveBeenCalled();
+});
+
+it('names the public media check on the job, saves the redirect plan first and reads the snapshot once', async () => {
+  await engineJobWithMedia();
+  const store = getStore(), reads = vi.spyOn(store, 'getDoc');
+  const phases: string[] = [];
+  mediaDomains.mockImplementation(async (_org: string, _manifest: any, options: any) => {
+    await options.onProgress({ done: 0, total: 1683 });
+    phases.push((await store.getDoc<any>(jobPath)).phase);
+    await options.onProgress({ done: 252, total: 1683 });
+    const job = await store.getDoc<any>(jobPath);
+    phases.push(job.phase);
+    // Saved before the check: an attempt that dies during it does not plan the redirects again.
+    expect(job.git_publication.bulk_redirects).toMatchObject({ count: 0 });
+    return mediaPending('not_served');
+  });
+  expect(await executeCustomerPublication(args)).toBe('waiting');
+  expect(phases).toEqual(['checking published media (0 of 1683)', 'checking published media (252 of 1683)']);
+  expect(await store.getDoc<any>(jobPath)).toMatchObject({ phase: 'distributing media', media_delivery: { issue: 'not_served' } });
+  const snapshotReads = () => reads.mock.calls.filter(([path]) => /\/snapshot_versions\/[a-f0-9]{64}\/chunks\/0000$/.test(String(path))).length;
+  expect(snapshotReads()).toBe(1);
+  // The next attempt checks media again (resuming from its saved checks) and then deploys.
+  reads.mockClear(); mediaDomains.mockReset(); mediaDomains.mockResolvedValue(mediaReady(1683));
+  mocks.probe.mockResolvedValue(true); mocks.candidateVerification.mockResolvedValue(true); mocks.verify.mockResolvedValue(true);
+  await executeCustomerPublication(args);
+  expect(mediaDomains).toHaveBeenCalledTimes(1);
+  expect(mocks.direct).toHaveBeenCalledTimes(1);
+  expect((await store.getDoc<any>(jobPath)).git_publication.public_media_receipt).toMatchObject({ checked: 1683 });
+});
+
+it('stops the media check of an attempt that lost its lease', async () => {
+  await engineJobWithMedia();
+  let stopped: unknown;
+  mediaDomains.mockImplementation(async (_org: string, _manifest: any, options: any) => {
+    await getStore().updateDoc(`${paths.site('org', 'site')}/publishing_targets/main`, { lease_id: 'another-attempt' });
+    try { await options.onProgress({ done: 0, total: 3 }); } catch (error) { stopped = error; throw error; }
+    return mediaReady(3);
+  });
+  await executeCustomerPublication(args).catch(() => {});
+  expect(stopped).toMatchObject({ code: 'publication_lease_lost' });
   expect(mocks.direct).not.toHaveBeenCalled();
 });
 

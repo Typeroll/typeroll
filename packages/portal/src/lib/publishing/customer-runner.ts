@@ -65,7 +65,7 @@ import { DerivationError, runBuildDerivations } from './build-derivation';
 import { indexableSettings } from './launch-robots';
 import { derivationApps, derivationReceipt } from './preview-derivation';
 import { derivationProvidersFor, publicationConfigDigest, publicationContentDigest } from './derivation-providers';
-import { preparePublicMediaDelivery, verifyPublicMediaDelivery, type MediaDeliveryResult } from './media-domain';
+import { preparePublicMediaDelivery, verifyPublicMediaDelivery, type MediaDeliveryResult, type PublicMediaManifest } from './media-domain';
 import { checkLiveMedia } from './media-serving';
 import { pagesBranchHost } from './pages-alias';
 import { recordPublishingOrigin } from './runtime-origins';
@@ -153,6 +153,9 @@ const waitForBuild = (...args: Parameters<typeof continueAfterBuild>) =>
   measurePublicationStep('build_wait', () => continueAfterBuild(...args));
 const waitForPublicationCondition = (...args: Parameters<typeof continueAfterCondition>) =>
   measurePublicationStep('condition_wait', () => continueAfterCondition(...args));
+
+/** The job's phase while the public media check runs before a deployment. */
+export const mediaCheckPhase = (done: number, total: number) => `checking published media (${done} of ${total})`;
 
 /** How long after its id was saved a deployment Cloudflare does not find yet is waited for (read-after-write lag). */
 export const DEPLOYMENT_READ_GRACE_MS = 5 * 60_000;
@@ -310,7 +313,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
    * Record the outcome of a media delivery check. Ready returns the publication
    * with its receipt; otherwise the job names what remains, and the caller waits.
    */
-  const recordMediaDelivery = async (publication: GitPublication, result: MediaDeliveryResult): Promise<GitPublication | null> => {
+  const recordMediaDelivery = async (publication: GitPublication, result: MediaDeliveryResult, phase?: string): Promise<GitPublication | null> => {
     const current = await store.getDoc<GitJob>(jobPath);
     if (!result.ready) {
       await store.updateDoc(jobPath, { phase: 'distributing media', media_delivery: { ...result.pending, checked_at: new Date().toISOString() },
@@ -321,8 +324,16 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     const next = { ...publication, public_media_prepared: true, public_media_receipt: { scope: result.scope, verified_at: new Date().toISOString(), checked: result.checked, ...(result.reused !== undefined ? { reused: result.reused } : {}),
       ...(result.duration_ms !== undefined ? { duration_ms: result.duration_ms } : {}) } };
     await assertLease();
-    await store.updateDoc(jobPath, { git_publication: next, ...(current?.media_delivery ? { media_delivery: null, verification_message: null } : {}) });
+    await store.updateDoc(jobPath, { git_publication: next, ...(phase ? { phase } : {}), ...(current?.media_delivery ? { media_delivery: null, verification_message: null } : {}) });
     return next;
+  };
+  /**
+   * The job names how far the public media check is while it runs. A lost
+   * lease stops the check: the attempt that holds the lease does it again.
+   */
+  const mediaCheckProgress = async ({ done, total }: { done: number; total: number }) => {
+    await assertLease();
+    await store.updateDoc(jobPath, { phase: mediaCheckPhase(done, total) });
   };
   const finishPublication = async (publication: GitPublication, domains: DomainConfiguration, frozen: any): Promise<DeployRunOutcome> => {
     const serving = await measurePublicationStep('finish_serving', () => observePublicationServing(jobPath, publication, true));
@@ -1019,25 +1030,32 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
           ...(result.task.seo_report ? { seo_report: result.task.seo_report } : {}),
           ...(result.task.render_report ? { render_report: result.task.render_report } : {}),
           ...(result.task.build_report ? { build_report: result.task.build_report } : {}) });
-        if (!deployment && !publication.public_media_receipt) {
+        /**
+         * One snapshot read serves the media check and the redirect plan. The
+         * plan is saved and only the media manifest is returned, so the parsed
+         * snapshot (tens of MB on a large site) is released before the media
+         * check streams every public file.
+         */
+        const planFromSnapshot = async (media: boolean, redirects: string | undefined): Promise<PublicMediaManifest | null> => {
+          const snapshot = await measurePublicationStep('snapshot_read', () => readSnapshot(args, publication!));
+          if (!publication!.bulk_redirects) {
+            // Forwarded media addresses on media hosts join the overflow items, each on its own host (lib/media/forwarding.ts).
+            const bulk = [...publicationBulkRedirects(Buffer.from(redirects ?? '', 'base64').toString('utf8'), snapshot), ...mediaForwardBulkRules(snapshot)];
+            publication = { ...publication!, bulk_redirects: await measurePublicationStep('redirect_plan', () => saveBulkPlan(jobPath, bulk)) };
+            await store.updateDoc(jobPath, { git_publication: publication });
+          }
+          return media && snapshot.media_manifest?.entries?.length ? snapshot.media_manifest : null;
+        };
+        const checkMedia = !deployment && !publication.public_media_receipt;
+        const mediaManifest = checkMedia || !publication.bulk_redirects ? await planFromSnapshot(checkMedia, result.direct.controls._redirects) : null;
+        if (mediaManifest) {
           // Attach and verify every public media host before the deployment
           // replaces the live site: a published page must never reference a
           // media host that does not serve its files yet, share copies included.
-          const snapshot = await measurePublicationStep('snapshot_read', () => readSnapshot(args, publication!));
-          if (snapshot.media_manifest?.entries?.length) {
-            const delivery = await measurePublicationStep('media_prepare', () => preparePublicMediaDelivery(args.orgId, snapshot.media_manifest, { reuseVerified: !preparingDomain, domainRevision: publication!.domain_revision }));
-            const prepared = await measurePublicationStep('media_receipt_record', () => recordMediaDelivery(publication!, delivery));
-            if (!prepared) return await waitForPublicationCondition(jobPath, (await store.getDoc<GitJob>(jobPath))?.phase ?? 'provider');
-            publication = prepared;
-          }
-        }
-        if (!publication.bulk_redirects) {
-          const snapshot = await measurePublicationStep('snapshot_read', () => readSnapshot(args, publication!));
-          // Forwarded media addresses on media hosts join the overflow items, each on its own host (lib/media/forwarding.ts).
-          const bulk = [...publicationBulkRedirects(Buffer.from(result.direct.controls._redirects ?? '', 'base64').toString('utf8'), snapshot),
-            ...mediaForwardBulkRules(snapshot)];
-          publication = { ...publication, bulk_redirects: await measurePublicationStep('redirect_plan', () => saveBulkPlan(jobPath, bulk)) };
-          await store.updateDoc(jobPath, { git_publication: publication });
+          const delivery = await measurePublicationStep('media_prepare', () => preparePublicMediaDelivery(args.orgId, mediaManifest, { reuseVerified: !preparingDomain, domainRevision: publication!.domain_revision, onProgress: mediaCheckProgress }));
+          const prepared = await measurePublicationStep('media_receipt_record', () => recordMediaDelivery(publication!, delivery, 'uploading static files to the Hosting Group'));
+          if (!prepared) return await waitForPublicationCondition(jobPath, (await store.getDoc<GitJob>(jobPath))?.phase ?? 'provider');
+          publication = prepared;
         }
         const bulk = await measurePublicationStep('redirect_plan', () => readBulkPlan(jobPath, publication!.bulk_redirects));
         if (!await measurePublicationStep('redirect_prepare', () => prepareBulkRedirects({ org: args.orgId, account: publication!.account_id, site: args.siteId, version: sharedPreview ? SITE_PREVIEW_TARGET : args.versionId,
@@ -1118,7 +1136,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     // build stores its media while it deploys; a job resumed from before media
     // receipts existed, or whose preparation never finished, is checked now.
     if (!publication.public_media_receipt && frozen.media_manifest?.entries?.length) {
-      const delivery = await measurePublicationStep('media_prepare', () => preparePublicMediaDelivery(args.orgId, frozen.media_manifest, { reuseVerified: !preparingDomain, domainRevision: publication!.domain_revision }));
+      const delivery = await measurePublicationStep('media_prepare', () => preparePublicMediaDelivery(args.orgId, frozen.media_manifest, { reuseVerified: !preparingDomain, domainRevision: publication!.domain_revision, onProgress: mediaCheckProgress }));
       const prepared = await measurePublicationStep('media_receipt_record', () => recordMediaDelivery(publication!, delivery));
       if (!prepared) return await waitForPublicationCondition(jobPath, (await store.getDoc<GitJob>(jobPath))?.phase ?? 'provider');
       publication = prepared;
