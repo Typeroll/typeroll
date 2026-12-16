@@ -1323,6 +1323,16 @@ concurrently and hashes image streams without buffering whole originals. The
 publication's `git_publication.public_media_receipt.duration_ms`, when present,
 measures that public-media check separately from the runner.
 
+While the check runs, the job's phase is `checking published media (n of N)`,
+counting the addresses handled. Every 250 addresses, and before it stops at a
+failure, it saves what it has verified to the site's media delivery receipt.
+A retry after an interrupted attempt reuses those checks like a finished
+receipt: only in the same storage and domain context, within 24 hours of each
+check, and after one current check on each media host. It then checks the
+addresses the earlier attempt did not reach. During the check the coordinator
+keeps only the media manifest in memory, not the whole frozen publication, and
+it reads the frozen publication once for the media check and the redirect plan.
+
 HTML reuse does not measure total publishing time. Updated organization engines
 record `job.build_report`: `phases` contains measured milliseconds for source,
 sandbox, dependency installation, media, Extension assets, rendering and artifact

@@ -12,6 +12,11 @@ Release checks:
 
 - The publication upgrade check (`scripts/publication-upgrade-check.mjs`) prepares its media library a second time with recipe `v3` for every earlier release that has it, and that library has a site logo, so the logo variants (logo recipe `l1`) are prepared, verified from their receipt and published from an earlier release's state. It fails when this source publishes no logo variants for the logo, or writes them again after a release that already wrote them. The legacy `v2` library is checked as before.
 
+Publishing:
+
+- The public media check before a deployment holds far less memory, so on a large site it no longer comes close to the Worker memory limit (128 MB), which ended attempts with "Worker exceeded memory limit". The coordinator reads the frozen publication once for that step, saves the redirect plan first and keeps only the media manifest while it downloads the media files; the whole frozen publication (tens of MB for a site with about 2,000 pages) was held during the check and then read a second time. Reading a frozen publication hashes its chunks one by one and releases them before parsing, which lowers the peak from about 6.8 to about 4 bytes per character (78 to 45 MB for an 11-million-character publication in a local measurement).
+- The media check resumes after an interrupted attempt. Every 250 addresses, and before it stops at a failure, it saves what it has verified to the site's media delivery receipt in the same context and with each check's own time, so a retry downloads only one current file per host and the files the earlier attempt did not reach. Every check still runs before the deployment replaces the live site, and saved checks are reused only in their context and within 24 hours. While it runs, the job's phase is `checking published media (n of N)`; an attempt that lost its lease stops the check.
+
 ## 0.3.131
 
 Publishing:

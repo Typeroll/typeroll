@@ -125,31 +125,56 @@ function concurrencyLimit(max: number) {
   };
 }
 
-/** Drain the current bounded group, and report the first failure in manifest order. */
-async function checkMediaBatches<T>(values: T[], check: (value: T) => Promise<number | MediaDeliveryPending>, size = MEDIA_FETCH_CONCURRENCY) {
+/**
+ * Drain the current bounded group, and report the first failure in manifest
+ * order. `afterGroup` runs between groups with the number of values handled.
+ */
+async function checkMediaBatches<T>(values: T[], check: (value: T) => Promise<number | MediaDeliveryPending>, size = MEDIA_FETCH_CONCURRENCY, afterGroup?: (handled: number) => Promise<void>) {
   let checked = 0;
   for (let offset = 0; offset < values.length; offset += size) {
-    const results = await Promise.all(values.slice(offset, offset + size).map(check));
+    const group = values.slice(offset, offset + size);
+    const results = await Promise.all(group.map(check));
     for (const result of results) {
       if (typeof result !== 'number') return { checked, pending: result };
       checked += result;
     }
+    await afterGroup?.(group.length);
   }
   return { checked };
 }
 
+/** Where a running media check stands: `done` of `total` public files handled, and the checks verified or reused so far. */
+export interface MediaCheckProgress { done: number; total: number; checks: VerifiedMediaCheck[] }
+/** Files handled between two progress reports; also how much a crashed check repeats at most. */
+export const MEDIA_CHECK_PROGRESS_EVERY = 250;
+
 /**
  * Read-only proof that every public media host serves this manifest's exact
  * bytes: entries, retained aliases and stored share copies. The first failure
- * is returned with what remains to be done.
+ * is returned with what remains to be done. `progress` is called every
+ * MEDIA_CHECK_PROGRESS_EVERY files, and with what was verified before a failure.
  */
-export async function verifyPublicMediaDelivery(manifest: PublicMediaManifest, organizationHost?: string | null, options: { previous?: MediaDeliveryReceipt | null; context?: string; now?: number } = {}): Promise<MediaDeliveryResult> {
+export async function verifyPublicMediaDelivery(manifest: PublicMediaManifest, organizationHost?: string | null, options: { previous?: MediaDeliveryReceipt | null; context?: string; now?: number;
+  progress?: (progress: MediaCheckProgress) => Promise<void> } = {}): Promise<MediaDeliveryResult> {
   const scope = mediaDeliveryScope(manifest, organizationHost);
   const started = Date.now(), now = options.now ?? Date.now();
   const previous = reusableMediaChecks(options.previous, options.context ?? '', now), checks: VerifiedMediaCheck[] = [];
   const observedHosts = new Set<string>(); let reused = 0;
   const fetchSlot = concurrencyLimit(MEDIA_FETCH_CONCURRENCY);
-  const originals = await checkMediaBatches(byteChecks(manifest), async check => {
+  const originalChecks = byteChecks(manifest);
+  // A share copy exists when the build stored it; its public receipt names the bytes pages may reference.
+  const targets = manifest.entries.map(entry => shareCopyTarget(manifest, entry)).filter(target => target !== null);
+  const total = originalChecks.length + targets.length;
+  let done = 0, reported = 0;
+  const report = async () => { reported = done; await options.progress?.({ done, total, checks }); };
+  const afterGroup = async (handled: number) => { done += handled; if (done - reported >= MEDIA_CHECK_PROGRESS_EVERY && done < total) await report(); };
+  const stopped = async (pending: MediaDeliveryPending, checked: number): Promise<MediaDeliveryResult> => {
+    // What was verified before the failure is still true; a retry need not download it again.
+    if (checks.length) await report();
+    return { ready: false, scope, checked, pending };
+  };
+  await options.progress?.({ done, total, checks });
+  const originals = await checkMediaBatches(originalChecks, async check => {
     const prior = previous.get(`${check.url}\0${check.hash}`), host = new URL(check.url).origin;
     // One current byte check per origin also catches a broken host or rewrite.
     // Other unchanged files retain their original timestamp, never a sliding TTL.
@@ -159,10 +184,8 @@ export async function verifyPublicMediaDelivery(manifest: PublicMediaManifest, o
     if (result.digest !== check.hash) return pendingFor(manifest, check.url, { ...result, mismatch: Boolean(result.digest) });
     checks.push({ url: check.url, sha256: check.hash, verified_at: now });
     return 1;
-  });
-  if (originals.pending) return { ready: false, scope, ...originals, pending: originals.pending };
-  // A share copy exists when the build stored it; its public receipt names the bytes pages may reference.
-  const targets = manifest.entries.map(entry => shareCopyTarget(manifest, entry)).filter(target => target !== null);
+  }, MEDIA_FETCH_CONCURRENCY, afterGroup);
+  if (originals.pending) return stopped(originals.pending, originals.checked);
   // Receipts are small reads with their own byte cap and a changed copy is a
   // full stream; both share the same in-flight bound as the originals above.
   const shares = await checkMediaBatches(targets, async target => {
@@ -178,9 +201,25 @@ export async function verifyPublicMediaDelivery(manifest: PublicMediaManifest, o
     const copy = await fetchSlot(() => fetchDigest(target.url));
     if (!copy.digest || !expected || copy.digest !== expected) return pendingFor(manifest, target.url, { ...copy, mismatch: Boolean(copy.digest) });
     checks.push({ url: target.url, sha256: copy.digest, verified_at: now }); return 1;
-  }, SHARE_RECEIPT_GROUP);
+  }, SHARE_RECEIPT_GROUP, afterGroup);
   const checked = originals.checked + shares.checked;
-  return shares.pending ? { ready: false, scope, checked, pending: shares.pending } : { ready: true, scope, checked, ...(options.context ? { reused, receipt: { format: 1, context: options.context, checks } as MediaDeliveryReceipt } : {}), duration_ms: Date.now() - started };
+  if (shares.pending) return stopped(shares.pending, checked);
+  return { ready: true, scope, checked, ...(options.context ? { reused, receipt: { format: 1, context: options.context, checks } as MediaDeliveryReceipt } : {}), duration_ms: Date.now() - started };
+}
+
+/**
+ * A receipt to save while a check runs: what this run verified or reused so
+ * far, and the earlier receipt's still valid checks of files this manifest
+ * still publishes, which the run has not reached yet. Every entry is a real
+ * byte check in this context with its original time, so a retry after a
+ * crash may reuse it exactly like a finished receipt.
+ */
+function partialReceipt(manifest: PublicMediaManifest, context: string, previous: MediaDeliveryReceipt | null, checks: VerifiedMediaCheck[], now: number): MediaDeliveryReceipt {
+  const published = new Set([...byteChecks(manifest).map(check => check.url), ...manifest.entries.map(entry => shareCopyTarget(manifest, entry)?.url).filter(Boolean)]);
+  const merged = new Map<string, VerifiedMediaCheck>();
+  for (const [key, check] of reusableMediaChecks(previous, context, now)) if (published.has(check.url)) merged.set(key, check);
+  for (const check of checks) merged.set(`${check.url}\0${check.sha256}`, check);
+  return { format: 1, context, checks: [...merged.values()] };
 }
 
 /**
@@ -189,7 +228,9 @@ export async function verifyPublicMediaDelivery(manifest: PublicMediaManifest, o
  * rewrite maps a site host to its stable namespace. Each step reads before it
  * writes, so retrying after a partial failure finishes the remaining steps.
  */
-export async function preparePublicMediaDelivery(orgId: string, manifest: PublicMediaManifest, options: { reuseVerified?: boolean; domainRevision?: string } = {}): Promise<MediaDeliveryResult> {
+export async function preparePublicMediaDelivery(orgId: string, manifest: PublicMediaManifest, options: { reuseVerified?: boolean; domainRevision?: string;
+  /** Called when the byte check starts and every MEDIA_CHECK_PROGRESS_EVERY files; an error stops the check. */
+  onProgress?: (progress: { done: number; total: number }) => Promise<void> } = {}): Promise<MediaDeliveryResult> {
   const connection = await getConnection(orgId, 'cloudflare');
   if (connection.cloudflare?.account_id !== manifest.account_id || connection.cloudflare.public_bucket !== manifest.public_bucket) throw new ConnectionError('The media storage connection changed.', 409);
   const provider = await cloudflareClient(orgId, fetch, connection.revision);
@@ -241,7 +282,7 @@ export async function preparePublicMediaDelivery(orgId: string, manifest: Public
     if (ssl && ssl !== 'active') return { ready: false, scope, checked: 0, pending: { host, issue: 'certificate_pending',
       message: `The HTTPS certificate for ${host} is ${ssl}, not active. Cloudflare issues it after the R2 custom domain is active; this usually takes a few minutes.` } };
   }
-  if (!options.reuseVerified) return verifyPublicMediaDelivery(manifest, organizationHost);
+  if (!options.reuseVerified) return verifyPublicMediaDelivery(manifest, organizationHost, { progress: async ({ done, total }) => { await options.onProgress?.({ done, total }); } });
   const receiptPath = mediaDeliveryReceiptPath(orgId, manifest.site_prefix);
   let previous: MediaDeliveryReceipt | null = null, removal: MediaRemovalGeneration | null = null;
   try {
@@ -256,7 +297,15 @@ export async function preparePublicMediaDelivery(orgId: string, manifest: Public
     prefix: manifest.site_prefix, media_host: manifest.media_host, website_host: manifest.website_host, delivery: manifest.delivery,
     domain_revision: options.domainRevision, organization, hosts: provisionedHosts(manifest, organizationHost),
     ...(typeof removal?.generation === 'string' ? { media_removal: removal.generation } : {}) })).digest('hex');
-  const result = await verifyPublicMediaDelivery(manifest, organizationHost, { previous, context });
+  const now = Date.now();
+  // Saved as the check goes, so a retry after a crashed attempt resumes it.
+  const progress = async ({ done, total, checks }: MediaCheckProgress) => {
+    if (checks.length) {
+      try { await getStore().setDoc(receiptPath, partialReceipt(manifest, context, previous, checks, now)); } catch { /* A retry then checks these files again. */ }
+    }
+    await options.onProgress?.({ done, total });
+  };
+  const result = await verifyPublicMediaDelivery(manifest, organizationHost, { previous, context, now, progress });
   if (result.ready && result.receipt) {
     try { await getStore().setDoc(receiptPath, result.receipt); } catch { /* Only the next publication loses the optimization. */ }
   }
