@@ -122,7 +122,7 @@ describe('taxonomies', () => {
     expect(created.status).toBe(201);
     expect((await created.json()).taxonomy).toMatchObject({ id: 'category', label: 'Category', archive_path: '/news/{term}/' });
     const listed = (await (await call(listRoute(), 'GET', `${root}/taxonomies?content_type=news`, { siteId: SITE })).json()).taxonomies;
-    expect(listed).toMatchObject([{ id: 'category', archive_path: '/news/{term}/', fields: [{ content_type: 'news', field: 'category', multiple: false }] }]);
+    expect(listed).toMatchObject([{ id: 'category', archive_path: '/news/{term}/', fields: [{ content_type: 'news', field: 'category', multiple: false, content_type_label: 'Articles', field_label: 'Category' }] }]);
     expect((await readPage(sport.id)).fields.category).toBe('Sport');
     expect((await type('news')).fields[0]).toMatchObject({ taxonomy: 'category', options: ['Sport', 'Culture'], option_labels: ['Sports', 'Culture'] });
     // A linked field is not converted again; addresses must end with {term} and be the site's only one.
@@ -258,7 +258,8 @@ describe('taxonomies', () => {
     expect((await unused.json()).taxonomy.terms.map((entry: { id: string }) => entry.id)).toEqual(['Sport']);
     const used = await term('category', 'Sport', 'DELETE');
     expect(used.status).toBe(409);
-    expect(await used.json()).toMatchObject({ code: 'term_in_use', details: { total: 1, pages: [{ page_id: sport.id, title: 'Match report' }] } });
+    expect(await used.json()).toMatchObject({ code: 'term_in_use', error: 'The category "Sports" is used by 1 Page. Give it another category first, then delete it.',
+      details: { total: 1, pages: [{ page_id: sport.id, title: 'Match report' }] } });
     expect((await term('category', 'missing', 'DELETE')).status).toBe(404);
     // The deleted term is no choice any more: Pages cannot get it.
     expect((await call(pagesRoute(), 'POST', `${root}/pages`, { siteId: SITE }, { title: 'X', content_type: 'news', fields: { category: 'Culture' } })).status).toBe(400);
@@ -304,7 +305,9 @@ describe('taxonomies', () => {
       expect((await readPage(guide.id)).fields.subjects).toEqual(['Sport', 'Culture']);
       const read = (await (await call(taxonomyRoute(), 'GET', base, params)).json()).taxonomy;
       expect(read.fields).toEqual([
-        { content_type: 'events', field: 'topic', multiple: false }, { content_type: 'guides', field: 'subjects', multiple: true }, { content_type: 'news', field: 'category', multiple: false },
+        { content_type: 'events', field: 'topic', multiple: false, content_type_label: 'Events', field_label: 'Topic' },
+        { content_type: 'guides', field: 'subjects', multiple: true, content_type_label: 'Guides', field_label: 'Subjects' },
+        { content_type: 'news', field: 'category', multiple: false, content_type_label: 'Articles', field_label: 'Category' },
       ]);
       expect(read.terms.map((entry: Record<string, unknown>) => [entry.id, entry.usage])).toEqual([['Sport', 2], ['Culture', 1], ['Gardening', 1]]);
       // One field per content type per taxonomy, and only choice fields.
@@ -367,5 +370,14 @@ describe('taxonomies', () => {
       expect(inMenu.status).toBe(409);
       expect((await inMenu.json()).code).toBe('taxonomy_in_menu');
     });
+  });
+});
+
+describe('termInUseMessage', () => {
+  it('words the refusal by the kind of the linked fields', async () => {
+    const { termInUseMessage } = await import('../../lib/taxonomy-service');
+    expect(termInUseMessage('Sport', 2, [{ multiple: true }, { multiple: true }])).toBe('The tag "Sport" is used by 2 Pages. Remove the tag from them first, then delete it.');
+    expect(termInUseMessage('Sport', 1, [{ multiple: false }])).toBe('The category "Sport" is used by 1 Page. Give it another category first, then delete it.');
+    expect(termInUseMessage('Sport', 3, [{ multiple: false }, { multiple: true }])).toBe('"Sport" is used by 3 Pages. Remove the term from them or give them another term first, then delete it.');
   });
 });

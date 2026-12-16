@@ -16,7 +16,7 @@ import { fieldLinkUrl, redirectText, taxonomiesUrl, taxonomyScreenHref, type Tax
 
 const topics: TaxonomyView = {
   id: 'topics', label: 'Topics', archive_path: '/topics/{term}/',
-  fields: [{ content_type: 'news', field: 'category', multiple: false }, { content_type: 'event', field: 'topic', multiple: false }],
+  fields: [{ content_type: 'news', field: 'category', multiple: false, content_type_label: 'News', field_label: 'Category' }, { content_type: 'event', field: 'topic', multiple: false }],
   terms: [{ id: 'sport', label: 'Sport', slug: 'sport', usage: 2 }, { id: 'culture', label: 'Culture', slug: 'culture', usage: 0 }],
 };
 const tags: TaxonomyView = { id: 'tags', label: 'Tags', archive_path: '/tags/{term}/', fields: [], terms: [] };
@@ -51,8 +51,9 @@ describe('TaxonomiesScreen', () => {
     const html = renderToString(createElement(TaxonomiesScreen, { siteId: 'site', initialTaxonomies: [topics, tags] }));
     expect(html).toContain('Categories and tags (2)');
     expect(html).toContain('/topics/{term}/ · 2 terms');
-    expect(html).toContain('news.category');
-    expect(html).toContain('event.topic');
+    // Names people know, the id as the hover title; a link without labels falls back to the ids.
+    expect(html).toContain('title="news.category">News › Category</span>');
+    expect(html).toContain('title="event.topic">event › topic</span>');
     expect(html).toContain('No field uses it yet.');
     expect(html).toContain('New taxonomy');
     expect(html).not.toMatch(/<style>[^<]*&gt;/);

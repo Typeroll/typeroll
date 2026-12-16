@@ -6,7 +6,7 @@ import { useEffect, useId, useState } from 'react';
 import { defaultArchivePath, newTaxonomyId } from '@typeroll/shared';
 import { announceSaved } from './saved-notice';
 import TaxonomyEditor from './TaxonomyEditor';
-import { countText, linkText, TAXONOMY_EDITOR_CSS, taxonomiesUrl, taxonomyRequest, type CreateTaxonomyPlan, type TaxonomyView } from './taxonomy-ui';
+import { countText, linkName, linkText, TAXONOMY_EDITOR_CSS, taxonomiesUrl, taxonomyRequest, type CreateTaxonomyPlan, type TaxonomyView } from './taxonomy-ui';
 
 export default function TaxonomiesScreen({ siteId, initialTaxonomies, initialSelected = null, canEdit = true }: {
   siteId: string;
@@ -62,7 +62,7 @@ export default function TaxonomiesScreen({ siteId, initialTaxonomies, initialSel
           : <ul className="taxonomies-screen__list">{taxonomies.map(taxonomy => <li key={taxonomy.id} className="taxonomies-screen__item">
             <button type="button" onClick={() => open(taxonomy.id)}>{taxonomy.label}</button>
             <span className="muted text-sm">{`${taxonomy.archive_path} · ${countText(taxonomy.terms.length, 'term', 'terms')}`}</span>
-            <span className="muted text-sm">{taxonomy.fields.length ? <>Used by {taxonomy.fields.map((link, index) => <span key={linkText(link)}>{index ? ', ' : ''}<code>{linkText(link)}</code></span>)}</> : 'No field uses it yet.'}</span>
+            <span className="muted text-sm">{taxonomy.fields.length ? <>Used by {taxonomy.fields.map((link, index) => <span key={linkText(link)}>{index ? ', ' : ''}<span title={linkText(link)}>{linkName(link)}</span></span>)}</> : 'No field uses it yet.'}</span>
           </li>)}</ul>}
       </section>
       {canEdit && <form className="card taxonomies-screen__create" aria-labelledby={`${id}-create`} onSubmit={async event => {

@@ -10,7 +10,11 @@ export interface TaxonomyTermView {
   /** Pages (saved or with unsaved changes) that have the term. */
   usage: number;
 }
-export interface TaxonomyFieldLink { content_type: string; field: string; multiple: boolean }
+export interface TaxonomyFieldLink {
+  content_type: string; field: string; multiple: boolean;
+  /** The content type's plural name and the field's label, as people see them. */
+  content_type_label?: string; field_label?: string;
+}
 export interface TaxonomyView { id: string; label: string; archive_path: string; fields: TaxonomyFieldLink[]; terms: TaxonomyTermView[] }
 export interface TaxonomyRedirectView { from_path: string; to_path: string; action: string; reason?: string }
 export interface UnmatchedValue { value: string; pages: number }
@@ -47,7 +51,11 @@ export const taxonomyScreenHref = (siteId: string, taxonomyId?: string) =>
 
 export const archiveAddress = (archivePath: string, slug: string) => archivePath.replace('{term}', slug);
 export const countText = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+/** The field's id, `articles.topics`: keys, and the muted detail next to its name. */
 export const linkText = (link: Pick<TaxonomyFieldLink, 'content_type' | 'field'>) => `${link.content_type}.${link.field}`;
+/** The field as people see it: "Articles › Topics". */
+export const linkName = (link: Pick<TaxonomyFieldLink, 'content_type' | 'field' | 'content_type_label' | 'field_label'>) =>
+  `${link.content_type_label || link.content_type} › ${link.field_label || link.field}`;
 
 /** "Redirected /topics/sport/ → /news/." and the addresses that got no redirect, with why. */
 export function redirectText(redirects: TaxonomyRedirectView[] | undefined): string {

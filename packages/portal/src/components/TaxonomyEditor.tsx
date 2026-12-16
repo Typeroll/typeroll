@@ -8,7 +8,7 @@ import { lazy, Suspense, useEffect, useId, useState } from 'react';
 import { categorySlug } from '@typeroll/shared';
 import { announceSaved } from './saved-notice';
 import {
-  archiveAddress, countText, fieldLinkUrl, linkText, redirectText, taxonomiesUrl, taxonomyRequest, TaxonomyRequestError,
+  archiveAddress, countText, fieldLinkUrl, linkName, linkText, redirectText, taxonomiesUrl, taxonomyRequest, TaxonomyRequestError,
   type TaxonomyTermView, type TaxonomyView,
 } from './taxonomy-ui';
 
@@ -85,10 +85,10 @@ export default function TaxonomyEditor({ siteId, taxonomyId, readOnly = false, o
       <h3 id={`${id}-fields`}>Used by</h3>
       {fields.length === 0 ? <p className="muted text-sm">No field uses this taxonomy yet. Link a choice field to it in a content type, under Custom fields.</p>
         : <ul className="taxonomy-editor__fields">{fields.map(link => <li key={linkText(link)} className="taxonomy-editor__row">
-          <span><a href={`/app/sites/${encodeURIComponent(siteId)}/content-types/${encodeURIComponent(link.content_type)}`}><code>{linkText(link)}</code></a> <span className="muted text-sm">{link.multiple ? 'several per page' : 'one per page'}</span></span>
-          {!readOnly && <span className="taxonomy-editor__actions"><button type="button" className="btn btn--ghost btn--sm" disabled={busy} aria-label={`Unlink ${linkText(link)}`} onClick={() => {
-            if (window.confirm(`Unlink ${linkText(link)}? It becomes a plain choice field with these terms as its choices, and every page keeps its value. Archive pages, ${noun} links and menu items made through this field stop at the next publication.`))
-              act(() => taxonomyRequest(fieldLinkUrl(siteId, taxonomyId, link.content_type, link.field), 'DELETE'), () => `Unlinked ${linkText(link)}.`, 'fields');
+          <span><a href={`/app/sites/${encodeURIComponent(siteId)}/content-types/${encodeURIComponent(link.content_type)}`}>{linkName(link)}</a> <span className="muted text-sm"><code>{linkText(link)}</code> · {link.multiple ? 'several per page' : 'one per page'}</span></span>
+          {!readOnly && <span className="taxonomy-editor__actions"><button type="button" className="btn btn--ghost btn--sm" disabled={busy} aria-label={`Unlink ${linkName(link)}`} onClick={() => {
+            if (window.confirm(`Unlink ${linkName(link)}? It becomes a plain choice field with these terms as its choices, and every page keeps its value. Archive pages, ${noun} links and menu items made through this field stop at the next publication.`))
+              act(() => taxonomyRequest(fieldLinkUrl(siteId, taxonomyId, link.content_type, link.field), 'DELETE'), () => `Unlinked ${linkName(link)}.`, 'fields');
           }}>Unlink</button></span>}
         </li>)}</ul>}
       {feedback('fields')}

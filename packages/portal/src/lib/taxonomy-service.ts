@@ -33,12 +33,14 @@ export class TaxonomyError extends Error {
 /** A Page that uses a term: saved, or only in its unsaved working copy. */
 export interface TermUsage { page_id: string; title: string; content_type: string; status?: string; working_copy?: boolean }
 export interface TermWithUsage extends TaxonomyTerm { /** Saved Pages and working copies, of every linked content type, that have the term. */ usage: number }
+/** A linked field with the names people see: the content type's plural label and the field's label. */
+export interface TaxonomyFieldLink extends TaxonomyLink { content_type_label: string; field_label: string }
 export interface TaxonomySummary {
   id: string;
   label: string;
   archive_path: string;
   /** The content type fields linked to the taxonomy. */
-  fields: TaxonomyLink[];
+  fields: TaxonomyFieldLink[];
   terms: TermWithUsage[];
 }
 /** A 301 written (or left) because a term's archive address changed or the term was deleted. */
@@ -86,8 +88,17 @@ async function workingCopies(ctx: ContentTypeContext): Promise<WorkingCopy[]> {
   return getStore().listDocs<WorkingCopy>(paths.workingCopies(ctx.orgId, ctx.siteId, ctx.versionId)).catch(() => [] as WorkingCopy[]);
 }
 
-function summary(taxonomy: SiteTaxonomy, fields: TaxonomyLink[], usage: Usage): TaxonomySummary {
-  return { id: taxonomy.id, label: taxonomy.label, archive_path: taxonomy.archive_path, fields,
+/** Name each linked field as people see it; an id stands in for a missing label. */
+function labelled(types: ReadonlyArray<ContentType>, fields: TaxonomyLink[]): TaxonomyFieldLink[] {
+  return fields.map(link => {
+    const type = types.find(candidate => candidate.id === link.content_type);
+    const field = type?.fields.find(candidate => candidate.name === link.field);
+    return { ...link, content_type_label: type?.label_plural || link.content_type, field_label: field?.label || link.field };
+  });
+}
+
+function summary(taxonomy: SiteTaxonomy, fields: TaxonomyLink[], usage: Usage, types: ReadonlyArray<ContentType>): TaxonomySummary {
+  return { id: taxonomy.id, label: taxonomy.label, archive_path: taxonomy.archive_path, fields: labelled(types, fields),
     terms: taxonomy.terms.map(term => ({ ...term, usage: usage.get(term.id)?.length ?? 0 })) };
 }
 
@@ -134,7 +145,7 @@ export async function listTaxonomies(ctx: ContentTypeContext, contentType?: stri
   for (const taxonomy of state.taxonomies) {
     const fields = links(state, taxonomy.id);
     if (contentType && !fields.some(link => link.content_type === contentType)) continue;
-    const full = summary(taxonomy, fields, await termUsage(ctx, fields));
+    const full = summary(taxonomy, fields, await termUsage(ctx, fields), state.types);
     out.push({ ...full, terms: full.terms.map(({ blocks_before: _before, blocks_after: _after, ...term }) => term) });
   }
   return out;
@@ -144,7 +155,7 @@ export async function readTaxonomy(ctx: ContentTypeContext, id: string): Promise
   const state = await loadState(ctx);
   const { taxonomy } = find(state, id);
   const fields = links(state, id);
-  return summary(taxonomy, fields, await termUsage(ctx, fields));
+  return summary(taxonomy, fields, await termUsage(ctx, fields), state.types);
 }
 
 /**
@@ -259,7 +270,7 @@ export async function createTaxonomy(ctx: ContentTypeContext, input: Record<stri
     fields = links(next, id);
   }
   const usage = from ? await termUsage(ctx, [{ content_type: from.type.id, field: from.field.name }]) : new Map();
-  return { taxonomy: summary(taxonomy, fields, usage), dry_run: dryRun, ...(from ? { converted_from: { content_type: from.type.id, field: from.field.name } } : {}), unmatched_values: unmatched };
+  return { taxonomy: summary(taxonomy, fields, usage, state.types), dry_run: dryRun, ...(from ? { converted_from: { content_type: from.type.id, field: from.field.name } } : {}), unmatched_values: unmatched };
 }
 
 function assertArchivePathFree(state: State, archivePath: string, ownId?: string): void {
@@ -302,7 +313,7 @@ export async function configureTaxonomy(ctx: ContentTypeContext, id: string, inp
     if (next.archive_path !== previous.archive_path)
       redirects = await writeArchiveRedirects(ctx, previous.terms.map(term => ({ from: termArchiveRedirectPath(previous, term.slug), to: termArchiveRedirectPath(next, term.slug) })));
   }
-  return { taxonomy: summary(next, fields, await termUsage(ctx, fields)), dry_run: dryRun, redirects };
+  return { taxonomy: summary(next, fields, await termUsage(ctx, fields), state.types), dry_run: dryRun, redirects };
 }
 
 /**
@@ -391,7 +402,7 @@ export async function linkField(ctx: ContentTypeContext, id: string, contentType
     // Count Pages, not values: a Page storing two rewritten values changes once.
     if (rewrite.size) rewritten = await rewriteValues(ctx, contentType, fieldName, rewrite, { dryRun: true });
   }
-  return { taxonomy: summary(next, fields, await termUsage(ctx, dryRun ? fields.slice(0, -1) : fields)), field: { content_type: contentType, field: fieldName }, dry_run: dryRun,
+  return { taxonomy: summary(next, fields, await termUsage(ctx, dryRun ? fields.slice(0, -1) : fields), state.types), field: { content_type: contentType, field: fieldName }, dry_run: dryRun,
     matches, unmatched_values: unmatched, added_terms: added, rewritten_pages: rewritten };
 }
 
@@ -444,7 +455,7 @@ export async function unlinkField(ctx: ContentTypeContext, id: string, contentTy
   const { taxonomy: _removed, ...plain } = field;
   const next = await store(ctx, state, state.taxonomies, [{ ...type, fields: type.fields.map((candidate, i) => i === index ? plain as FieldDefinition : candidate) }]);
   const fields = links(next, id);
-  return { taxonomy: summary(taxonomy, fields, await termUsage(ctx, fields)), field: { content_type: contentType, field: fieldName } };
+  return { taxonomy: summary(taxonomy, fields, await termUsage(ctx, fields), next.types), field: { content_type: contentType, field: fieldName } };
 }
 
 const TERM_INPUT_KEYS = new Set<string>(['id', 'label', 'slug', 'position', ...TERM_TEXT_FIELDS, ...TERM_BLOCK_FIELDS]);
@@ -493,7 +504,7 @@ export async function createTerm(ctx: ContentTypeContext, id: string, input: Rec
   // A new term may take an address an older term had: its automatic redirect would hide the archive page.
   await retireRedirectsFrom(ctx, termArchiveRedirectPath(saved, slug));
   const fields = links(stored, id);
-  return { term: saved.terms[position]!, taxonomy: summary(saved, fields, await termUsage(ctx, fields)) };
+  return { term: saved.terms[position]!, taxonomy: summary(saved, fields, await termUsage(ctx, fields), stored.types) };
 }
 
 /**
@@ -539,7 +550,7 @@ export async function updateTerm(ctx: ContentTypeContext, id: string, termId: st
     redirects = await writeArchiveRedirects(ctx, [{ from: termArchiveRedirectPath(taxonomy, current.slug), to: termArchiveRedirectPath(saved, updated.slug) }]);
   }
   const fields = links(stored, id);
-  return { term: saved.terms[at]!, taxonomy: summary(saved, fields, await termUsage(ctx, fields)), redirects };
+  return { term: saved.terms[at]!, taxonomy: summary(saved, fields, await termUsage(ctx, fields), stored.types), redirects };
 }
 
 /** Put the terms in this order: every term id once. */
@@ -553,13 +564,14 @@ export async function reorderTerms(ctx: ContentTypeContext, id: string, termIds:
   const next = { ...taxonomy, terms: (termIds as string[]).map(value => byId.get(value)!) };
   const stored = await store(ctx, state, state.taxonomies.map((candidate, i) => i === index ? next : candidate));
   const fields = links(stored, id);
-  return { taxonomy: summary(find(stored, id).taxonomy, fields, await termUsage(ctx, fields)) };
+  return { taxonomy: summary(find(stored, id).taxonomy, fields, await termUsage(ctx, fields), stored.types) };
 }
 
 /**
  * Delete a term no Page of any linked content type uses. A term that saved
- * Pages or working copies still have is kept (409, with the Pages): give them
- * another term first, so no Page silently loses its category. The term's
+ * Pages or working copies still have is kept (409, with the Pages): remove the
+ * tag from them or give them another category first, so no Page silently
+ * loses it. The term's
  * archive address (and its numbered pages) then redirects (301) to the list
  * Page that made the archive pages, or to the taxonomy's archive root when a
  * Page has that address.
@@ -572,7 +584,7 @@ export async function deleteTerm(ctx: ContentTypeContext, id: string, termId: st
   const fields = links(state, id);
   const usage = await termUsage(ctx, fields);
   const users = usage.get(termId) ?? [];
-  if (users.length) throw new TaxonomyError(`"${term.label}" is used by ${users.length} ${users.length === 1 ? 'Page' : 'Pages'}. Give ${users.length === 1 ? 'it' : 'them'} another term first, then delete the term.`, 409, 'term_in_use',
+  if (users.length) throw new TaxonomyError(termInUseMessage(term.label, users.length, fields), 409, 'term_in_use',
     { pages: users.slice(0, 50), total: users.length });
   const target = await deletedTermTarget(ctx, taxonomy);
   const next = { ...taxonomy, terms: taxonomy.terms.filter(candidate => candidate.id !== termId) };
@@ -580,7 +592,20 @@ export async function deleteTerm(ctx: ContentTypeContext, id: string, termId: st
   const from = termArchiveRedirectPath(taxonomy, term.slug);
   const redirects = target ? await writeArchiveRedirects(ctx, [{ from, to: target, pages: 'target' }])
     : [{ from_path: from, to_path: '', action: 'skipped' as const, reason: 'No list Page makes this taxonomy\'s archive pages and no Page has its archive root address, so there is nothing to redirect to.' }];
-  return { deleted: term, taxonomy: summary(find(stored, id).taxonomy, links(stored, id), usage), redirects };
+  return { deleted: term, taxonomy: summary(find(stored, id).taxonomy, links(stored, id), usage, stored.types), redirects };
+}
+
+/**
+ * Why a used term cannot be deleted, in the words of its fields: tags
+ * (multiselect) are removed from Pages, a category (select) is replaced by
+ * another; a taxonomy linked from both kinds names both ways.
+ */
+export function termInUseMessage(label: string, count: number, fields: ReadonlyArray<Pick<TaxonomyLink, 'multiple'>>): string {
+  const pages = `${count} ${count === 1 ? 'Page' : 'Pages'}`, them = count === 1 ? 'it' : 'them';
+  const tags = fields.length > 0 && fields.every(link => link.multiple), categories = fields.every(link => !link.multiple);
+  if (tags) return `The tag "${label}" is used by ${pages}. Remove the tag from ${them} first, then delete it.`;
+  if (categories) return `The category "${label}" is used by ${pages}. Give ${them} another category first, then delete it.`;
+  return `"${label}" is used by ${pages}. Remove the term from ${them} or give ${them} another term first, then delete it.`;
 }
 
 /** Where a deleted term's archive goes: the list Page that made it, else a live Page at the archive root. */
