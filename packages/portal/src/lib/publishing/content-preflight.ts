@@ -1,4 +1,4 @@
-import { globalBlockRefs, liveListProblem, blockTreeError, cookieReopenLinkWarning, CORE_BLOCK_TYPES, findMenu, unknownSiteFieldReferences, unknownSnippetReferences, type SiteFieldGroup, isMenuNavigation, locationConflicts, resolveMenu, resolveRenderVersion, validateMenu, withGlobalBlockContent, globalBlockSourceFromPartials, type Block, type BlockType, type Menu, type MenuPage } from '@typeroll/shared';
+import { globalBlockRefs, liveListProblem, blockTreeError, cookieReopenLinkWarning, CORE_BLOCK_TYPES, findMenu, unknownSiteFieldReferences, unknownSnippetReferences, type SiteFieldGroup, isMenuNavigation, locationConflicts, resolveMenu, resolveRenderVersion, validateMenu, withGlobalBlockContent, globalBlockSourceFromPartials, taxonomyFields, TERM_BLOCK_FIELDS, type Block, type BlockType, type ContentType, type Menu, type MenuPage } from '@typeroll/shared';
 import { projectPublicationBlocks, projectPublicationBlockTypes, projectPublicationSchema } from '../../../../../scripts/lib/publication-blocks.mjs';
 import { listBlocksUsedInHtml } from '../block-html-refs';
 import { ConnectionError } from './connections';
@@ -61,7 +61,14 @@ export function assertContentExportable(content: ExportContent): void {
     catch (error) { fail(path, error instanceof Error ? error.message : 'Invalid blocks'); }
   }
   for (const type of content.contentTypes) {
-    try { projectPublicationSchema(type.fields); }
+    // A taxonomy term's own blocks (render version 37) are checked as a Page's blocks.
+    for (const field of taxonomyFields(type as ContentType)) for (const term of field.taxonomy.terms) for (const key of TERM_BLOCK_FIELDS) {
+      if (!term[key]?.length) continue;
+      const path = `content_types/${type.id}/fields/${field.name}/terms/${term.id}/${key}`;
+      tree({ id: term.id, blocks: term[key] }, path);
+      globalBlockReferences({ id: term.id, blocks: term[key] }, path, false);
+    }
+    try { projectPublicationSchema(type.fields, definitions); }
     catch (error) { fail(`content_types/${type.id}`, error instanceof Error ? error.message : 'Invalid field schema.'); }
   }
   for (const page of content.pages) {

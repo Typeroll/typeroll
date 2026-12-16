@@ -18,6 +18,10 @@ import {
   matchRedirect,
   paths,
   sortRedirectsForEmit,
+  rendersTaxonomies,
+  taxonomyFields,
+  termArchiveUrl,
+  TERM_BLOCK_FIELDS,
 } from '@typeroll/shared';
 import type {
   ContentType,
@@ -63,7 +67,7 @@ export interface LinkIssue {
   code: LinkIssueCode;
   severity: LinkIssueSeverity;
   message: string;
-  /** `page:<id>`, `partial:<id>`, `template:<id>` or `menu:<id>`. */
+  /** `page:<id>`, `partial:<id>`, `template:<id>`, `menu:<id>` or `term:<content type>.<field>.<term id>` (a term's own blocks). */
   from: string;
   href: string;
   /** The in-site path the link resolves to, when it is in-site. */
@@ -201,6 +205,11 @@ export function linkReport(content: LinkContent, options: { includeLinks?: boole
   const usedTemplates = new Set([...livePages.map(page => page.template), ...contentTypes.flatMap(type => (type.facets ?? []).map(facet => facet.template))].filter(Boolean));
   for (const template of templates.filter((entry) => entry.status === 'published')) {
     sources.push({ label: `template:${template.id}`, parts: [{ value: template.blocks, field: 'blocks' }], basePath: '/', live: usedTemplates.has(template.id) });
+  }
+  // A taxonomy term's own blocks show on its archive page from render version 37; their links resolve from there.
+  for (const type of contentTypes) for (const field of taxonomyFields(type)) for (const term of field.taxonomy.terms) {
+    const parts = TERM_BLOCK_FIELDS.filter(key => term[key]?.length).map(key => ({ value: term[key], field: key }));
+    if (parts.length) sources.push({ label: `term:${type.id}.${field.name}.${term.id}`, parts, basePath: termArchiveUrl(field.taxonomy, term.slug, 1, trailingSlash), live: rendersTaxonomies(settings?.render_version) });
   }
   // Menu addresses are checked like any other href; page items below.
   for (const menu of menus) sources.push({ label: `menu:${menu.id}`, parts: [{ value: urlItems(menu.items), field: 'items' }], basePath: '/', live: true });

@@ -141,3 +141,59 @@ test('a taxonomy changes nothing until it is used, and nothing before render ver
   assert.deepEqual(v36, await output(input(36, { taxonomy: false })));
   assert.deepEqual(Object.keys(v36).filter(name => /^news\/(sport|culture|economy)\//.test(name)), []);
 });
+
+// A term's own blocks: shown on the first page of its archive just above and
+// below the list, carried by the content type, and their media selected.
+function withTermBlocks(value) {
+  const terms = value.contentTypes[0].fields[0].taxonomy.terms = structuredClone(TAXONOMY.terms);
+  Object.assign(terms[0], {
+    blocks_before: [{ id: 'sport-above', type: 'core/prose', data: { html: '<p>Above the sport list, see <a href="/news/alpha/">Alpha</a>.</p>' } }],
+    blocks_after: [{ id: 'sport-below', type: 'core/prose', data: { html: '<p>Below the sport list.</p>' } }],
+  });
+  return value;
+}
+
+test('a term’s own blocks publish on the first page of its archive, around the list', async t => {
+  const publication = projectStaticPublication(withTermBlocks(input(37)), identity);
+  const term = publication.contentTypes.find(type => type.id === 'news').fields[0].taxonomy.terms[0];
+  assert.deepEqual(term.blocks_before.map(block => block.id), ['sport-above']);
+  const harness = await publicationBuildHarness(publication);
+  t.after(harness.cleanup);
+  const read = route => fs.readFile(path.join(harness.destination, 'dist', route), 'utf8');
+  await harness.run();
+
+  const sport = await read('news/sport/index.html');
+  const above = sport.indexOf('Above the sport list'), below = sport.indexOf('Below the sport list');
+  assert.ok(above > 0 && above < sport.indexOf('tr-list-categories'), 'above the list');
+  assert.ok(below > sport.lastIndexOf('block-postcard-title'), 'below the list');
+  for (const route of ['news/sport/page/2/index.html', 'news/index.html', 'news/culture/index.html']) {
+    const html = await read(route);
+    assert.ok(!html.includes('Above the sport list') && !html.includes('Below the sport list'), route);
+  }
+
+  // Changing the blocks re-renders the first archive page.
+  const terms = publication.contentTypes.find(type => type.id === 'news').fields[0].taxonomy.terms;
+  terms[0].blocks_after[0].data.html = '<p>New text below.</p>';
+  await harness.run();
+  assert.match(await read('news/sport/index.html'), /New text below\./);
+});
+
+test('a term’s own blocks select their media and change nothing before render version 37', async t => {
+  const media = [{ id: 'm1', filename: 'stadium.jpg', cdn_url: 'https://media.example.invalid/stadium.jpg', mime_type: 'image/jpeg', width: 800, height: 600 },
+    { id: 'm2', filename: 'unused.jpg', cdn_url: 'https://media.example.invalid/unused.jpg', mime_type: 'image/jpeg', width: 800, height: 600 }];
+  const value = withTermBlocks(input(37));
+  value.contentTypes[0].fields[0].taxonomy.terms[0].blocks_before.push({ id: 'sport-image', type: 'core/image', data: { src: 'https://media.example.invalid/stadium.jpg', alt: 'Stadium' } });
+  assert.deepEqual(projectStaticPublication({ ...value, media }, identity).media.map(item => item.id), ['m1']);
+  // Term blocks cross the publication boundary as a Page's blocks do: only known block types.
+  const broken = withTermBlocks(input(37));
+  broken.contentTypes[0].fields[0].taxonomy.terms[0].blocks_before[0].type = 'user/missing';
+  assert.throws(() => projectStaticPublication(broken, identity), /Unsupported publication block type/);
+
+  const output = async input => {
+    const harness = await publicationBuildHarness(projectStaticPublication(input, identity));
+    t.after(harness.cleanup);
+    await harness.run(true);
+    return harness.output();
+  };
+  assert.deepEqual(await output(withTermBlocks(input(36))), await output(input(36, { taxonomy: false })));
+});

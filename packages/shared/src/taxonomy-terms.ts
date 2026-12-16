@@ -14,7 +14,8 @@
 import { categorySlug } from './category-pages.js';
 import { TAXONOMY_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { applyTrailingSlash, type TrailingSlashPolicy } from './url-policy.js';
-import type { ContentType, FieldDefinition } from './types.js';
+import { blockTreeError } from './block-tree-validation.js';
+import type { Block, ContentType, FieldDefinition } from './types.js';
 
 /** One category or tag. Its id never changes; everything else can. */
 export interface TaxonomyTerm {
@@ -32,6 +33,13 @@ export interface TaxonomyTerm {
   seo_title?: string;
   /** Meta description of its archive page; the intro's first paragraph when empty. */
   seo_description?: string;
+  /**
+   * Blocks shown on the first page of its archive just above the list that
+   * makes the archive (render version 37), as a Page's blocks render.
+   */
+  blocks_before?: Block[];
+  /** Blocks shown on the first page of its archive just below that list. */
+  blocks_after?: Block[];
 }
 
 /** The taxonomy of a choice field. */
@@ -45,10 +53,23 @@ export interface FieldTaxonomy {
 /** Looks up the taxonomy of a content type's field. */
 export type TaxonomyLookup = (contentType: string, field: string) => FieldTaxonomy | undefined;
 
-export const TAXONOMY_LIMITS = { terms: 500, id: 200, label: 120, slug: 80, heading: 200, intro: 4000, seo_title: 200, seo_description: 500 } as const;
+export const TAXONOMY_LIMITS = { terms: 500, id: 200, label: 120, slug: 80, heading: 200, intro: 4000, seo_title: 200, seo_description: 500,
+  /** JSON size of one term's blocks_before and blocks_after together. */
+  term_blocks_bytes: 100_000,
+  /** JSON size of the blocks of all terms of a taxonomy (the content type is one document). */
+  taxonomy_blocks_bytes: 500_000 } as const;
 /** Slugs that would make a term's archive look like a numbered page. */
 const RESERVED_SLUGS = new Set(['page']);
 export const TERM_TEXT_FIELDS = ['heading', 'intro', 'seo_title', 'seo_description'] as const;
+/** A term's own content blocks on its archive page: above and below the list. */
+export const TERM_BLOCK_FIELDS = ['blocks_before', 'blocks_after'] as const;
+
+/** JSON size of a term's blocks (both lists), as the limits count it. */
+export function termBlocksBytes(term: Partial<Pick<TaxonomyTerm, 'blocks_before' | 'blocks_after'>>): number {
+  let bytes = 0;
+  for (const key of TERM_BLOCK_FIELDS) if (Array.isArray(term[key]) && term[key]!.length) bytes += new TextEncoder().encode(JSON.stringify(term[key])).length;
+  return bytes;
+}
 
 const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
 
@@ -161,17 +182,25 @@ function termErrors(term: Record<string, unknown>, path: string): string[] {
     if (term[key] !== undefined && typeof term[key] !== 'string') errors.push(`${path}.${key}: must be text`);
     else if (text(term[key]).length > TAXONOMY_LIMITS[key]) errors.push(`${path}.${key}: at most ${TAXONOMY_LIMITS[key]} characters`);
   }
-  for (const key of Object.keys(term)) if (!['id', 'label', 'slug', ...TERM_TEXT_FIELDS].includes(key)) errors.push(`${path}.${key}: unknown term property`);
+  for (const key of TERM_BLOCK_FIELDS) {
+    if (term[key] === undefined) continue;
+    const error = blockTreeError(term[key], `${path}.${key}`);
+    if (error) errors.push(error);
+  }
+  if (!errors.length && termBlocksBytes(term as Partial<TaxonomyTerm>) > TAXONOMY_LIMITS.term_blocks_bytes)
+    errors.push(`${path}: blocks_before and blocks_after together are at most ${TAXONOMY_LIMITS.term_blocks_bytes / 1000} kB`);
+  for (const key of Object.keys(term)) if (!['id', 'label', 'slug', ...TERM_TEXT_FIELDS, ...TERM_BLOCK_FIELDS].includes(key)) errors.push(`${path}.${key}: unknown term property`);
   return errors;
 }
 
-/** A term as stored: trimmed texts, empty optional texts left out. */
+/** A term as stored: trimmed texts, empty optional texts and empty block lists left out. */
 export function normalizeTerm(term: TaxonomyTerm): TaxonomyTerm {
   const out: TaxonomyTerm = { id: term.id, label: text(term.label), slug: term.slug };
   for (const key of TERM_TEXT_FIELDS) {
     const value = key === 'intro' ? text(term[key]).replace(/\r\n/g, '\n') : text(term[key]).replace(/\s+/g, ' ');
     if (value) out[key] = value;
   }
+  for (const key of TERM_BLOCK_FIELDS) if (Array.isArray(term[key]) && term[key]!.length) out[key] = term[key];
   return out;
 }
 
@@ -201,6 +230,8 @@ export function validateTaxonomy(input: unknown, path = 'taxonomy'): { taxonomy:
     ids.add(term.id); slugs.add(term.slug);
     if (!termProblems.length) terms.push(normalizeTerm(term));
   });
+  if (!errors.length && terms.reduce((sum, term) => sum + termBlocksBytes(term), 0) > TAXONOMY_LIMITS.taxonomy_blocks_bytes)
+    errors.push(`${path}.terms: the blocks of all terms together are at most ${TAXONOMY_LIMITS.taxonomy_blocks_bytes / 1000} kB`);
   if (errors.length) return { taxonomy: null, errors };
   return { taxonomy: { archive_path: text(raw.archive_path), terms }, errors: [] };
 }

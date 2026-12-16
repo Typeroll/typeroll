@@ -18,7 +18,7 @@ import { CONSENT_EMBED_CSS, consentEmbedHtml, consentEmbedScript, isConsentGated
 import { EMBED_FALLBACK_RUNTIME, embedFallbackHtml, embedRootAttributes, hasEmbedFallback } from './embed-fallback.js';
 import { datedItems, filterOptions, initiallyShown, listChoices, listItemAttributes, listView, LIST_VIEW_CSS, LIST_VIEW_RUNTIME, sectionOfEmptyList, usesListView, wrapListView, type ListView } from './list-view.js';
 import { CATEGORY_PAGES_CSS, categoryBindingValues, categoryListSettings, categoryUrl, categoryValues, renderCategoryIntro, renderCategoryNav, usesCategoryPages, type CategoryListSettings, type CategoryScope } from './category-pages.js';
-import type { TaxonomyLookup } from './taxonomy-terms.js';
+import { rendersTaxonomies, type TaxonomyLookup } from './taxonomy-terms.js';
 import { dependsOnPage, isLiveList, liveListAddress, liveListHash, liveListKey, LIVE_LIST_RUNTIME, MAX_LIVE_ITEMS, type RenderedLiveList } from './live-list.js';
 import { shareButtonsHtml, sharedPageUrl } from './share-blocks.js';
 import { backgroundMedia, backgroundVideoPauseButton, backgroundVideoSound, effectAssets, hoverZoom, insertAfterFirstTag, lightboxAttributes, motionAttributes, textOverMedia, type EffectContext } from './block-effects.js';
@@ -409,6 +409,9 @@ function sectionHomeHref(site: Record<string, unknown> | undefined, language: un
 }
 
 export function renderBlock(block: Block, options: RenderBlocksOptions): string {
+  // Render version 37: a term's own blocks around the list that makes its archive page.
+  const around = termBlocksAround(block, options);
+  if (around) return around.before + renderBlock(block, around.options) + around.after;
   const site = options.context?.site;
   let html = renderBlockContent(block, options);
   // Transparent global/conditional/composed blocks pass through their children's markers.
@@ -420,6 +423,22 @@ export function renderBlock(block: Block, options: RenderBlocksOptions): string 
   // Without a site context (a bare preview) only the year expands, as before.
   if (!site) return resolveBuildVariables(html, undefined);
   return resolveAuthoredVariables(html, { year: site.current_year, renderVersion: resolveRenderVersion(options.renderVersion), siteName: site.name, fields: site.fields as Record<string, unknown> | undefined });
+}
+
+/**
+ * On a term's archive page (render version 37), the term's `blocks_before`
+ * and `blocks_after` render just above and below the list that makes the
+ * archive (RenderContext.category.block_id), through the same renderer as a
+ * Page's blocks. They render, and the list then renders, with a context
+ * whose term has no blocks, so nothing inserts them twice.
+ */
+function termBlocksAround(block: Block, options: RenderBlocksOptions): { before: string; after: string; options: RenderBlocksOptions } | null {
+  const scope = options.context?.category;
+  const term = scope?.current?.term;
+  if (!term || !block.id || block.id !== scope.block_id || !(term.blocks_before?.length || term.blocks_after?.length) || !rendersTaxonomies(options.renderVersion)) return null;
+  const { blocks_before: before, blocks_after: after, ...rest } = term;
+  const inner: RenderBlocksOptions = { ...options, context: { ...options.context, category: { ...scope, current: { ...scope.current!, term: rest } } } };
+  return { before: before?.length ? renderBlocks(before, inner) : '', after: after?.length ? renderBlocks(after, inner) : '', options: inner };
 }
 
 function renderBlockContent(block: Block, options: RenderBlocksOptions): string {

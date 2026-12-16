@@ -140,17 +140,29 @@ export function projectPublicationBlocks(blocks, definitions, depth = 0) {
 
 /** Renderer declarations are public code; editor ownership and provenance are excluded. */
 // A choice field's taxonomy (render version 37, shared taxonomy-terms.ts):
-// the archive address and the terms with their public texts, nothing else.
+// the archive address and the terms with their public texts and their own
+// content blocks (projected as a Page's blocks), nothing else.
 const TERM_STRINGS = ['id', 'label', 'slug', 'heading', 'intro', 'seo_title', 'seo_description'];
-function projectPublicationTaxonomy(taxonomy) {
+const TERM_BLOCKS = ['blocks_before', 'blocks_after'];
+function projectPublicationTaxonomy(taxonomy, definitions) {
   if (!object(taxonomy) || typeof taxonomy.archive_path !== 'string' || !Array.isArray(taxonomy.terms) || taxonomy.terms.length > 500) throw new Error('Invalid publication taxonomy');
   return { archive_path: taxonomy.archive_path, terms: taxonomy.terms.map(term => {
     if (!object(term) || typeof term.id !== 'string' || typeof term.label !== 'string' || typeof term.slug !== 'string') throw new Error('Invalid publication taxonomy term');
-    return Object.fromEntries(TERM_STRINGS.filter(name => typeof term[name] === 'string').map(name => [name, term[name]]));
+    const projected = Object.fromEntries(TERM_STRINGS.filter(name => typeof term[name] === 'string').map(name => [name, term[name]]));
+    for (const name of TERM_BLOCKS) {
+      if (term[name] === undefined || (Array.isArray(term[name]) && term[name].length === 0)) continue;
+      if (!definitions) throw new Error('Publication taxonomy term blocks need the block definitions');
+      projected[name] = projectPublicationBlocks(term[name], definitions);
+    }
+    return projected;
   }) };
 }
 
-export function projectPublicationSchema(schema) {
+/**
+ * `definitions`: the block types, for a taxonomy's term blocks (a content
+ * type's fields); block type schemas have none.
+ */
+export function projectPublicationSchema(schema, definitions) {
   if (!Array.isArray(schema)) throw new Error('Invalid publication schema');
   return schema.filter(field => field.rendered !== false).map(field => {
     if (!object(field) || typeof field.name !== 'string' || !field.name || ['__proto__', 'constructor', 'prototype'].includes(field.name)) throw new Error('Invalid publication field');
@@ -162,8 +174,8 @@ export function projectPublicationSchema(schema) {
       if (!Array.isArray(field[name]) || field[name].some(value => typeof value !== 'string')) throw new Error('Invalid publication field options');
       result[name] = [...field[name]];
     }
-    if (field.fields !== undefined) result.fields = projectPublicationSchema(field.fields);
-    if (field.taxonomy !== undefined) result.taxonomy = projectPublicationTaxonomy(field.taxonomy);
+    if (field.fields !== undefined) result.fields = projectPublicationSchema(field.fields, definitions);
+    if (field.taxonomy !== undefined) result.taxonomy = projectPublicationTaxonomy(field.taxonomy, definitions);
     if (field.responsive_css !== undefined) {
       if (!object(field.responsive_css) || Object.values(field.responsive_css).some(value => typeof value !== 'string')) throw new Error('Invalid publication responsive CSS');
       result.responsive_css = Object.fromEntries(Object.entries(field.responsive_css));

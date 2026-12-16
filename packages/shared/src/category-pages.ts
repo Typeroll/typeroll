@@ -8,7 +8,8 @@ import { filterOptions, listChoices, type FilterChoice, type PageLookup } from '
 import { interactionText } from './interaction-text.js';
 import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
 import { applyTrailingSlash, type TrailingSlashPolicy } from './url-policy.js';
-import { rendersTaxonomies, termArchiveRoute, termArchiveUrl, termDescription, termHeading, termIdsOf, type FieldTaxonomy, type TaxonomyLookup, type TaxonomyTerm } from './taxonomy-terms.js';
+import type { Block } from './types.js';
+import { TERM_BLOCK_FIELDS, rendersTaxonomies, termArchiveRoute, termArchiveUrl, termDescription, termHeading, termIdsOf, type FieldTaxonomy, type TaxonomyLookup, type TaxonomyTerm } from './taxonomy-terms.js';
 
 type Values = Record<string, unknown>;
 const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
@@ -196,7 +197,11 @@ export interface CategoryScope {
  */
 export interface CategoryCurrent {
   value: string; label: string; slug: string; page: number; count?: number;
-  term?: { heading: string; intro?: string; seo_title?: string; seo_description?: string };
+  term?: {
+    heading: string; intro?: string; seo_title?: string; seo_description?: string;
+    /** The term's blocks above and below the list, on the archive's first page only. */
+    blocks_before?: Block[]; blocks_after?: Block[];
+  };
 }
 
 /** The `current` of a planned category route. */
@@ -206,6 +211,9 @@ export function categoryCurrent(route: CategoryRoutePlan): CategoryCurrent {
     const description = termDescription(route.term);
     current.term = { heading: termHeading(route.term), ...(route.term.intro ? { intro: route.term.intro } : {}),
       ...(route.term.seo_title ? { seo_title: route.term.seo_title } : {}), ...(description ? { seo_description: description } : {}) };
+    // The term's own content blocks belong to the archive's first page, so a
+    // numbered page does not repeat them (and does not change when they do).
+    if (route.page === 1) for (const key of TERM_BLOCK_FIELDS) if (route.term[key]?.length) current.term[key] = route.term[key];
   }
   return current;
 }
@@ -306,4 +314,14 @@ export function renderCategoryIntro(scope: CategoryScope | undefined): string {
   const intro = scope?.current?.term?.intro;
   const paragraphs = intro ? intro.split(/\n\s*\n/).map(paragraph => paragraph.replace(/\s+/g, ' ').trim()).filter(Boolean) : [];
   return paragraphs.length ? `<div class="tr-list-category-intro">${paragraphs.map(paragraph => `<p>${escape(paragraph)}</p>`).join('')}</div>` : '';
+}
+
+/**
+ * The blocks a term's archive page adds around its list (render version 37),
+ * for what the page's own block tree feeds: CSS, scripts and client
+ * capabilities of the block types they use.
+ */
+export function categoryTermBlocks(scope: CategoryScope | undefined): Block[] {
+  const term = scope?.current?.term;
+  return term ? [...(term.blocks_before ?? []), ...(term.blocks_after ?? [])] : [];
 }

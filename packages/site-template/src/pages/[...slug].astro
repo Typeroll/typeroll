@@ -41,6 +41,7 @@ import { formsRuntimeJs, formShellCss,
   prepareHeadingOutline,
   pageBodyContext,
   composePageWithTemplate,
+  categoryTermBlocks,
   expandExtensionIncludes,
   hasExtensionBlockTypes,
   expandFormIncludes,
@@ -229,7 +230,9 @@ let formsRuntimeTag = '';
       renderVersion,
       globalBlockSource,
     }), iframeAllowedHosts);
-    bodyBlocks = effectiveBlocks;
+    // Render version 37: a term's own blocks on its archive page ship their block assets too.
+    const termBlocks = categoryTermBlocks(props.category);
+    bodyBlocks = termBlocks.length ? [...effectiveBlocks, ...termBlocks] : effectiveBlocks;
     blocksBody = true;
   }
 // Authored text: {{site.current_year}}, and from render version 15 {{site.name}} and {{site.fields.*}} (the publication's frozen values).
