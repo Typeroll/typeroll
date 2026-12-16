@@ -564,7 +564,7 @@ function ItemFields({ id, item, pages, pagesById, label, taxonomies, onChange, o
             {!taxonomies.some((entry) => entry.id === item.taxonomy) && <option value={item.taxonomy ?? ''}>A taxonomy that no longer exists</option>}
             {taxonomies.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
           </select>
-          <span className="muted text-sm">Every term links to its archive page, in the terms' order. Add, rename or sort terms in the content type; the menu follows.</span>
+          <span className="muted text-sm">Every term links to its archive page, in the terms' order. Add, rename or sort terms under Categories and tags; the menu follows.</span>
         </div>
       )}
       {item.type === 'url' && (

@@ -62,9 +62,9 @@ export const TAXONOMY_EDITOR_CSS = `
   .taxonomy-editor { display:flex; flex-direction:column; gap:.6rem; min-width:0; padding:.75rem; border:1px dashed var(--color-border); border-radius:.5rem; }
   .taxonomy-editor h3 { margin:0; font-size:1rem; }
   .taxonomy-editor p { margin:0; }
-  .taxonomy-editor label { display:flex; flex-direction:column; gap:.4rem; min-width:0; }
-  .taxonomy-editor label:has(input[type="checkbox"]), .taxonomy-editor label:has(input[type="radio"]) { flex-direction:row; align-items:center; gap:.65rem; min-height:44px; }
-  .taxonomy-editor input:not([type="checkbox"]):not([type="radio"]), .taxonomy-editor select, .taxonomy-editor textarea { width:100%; box-sizing:border-box; min-width:0; min-height:44px; padding:.6rem .75rem; font:inherit; color:var(--color-text); background:var(--color-surface); border:1px solid var(--color-border); border-radius:.5rem; }
+  .taxonomy-editor label:not(.taxonomy-term-blocks__surface *) { display:flex; flex-direction:column; gap:.4rem; min-width:0; }
+  .taxonomy-editor label:not(.taxonomy-term-blocks__surface *):has(input[type="checkbox"]), .taxonomy-editor label:not(.taxonomy-term-blocks__surface *):has(input[type="radio"]) { flex-direction:row; align-items:center; gap:.65rem; min-height:44px; }
+  .taxonomy-editor :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea):not(.taxonomy-term-blocks__surface *) { width:100%; box-sizing:border-box; min-width:0; min-height:44px; padding:.6rem .75rem; font:inherit; color:var(--color-text); background:var(--color-surface); border:1px solid var(--color-border); border-radius:.5rem; }
   .taxonomy-editor > button, .taxonomy-editor__add > button, .taxonomy-editor__address > button, .taxonomy-editor__choices > button { align-self:flex-start; min-height:44px; }
   .taxonomy-editor__terms { display:flex; flex-direction:column; gap:.4rem; margin:0; padding-inline-start:1.25rem; }
   .taxonomy-editor__row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.25rem .75rem; min-width:0; }
@@ -74,4 +74,8 @@ export const TAXONOMY_EDITOR_CSS = `
   .taxonomy-editor__fields { display:flex; flex-direction:column; gap:.25rem; margin:0; padding:0; list-style:none; }
   .taxonomy-editor .content-type-editor__error { color:var(--color-danger); font-size:.875rem; }
   .taxonomy-editor .content-type-editor__remove { color:var(--color-danger); }
+  .taxonomy-editor__feedback { display:flex; flex-direction:column; gap:.25rem; padding-block:.25rem; }
+  .taxonomy-editor__feedback ul { margin:0; padding-inline-start:1.25rem; }
+  .taxonomy-editor__blocks { display:flex; flex-direction:column; gap:.5rem; min-width:0; }
+  .block-builder.taxonomy-term-blocks__surface { display:block; min-height:0; padding:.75rem; border-radius:.5rem; }
 `;

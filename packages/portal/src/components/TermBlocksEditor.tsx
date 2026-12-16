@@ -43,13 +43,16 @@ export default function TermBlocksEditor({ siteId, termLabel, initial, previewHr
   );
   return <div className="taxonomy-editor__blocks" role="group" aria-label={`Page content of ${termLabel}`}>
     <p className="muted text-sm">Shown on the first page of “{termLabel}”, above or below the list. The rest of the page is the list page’s layout, the same for every category.</p>
-    <div className="bb-tabs" role="tablist" aria-label="Where the content shows">
-      {tab('blocks_before', 'Content above the list')}
-      {tab('blocks_after', 'Content below the list')}
+    {/* The block library, tree and inspector are styled for the dark builder surface. */}
+    <div className="block-builder taxonomy-term-blocks__surface">
+      <div className="bb-tabs" role="tablist" aria-label="Where the content shows">
+        {tab('blocks_before', 'Content above the list')}
+        {tab('blocks_after', 'Content below the list')}
+      </div>
+      {types === null ? <p className="muted text-sm">Loading blocks…</p> : <BlockTypeCompositionEditor key={place} siteId={siteId} composition={draft[place]} schema={[]} registry={registry}
+        bindings={false} emptyHelp="Select a block under Structure to set its fields, or add one."
+        onChange={blocks => setDraft(current => ({ ...current, [place]: blocks }))} onSchemaChange={() => {}} />}
     </div>
-    {types === null ? <p className="muted text-sm">Loading blocks…</p> : <BlockTypeCompositionEditor key={place} siteId={siteId} composition={draft[place]} schema={[]} registry={registry}
-      bindings={false} emptyHelp="Select a block under Structure to set its fields, or add one."
-      onChange={blocks => setDraft(current => ({ ...current, [place]: blocks }))} onSchemaChange={() => {}} />}
     <div className="row" style={{ gap: 8 }}>
       <button type="button" className="btn btn--sm" disabled={busy || !changed} onClick={() => onSave(draft)}>{busy ? 'Saving…' : 'Save page content'}</button>
       <button type="button" className="btn btn--ghost btn--sm" onClick={onCancel}>{changed ? 'Discard changes' : 'Close'}</button>

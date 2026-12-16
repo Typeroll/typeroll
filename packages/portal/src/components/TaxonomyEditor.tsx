@@ -36,13 +36,17 @@ export default function TaxonomyEditor({ siteId, taxonomyId, readOnly = false, o
   const [editingContent, setEditingContent] = useState<string | null>(null);
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [error, setError] = useState('');
   const [inUse, setInUse] = useState<InUsePage[] | null>(null);
+  // Where the result of the last action shows: next to what it was about (a
+  // term's id, 'fields' or 'add'), else at the end. A long list would put it
+  // out of sight.
+  const [at, setAt] = useState<string>('end');
   const show = (taxonomy: TaxonomyView) => { setSummary(taxonomy); setLabel(taxonomy.label); setArchivePath(taxonomy.archive_path); };
   useEffect(() => {
     setSummary(null); setError(''); setMessage(''); setEditing(null); setEditingContent(null); setInUse(null);
     taxonomyRequest<{ taxonomy: TaxonomyView }>(base, 'GET').then(result => show(result.taxonomy)).catch(caught => setError((caught as Error).message));
   }, [base]);
-  async function act(run: () => Promise<any>, done: (result: any) => string) {
-    setBusy(true); setError(''); setMessage(''); setInUse(null);
+  async function act(run: () => Promise<any>, done: (result: any) => string, place = 'end') {
+    setBusy(true); setError(''); setMessage(''); setInUse(null); setAt(place);
     try {
       const result = await run();
       if (result.taxonomy) { show(result.taxonomy); onChanged?.(result.taxonomy); }
@@ -63,9 +67,16 @@ export default function TaxonomyEditor({ siteId, taxonomyId, readOnly = false, o
     const order = terms.map(term => term.id);
     const [moved] = order.splice(index, 1);
     order.splice(index + by, 0, moved!);
-    return act(() => taxonomyRequest(`${base}/order`, 'PUT', { term_ids: order }), () => `Moved “${terms[index]!.label}”.`);
+    return act(() => taxonomyRequest(`${base}/order`, 'PUT', { term_ids: order }), () => `Moved “${terms[index]!.label}”.`, order[index + by]);
   };
   const termUrl = (term: TaxonomyTermView) => `${base}/terms/${encodeURIComponent(term.id)}`;
+  // A term's result moves to the end once the term is gone (deleted).
+  const place = at !== 'end' && at !== 'fields' && at !== 'add' && !terms.some(term => term.id === at) ? 'end' : at;
+  const feedback = (here: string) => place === here && (message || error || inUse) ? <div className="taxonomy-editor__feedback">
+    {message && <p role="status">{message}</p>}
+    {error && <p className="content-type-editor__error" role="alert">{error}</p>}
+    {inUse && <ul className="text-sm" aria-label={`Pages that use the ${noun}`}>{inUse.map(page => <li key={page.page_id}>{page.title || page.page_id}{page.working_copy ? ' (unsaved changes)' : ''}</li>)}</ul>}
+  </div> : null;
   return <div className="taxonomy-editor" role="group" aria-labelledby={`${id}-title`}>
     <h3 id={`${id}-title`}>{summary.label} <span className="muted text-sm">({countText(terms.length, 'term', 'terms')})</span></h3>
     <p className="muted text-sm">Pages keep a {noun} by its id, so renaming one or changing its address changes no page. Changes here are saved at once and reach the live site with the next publication.</p>
@@ -77,9 +88,10 @@ export default function TaxonomyEditor({ siteId, taxonomyId, readOnly = false, o
           <span><a href={`/app/sites/${encodeURIComponent(siteId)}/content-types/${encodeURIComponent(link.content_type)}`}><code>{linkText(link)}</code></a> <span className="muted text-sm">{link.multiple ? 'several per page' : 'one per page'}</span></span>
           {!readOnly && <span className="taxonomy-editor__actions"><button type="button" className="btn btn--ghost btn--sm" disabled={busy} aria-label={`Unlink ${linkText(link)}`} onClick={() => {
             if (window.confirm(`Unlink ${linkText(link)}? It becomes a plain choice field with these terms as its choices, and every page keeps its value. Archive pages, ${noun} links and menu items made through this field stop at the next publication.`))
-              act(() => taxonomyRequest(fieldLinkUrl(siteId, taxonomyId, link.content_type, link.field), 'DELETE'), () => `Unlinked ${linkText(link)}.`);
+              act(() => taxonomyRequest(fieldLinkUrl(siteId, taxonomyId, link.content_type, link.field), 'DELETE'), () => `Unlinked ${linkText(link)}.`, 'fields');
           }}>Unlink</button></span>}
         </li>)}</ul>}
+      {feedback('fields')}
     </section>
 
     <ol className="taxonomy-editor__terms" aria-label={`${summary.label} terms`}>
@@ -92,30 +104,31 @@ export default function TaxonomyEditor({ siteId, taxonomyId, readOnly = false, o
             <button type="button" className="btn btn--ghost btn--sm" disabled={busy || index === 0} onClick={() => move(index, -1)} aria-label={`Move ${term.label} up`}>↑</button>
             <button type="button" className="btn btn--ghost btn--sm" disabled={busy || index === terms.length - 1} onClick={() => move(index, 1)} aria-label={`Move ${term.label} down`}>↓</button>
             <button type="button" className="btn btn--ghost btn--sm content-type-editor__remove" disabled={busy} aria-describedby={term.usage ? `${id}-${index}-used` : undefined}
-              onClick={() => { if (window.confirm(`Delete the ${noun} “${term.label}”?`)) act(() => taxonomyRequest(termUrl(term), 'DELETE'), result => `Deleted “${term.label}”. ${redirectText(result.redirects)}`.trim()); }}>Delete</button>
+              onClick={() => { if (window.confirm(`Delete the ${noun} “${term.label}”?`)) act(() => taxonomyRequest(termUrl(term), 'DELETE'), result => `Deleted “${term.label}”. ${redirectText(result.redirects)}`.trim(), term.id); }}>Delete</button>
           </span>}
-          {term.usage > 0 && !readOnly && <span id={`${id}-${index}-used`} className="muted text-sm">Used by {countText(term.usage, 'page', 'pages')}: it can be deleted once they have another {noun}.</span>}
+          {term.usage > 0 && !readOnly && <span id={`${id}-${index}-used`} className="muted text-sm">Used by {countText(term.usage, 'page', 'pages')}. It can be deleted once no page has it.</span>}
         </div>
         {editing === term.id && <TermForm term={term} archivePath={summary.archive_path} noun={noun} busy={busy}
-          onSave={patch => act(() => taxonomyRequest(termUrl(term), 'PATCH', patch), result => { setEditing(null); return `Saved “${result.term.label}”. ${redirectText(result.redirects)}`.trim(); })}
+          onSave={patch => act(() => taxonomyRequest(termUrl(term), 'PATCH', patch), result => { setEditing(null); return `Saved “${result.term.label}”. ${redirectText(result.redirects)}`.trim(); }, term.id)}
           onCancel={() => setEditing(null)} />}
         {editingContent === term.id && <Suspense fallback={<p className="muted text-sm">Loading the block editor…</p>}>
           <TermBlocksEditor siteId={siteId} termLabel={term.label} busy={busy}
             initial={{ blocks_before: term.blocks_before ?? [], blocks_after: term.blocks_after ?? [] }}
             previewHref={`/api/sites/${encodeURIComponent(siteId)}/preview/browse${archiveAddress(summary.archive_path, encodeURIComponent(term.slug))}`}
-            onSave={blocks => act(() => taxonomyRequest(termUrl(term), 'PATCH', blocks), result => { setEditingContent(null); return `Saved the page content of “${result.term.label}”.`; })}
+            onSave={blocks => act(() => taxonomyRequest(termUrl(term), 'PATCH', blocks), result => { setEditingContent(null); return `Saved the page content of “${result.term.label}”.`; }, term.id)}
             onCancel={() => setEditingContent(null)} />
         </Suspense>}
+        {feedback(term.id)}
       </li>)}
     </ol>
     {terms.length === 0 && <p className="muted text-sm">No terms yet.</p>}
-    {inUse && <ul className="text-sm" aria-label={`Pages that use the ${noun}`}>{inUse.map(page => <li key={page.page_id}>{page.title || page.page_id}{page.working_copy ? ' (unsaved changes)' : ''}</li>)}</ul>}
 
     {!readOnly && <>
-      <form className="taxonomy-editor__add" onSubmit={event => { event.preventDefault(); const value = newLabel.trim(); if (!value) return; act(() => taxonomyRequest(`${base}/terms`, 'POST', { label: value }), result => { setNewLabel(''); return `Added “${result.term.label}” at ${archiveAddress(summary.archive_path, result.term.slug)}.`; }); }}>
+      <form className="taxonomy-editor__add" onSubmit={event => { event.preventDefault(); const value = newLabel.trim(); if (!value) return; act(() => taxonomyRequest(`${base}/terms`, 'POST', { label: value }), result => { setNewLabel(''); return `Added “${result.term.label}” at ${archiveAddress(summary.archive_path, result.term.slug)}.`; }, 'add'); }}>
         <label>New {noun}<input value={newLabel} maxLength={120} onChange={event => setNewLabel(event.target.value)} /></label>
         <button type="submit" className="btn btn--secondary btn--sm" disabled={busy || !newLabel.trim()}>Add</button>
       </form>
+      {feedback('add')}
       <form className="taxonomy-editor__address" onSubmit={event => { event.preventDefault(); const value = label.trim(); if (!value || value === summary.label) return; act(() => taxonomyRequest(base, 'PATCH', { label: value }), () => `Renamed to “${value}”.`); }}>
         <label>Name<input required value={label} maxLength={120} onChange={event => setLabel(event.target.value)} /></label>
         <button type="submit" className="btn btn--secondary btn--sm" disabled={busy || !label.trim() || label.trim() === summary.label}>Save name</button>
@@ -127,7 +140,7 @@ export default function TaxonomyEditor({ siteId, taxonomyId, readOnly = false, o
       </form>
       <button type="button" className="btn btn--ghost btn--sm content-type-editor__remove" disabled={busy || fields.length > 0} aria-describedby={fields.length ? `${id}-delete-help` : undefined} onClick={async () => {
         if (!window.confirm(`Delete “${summary.label}” and its ${countText(terms.length, 'term', 'terms')}?`)) return;
-        setBusy(true); setError(''); setMessage('');
+        setBusy(true); setError(''); setMessage(''); setInUse(null); setAt('end');
         try {
           await taxonomyRequest(base, 'DELETE');
           announceSaved({ settings: true });
@@ -136,8 +149,7 @@ export default function TaxonomyEditor({ siteId, taxonomyId, readOnly = false, o
       }}>Delete taxonomy</button>
       {fields.length > 0 && <p id={`${id}-delete-help`} className="muted text-sm">Unlink every field first to delete it.</p>}
     </>}
-    {message && <p role="status">{message}</p>}
-    {error && <p className="content-type-editor__error" role="alert">{error}</p>}
+    {feedback('end')}
   </div>;
 }
 

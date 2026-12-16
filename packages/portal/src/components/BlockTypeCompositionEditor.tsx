@@ -6,7 +6,7 @@
 // inside a repeater that loops over a list field, from the item
 // (`{{item.name}}`).
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { Block, BlockType, FieldDefinition } from '@typeroll/shared';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
 import { GripVertical, Plus } from 'lucide-react';
@@ -35,6 +35,14 @@ export default function BlockTypeCompositionEditor({ siteId, composition, schema
   const [tab, setTab] = useState<'add' | 'structure'>(composition.length ? 'structure' : 'add');
   const [selectedId, setSelectedId] = useState<string | null>(composition[0]?.id ?? null);
   const selected = selectedId ? findBlockIn(composition, selectedId) : null;
+  // The inspector flushes a debounced edit when it unmounts, after a block was
+  // added or another one selected: apply it to the current tree, not to the
+  // tree of the render that showed the inspector, or the new block is lost.
+  const latest = useRef(composition);
+  latest.current = composition;
+  // Leaving the inspector (for a Save button, say) applies an edit still
+  // waiting for the inspector's debounce, so nothing typed is left behind.
+  const fieldFlush = useRef<(() => Promise<void>) | null>(null);
   const customTypes = useMemo(() => [...registry.values()].filter(type => type.origin === 'user' || type.origin === 'third_party'), [registry]);
 
   const newBlock = (typeId: string): Block => {
@@ -135,10 +143,14 @@ export default function BlockTypeCompositionEditor({ siteId, composition, schema
         </div>
         <DragOverlay dropAnimation={null}>{dnd.overlay}</DragOverlay>
       </DndContext>
-      <section className="bb-compose__inspector" aria-label="Selected block">
+      <section className="bb-compose__inspector" aria-label="Selected block" onBlur={event => {
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        void fieldFlush.current?.().catch(() => {});
+      }}>
         {selected ? (
           <BlockFieldForm
             key={selected.block.id}
+            flushRef={fieldFlush}
             siteId={siteId}
             block={selected.block}
             blockType={registry.get(selected.block.type) ?? null}
@@ -146,14 +158,14 @@ export default function BlockTypeCompositionEditor({ siteId, composition, schema
               const clean = { ...data };
               const removed = Object.keys(clean).filter(key => clean[key] === null);
               for (const key of removed) delete clean[key];
-              let tree = updateBlockDataIn(composition, selected.block.id, clean);
+              let tree = updateBlockDataIn(latest.current, selected.block.id, clean);
               if (removed.length) {
                 const found = findBlockIn(tree, selected.block.id);
                 if (found) for (const key of removed) delete found.block.data[key];
               }
               onChange(tree);
             }}
-            onStyleOverrides={async overrides => onChange(setStyleOverridesIn(composition, selected.block.id, overrides))}
+            onStyleOverrides={async overrides => onChange(setStyleOverridesIn(latest.current, selected.block.id, overrides))}
             fieldDecorator={bindings ? decorate(selected.block) : undefined}
           />
         ) : (
