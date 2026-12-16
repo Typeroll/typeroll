@@ -670,8 +670,8 @@ file that does not match fails the job with
 `artifact_upload_artifact_mismatch` instead of being uploaded. Poll
 `get_deploy_status` for the same job; `build_progress.upload_recovery` shows
 `parts`, `uploaded_parts` and `uploading_again`.
-In the portal the same retry is **Retry upload** on the site overview and in the
-editor's Publish menu, for people who may publish.
+In the portal the same retry is **Retry upload** on the site overview, in Recent
+deploys and in the editor's Publish menu, for people who may publish.
 
 ```json
 { "job_id": "deployment-id", "version": "main" }

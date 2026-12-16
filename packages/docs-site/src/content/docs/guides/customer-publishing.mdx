@@ -1883,9 +1883,10 @@ If the publication still fails, `job.failure.retry` says whether it can be
 retried without a build and how:
 `{ "without_build": true, "action": "retry_publication_upload", "rest": "POST /api/v1/sites/{site_id}/deploy", "body": { "retry_upload_job_id": "…" }, "scope": "upload" }`.
 In the portal, choose **Retry upload** beside the failed publication on the
-site overview or in the editor's **Publish** menu; it is shown only to people
-who may publish, and while it runs the overview shows how many parts have
-arrived. Agents call
+site overview, in **Recent deploys** or in the editor's **Publish** menu; the
+same places offer **Retry verification** for a verification failure. Both are
+shown only to people who may publish, and the overview shows how many parts
+have already arrived and, while the retry runs, how many are uploaded. Agents call
 [`retry_publication_upload`](../../tools/deploy/#retry_publication_upload)
 with the job ID, or send that body to the deploy endpoint. The retry keeps the
 same job, needs the same build engine revision as the failed run and is refused
