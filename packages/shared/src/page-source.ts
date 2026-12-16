@@ -3,6 +3,7 @@ import { contentPagePath, DEFAULT_CONTENT_TYPE, pageContentValues, publicContent
 import type { ContentType, Page } from './types.js';
 import { pageSort, comparePageValues } from './page-options.js';
 import { expandPageRefs } from './page-refs.js';
+import { taxonomyLookup, type TaxonomyLookup } from './taxonomy-terms.js';
 export interface PageSourceConfig {
   content_type?: string;
   ids?: string[];
@@ -26,6 +27,8 @@ export interface PageSourceConfig {
  */
 export type PageSource = ((config: PageSourceConfig) => Record<string, unknown>[]) & {
   choiceOrder?: (contentType: string, field: string) => string[] | undefined;
+  /** The taxonomy of a content type's choice field (render version 37). Comes from content types, like choiceOrder. */
+  taxonomy?: TaxonomyLookup;
 };
 export function createPageSource(types: ContentType[], pages: Page[], trailingSlash: TrailingSlashPolicy = 'ignore', options: { includeDrafts?: boolean } = {}): PageSource {
   const byType = new Map([[DEFAULT_CONTENT_TYPE.id, DEFAULT_CONTENT_TYPE], ...types.map(type => [type.id, type] as const)]);
@@ -74,5 +77,5 @@ export function createPageSource(types: ContentType[], pages: Page[], trailingSl
       result.sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity));
     }
     return config.limit && config.limit > 0 ? result.slice(0, config.limit) : result;
-  }, { choiceOrder });
+  }, { choiceOrder, taxonomy: taxonomyLookup(types) });
 }

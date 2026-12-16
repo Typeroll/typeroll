@@ -9,7 +9,7 @@ export function captureDependencies(render) {
   return active.run(dependencies, async () => ({ value: await render(), dependencies }));
 }
 export function trackedPageSource(source) {
-  // The choice order comes from content types, which every page depends on already.
+  // The choice order and taxonomies come from content types, which every page depends on already.
   return Object.assign(config => {
     const result = source(config);
     const dependencies = active.getStore();
@@ -25,7 +25,7 @@ export function trackedPageSource(source) {
         entry.reads[key] = digest(target[key]);
       return Reflect.get(target, key, receiver);
     } });
-  }, source.choiceOrder ? { choiceOrder: source.choiceOrder } : {});
+  }, source.choiceOrder ? { choiceOrder: source.choiceOrder } : {}, source.taxonomy ? { taxonomy: source.taxonomy } : {});
 }
 /** Record the selected output, including an empty result; receipt counts alone are insufficient. */
 export function trackedDerivedSource(resolve) {

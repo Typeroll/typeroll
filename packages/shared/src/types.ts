@@ -1338,6 +1338,13 @@ export interface FieldDefinition {
   /** Human-readable labels for `options`, matched by index. Stored values
    * remain the corresponding option so labels can be localized safely. */
   option_labels?: string[];
+  /**
+   * Content type `select` and `multiselect` fields: a taxonomy (categories or
+   * tags) whose terms the field's values are. `options` and `option_labels`
+   * then mirror the terms. Managed with the taxonomy endpoints and tools
+   * (taxonomy-terms.ts).
+   */
+  taxonomy?: import('./taxonomy-terms.js').FieldTaxonomy;
   fields?: FieldDefinition[];
   /** Help text shown under the field in the editor. */
   help?: string;

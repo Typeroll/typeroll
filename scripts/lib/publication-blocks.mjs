@@ -139,6 +139,17 @@ export function projectPublicationBlocks(blocks, definitions, depth = 0) {
 
 
 /** Renderer declarations are public code; editor ownership and provenance are excluded. */
+// A choice field's taxonomy (render version 37, shared taxonomy-terms.ts):
+// the archive address and the terms with their public texts, nothing else.
+const TERM_STRINGS = ['id', 'label', 'slug', 'heading', 'intro', 'seo_title', 'seo_description'];
+function projectPublicationTaxonomy(taxonomy) {
+  if (!object(taxonomy) || typeof taxonomy.archive_path !== 'string' || !Array.isArray(taxonomy.terms) || taxonomy.terms.length > 500) throw new Error('Invalid publication taxonomy');
+  return { archive_path: taxonomy.archive_path, terms: taxonomy.terms.map(term => {
+    if (!object(term) || typeof term.id !== 'string' || typeof term.label !== 'string' || typeof term.slug !== 'string') throw new Error('Invalid publication taxonomy term');
+    return Object.fromEntries(TERM_STRINGS.filter(name => typeof term[name] === 'string').map(name => [name, term[name]]));
+  }) };
+}
+
 export function projectPublicationSchema(schema) {
   if (!Array.isArray(schema)) throw new Error('Invalid publication schema');
   return schema.filter(field => field.rendered !== false).map(field => {
@@ -152,6 +163,7 @@ export function projectPublicationSchema(schema) {
       result[name] = [...field[name]];
     }
     if (field.fields !== undefined) result.fields = projectPublicationSchema(field.fields);
+    if (field.taxonomy !== undefined) result.taxonomy = projectPublicationTaxonomy(field.taxonomy);
     if (field.responsive_css !== undefined) {
       if (!object(field.responsive_css) || Object.values(field.responsive_css).some(value => typeof value !== 'string')) throw new Error('Invalid publication responsive CSS');
       result.responsive_css = Object.fromEntries(Object.entries(field.responsive_css));

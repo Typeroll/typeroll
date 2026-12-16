@@ -8,6 +8,7 @@ import { filterOptions, listChoices, type FilterChoice, type PageLookup } from '
 import { interactionText } from './interaction-text.js';
 import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
 import { applyTrailingSlash, type TrailingSlashPolicy } from './url-policy.js';
+import { rendersTaxonomies, termArchiveRoute, termArchiveUrl, termDescription, termHeading, termIdsOf, type FieldTaxonomy, type TaxonomyLookup, type TaxonomyTerm } from './taxonomy-terms.js';
 
 type Values = Record<string, unknown>;
 const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
@@ -24,6 +25,11 @@ export interface CategoryListSettings {
   allLabel: string;
   /** Order of the links, as a visitor filter on the field orders its choices. */
   order: 'alphabetical' | 'list';
+  /**
+   * The field's taxonomy (render version 37): every term is a category, in
+   * term order, with its archive page at the taxonomy's archive_path.
+   */
+  taxonomy?: FieldTaxonomy;
 }
 
 /**
@@ -31,7 +37,7 @@ export interface CategoryListSettings {
  * Only a list of the Pages of a content type other than ordinary pages, from
  * render version 37.
  */
-export function categoryListSettings(data: Values, renderVersion: number | undefined): CategoryListSettings | null {
+export function categoryListSettings(data: Values, renderVersion: number | undefined, taxonomies?: TaxonomyLookup): CategoryListSettings | null {
   if (resolveRenderVersion(renderVersion) < CATEGORY_PAGES_RENDER_VERSION) return null;
   const field = text(data.category_field);
   const contentType = text(data.content_type);
@@ -41,7 +47,8 @@ export function categoryListSettings(data: Values, renderVersion: number | undef
   const filter = Array.isArray(data.visitor_filters)
     ? data.visitor_filters.find((row): row is Values => Boolean(row) && typeof row === 'object' && text((row as Values).field) === field)
     : undefined;
-  return { field, segment, label: text(data.category_label) || text(filter?.label), allLabel: text(filter?.all_label), order: filter?.order === 'list' ? 'list' : 'alphabetical' };
+  const taxonomy = taxonomies && rendersTaxonomies(renderVersion) ? taxonomies(contentType, field) : undefined;
+  return { field, segment, label: text(data.category_label) || text(filter?.label), allLabel: text(filter?.all_label), order: taxonomy || filter?.order === 'list' ? 'list' : 'alphabetical', ...(taxonomy ? { taxonomy } : {}) };
 }
 
 /**
@@ -68,6 +75,8 @@ export interface CategoryValue {
   label: string;
   slug: string;
   count: number;
+  /** The term, when the field holds a taxonomy. */
+  term?: TaxonomyTerm;
 }
 
 /**
@@ -76,7 +85,8 @@ export interface CategoryValue {
  * code-point order of the values, so a collision is resolved the same way
  * whatever the link order: the first keeps the slug, later ones get -2, -3…
  */
-export function categoryValues(items: Values[], settings: Pick<CategoryListSettings, 'field' | 'order'>, pages: PageLookup | undefined, language?: unknown): { perItem: string[][]; values: CategoryValue[] } {
+export function categoryValues(items: Values[], settings: Pick<CategoryListSettings, 'field' | 'order' | 'taxonomy'>, pages: PageLookup | undefined, language?: unknown): { perItem: string[][]; values: CategoryValue[] } {
+  if (settings.taxonomy) return taxonomyCategoryValues(items, settings.field, settings.taxonomy);
   const choices = listChoices(items, [{ field: settings.field, label: settings.field, control: 'select', allLabel: '' }], pages);
   const counts = new Map<string, number>();
   const perItem = choices.map(row => {
@@ -99,6 +109,22 @@ export function categoryValues(items: Values[], settings: Pick<CategoryListSetti
   return { perItem, values };
 }
 
+/**
+ * A taxonomy's categories: every term in term order, also those no record
+ * has yet (their archive page lists nothing), keyed by term id. A record's
+ * value that is no term makes no category.
+ */
+function taxonomyCategoryValues(items: Values[], field: string, taxonomy: FieldTaxonomy): { perItem: string[][]; values: CategoryValue[] } {
+  const known = new Set(taxonomy.terms.map(term => term.id));
+  const counts = new Map<string, number>();
+  const perItem = items.map(item => {
+    const ids = [...new Set(termIdsOf(item[field]))].filter(id => known.has(id));
+    for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
+    return ids;
+  });
+  return { perItem, values: taxonomy.terms.map(term => ({ value: term.id, label: term.label, slug: term.slug, count: counts.get(term.id) ?? 0, term })) };
+}
+
 /** The list page's address as a base ending in a slash. */
 function listingBase(listingUrl: string): string {
   return listingUrl.endsWith('/') ? listingUrl : `${listingUrl}/`;
@@ -108,6 +134,14 @@ function listingBase(listingUrl: string): string {
 export function categoryPageUrl(listingUrl: string, segment: string, slug: string, page = 1, trailingSlash: TrailingSlashPolicy = 'always'): string {
   const path = `${listingBase(listingUrl)}${encodeURIComponent(segment)}/${encodeURIComponent(slug)}${page > 1 ? `/page/${page}` : ''}`;
   return applyTrailingSlash(path, trailingSlash);
+}
+
+/**
+ * A category page's address for a list's settings: the taxonomy's archive
+ * address when the field holds one, else `<list>/<segment>/<slug>/`.
+ */
+export function categoryUrl(settings: Pick<CategoryListSettings, 'segment' | 'taxonomy'>, listingUrl: string, slug: string, page = 1, trailingSlash: TrailingSlashPolicy = 'always'): string {
+  return settings.taxonomy ? termArchiveUrl(settings.taxonomy, slug, page, trailingSlash) : categoryPageUrl(listingUrl, settings.segment, slug, page, trailingSlash);
 }
 
 /** One generated route of a category: its value and the page number within the category. */
@@ -121,6 +155,8 @@ export interface CategoryRoutePlan {
   count: number;
   /** Site-relative path without leading or trailing slash, not percent-encoded (an Astro rest parameter). */
   route: string;
+  /** The term, when the field holds a taxonomy. */
+  term?: TaxonomyTerm;
 }
 
 /**
@@ -135,7 +171,8 @@ export function planCategoryRoutes(listingPath: string, settings: CategoryListSe
     const pages = perPage > 0 ? Math.max(1, Math.ceil(value.count / perPage)) : 1;
     for (let page = 1; page <= pages; page++) {
       routes.push({ value: value.value, label: value.label, slug: value.slug, page, count: value.count,
-        route: `${base}${settings.segment}/${value.slug}${page > 1 ? `/page/${page}` : ''}` });
+        route: settings.taxonomy ? termArchiveRoute(settings.taxonomy, value.slug, page) : `${base}${settings.segment}/${value.slug}${page > 1 ? `/page/${page}` : ''}`,
+        ...(value.term ? { term: value.term } : {}) });
     }
   }
   return routes;
@@ -148,7 +185,29 @@ export interface CategoryScope {
   /** The list page's own address. */
   listing_url: string;
   /** The category this route shows; absent on the list page and its archive pages. `count` is its number of records. */
-  current?: { value: string; label: string; slug: string; page: number; count?: number };
+  current?: CategoryCurrent;
+}
+
+/**
+ * The category a category page shows. A term of a taxonomy (render version
+ * 37) adds its archive texts: `heading` (the label when the term has none),
+ * `intro`, `seo_title` and `seo_description` (the intro's first paragraph
+ * when the term has none), so they are part of the route.
+ */
+export interface CategoryCurrent {
+  value: string; label: string; slug: string; page: number; count?: number;
+  term?: { heading: string; intro?: string; seo_title?: string; seo_description?: string };
+}
+
+/** The `current` of a planned category route. */
+export function categoryCurrent(route: CategoryRoutePlan): CategoryCurrent {
+  const current: CategoryCurrent = { value: route.value, label: route.label, slug: route.slug, page: route.page, count: route.count };
+  if (route.term) {
+    const description = termDescription(route.term);
+    current.term = { heading: termHeading(route.term), ...(route.term.intro ? { intro: route.term.intro } : {}),
+      ...(route.term.seo_title ? { seo_title: route.term.seo_title } : {}), ...(description ? { seo_description: description } : {}) };
+  }
+  return current;
 }
 
 /**
@@ -158,7 +217,11 @@ export interface CategoryScope {
  */
 export function categoryBindingValues(scope: CategoryScope): Record<string, unknown> {
   const current = scope.current;
-  return current ? { label: current.label, slug: current.slug, value: current.value, count: current.count ?? 0, page: current.page } : {};
+  if (!current) return {};
+  const values: Record<string, unknown> = { label: current.label, slug: current.slug, value: current.value, count: current.count ?? 0, page: current.page };
+  // A term's archive texts (render version 37); other categories have none.
+  if (current.term) Object.assign(values, { heading: current.term.heading, intro: current.term.intro ?? '', description: current.term.seo_description ?? '' });
+  return values;
 }
 
 /** `{{category.…}}` among other text, as in a heading or an SEO title. */
@@ -182,14 +245,21 @@ export function resolveCategoryTokens(value: string, scope: CategoryScope): stri
  * "<list title>: <category label>", so no two category pages share them; the
  * later pages of a category keep its title, as archive pages keep the list's.
  */
-export function categoryPageMetadata(page: { title?: string; seo_title?: string; seo_description?: string }, scope: CategoryScope): { seo_title?: string; seo_description?: string } {
-  const out: { seo_title?: string; seo_description?: string } = {};
+export function categoryPageMetadata(page: { title?: string; seo_title?: string; seo_description?: string }, scope: CategoryScope): { title?: string; seo_title?: string; seo_description?: string } {
+  const out: { title?: string; seo_title?: string; seo_description?: string } = {};
   const listTitle = page.seo_title && !hasCategoryTokens(page.seo_title) ? page.seo_title : String(page.title ?? '');
   const fallback = scope.current ? `${listTitle}: ${scope.current.label}` : undefined;
   if (hasCategoryTokens(page.seo_title)) out.seo_title = resolveCategoryTokens(page.seo_title, scope) || undefined;
   else if (fallback) out.seo_title = fallback;
   if (hasCategoryTokens(page.seo_description)) out.seo_description = resolveCategoryTokens(page.seo_description, scope) || undefined;
   else if (fallback) out.seo_description = fallback;
+  // A term's archive page: titled by its heading, with its own SEO texts.
+  const term = scope.current?.term;
+  if (term) {
+    out.title = term.heading;
+    if (term.seo_title) out.seo_title = term.seo_title;
+    if (term.seo_description) out.seo_description = term.seo_description;
+  }
   return out;
 }
 
@@ -209,7 +279,7 @@ export function renderCategoryNav(input: {
   const link = (href: string, label: string, isCurrent: boolean) => `<li><a class="tr-list-category${style}" href="${escape(href)}"${isCurrent ? ` aria-current="${current && current.page > 1 ? 'true' : 'page'}"` : ''}>${escape(label)}</a></li>`;
   const links = [
     link(applyTrailingSlash(listingBase(scope.listing_url), input.trailingSlash ?? 'always'), settings.allLabel || interactionText(input.language, 'all'), !current),
-    ...input.values.map(value => link(categoryPageUrl(scope.listing_url, settings.segment, value.slug, 1, input.trailingSlash), value.label, current?.slug === value.slug)),
+    ...input.values.map(value => link(categoryUrl(settings, scope.listing_url, value.slug, 1, input.trailingSlash), value.label, current?.slug === value.slug)),
   ].join('');
   const labelId = `${input.id}-categories`;
   const label = settings.label ? `<span class="tr-list-categories-label" id="${escape(labelId)}">${escape(settings.label)}</span>` : '';
@@ -230,3 +300,10 @@ export const CATEGORY_PAGES_CSS = `
 .tr-list-category:not([class*=" "])[aria-current] { background:var(--color-primary, #1f2937); border-color:var(--color-primary, #1f2937); color:var(--color-on-primary, #fff); }
 .tr-list-category:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
 `.trim();
+
+/** A term's intro above the records of its archive page (render version 37), escaped, one paragraph per blank-line block. */
+export function renderCategoryIntro(scope: CategoryScope | undefined): string {
+  const intro = scope?.current?.term?.intro;
+  const paragraphs = intro ? intro.split(/\n\s*\n/).map(paragraph => paragraph.replace(/\s+/g, ' ').trim()).filter(Boolean) : [];
+  return paragraphs.length ? `<div class="tr-list-category-intro">${paragraphs.map(paragraph => `<p>${escape(paragraph)}</p>`).join('')}</div>` : '';
+}

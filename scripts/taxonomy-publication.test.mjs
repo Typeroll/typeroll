@@ -1,0 +1,143 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { build } from 'esbuild';
+import { projectStaticPublication } from './lib/static-publication.mjs';
+import { publicationBuildHarness } from './lib/publication-build-harness.mjs';
+
+const bundle = await build({ stdin: { contents: "export { CORE_BLOCK_TYPES } from './packages/shared/src/core-blocks.ts';", resolveDir: process.cwd() }, bundle: true, platform: 'node', format: 'esm', write: false });
+const { CORE_BLOCK_TYPES } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'));
+
+const identity = { siteUrl: 'https://example.invalid', coreCommit: 'e'.repeat(40), publishedAt: '2026-12-15T10:00:00Z', noindex: false, coreBlockTypes: CORE_BLOCK_TYPES };
+const page = (id, extra = {}) => ({ id, slug: id, title: `${id[0].toUpperCase()}${id.slice(1)}`, status: 'published', content_mode: 'blocks',
+  blocks: [{ id: `${id}-text`, type: 'core/prose', data: { html: `<p>${id} text</p>` } }], ...extra });
+const article = (id, category, date) => page(id, { content_type: 'news', fields: { category }, date_published: date });
+
+// A news site: the categories are a taxonomy on the articles' select field.
+// Three are converted choices whose ids are the old values ("Sport"), one is
+// new and unused. /news/ lists the articles (two per page) with category
+// pages; an article shows its category in a field list; the header menu
+// lists every category. One article's address is a category's address.
+const TAXONOMY = { archive_path: '/news/{term}/', terms: [
+  { id: 'Sport', label: 'Sports', slug: 'sport', heading: 'All about sport', intro: 'Matches and results.\n\nUpdated daily.', seo_title: 'Sport news' },
+  { id: 'Culture', label: 'Culture', slug: 'culture', seo_description: 'Books, film and music.' },
+  { id: 'economy', label: 'Economy', slug: 'economy' },
+  { id: 'Weather', label: 'Weather', slug: 'storm' },
+] };
+function input(renderVersion, { taxonomy = true, used = true } = {}) {
+  const category = { name: 'category', type: 'select', label: 'Category', options: ['Sport', 'Culture', 'economy', 'Weather'], option_labels: ['Sports', 'Culture', 'Economy', 'Weather'],
+    ...(taxonomy ? { taxonomy: TAXONOMY } : {}) };
+  return {
+    site: { name: 'Example' }, settings: { site_name: 'Example', trailing_slash: 'always', render_version: renderVersion },
+    contentTypes: [{ id: 'news', name: 'news', label_singular: 'Article', label_plural: 'Articles', route_template: '/news/{slug}', template: 'article', fields: [category] }],
+    pageTemplates: [{ id: 'article', label: 'Article', applies_to: 'content_type:news', status: 'published', blocks: [
+      { id: 'article-body', type: 'template_content_slot', data: {} },
+      ...(used ? [{ id: 'article-fields', type: 'core/field_list', data: { fields: [{ field: 'category' }] } }] : []),
+    ] }],
+    pages: [
+      page('home', { path: '/' }),
+      page('news', { blocks: [
+        { id: 'news-heading', type: 'core/heading', data: { text: '{{page.title}}', level: 'h1' } },
+        { id: 'news-list', type: 'core/page_list', data: { content_type: 'news', sort_by: 'title', sort_order: 'asc', paginate: 2, ...(used ? { category_field: 'category' } : {}) } },
+      ] }),
+      article('alpha', 'Sport', '2026-12-01'), article('beta', 'Sport', '2026-12-02'), article('gamma', 'Sport', '2026-12-03'),
+      article('delta', 'Culture', '2026-12-04'), article('storm', 'Weather', '2026-12-05'),
+    ],
+    partials: [{ id: 'header', name: 'Header', kind: 'header', status: 'published', content_mode: 'blocks', blocks: [
+      { id: 'header-nav', type: 'core/navigation_links', data: { source: 'menu', menu: 'main', submenus: 'expanded' } },
+    ] }],
+    menus: [{ id: 'main', name: 'Main', items: [
+      { id: 'news', type: 'page', page_id: 'news', children: used ? [{ id: 'categories', type: 'terms', content_type: 'news', field: 'category' }] : [] },
+    ] }],
+    media: [], forms: [], extensions: [], blockTypes: [], redirects: [],
+  };
+}
+
+const titles = html => [...html.matchAll(/class="block-postcard-title"[^>]*>(?:<a[^>]*>)?<span>(\w+)<\/span>/g)].map(match => match[1]);
+const heading = html => html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/)?.[1].replace(/<[^>]+>/g, '').trim();
+const description = html => html.match(/<meta name="description" content="([^"]*)"/)?.[1];
+const titleOf = html => html.match(/<title>([^<]*)<\/title>/)?.[1];
+const categoryLinks = html => [...(html.match(/<nav class="tr-list-categories"[\s\S]*?<\/nav>/)?.[0] ?? '').matchAll(/href="([^"]+)"[^>]*>([^<]*)</g)].map(match => `${match[2]} ${match[1]}`);
+const menuLinks = html => [...(html.match(/<ul class="block-nav-sub[\s\S]*?<\/ul>/)?.[0] ?? '').matchAll(/href="([^"]+)"[^>]*>([^<]*)</g)].map(match => `${match[2]} ${match[1]}`);
+const fieldLinks = html => [...(html.match(/data-block="field_list"[\s\S]*?<\/section>/)?.[0] ?? '').matchAll(/<a href="([^"]+)">([^<]*)</g)].map(match => `${match[2]} ${match[1]}`);
+
+test('a taxonomy publishes an archive page per term, linked from articles and the menu', async t => {
+  const publication = projectStaticPublication(input(37), identity);
+  const harness = await publicationBuildHarness(publication);
+  t.after(harness.cleanup);
+  const read = route => fs.readFile(path.join(harness.destination, 'dist', route), 'utf8');
+  await harness.run();
+
+  // The list page links every term, in term order, at the taxonomy's address.
+  const news = await read('news/index.html');
+  assert.deepEqual(categoryLinks(news), ['All /news/', 'Sports /news/sport/', 'Culture /news/culture/', 'Economy /news/economy/', 'Weather /news/storm/']);
+  assert.equal(heading(news), 'News');
+
+  // A term's archive page: its heading, intro and SEO texts, paginated under its own address.
+  const sport = await read('news/sport/index.html');
+  assert.deepEqual(titles(sport), ['Alpha', 'Beta']);
+  assert.equal(heading(sport), 'All about sport');
+  assert.equal(titleOf(sport), 'Sport news');
+  assert.equal(description(sport), 'Matches and results.');
+  assert.match(sport, /<div class="tr-list-category-intro"><p>Matches and results\.<\/p><p>Updated daily\.<\/p><\/div>/);
+  assert.match(sport, /<link rel="canonical" href="https:\/\/example.invalid\/news\/sport\/"/);
+  assert.match(sport, /<a href="\/news\/sport\/page\/2\/" rel="next">/);
+  assert.match(sport, /aria-current="page">Sports</);
+  const second = await read('news/sport/page/2/index.html');
+  assert.deepEqual(titles(second), ['Gamma']);
+  assert.equal(heading(second), 'All about sport');
+  await assert.rejects(read('news/sport/page/3/index.html'));
+
+  // Without texts of its own: the label as heading, "<list>: <label>" as title.
+  const culture = await read('news/culture/index.html');
+  assert.equal(heading(culture), 'Culture');
+  assert.equal(titleOf(culture), 'News: Culture');
+  assert.equal(description(culture), 'Books, film and music.');
+  // A term no article has yet still has its page.
+  const economy = await read('news/economy/index.html');
+  assert.deepEqual(titles(economy), []);
+  assert.equal(heading(economy), 'Economy');
+
+  // An article links its category to the archive page, with the term's name.
+  assert.deepEqual(fieldLinks(await read('news/alpha/index.html')), ['Sports /news/sport/']);
+  // The menu lists every term under News.
+  assert.deepEqual(menuLinks(news), ['Sports /news/sport/', 'Culture /news/culture/', 'Economy /news/economy/', 'Weather /news/storm/']);
+
+  // The article at /news/storm/ keeps its address; that term gets no page, which is a warning.
+  assert.match(await read('news/storm/index.html'), /storm text/);
+  const report = JSON.parse(await fs.readFile(path.join(harness.destination, '.publication-work/seo-report.json'), 'utf8'));
+  assert.equal(report.passed, true, JSON.stringify(report.errors));
+  assert.deepEqual(report.warnings.filter(warning => warning.code === 'category_page_address_taken').map(warning => warning.message), [
+    'Category page /news/storm/ of the list on /news/ is not generated: the Page "Storm" (storm) has that address.',
+  ]);
+  const sitemap = await read('sitemap.xml');
+  for (const loc of ['/news/sport/', '/news/sport/page/2/', '/news/culture/', '/news/economy/']) assert.ok(sitemap.includes(`<loc>https://example.invalid${loc}</loc>`), loc);
+
+  // A renamed and re-addressed term: the articles keep their value and
+  // follow; the old archive page is gone and every link points to the new one.
+  const terms = publication.contentTypes.find(type => type.id === 'news').fields[0].taxonomy.terms;
+  Object.assign(terms.find(term => term.id === 'Sport'), { label: 'Sports and games', slug: 'sports' });
+  const warm = await harness.run();
+  assert.ok(warm.report.rendered > 0);
+  await assert.rejects(read('news/sport/index.html'));
+  assert.deepEqual(titles(await read('news/sports/index.html')), ['Alpha', 'Beta']);
+  assert.deepEqual(fieldLinks(await read('news/alpha/index.html')), ['Sports and games /news/sports/']);
+  assert.deepEqual(menuLinks(await read('news/delta/index.html')).slice(0, 1), ['Sports and games /news/sports/']);
+  assert.deepEqual(categoryLinks(await read('news/index.html')).slice(0, 2), ['All /news/', 'Sports and games /news/sports/']);
+});
+
+test('a taxonomy changes nothing until it is used, and nothing before render version 37', async t => {
+  const output = async value => {
+    const harness = await publicationBuildHarness(projectStaticPublication(value, identity));
+    t.after(harness.cleanup);
+    await harness.run(true);
+    return harness.output();
+  };
+  // A field that holds a taxonomy nobody lists, links or puts in a menu renders as the plain choice field.
+  assert.deepEqual(await output(input(37, { used: false })), await output(input(37, { taxonomy: false, used: false })));
+  // Before render version 37 a used taxonomy renders as the plain choice field too.
+  const v36 = await output(input(36));
+  assert.deepEqual(v36, await output(input(36, { taxonomy: false })));
+  assert.deepEqual(Object.keys(v36).filter(name => /^news\/(sport|culture|economy)\//.test(name)), []);
+});
