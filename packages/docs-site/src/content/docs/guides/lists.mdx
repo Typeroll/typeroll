@@ -125,8 +125,12 @@ take the list's `filter_button_style_id`.
   publication shows the warning `category_page_address_taken` with the
   category's address, the list Page and the Page that has the address. The
   warning does not stop publishing.
-- One list per Page has category pages, the first one found, and not a list
-  in a global block or custom block type.
+- One list per Page has category pages, the first one found in the order the
+  Page shows its blocks: the Page's own blocks with its Page template, and the
+  blocks of the global blocks it shows. A list in a global block gives each
+  Page that shows it category pages under that Page's address, and with
+  **Items per page** also its numbered pages. A list inside a custom block
+  type has none.
 
 The list Page's own blocks, SEO title and meta description can name the
 category with `{{category.label}}` (the link text), `{{category.slug}}` (the

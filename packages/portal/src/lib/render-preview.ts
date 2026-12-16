@@ -63,6 +63,7 @@ import {
   withCookieFooterLink,
   settingsForLanguage,
   createPageSource,
+  inlineGlobalBlocks,
   DEFAULT_CONTENT_TYPE,
   contentPagePath,
   resolveContentPage,
@@ -386,8 +387,8 @@ async function renderPreviewDocument(
     const pageBlocks = countBlockH1s(templateBlocks) ? demoteBodyH1s(page.blocks ?? []) : page.blocks ?? [];
     renderCtx.page = { ...renderCtx.page, blocks: pageBlocks };
     // Render version 37: the list with category pages links to them, as on the
-    // published list page (the build generates those pages).
-    const categoryListing = findCategoryListing(templateBlocks.length ? composePageWithTemplate(templateBlocks, pageBlocks) : pageBlocks, blockRegistry, renderVersion, page.id);
+    // published list page (the build generates those pages), also from a global block the page shows.
+    const categoryListing = findCategoryListing(inlineGlobalBlocks(templateBlocks.length ? composePageWithTemplate(templateBlocks, pageBlocks) : pageBlocks, globalBlockSource), blockRegistry, renderVersion, page.id);
     if (categoryListing && renderCtx.pagination) renderCtx.category = { block_id: categoryListing.block_id, listing_url: renderCtx.pagination.base_url };
     // Normalize before deriving the outline so demoted headings retain TOC links.
     renderCtx.page = { ...renderCtx.page, ...pageBodyContext(normalizePageH1s(sanitizeBody(renderBlocks(pageBlocks, {

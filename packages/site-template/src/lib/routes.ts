@@ -1,6 +1,6 @@
 import { selectChangedRoutes } from './publication-route-cache.mjs';
-import { getDerivedDataUrl, getDerived, buildBacklinks, buildMenuPages, buildPageSource, getBuildNow, getSiteFields, getSnippetFiles, getAllPages, getMediaLookup, getSiteSettings, getContentTypes, getBlockTypes, getPageTemplate, getPages, pageForFacet, isHomePage, urlFor } from './content';
-import { queryDerivedSource, siteFieldClockHtml, snippetReceipt, snippetSourceFrom, pageNavigation, buildCoreBlockRegistry, composePageWithTemplate, findPaginatedListing, findCategoryListing, categoryValues, categoryPageMetadata, categoryPageUrl, planCategoryRoutes, facetRoutes, pageBreadcrumbs, pageContentValues } from '@typeroll/shared';
+import { getDerivedDataUrl, getDerived, buildBacklinks, buildMenuPages, buildPageSource, getBuildNow, getSiteFields, getSnippetFiles, getAllPages, getMediaLookup, getSiteSettings, getContentTypes, getBlockTypes, getPageTemplate, getPages, getPartials, pageForFacet, isHomePage, urlFor } from './content';
+import { queryDerivedSource, siteFieldClockHtml, snippetReceipt, snippetSourceFrom, pageNavigation, buildCoreBlockRegistry, composePageWithTemplate, findPaginatedListing, findCategoryListing, globalBlockSourceFromPartials, inlineGlobalBlocks, CATEGORY_PAGES_RENDER_VERSION, resolveRenderVersion, categoryValues, categoryPageMetadata, categoryPageUrl, planCategoryRoutes, facetRoutes, pageBreadcrumbs, pageContentValues } from '@typeroll/shared';
 import type { Block, CategoryListing, CategoryScope, FacetRoute, Page } from '@typeroll/shared';
 
 // A taxonomy page IS a page — synthetic Page doc, optional PageTemplate,
@@ -39,6 +39,10 @@ export async function getSiteRoutes() {
   // Render version 37: Pages whose list generates category pages, planned
   // after every other route so a Page or an existing generated route wins.
   const categoryListings: Array<{ page: Page; listing: CategoryListing; scope: CategoryScope; ownRoute?: { props: PageProps } }> = [];
+  // From render version 37 the list may also sit in a global block the Page
+  // (or its template) shows; earlier versions never read global blocks here.
+  const globalBlocks = resolveRenderVersion(routeSettings.render_version) >= CATEGORY_PAGES_RENDER_VERSION
+    ? globalBlockSourceFromPartials((await getPartials()).freeBlocks) : undefined;
   for (const page of pages) {
     if (page.content_mode !== 'blocks' || !page.blocks?.length) continue;
     let effectiveBlocks: Block[] = page.blocks;
@@ -46,7 +50,8 @@ export async function getSiteRoutes() {
       const tpl = await getPageTemplate(page.template);
       if (tpl?.blocks?.length) effectiveBlocks = composePageWithTemplate(tpl.blocks, page.blocks);
     }
-    const categoryListing = findCategoryListing(effectiveBlocks, archiveRegistry, routeSettings.render_version, page.id);
+    const shownBlocks = inlineGlobalBlocks(effectiveBlocks, globalBlocks);
+    const categoryListing = findCategoryListing(shownBlocks, archiveRegistry, routeSettings.render_version, page.id);
     let categoryScope: CategoryScope | undefined;
     if (categoryListing) {
       const own = urlFor(page, routeSettings.trailing_slash);
@@ -58,7 +63,10 @@ export async function getSiteRoutes() {
       const metadata = categoryPageMetadata(page, categoryScope);
       if (ownRoute) Object.assign(ownRoute.props, { category: categoryScope, ...(Object.keys(metadata).length ? { page: { ...page, ...metadata } } : {}) });
     }
-    const listing = findPaginatedListing(effectiveBlocks, archiveRegistry, routeSettings.render_version);
+    // A paginated list with category pages in a global block gets its list
+    // page's archive pages too, which its pager links to.
+    const listing = findPaginatedListing(effectiveBlocks, archiveRegistry, routeSettings.render_version)
+      ?? (categoryListing && categoryListing.per_page > 0 && shownBlocks !== effectiveBlocks ? findPaginatedListing(shownBlocks, archiveRegistry, routeSettings.render_version) : null);
     if (!listing) continue;
     const total = archiveSource({
       content_type: listing.content_type,

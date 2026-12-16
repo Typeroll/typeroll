@@ -80,6 +80,35 @@ export function withGlobalBlockContent(blocks: Block[], source: GlobalBlockSourc
   return out;
 }
 
+/**
+ * The tree with each `core/global_block` reference replaced, in place, by the
+ * blocks of the global block it renders (transitively, with the renderer's
+ * depth limit and cycle check), so a search in tree order finds a block inside
+ * a global block where the page shows it. A reference that renders nothing or
+ * only HTML is left as it is. Used to find the list that generates category
+ * pages (render version 37).
+ */
+export function inlineGlobalBlocks(blocks: Block[], source: GlobalBlockSource | undefined, stack: readonly string[] = []): Block[] {
+  if (!source) return blocks;
+  let changed = false;
+  const out = blocks.flatMap((block): Block[] => {
+    if (!block || typeof block !== 'object') return [block];
+    if (block.type === GLOBAL_BLOCK_TYPE_ID) {
+      const id = String(block.data?.global_block_id ?? '').trim();
+      const content = id && !stack.includes(id) && stack.length < GLOBAL_BLOCK_MAX_DEPTH ? source(id)?.blocks : undefined;
+      if (!content?.length) return [block];
+      changed = true;
+      return inlineGlobalBlocks(content, source, [...stack, id]);
+    }
+    const children = block.children ? inlineGlobalBlocks(block.children, source, stack) : undefined;
+    const slots = block.slots?.map(slot => inlineGlobalBlocks(slot, source, stack));
+    if (children === block.children && (!slots || slots.every((slot, index) => slot === block.slots![index]))) return [block];
+    changed = true;
+    return [{ ...block, ...(children ? { children } : {}), ...(slots ? { slots } : {}) }];
+  });
+  return changed ? out : blocks;
+}
+
 function newBlockId(): string {
   return `blk_${globalThis.crypto.randomUUID().slice(0, 12)}`;
 }
