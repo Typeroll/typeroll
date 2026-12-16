@@ -25,7 +25,7 @@ import { cacheSummary, forecastSummary } from '../lib/publishing/cache-summary';
 import { startPublication } from './startPublication';
 import { customerDeployError, customerDeployWarnings, customerPhase, customerPlanNote, customerQueueNotice, customerVerificationNotice } from '../lib/publishing/customer-messages';
 import { DeployErrorView, VerificationNoticeView } from './DeployErrorView';
-import { UPLOAD_MISMATCH_TEXT, UPLOAD_RETRY_TEXT, uploadMismatch, uploadRecoveryText, uploadedPartsText, useUploadRetry } from './useUploadRetry';
+import { NO_PUBLISH_TEXT, RETRY_LABEL, RETRY_TITLE, UPLOAD_MISMATCH_TEXT, UPLOAD_RETRY_TEXT, VERIFICATION_RETRY_TEXT, uploadMismatch, uploadRecoveryText, uploadedPartsText, usePublicationRetry } from './publicationRetry';
 import { PublicationLinkWarnings } from './PublicationLinkWarnings';
 
 export interface StatusOption {
@@ -316,8 +316,11 @@ export default function PublishMenu({
   const [deployErr, setDeployErr] = useState<string | null>(null);
   const { setup: publishingSetup, error: setupError, refresh: refreshSetup } = usePublishingReadiness(siteId, open);
   const { job, setJob, watch, canPublish } = useDeployProgress(siteId, setDeployErr, undefined, !hasUnsaved && !saving);
-  const upload = useUploadRetry(siteId, job, setJob, watch, setDeployErr);
-  const uploadRetry = upload.available && canPublish === true;
+  // Publishing and its retries need `publish` (can_publish), as on the site overview.
+  const mayPublish = canPublish !== false;
+  const retrying = usePublicationRetry(siteId, job, setJob, watch, setDeployErr);
+  const retry = canPublish === true ? retrying.kind : null;
+  const uploadRetry = retry === 'upload';
   const uploadRecovery = uploadRecoveryText(job);
   const busy = job?.status === 'queued' || job?.status === 'running';
   const ranHere = useRef(false);
@@ -386,7 +389,8 @@ export default function PublishMenu({
   }
 
   const deployState = deployButtonState({ job, changes, lastDeployedAt, ranHere: ranHere.current });
-  const deployLabel = deployState.label;
+  // After a refused retry the one action left is a normal publication.
+  const deployLabel = retrying.refusal ? 'Publish again' : deployState.label;
   const notice = busy ? customerVerificationNotice(job, siteId) : null;
   const neverDeployed = changes ? changes.never_deployed : !lastDeployedAt;
 
@@ -601,8 +605,9 @@ export default function PublishMenu({
           </div>
           </div>
           <div className="pmenu__section pmenu__deploy-footer">
-            <div className="pmenu__setup"><PublishingRequirements setup={publishingSetup} error={setupError} retry={() => { void refreshSetup(); }} /></div>
-            <div className="pmenu__actions">
+            {!mayPublish && <p className="pmenu__hint">{NO_PUBLISH_TEXT}</p>}
+            {mayPublish && <div className="pmenu__setup"><PublishingRequirements setup={publishingSetup} error={setupError} retry={() => { void refreshSetup(); }} /></div>}
+            {mayPublish && <div className="pmenu__actions">
               <button
                 type="button"
                 className="pmenu__btn pmenu__btn--primary"
@@ -612,18 +617,18 @@ export default function PublishMenu({
               >
                 {!busy && publishingSetup?.ready !== true ? (publishingSetup ? 'Publishing setup required' : 'Checking setup…') : deployLabel}
               </button>
-              {uploadRetry && (
-                <button type="button" className="pmenu__btn pmenu__btn--ghost" onClick={() => void upload.retry()} title="Upload the same built site again. Nothing is rebuilt.">
-                  Retry upload
+              {retry && (
+                <button type="button" className="pmenu__btn pmenu__btn--ghost" onClick={() => void retrying.retry(retry)} title={RETRY_TITLE[retry]}>
+                  {RETRY_LABEL[retry]}
                 </button>
               )}
-            </div>
+            </div>}
             {busy && uploadRecovery && <p className="pmenu__hint" role="status">{uploadRecovery}</p>}
-            {upload.refusal ? (
-              <div className="pmenu__error" role="alert"><p className="pmenu__hint pmenu__hint--error">{upload.refusal}</p></div>
-            ) : deployErr && (uploadRetry || uploadMismatch(job)) ? (
+            {retrying.refusal ? (
+              <div className="pmenu__error" role="alert"><p className="pmenu__hint pmenu__hint--error">{retrying.refusal}</p></div>
+            ) : deployErr && (retry || (mayPublish && uploadMismatch(job))) ? (
               <div className="pmenu__error" role="alert">
-                <p className="pmenu__hint pmenu__hint--error">{uploadRetry ? UPLOAD_RETRY_TEXT : UPLOAD_MISMATCH_TEXT}</p>
+                <p className="pmenu__hint pmenu__hint--error">{retry === 'upload' ? UPLOAD_RETRY_TEXT : retry === 'verification' ? VERIFICATION_RETRY_TEXT : UPLOAD_MISMATCH_TEXT}</p>
                 {uploadRetry && uploadedPartsText(job) && <p className="pmenu__hint">{uploadedPartsText(job)}</p>}
                 <details className="pmenu__hint"><summary>Technical details</summary><p>{deployErr}</p></details>
               </div>

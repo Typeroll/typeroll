@@ -3,7 +3,8 @@ import AppLayout from '../../../../../layouts/AppLayout.astro';
 import type { Site } from '@typeroll/shared';
 import { workflows as registry } from '../../../../../lib/workflows/registry';
 import { loadSiteContext } from '../../../../../lib/access';
-import { listSiteWorkflows } from '../../../../../lib/workflows/service';
+import { listSiteWorkflows, workflowStartRefusal } from '../../../../../lib/workflows/service';
+import { canPublishSite } from '../../../../../lib/site-authority';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -14,6 +15,8 @@ const siteId = site.id;
 // from its saved progress, or shows as failed (workflow_interrupted) once
 // resuming keeps failing, rather than running for ever.
 const recent = await listSiteWorkflows(orgId, siteId, 20);
+// Rebuild & deploy publishes: offered only to people who may publish (the start route refuses everyone else).
+const available = Object.entries(registry).filter(([type]) => type !== 'rebuild_deploy' || !workflowStartRefusal('rebuild_deploy', ctx.permission, canPublishSite(ctx)));
 ---
 <AppLayout title={`Workflows — ${site.name}`} siteId={siteId}>
   <div class="app-header">
@@ -22,7 +25,7 @@ const recent = await listSiteWorkflows(orgId, siteId, 20);
 
   <h2 style="font-size: 1rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--color-text-muted); margin-bottom: 0.75rem;">Available workflows</h2>
   <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem; margin-bottom: 2.5rem;">
-    {Object.entries(registry).map(([type, def]) => (
+    {available.map(([type, def]) => (
       <a href={`/app/sites/${siteId}/workflows/new?type=${type}`} class="card" style="text-decoration: none;">
         <h3 style="font-size: 1rem;">{def.label}</h3>
         <p class="muted text-sm" style="margin-top: 0.5rem;">{def.description}</p>

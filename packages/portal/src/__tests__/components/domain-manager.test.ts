@@ -51,3 +51,21 @@ it('keeps the CNAME instructions when the server reports no records', async () =
   expect(text).toContain('CNAME  shop  →  customers.example-sites.test');
   expect(text).not.toContain('DNS error');
 });
+
+it('sets a domain without publishing for a person who may not publish', async () => {
+  const bodies: unknown[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => { if (init?.method === 'POST') bodies.push(JSON.parse(String(init.body))); return reply({ domain: null }); }));
+  root = createRoot(container);
+  act(() => root!.render(createElement(DomainManager, { siteId: 'bakery', canPublish: false })));
+  await flush();
+  expect(container.querySelector('input[type="checkbox"]')).toBeNull();
+  expect(container.textContent).toContain('The domain is set without publishing.');
+  const input = container.querySelector('input[type="text"], input:not([type])') as HTMLInputElement;
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+  act(() => { setValue.call(input, 'shop.example.com'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  const submit = [...container.querySelectorAll('button')].find(button => button.textContent === 'Use this domain')!;
+  expect(submit).toBeTruthy();
+  await act(async () => { submit.click(); });
+  await flush();
+  expect(bodies).toEqual([{ hostname: 'shop.example.com', prefer: 'apex', auto_deploy: false }]);
+});

@@ -11,6 +11,8 @@ export interface DeployProgress {
     queue?: { state: 'waiting_for_provider' | 'waiting_for_other_builds' | 'waiting_for_build_agent'; message: string; queued_for_seconds: number; provider: 'cloudflare' | 'github' } | null;
     /** The built site kept for an upload retry (lib/builds/public-progress.ts uploadRecovery). */
     upload_recovery?: UploadRecovery | null } | null;
+  /** A job list entry's kept built site (GET /deploy), before the job is polled. */
+  upload_recovery?: UploadRecovery | null;
   render_report?: DeployJob['render_report'];
   seo_report?: DeployJob['seo_report'];
   warnings?: DeployJob['warnings'];

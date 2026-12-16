@@ -14,7 +14,7 @@ import { runnerRequest } from '../../lib/builds/runner-http';
 import { uploadArtifactPointerPath, releaseReplacedUploadArtifact } from '../../lib/builds/upload-artifact';
 import { failureRetry, retryPublicationUpload } from '../../lib/publishing/upload-retry';
 import { refreshBuildFailure } from '../../lib/builds/failure-status';
-import { uploadRecovery } from '../../lib/builds/public-progress';
+import { uploadRecovery, withUploadRecovery } from '../../lib/builds/public-progress';
 import { encodeSource, encodeArtifact, sha256, outputDigest, BUILD_PROTOCOL, BUILD_RUNTIME } from '../../lib/builds/contract.mjs';
 import { DIRECT_RECEIPT, uploadArtifactIndex } from '../../lib/builds/direct-upload.mjs';
 
@@ -208,6 +208,9 @@ it('job.failure names the upload retry, and retry_publication_upload queues the 
   const job = await refreshBuildFailure(org, 'site', { ...(await getStore().getDoc<any>(paths.deploy(org, 'site', 'job'))), id: 'job' });
   expect(job.status).toBe('failed');
   expect(job.failure?.retry).toMatchObject({ without_build: true, action: 'retry_publication_upload', scope: 'upload', body: { retry_upload_job_id: 'job' } });
+  // A job list (GET /api/sites/{site}/deploy) carries the kept site's part count before the job is polled.
+  expect((await withUploadRecovery(org, 'site', job)).upload_recovery).toMatchObject({ kept: true, parts: 2, uploading_again: false });
+  expect((await withUploadRecovery(org, 'site', { ...job, failure: { stage: 'building', code: 'other' } })).upload_recovery).toBeUndefined();
 
   const result = await retryPublicationUpload(org, 'site', 'job', 'main');
   expect(result).toMatchObject({ job_id: 'job', upload_only: true, publication_id: publicationId, parts: 2 });

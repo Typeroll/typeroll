@@ -1,5 +1,5 @@
 import { canRetryVerification } from './verificationStatus';
-import { canRetryUpload, UPLOAD_RETRY_PHASE } from './useUploadRetry';
+import { canRetryUpload, UPLOAD_RETRY_PHASE } from './publicationRetry';
 /**
  * Dashboard-level summary of what's not yet on the live site.
  *

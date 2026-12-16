@@ -7,10 +7,18 @@
  * words, runner, compression and warning text stay under "Technical details".
  * The list reloads while a publication in it runs and when the deploy button
  * on the same page reports a change (DEPLOY_JOB_EVENT).
+ *
+ * The latest publication of the selected version offers the retry without a
+ * build it allows (Retry upload or Retry verification) to people who may
+ * publish (can_publish), like the deploy button; the deploy button then
+ * follows the retried job (DEPLOY_RETRY_EVENT). Older failures are history:
+ * a newer publication replaced them, so the server would refuse a retry.
  */
 import { useEffect, useRef, useState } from 'react';
 import type { DeployJob } from '@typeroll/shared';
 import { BuildFailureDetails } from './BuildFailureDetails';
+import { DEPLOY_RETRY_EVENT, RETRY_LABEL, RETRY_TITLE, UPLOAD_RETRY_PHASE, VERIFICATION_RETRY_PHASE, requestPublicationRetry, retryKind, uploadedPartsText, type RetryKind } from './publicationRetry';
+import type { DeployProgress } from './useDeployProgress';
 import { customerDeployError, customerDeployWarnings, customerJobStatus, customerJobTarget, customerPhase, customerTriggeredBy, publishingSettingsHref } from '../lib/publishing/customer-messages';
 
 /** Dispatched on window when a publication starts, changes phase or finishes on this page. */
@@ -82,6 +90,21 @@ export default function DeployHistory({ siteId }: Props) {
   const [err, setErr] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const latest = useRef<DeployJob[] | null>(null);
+  const [retryable, setRetryable] = useState<{ jobId: string | null; canPublish: boolean }>({ jobId: null, canPublish: false });
+  const [retries, setRetries] = useState<Record<string, { busy?: boolean; message?: string; refused?: boolean }>>({});
+
+  async function retry(job: DeployJob, kind: RetryKind) {
+    if (retries[job.id]?.busy) return;
+    setRetries(current => ({ ...current, [job.id]: { busy: true } }));
+    const outcome = await requestPublicationRetry(siteId, job.id, kind);
+    if ('jobId' in outcome) {
+      setRetries(current => ({ ...current, [job.id]: {} }));
+      window.dispatchEvent(new CustomEvent(DEPLOY_RETRY_EVENT, { detail: { id: outcome.jobId, phase: kind === 'upload' ? UPLOAD_RETRY_PHASE : VERIFICATION_RETRY_PHASE } }));
+      setRevision(value => value + 1);
+      return;
+    }
+    setRetries(current => ({ ...current, [job.id]: 'refused' in outcome ? { message: outcome.refused, refused: true } : { message: outcome.error } }));
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -94,6 +117,7 @@ export default function DeployHistory({ siteId }: Props) {
         if (!res.ok) throw new Error(data.error ?? 'Failed to load history');
         latest.current = data.jobs ?? [];
         setJobs(latest.current);
+        setRetryable({ jobId: data.latest_job?.id ?? null, canPublish: data.can_publish === true });
         setErr(null);
       } catch (e) {
         if (controller.signal.aborted) return;
@@ -140,6 +164,10 @@ export default function DeployHistory({ siteId }: Props) {
         const runner = runnerLine(j);
         const compression = j.transport_compression ? { note: compressionNote(j.transport_compression), technical: compressionTechnical(j.transport_compression) } : null;
         const error = j.error ? customerDeployError(j, j.error, siteId) : null;
+        const progress = j as unknown as DeployProgress;
+        const kind = retryable.canPublish && j.id === retryable.jobId ? retryKind(progress) : null;
+        const retryState = retries[j.id];
+        const parts = kind === 'upload' ? uploadedPartsText(progress) : null;
         const technical = [`${j.status}${j.environment ? ` · ${j.environment}` : ''}${j.phase ? ` · ${j.phase}` : ''}`,
           ...(j.error && error?.text !== j.error ? [`Error: ${j.error}`] : []), ...warnings.technical.map(warning => `Warning: ${warning}`)];
         return (
@@ -158,6 +186,13 @@ export default function DeployHistory({ siteId }: Props) {
               </div>
               {/* History, not news: no alert role, so a list that loads never interrupts a screen reader. The banner above reports the latest failure. */}
               {error && <div className="text-sm dh__error">{error.text}{error.href && <> <a href={error.href}>{error.hrefLabel ?? 'Open Publishing settings'}</a></>}</div>}
+              {parts && <div className="muted text-sm">{parts}</div>}
+              {kind && !retryState?.refused && (
+                <div className="dh__actions">
+                  <button type="button" className="btn btn--secondary btn--sm" disabled={retryState?.busy} onClick={() => void retry(j, kind)} title={RETRY_TITLE[kind]}>{RETRY_LABEL[kind]}</button>
+                </div>
+              )}
+              {retryState?.message && <div className="text-sm dh__error" role="alert">{retryState.message}</div>}
               {j.status === 'failed' && <BuildFailureDetails failure={j.failure} />}
               {compression?.note && (
                 <div className="text-sm dh__note">
@@ -202,6 +237,7 @@ export default function DeployHistory({ siteId }: Props) {
         .dh__error a { color: inherit; text-decoration: underline; }
         .dh__note { color: #b7791f; margin-top: 2px; }
         .dh__note a { color: inherit; text-decoration: underline; }
+        .dh__actions { margin-top: 4px; }
         .dh__technical { margin-top: 4px; color: var(--color-text-muted); }
         .dh__technical summary { cursor: pointer; }
         .dh__technical div { margin-top: 2px; }

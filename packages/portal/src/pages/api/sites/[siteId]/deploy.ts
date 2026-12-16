@@ -29,6 +29,7 @@ import { isArchivedSite, paths } from '@typeroll/shared';
 import type { DeployEnvironment, DeployJob } from '@typeroll/shared';
 import { refreshDeploymentAvailability } from '../../../../lib/deploy/availability';
 import { publishingReadiness } from '../../../../lib/publishing/readiness';
+import { withUploadRecovery } from '../../../../lib/builds/public-progress';
 
 export const POST: APIRoute = async ({ cookies, params, request, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -149,12 +150,12 @@ export const GET: APIRoute = async ({ cookies, params, locals }) => {
   const sorted = all
     .sort((a, b) => (b.started_at ?? '').localeCompare(a.started_at ?? ''))
     .slice(0, 20);
-  const jobs = await Promise.all(sorted.map(job => refreshDeploymentAvailability(owner_org_id, site.id, job)));
+  const jobs = await Promise.all(sorted.map(async job => withUploadRecovery(owner_org_id, site.id, await refreshDeploymentAvailability(owner_org_id, site.id, job))));
   // Return a job that completed during this request too: the already-rendered
   // page may still have hidden links and must refresh once to show them.
   const resumed = all.find(job => job.version_id === versionId && !isDomainPreparation(job) && ['queued', 'running'].includes(job.status));
   const latest = all.find(job => job.version_id === versionId && !isDomainPreparation(job));
-  const latestJob = latest ? jobs.find(job => job.id === latest.id) ?? await refreshDeploymentAvailability(owner_org_id, site.id, latest) : null;
+  const latestJob = latest ? jobs.find(job => job.id === latest.id) ?? await withUploadRecovery(owner_org_id, site.id, await refreshDeploymentAvailability(owner_org_id, site.id, latest)) : null;
   const activeJob = resumed ? jobs.find(job => job.id === resumed.id) ?? (resumed.id === latestJob?.id ? latestJob : await refreshDeploymentAvailability(owner_org_id, site.id, resumed)) : null;
   // Whether this person may publish (and so retry), with the same rule as POST; the UI hides actions it would refuse.
   const canPublish = canPublishSite(guard.value) && !isArchivedSite(site);

@@ -24,7 +24,7 @@ import { startPublication } from './startPublication';
 import { customerDeployError, customerPhase, customerQueueNotice, customerVerificationNotice } from '../lib/publishing/customer-messages';
 import { DeployErrorView, VerificationNoticeView } from './DeployErrorView';
 import { DEPLOY_JOB_EVENT } from './DeployHistory';
-import { UPLOAD_MISMATCH_TEXT, UPLOAD_RETRY_TEXT, uploadMismatch, uploadRecoveryText, uploadedPartsText, useUploadRetry } from './useUploadRetry';
+import { DEPLOY_RETRY_EVENT, NO_PUBLISH_TEXT, RETRY_LABEL, RETRY_TITLE, UPLOAD_MISMATCH_TEXT, UPLOAD_RETRY_TEXT, VERIFICATION_RETRY_TEXT, uploadMismatch, uploadRecoveryText, uploadedPartsText, usePublicationRetry } from './publicationRetry';
 
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 export type PublishStatus = 'draft' | 'review' | 'unlisted' | 'published' | string;
@@ -103,11 +103,24 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
   const { setup, error: setupError, refresh } = usePublishingReadiness(siteId);
   const [err, setErr] = useState<string | null>(null);
   const { job, setJob, watch, canPublish } = useDeployProgress(siteId, setErr, onDeployed);
-  // Retry upload needs `publish`, like every publication; hidden until the server says this person holds it.
-  const upload = useUploadRetry(siteId, job, setJob, watch, setErr);
-  const uploadRetry = upload.available && canPublish === true;
+  // Publishing and its retries need `publish` (can_publish). A retry is offered only once the server says
+  // this person holds it; the deploy button is hidden once it says they do not.
+  const mayPublish = canPublish !== false;
+  const retrying = usePublicationRetry(siteId, job, setJob, watch, setErr);
+  const retry = canPublish === true ? retrying.kind : null;
+  const uploadRetry = retry === 'upload';
 
   useEffect(() => { onProgress?.(job); }, [job, onProgress]);
+  // A retry started in Recent deploys: follow that job here, like one started from this button.
+  useEffect(() => {
+    const follow = (event: Event) => {
+      const detail = (event as CustomEvent<{ id?: string; phase?: string }>).detail;
+      if (!detail?.id) return;
+      setErr(null); setJob({ id: detail.id, status: 'running', phase: detail.phase }); watch(detail.id);
+    };
+    window.addEventListener(DEPLOY_RETRY_EVENT, follow);
+    return () => window.removeEventListener(DEPLOY_RETRY_EVENT, follow);
+  }, [setJob, watch]);
   // Recent deploys on the same page follows the publication this button watches.
   useEffect(() => {
     if (job?.status) window.dispatchEvent(new CustomEvent(DEPLOY_JOB_EVENT, { detail: { id: job.id, status: job.status, phase: job.phase } }));
@@ -145,18 +158,6 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
     }
   }
 
-  async function retryVerification() {
-    if (!job?.id || busy) return;
-    const prior = job;
-    setErr(null); setJob({ ...job, status: 'running', phase: 'retrying public verification' });
-    try {
-      const response = await fetch(`/api/sites/${siteId}/deploy`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ retry_verification_job_id: prior.id }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error ?? 'Could not retry verification');
-      watch(data.job_id);
-    } catch (error) { setJob(prior); setErr(error instanceof Error ? error.message : 'Could not retry verification'); }
-  }
-
   const label = (() => {
     if (staticPreview && (!job || job.status === 'succeeded' && !upToDate)) return 'Build static preview';
     if (!job) return pendingDeploy ? 'Deploy →' : 'Redeploy';
@@ -172,7 +173,7 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
 
   return (
     <>
-      <div className="deploy-control__buttons">
+      {mayPublish && !retrying.refusal && <div className="deploy-control__buttons">
         <button
           type="button"
           className={!staticPreview && pendingDeploy && (!job || (job.status === 'succeeded' && !upToDate)) ? 'btn btn--sm' : 'btn btn--secondary btn--sm'}
@@ -182,31 +183,32 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
         >
           {!busy && setup?.ready !== true ? (setup ? 'Publishing setup required' : 'Checking setup…') : label}
         </button>
-        {canRetryVerification(job) && <button type="button" className="btn btn--secondary btn--sm" onClick={() => retryVerification()} title="Check the same published files again. No rebuild, upload or DNS change.">Retry verification</button>}
-        {uploadRetry && <button type="button" className="btn btn--sm" onClick={() => void upload.retry()} title="Upload the same built site again. Nothing is rebuilt.">Retry upload</button>}
-      </div>
+        {retry && <button type="button" className={retry === 'upload' ? 'btn btn--sm' : 'btn btn--secondary btn--sm'} onClick={() => void retrying.retry(retry)} title={RETRY_TITLE[retry]}>{RETRY_LABEL[retry]}</button>}
+      </div>}
       <div className="deploy-control__details">
         {notice && <VerificationNoticeView notice={notice} className="text-sm" />}
         {queued && <span role="status" className="text-sm">{queued}</span>}
         {job?.render_report && <span role="status" className="text-sm">{job.render_report.rendered} pages rebuilt · {job.render_report.reused} reused</span>}
         {job?.phase === 'distributing' && <span role="status" className="text-sm">Distributing… The link will appear automatically when ready.</span>}
         {busy && uploadRecovery && <span role="status" className="text-sm">{uploadRecovery}</span>}
-        <PublishingRequirements setup={setup} error={setupError} retry={() => { void refresh(); }} />
-        {upload.refusal && setup?.ready && (
+        {mayPublish && <PublishingRequirements setup={setup} error={setupError} retry={() => { void refresh(); }} />}
+        {!mayPublish && <span className="muted text-sm">{NO_PUBLISH_TEXT}</span>}
+        {/* A refused retry leaves one action: publish again (the deploy button is hidden meanwhile). */}
+        {retrying.refusal && (
           <div className="deploy-error text-sm" role="alert">
-            <p>{upload.refusal}</p>
-            {canPublish && <p><button type="button" className="btn btn--secondary btn--sm" onClick={go}>Publish again</button></p>}
+            <p>{retrying.refusal}</p>
+            {mayPublish && <p><button type="button" className="btn btn--sm" onClick={go} disabled={setup?.ready !== true}>Publish again</button></p>}
           </div>
         )}
-        {err && setup?.ready && !upload.refusal && (uploadRetry || uploadMismatch(job) ? (
+        {err && setup?.ready && !retrying.refusal && (uploadRetry || (mayPublish && uploadMismatch(job)) ? (
           <div className="deploy-error text-sm" role="alert">
             <p>{uploadRetry ? UPLOAD_RETRY_TEXT : UPLOAD_MISMATCH_TEXT}</p>
             {uploadRetry && uploadedPartsText(job) && <p className="muted">{uploadedPartsText(job)}</p>}
             <details><summary>Technical details</summary><p>{err}</p></details>
           </div>
-        ) : verificationFailed ? (
+        ) : verificationFailed && retry === 'verification' ? (
           <div className="deploy-error text-sm" role="alert">
-            <p>The files have been published, but the final checks have not passed. Retry verification without rebuilding.</p>
+            <p>{VERIFICATION_RETRY_TEXT}</p>
             <details><summary>Technical details</summary><p>{err}</p></details>
           </div>
         ) : <DeployErrorView error={customerDeployError(job, err, siteId)} className="deploy-error text-sm" />)}
