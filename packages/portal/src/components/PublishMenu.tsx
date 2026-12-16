@@ -326,6 +326,17 @@ export default function PublishMenu({
   const ranHere = useRef(false);
   if (busy) ranHere.current = true;
 
+  // Above 1000 px the panel hangs below the trigger; its height is capped to the space under it
+  // (--pmenu-top), so long setup notices or warnings scroll inside and the deploy buttons stay on screen.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!open || !root) return;
+    const place = () => root.style.setProperty('--pmenu-top', `${Math.max(0, Math.ceil(root.getBoundingClientRect().bottom + 6))}px`);
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [open]);
+
   const pending = isPendingDeploy(pubStatus, docUpdatedAt, lastDeployedAt);
   const attention = (hasUnsaved && !saveInToolbar) || pending;
 
@@ -749,6 +760,13 @@ export default function PublishMenu({
         .pmenu__technical { display: block; margin-top: 2px; font-size: 0.75rem; overflow-wrap: anywhere; }
         .pmenu__detail { grid-column: 2; font-size: 0.75rem; color: #a1a1aa; overflow-wrap: anywhere; }
         .pmenu__by { display: block; margin-top: 2px; }
+        @media (min-width: 1001px) {
+          .pmenu__panel { display: flex; flex-direction: column; max-height: calc(100dvh - var(--pmenu-top, 64px) - 12px); overflow: hidden; }
+          .pmenu__body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+          .pmenu__deploy-footer { flex-shrink: 0; }
+          /* Long setup notices and errors in the footer scroll on their own, above the deploy buttons. */
+          .pmenu__setup, .pmenu__error { max-height: 30dvh; overflow-y: auto; overscroll-behavior: contain; }
+        }
         @media (max-width: 1000px) {
           .pmenu__trigger { min-height: 44px; white-space: nowrap; }
           .pmenu__panel { position: fixed; top: max(12px, env(safe-area-inset-top)); right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); width: min(360px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); display: flex; flex-direction: column; overflow: hidden; }

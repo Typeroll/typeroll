@@ -37,8 +37,6 @@ async function stubFailedPublication(page: Page, job: object, onPost: (body: unk
       await route.fulfill({ response, json: { ...await response.json(), jobs: [job], active_job: null, latest_job: job } });
     } catch { /* The page closed. */ }
   });
-  // A site whose publishing is set up has no plan blockers; the fixture site's real ones would fill the Publish menu.
-  await page.route(`**/api/sites/${SITE}/publication-plan`, route => route.fulfill({ status: 404, json: {} }));
 }
 const shot = (page: Page, name: string) => page.screenshot({ path: `${SCREENSHOTS}/${name}.png` });
 
@@ -133,11 +131,36 @@ for (const width of [390, 1280]) test(`the editor Publish menu offers Retry veri
   const footer = page.locator('.pmenu__deploy-footer');
   await expect(footer).toContainText('The files have been published, but the final checks have not passed. Retry verification without rebuilding.');
   const retry = footer.getByRole('button', { name: 'Retry verification', exact: true });
-  await retry.scrollIntoViewIfNeeded();
+  // The fixture site's real publication plan (not stubbed) fills the menu; the footer stays on screen without scrolling.
   await expect(retry).toBeInViewport({ ratio: 1 });
   await shot(page, `publish-menu-retry-verification-${width}`);
   await retry.click();
   await expect.poll(() => bodies).toEqual([{ retry_verification_job_id: verificationFailed.id }]);
+});
+
+// The fixture site's real publication plan lists many warnings (not stubbed). Above 1000 px the
+// Publish menu caps its height to the space below the trigger and scrolls inside, so the deploy
+// buttons stay reachable; the panel never runs past the bottom of the window.
+for (const height of [900, 640]) test(`the Publish menu keeps its deploy buttons on screen with a long warnings list at 1280x${height}`, async ({ page }) => {
+  await authenticatePersona(page, 'owner');
+  await stubPublishingReady(page, SITE);
+  await page.setViewportSize({ width: 1280, height });
+  const plan = page.waitForResponse(response => response.url().includes(`/api/sites/${SITE}/publication-plan`) && response.ok());
+  await gotoReady(page, `/app/sites/${SITE}/pages/home`);
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await plan;
+  const panel = page.locator('.pmenu__panel');
+  const body = panel.locator('.pmenu__body');
+  // The warnings are long enough to need scrolling: the body scrolls inside the panel.
+  await expect.poll(() => body.evaluate(element => element.scrollHeight > element.clientHeight + 40)).toBe(true);
+  const box = await panel.boundingBox();
+  expect(box && box.y + box.height).toBeLessThanOrEqual(height);
+  const deploy = panel.locator('.pmenu__deploy-footer .pmenu__btn--primary');
+  await expect(deploy).toBeInViewport({ ratio: 1 });
+  await shot(page, `publish-menu-long-warnings-1280x${height}`);
+  // The list itself still reads to its end inside the panel.
+  await body.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await expect(deploy).toBeInViewport({ ratio: 1 });
 });
 
 test('offers no publishing to a person who may not publish', async ({ page }) => {
