@@ -6,7 +6,7 @@ description: Keep the categories or tags of news, blog posts or products in one 
 A news section, blog or product range usually sorts its Pages into categories
 or tags. A **taxonomy** keeps them in one place on the content type: each
 category has a stable id, a name, an address, and optionally a heading, an
-intro and SEO texts. From render version 37 the publication then gives every
+intro, SEO texts and its own page content above and below the list. From render version 37 the publication then gives every
 category its own archive page, links each article's category to it, and a menu
 item lists them all.
 
@@ -170,6 +170,7 @@ many Pages use it.
 | Add a category       | **New category**, **Add**             | `create_taxonomy_term`   |
 | Rename or re-address | **Edit**: Name, Address               | `update_taxonomy_term`   |
 | Heading, intro, SEO  | **Edit**                              | `update_taxonomy_term`   |
+| Own page content     | **Page content**                      | `update_taxonomy_term`   |
 | Change the order     | **↑** and **↓**                       | `reorder_taxonomy_terms` |
 | Delete               | **Delete**                            | `delete_taxonomy_term`   |
 | Change every address | **Archive address**, **Save address** | `configure_taxonomy`     |
@@ -192,6 +193,17 @@ many Pages use it.
   blank line starts a new paragraph. The SEO title and description are the
   archive page's; without them the title is "News: Sport" and the description
   the intro's first paragraph.
+- **Own page content.** A category can have its own blocks on its archive
+  page: **Content above the list** and **Content below the list**, such as an
+  introduction with images, a call to action or a FAQ. Open **Page content**,
+  add blocks from the library, arrange them under **Structure**, set their
+  fields, then **Save page content**; **Preview the saved page** shows the
+  result. The blocks show on the category's first archive page only, not on
+  its numbered pages, the list page or other categories' pages; the rest of
+  the page keeps the list Page's layout, shared by every category. They work
+  like a Page's blocks: styles, media, links and `{{category.label}}` bindings.
+  With MCP or REST send `blocks_before` and `blocks_after`, each a whole block
+  list (`null` or `[]` clears it).
 - **Order.** The order is the order of category links, menus and tags in a
   field list.
 - **Delete.** Only a category that no Page uses can be deleted, counting saved
@@ -230,7 +242,9 @@ Pages.
 ## Limits
 
 - At most 500 categories per field. Name 120, address 80, heading 200, intro
-  4,000, SEO title 200 and SEO description 500 characters.
+  4,000, SEO title 200 and SEO description 500 characters. A category's own
+  blocks hold at most 100 kB (as JSON), and those of all categories of a
+  field 500 kB.
 - An address uses lowercase letters, digits and hyphens and is unique in the
   taxonomy; `page` is reserved for numbered pages.
 - The archive address starts with `/` and ends with the segment `{term}`.

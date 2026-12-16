@@ -107,8 +107,61 @@ On a term's archive page the list Page renders with:
   paragraph, else as for category pages;
 - the term's intro, escaped, as paragraphs in `<div class="tr-list-category-intro">`
   after the category links;
+- on the first page only, the term's own blocks (below);
 - bindings `{{category.heading}}`, `{{category.intro}}` and
   `{{category.description}}` besides `label`, `slug`, `value`, `count`, `page`.
+
+## A term's own blocks
+
+Heading, intro and SEO texts vary per term; the archive layout is the list
+Page's and stays shared. A term may also carry its own content blocks:
+
+```json
+{ "id": "sport", "label": "Sport", "slug": "sport",
+  "blocks_before": [{ "id": "blk_1", "type": "core/prose", "data": { "html": "<p>…</p>" } }],
+  "blocks_after": [] }
+```
+
+- **Names.** `blocks_before` and `blocks_after`: placement relative to the
+  list, in the codebase's snake_case, next to the term's other archive fields.
+  A single `blocks` with a slot marker was rejected: a term has no layout of
+  its own, so two plain lists say all there is.
+- **Shape and checks.** The same as a Page's `blocks`: `blockTreeError`,
+  select values among their options (`invalidSelectValues`, a value the stored
+  blocks hold stays), ids assigned with `ensureBlockIds`. Limits: 100 kB of
+  JSON per term (both lists), 500 kB per taxonomy, since the content type is
+  one document. Empty lists are not stored.
+- **Placement.** On a term's archive page the renderer puts `blocks_before`
+  just before and `blocks_after` just after the block that makes the archive
+  (`RenderContext.category.block_id`), in the same container, wherever the
+  list sits (page, template, global block). They render with the page's
+  context, so `{{category.*}}` binds, and with a context whose term has no
+  blocks, so nothing inserts them twice.
+- **First page only.** They show on `/news/sport/`, not on
+  `/news/sport/page/2/`: they are the category's landing content, and
+  repeating them on every numbered page would duplicate it. `categoryCurrent`
+  carries them only on page 1, so a change re-renders only that page. The
+  intro stays on every numbered page as before: it is short and also the
+  meta description's fallback.
+- **Publication.** The projection (`projectPublicationSchema` with the block
+  definitions) carries them as a Page's blocks, so unknown block types stop the
+  publication and media they use is selected by the same reference scan. The
+  content export check validates them as trees and checks their global block
+  references; the internal link check reads them from the term's archive
+  address (`term:<type>.<field>.<id>`, live from render version 37); embeds
+  are collected. The build collects their block assets with the body's
+  (`categoryTermBlocks`). Changes are content type changes: the site is marked
+  dirty and the route fingerprint changes because the blocks are in the
+  route's props. Pagefind indexes the rendered page, so their text is found.
+- **Preview.** The site preview serves term archive pages (and their
+  numbered pages) as the build plans them: the first published list Page over
+  the field, rendered as the term's page.
+- **Surfaces.** REST and MCP create/update accept them (a list replaces the
+  whole list; `null` or `[]` clears it); `read_taxonomy` returns them,
+  `list_taxonomies` leaves them out. In the portal, **Page content** on a term
+  opens the block editor's library, structure and inspector
+  (`BlockTypeCompositionEditor` without bindings) for **Content above the
+  list** and **Content below the list**.
 
 ## Menu block
 
@@ -168,6 +221,7 @@ Terms are content type definitions: reading needs `read`, every change
 | Back to choices | `DELETE …/taxonomies/{field}` | `remove_taxonomy` | "Stop managing as categories" |
 | Add | `POST …/taxonomies/{field}/terms` | `create_taxonomy_term` | Add |
 | Rename, slug, texts | `PATCH …/terms/{term}` | `update_taxonomy_term` | Edit |
+| Own blocks | `PATCH …/terms/{term}` (`blocks_before`, `blocks_after`) | `update_taxonomy_term` | Page content |
 | Delete unused | `DELETE …/terms/{term}` | `delete_taxonomy_term` | Delete |
 | Order | `PUT …/taxonomies/{field}/order` | `reorder_taxonomy_terms` | ↑ ↓ |
 | Menu item | menus API, item type `terms` | `update_menu`, `add_menu_item` | Menu editor › Categories |

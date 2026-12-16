@@ -38,7 +38,10 @@ A taxonomy lives on a top-level `select` field (categories, one per Page) or
         "heading": "All about sport",
         "intro": "Matches and results.",
         "seo_title": "Sport news",
-        "seo_description": "Matches, results and interviews."
+        "seo_description": "Matches, results and interviews.",
+        "blocks_before": [
+          { "id": "blk_sport_hero", "type": "core/prose", "data": { "html": "<p>This week's fixtures …</p>" } }
+        ]
       },
       { "id": "culture", "label": "Culture", "slug": "culture" }
     ]
@@ -55,6 +58,8 @@ A taxonomy lives on a top-level `select` field (categories, one per Page) or
 | `intro`           | 4,000 characters | Text above the list on the archive page; a blank line starts a paragraph.       |
 | `seo_title`       | 200 characters   | The archive page's title. Empty: `<list title>: <label>`.                       |
 | `seo_description` | 500 characters   | The archive page's meta description. Empty: the intro's first paragraph.        |
+| `blocks_before`   | see below        | Blocks shown on the archive's first page just above the list.                   |
+| `blocks_after`    | see below        | Blocks shown on the archive's first page just below the list.                   |
 
 - Pages store term **ids**, as they stored choices. A new label, slug or
   `archive_path` changes no Page.
@@ -66,6 +71,12 @@ A taxonomy lives on a top-level `select` field (categories, one per Page) or
   `{term}`, at most 200 characters.
 - A new term's id comes from its label (`sport`, `sport-2`). A converted
   choice keeps its stored value as id (`Sport`).
+- `blocks_before` and `blocks_after` are block trees with the shape and the
+  checks of a Page's `blocks`: block types must exist, select values must be
+  among their options (400 `invalid_field_value`), and a block without an id
+  gets one. A term's two lists hold at most 100 kB of JSON together, and the
+  blocks of all terms of a taxonomy at most 500 kB, since the content type is
+  one document. An empty list is not stored.
 
 Content type writes (`update_content_type`, `PATCH /content-types/{name}`) keep
 a field's taxonomy: send the field without `taxonomy`, or unchanged. A
@@ -108,7 +119,20 @@ On a term's archive page the list Page renders with:
   after the category links;
 - the bindings `{{category.heading}}`, `{{category.intro}}` and
   `{{category.description}}` (the meta description), besides `label`, `slug`,
-  `value` (the term id), `count` and `page`.
+  `value` (the term id), `count` and `page`;
+- on the archive's **first page only**, the term's `blocks_before` just above
+  the list block that makes the archive and its `blocks_after` just below it,
+  in the same container as the list. They render as a Page's blocks do, with
+  styles, parts, media, links and the `{{category.*}}` bindings. Numbered
+  pages (`/news/sport/page/2/`), the list page itself (`/news/`) and other
+  terms' pages do not show them. The rest of the page is the list Page's
+  layout, the same for every term.
+
+A term's blocks are part of what a publication checks and ships: their media
+is published, their internal links are checked from the term's archive address
+(reported from `term:<content type>.<field>.<term id>`), their embeds are
+checked, and a block type that does not exist stops the publication as in a
+Page. Changing them re-renders the term's first archive page only.
 
 **Field lists.** `core/field_list` shows a term's label and links it to its
 archive page. A row's `item_links` entry for the value still wins. Tags show in
@@ -149,12 +173,15 @@ writes none. A deleted term's address is not redirected. See
 Lists every taxonomy of the site, or of one `content_type`, with its
 `content_type`, `field`, `label`, `multiple` (true for tags), `archive_path` and
 `terms` in order. Each term has `usage`: the number of Pages that have it,
-saved or in an unsaved working copy.
+saved or in an unsaved working copy. The terms' `blocks_before` and
+`blocks_after` are left out to keep the list small; `read_taxonomy` returns
+them.
 
 ## `read_taxonomy`
 
-Reads one taxonomy by `content_type` and `field`, in the same shape. A field
-without a taxonomy answers 409 `not_a_taxonomy`.
+Reads one taxonomy by `content_type` and `field`, in the same shape, with each
+term's `blocks_before` and `blocks_after`. A field without a taxonomy answers
+409 `not_a_taxonomy`.
 
 ## `configure_taxonomy`
 
@@ -191,7 +218,7 @@ items stop at the next publication.
 
 Adds a term. Parameters: `content_type`, `field`, `label`, and optionally
 `slug`, `id`, `position` (0-based; default last), `heading`, `intro`,
-`seo_title` and `seo_description`. The id and slug follow the label unless
+`seo_title`, `seo_description`, `blocks_before` and `blocks_after`. The id and slug follow the label unless
 given. Answers 201 with `{ term, taxonomy }`. A label another term has answers
 409 `term_exists`; a slug another term has 409 `term_slug_taken`; a taken id
 409 `term_id_taken`.
@@ -204,10 +231,20 @@ create_taxonomy_term content_type="news" field="category" label="Local news"
 ## `update_taxonomy_term`
 
 Changes a term by `term_id`: `label`, `slug`, `heading`, `intro`, `seo_title`,
-`seo_description`. `null` or `""` clears an optional text. The id never
-changes. A new `slug` writes the [redirects](#redirects); a new label alone
-keeps the address. Returns `{ term, taxonomy, redirects }`. Conflicts answer
-409 `term_exists` or `term_slug_taken`, an invalid value 400 `invalid_term`.
+`seo_description`, `blocks_before`, `blocks_after`. `null` or `""` clears an
+optional text; `null` or `[]` clears a block list. A block list replaces the
+whole list, so read the term first to keep blocks you do not change. The id
+never changes. A new `slug` writes the [redirects](#redirects); a new label
+alone keeps the address. Returns `{ term, taxonomy, redirects }`. Conflicts
+answer 409 `term_exists` or `term_slug_taken`, an invalid value 400
+`invalid_term`, a block list that is no block tree 400 `invalid_blocks`, a
+select value outside its options 400 `invalid_field_value` (with
+`details.invalid_fields`).
+
+```
+update_taxonomy_term content_type="news" field="category" term_id="sport"
+  blocks_after=[{type:"core/prose", data:{html:"<p>Send us your match report.</p>"}}]
+```
 
 ## `delete_taxonomy_term`
 
@@ -239,7 +276,8 @@ All routes start with `/api/v1/sites/{siteId}`.
 Errors carry `error`, `code` and, for `term_in_use`, `details`. Codes:
 `content_type_not_found` and `field_not_found` (404), `term_not_found` (404),
 `not_a_taxonomy` (409), `not_a_choice_field` (400), `invalid_archive_path`
-(400), `invalid_term` (400), `invalid_order` (400), `term_exists`,
+(400), `invalid_term` (400), `invalid_blocks` (400), `invalid_field_value`
+(400), `invalid_order` (400), `term_exists`,
 `term_slug_taken`, `term_id_taken` and `term_in_use` (409). A read-only key
 gets 403 on a change.
 
@@ -254,8 +292,11 @@ curl -X POST "https://app.typeroll.com/api/v1/sites/$SITE/content-types/news/tax
 **Content types** › the type › a saved choice field › **Manage these choices
 as categories…** converts the field (**Preview the categories**, then **Convert
 to categories**). A converted field shows **Categories** (or **Tags**) with
-**Edit**, **↑**, **↓** and **Delete** per term, **Add**, **Archive address** and
-**Stop managing as categories**. In **Menus**, **Add items › Categories** adds a
+**Edit**, **Page content**, **↑**, **↓** and **Delete** per term, **Add**,
+**Archive address** and **Stop managing as categories**. **Page content** opens
+the block library, structure and block settings for **Content above the list**
+and **Content below the list**; **Save page content** saves both, and
+**Preview the saved page** opens the term's archive page in the site preview. In **Menus**, **Add items › Categories** adds a
 `terms` item.
 
 ## Not included
