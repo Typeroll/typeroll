@@ -79,7 +79,7 @@ test('a list with category pages publishes a page per value, linked, paginated a
   assert.deepEqual(titles(second), ['Gamma']);
   assert.match(second, /<link rel="canonical" href="https:\/\/example.invalid\/news\/topic\/events\/page\/2\/"/);
   assert.match(second, /data-page-number="2"/);
-  assert.equal(titleOf(second), 'News: Events');
+  assert.equal(titleOf(second), 'News: Events – Page 2');
 
   // A real Page keeps its address; the category page is not generated there,
   // which the publication reports as a warning that does not stop it.
