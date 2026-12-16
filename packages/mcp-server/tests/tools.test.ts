@@ -67,6 +67,18 @@ it('reads customer provider build status only when explicitly requested', async 
   ]);
 });
 
+it('list_deploys passes on the upload-recovery part count of a failed publication unchanged', async () => {
+  const upload_recovery = { kept: true, parts: 3, files: 2400, uploaded_parts: 1, uploading_again: false, upload_retries: 0, message: 'The built site is kept until its upload succeeds.' };
+  const jobs = [{ id: 'job-2', status: 'succeeded' }, { id: 'job-1', status: 'failed', failure: { code: 'artifact_artifact_upload_failed', retry: { action: 'retry_publication_upload' } }, upload_recovery }];
+  const { client, siteId, calls } = setup(() => jsonResponse({ jobs }));
+  const tool = find(deployTools, 'list_deploys');
+  expect(tool.description).toContain('upload_recovery { kept, parts, files, uploaded_parts, uploading_again, upload_retries, message }');
+  const result = await tool.handler({} as never, { client, siteId });
+  expect(result.isError).toBeFalsy();
+  expect(calls).toEqual([{ method: 'GET', url: 'https://example.test/api/v1/sites/mysite/deploys', body: null }]);
+  expect(JSON.parse((result.content[0] as { text: string }).text)).toEqual({ jobs });
+});
+
 it('requests numeric build diagnostics through the scoped deploy endpoint', async () => {
   const { client, siteId, calls } = setup(() => jsonResponse({ job: { status: 'succeeded', build_report: { format: 1, source: 'provider_log', phases: {} } } }));
   const result = await find(deployTools, 'get_deploy_status').handler({ job_id: 'job', diagnostics: true } as never, { client, siteId });

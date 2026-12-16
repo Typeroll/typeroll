@@ -50,7 +50,7 @@ export const deployTools: ToolDef[] = [
   },
   {
     name: 'list_deploys',
-    description: 'Recent deploy jobs, newest first (capped at 50).',
+    description: 'Recent deploy jobs, newest first (capped at 50). Returns { jobs }. A failed publication whose built site is kept for an upload retry (job.failure.retry.action retry_publication_upload) also carries upload_recovery { kept, parts, files, uploaded_parts, uploading_again, upload_retries, message }, as get_deploy_status reports it in build_progress: uploaded_parts of parts already arrived, and retry_publication_upload skips them. Absent for every other job and from older servers.',
     handler: withErrorBoundary(async (_args, { client, siteId }) => {
       const res = await client.get(siteId, 'deploys');
       return ok(res);

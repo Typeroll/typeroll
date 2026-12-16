@@ -255,7 +255,10 @@ before.
 Resume works per part: Wrangler already skips individual files whose content
 hash Pages holds, so the coordinator only needs to remember which parts
 completed. `build_progress.upload_recovery` and `job.failure.retry`
-(`{ without_build, action, rest, body, scope }`) report the state.
+(`{ without_build, action, rest, body, scope }`) report the state; the job
+lists (`GET /api/v1/sites/{siteId}/deploys`, MCP `list_deploys`, and the
+portal's `GET /api/sites/{siteId}/deploy`) carry `upload_recovery` on a failed
+publication with a kept built site.
 
 ## Isolation, storage and static hosting
 

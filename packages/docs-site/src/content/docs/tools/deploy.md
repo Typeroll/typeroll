@@ -669,7 +669,11 @@ and uploads the rest; nothing is rendered and no media is prepared again. A
 file that does not match fails the job with
 `artifact_upload_artifact_mismatch` instead of being uploaded. Poll
 `get_deploy_status` for the same job; `build_progress.upload_recovery` shows
-`parts`, `uploaded_parts` and `uploading_again`.
+`parts`, `uploaded_parts` and `uploading_again`. To find such a job,
+`list_deploys` (`GET /api/v1/sites/{siteId}/deploys`) carries the same
+`upload_recovery` on each failed publication whose built site is kept, so the
+number of parts that already arrived shows without reading each job. The field
+is additive and absent on every other job.
 In the portal the same retry is **Retry upload** on the site overview, in Recent
 deploys and in the editor's Publish menu, for people who may publish.
 

@@ -1895,7 +1895,9 @@ same places offer **Retry verification** for a verification failure. Both are
 shown only to people who may publish, and the overview shows how many parts
 have already arrived and, while the retry runs, how many are uploaded. Agents call
 [`retry_publication_upload`](../../tools/deploy/#retry_publication_upload)
-with the job ID, or send that body to the deploy endpoint. The retry keeps the
+with the job ID, or send that body to the deploy endpoint; `list_deploys`
+(`GET /api/v1/sites/{siteId}/deploys`) carries `upload_recovery` on such a job,
+with the parts that already arrived. The retry keeps the
 same job, needs the same build engine revision as the failed run and is refused
 (`upload_retry_unavailable`) once a newer publication of the same Site version
 exists; the portal then says why and offers **Publish again**. Without
