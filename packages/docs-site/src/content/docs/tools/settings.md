@@ -749,7 +749,8 @@ writes only the fields it names; other fields of the site are left as they are.
 `domain` is read-only here. A `domain` in the PATCH body is refused with `400`
 and code `domain_not_writable`; attach or remove a domain with `add_domain` and
 `remove_domain` (`/api/v1/sites/{siteId}/domain`), which run the domain
-lifecycle checks. `get_site` still returns the current `domain`. `kind` is
+lifecycle checks. Removing the domain changes what is live, so `remove_domain`
+needs the `publish` capability on top of admin permission. `get_site` still returns the current `domain`. `kind` is
 read-only too (`400`, code `kind_not_writable`): a demo site becomes an
 ordinary site only with [`promote_demo_site`](#promote_demo_site).
 

@@ -1,4 +1,5 @@
 import { canRetryVerification } from './verificationStatus';
+import { canRetryUpload, UPLOAD_RETRY_PHASE } from './publicationRetry';
 /**
  * Dashboard-level summary of what's not yet on the live site.
  *
@@ -54,7 +55,9 @@ export default function DeployBanner({
 
   const headline = job?.serving?.state === 'live_unverified' ? 'The new publication is live — final verification is incomplete.'
     : verificationFailed ? 'Publication needs attention — final verification is incomplete.'
+    : canRetryUpload(job) ? 'Publication needs attention — the site was built, but its upload stopped.'
     : failed ? 'The latest publication failed.'
+    : active && (job?.phase === UPLOAD_RETRY_PHASE || job?.build_progress?.upload_recovery?.uploading_again) ? 'Publication in progress — uploading the built site again.'
     : active ? (customerQueueNotice(job) ? 'Publication in progress — waiting to start.' : 'Publication in progress — waiting for verification.')
     : distributing ? 'Distributing… The link will appear automatically when ready.' : neverDeployed
     ? (staticPreview ? 'This version has no static preview. Use Preview site to review its saved content.' : 'This site has never been deployed.')

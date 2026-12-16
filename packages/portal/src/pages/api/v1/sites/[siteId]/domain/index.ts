@@ -3,14 +3,15 @@
 //
 // Admin-only on the share permission level; site-scoped keys are
 // implicitly admin, org-scoped keys forward the share's permission.
-// Declaring with auto_deploy (the default) also needs the publish capability.
+// Declaring with auto_deploy (the default) and removing the domain also need
+// the publish capability.
 // Lifecycle docs in docs/domain-lifecycle-plan.md.
 
 import type { APIRoute } from 'astro';
 import { MAIN_VERSION_ID, paths } from '@typeroll/shared';
 import { requireApiKey, apiResponse, apiError, withApiIdentity } from '../../../../../../lib/api-auth';
 import { json } from '../../../../../../lib/access';
-import { DOMAIN_AUTO_DEPLOY_REFUSAL, apiSiteAuthority, canPublishSite, publishRequiredRefusal } from '../../../../../../lib/site-authority';
+import { DOMAIN_AUTO_DEPLOY_REFUSAL, DOMAIN_REMOVAL_REFUSAL, apiPublishRequired, apiSiteAuthority, canPublishSite, publishRequiredRefusal } from '../../../../../../lib/site-authority';
 import {
   requestDomain,
   removeDomain,
@@ -104,6 +105,9 @@ export const DELETE: APIRoute = async ({ request, params }) => {
   if (ctx.permission !== 'admin') {
     return apiError('Domain management requires admin permission on the site.', 403);
   }
+  // Taking the site off its domain changes what is live: it needs `publish`, checked before anything changes.
+  const refused = apiPublishRequired(ctx, DOMAIN_REMOVAL_REFUSAL);
+  if (refused) return refused;
   try {
     await removeDomain(ctx.orgId, ctx.siteId);
     return apiResponse(ctx, { ok: true });

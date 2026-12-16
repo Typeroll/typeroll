@@ -16,7 +16,7 @@ export interface RunnerUsage {
   capabilities: string[];
 }
 
-const CAPABILITIES = ['media_batch_access', 'media_access_subset', 'static_verification', 'render_cache', 'asset_cache', 'dependency_cache', 'diagnostics', 'claim_wait', 'render_checkpoint'];
+const CAPABILITIES = ['media_batch_access', 'media_access_subset', 'static_verification', 'render_cache', 'asset_cache', 'dependency_cache', 'diagnostics', 'claim_wait', 'render_checkpoint', 'upload_retry'];
 const token = (value: unknown, max = 64) => typeof value === 'string' && /^[0-9A-Za-z._:+-]+$/.test(value) ? value.slice(0, max) : undefined;
 
 export function runnerUsage(engine: Pick<EngineConfiguration, 'provider' | 'revision' | 'engine_source_sha256' | 'node_version'>, input: Record<string, unknown>,

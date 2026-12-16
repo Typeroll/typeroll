@@ -2227,6 +2227,18 @@ export interface BuildDiagnostic {
   lines: string[];
 }
 
+/** How a failed publication is resumed without a build (DeployJob.failure.retry). */
+export interface DeployFailureRetry {
+  without_build: true;
+  /** The MCP tool, e.g. retry_publication_upload or retry_deploy_verification. */
+  action: string;
+  /** The REST call, e.g. `POST /api/v1/sites/{site_id}/deploy`, and its JSON body. */
+  rest: string;
+  body: Record<string, string>;
+  /** What the retry does again, e.g. upload (the retained built site) or verification. */
+  scope: 'upload' | 'verification';
+}
+
 export interface DeployJob {
   /** A publication queued behind the same site/version; never a worker outage. */
   waiting_for_job_id?: string | null;
@@ -2277,7 +2289,12 @@ export interface DeployJob {
      * it is in, and their total. From the build's validation report or a dry run's source checks. See portal validation-issues.ts.
      */
     validation_issues?: Array<{ code: string; message: string; page_id: string | null; path: string; block_id: string | null; block_type: string | null; field: string | null }>;
-    validation_issues_total?: number };
+    validation_issues_total?: number;
+    /**
+     * Present when this failure can be resumed without building the site again: the MCP tool and the
+     * REST call that do it, with the body to send. Absent means a new publication is needed.
+     */
+    retry?: DeployFailureRetry };
   /** The static candidate was verified, but Pages still serves removed public URLs from its regional cache. */
   pages_cache_retention?: Array<{ origin: string; route: string; cf_ray: string | null; checked_at: string;
     expected_status: 404; actual_status: 200; uncached_status: 404; response_headers: Record<string, string | number> }>;

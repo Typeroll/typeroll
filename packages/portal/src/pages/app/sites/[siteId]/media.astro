@@ -5,6 +5,7 @@ import { getStore } from '../../../../lib/datastore';
 import { paths } from '@typeroll/shared';
 import type { Media, Site } from '@typeroll/shared';
 import { loadSiteContext } from '../../../../lib/access';
+import { canPublishSite } from '../../../../lib/site-authority';
 import { libraryFiles, mediaCountLabel } from '../../../../lib/media/library-status';
 import { listedMedia } from '../../../../lib/media/readiness';
 
@@ -26,5 +27,5 @@ media.sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''));
     </div>
   </div>
 
-  <MediaLibrary client:load siteId={siteId} initialItems={media} canPublishFiles={ctx.permission === 'admin'} />
+  <MediaLibrary client:load siteId={siteId} initialItems={media} canPublishFiles={ctx.permission === 'admin' && canPublishSite(ctx)} />
 </AppLayout>

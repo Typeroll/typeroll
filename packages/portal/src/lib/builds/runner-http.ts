@@ -4,14 +4,15 @@ import { paths, type DeployJob, type BuildRunner } from '@typeroll/shared';
 import { cloudflareClient } from '../publishing/cloudflare-oauth';
 import { getConnection } from '../publishing/connections';
 import { siteHostingGroup } from '../publishing/hosting-groups';
-import { DIRECT_RECEIPT, validateDirectReceipt } from './direct-upload.mjs';
+import { DIRECT_RECEIPT, MAX_UPLOAD_INDEX_BYTES, MAX_UPLOAD_PARTS, validateDirectReceipt, validateUploadArtifactIndex } from './direct-upload.mjs';
 import { randomUUID } from 'node:crypto';
 import { getStore } from '../datastore';
 import { ConnectionError } from '../publishing/connections';
 import { privateJson, publishingJsonBody, connectionFailure } from '../publishing/http';
 import { customerBuildMediaAccess } from '../publishing/r2-build-credentials';
 import { rateLimit } from '../rate-limit';
-import { OrganizationBuildQueue, buildTasksPath, buildAttemptLimit, equalToken, renderPlanRecord, renderTimeoutRetry, MAX_RENDER_CONTINUATIONS, type BuildTask, type BuildClaim } from './queue';
+import { OrganizationBuildQueue, buildTasksPath, buildAttemptLimit, equalToken, renderPlanRecord, renderTimeoutRetry, uploadRetry, uploadArtifactKey, MAX_RENDER_CONTINUATIONS, type BuildTask, type BuildClaim, type UploadArtifactRecord } from './queue';
+import { recordUploadArtifactPointer, releaseCompletedUploadArtifact } from './upload-artifact';
 import { measuredRenderRate } from './build-budget.mjs';
 import { authorizeEngine, assertEngineConnections, readEngineConfiguration, buildInputPath, engineConfigurationPath, renderCachePath, assetCachePath, dependencyCachePath, cachePointerUsable, type CachePointerWriter, type DependencyCacheLease, type DependencyCachePointer, type AssetCachePointer, type RenderCachePointer, type BuildInput, type EngineConfiguration } from './state';
 import { buildStorage } from './storage';
@@ -52,7 +53,7 @@ function engineSharesKeyFormat(engine: EngineConfiguration, agent: unknown) {
 /** These endpoints never use browser cookies or organization API keys. */
 export async function runnerRequest(request: Request, org: string, action: string) {
   try {
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(org) || !['claim', 'heartbeat', 'upload', 'complete', 'fail', 'media-checkpoint', 'direct-upload', 'media-access', 'verification-checkpoint', 'render-cache-upload', 'dependency-cache-upload', 'warm-claim', 'release', 'render-checkpoint'].includes(action)) return privateJson({ error: 'Not found' }, 404);
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(org) || !['claim', 'heartbeat', 'upload', 'complete', 'fail', 'media-checkpoint', 'direct-upload', 'media-access', 'verification-checkpoint', 'render-cache-upload', 'dependency-cache-upload', 'warm-claim', 'release', 'render-checkpoint', 'upload-artifact', 'upload-checkpoint'].includes(action)) return privateJson({ error: 'Not found' }, 404);
     // A local build agent claims with its own credential; every later call uses the step's lease token like an engine.
     const agentCredential = action === 'claim' && request.headers.get('authorization')?.startsWith('Agent ') ? request.headers.get('authorization')! : null;
     const token = agentCredential ? '' : request.headers.get('authorization')?.match(/^Bearer ([a-zA-Z0-9_.-]{1,16384})$/)?.[1] ?? '';
@@ -161,6 +162,66 @@ export async function runnerRequest(request: Request, org: string, action: strin
       }
       return privateJson({ ok: true, ...result });
     }
+    if (action === 'upload-artifact' || action === 'upload-checkpoint') {
+      // Retained upload artifacts (P37, direct-upload.mjs): only for engines that claimed with `upload_retry`.
+      if (metadata.kind !== 'publication' || metadata.direct_upload === false || !task.runner_usage?.capabilities?.includes('upload_retry'))
+        throw new ConnectionError('This step keeps no upload artifact.', 409, 'upload_artifact_unsupported');
+      const record = task.upload_artifact ?? null;
+      if (action === 'upload-artifact') {
+        const index = input.index === undefined || input.index === null ? null : Number(input.index);
+        if (!['index', 'part', 'manifest'].includes(String(input.object)) || (input.object === 'index') !== (index === null) ||
+            (index !== null && (!Number.isSafeInteger(index) || index < 0 || index >= MAX_UPLOAD_PARTS))) throw new ConnectionError('Invalid upload artifact object.', 400);
+        const name = input.object === 'index' ? 'index.json' : input.object === 'part' ? `part-${index}.bin` : `manifest-${index}.json`;
+        let objectKey: string;
+        if (input.read === true) {
+          // A retry reads the artifact the coordinator recorded, and only while it retries.
+          const uploaded = index === null ? undefined : record?.uploaded?.[String(index)];
+          if (!record || !task.upload_retry_pending || (input.object === 'part' && index! >= record.parts) || (input.object === 'manifest' && !uploaded))
+            throw new ConnectionError('No retained upload artifact to read.', 409, 'upload_artifact_unavailable');
+          objectKey = uploadArtifactKey(org, key, input.object === 'manifest' ? uploaded!.lease : record.lease, name);
+        } else {
+          // An attempt writes only under its own lease: a recorded artifact is never replaced, only its run manifests are added.
+          if (input.object === 'manifest' ? !record : record) throw new ConnectionError('This step already keeps an upload artifact.', 409, 'upload_artifact_exists');
+          objectKey = uploadArtifactKey(org, key, lease, name);
+        }
+        return await buildStorage(org, async storage => {
+          if (storage.account !== metadata.storage_account_id) throw new ConnectionError('Build storage changed.', 409);
+          return privateJson({ url: await storage.grant(objectKey, input.read !== true, 'application/octet-stream') });
+        });
+      }
+      if (input.mode === 'part') {
+        await queue.recordUploadedPart(org, key, lease, token, Number(input.index), String(input.manifest_sha256));
+        return privateJson({ ok: true });
+      }
+      if (input.mode !== 'artifact') throw new ConnectionError('Invalid upload checkpoint.', 400);
+      if (record) throw new ConnectionError('This step already keeps an upload artifact.', 409, 'upload_artifact_exists');
+      const parts = Number(input.parts), indexSha = String(input.index_sha256);
+      if (!/^[a-f0-9]{64}$/.test(indexSha) || !Number.isSafeInteger(parts) || parts < 1 || parts > MAX_UPLOAD_PARTS) throw new ConnectionError('Invalid upload checkpoint.', 400);
+      // Fail closed: the index must belong to this frozen step and to the output its validation approved,
+      // and every part must be stored, before a retry may upload it without building.
+      const { recorded, validation } = await buildStorage(org, async storage => {
+        if (storage.account !== metadata.storage_account_id) throw new ConnectionError('Build storage changed.', 409);
+        const bytes = await storage.read(uploadArtifactKey(org, key, lease, 'index.json'), MAX_UPLOAD_INDEX_BYTES);
+        if (sha256(bytes) !== indexSha) throw new ConnectionError('The upload artifact index changed.', 409, 'upload_artifact_mismatch');
+        let index;
+        try {
+          index = validateUploadArtifactIndex(JSON.parse(bytes.toString('utf8')), task.identity,
+            { source_sha256: metadata.validation_source_sha256, configuration_sha256: metadata.validation_configuration_sha256 });
+        } catch { throw new ConnectionError('The upload artifact does not match the validated publication.', 409, 'upload_artifact_mismatch'); }
+        if (index.parts.length !== parts) throw new ConnectionError('The upload artifact is incomplete.', 409, 'upload_artifact_mismatch');
+        for (const [i, part] of index.parts.entries()) {
+          const stored = await storage.head(uploadArtifactKey(org, key, lease, `part-${i}.bin`));
+          if (stored.bytes !== part.bytes) throw new ConnectionError('The upload artifact is incomplete.', 409, 'upload_artifact_mismatch');
+        }
+        return { validation: seoReport(index.validation, task.identity.publication_id), recorded: { lease, index_sha256: indexSha, tree_sha256: index.tree_sha256, parts,
+          part_sha256: index.parts.map(part => part.sha256), files: Object.keys(index.files).length, bytes: index.parts.reduce((total, part) => total + part.bytes, 0),
+          recorded_at: Date.now(), uploaded: {} } satisfies UploadArtifactRecord };
+      });
+      await queue.recordUploadArtifact(org, key, lease, token, recorded, validation);
+      await recordUploadArtifactPointer(task.identity, key, recorded);
+      console.info(JSON.stringify({ event: 'build_upload_artifact_retained', org_id: org, task: key, parts, files: recorded.files, bytes: recorded.bytes }));
+      return privateJson({ ok: true, retained: true });
+    }
     if (action === 'media-access') {
       if (!['publication', 'media_preparation'].includes(metadata.kind)) throw new ConnectionError('This task has no media.', 409);
       const cursor = Number(input.cursor);
@@ -236,7 +297,9 @@ export async function runnerRequest(request: Request, org: string, action: strin
       const validation = input.seo_report ? seoReport(input.seo_report, task.identity.publication_id) : undefined;
       const diagnostic = normalizeDiagnostic(input.diagnostic) ?? null;
       const code = rendererFailureCode(stage, transientFailureCode(stage, reportedCode, diagnostic), diagnostic);
-      const retryMedia = ((metadata.kind !== 'qualification' && stage === 'media' && ['build_process_timeout', 'media_transfer_interrupted'].includes(code)) ||
+      // The upload of a retained artifact stopped: upload the same artifact again, without building.
+      const retryUploadOnly = metadata.kind === 'publication' ? uploadRetry(task, stage, code) : null;
+      const retryMedia = !retryUploadOnly && ((metadata.kind !== 'qualification' && stage === 'media' && ['build_process_timeout', 'media_transfer_interrupted'].includes(code)) ||
         (metadata.kind === 'static_verification' && stage === 'verification' && code === 'static_verification_pending')) && task.attempt < buildAttemptLimit(task);
       // Build storage refusing the finished artifact (R2 HTTP 5xx or a dropped
       // connection, after the engine's own retries; older engines do not retry),
@@ -246,7 +309,7 @@ export async function runnerRequest(request: Request, org: string, action: strin
       // when a build completes, and a second failure fails the publication.
       // An engine's verification build is retried the same way: one dropped
       // hand-over otherwise discarded the whole engine update (2026-11-16).
-      const retryUpload = !retryMedia && stage === 'artifact' && ['artifact_upload_failed', 'transfer_timeout'].includes(code) &&
+      const retryUpload = !retryUploadOnly && !retryMedia && stage === 'artifact' && ['artifact_upload_failed', 'transfer_timeout'].includes(code) &&
         !task.artifact_upload_retried && task.attempt < buildAttemptLimit(task);
       // A build agent's container that exited or was killed (usually out of memory) says
       // nothing about the site: give the step back once, to the cloud engine only.
@@ -256,12 +319,13 @@ export async function runnerRequest(request: Request, org: string, action: strin
       // on an engine with render checkpoints, instead of failing the publication.
       const retryRender = !retryMedia && !retryUpload && !retryAgent && metadata.kind === 'publication' && stage === 'rendering' &&
         ['build_render_timeout', 'build_validation_timeout'].includes(code) ? renderTimeoutRetry(task) : null;
-      const retry = retryMedia || retryUpload || retryAgent || Boolean(retryRender);
+      const retry = Boolean(retryUploadOnly) || retryMedia || retryUpload || retryAgent || Boolean(retryRender);
       await store.compareAndUpdateDoc<BuildTask>(`${buildTasksPath(org)}/${key}`, value => value.status === 'running' && value.lease_id === lease && value.token_hash === task.token_hash && value.lease_until > Date.now() && value.deadline > Date.now(),
         // A retry waits its own queue window; keeping the first attempt's queue time
         // expired it within minutes and replaced the cause with a queue timeout.
         { ...(validation ? { seo_report: validation } : {}), status: retry ? 'queued' : 'failed', ...(retry ? { queued_at: Date.now() } : {}), ...(retryUpload ? { artifact_upload_retried: true } : {}), ...(retryAgent ? { cloud_only: true, agent_failure_retried: true, runner: null } : {}),
-          ...(retryRender ?? {}), token_hash: null, error_code: `${stage}_${code}`, error_detail: diagnostic, lease_until: 0 });
+          ...(retryRender ?? {}), ...(retryUploadOnly ?? {}), token_hash: null, error_code: `${stage}_${code}`, error_detail: diagnostic, lease_until: 0 });
+      if (retryUploadOnly) console.warn(JSON.stringify({ event: 'build_upload_retry', org_id: org, task: key, reason: code, attempt: task.attempt, upload_retries: retryUploadOnly.upload_retries }));
       if (retryUpload) console.warn(JSON.stringify({ event: 'build_artifact_upload_retry', org_id: org, task: key, kind: metadata.kind, attempt: task.attempt }));
       if (retryRender) console.warn(JSON.stringify({ event: 'build_render_timeout_retry', org_id: org, task: key, code, attempt: task.attempt,
         render_timeouts: retryRender.render_timeouts, render_rate_floor: retryRender.render_rate_floor }));
@@ -281,6 +345,9 @@ export async function runnerRequest(request: Request, org: string, action: strin
     const validation = metadata.kind === 'publication' ? seoReport(input.seo_report, task.identity.publication_id) : undefined;
     if (validation && (validation.source_sha256 !== metadata.validation_source_sha256 || validation.configuration_sha256 !== metadata.validation_configuration_sha256)) throw new ConnectionError('Validation belongs to different frozen source or settings.', 409);
     if (validation && !validation.passed) throw new ConnectionError('Static publication validation failed.', 409);
+    // A retried upload completes only with exactly the tree its retained artifact was recorded with.
+    if (validation && task.upload_retry_pending && task.upload_artifact && validation.artifact_tree_sha256 !== task.upload_artifact.tree_sha256)
+      throw new ConnectionError('The retried upload belongs to different output.', 409, 'upload_artifact_mismatch');
     await buildStorage(org, async storage => {
       if (storage.account !== metadata.storage_account_id) throw new ConnectionError('Build storage changed.', 409);
       // Validated as it streams; only receipt-sized files are kept, never the site itself.
@@ -374,6 +441,7 @@ export async function runnerRequest(request: Request, org: string, action: strin
       await store.compareAndUpdateDoc<BuildTask>(`${buildTasksPath(org)}/${key}`, current => current.status === 'completed' && current.warm_token_hash === task.token_hash,
         { warm_until: Date.now() + 15000, warm_deadline: Date.now() + 180000 });
     }
+    if (metadata.kind === 'publication' && task.upload_artifact) await releaseCompletedUploadArtifact(org, key, { ...task, status: 'completed' });
     logRunnerUsage('completed', org, { kind: metadata.kind, site_id: task.identity.site_id, attempt: task.attempt, claimed_at: task.claimed_at }, task.runner_usage);
     try { await wakeCompletedPublication(org, key, metadata.kind); }
     catch { console.warn('[build completion] immediate publication continuation unavailable; durable completion work remains indexed'); }
@@ -481,6 +549,12 @@ async function claimedStep(org: string, engine: EngineConfiguration, claim: Buil
     }
     // The source can be tens of megabytes; opening it here exhausted the memory of the
     // process that answers claims. Steps queued before the format was stored keep full grants.
+    // Retained upload artifacts (P37): engines that claim with `upload_retry` keep one; a step queued to
+    // retry its upload gets the recorded digests, and reads each object through a fresh grant.
+    const uploadRetrySupported = metadata.kind === 'publication' && metadata.direct_upload !== false && input.upload_retry === true;
+    const retained = uploadRetrySupported && task.upload_retry_pending && task.upload_artifact ? task.upload_artifact : null;
+    const uploadRetryAnswer = retained ? { upload_retry: { index_sha256: retained.index_sha256, tree_sha256: retained.tree_sha256, parts: retained.part_sha256,
+      uploaded: Object.fromEntries(Object.entries(retained.uploaded ?? {}).map(([index, entry]) => [index, entry.sha256])) } } : {};
     const mediaAccessSubset = input.media_access_subset === true && metadata.kind === 'publication' && batchedAccess && metadata.media_batched === true &&
       engineSharesKeyFormat(engine, agent) && metadata.media_key_format === CURRENT_PREPARED_ENTRY_KEY_FORMAT;
     return privateJson({ ...claim, kind: metadata.kind, ...(agent ? { revision: agent.revision, runner: agent.runner } : {}), source_url: await storage.grant(metadata.source_key),
@@ -488,6 +562,7 @@ async function claimedStep(org: string, engine: EngineConfiguration, claim: Buil
       ...(mediaAccessSubset ? { media_access_subset: true } : {}),
       ...(input.render_cache === true && metadata.kind === 'publication' ? { render_cache_supported: true, render_cache: renderCache, render_cache_state: renderCacheState } : {}),
       ...renderCheckpoints, ...(renderRate ? { render_rate: renderRate } : {}),
+      ...(uploadRetrySupported ? { upload_retry_supported: true } : {}), ...uploadRetryAnswer,
       ...(assetCache ? { asset_cache: assetCache } : {}),
       ...(dependencyCache ? { dependency_cache: dependencyCache } : {}),
       ...(installScope ? { dependency_cache_format: 3, dependency_cache_scope: installScope } : {}),

@@ -81,6 +81,7 @@ import { prepareEngineForBuild, engineUpdateRetryAllowed, engineOutdated, type E
 import type { BuildDiagnostic } from '../builds/diagnostics.mjs';
 import { OrganizationBuildQueue, buildTasksPath, buildDeadline, type BuildTask } from '../builds/queue';
 import { finalizeDirectUpload } from '../builds/upload';
+import { failureRetry } from './upload-retry';
 import { claimCloudflareResource, generatedCloudflareNames } from './cloudflare-account-claims';
 import { prepareStaticProject, saveStaticPublicationVerification, verifyStaticBatch, verifyCustomerCandidate, type CustomerVerification } from '../builds/publication';
 import { measurePublicationStep, withPublicationCoordinatorTiming } from './coordinator-timing';
@@ -1383,14 +1384,17 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       console.info(JSON.stringify({ event: 'publication_engine_update_retry', org_id: args.orgId, site_id: args.siteId, job_id: args.jobId, code: error.code }));
       return await waitForPublicationCondition(jobPath, 'build_engine_update');
     }
-    let failedReport: BuildTask['seo_report'] | null = null;
+    let failedReport: BuildTask['seo_report'] | null = null, failedTask: BuildTask | null = null;
     if (failedJob?.git_publication?.build_task_key) {
-      const failedTask = await store.getDoc<BuildTask>(`${buildTasksPath(args.orgId)}/${failedJob.git_publication.build_task_key}`);
+      failedTask = await store.getDoc<BuildTask>(`${buildTasksPath(args.orgId)}/${failedJob.git_publication.build_task_key}`);
       if (failedTask?.seo_report) await store.updateDoc(jobPath, { seo_report: failedTask.seo_report });
       failedReport = failedTask?.seo_report ?? null;
     }
+    const failureCode = error instanceof DerivationError ? 'publication_derivation_failed' : error instanceof ProviderTransportError ? error.code : error instanceof ConnectionError ? error.code : error instanceof ProviderError ? 'provider_request_failed' : 'publication_internal_error';
+    // How to resume without building, when that is possible: the kept built site, or verification only.
+    const retry = failureRetry(args.jobId, failureCode, failedTask);
     const failure = { stage: failedJob?.phase ?? 'connecting publishing accounts',
-      code: error instanceof DerivationError ? 'publication_derivation_failed' : error instanceof ProviderTransportError ? error.code : error instanceof ConnectionError ? error.code : error instanceof ProviderError ? 'provider_request_failed' : 'publication_internal_error',
+      code: failureCode, ...(retry ? { retry } : {}),
       ...(error instanceof DerivationError ? { provider: error.provider } : {}),
       ...(error instanceof ProviderError ? { provider: error.provider, http_status: error.status, provider_codes: error.codes, provider_reason: error.reason, provider_operation: error.operation, provider_error_types: error.errorTypes } : {}),
       ...(error instanceof ConnectionError && error.details?.build_diagnostic ? { diagnostic: error.details.build_diagnostic } : {}),

@@ -12,7 +12,7 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { describeStaticOutput, validateDirectReceipt, availablePagesAssets, mediaAvailabilityReceipt, retainPagesAssets, reusedMediaReceipt, mergeDirectReceipt, planUploadChunks, withUploadChunk, DIRECT_RECEIPT } from './direct-upload.mjs';
+import { describeStaticOutput, validateDirectReceipt, availablePagesAssets, mediaAvailabilityReceipt, retainPagesAssets, reusedMediaReceipt, mergeDirectReceipt, planUploadChunks, withUploadChunk, DIRECT_RECEIPT, retainUploadArtifact, recordUploadedPart, uploadRetainedArtifact } from './direct-upload.mjs';
 import { buildDiagnostic, redactDiagnosticLine, secretValues, transientFailureCode, fileRule, unsafeFileError, DIAGNOSTIC_CAUSE_LENGTH } from './diagnostics.mjs';
 import { RUN_LIMITS, RENDER_DEADLINE_ENV, runSafeEnd, renderStepBudget, renderRate, planRender } from './build-budget.mjs';
 import { prepareUploader } from './uploader-install.mjs';
@@ -593,7 +593,7 @@ export async function claimNextBuild(claim, { waitMs = CLAIM_WAIT_MS, now = Date
 }
 
 /** What this executor can do, sent with every claim. Local build agents send the same body (see packages/build-agent). */
-export const CLAIM_CAPABILITIES = Object.freeze({ protocol: 1, media_batch_access: true, media_access_subset: true, static_verification: true, render_cache: true, asset_cache: true, dependency_cache: true, dependency_cache_format: 3, diagnostics: true, render_checkpoint: true });
+export const CLAIM_CAPABILITIES = Object.freeze({ protocol: 1, media_batch_access: true, media_access_subset: true, static_verification: true, render_cache: true, asset_cache: true, dependency_cache: true, dependency_cache_format: 3, diagnostics: true, render_checkpoint: true, upload_retry: true });
 
 /**
  * Local build agents run this executor in their own Linux container
@@ -873,12 +873,67 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
     if (url.protocol !== 'https:' || url.hostname !== `${job.storage_account_id}.r2.cloudflarestorage.com` || url.username || url.password || url.port) throw Error('invalid_build_storage');
     return url;
   };
+  // The official Pages uploader, set up once per run. It runs outside the untrusted source
+  // sandbox with an asset-only JWT, never the organization's Cloudflare API credential.
+  let uploaderSetup;
+  const pagesUploader = () => uploaderSetup ??= (async () => {
+    // In the agent container the uploader runs as the build user, never as the root supervisor: it cannot read the
+    // supervisor's memory, environment or files. Its home is a sticky directory like /tmp; it reads each chunk as other.
+    const { user: uploaderUser, home: uploaderHome } = uploaderRunAs(temp);
+    if (uploaderUser) { await fs.mkdir(uploaderHome); await fs.chmod(uploaderHome, 0o1777); await fs.chmod(temp, 0o711); }
+    const manifestPath = path.join(uploaderHome, 'pages-manifest.json');
+    const logPath = path.join(uploaderHome, 'wrangler.log'); await fs.symlink('/dev/null', logPath);
+    if (options.uploader) { const resume = stage; stage = 'uploader'; await options.uploader.ready(); stage = resume; }
+    /** Upload one directory and return its Pages manifest. */
+    const upload = async (directory, jwt) => {
+      if (uploaderUser) await prepareAgentUploadChunk(directory);
+      await fs.rm(manifestPath, { force: true });
+      // Wrangler also requires its generic token variable at the authentication gate.
+      try {
+        await command(process.execPath, [fileURLToPath(new URL('./node_modules/wrangler/bin/wrangler.js', import.meta.url)),
+          'pages', 'project', 'upload', directory, '--output-manifest-path', manifestPath], 300000,
+          { CF_PAGES_UPLOAD_JWT: jwt, CLOUDFLARE_API_TOKEN: jwt, CI: 'true', WRANGLER_SEND_METRICS: 'false', WRANGLER_LOG_PATH: logPath, ...(uploaderUser ? { HOME: uploaderHome } : {}) },
+          uploaderHome, uploaderUser);
+      } finally { if (uploaderUser) await stopBuildUserProcesses(); }
+      return JSON.parse(uploaderUser ? await readAgentUploaderManifest(manifestPath) : await fs.readFile(manifestPath, 'utf8'));
+    };
+    return { uploaderUser, upload };
+  })();
+  // Retained upload artifacts (direct-upload.mjs): private storage grants for this attempt.
+  const storagePut = (url, body) => putArtifact(fetchImpl, storageUrl(url), { contentType: 'application/octet-stream', body, timeout: 120000 });
+  const storageGet = async (url, limit) => responseBytes(await fetchImpl(storageUrl(url), { redirect: 'error', signal: AbortSignal.timeout(120000) }), limit);
   let dependencyHash;
   let previousAssets, reusableFiles = {}, preparedEntries = {}, preparedMediaFiles = [], materializePublication, renderPublication;
   const dependencyReport = { cache: 'ineligible', bytes: 0 };
   const mediaReport = { metadata_reused: 0, reused_files: 0, reused_bytes: 0, materialization_ms: 0, rendering_ms: 0 };
   try {
     await fs.mkdir(work);
+    if (job.kind === 'publication' && job.direct_upload && job.upload_retry) {
+      // The upload stopped after the coordinator recorded this publication's validated output:
+      // upload the same artifact again, without source, dependencies, media or rendering.
+      setStage('artifact');
+      const attemptRequest = (action, body) => request(action, job.token, { ...attempt, ...body });
+      const nextGrant = async () => { const grant = await request('direct-upload', job.token, attempt); secretValues(grant, secrets); return grant; };
+      const { upload } = await pagesUploader();
+      const read = async (object, index, limit) => storageGet((await attemptRequest('upload-artifact', { object, index, read: true })).url, limit);
+      const retried = await uploadRetainedArtifact({ retry: job.upload_retry, identity: job.identity, get: read, grant: nextGrant, uploadPart: upload,
+        request: attemptRequest, put: storagePut, temp, fetchImpl });
+      const grant = await nextGrant();
+      const reused = { format: 1, files: retried.index.reused.files, manifest: retried.index.reused.manifest, controls: {}, target: grant.target };
+      const receipt = mergeDirectReceipt({ files: retried.index.files, controls: retried.index.controls }, retried.manifest, reused, grant.target);
+      if (retried.index.prepared_entries) receipt.prepared_entries = retried.index.prepared_entries;
+      if (!await retainPagesAssets(reused, grant, fetchImpl)) console.log('TYPEROLL_MEDIA_CACHE availability index refresh failed; future builds may download files again');
+      const artifact = encodeArtifact(job.identity, { [DIRECT_RECEIPT]: Buffer.from(JSON.stringify(receipt)), [PUBLICATION_MARKER]: retried.marker });
+      const artifactGrant = await request('upload', job.token, { ...attempt, artifact_format: 2 });
+      if (artifactGrant.content_type !== 'application/octet-stream') throw Error('artifact_format_unsupported');
+      await putArtifact(fetchImpl, storageUrl(artifactGrant.artifact_url), { contentType: artifactGrant.content_type, body: artifact, timeout: 120000 });
+      setStage('artifact');
+      const performance = { format: 1, source: 'runner', total_ms: Date.now() - startedAt, phases: phaseTimes, media: mediaReport, dependencies: dependencyReport };
+      await request('complete', job.token, { ...attempt, sha256: sha256(artifact), seo_report: retried.index.validation, render_report: retried.index.render_report, build_report: performance });
+      console.log('TYPEROLL_BUILD_RESULT ' + JSON.stringify({ status: 'completed', upload_retry: true, job: job.identity.job_id, branch: job.identity.branch,
+        parts: retried.index.parts.length, skipped_parts: retried.skipped, uploaded_parts: retried.uploaded }));
+      return;
+    }
     const bytes = await responseBytes(await fetchImpl(storageUrl(job.source_url), { redirect: 'error', signal: AbortSignal.timeout(60000) }), MAX_SOURCE_BYTES);
     const files = decodeSource(bytes, job.identity.source_sha256);
     if (job.kind === 'static_verification') {
@@ -1181,36 +1236,28 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
       console.log(`TYPEROLL_BUILD_LOG output check passed: ${Object.keys(description.files).length} files, ` +
         `${Object.values(description.files).reduce((total, file) => total + file.size, 0)} bytes, no links or special files; publication marker ${marker.length} bytes`);
       if (typeof grant.jwt !== 'string' || grant.jwt.length > 16384) throw Error('invalid_pages_upload_grant');
-      // In the agent container the uploader runs as the build user, never as the root supervisor: it cannot read the
-      // supervisor's memory, environment or files. Its home is a sticky directory like /tmp; it reads each chunk as other.
-      const { user: uploaderUser, home: uploaderHome } = uploaderRunAs(temp);
-      if (uploaderUser) { await fs.mkdir(uploaderHome); await fs.chmod(uploaderHome, 0o1777); await fs.chmod(temp, 0o711); }
-      const manifestPath = path.join(uploaderHome, 'pages-manifest.json');
-      const logPath = path.join(uploaderHome, 'wrangler.log'); await fs.symlink('/dev/null', logPath);
+      const { uploaderUser, upload } = await pagesUploader();
       // A large output is uploaded in bounded runs, each with a fresh grant and
       // its own time limit, then deployed once. Pages stores assets by content
       // hash, so a repeated run skips everything an earlier one already sent.
-      const chunks = planUploadChunks(description.files), manifest = {};
-      if (options.uploader) { const resume = stage; stage = 'uploader'; await options.uploader.ready(); stage = resume; }
+      // With a coordinator that keeps upload artifacts, the validated output is
+      // kept first, one part per run, so an upload failure is retried without building.
+      let chunks = planUploadChunks(description.files), retained = false;
+      const manifest = {}, attemptRequest = (action, body) => request(action, job.token, { ...attempt, ...body });
+      if (job.upload_retry_supported === true) {
+        let renderSummary;
+        try { renderSummary = renderReport(JSON.parse(await readWorkFile(work, '.publication-work/render-report.json', 4096))); } catch { /* Older frozen renderers have no report. */ }
+        ({ chunks, retained } = await retainUploadArtifact({ dist, identity: job.identity, description, reused, preparedEntries, validation, marker,
+          renderReport: renderSummary, request: attemptRequest, put: storagePut }));
+      }
       for (const [index, names] of chunks.entries()) {
         if (index) { grant = await request('direct-upload', job.token, attempt); secretValues(grant, secrets); }
         if (typeof grant.jwt !== 'string' || grant.jwt.length > 16384) throw Error('invalid_pages_upload_grant');
         if (chunks.length > 1) console.log(`TYPEROLL_UPLOAD_CHUNK ${index + 1}/${chunks.length} files=${names.length} bytes=${names.reduce((total, name) => total + description.files[name].size, 0)}`);
         if (uploaderUser) await assertAgentUploadNames(dist, names);
-        await withUploadChunk(dist, path.join(temp, `upload-${index}`), names, async directory => {
-          if (uploaderUser) await prepareAgentUploadChunk(directory);
-          await fs.rm(manifestPath, { force: true });
-          // The official uploader runs outside the untrusted source sandbox. It has
-          // an asset-only JWT, never the organization's Cloudflare API credential.
-          // Wrangler also requires its generic token variable at the authentication gate.
-          try {
-            await command(process.execPath, [fileURLToPath(new URL('./node_modules/wrangler/bin/wrangler.js', import.meta.url)),
-              'pages', 'project', 'upload', directory, '--output-manifest-path', manifestPath], 300000,
-              { CF_PAGES_UPLOAD_JWT: grant.jwt, CLOUDFLARE_API_TOKEN: grant.jwt, CI: 'true', WRANGLER_SEND_METRICS: 'false', WRANGLER_LOG_PATH: logPath, ...(uploaderUser ? { HOME: uploaderHome } : {}) },
-              uploaderHome, uploaderUser);
-          } finally { if (uploaderUser) await stopBuildUserProcesses(); }
-          Object.assign(manifest, JSON.parse(uploaderUser ? await readAgentUploaderManifest(manifestPath) : await fs.readFile(manifestPath, 'utf8')));
-        });
+        const uploaded = await withUploadChunk(dist, path.join(temp, `upload-${index}`), names, directory => upload(directory, grant.jwt));
+        Object.assign(manifest, uploaded);
+        if (retained) await recordUploadedPart({ index, manifest: Object.fromEntries(names.map(name => ['/' + name, uploaded['/' + name]])), request: attemptRequest, put: storagePut });
       }
       const receipt = mergeDirectReceipt(description, manifest, reused, grant.target);
       if (Buffer.byteLength(JSON.stringify(preparedEntries)) <= 4 * 1024 * 1024) receipt.prepared_entries = preparedEntries;

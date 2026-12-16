@@ -22,6 +22,14 @@ options**, and the technical step, codes, DNS plan and proofs under
 REST API uses `GET` and `POST /api/v1/sites/{siteId}/publishing/hosting-migration`
 with the same actions.
 
+Only the organization that owns the site can move it. Approving the move and
+rolling it back switch which account serves the live site, so they also need
+the `publish` capability, like a deploy; without it they answer
+`403 capability_required` and the card says who can continue instead of
+offering them. Owners normally hold `publish`. The other steps, such as
+copying, the DNS plan, cleanup, finishing and cancelling, need only the
+owner's admin permission.
+
 ## Before you start
 
 `check` lists everything that stops the migration for the chosen group, and

@@ -1,6 +1,7 @@
 import { paths, type DeployJob } from '@typeroll/shared';
 import { getStore } from '../datastore';
-import { buildTasksPath, queuedBuildExpired, expireQueuedBuild, type BuildTask } from './queue';
+import { buildTasksPath, queuedBuildExpired, expireQueuedBuild, uploadRetry, type BuildTask } from './queue';
+import { failureRetry } from '../publishing/upload-retry';
 import { buildInputPath, readEngineConfiguration, type BuildInput } from './state';
 import { cloudflareClient } from '../publishing/cloudflare-oauth';
 import { githubBuildClient, readGithubDispatch } from './github';
@@ -37,6 +38,24 @@ export async function refreshBuildFailure(org: string, site: string, job: Deploy
   if (!task) return job;
   // A running attempt whose heartbeat lease expired cannot authorize another
   // upload or result. Surface that loss; elapsed build duration is irrelevant.
+  // A run that ended while it uploaded a retained artifact is queued to upload it again, without building.
+  const resumeUpload = task.status === 'running' && task.lease_until <= now ? uploadRetry(task, 'artifact', 'build_connection_lost', now) : null;
+  if (resumeUpload) {
+    const leaseId = task.lease_id;
+    const requeued = await store.compareAndUpdateDoc<BuildTask>(taskPath, current => current.status === 'running' && current.lease_id === leaseId && current.lease_until <= now,
+      { ...resumeUpload, status: 'queued', queued_at: now, token_hash: null, lease_id: null, lease_until: 0, provider_dispatch_id: null, error_code: 'artifact_build_connection_lost' });
+    if (requeued) {
+      console.warn(JSON.stringify({ event: 'build_upload_retry', org_id: org, task: key, reason: 'lease_expired', attempt: task.attempt, upload_retries: resumeUpload.upload_retries }));
+      try {
+        const input = await store.getDoc<BuildInput>(buildInputPath(org, key));
+        const engine = input && await readEngineConfiguration(org, input.provider ?? 'cloudflare');
+        if (engine && engine.revision === task.engine_revision) await dispatchPendingBuild(org, key, engine);
+      } catch { /* The publication's own continuation dispatches the queued step. */ }
+      return (await getStore().getDoc<DeployJob>(paths.deploy(org, site, job.id))) ?? job;
+    }
+    task = await store.getDoc<BuildTask>(taskPath);
+    if (!task) return job;
+  }
   if (task.status === 'running' && task.lease_until <= now) {
     await store.compareAndUpdateDoc<BuildTask>(taskPath, current => current.status === 'running' && current.lease_id === task!.lease_id && current.lease_until <= now,
       { status: 'failed', token_hash: null, error_code: 'build_connection_lost', completed_at: now });
@@ -84,7 +103,8 @@ export async function refreshBuildFailure(org: string, site: string, job: Deploy
   // that stops at the first terminal status would otherwise never see why.
   const patch = { status: 'failed', finished_at: new Date(now).toISOString(),
     error: buildFailureMessage(code, diagnostic),
-    failure: { stage: job.phase ?? 'building', code, ...(diagnostic ? { diagnostic } : {}), ...(validationIssuesFromReport(task.seo_report) ?? {}) },
+    failure: { stage: job.phase ?? 'building', code, ...(diagnostic ? { diagnostic } : {}), ...(validationIssuesFromReport(task.seo_report) ?? {}),
+      ...(failureRetry(job.id, code, task) ? { retry: failureRetry(job.id, code, task) } : {}) },
     ...(task.seo_report ? { seo_report: task.seo_report } : {}) };
   await store.compareAndUpdateDoc<any>(paths.deploy(org, site, job.id), current => ['queued', 'running'].includes(current.status) &&
     (current.git_publication?.verification_task_key ?? current.git_publication?.build_task_key) === key, patch);

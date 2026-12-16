@@ -127,6 +127,7 @@ export function effectFor(name: string): ToolEffect {
     || name === 'guide_site_hosting_migration'
     || name === 'onboard_publishing_domain_zone'
     || name === 'retry_deploy_verification'
+    || name === 'retry_publication_upload'
     || name === 'list_apps'
     || name === 'read_app'
     || name === 'update_app'
@@ -268,6 +269,11 @@ export const DESIGN_TOOLS: ReadonlySet<string> = new Set(['update_site_settings'
 export const TOOL_CAPABILITY: Readonly<Record<string, 'publish' | 'dns' | 'forms'>> = {
   trigger_deploy: 'publish',
   retry_deploy_verification: 'publish',
+  retry_publication_upload: 'publish',
+  prepare_publishing_domain_change: 'publish',
+  approve_publishing_domain_cutover: 'publish',
+  activate_domain: 'publish',
+  remove_domain: 'publish',
   list_form_submissions: 'forms',
   read_form_submission: 'forms',
   delete_form_submission: 'forms',
@@ -281,10 +287,19 @@ export const TOOL_CAPABILITY: Readonly<Record<string, 'publish' | 'dns' | 'forms
 };
 
 /**
+ * Capability tools that keep their permission level as well: preparing a
+ * domain change, approving its cutover, activating a legacy domain and
+ * removing it publish the site or change what is live, so they need `publish` on top of the
+ * permission domain management needs (the routes require admin).
+ */
+export const CAPABILITY_ON_TOP_OF_PERMISSION: ReadonlySet<string> = new Set(['prepare_publishing_domain_change', 'approve_publishing_domain_cutover', 'activate_domain', 'remove_domain']);
+
+/**
  * Whether a site permission (and design capability) may run a tool of this
  * effect. A capability the connection reports is required on top of the
  * permission; `publish` and `dns` replace the permission level those tools
- * need otherwise (a site member may hold them as a viewer or editor).
+ * need otherwise (a site member may hold them as a viewer or editor), except
+ * for CAPABILITY_ON_TOP_OF_PERMISSION.
  */
 export function toolAllowed(name: string, effect: ToolEffect, permission: ToolEffect, design = false, capabilities?: readonly string[]): boolean {
   const capability = TOOL_CAPABILITY[name];
@@ -292,7 +307,7 @@ export function toolAllowed(name: string, effect: ToolEffect, permission: ToolEf
     if (!capabilities.includes(capability)) return false;
     // Publishing and DNS records replace the permission level: a site member
     // may hold them with a role that only reads.
-    if (capability === 'publish' || capability === 'dns') return true;
+    if ((capability === 'publish' || capability === 'dns') && !CAPABILITY_ON_TOP_OF_PERMISSION.has(name)) return true;
   }
   return PERM_RANK[permission] >= PERM_RANK[effect] || (design && permission !== 'read' && DESIGN_TOOLS.has(name));
 }
@@ -493,7 +508,7 @@ export function buildServer(options: BuildServerOptions): McpServer {
               const selected = await options.selection.resolve(String(rawArgs.site_context || ''));
               if (!toolAllowed(tool.name, effect, selected.permission, selected.design, selected.capabilities)) {
                 const capability = TOOL_CAPABILITY[tool.name];
-                return fail(new Error(capability && selected.capabilities
+                return fail(new Error(capability && selected.capabilities && !selected.capabilities.includes(capability)
                   ? `This tool requires the ${capability} capability on the site.`
                   : `This tool requires ${effect} permission; your access is ${selected.permission}.`));
               }

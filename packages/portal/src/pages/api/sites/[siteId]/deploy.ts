@@ -1,5 +1,6 @@
 import { unsavedPublicationTargets } from '../../../../lib/deploy/unsaved';
 import { retryPublicationVerification } from '../../../../lib/publishing/verification-retry';
+import { retryPublicationUpload } from '../../../../lib/publishing/upload-retry';
 import { ConnectionError } from '../../../../lib/publishing/connections';
 import { publicationTargets, requireLiveDomainConfirmation } from '../../../../lib/publishing/publication-targets';
 // Deploy entry point.
@@ -20,14 +21,15 @@ import { publicationTargets, requireLiveDomainConfirmation } from '../../../../l
 
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, json, requireOrganizationOwnerOrAdmin } from '../../../../lib/access';
-import { requireSiteCapability } from '../../../../lib/site-authority';
+import { canPublishSite, requireSiteCapability } from '../../../../lib/site-authority';
 import { getStore } from '../../../../lib/datastore';
 import { getDeployQueue } from '../../../../lib/deploy/queue';
 import { findActiveDeploy, isDomainPreparation } from '../../../../lib/deploy/in-flight';
-import { paths } from '@typeroll/shared';
+import { isArchivedSite, paths } from '@typeroll/shared';
 import type { DeployEnvironment, DeployJob } from '@typeroll/shared';
 import { refreshDeploymentAvailability } from '../../../../lib/deploy/availability';
 import { publishingReadiness } from '../../../../lib/publishing/readiness';
+import { withUploadRecovery } from '../../../../lib/builds/public-progress';
 
 export const POST: APIRoute = async ({ cookies, params, request, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -38,7 +40,17 @@ export const POST: APIRoute = async ({ cookies, params, request, locals }) => {
   if (!adminCheck.ok) return adminCheck.response;
   const { session, site, versionId, owner_org_id } = guard.value;
 
-  const body = (await request.json().catch(() => ({}))) as { environment?: DeployEnvironment; allow_unsaved?: boolean; retry_verification_job_id?: string; approve_cache_zone_id?: string; confirm_live_domains?: boolean; accept_missing_media?: boolean };
+  const body = (await request.json().catch(() => ({}))) as { environment?: DeployEnvironment; allow_unsaved?: boolean; retry_verification_job_id?: string; retry_upload_job_id?: string; approve_cache_zone_id?: string; confirm_live_domains?: boolean; accept_missing_media?: boolean };
+  // The same upload retry as POST /api/v1/sites/{siteId}/deploy with { retry_upload_job_id } (retry_publication_upload).
+  if (body.retry_upload_job_id !== undefined) {
+    try {
+      if (typeof body.retry_upload_job_id !== 'string' || body.retry_verification_job_id !== undefined || body.approve_cache_zone_id !== undefined)
+        return json({ error: 'Provide one deployment ID.' }, 400);
+      return json(await retryPublicationUpload(owner_org_id, site.id, body.retry_upload_job_id, versionId), 202);
+    } catch (error) {
+      return json({ error: error instanceof ConnectionError ? error.message : 'Could not retry the publication upload.', code: error instanceof ConnectionError ? error.code : 'upload_retry_failed' }, error instanceof ConnectionError ? error.status : 500);
+    }
+  }
   if (body.retry_verification_job_id !== undefined) {
     try {
       if (typeof body.retry_verification_job_id !== 'string') return json({ error: 'Provide a deployment ID.' }, 400);
@@ -138,12 +150,14 @@ export const GET: APIRoute = async ({ cookies, params, locals }) => {
   const sorted = all
     .sort((a, b) => (b.started_at ?? '').localeCompare(a.started_at ?? ''))
     .slice(0, 20);
-  const jobs = await Promise.all(sorted.map(job => refreshDeploymentAvailability(owner_org_id, site.id, job)));
+  const jobs = await Promise.all(sorted.map(async job => withUploadRecovery(owner_org_id, site.id, await refreshDeploymentAvailability(owner_org_id, site.id, job))));
   // Return a job that completed during this request too: the already-rendered
   // page may still have hidden links and must refresh once to show them.
   const resumed = all.find(job => job.version_id === versionId && !isDomainPreparation(job) && ['queued', 'running'].includes(job.status));
   const latest = all.find(job => job.version_id === versionId && !isDomainPreparation(job));
-  const latestJob = latest ? jobs.find(job => job.id === latest.id) ?? await refreshDeploymentAvailability(owner_org_id, site.id, latest) : null;
+  const latestJob = latest ? jobs.find(job => job.id === latest.id) ?? await withUploadRecovery(owner_org_id, site.id, await refreshDeploymentAvailability(owner_org_id, site.id, latest)) : null;
   const activeJob = resumed ? jobs.find(job => job.id === resumed.id) ?? (resumed.id === latestJob?.id ? latestJob : await refreshDeploymentAvailability(owner_org_id, site.id, resumed)) : null;
-  return json({ jobs, active_job: activeJob, latest_job: latestJob });
+  // Whether this person may publish (and so retry), with the same rule as POST; the UI hides actions it would refuse.
+  const canPublish = canPublishSite(guard.value) && !isArchivedSite(site);
+  return json({ jobs, active_job: activeJob, latest_job: latestJob, can_publish: canPublish });
 };

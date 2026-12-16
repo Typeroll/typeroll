@@ -17,7 +17,7 @@ export function assertBuildIdentity(value: unknown): BuildIdentity;
 export function encodeSource(files: Record<string, string>): Buffer;
 export function decodeSource(bytes: Buffer, expectedHash: string): Record<string, string>;
 export function encodeArtifact(identity: BuildIdentity, files: Record<string, Uint8Array>): Buffer;
-export function decodeArtifact(bytes: Buffer, identity: BuildIdentity, expectedHash: string): Record<string, Buffer>;
+export function decodeArtifact(bytes: Buffer, identity: BuildIdentity, expectedHash: string, options?: { marker?: boolean }): Record<string, Buffer>;
 
 export const SEO_VALIDATOR_VERSION: number;
 export const MAX_SEO_REPORT_CHARACTERS: number;

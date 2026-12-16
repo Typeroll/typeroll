@@ -209,7 +209,7 @@ export function openMediaDetail(options: MediaDetailOptions): Promise<MediaDetai
         const publish = button(kind === 'pdf' ? 'Publish PDF' : 'Publish file');
         publish.addEventListener('click', () => void publishFile(publish));
         where.append(publish);
-      } else if (options.canPublishFiles === false) where.append(el('small', '', kind === 'pdf' ? 'A Site administrator can publish this PDF.' : 'A Site administrator can publish this file.'));
+      } else if (options.canPublishFiles === false) where.append(el('small', '', kind === 'pdf' ? 'A Site administrator with the publish permission can publish this PDF.' : 'A Site administrator with the publish permission can publish this file.'));
     }
     const warnings = mediaWarnings(item).map((text) => { const note = el('p', 'tr-mp__warning', text); note.setAttribute('role', 'note'); return note; });
     about.replaceChildren(largePreview(item), ...warnings, facts(item), where);

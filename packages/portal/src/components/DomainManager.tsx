@@ -54,9 +54,14 @@ interface Props {
   /** Where the customer can preview the site while DNS is being set up.
    *  Passed in from the Astro page so we don't need to fetch the site doc. */
   fallbackUrl?: string;
+  /** Whether this person may publish the site. Without it the domain is set without publishing (auto_deploy: false). */
+  canPublish?: boolean;
 }
 
-export default function DomainManager({ siteId, fallbackUrl }: Props) {
+/** Shown instead of Remove domain to an administrator who may not publish: removal changes what is live. */
+export const DOMAIN_REMOVAL_NO_PUBLISH_TEXT = 'Removing the domain changes what visitors reach there, which needs the publish permission. Ask someone who can publish this site.';
+
+export default function DomainManager({ siteId, fallbackUrl, canPublish = true }: Props) {
   const [state, setState] = useState<DomainState | null | undefined>(undefined);  // undefined = loading
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,7 +73,9 @@ export default function DomainManager({ siteId, fallbackUrl }: Props) {
   // build, so declaring a domain only takes effect for search engines once we
   // republish. Customers can opt out (e.g. unpublished drafts they don't want
   // to ship yet) and deploy later from the deploy panel.
-  const [autoDeploy, setAutoDeploy] = useState(true);
+  const [publishChoice, setAutoDeploy] = useState(true);
+  // Declaring with auto_deploy needs `publish`; without it the domain is set and someone who may publish deploys it.
+  const autoDeploy = canPublish && publishChoice;
   const [deployJob, setDeployJob] = useState<{ job_id?: string; error?: string } | null>(null);
 
   // Live classification of the input so we can render the "we'll register
@@ -212,7 +219,8 @@ export default function DomainManager({ siteId, fallbackUrl }: Props) {
             </p>
           )}
 
-          <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'flex-start', cursor: 'pointer' }}>
+          {!canPublish && <p className="muted text-sm">The domain is set without publishing. Someone who can publish this site publishes it with the new address.</p>}
+          {canPublish && <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'flex-start', cursor: 'pointer' }}>
             <input
               type="checkbox"
               checked={autoDeploy}
@@ -229,7 +237,7 @@ export default function DomainManager({ siteId, fallbackUrl }: Props) {
                 don't want to ship yet — you can publish later from the deploy panel.
               </span>
             </span>
-          </label>
+          </label>}
 
           {error && <p className="text-sm" style={{ color: 'var(--color-danger)' }}>⚠ {error}</p>}
           <div>
@@ -334,7 +342,7 @@ export default function DomainManager({ siteId, fallbackUrl }: Props) {
             {busy ? 'Checking…' : 'Check DNS status'}
           </button>
         )}
-        <button
+        {canPublish && <button
           className="btn btn-ghost"
           type="button"
           onClick={() => {
@@ -345,8 +353,9 @@ export default function DomainManager({ siteId, fallbackUrl }: Props) {
           disabled={busy}
         >
           Remove domain
-        </button>
+        </button>}
       </div>
+      {!canPublish && <p className="muted text-sm" role="note">{DOMAIN_REMOVAL_NO_PUBLISH_TEXT}</p>}
     </div>
   );
 }

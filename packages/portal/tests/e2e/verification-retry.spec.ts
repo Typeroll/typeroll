@@ -11,7 +11,7 @@ for (const width of [390, 1280]) test(`retries the same failed verification twic
       bodies.push(route.request().postDataJSON()); attempts++;
       return route.fulfill({ json: { job_id: 'retry-test', verification_only: true } });
     }
-    return route.fulfill({ json: { latest_job: ready ? { ...failed, status: 'succeeded', failure: null } : failed } });
+    return route.fulfill({ json: { can_publish: true, latest_job: ready ? { ...failed, status: 'succeeded', failure: null } : failed } });
   });
   await page.route('**/api/sites/default/deploys/retry-test', route => {
     polls++;
@@ -45,7 +45,7 @@ for (const width of [390, 1280]) test(`offers only a verification retry for a st
       bodies.push(route.request().postDataJSON());
       return route.fulfill({ json: { job_id: 'cache-test', verification_only: true } });
     }
-    return route.fulfill({ json: { latest_job: failed } });
+    return route.fulfill({ json: { can_publish: true, latest_job: failed } });
   });
   await page.route('**/api/sites/default/deploys/cache-test', route => route.fulfill({ json: { id: 'cache-test', status: 'running', phase: 'retrying public verification' } }));
   await stubPublishingReady(page);
@@ -73,7 +73,7 @@ for (const width of [390, 1280]) test(`reports live unverified output and resume
     serving: { state: 'live_unverified', url: 'https://example.com', publication_id: 'a'.repeat(64), observed_publication: 'a'.repeat(64), checked_at: '2026-11-18T08:00:00Z' } };
   await page.route('**/api/sites/default/deploy', route => {
     if (route.request().method() === 'POST') { bodies.push(route.request().postDataJSON()); return route.fulfill({ json: { job_id: failed.id, verification_only: true } }); }
-    return route.fulfill({ json: { latest_job: failed } });
+    return route.fulfill({ json: { can_publish: true, latest_job: failed } });
   });
   await page.route('**/api/sites/default/deploys/runner-start', route => route.fulfill({ json: { ...failed, status: 'running', phase: 'verifying static output' } }));
   await stubPublishingReady(page); await page.setViewportSize({ width, height: 900 });
