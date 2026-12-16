@@ -21,7 +21,7 @@ on the server, which every editor and agent of the Site reads through MCP
 (`read_site_instructions` and the notebook tools). Use `init ./my-site --update`
 to refresh an existing workspace; edited files are preserved for manual review.
 
-From Core 0.3.130, `init` no longer writes `brief/`, `decisions.md`,
+From Core 0.3.131, `init` no longer writes `brief/`, `decisions.md`,
 `sources/README.md` or `pages/` notes, and `--update` keeps any you have. Move
 them to the notebook once with `typeroll notebook import ./my-site --dry-run`,
 then without `--dry-run`: it writes only what it can map, never overwrites, and

@@ -6,7 +6,7 @@ description: Read and write the Site notebook (brief, voice, search strategy, co
 These tools wrap `/api/v1/sites/{siteId}/records` and
 `/api/v1/sites/{siteId}/notebook`. The same API key works over REST; see
 [calling the same operations over REST](../overview/#calling-the-same-operations-over-rest).
-From Core 0.3.130. For what the notebook is for and how to work with it, see
+From Core 0.3.131. For what the notebook is for and how to work with it, see
 the [Site notebook guide](../../guides/site-notebook/).
 
 Site records are a Site's working data: records that describe or support the

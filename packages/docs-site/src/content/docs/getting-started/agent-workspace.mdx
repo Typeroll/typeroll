@@ -40,7 +40,7 @@ notebook through MCP, with or without a workspace. The generated `AGENTS.md`
 tells the agent to call `read_site_instructions` after selecting the Site and to
 record rules, decisions, sources and Page notes with the notebook tools.
 
-From Core 0.3.130, `init` no longer writes `brief/`, `decisions.md`,
+From Core 0.3.131, `init` no longer writes `brief/`, `decisions.md`,
 `sources/README.md` or `pages/` notes. A workspace created earlier keeps them;
 [move them to the notebook once](#move-an-older-workspace-to-the-notebook).
 `@latest` selects the published starter version. The generated lock records it;
@@ -486,7 +486,7 @@ conversion scripts are examples, not a universal automatic HTML-to-blocks pipeli
 
 ## Move an older workspace to the notebook
 
-From Core 0.3.130. A workspace created by an earlier `init` may hold editor
+From Core 0.3.131. A workspace created by an earlier `init` may hold editor
 knowledge in `brief/`, `decisions.md`, `sources/` and `pages/<page-id>.md`
 notes. `init --update` keeps those files untouched and lists the ones with
 content. Move them to the Site notebook once:
@@ -530,7 +530,7 @@ archive or delete them yourself once everything is placed.
 
 ## Work offline with a notebook snapshot
 
-From Core 0.3.130. An agent that cannot reach MCP can read a snapshot:
+From Core 0.3.131. An agent that cannot reach MCP can read a snapshot:
 
 ```sh
 npx @typeroll/mcp-server@latest notebook pull ./my-site

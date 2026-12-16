@@ -841,7 +841,7 @@ file is uploaded and logs `output check passed` with the file count and size.
 A file it refuses is named with its path relative to the build directory and
 the rule it breaks (a symbolic link, a hard link, a special file, a parent that
 is not a real directory, or a size limit), in the build log and in
-`job.failure.diagnostic`. Engines up to Core 0.3.130 refused the publication
+`job.failure.diagnostic`. Engines up to Core 0.3.131 refused the publication
 marker of a site with about 2,000 or more pages after uploading it, with only
 `artifact_unsafe_build_work_file`; update the build engine to publish such a
 site. With automatic engine updates on, that failure updates the engine and
@@ -1747,7 +1747,7 @@ its pages, is never used below 400 ms a page. The estimate before publishing
 also counts the time every run spends copying the site's prepared images
 before it renders (`build_budget.pre_render_ms`), so a site that only fits
 without that time is no longer reported as fitting one run. When rendering
-still runs out of time on an engine from Core 0.3.130 or later, the build is
+still runs out of time on an engine from Core 0.3.131 or later, the build is
 retried automatically in portions, and a portion that runs out of time is
 retried at about half its size; `build_progress.render_recovery` shows this.
 Only an engine older than 0.3.130, or a build that keeps running out of time,

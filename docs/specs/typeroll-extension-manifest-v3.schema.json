@@ -475,7 +475,7 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,63}$"
           },
-          "description": "From Core 0.3.130: types of this manifest's own record_types whose records (without sensitive fields not listed as publishable) are sent to the derivation as records."
+          "description": "From Core 0.3.131: types of this manifest's own record_types whose records (without sensitive fields not listed as publishable) are sent to the derivation as records."
         }
       },
       "additionalProperties": false
@@ -483,7 +483,7 @@
     "record_types": {
       "type": "array",
       "maxItems": 50,
-      "description": "From Core 0.3.130: Site record types in the app's own namespace (its id). Within a contract, releases may only add to them.",
+      "description": "From Core 0.3.131: Site record types in the app's own namespace (its id). Within a contract, releases may only add to them.",
       "items": {
         "type": "object",
         "required": [
