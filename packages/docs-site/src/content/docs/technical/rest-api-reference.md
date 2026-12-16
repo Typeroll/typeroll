@@ -2894,7 +2894,7 @@ Import URL metrics from Google Search Console. Use property for a direct server-
 
 Permission: `read`
 
-The legacy site's URL inventory with LIVE coverage status. Every entry is classified on read against the site's current pages + redirects: `migrated` (a Page answers at that path), `redirected` (a redirect rule covers it), `excluded` (signed off as an intentional 404), `matched_draft` (a saved but unpublished Page owns the path; not launch-ready), `unhandled` (nothing covers it — the work list). Returns a summary over the whole inventory plus a page of entries, sorted worst-first then by GSC clicks. Use `status: "unhandled"` to get exactly what's left to do before cutover. Coverage is computed, never stored, so it's current the moment you create a redirect.
+The legacy site's URL inventory with LIVE coverage status. Every entry is classified on read against the site's current pages + redirects: `migrated` (a Page answers at that path, or the build writes it: `generated` is `archive_pagination`, `category_page` with the list Page in `category_list_page_id` on render version 37, or `site_file`), `redirected` (a redirect rule covers it), `excluded` (signed off as an intentional 404), `matched_draft` (a saved but unpublished Page owns the path; not launch-ready), `unhandled` (nothing covers it — the work list). Returns a summary over the whole inventory plus a page of entries, sorted worst-first then by GSC clicks. Use `status: "unhandled"` to get exactly what's left to do before cutover. Coverage is computed, never stored, so it's current the moment you create a redirect.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |

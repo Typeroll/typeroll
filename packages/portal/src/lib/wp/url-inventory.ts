@@ -12,7 +12,7 @@ import { contentPagePath, DEFAULT_CONTENT_TYPE } from '@typeroll/shared';
 //   - the inventory entry's `excluded` flag
 // so it never goes stale.
 
-import { paths, MAIN_VERSION_ID, isRedirectPattern, isQueryRedirect, matchRedirect, sortRedirectsForEmit, buildCoreBlockRegistry, composePageWithTemplate, findPaginatedListing } from '@typeroll/shared';
+import { paths, MAIN_VERSION_ID, isRedirectPattern, isQueryRedirect, matchRedirect, sortRedirectsForEmit, buildCoreBlockRegistry, composePageWithTemplate, findPaginatedListing, findCategoryListing, categoryValues, planCategoryRoutes, createPageSource, globalBlockSourceFromPartials, inlineGlobalBlocks, resolveRenderVersion, CATEGORY_PAGES_RENDER_VERSION } from '@typeroll/shared';
 import { vstore } from '../version-store';
 import type {
   ContentType,
@@ -31,11 +31,15 @@ export interface AnalyzedUrl extends MigrationUrl {
   matched_page_id?: string;
   /**
    * Set when the build itself produces the URL rather than a Page: archive
-   * pagination of a Page with a paginated listing (`/blog/page/2`), or a file
-   * every publication writes (`/favicon.ico`, `/robots.txt`, …). Such a URL
-   * counts as migrated; deployed URL parity still verifies it answers.
+   * pagination of a Page with a paginated listing (`/blog/page/2`), a
+   * category page of a list with category pages (render version 37,
+   * `/news/topic/events`, `/news/topic/events/page/2`), or a file every
+   * publication writes (`/favicon.ico`, `/robots.txt`, …). Such a URL counts
+   * as migrated; deployed URL parity still verifies it answers.
    */
-  generated?: 'archive_pagination' | 'site_file';
+  generated?: 'archive_pagination' | 'category_page' | 'site_file';
+  /** For `generated: "category_page"`: the list Page whose list generates it. */
+  category_list_page_id?: string;
 }
 
 /** Files every publication writes at the site root (site-template pages and site icons). */
@@ -443,26 +447,53 @@ export async function analyzeCoverage(
   // blocks (with its template) hold a paginated listing (site-template
   // routes.ts). Read templates and block types only when the inventory holds
   // such a path.
+  //
+  // Category pages (render version 37): a list with category pages, in the
+  // Page, its template or a global block it shows, writes
+  // `<page>/<segment>/<value>` and its `/page/N` (site-template routes.ts).
+  // Read only when some entry is neither a Page nor redirected.
   const paginatedBases = new Set<string>();
-  if (inventory.some(entry => !entry.excluded && ARCHIVE_PAGE.test(normalizePath(entry.path)))) {
-    const [templates, blockTypes] = await Promise.all([
+  const categoryPages = new Map<string, string>();
+  const settings = await vstore.settings(orgId, siteId, versionId);
+  const renderVersion = resolveRenderVersion(settings?.render_version);
+  const open = inventory.filter(entry => !entry.excluded && !pageByUrl.has(normalizePath(entry.path)) && !redirectByFrom.has(normalizePath(entry.path)));
+  const readArchives = open.some(entry => ARCHIVE_PAGE.test(normalizePath(entry.path)));
+  const readCategories = renderVersion >= CATEGORY_PAGES_RENDER_VERSION && open.some(entry => !GENERATED_SITE_FILES.has(normalizePath(entry.path)));
+  if (readArchives || readCategories) {
+    const [templates, blockTypes, partials] = await Promise.all([
       vstore.pageTemplates(orgId, siteId, versionId),
       vstore.blockTypes(orgId, siteId, versionId),
+      readCategories ? vstore.partials(orgId, siteId, versionId) : Promise.resolve([]),
     ]);
     const registry = buildCoreBlockRegistry();
     for (const type of blockTypes) if (type?.id) registry.set(type.id, type);
     const templateBlocks = new Map(templates.filter(template => template.status === 'published').map(template => [template.id, template.blocks ?? []]));
+    const globalBlocks = readCategories ? globalBlockSourceFromPartials(partials) : undefined;
+    const pageSource = readCategories ? createPageSource(collections, pages, settings?.trailing_slash ?? 'always') : undefined;
     for (const [url, page] of pageByUrl) {
       if (page.content_mode !== 'blocks' || !page.blocks?.length) continue;
       const template = page.template ? templateBlocks.get(page.template) : undefined;
       const blocks = template?.length ? composePageWithTemplate(template, page.blocks) : page.blocks;
       if (findPaginatedListing(blocks, registry)) paginatedBases.add(url);
+      // An old WordPress address (old_wp_url) of the list Page is not where its category pages are written.
+      const type = types.get(page.content_type ?? 'page');
+      if (!pageSource || !type || normalizePath(contentPagePath(page, type) ?? '') !== url) continue;
+      const listing = findCategoryListing(inlineGlobalBlocks(blocks, globalBlocks), registry, renderVersion, page.id);
+      if (!listing) continue;
+      // Its list page then also has numbered pages (routes.ts plans them for a list in a global block too).
+      if (listing.per_page > 0) paginatedBases.add(url);
+      const { values } = categoryValues(pageSource(listing.query), listing.settings, pageSource);
+      for (const route of planCategoryRoutes(url === '/' ? '' : url.replace(/^\/+/, ''), listing.settings, values, listing.per_page)) {
+        const path = normalizePath(`/${route.route}`);
+        if (!categoryPages.has(path)) categoryPages.set(path, page.id);
+      }
     }
   }
   const generatedKind = (path: string): AnalyzedUrl['generated'] | undefined => {
     if (GENERATED_SITE_FILES.has(path)) return 'site_file';
     const archive = ARCHIVE_PAGE.exec(path);
     if (archive && Number(archive[2]) >= 2 && paginatedBases.has(archive[1] || '/')) return 'archive_pagination';
+    if (categoryPages.has(path)) return 'category_page';
     return undefined;
   };
 
@@ -506,6 +537,7 @@ export async function analyzeCoverage(
       target,
       ...(status === 'matched_draft' ? { matched_page_id: draftByUrl.get(path)!.id } : {}),
       ...(status === 'migrated' && !pageByUrl.has(path) && generatedKind(path) ? { generated: generatedKind(path) } : {}),
+      ...(status === 'migrated' && !pageByUrl.has(path) && generatedKind(path) === 'category_page' ? { category_list_page_id: categoryPages.get(path) } : {}),
     };
   });
 

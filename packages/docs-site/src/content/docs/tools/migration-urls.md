@@ -46,10 +46,15 @@ Returns the inventory with a live coverage status per entry:
 
 - `migrated` — a Page answers at that path, or the build writes it: archive
   pagination of a published Page with a paginated listing (`/blog/page/2`,
-  marked `generated: "archive_pagination"`) or a root file every publication
-  writes (`/favicon.ico`, `/robots.txt`, `/sitemap.xml`, `/sitemap-images.xml`,
-  `/llms.txt`, marked `generated: "site_file"`). Deployed URL parity still
-  verifies that these answer.
+  marked `generated: "archive_pagination"`), a category page of a list with
+  [category pages](../../guides/lists/#category-pages) from render version 37
+  (`/news/topic/events`, `/news/topic/events/page/2`, marked
+  `generated: "category_page"` with the list Page in `category_list_page_id`),
+  or a root file every publication writes (`/favicon.ico`, `/robots.txt`,
+  `/sitemap.xml`, `/sitemap-images.xml`, `/llms.txt`, marked
+  `generated: "site_file"`). Only categories that records use count, with as
+  many numbered pages as they fill. Deployed URL parity still verifies that
+  these answer.
 - `redirected` — a redirect rule covers it
 - `excluded` — you decided it should 404
 - `matched_draft` — a matching Page exists but is not published; this is not live coverage

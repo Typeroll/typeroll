@@ -152,3 +152,14 @@ exist, so a cached page cannot point at a route that the planner changed.
 
 - Category pages for lists in custom block types (a list in a global block
   has them since the follow-up to Core 0.3.131).
+
+## Migration URL inventory
+
+`analyzeCoverage` (`portal/src/lib/wp/url-inventory.ts`) plans the same
+category routes from the working version (Page, template, global blocks,
+published records) and counts an inventory address they cover as `migrated`
+with `generated: "category_page"` and `category_list_page_id`. An old
+WordPress category section kept at its addresses (for example a list on the
+home page with `category_path: "category"`, giving `/category/<slug>/`) is
+then accounted for without a redirect per category. A Page or a redirect at
+the same address wins, as in the build.
