@@ -63,10 +63,11 @@ and shares below admin hold `forms`. A [site member](../../guides/teams-and-role
 holds only the capabilities they were given; `publish` and `dns` replace the
 permission level those tools otherwise need, and `forms` comes on top of the usual
 permission. `prepare_publishing_domain_change`,
-`approve_publishing_domain_cutover` and the legacy `activate_domain` publish the
-site or switch its live traffic, so they need `publish` on top of admin
-permission; so do the `prepare`, `approve` and `rollback` actions of
-`guide_publishing_domain_change`. A tool they lack a capability for answers
+`approve_publishing_domain_cutover`, `remove_domain` and the legacy
+`activate_domain` publish the site or change what is live, so they need
+`publish` on top of admin permission; so do the `prepare`, `approve` and
+`rollback` actions of `guide_publishing_domain_change` and the `approve` and
+`rollback` actions of `guide_site_hosting_migration` (on top of owner admin). A tool they lack a capability for answers
 that it requires that capability on the site. `select_site` reports a site
 member's `access`, `site_role` and `capabilities`.
 

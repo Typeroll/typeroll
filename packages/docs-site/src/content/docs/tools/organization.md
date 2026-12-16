@@ -252,10 +252,11 @@ tools need `dns`. `publish` and `dns`
 replace the admin permission those tools otherwise need, so a Viewer or Editor
 with `publish` publishes; `forms` comes on top of the permission, so deleting a
 submission also needs the Editor or Builder role.
-`prepare_publishing_domain_change`, `approve_publishing_domain_cutover` and the
-legacy `activate_domain` (and the `prepare`, `approve` and `rollback` actions of
-`guide_publishing_domain_change`) need `publish` on top of admin permission,
-because they publish the site or switch its live traffic. Without the capability the
+`prepare_publishing_domain_change`, `approve_publishing_domain_cutover`,
+`remove_domain` and the legacy `activate_domain` (and the `prepare`, `approve`
+and `rollback` actions of `guide_publishing_domain_change`, and the `approve`
+and `rollback` actions of `guide_site_hosting_migration`) need `publish` on top
+of admin permission, because they publish the site or change what is live. Without the capability the
 tool answers `This tool requires the publish capability on the site.` (or the
 capability it needs), and the API answers `403 capability_required`, naming the
 capability. Parts of a Site a site member never reaches, such as

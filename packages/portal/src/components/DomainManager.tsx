@@ -58,6 +58,9 @@ interface Props {
   canPublish?: boolean;
 }
 
+/** Shown instead of Remove domain to an administrator who may not publish: removal changes what is live. */
+export const DOMAIN_REMOVAL_NO_PUBLISH_TEXT = 'Removing the domain changes what visitors reach there, which needs the publish permission. Ask someone who can publish this site.';
+
 export default function DomainManager({ siteId, fallbackUrl, canPublish = true }: Props) {
   const [state, setState] = useState<DomainState | null | undefined>(undefined);  // undefined = loading
   const [busy, setBusy] = useState(false);
@@ -339,7 +342,7 @@ export default function DomainManager({ siteId, fallbackUrl, canPublish = true }
             {busy ? 'Checking…' : 'Check DNS status'}
           </button>
         )}
-        <button
+        {canPublish && <button
           className="btn btn-ghost"
           type="button"
           onClick={() => {
@@ -350,8 +353,9 @@ export default function DomainManager({ siteId, fallbackUrl, canPublish = true }
           disabled={busy}
         >
           Remove domain
-        </button>
+        </button>}
       </div>
+      {!canPublish && <p className="muted text-sm" role="note">{DOMAIN_REMOVAL_NO_PUBLISH_TEXT}</p>}
     </div>
   );
 }

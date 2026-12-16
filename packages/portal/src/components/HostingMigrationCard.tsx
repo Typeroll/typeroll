@@ -65,7 +65,10 @@ function summary(view: View): string {
   }
 }
 
-export function HostingMigrationCard({ siteId, targetGroupId, onClose }: { siteId: string; targetGroupId?: string; onClose?: () => void }) {
+/** Shown instead of approving or rolling back to an owner without publish: both switch which account serves the live site. */
+export const HOSTING_NO_PUBLISH_TEXT = 'Approving or rolling back the move switches which account serves the live site, which needs the publish permission. Ask someone who can publish this site.';
+
+export function HostingMigrationCard({ siteId, targetGroupId, onClose, canPublish = true }: { siteId: string; targetGroupId?: string; onClose?: () => void; canPublish?: boolean }) {
   const url = `/api/sites/${encodeURIComponent(siteId)}/publishing/hosting-migration`;
   const [view, setView] = useState<View | null>(null);
   const [mode, setMode] = useState<string>('');
@@ -121,6 +124,8 @@ export function HostingMigrationCard({ siteId, targetGroupId, onClose }: { siteI
         <span>I will set up the {manual.length === 1 ? 'item' : `${manual.length} items`} that do not move with the zone myself (listed under Details).</span></label>}
       <button className="btn" disabled={busy || (manual.length > 0 && !acknowledged)} onClick={() => act('apply_dns', { plan_digest: plan.digest, ...(acknowledged ? { acknowledge_manual_items: true } : {}) })}>{BUTTON_LABEL.apply_dns}</button>
     </>;
+  } else if (open && !canPublish && (next === 'approve' || next === 'rollback')) {
+    primary = <p className="muted" role="note">{HOSTING_NO_PUBLISH_TEXT}</p>;
   } else if (open && LIVE_STEP.has(next)) {
     const needsWindow = next === 'approve' && migration?.mode === 'dns_switch';
     const offersGap = next === 'approve' && migration?.mode === 'zone_moves' && migration.after_activation.length > 0;
@@ -137,8 +142,10 @@ export function HostingMigrationCard({ siteId, targetGroupId, onClose }: { siteI
     primary = <button className="btn btn--secondary" disabled={busy} onClick={() => act('check_activation')}>{BUTTON_LABEL.check_activation}</button>;
   } else if (!open && onClose) primary = <button className="btn btn--secondary" onClick={onClose}>Close</button>;
 
-  const rollback = open && view.rollback_available && next !== 'rollback' && migration!.state !== 'armed';
-  const withdraw = open && migration!.state === 'armed';
+  const rollback = canPublish && open && view.rollback_available && next !== 'rollback' && migration!.state !== 'armed';
+  const withdraw = canPublish && open && migration!.state === 'armed';
+  // Without publish the rollback is not offered; say so where it would be, unless the primary note already does.
+  const rollbackNote = !canPublish && open && next !== 'approve' && next !== 'rollback' && (Boolean(view.rollback_available) || migration!.state === 'armed');
   const finish = open && view.finish_available;
   const cancel = open && view.cancel_available;
   const chooseMode = !open && Boolean(check?.suggested_mode);
@@ -153,6 +160,7 @@ export function HostingMigrationCard({ siteId, targetGroupId, onClose }: { siteI
     </div>
     <p data-hosting-migration-summary>{summary(view)}</p>
     {primary && <div className="hosting-migration__action">{primary}</div>}
+    {rollbackNote && <p className="muted" role="note">{HOSTING_NO_PUBLISH_TEXT}</p>}
     {message && <p role={message.error ? 'alert' : 'status'}>{message.text}</p>}
 
     {(rollback || withdraw || finish || cancel || chooseMode || closeAsOption) && <details className="hosting-migration__details" data-hosting-migration-options>

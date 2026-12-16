@@ -89,7 +89,7 @@ const siteImageFields = [
   <section data-settings-section="publishing" hidden={section !== 'publishing'} class="card stack" style="max-width: 720px; margin-bottom: 1rem;">
     <h2 style="font-size: 1.125rem;">Publishing</h2>
     <p>GitHub and media are shared by the organization. Hosting Groups connect the accounts that host its sites. The organization manages the shared build engine.</p>
-    {usesCustomerPublishing(site) && <SiteHostingGroup siteId={siteId} client:load />}
+    {usesCustomerPublishing(site) && <SiteHostingGroup siteId={siteId} canPublish={canPublishSite(ctx)} client:load />}
     {canManagePublishing ? <div><a class="btn" href="/app/settings/publishing">Open Publishing</a></div> :
       <p class="muted">An owner or admin of this site's organization manages its publishing accounts.</p>}
   </section>

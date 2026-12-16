@@ -80,12 +80,19 @@ export function publishRequiredRefusal(message: string): ReturnType<typeof capab
  * Domain changes that publish or switch live traffic: preparing a domain
  * change (it republishes main for the new origins), approving its cutover and
  * rolling it back (both change which site answers the domain), and launching a
- * hosted site on its domain (domain/activate). Like a deploy,
+ * hosted site on its domain (domain/activate) or removing it (DELETE domain).
+ * Like a deploy,
  * they need `publish` on top of the admin permission domain management needs;
  * reading, previewing and saving inert settings stay at admin.
  */
 export const DOMAIN_TRAFFIC_ACTIONS: ReadonlySet<string> = new Set(['prepare', 'approve', 'rollback']);
 export const DOMAIN_TRAFFIC_REFUSAL = 'Preparing, approving or rolling back a domain change publishes the site or switches its live traffic, which needs the publish capability on the site.';
+
+export const DOMAIN_REMOVAL_REFUSAL = 'Removing the domain takes the site off it, which changes what visitors reach there and needs the publish capability on the site.';
+
+/** Hosting migration actions that switch the live site to the other account or back (owner-only routes). */
+export const HOSTING_TRAFFIC_ACTIONS: ReadonlySet<string> = new Set(['approve', 'rollback']);
+export const HOSTING_TRAFFIC_REFUSAL = 'Approving or rolling back a hosting migration switches which account serves the live site, which needs the publish capability on the site.';
 
 export const DOMAIN_LAUNCH_REFUSAL = 'Activating the domain launches the site on it, which switches its live traffic and needs the publish capability on the site.';
 

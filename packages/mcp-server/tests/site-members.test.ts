@@ -73,7 +73,7 @@ describe('capabilities', () => {
   });
 
   it('domain changes that publish or switch traffic need `publish` on top of admin', () => {
-    for (const name of ['prepare_publishing_domain_change', 'approve_publishing_domain_cutover', 'activate_domain']) {
+    for (const name of ['prepare_publishing_domain_change', 'approve_publishing_domain_cutover', 'activate_domain', 'remove_domain']) {
       expect(TOOL_CAPABILITY[name]).toBe('publish');
       expect(toolAllowed(name, effectFor(name), 'admin', false, ['publish', 'dns', 'forms'])).toBe(true);
       expect(toolAllowed(name, effectFor(name), 'admin', false, ['dns', 'forms'])).toBe(false);
@@ -84,8 +84,8 @@ describe('capabilities', () => {
       expect(toolAllowed(name, effectFor(name), 'admin')).toBe(true);
       expect(toolAllowed(name, effectFor(name), 'read')).toBe(false);
     }
-    // Reading and saving domains stay at their permission; the guide refuses its traffic actions server-side.
-    for (const name of ['read_publishing_domains', 'set_publishing_domains', 'guide_publishing_domain_change']) expect(TOOL_CAPABILITY[name]).toBeUndefined();
+    // Reading and saving domains stay at their permission; the guides refuse their traffic actions server-side.
+    for (const name of ['read_publishing_domains', 'set_publishing_domains', 'guide_publishing_domain_change', 'guide_site_hosting_migration']) expect(TOOL_CAPABILITY[name]).toBeUndefined();
   });
 
   it('form submissions need `forms` on top of the permission', () => {

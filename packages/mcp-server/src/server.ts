@@ -273,6 +273,7 @@ export const TOOL_CAPABILITY: Readonly<Record<string, 'publish' | 'dns' | 'forms
   prepare_publishing_domain_change: 'publish',
   approve_publishing_domain_cutover: 'publish',
   activate_domain: 'publish',
+  remove_domain: 'publish',
   list_form_submissions: 'forms',
   read_form_submission: 'forms',
   delete_form_submission: 'forms',
@@ -287,11 +288,11 @@ export const TOOL_CAPABILITY: Readonly<Record<string, 'publish' | 'dns' | 'forms
 
 /**
  * Capability tools that keep their permission level as well: preparing a
- * domain change, approving its cutover and activating a legacy domain publish
- * the site or switch its live traffic, so they need `publish` on top of the
+ * domain change, approving its cutover, activating a legacy domain and
+ * removing it publish the site or change what is live, so they need `publish` on top of the
  * permission domain management needs (the routes require admin).
  */
-export const CAPABILITY_ON_TOP_OF_PERMISSION: ReadonlySet<string> = new Set(['prepare_publishing_domain_change', 'approve_publishing_domain_cutover', 'activate_domain']);
+export const CAPABILITY_ON_TOP_OF_PERMISSION: ReadonlySet<string> = new Set(['prepare_publishing_domain_change', 'approve_publishing_domain_cutover', 'activate_domain', 'remove_domain']);
 
 /**
  * Whether a site permission (and design capability) may run a tool of this

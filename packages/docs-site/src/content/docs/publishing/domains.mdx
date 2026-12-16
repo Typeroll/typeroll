@@ -389,7 +389,8 @@ Typeroll. Domain writes use a configuration revision to reject stale changes.
 Organization connections require an organization key; site domain writes require
 site admin permission. Preparing a domain change (it publishes the site) and
 approving or rolling back its cutover (they switch live traffic) also need the
-`publish` capability, as a deploy does; without it they answer
+`publish` capability, as a deploy does, and so does removing a domain from a
+site hosted by Typeroll (`remove_domain`, `DELETE /api/v1/sites/{siteId}/domain`); without it they answer
 `403 capability_required`. Reading domains, checks, previews and saving future
 hosts stay at site admin. See the [API and MCP mapping](../../guides/customer-publishing/#api-and-mcp).
 

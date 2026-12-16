@@ -1,5 +1,5 @@
-// Custom-domain CRUD for a site. Admin-only; declaring with auto_deploy also
-// needs the publish capability.
+// Custom-domain CRUD for a site. Admin-only; declaring with auto_deploy and
+// removing the domain (it changes what is live) also need the publish capability.
 //
 //   GET    /api/sites/{siteId}/domain   — read current state
 //   POST   /api/sites/{siteId}/domain   — declare the domain. In the
@@ -18,7 +18,7 @@
 
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, requirePermission, json } from '../../../../../lib/access';
-import { DOMAIN_AUTO_DEPLOY_REFUSAL, canPublishSite, publishRequiredRefusal } from '../../../../../lib/site-authority';
+import { DOMAIN_AUTO_DEPLOY_REFUSAL, DOMAIN_REMOVAL_REFUSAL, canPublishSite, publishRequiredRefusal } from '../../../../../lib/site-authority';
 import {
   requestDomain,
   removeDomain,
@@ -118,6 +118,8 @@ export const DELETE: APIRoute = async ({ cookies, params, locals }) => {
   if (!guard.ok) return guard.response;
   const adminCheck = requirePermission(guard.value, 'admin');
   if (!adminCheck.ok) return adminCheck.response;
+  // Taking the site off its domain changes what is live: it needs `publish`, checked before anything changes.
+  if (!canPublishSite(guard.value)) return json(publishRequiredRefusal(DOMAIN_REMOVAL_REFUSAL), 403);
   const { site, owner_org_id } = guard.value;
   try {
     await removeDomain(owner_org_id, site.id);

@@ -88,7 +88,7 @@ export default function HostingGroups() {
   </section>;
 }
 
-export function SiteHostingGroup({ siteId }: { siteId: string }) {
+export function SiteHostingGroup({ siteId, canPublish = true }: { siteId: string; canPublish?: boolean }) {
   const [data, setData] = useState<{ selected: { id: string; name: string }; groups: Array<{ id: string; name: string }> } | null>(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState(false);
@@ -100,7 +100,7 @@ export function SiteHostingGroup({ siteId }: { siteId: string }) {
   const migrationUrl = `/api/sites/${encodeURIComponent(siteId)}/publishing/hosting-migration`;
   useEffect(() => { void request(url).then(setData).catch(error => { setError(true); setMessage(error.message); }); }, [url]);
   useEffect(() => { void request(migrationUrl).then(view => setOpenMigration(!!view.migration && !['completed', 'cancelled'].includes(view.migration.state))).catch(() => {}); }, [migrationUrl]);
-  if (openMigration || migrationTarget) return <HostingMigrationCard siteId={siteId} targetGroupId={migrationTarget ?? undefined} onClose={() => { setMigrationTarget(null); setOpenMigration(false); void request(url).then(setData); }} />;
+  if (openMigration || migrationTarget) return <HostingMigrationCard siteId={siteId} canPublish={canPublish} targetGroupId={migrationTarget ?? undefined} onClose={() => { setMigrationTarget(null); setOpenMigration(false); void request(url).then(setData); }} />;
   return <div className="stack">
     {data && data.groups.length > 1 && <form className="stack" onSubmit={async event => {
       event.preventDefault(); const groupId = new FormData(event.currentTarget).get('hosting_group_id'); setBusy(true); setMessage('');

@@ -32,9 +32,11 @@ import { POST as deploy } from '../../pages/api/sites/[siteId]/deploy';
 import { POST as apiDeploy } from '../../pages/api/v1/sites/[siteId]/deploy';
 import { POST as startWorkflow } from '../../pages/api/sites/[siteId]/workflows/start';
 import { POST as apiStartWorkflow } from '../../pages/api/v1/sites/[siteId]/workflows/index';
-import { POST as declareDomain } from '../../pages/api/sites/[siteId]/domain/index';
+import { POST as declareDomain, DELETE as removeDomain } from '../../pages/api/sites/[siteId]/domain/index';
 import { POST as activateDomain } from '../../pages/api/sites/[siteId]/domain/activate';
-import { POST as apiDeclareDomain } from '../../pages/api/v1/sites/[siteId]/domain/index';
+import { POST as apiDeclareDomain, DELETE as apiRemoveDomain } from '../../pages/api/v1/sites/[siteId]/domain/index';
+import { POST as hostingMigration } from '../../pages/api/sites/[siteId]/publishing/hosting-migration';
+import { POST as apiHostingMigration } from '../../pages/api/v1/sites/[siteId]/publishing/hosting-migration';
 import { POST as apiActivateDomain } from '../../pages/api/v1/sites/[siteId]/domain/activate';
 import { POST as prepareDomain } from '../../pages/api/sites/[siteId]/publishing/prepare';
 import { POST as cutoverDomain } from '../../pages/api/sites/[siteId]/publishing/cutover';
@@ -261,6 +263,29 @@ describe('domain changes that publish, and PDF publication, need publish as well
     ]) expect(response.status).not.toBe(403);
   });
 
+  it('refuses removing the domain and approving or rolling back a hosting migration to an owner without publish', async () => {
+    bind(ADMIN, 'owner');
+    const { token } = await createPersonalConnection('u1', 'agent');
+    const migration = `/api/sites/${SITE}/publishing/hosting-migration`;
+    const refused = [
+      await call(removeDomain as Handler, domain, { siteId: SITE }, { method: 'DELETE' }),
+      await call(apiRemoveDomain as Handler, `/api/v1${domain}`, { siteId: SITE }, { method: 'DELETE', token }),
+    ];
+    for (const action of ['approve', 'rollback']) {
+      refused.push(await call(hostingMigration as Handler, migration, { siteId: SITE }, { method: 'POST', body: { action, confirm_live_domains: true }, sameOrigin: true }));
+      refused.push(await call(apiHostingMigration as Handler, `/api/v1${migration}`, { siteId: SITE }, { method: 'POST', body: { action, confirm_live_domains: true }, token }));
+    }
+    for (const response of refused) {
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ ...refusedFor('publish'), error: expect.stringContaining('needs the publish capability') });
+    }
+    // The other migration steps change nothing live and stay at owner admin (past every gate: this Site has no migration).
+    for (const response of [
+      await call(hostingMigration as Handler, migration, { siteId: SITE }, { method: 'POST', body: { action: 'check' }, sameOrigin: true }),
+      await call(apiHostingMigration as Handler, `/api/v1${migration}`, { siteId: SITE }, { method: 'POST', body: { action: 'check' }, token }),
+    ]) expect(await code(response)).not.toMatchObject({ status: 403, code: 'capability_required' });
+  });
+
   it('lets an administrator with publish past the publish gate of domain traffic changes', async () => {
     bind([...ADMIN, 'typeroll.site.publish'], 'admin');
     const { token } = await createPersonalConnection('u1', 'agent');
@@ -271,6 +296,8 @@ describe('domain changes that publish, and PDF publication, need publish as well
       await call(apiPrepareDomain as Handler, `/api/v1${publishing}/prepare`, { siteId: SITE }, { method: 'POST', body: {}, token }),
       await call(apiGuideDomain as Handler, `/api/v1${publishing}/domain-guide`, { siteId: SITE }, { method: 'POST', body: { action: 'rollback' }, token }),
       await call(activateDomain as Handler, `/api/sites/${SITE}/domain/activate`, { siteId: SITE }, { method: 'POST', body: { auto_deploy: false } }),
+      await call(removeDomain as Handler, domain, { siteId: SITE }, { method: 'DELETE' }),
+      await call(apiRemoveDomain as Handler, `/api/v1${domain}`, { siteId: SITE }, { method: 'DELETE', token }),
     ]) {
       expect(response.status === 403 ? (await response.json()).code : 'passed').not.toBe('capability_required');
     }
