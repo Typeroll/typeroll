@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { announceSaved, announceSavedOnNextPage } from './saved-notice';
-import TaxonomyEditor from './TaxonomyEditor';
+import FieldTaxonomyLink from './FieldTaxonomyLink';
+import { TAXONOMY_EDITOR_CSS } from './taxonomy-ui';
 import { CONTENT_TYPE_ID_INPUT_PATTERN, FIELD_ID_INPUT_PATTERN, FIELD_TYPE_OPTIONS, contentTypeIdError, contentTypeIdFrom, fieldIdError, fieldIdFrom, fieldIndexOfError, suggestedRoute } from './content-type-editor-model';
 import { templateMatchesContentType, type PageTemplate, type ContentType, type FieldDefinition } from '@typeroll/shared';
 import { blocksShowingFields, canShowFieldAutomatically, fieldsMissingFromTemplate, freeIdPrefix, insertBeforePageContent } from '../lib/content-type-field-display';
@@ -38,7 +39,7 @@ export default function ContentTypeEditor({ siteId, contentType, templates: init
     }
     return next;
   }) });
-  // A taxonomy saves through its own API: take the stored field (terms and mirrored choices) and keep other unsaved edits.
+  // A taxonomy link saves through the taxonomy API: take the stored field (its taxonomy id and mirrored choices) and keep other unsaved edits.
   const refreshTaxonomy = async (name: string) => {
     if (!contentType) return;
     const response = await fetch(`/api/sites/${siteId}/content-types/${contentType.id}`);
@@ -49,7 +50,7 @@ export default function ContentTypeEditor({ siteId, contentType, templates: init
     setType(current => ({ ...current, fields: current.fields?.map(field => {
       if (field.name !== name) return field;
       const { taxonomy: _old, ...rest } = field;
-      return stored ? { ...rest, ...(stored.taxonomy ? { taxonomy: stored.taxonomy } : {}), options: stored.options, option_labels: stored.option_labels } : field;
+      return stored ? { ...rest, ...(typeof stored.taxonomy === 'string' && stored.taxonomy ? { taxonomy: stored.taxonomy } : {}), options: stored.options, option_labels: stored.option_labels } : field;
     }) }));
   };
   return <form className="card content-type-editor" onSubmit={async event => {
@@ -93,15 +94,7 @@ export default function ContentTypeEditor({ siteId, contentType, templates: init
       .content-type-editor__remove { color:var(--color-danger); }
       .content-type-editor__on-page { display:flex; flex-direction:column; gap:.6rem; min-width:0; padding:1rem; border:1px solid var(--color-border); border-radius:.5rem; }
       .content-type-editor__on-page > button { align-self:flex-start; min-height:44px; white-space:normal; text-align:left; }
-      .taxonomy-editor { display:flex; flex-direction:column; gap:.6rem; min-width:0; padding:.75rem; border:1px dashed var(--color-border); border-radius:.5rem; }
-      .taxonomy-editor h3 { margin:0; font-size:1rem; }
-      .taxonomy-editor label { display:flex; flex-direction:column; gap:.4rem; min-width:0; }
-      .taxonomy-editor > button, .taxonomy-editor__add > button, .taxonomy-editor__address > button { align-self:flex-start; min-height:44px; }
-      .taxonomy-editor__terms { display:flex; flex-direction:column; gap:.4rem; margin:0; padding-inline-start:1.25rem; }
-      .taxonomy-editor__row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.25rem .75rem; min-width:0; }
-      .taxonomy-editor__actions { display:flex; flex-wrap:wrap; gap:.25rem; }
-      .taxonomy-editor__actions button { min-height:44px; min-width:44px; }
-      .taxonomy-editor__form, .taxonomy-editor__add, .taxonomy-editor__address { display:flex; flex-direction:column; gap:.5rem; padding-block:.5rem; }
+      ${TAXONOMY_EDITOR_CSS}
     ` }} />
     <label>Singular name<input required placeholder="Article" value={type.label_singular ?? ''} onChange={e => {
       const label_singular = e.target.value;
@@ -156,7 +149,7 @@ export default function ContentTypeEditor({ siteId, contentType, templates: init
         // Categories are managed on the saved field: a new or changed field is saved first.
         const stored = saved.fields.find(candidate => candidate.name === field.name);
         if (!stored || stored.type !== field.type) return field.taxonomy ? null : <p className="muted text-sm">Save the content type to manage these choices as categories.</p>;
-        return <TaxonomyEditor siteId={siteId} type={saved} field={stored} onChanged={() => { void refreshTaxonomy(field.name); }} />;
+        return <FieldTaxonomyLink siteId={siteId} type={saved} field={stored} onChanged={() => { void refreshTaxonomy(field.name); }} />;
       })()}
       <label><input type="checkbox" checked={!!field.required} onChange={e => editField(index, { required: e.target.checked })} /> Required</label>
       <button type="button" className="btn btn--ghost btn--sm content-type-editor__remove" onClick={() => update({ fields: type.fields?.filter((_, i) => i !== index) })}>Remove field</button>

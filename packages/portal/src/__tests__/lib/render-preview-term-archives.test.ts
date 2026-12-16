@@ -18,15 +18,15 @@ async function setup(renderVersion: number): Promise<void> {
   const now = new Date().toISOString();
   await store.setDoc(paths.site(ORG, SITE), { name: 'My Site', created_at: now } satisfies Partial<Site>);
   await store.setDoc(paths.version(ORG, SITE, MAIN_VERSION_ID), { name: 'Main', kind: 'main', created_at: now, robots_blocked: false } satisfies Partial<SiteVersion>);
-  await store.setDoc(paths.settings(ORG, SITE), { render_version: renderVersion });
-  const taxonomy = { archive_path: '/news/{term}/', terms: [
+  const taxonomy = { id: 'topics', label: 'Topics', archive_path: '/news/{term}/', terms: [
     { id: 'sport', label: 'Sport', slug: 'sport', heading: 'All about sport',
       blocks_before: [{ id: 'above', type: 'core/prose', data: { html: '<p>Above the sport list</p>' } }],
       blocks_after: [{ id: 'below', type: 'core/prose', data: { html: '<p>Below the sport list</p>' } }] },
     { id: 'culture', label: 'Culture', slug: 'culture' },
   ] };
+  await store.setDoc(paths.settings(ORG, SITE), { render_version: renderVersion, taxonomies: [taxonomy] });
   await store.setDoc(paths.contentType(ORG, SITE, 'news'), { name: 'news', label_singular: 'News', label_plural: 'News', route_template: '/news/{slug}', created_at: now,
-    fields: [{ name: 'category', type: 'select', label: 'Category', options: ['sport', 'culture'], option_labels: ['Sport', 'Culture'], taxonomy }] } satisfies Partial<ContentType>);
+    fields: [{ name: 'category', type: 'select', label: 'Category', options: ['sport', 'culture'], option_labels: ['Sport', 'Culture'], taxonomy: 'topics' }] } satisfies Partial<ContentType>);
   for (let i = 1; i <= 3; i++) {
     await store.setDoc(paths.page(ORG, SITE, `n${i}`, MAIN_VERSION_ID), {
       content_type: 'news', title: `Story ${i}`, slug: `n${i}`, content_mode: 'blocks', blocks: [], status: 'published', fields: { category: 'sport' },
@@ -55,12 +55,19 @@ describe('preview of term archive pages', () => {
     const second = (await render('news/sport/page/2'))!;
     expect(second).toContain('Story 3');
     expect(second).not.toContain('Above the sport list');
+    // As published: a numbered page has its own title and no meta description.
+    expect(second).toMatch(/<title>News: Sport – Page 2/);
+    expect(second).not.toContain('<meta name="description"');
+    expect(sport).toContain('<meta name="description"');
     expect(await render('news/sport/page/3')).toBeNull();
     const news = (await render('news'))!;
     expect(news).not.toContain('Above the sport list');
     const culture = (await render('news/culture'))!;
     expect(culture).toBeTypeOf('string');
     expect(culture).not.toContain('Above the sport list');
+    // A term no Page has is noindex; one with Pages is not.
+    expect(culture).toMatch(/<meta name="robots" content="[^"]*noindex/);
+    expect(sport).not.toMatch(/<meta name="robots" content="[^"]*noindex/);
   });
 
   it('has no term archive pages before render version 37', async () => {

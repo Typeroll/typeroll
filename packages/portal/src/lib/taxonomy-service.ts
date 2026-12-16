@@ -404,7 +404,7 @@ async function rewriteValues(ctx: ContentTypeContext, contentType: string, field
   for (const page of pages) {
     const value = page.fields?.[fieldName];
     if (!changed(value)) continue;
-    await vstore.writePage(ctx.orgId, ctx.siteId, ctx.versionId, page.id, { fields: { [fieldName]: map(value) } }, { actor: 'owner', actorId: 'taxonomy-link' });
+    await vstore.writePage(ctx.orgId, ctx.siteId, ctx.versionId, page.id, { fields: { [fieldName]: map(value) } }, { actor: 'portal', actorId: 'taxonomy-link' });
     touched.add(page.id);
   }
   const ids = new Set(pages.map(page => page.id));

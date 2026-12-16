@@ -152,7 +152,7 @@ export function projectMenu(menu) {
   let count = 0;
   const item = (value, depth) => {
     if (!value || typeof value !== 'object' || Array.isArray(value) || !menuId.test(value.id ?? '') || !MENU_ITEM_TYPES.includes(value.type) || ++count > 200 || depth > 3) throw new Error('Invalid publication menu item');
-    const projected = projectStrings(value, ['id', 'type', 'page_id', 'href', 'label', 'description', 'icon', 'link_rel', ...(value.type === 'terms' ? ['content_type', 'field'] : [])]);
+    const projected = projectStrings(value, ['id', 'type', 'page_id', 'href', 'label', 'description', 'icon', 'link_rel', ...(value.type === 'terms' ? ['taxonomy'] : [])]);
     if (projected.href !== undefined && /^\s*(javascript|data|vbscript):/i.test(projected.href)) throw new Error('Invalid publication menu address');
     if (value.children !== undefined) {
       if (!Array.isArray(value.children)) throw new Error('Invalid publication menu item');

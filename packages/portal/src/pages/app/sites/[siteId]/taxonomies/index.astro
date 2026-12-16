@@ -1,0 +1,27 @@
+---
+// The site's categories and tags (site taxonomies): list, create, and edit
+// one at a time (?taxonomy=<id>). Content type fields link to them.
+import AppLayout from '../../../../../layouts/AppLayout.astro';
+import TaxonomiesScreen from '../../../../../components/TaxonomiesScreen';
+import { loadSiteContext } from '../../../../../lib/access';
+import { listTaxonomies } from '../../../../../lib/taxonomy-service';
+
+const ctx = await loadSiteContext(Astro);
+if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
+const { site, versionId, owner_org_id: orgId } = ctx;
+const canEdit = ctx.permission !== 'read';
+const taxonomies = await listTaxonomies({ orgId, siteId: site.id, versionId });
+const selected = Astro.url.searchParams.get('taxonomy');
+---
+<AppLayout title={`Categories and tags — ${site.name}`} siteId={site.id}>
+  <div class="app-header">
+    <div>
+      <h1>Categories and tags</h1>
+      <p class="muted" style="max-width: 760px;">
+        Sort pages into categories or tags that several content types can share. Each term gets an archive page with its own
+        address, heading and intro. Link a choice field to a taxonomy in its content type.
+      </p>
+    </div>
+  </div>
+  <TaxonomiesScreen client:load siteId={site.id} initialTaxonomies={taxonomies} initialSelected={selected} canEdit={canEdit} />
+</AppLayout>
