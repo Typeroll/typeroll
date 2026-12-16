@@ -591,7 +591,8 @@ async function renderPreviewDocument(
     banner: opts.showBanner ? {
       versionId,
       pageStatus: page.status,
-      pageSlug: page.slug,
+      // The address being previewed: a term archive or numbered page shows its own, not the list Page's.
+      path: routePathname ?? applyTrailingSlash('/' + pagePathSegment(page), settings.trailing_slash ?? 'always'),
       liveUrl: opts.liveBase && (page.status === 'published' || page.status === 'unlisted') && isContentDeployed(opts.deployedVersion ?? null, page) ? joinUrl(opts.liveBase, pagePathSegment(page)) : null,
       editorUrl: `/app/sites/${siteId}/pages/${page.id}`,
     } : null,
@@ -785,7 +786,8 @@ function joinUrl(base: string, slug: string): string {
 interface BannerArgs {
   versionId: string;
   pageStatus: Page['status'];
-  pageSlug: string;
+  /** The previewed address, such as /topics/sport/page/2/. */
+  path: string;
   liveUrl: string | null;
   editorUrl: string | null;
 }
@@ -954,7 +956,7 @@ function renderBanner(b: BannerArgs): string {
   return `<div class="tr-banner" role="status">
     <span class="tr-banner__pip" aria-hidden></span>
     <span>Preview</span>
-    <span class="tr-banner__meta">/${escapeHtml(b.pageSlug)} · ${escapeHtml(b.pageStatus)} · ${escapeHtml(versionLabel)}</span>
+    <span class="tr-banner__meta">${escapeHtml(b.path)} · ${escapeHtml(b.pageStatus)} · ${escapeHtml(versionLabel)}</span>
     <span class="tr-banner__spacer"></span>
     <span class="tr-banner__meta">Drafts and unpublished edits visible${live}</span>
     ${editor}

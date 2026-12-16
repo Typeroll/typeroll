@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildCoreBlockRegistry, composePageWithTemplate, renderBlocks, type Block, type FieldDefinition } from '@typeroll/shared';
-import { blocksShowingFields, canShowFieldAutomatically, fieldsMissingFromTemplate, fieldsShownByTemplate, freeIdPrefix, insertBeforePageContent } from '../../lib/content-type-field-display';
+import { blocksShowingFields, canShowFieldAutomatically, fieldsMissingFromTemplate, fieldsShownByTemplate, freeIdPrefix, insertBeforePageContent, newTemplateShowingFields } from '../../lib/content-type-field-display';
 
 const fields: FieldDefinition[] = [
   { name: 'datum', label: 'Datum', type: 'date' },
@@ -49,5 +49,19 @@ describe('content type fields on the page', () => {
     });
     expect(html).toContain('<dt>Plats</dt><dd>Ängsbacken</dd>');
     expect(html).toMatch(/<dt>Datum<\/dt><dd>12 apr\.? 2027<\/dd>/);
+  });
+
+  it('creates a template with the Page title, the page content and the fields', () => {
+    const blocks = newTemplateShowingFields(fields.filter(canShowFieldAutomatically));
+    expect(blocks.map(block => [block.id, block.type])).toEqual([
+      ['title', 'template/page_title'], ['body', 'template_content_slot'], ['fields_omslag', 'template/page_featured_image'], ['fields_list', 'core/field_list'],
+    ]);
+    const html = renderBlocks(composePageWithTemplate(blocks, [{ id: 'p', type: 'core/prose', data: { html: '<p>Body</p>' } }]), {
+      registry: buildCoreBlockRegistry(),
+      context: { page: { title: 'Vårstädning', language: 'sv', fields: { plats: 'Ängsbacken' }, plats: 'Ängsbacken' }, content_type: { fields }, site: { language: 'sv' } } as never,
+    });
+    expect(html).toMatch(/<h1[^>]*>Vårstädning<\/h1>/);
+    expect(html.indexOf('Vårstädning')).toBeLessThan(html.indexOf('<p>Body</p>'));
+    expect(html.indexOf('<p>Body</p>')).toBeLessThan(html.indexOf('<dt>Plats</dt>'));
   });
 });

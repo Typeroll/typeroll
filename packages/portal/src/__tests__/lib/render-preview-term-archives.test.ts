@@ -37,10 +37,12 @@ async function setup(renderVersion: number): Promise<void> {
     blocks: [{ id: 'crumbs', type: 'template/page_breadcrumbs', data: {} }, { id: 'list', type: 'core/page_list', data: { content_type: 'news', sort_by: 'date_published', sort_order: 'asc', paginate: 2, category_field: 'category' } }] });
 }
 
-const render = async (slug: string) => {
+const render = async (slug: string, opts: { showBanner?: boolean } = {}) => {
   const { renderPreviewBySlug } = await import('../../lib/render-preview');
-  return renderPreviewBySlug(ORG, SITE, slug.split('/'), MAIN_VERSION_ID, { liveBase: 'https://example.test' });
+  return renderPreviewBySlug(ORG, SITE, slug.split('/'), MAIN_VERSION_ID, { liveBase: 'https://example.test', ...opts });
 };
+/** The address the preview banner names. */
+const bannerPath = (html: string | null) => /<span class="tr-banner__meta">([^<]*) · published · main<\/span>/.exec(html ?? '')?.[1];
 
 describe('preview of term archive pages', () => {
   it('shows the term’s own blocks around the list on its first page only', async () => {
@@ -74,6 +76,15 @@ describe('preview of term archive pages', () => {
     // A term no Page has is noindex; one with Pages is not.
     expect(culture).toMatch(/<meta name="robots" content="[^"]*noindex/);
     expect(sport).not.toMatch(/<meta name="robots" content="[^"]*noindex/);
+  });
+
+  it('names the previewed address in the banner, not the list Page’s', async () => {
+    await setup(37);
+    expect(bannerPath(await render('news/sport', { showBanner: true }))).toBe('/news/sport/');
+    expect(bannerPath(await render('news/sport/page/2', { showBanner: true }))).toBe('/news/sport/page/2/');
+    expect(bannerPath(await render('news/page/2', { showBanner: true }))).toBe('/news/page/2/');
+    expect(bannerPath(await render('news', { showBanner: true }))).toBe('/news/');
+    expect(bannerPath(await render('news/n1', { showBanner: true }))).toBe('/news/n1/');
   });
 
   it('has no term archive pages before render version 37', async () => {

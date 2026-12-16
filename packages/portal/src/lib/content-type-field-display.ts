@@ -66,6 +66,19 @@ export function blocksShowingFields(fields: readonly FieldDefinition[], idPrefix
   ];
 }
 
+/**
+ * The blocks of a new template that shows the given fields: the Page title
+ * (the H1, as every starter template has; it demotes H1s in the page's own
+ * blocks), the page's own content, then the fields.
+ */
+export function newTemplateShowingFields(fields: readonly FieldDefinition[]): Block[] {
+  return [
+    { id: 'title', type: 'template/page_title', data: { level: 'h1', size: 'auto' } },
+    { id: 'body', type: 'template_content_slot', data: {} },
+    ...blocksShowingFields(fields),
+  ];
+}
+
 function holdsContentSlot(block: Block): boolean {
   return block.type === 'template_content_slot'
     || (block.children ?? []).some(holdsContentSlot)

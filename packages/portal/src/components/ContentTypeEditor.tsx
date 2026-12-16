@@ -4,7 +4,7 @@ import FieldTaxonomyLink from './FieldTaxonomyLink';
 import { TAXONOMY_EDITOR_CSS } from './taxonomy-ui';
 import { CONTENT_TYPE_ID_INPUT_PATTERN, FIELD_ID_INPUT_PATTERN, FIELD_TYPE_OPTIONS, contentTypeIdError, contentTypeIdFrom, fieldIdError, fieldIdFrom, fieldIndexOfError, suggestedRoute } from './content-type-editor-model';
 import { templateMatchesContentType, type PageTemplate, type ContentType, type FieldDefinition } from '@typeroll/shared';
-import { blocksShowingFields, canShowFieldAutomatically, fieldsMissingFromTemplate, freeIdPrefix, insertBeforePageContent } from '../lib/content-type-field-display';
+import { blocksShowingFields, canShowFieldAutomatically, fieldsMissingFromTemplate, freeIdPrefix, insertBeforePageContent, newTemplateShowingFields } from '../lib/content-type-field-display';
 export default function ContentTypeEditor({ siteId, contentType, templates: initialTemplates }: { siteId: string; contentType?: ContentType; templates: PageTemplate[] }) {
   const [type, setType] = useState<Partial<ContentType>>(contentType ?? { fields: [], route_template: '/{slug}' });
   // The saved content type and templates: what pages show now.
@@ -210,10 +210,10 @@ function FieldsOnPage({ siteId, saved, templates, unsaved, onTemplate, onDefault
         onTemplate(next);
         setMessage(`Added ${names(addable)} to “${template.label}”, just before the page’s own content. Pages that use it show them in previews now and on the live site after the next deploy.`);
       } else {
-        // The page's own blocks come first: pages without a template start with their own H1 title.
+        // The Page title, the page's own blocks, then the fields.
         const created = await request(`/api/sites/${siteId}/templates`, 'POST', {
           name: `${saved.label_singular} page`, applies_to: `content_type:${saved.id}`, status: 'published',
-          blocks: [{ id: 'body', type: 'template_content_slot', data: {} }, ...blocksShowingFields(addable)],
+          blocks: newTemplateShowingFields(addable),
         }) as PageTemplate;
         const allowed = Array.isArray(saved.allowed_templates) ? [...saved.allowed_templates, created.id] : saved.allowed_templates;
         let result: { content_type?: ContentType };
@@ -226,7 +226,7 @@ function FieldsOnPage({ siteId, saved, templates, unsaved, onTemplate, onDefault
         }
         onTemplate(created);
         onDefault(result.content_type as ContentType);
-        setMessage(`Created the template “${created.label}”, which shows ${names(addable)} after the page’s own content, and made it the default. Open it to move them.`);
+        setMessage(`Created the template “${created.label}”, which shows the page title, the page’s own content and then ${names(addable)}, and made it the default. Open it to move them.`);
       }
     } catch (caught) { setError((caught as Error).message); } finally { setBusy(false); }
   }
