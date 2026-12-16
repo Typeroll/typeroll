@@ -90,7 +90,9 @@ test('a taxonomy publishes an archive page per term, linked from articles and th
   assert.equal(heading(sport), 'All about sport');
   assert.equal(titleOf(sport), 'Sport news');
   assert.equal(description(sport), 'Matches and results.');
-  assert.match(sport, /<div class="tr-list-category-intro"><p>Matches and results\.<\/p><p>Updated daily\.<\/p><\/div>/);
+  // The intro is a Text block above the category links.
+  assert.match(sport, /<div class="tr-list-category-intro"><div data-block="prose"[^>]*><p>Matches and results\.<\/p><p>Updated daily\.<\/p><\/div><\/div>/);
+  assert.ok(sport.indexOf('tr-list-category-intro') < sport.indexOf('class="tr-list-categories"'));
   assert.match(sport, /<link rel="canonical" href="https:\/\/example.invalid\/news\/sport\/"/);
   assert.match(sport, /<a href="\/news\/sport\/page\/2\/" rel="next">/);
   assert.match(sport, /aria-current="page">Sports</);
@@ -118,6 +120,7 @@ test('a taxonomy publishes an archive page per term, linked from articles and th
   assert.deepEqual(titles(economy), []);
   assert.equal(heading(economy), 'Economy');
   assert.match(robots(economy), /noindex/);
+  assert.match(economy, /<p class="tr-list-empty-term">Nothing here yet\.<\/p>/);
   assert.doesNotMatch(robots(sport), /noindex/);
 
   // An article links its category to the archive page, with the term's name.
