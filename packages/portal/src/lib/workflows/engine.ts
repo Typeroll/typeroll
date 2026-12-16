@@ -45,11 +45,13 @@ import {
 export const WORKFLOW_CHUNK_BUDGET_MS = 45_000;
 
 /**
- * How long a delivery holds its chunk: longer than any chunk takes (its
- * budget plus the slowest item in flight), so only a chunk whose process
- * died is ever run again. Equal to the scheduled-work lease.
+ * How long a delivery holds its chunk. A timer renews the lease every
+ * WORKFLOW_CHUNK_LEASE_RENEW_MS while the chunk runs, however long its items
+ * in flight take, so only a chunk whose process died is ever run again, about
+ * a minute later. Equal to the scheduled-work lease.
  */
-export const WORKFLOW_CHUNK_LEASE_MS = 5 * 60_000;
+export const WORKFLOW_CHUNK_LEASE_MS = 60_000;
+export const WORKFLOW_CHUNK_LEASE_RENEW_MS = 20_000;
 
 /** How long a committed chunk may wait for its own delivery before a stale delivery re-sends it. */
 const SUPERSEDED_GRACE_MS = WORKFLOW_HEARTBEAT_INTERVAL_MS;
@@ -261,124 +263,151 @@ export class WorkflowEngine {
     let results = wf.results ?? {};
     const log: string[] = wf.log ?? [];
 
-    for (;;) {
-      const i = current.step_index;
-      const step = def.steps[i];
-      if (!step) {
-        return (await commit({ status: 'completed', current_step: undefined, completed_at: this.iso(), chunk: null, ...clearedRunSecrets({ config: wf.config, state }), log }))
-          ? { outcome: 'completed' } : { outcome: 'stopped' };
-      }
+    // The chunk's lease, renewed while this delivery holds it. A renewal
+    // writes only the chunk it read, and only while that chunk is still this
+    // delivery's with an unexpired lease; a lease found lost makes steps yield.
+    let leaseLost = false;
+    let renewal: Promise<void> = Promise.resolve();
+    const leaseTimer = setInterval(() => {
+      if (leaseLost) return;
+      renewal = renewal.then(async () => {
+        const held = current, t = this.now();
+        const renewed = await this.store.compareAndUpdateDoc<WorkflowRecord>(wfPath,
+          (stored) => holds(stored) && stored.chunk!.id === held.id && stored.chunk!.lease_until > t,
+          { chunk: { ...held, lease_until: t + WORKFLOW_CHUNK_LEASE_MS } });
+        if (renewed) return;
+        const stored = await this.store.getDoc<WorkflowRecord>(wfPath);
+        // Moved on to a later chunk under the same lease: the next beat renews that one.
+        if (stored?.status === 'running' && stored.chunk?.lease_owner === owner && stored.chunk.lease_until > t) return;
+        leaseLost = true;
+      }).catch((err) => console.warn(`[workflow ${workflowId}] lease renewal failed:`, err));
+    }, WORKFLOW_CHUNK_LEASE_RENEW_MS);
+    (leaseTimer as { unref?: () => void }).unref?.();
 
-      // Liveness during the step: progress reports carry a heartbeat at most
-      // every WORKFLOW_HEARTBEAT_INTERVAL_MS, and a timer covers steps that
-      // report no progress. Once a heartbeat finds that this delivery no
-      // longer holds the chunk (cancelled, or resumed elsewhere after an
-      // interruption), progress writes stop and the step is asked to yield.
-      let lastBeat = this.now();
-      let stopped = false;
-      const heartbeatDue = () => {
-        const t = this.now();
-        if (t - lastBeat < WORKFLOW_HEARTBEAT_INTERVAL_MS) return null;
-        lastBeat = t;
-        return new Date(t).toISOString();
-      };
-      const beat = () => {
-        if (stopped) return;
-        const at = heartbeatDue();
-        if (!at) return;
-        this.store.compareAndUpdateDoc<WorkflowRecord>(wfPath, holds, { heartbeat_at: at })
-          .then((previous) => { if (!previous) stopped = true; })
-          .catch((err) => console.warn(`[workflow ${workflowId}] heartbeat failed:`, err));
-      };
-      const keepalive = setInterval(beat, WORKFLOW_HEARTBEAT_INTERVAL_MS);
-      (keepalive as { unref?: () => void }).unref?.();
+    try {
+      for (;;) {
+        const i = current.step_index;
+        const step = def.steps[i];
+        if (!step) {
+          return (await commit({ status: 'completed', current_step: undefined, completed_at: this.iso(), chunk: null, ...clearedRunSecrets({ config: wf.config, state }), log }))
+            ? { outcome: 'completed' } : { outcome: 'stopped' };
+        }
 
-      const ctx: WorkflowContext = {
-        orgId,
-        siteId: wf.site_id,
-        workflowId,
-        config: wf.config,
-        state,
-        store: this.store,
-        log: (msg: string) => log.push(`[${step.name}] ${msg}`),
-        setProgress: (p) => {
+        // Liveness during the step: progress reports carry a heartbeat at most
+        // every WORKFLOW_HEARTBEAT_INTERVAL_MS, and a timer covers steps that
+        // report no progress. Once a heartbeat finds that this delivery no
+        // longer holds the chunk (cancelled, or resumed elsewhere after an
+        // interruption), progress writes stop and the step is asked to yield.
+        let lastBeat = this.now();
+        let stopped = false;
+        const heartbeatDue = () => {
+          const t = this.now();
+          if (t - lastBeat < WORKFLOW_HEARTBEAT_INTERVAL_MS) return null;
+          lastBeat = t;
+          return new Date(t).toISOString();
+        };
+        const beat = () => {
           if (stopped) return;
-          // Fire-and-forget progress writes are fine — the step's next
-          // commit overwrites stale values anyway.
           const at = heartbeatDue();
-          void this.store.updateDoc(wfPath, at ? { progress: p, heartbeat_at: at } : { progress: p });
-        },
-        heartbeat: beat,
-        cursor: current.cursor === null ? undefined : JSON.parse(current.cursor),
-        shouldYield: () => stopped || this.now() >= deadline,
-      };
+          if (!at) return;
+          this.store.compareAndUpdateDoc<WorkflowRecord>(wfPath, holds, { heartbeat_at: at })
+            .then((previous) => { if (!previous) stopped = true; })
+            .catch((err) => console.warn(`[workflow ${workflowId}] heartbeat failed:`, err));
+        };
+        const keepalive = setInterval(beat, WORKFLOW_HEARTBEAT_INTERVAL_MS);
+        (keepalive as { unref?: () => void }).unref?.();
 
-      let result: StepResult;
-      try {
-        if (def.type === 'migration') await requireImportStorage(orgId);
-        result = await step.run(ctx);
-      } catch (e) {
+        const ctx: WorkflowContext = {
+          orgId,
+          siteId: wf.site_id,
+          workflowId,
+          config: wf.config,
+          state,
+          store: this.store,
+          log: (msg: string) => log.push(`[${step.name}] ${msg}`),
+          setProgress: (p) => {
+            if (stopped) return;
+            // Fire-and-forget progress writes are fine — the step's next
+            // commit overwrites stale values anyway.
+            const at = heartbeatDue();
+            void this.store.updateDoc(wfPath, at ? { progress: p, heartbeat_at: at } : { progress: p });
+          },
+          heartbeat: beat,
+          cursor: current.cursor === null ? undefined : JSON.parse(current.cursor),
+          shouldYield: () => stopped || leaseLost || this.now() >= deadline,
+        };
+
+        let result: StepResult;
+        try {
+          if (def.type === 'migration') await requireImportStorage(orgId);
+          result = await step.run(ctx);
+        } catch (e) {
+          clearInterval(keepalive);
+          const msg = e instanceof Error ? e.message : String(e);
+          log.push(`[${step.name}] ERROR: ${msg}`);
+          const failed = await commit({
+            status: 'failed',
+            failed_at: this.iso(),
+            failure_reason: `${step.name}: ${msg}`,
+            // A stable code for errors that carry one (e.g. ai_not_enabled), so
+            // API and MCP callers need not parse the message.
+            ...(failureCode(e) ? { failure_code: failureCode(e) } : {}),
+            chunk: null,
+            ...clearedRunSecrets({ config: wf.config, state }),
+            log,
+          });
+          return { outcome: failed ? 'failed' : 'stopped' };
+        }
         clearInterval(keepalive);
-        const msg = e instanceof Error ? e.message : String(e);
-        log.push(`[${step.name}] ERROR: ${msg}`);
-        const failed = await commit({
-          status: 'failed',
-          failed_at: this.iso(),
-          failure_reason: `${step.name}: ${msg}`,
-          // A stable code for errors that carry one (e.g. ai_not_enabled), so
-          // API and MCP callers need not parse the message.
-          ...(failureCode(e) ? { failure_code: failureCode(e) } : {}),
-          chunk: null,
-          ...clearedRunSecrets({ config: wf.config, state }),
-          log,
-        });
-        return { outcome: failed ? 'failed' : 'stopped' };
+
+        if (isStepYield(result)) {
+          const next = this.newChunk(i, JSON.stringify(result.cursor ?? null), current.seq + 1);
+          if (!(await commit({ chunk: next, log }))) return { outcome: 'stopped' };
+          await this.dispatch({ orgId, workflowId, chunkId: next.id });
+          return { outcome: 'continued' };
+        }
+
+        if (isReviewGate(result)) {
+          log.push(`[${step.name}] paused for review: ${result.message}`);
+          const paused = await commit({
+            status: 'paused_for_review',
+            review_message: result.message,
+            review_data: result.data ?? {},
+            progress: { total: def.steps.length, completed: i + 1 },
+            chunk: null,
+            log,
+          });
+          return { outcome: paused ? 'paused' : 'stopped' };
+        }
+
+        state = { ...state, ...(result.state ?? {}) };
+        results = { ...results, ...(result.results ?? {}) };
+        log.push(`[${step.name}] done`);
+        const progress = { total: def.steps.length, completed: i + 1 };
+        const nextStep = def.steps[i + 1];
+
+        if (!nextStep) {
+          const completed = await commit({ state, results, progress, status: 'completed', current_step: undefined, completed_at: this.iso(), chunk: null, ...clearedRunSecrets({ config: wf.config, state }), log });
+          return { outcome: completed ? 'completed' : 'stopped' };
+        }
+
+        if (this.now() >= deadline || stopped || leaseLost) {
+          // Budget spent: the next step starts in a fresh chunk.
+          const next = this.newChunk(i + 1, null, current.seq + 1);
+          if (!(await commit({ state, results, progress, chunk: next, log }))) return { outcome: 'stopped' };
+          await this.dispatch({ orgId, workflowId, chunkId: next.id });
+          return { outcome: 'continued' };
+        }
+
+        // Budget left: continue with the next step under the same lease.
+        const next: WorkflowChunk = { ...this.newChunk(i + 1, null, current.seq + 1), lease_owner: owner, lease_until: this.now() + WORKFLOW_CHUNK_LEASE_MS };
+        if (!(await commit({ state, results, progress, chunk: next, current_step: nextStep.name, step_index: i + 1, log }))) return { outcome: 'stopped' };
+        current = next;
       }
-      clearInterval(keepalive);
-
-      if (isStepYield(result)) {
-        const next = this.newChunk(i, JSON.stringify(result.cursor ?? null), current.seq + 1);
-        if (!(await commit({ chunk: next, log }))) return { outcome: 'stopped' };
-        await this.dispatch({ orgId, workflowId, chunkId: next.id });
-        return { outcome: 'continued' };
-      }
-
-      if (isReviewGate(result)) {
-        log.push(`[${step.name}] paused for review: ${result.message}`);
-        const paused = await commit({
-          status: 'paused_for_review',
-          review_message: result.message,
-          review_data: result.data ?? {},
-          progress: { total: def.steps.length, completed: i + 1 },
-          chunk: null,
-          log,
-        });
-        return { outcome: paused ? 'paused' : 'stopped' };
-      }
-
-      state = { ...state, ...(result.state ?? {}) };
-      results = { ...results, ...(result.results ?? {}) };
-      log.push(`[${step.name}] done`);
-      const progress = { total: def.steps.length, completed: i + 1 };
-      const nextStep = def.steps[i + 1];
-
-      if (!nextStep) {
-        const completed = await commit({ state, results, progress, status: 'completed', current_step: undefined, completed_at: this.iso(), chunk: null, ...clearedRunSecrets({ config: wf.config, state }), log });
-        return { outcome: completed ? 'completed' : 'stopped' };
-      }
-
-      if (this.now() >= deadline || stopped) {
-        // Budget spent: the next step starts in a fresh chunk.
-        const next = this.newChunk(i + 1, null, current.seq + 1);
-        if (!(await commit({ state, results, progress, chunk: next, log }))) return { outcome: 'stopped' };
-        await this.dispatch({ orgId, workflowId, chunkId: next.id });
-        return { outcome: 'continued' };
-      }
-
-      // Budget left: continue with the next step under the same lease.
-      const next: WorkflowChunk = { ...this.newChunk(i + 1, null, current.seq + 1), lease_owner: owner, lease_until: this.now() + WORKFLOW_CHUNK_LEASE_MS };
-      if (!(await commit({ state, results, progress, chunk: next, current_step: nextStep.name, step_index: i + 1, log }))) return { outcome: 'stopped' };
-      current = next;
+    } finally {
+      leaseLost = true;
+      clearInterval(leaseTimer);
+      await renewal;
     }
   }
 }
