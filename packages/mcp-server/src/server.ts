@@ -127,6 +127,7 @@ export function effectFor(name: string): ToolEffect {
     || name === 'guide_site_hosting_migration'
     || name === 'onboard_publishing_domain_zone'
     || name === 'retry_deploy_verification'
+    || name === 'retry_publication_upload'
     || name === 'list_apps'
     || name === 'read_app'
     || name === 'update_app'
@@ -268,6 +269,7 @@ export const DESIGN_TOOLS: ReadonlySet<string> = new Set(['update_site_settings'
 export const TOOL_CAPABILITY: Readonly<Record<string, 'publish' | 'dns' | 'forms'>> = {
   trigger_deploy: 'publish',
   retry_deploy_verification: 'publish',
+  retry_publication_upload: 'publish',
   list_form_submissions: 'forms',
   read_form_submission: 'forms',
   delete_form_submission: 'forms',

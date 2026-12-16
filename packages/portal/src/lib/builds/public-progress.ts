@@ -73,6 +73,20 @@ export function renderRecovery(task: Pick<BuildTask, 'render_batching_forced' | 
     message: `Rendering ran out of time in ${timeouts === 1 ? 'one build run' : `${timeouts} build runs`}, so the build renders in smaller portions over several runs. Keep waiting; the live site is unchanged.` };
 }
 
+/**
+ * A kept built site (P37): whether the step keeps one, and whether it only uploads it again because an
+ * upload stopped (queue.uploadRetry). Null when the step keeps none.
+ */
+export function uploadRecovery(task: Pick<BuildTask, 'upload_artifact' | 'upload_retry_pending' | 'upload_retries'>) {
+  const record = task.upload_artifact;
+  if (!record) return null;
+  const retries = task.upload_retries ?? 0;
+  return { kept: true, parts: record.parts, files: record.files, uploaded_parts: Object.keys(record.uploaded ?? {}).length,
+    uploading_again: task.upload_retry_pending === true, upload_retries: retries,
+    message: task.upload_retry_pending ? `The upload stopped, so the build engine uploads the same built site again without building it${retries > 1 ? ` (retry ${retries})` : ''}. Parts that already arrived are skipped. Keep waiting; the live site is unchanged.`
+      : 'The built site is kept until its upload succeeds, so a stopped upload is retried without building.' };
+}
+
 async function buildProgressOf(org: string, job: DeployJob, key: string, task: BuildTask) {
   const publication = (job as PublicationJob).git_publication;
   // Media preparation runs in windows of about 12 minutes, and a large site
@@ -92,5 +106,5 @@ async function buildProgressOf(org: string, job: DeployJob, key: string, task: B
     retry_behavior: 'A queued step is normal: the build provider starts it when the account has build capacity, and its working time starts only then. Keep waiting and do not trigger another publication; a new one does not cancel this job and waits behind it. Retry only after a terminal failure.',
     attempt_note: 'attempt counts build runs. Large media sets are prepared in windows of about 12 minutes, and a site with more pages than one run can render is rendered in portions; each window or portion saves its position and the next run continues from it. media_continuations and render_continuations count those planned runs; retries counts runs that failed and were started again.',
     prepared_reused: task.media_reused ?? 0, completed: task.media_cursor ?? 0, total: task.media_total ?? 0,
-    rendering: renderProgress(task), build_time: buildTimeProgress(task, input?.provider ?? null), render_recovery: renderRecovery(task) };
+    rendering: renderProgress(task), build_time: buildTimeProgress(task, input?.provider ?? null), render_recovery: renderRecovery(task), upload_recovery: uploadRecovery(task) };
 }

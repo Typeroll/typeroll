@@ -1,5 +1,6 @@
 import { unsavedPublicationTargets } from '../../../../../lib/deploy/unsaved';
 import { retryPublicationVerification } from '../../../../../lib/publishing/verification-retry';
+import { retryPublicationUpload } from '../../../../../lib/publishing/upload-retry';
 import { ConnectionError } from '../../../../../lib/publishing/connections';
 import { publicationTargets, requireLiveDomainConfirmation } from '../../../../../lib/publishing/publication-targets';
 // POST /api/v1/sites/{siteId}/deploy
@@ -20,6 +21,10 @@ import { publicationTargets, requireLiveDomainConfirmation } from '../../../../.
 // media storage (dry runs too). Files whose copy failed fail the job with
 // media_missing and failure.missing_media; accept_missing_media: true
 // publishes without them and leaves their references empty.
+//
+// { retry_upload_job_id } uploads a failed publication's kept built site again
+// without building (job.failure.retry names it); { retry_verification_job_id }
+// resumes only its public verification.
 
 import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey, requireAnyApiKey } from '../../../../../lib/api-auth';
@@ -46,9 +51,21 @@ export const POST: APIRoute = async ({ request, params }) => {
   const body = (await request.json().catch(() => ({}))) as {
     environment?: DeployEnvironment;
     dry_run?: boolean;
-    allow_unsaved?: boolean; retry_verification_job_id?: string; approve_cache_zone_id?: string;
+    allow_unsaved?: boolean; retry_verification_job_id?: string; retry_upload_job_id?: string; approve_cache_zone_id?: string;
     confirm_live_domains?: boolean; accept_missing_media?: boolean;
   };
+  if (body.retry_upload_job_id !== undefined) {
+    try {
+      if (typeof body.retry_upload_job_id !== 'string' || body.dry_run === true || body.retry_verification_job_id !== undefined || body.approve_cache_zone_id !== undefined)
+        return privateJson({ error: 'Provide one deployment ID without dry_run.' }, 400);
+      const result = await retryPublicationUpload(ctx.orgId, ctx.siteId, body.retry_upload_job_id, ctx.versionId);
+      const response = apiResponse(ctx, result, 202, body);
+      response.headers.set('Cache-Control', 'private, no-store');
+      return response;
+    } catch (error) {
+      return privateJson({ error: error instanceof ConnectionError ? error.message : 'Could not retry the publication upload.', code: error instanceof ConnectionError ? error.code : 'upload_retry_failed' }, error instanceof ConnectionError ? error.status : 500);
+    }
+  }
   if (body.retry_verification_job_id !== undefined) {
     try {
       if (typeof body.retry_verification_job_id !== 'string' || body.dry_run === true) return privateJson({ error: 'Provide a deployment ID without dry_run.' }, 400);

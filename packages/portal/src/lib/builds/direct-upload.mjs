@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { assertFilePath } from './contract.mjs';
+import { MAX_ARTIFACT_BYTES, assertFilePath, decodeArtifact, encodeArtifact, outputDigest, seoReport, sha256 } from './contract.mjs';
 import { fileRule, unsafeFileError } from './diagnostics.mjs';
 
 /**
@@ -232,4 +232,233 @@ export async function withUploadChunk(root, directory, names, upload) {
     for (const name of moved) await fs.rename(path.join(directory, name), path.join(root, name));
     await fs.rm(directory, { recursive: true, force: true });
   }
+}
+
+/*
+ * Retained upload artifact: retry an upload without building again.
+ *
+ * Before its first byte goes to the hosting target, an engine that claimed
+ * with `upload_retry` keeps the validated output in the Organization's private
+ * build storage, under the attempt's own task prefix (the same storage and
+ * seven-day lifecycle as render checkpoints and artifacts): one part per
+ * upload run, then an index that binds the parts to the publication. The
+ * coordinator records the artifact only after it checked the index against the
+ * frozen build (identity, source and configuration digests, and the tree digest
+ * the post-build validation approved). After each upload run the engine keeps
+ * that run's Pages manifest, so a retry skips runs whose files the hosting
+ * target still has. A retry downloads the parts, checks every byte against the
+ * index and uploads them again: same Git commit, same frozen content, no
+ * rendering. Anything that does not match is refused, never uploaded.
+ */
+export const UPLOAD_ARTIFACT_FORMAT = 1;
+/** One part per upload run; below the private storage object limit with its framing. */
+export const UPLOAD_PART_BYTES = 120 * 1024 * 1024;
+export const MAX_UPLOAD_PARTS = 64;
+export const MAX_UPLOAD_INDEX_BYTES = 16 * 1024 * 1024;
+export const MAX_UPLOAD_MANIFEST_BYTES = 4 * 1024 * 1024;
+const UPLOAD_MARKER = '.well-known/typeroll/publication.json';
+const IDENTITY_KEYS = ['protocol', 'org_id', 'site_id', 'version_id', 'job_id', 'publication_id', 'source_sha256', 'commit', 'branch', 'node_version'];
+const HEX64 = /^[a-f0-9]{64}$/, HEX32 = /^[a-f0-9]{32}$/;
+const mismatch = () => Error('upload_artifact_mismatch');
+
+function checkFileRecord(name, file) {
+  assertFilePath(name, { artifact: true });
+  if (name === DIRECT_RECEIPT || !file || !HEX64.test(file.sha256 ?? '') || !Number.isSafeInteger(file.size) || file.size < 0 || file.size > OUTPUT_LIMITS.file_bytes) throw mismatch();
+}
+
+/**
+ * Check a retained upload artifact's index against the frozen build. Both the
+ * coordinator (before it records the artifact) and the engine (before it
+ * uploads it again) call this. `expected` narrows it to the digests the
+ * coordinator holds: the frozen source and configuration digests and the tree
+ * digest it recorded. Throws `upload_artifact_*`; returns the index.
+ * @param {any} value @param {Record<string, unknown>} identity
+ * @param {{ source_sha256?: string, configuration_sha256?: string, tree_sha256?: string }} [expected]
+ */
+export function validateUploadArtifactIndex(value, identity, expected = {}) {
+  if (!value || value.format !== UPLOAD_ARTIFACT_FORMAT || !value.identity || IDENTITY_KEYS.some(key => value.identity[key] !== identity[key])) throw Error('upload_artifact_identity_mismatch');
+  let validation;
+  try { validation = seoReport(value.validation, String(identity.publication_id)); } catch { throw Error('upload_artifact_unvalidated'); }
+  if (!validation.passed || validation.artifact_tree_sha256 !== value.tree_sha256 ||
+      (expected.source_sha256 !== undefined && validation.source_sha256 !== expected.source_sha256) ||
+      (expected.configuration_sha256 !== undefined && validation.configuration_sha256 !== expected.configuration_sha256)) throw Error('upload_artifact_unvalidated');
+  if (expected.tree_sha256 !== undefined && value.tree_sha256 !== expected.tree_sha256) throw mismatch();
+  const files = value.files, controls = value.controls, reused = value.reused;
+  if (!files || typeof files !== 'object' || Array.isArray(files) || !controls || typeof controls !== 'object' || !reused?.files || !reused.manifest) throw mismatch();
+  const names = Object.keys(files);
+  if (!names.length || names.length + Object.keys(reused.files).length > OUTPUT_LIMITS.files || !files[UPLOAD_MARKER]) throw mismatch();
+  for (const name of names) checkFileRecord(name, files[name]);
+  for (const name of Object.keys(controls)) {
+    const encoded = controls[name];
+    if (!['_headers', '_redirects'].includes(name) || typeof encoded !== 'string' || !files[name]) throw mismatch();
+    const bytes = Buffer.from(encoded, 'base64');
+    if (bytes.toString('base64') !== encoded || bytes.length !== files[name].size || sha256(bytes) !== files[name].sha256) throw mismatch();
+  }
+  for (const name of ['_headers', '_redirects']) if (files[name] && !(name in controls)) throw mismatch();
+  for (const [name, file] of Object.entries(reused.files)) {
+    checkFileRecord(name, file);
+    if (Object.hasOwn(files, name) || ['_headers', '_redirects'].includes(name) || !HEX32.test(reused.manifest['/' + name] ?? '')) throw mismatch();
+  }
+  if (Object.keys(reused.manifest).length !== Object.keys(reused.files).length) throw mismatch();
+  // The bytes the validation approved: the described output plus reused media.
+  if (outputDigest({ ...files, ...reused.files }) !== value.tree_sha256) throw mismatch();
+  const marker = typeof value.marker === 'string' ? Buffer.from(value.marker, 'base64') : null;
+  if (!marker || marker.toString('base64') !== value.marker || sha256(marker) !== files[UPLOAD_MARKER].sha256) throw mismatch();
+  let id;
+  try { id = JSON.parse(marker.toString('utf8'))?.id; } catch { throw mismatch(); }
+  if (id !== identity.publication_id) throw mismatch();
+  if (!Array.isArray(value.parts) || !value.parts.length || value.parts.length > MAX_UPLOAD_PARTS) throw mismatch();
+  const covered = new Set();
+  for (const part of value.parts) {
+    if (!part || !HEX64.test(part.sha256 ?? '') || !Number.isSafeInteger(part.bytes) || part.bytes < 1 || part.bytes > MAX_ARTIFACT_BYTES ||
+        !Array.isArray(part.names) || !part.names.length) throw mismatch();
+    for (const name of part.names) {
+      if (typeof name !== 'string' || !Object.hasOwn(files, name) || ['_headers', '_redirects'].includes(name) || covered.has(name)) throw mismatch();
+      covered.add(name);
+    }
+  }
+  // Every uploadable file is in exactly one part; control files travel in the receipt.
+  if (covered.size !== names.filter(name => !['_headers', '_redirects'].includes(name)).length) throw mismatch();
+  if (value.prepared_entries !== undefined && (!value.prepared_entries || typeof value.prepared_entries !== 'object' || Array.isArray(value.prepared_entries))) throw mismatch();
+  return value;
+}
+
+/** The index of a retained upload artifact, checked as the coordinator will check it. */
+export function uploadArtifactIndex({ identity, description, reused, preparedEntries, validation, marker, parts, renderReport }) {
+  const prepared = preparedEntries && Buffer.byteLength(JSON.stringify(preparedEntries)) <= 4 * 1024 * 1024 ? { prepared_entries: preparedEntries } : {};
+  return validateUploadArtifactIndex({ format: UPLOAD_ARTIFACT_FORMAT, identity, tree_sha256: validation?.artifact_tree_sha256, validation,
+    files: description.files, controls: description.controls, reused: { files: reused.files, manifest: reused.manifest },
+    marker: Buffer.from(marker).toString('base64'), parts, ...prepared, ...(renderReport ? { render_report: renderReport } : {}) }, identity);
+}
+
+const retainReason = error => typeof error?.message === 'string' && /^[a-z0-9_ ]{1,80}$/.test(error.message) ? error.message : 'unavailable';
+
+/**
+ * Keep the validated output before the upload starts (engines that claimed
+ * with `upload_retry`). Returns the upload runs, one per part, and whether
+ * the coordinator recorded the artifact. Optional: a storage failure only
+ * means that an upload failure needs a new build, as before.
+ * @param {{ dist: string, identity: any, description: { files: Record<string, { sha256: string, size: number }>, controls: Record<string, string> },
+ *   reused: { files: Record<string, { sha256: string, size: number }>, manifest: Record<string, string> }, preparedEntries?: unknown, validation: any,
+ *   marker: Uint8Array, renderReport?: unknown, request: (action: string, body: Record<string, unknown>) => Promise<any>,
+ *   put: (url: string, bytes: Buffer) => Promise<void>, log?: (line: string) => void }} input
+ */
+export async function retainUploadArtifact({ dist, identity, description, reused, preparedEntries, validation, marker, renderReport, request, put, log = line => console.log(line), partBytes = UPLOAD_PART_BYTES }) {
+  const chunks = planUploadChunks(description.files, { maxBytes: Math.min(partBytes, UPLOAD_PART_BYTES) });
+  if (chunks.length > MAX_UPLOAD_PARTS) { log(`TYPEROLL_UPLOAD_ARTIFACT not retained (${chunks.length} parts); an upload failure needs a new build`); return { chunks, retained: false }; }
+  try {
+    const parts = [];
+    for (const [index, names] of chunks.entries()) {
+      const files = Object.create(null);
+      for (const name of names) {
+        assertFilePath(name, { artifact: true });
+        const stat = await fs.lstat(path.join(dist, name));
+        if (!stat.isFile() || stat.nlink !== 1) throw Error('upload_artifact_changed');
+        files[name] = await fs.readFile(path.join(dist, name));
+        // Exactly the bytes the output check described and the validation approved.
+        if (files[name].length !== description.files[name].size || sha256(files[name]) !== description.files[name].sha256) throw Error('upload_artifact_changed');
+      }
+      const bytes = encodeArtifact(identity, files);
+      const grant = await request('upload-artifact', { object: 'part', index });
+      await put(grant.url, bytes);
+      parts.push({ names, sha256: sha256(bytes), bytes: bytes.length });
+    }
+    const index = Buffer.from(JSON.stringify(uploadArtifactIndex({ identity, description, reused, preparedEntries, validation, marker, parts, renderReport })));
+    if (index.length > MAX_UPLOAD_INDEX_BYTES) throw Error('upload_artifact_index_limit');
+    const grant = await request('upload-artifact', { object: 'index' });
+    await put(grant.url, index);
+    const answer = await request('upload-checkpoint', { mode: 'artifact', index_sha256: sha256(index), parts: parts.length });
+    if (answer?.retained !== true) throw Error('upload_artifact_refused');
+    log(`TYPEROLL_UPLOAD_ARTIFACT retained ${parts.length} part(s), ${Object.keys(description.files).length} files; an upload failure is retried without building`);
+    return { chunks, retained: true };
+  } catch (error) {
+    log(`TYPEROLL_UPLOAD_ARTIFACT not retained (${retainReason(error)}); an upload failure needs a new build`);
+    return { chunks, retained: false };
+  }
+}
+
+/** Keep one finished upload run's Pages manifest, so a retry can skip it. Optional. */
+export async function recordUploadedPart({ index, manifest, request, put, log = line => console.log(line) }) {
+  try {
+    const bytes = Buffer.from(JSON.stringify(manifest));
+    if (bytes.length > MAX_UPLOAD_MANIFEST_BYTES) return false;
+    const grant = await request('upload-artifact', { object: 'manifest', index });
+    await put(grant.url, bytes);
+    await request('upload-checkpoint', { mode: 'part', index, manifest_sha256: sha256(bytes) });
+    return true;
+  } catch (error) { log(`TYPEROLL_UPLOAD_ARTIFACT upload progress not recorded (${retainReason(error)})`); return false; }
+}
+
+/** A recorded run's manifest, only when it names exactly that part's files. */
+function partManifest(bytes, expectedSha, names) {
+  if (sha256(bytes) !== expectedSha) throw mismatch();
+  const manifest = JSON.parse(bytes.toString('utf8'));
+  const keys = Object.keys(manifest ?? {});
+  if (keys.length !== names.length || names.some(name => !HEX32.test(manifest['/' + name] ?? ''))) throw mismatch();
+  return manifest;
+}
+
+/**
+ * Upload a retained artifact again, without building (a claim with
+ * `upload_retry`). Every part is checked against the index, and the index
+ * against the tree digest the coordinator recorded, before any byte is sent.
+ * A part whose earlier upload run finished and whose files the hosting target
+ * still has (Pages `check-missing`) is not downloaded or sent again; any other
+ * part goes through the official uploader, which itself skips files Pages
+ * already stores by content hash.
+ * `get` reads one retained object through a fresh read grant: the index, a part or a finished run's manifest.
+ * @param {{ retry: { index_sha256: string, tree_sha256: string, parts: string[], uploaded?: Record<string, string> },
+ *   identity: any, get: (object: 'index' | 'part' | 'manifest', index: number | null, limit: number) => Promise<Buffer>, grant: () => Promise<{ jwt: string, target: { account: string, project: string } }>,
+ *   uploadPart: (directory: string, jwt: string) => Promise<Record<string, string>>, request: (action: string, body: Record<string, unknown>) => Promise<any>,
+ *   put: (url: string, bytes: Buffer) => Promise<void>, temp: string, fetchImpl?: typeof fetch, log?: (line: string) => void }} input
+ */
+export async function uploadRetainedArtifact({ retry, identity, get, grant, uploadPart, request, put, temp, fetchImpl = fetch, log = line => console.log(line) }) {
+  if (!retry || !HEX64.test(retry.index_sha256 ?? '') || !HEX64.test(retry.tree_sha256 ?? '') || !Array.isArray(retry.parts)) throw mismatch();
+  const indexBytes = await get('index', null, MAX_UPLOAD_INDEX_BYTES);
+  if (sha256(indexBytes) !== retry.index_sha256) throw mismatch();
+  let parsed;
+  try { parsed = JSON.parse(indexBytes.toString('utf8')); } catch { throw mismatch(); }
+  const index = validateUploadArtifactIndex(parsed, identity, { tree_sha256: retry.tree_sha256 });
+  if (retry.parts.length !== index.parts.length || retry.parts.some((sha, i) => sha !== index.parts[i].sha256)) throw mismatch();
+  const manifest = Object.create(null); let skipped = 0, sent = 0, target = null;
+  for (const [i, part] of index.parts.entries()) {
+    const recorded = retry.uploaded?.[String(i)];
+    if (typeof recorded === 'string' && HEX64.test(recorded)) {
+      try {
+        const known = partManifest(await get('manifest', i, MAX_UPLOAD_MANIFEST_BYTES), recorded, part.names);
+        const current = await grant();
+        const files = Object.fromEntries(part.names.map(name => [name, index.files[name]]));
+        const present = await availablePagesAssets({ format: 1, target: current.target, files, manifest: known, controls: {} }, current, fetchImpl);
+        if (Object.keys(present).length === part.names.length) {
+          Object.assign(manifest, known); skipped++; target = current.target;
+          log(`TYPEROLL_UPLOAD_RESUME part ${i + 1}/${index.parts.length} already at the hosting target (${part.names.length} files)`);
+          continue;
+        }
+      } catch { /* Upload this part again; the uploader skips what Pages already has. */ }
+    }
+    const bytes = await get('part', i, MAX_ARTIFACT_BYTES);
+    if (bytes.length !== part.bytes || sha256(bytes) !== part.sha256) throw mismatch();
+    const decoded = decodeArtifact(bytes, identity, part.sha256, { marker: false });
+    const names = Object.keys(decoded);
+    if (names.length !== part.names.length || part.names.some(name => !decoded[name] || decoded[name].length !== index.files[name].size || sha256(decoded[name]) !== index.files[name].sha256)) throw mismatch();
+    const directory = path.join(temp, `retained-${i}`);
+    try {
+      await fs.mkdir(directory);
+      for (const name of part.names) {
+        const destination = path.join(directory, name);
+        await fs.mkdir(path.dirname(destination), { recursive: true });
+        await fs.writeFile(destination, decoded[name], { flag: 'wx' });
+      }
+      const current = await grant();
+      if (typeof current.jwt !== 'string' || !current.jwt || current.jwt.length > 16384) throw Error('invalid_pages_upload_grant');
+      log(`TYPEROLL_UPLOAD_CHUNK ${i + 1}/${index.parts.length} files=${part.names.length} bytes=${part.names.reduce((total, name) => total + index.files[name].size, 0)} (retained artifact)`);
+      const uploaded = await uploadPart(directory, current.jwt);
+      if (part.names.some(name => !HEX32.test(uploaded?.['/' + name] ?? ''))) throw Error('upload_manifest_incomplete');
+      for (const name of part.names) manifest['/' + name] = uploaded['/' + name];
+      target = current.target; sent++;
+      await recordUploadedPart({ index: i, manifest: Object.fromEntries(part.names.map(name => ['/' + name, uploaded['/' + name]])), request, put, log });
+    } finally { await fs.rm(directory, { recursive: true, force: true }); }
+  }
+  log(`TYPEROLL_UPLOAD_RESUME ${JSON.stringify({ parts: index.parts.length, skipped, uploaded: sent })}`);
+  return { index, manifest, target, skipped, uploaded: sent, marker: Buffer.from(index.marker, 'base64') };
 }

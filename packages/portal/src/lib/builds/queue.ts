@@ -80,6 +80,68 @@ export interface BuildTask {
   render_timeouts?: number;
   /** The least ms per page claims send as `render_rate` after a render ran out of time: twice the rate that run planned with. */
   render_rate_floor?: number | null;
+  /**
+   * The validated output an engine with `upload_retry` kept in the Organization's private build
+   * storage before its upload (direct-upload.mjs retainUploadArtifact). Recorded only after the
+   * coordinator checked its index against this frozen step; deleted when the step completes or a
+   * newer publication of the same Site version keeps its own (uploadArtifactPointerPath).
+   */
+  upload_artifact?: UploadArtifactRecord | null;
+  /** Set while the step only uploads its retained artifact again: claims then answer `upload_retry`. */
+  upload_retry_pending?: boolean;
+  /** Upload retries of this step since it was queued (automatic ones stop at MAX_UPLOAD_RETRIES). */
+  upload_retries?: number;
+}
+/** A retained upload artifact: where its objects are and what the coordinator checked. */
+export interface UploadArtifactRecord {
+  /** The attempt that kept it: its objects are under that lease's task prefix. */
+  lease: string;
+  index_sha256: string;
+  /** The tree digest the post-build validation approved; a retry must upload exactly this tree. */
+  tree_sha256: string;
+  parts: number;
+  part_sha256: string[];
+  files: number;
+  bytes: number;
+  recorded_at: number;
+  /** Upload runs that finished, by part: the run's Pages manifest and the lease that saved it. */
+  uploaded: Record<string, { lease: string; sha256: string }>;
+}
+/** Automatic upload retries per publication step; an explicit retry (retry_publication_upload) starts them again. */
+export const MAX_UPLOAD_RETRIES = 2;
+/** Private build objects expire after seven days; a retry is offered only well inside that. */
+export const UPLOAD_ARTIFACT_RETRY_MS = 6 * 24 * 60 * 60_000;
+/**
+ * Failures of the upload itself that say nothing about the built site: the uploader or its
+ * connection stopped, storage or the coordinator answered with a transient status, or the run
+ * ended (lease lost). A refused artifact (`upload_artifact_*`), a changed hosting target or a
+ * validation failure is never retried.
+ */
+export const UPLOAD_RETRY_CODES = /^(artifact_upload_failed|transfer_timeout|build_connection_lost|build_lease_lost|build_transfer_failed|build_process_(exit_\d+|exit_terminated|timeout)|coordinator_(408|429|5\d\d)|invalid_pages_upload_grant|upload_manifest_incomplete)$/;
+/** The private object of a retained upload artifact. */
+export const uploadArtifactKey = (org: string, key: string, lease: string, name: string) => {
+  if (!/^[a-f0-9-]{36}$/.test(lease) || !/^(index\.json|part-\d{1,2}\.bin|manifest-\d{1,2}\.json)$/.test(name)) throw new ConnectionError('Invalid upload artifact object.', 400);
+  return `builds/${pathPart(org)}/tasks/${pathPart(key)}/${lease}/upload/${name}`;
+};
+/** Every object of a retained upload artifact, for deletion. */
+export const uploadArtifactKeys = (org: string, key: string, record: UploadArtifactRecord) => [
+  uploadArtifactKey(org, key, record.lease, 'index.json'),
+  ...Array.from({ length: record.parts }, (_, index) => uploadArtifactKey(org, key, record.lease, `part-${index}.bin`)),
+  ...Object.entries(record.uploaded ?? {}).map(([index, entry]) => uploadArtifactKey(org, key, entry.lease, `manifest-${index}.json`)),
+];
+/**
+ * Whether a failed upload is queued again to upload the retained artifact, without building,
+ * and how: null to fail (or retry) as before. Only for an engine that claimed with
+ * `upload_retry`, after the coordinator recorded the artifact, for retryable upload failures,
+ * at most MAX_UPLOAD_RETRIES times and within the attempt limit. The working deadline is
+ * extended like a render checkpoint, within 6 hours of the step's creation.
+ */
+export function uploadRetry(task: BuildTask, stage: string, code: string, now = Date.now()): Partial<BuildTask> | null {
+  if (!task.upload_artifact || stage !== 'artifact' || !UPLOAD_RETRY_CODES.test(code) || !task.runner_usage?.capabilities?.includes('upload_retry') ||
+      (task.upload_retries ?? 0) >= MAX_UPLOAD_RETRIES || task.attempt >= buildAttemptLimit(task) || task.upload_artifact.recorded_at + UPLOAD_ARTIFACT_RETRY_MS <= now) return null;
+  const deadline = Math.max(task.deadline, Math.min(now + RENDER_CONTINUATION_DEADLINE_MS, task.created_at + MEDIA_BUILD_DEADLINE_MS));
+  if (deadline <= now + 5 * 60_000) return null;
+  return { upload_retry_pending: true, upload_retries: (task.upload_retries ?? 0) + 1, deadline };
 }
 export interface RenderPlanRecord {
   pages: number; remaining: number; ms_per_page: number; rate_source: string; estimate_ms: number;
@@ -216,7 +278,7 @@ export class OrganizationBuildQueue {
       engine_revision: engineRevision, status: 'queued', queued_at: now, deadline: now + (existing.media_total ? MEDIA_BUILD_DEADLINE_MS : 45 * 60_000),
       ...(prepared ? { media_cursor: existing.media_total, media_reused: existing.media_total } : { media_cursor: existing.media_reused ?? 0 }), media_batches: 0, attempt: 0, lease_id: null, lease_until: 0, token_hash: null, artifact_sha256: null, artifact_key: null, error_code: null, error_detail: null,
       render_checkpoint: null, render_remaining: null, render_routes: null, render_continuations: 0, render_restarted: false, render_batching_disabled: false, render_plan: null,
-      render_batching_forced: false, render_timeouts: 0, render_rate_floor: null });
+      render_batching_forced: false, render_timeouts: 0, render_rate_floor: null, upload_artifact: null, upload_retry_pending: false, upload_retries: 0 });
     return this.store.getDoc<BuildTask>(path);
   }
   async claim(org: string, engineRevision: string, protocol: number, expected?: { key: string; dispatch_id: string }, agent?: AgentClaimFilter): Promise<BuildClaim | null> {
@@ -253,6 +315,18 @@ export class OrganizationBuildQueue {
             { status: 'queued', queued_at: this.clock(), token_hash: null, lease_id: null, lease_until: 0, provider_dispatch_id: null });
           if (recovered) return this.claim(org, engineRevision, protocol, expected);
         }
+      }
+      // A run that ended while it uploaded a retained artifact (the provider stopped it, or it lost its
+      // connection) is queued to upload that artifact again, without building.
+      const resumeUpload = task.status === 'running' ? uploadRetry(task, 'artifact', 'build_connection_lost', this.clock()) : null;
+      if (resumeUpload) {
+        const requeued = await this.store.compareAndUpdateDoc<BuildTask>(path, current => current.status === 'running' && current.lease_id === task.lease_id && current.lease_until <= this.clock(),
+          { ...resumeUpload, status: 'queued', queued_at: this.clock(), token_hash: null, lease_id: null, lease_until: 0, provider_dispatch_id: null, error_code: 'artifact_build_connection_lost' });
+        if (requeued) {
+          console.warn(JSON.stringify({ event: 'build_upload_retry', org_id: org, task: task.id, reason: 'lease_expired', attempt: task.attempt, upload_retries: resumeUpload.upload_retries }));
+          return this.claim(org, engineRevision, protocol, expected, agent);
+        }
+        continue;
       }
       // A computer that slept, lost its connection, crashed or was revoked says nothing
       // about the site: its step is given back once, to the cloud engine only.
@@ -357,6 +431,26 @@ export class OrganizationBuildQueue {
         error_code: null, error_detail: null });
     if (!won) throw rejected();
     return { checkpointed: true, batching: progressed && !task.render_batching_disabled };
+  }
+  /** Record the upload artifact this attempt kept, once per step, with the validation it passed. */
+  async recordUploadArtifact(org: string, key: string, lease: string, token: string, record: UploadArtifactRecord, validation: SeoReport) {
+    const won = await this.store.compareAndUpdateDoc<BuildTask>(`${buildTasksPath(org)}/${pathPart(key)}`, current =>
+      current.status === 'running' && current.identity.org_id === org && current.lease_id === lease && current.deadline > this.clock() &&
+      current.lease_until > this.clock() && equalToken(token, current.token_hash) && !current.upload_artifact,
+      { upload_artifact: record, seo_report: validation, lease_until: this.clock() + LEASE_MS });
+    if (!won) throw rejected();
+  }
+  /** Record one finished upload run of the retained artifact, so a retry can skip it. */
+  async recordUploadedPart(org: string, key: string, lease: string, token: string, index: number, manifestSha256: string) {
+    const task = await this.authorize(org, key, lease, token);
+    const record = task.upload_artifact;
+    if (!record || !Number.isSafeInteger(index) || index < 0 || index >= record.parts || !/^[a-f0-9]{64}$/.test(manifestSha256)) throw new ConnectionError('Invalid upload progress.', 400);
+    const uploaded = { ...record.uploaded, [String(index)]: { lease, sha256: manifestSha256 } };
+    const won = await this.store.compareAndUpdateDoc<BuildTask>(`${buildTasksPath(org)}/${pathPart(key)}`, current =>
+      current.status === 'running' && current.lease_id === lease && current.lease_until > this.clock() && equalToken(token, current.token_hash) &&
+      current.upload_artifact?.index_sha256 === record.index_sha256 && JSON.stringify(current.upload_artifact.uploaded ?? {}) === JSON.stringify(record.uploaded ?? {}),
+      { upload_artifact: { ...record, uploaded }, lease_until: this.clock() + LEASE_MS });
+    if (!won) throw rejected();
   }
   async complete(org: string, key: string, lease: string, token: string, artifact: { sha256: string; key: string; render_report?: RenderReport; seo_report?: SeoReport; build_report?: BuildReport; keep_warm?: boolean }) {
     if (!/^[a-f0-9]{64}$/.test(artifact.sha256) || artifact.key !== `builds/${pathPart(org)}/tasks/${pathPart(key)}/${lease}/artifact.json`) throw new ConnectionError('Invalid build artifact scope', 400);
