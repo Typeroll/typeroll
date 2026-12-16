@@ -118,8 +118,9 @@ export function termDescription(term: Pick<TaxonomyTerm, 'seo_description' | 'in
 export function uniqueTermSlug(base: string, terms: ReadonlyArray<Pick<TaxonomyTerm, 'slug' | 'id'>>, ownId?: string): string {
   const root = categorySlug(base) || 'term';
   const taken = new Set(terms.filter(term => term.id !== ownId).map(term => term.slug));
-  let slug = RESERVED_SLUGS.has(root) ? `${root}-2` : root;
-  for (let n = 2; taken.has(slug) || RESERVED_SLUGS.has(slug); n++) slug = `${root}-${n}`.slice(0, TAXONOMY_LIMITS.slug + 4);
+  const numbered = (n: number) => `${root.slice(0, TAXONOMY_LIMITS.slug - String(n).length - 1).replace(/-+$/, '')}-${n}`;
+  let slug = root.slice(0, TAXONOMY_LIMITS.slug);
+  for (let n = 2; taken.has(slug) || RESERVED_SLUGS.has(slug); n++) slug = numbered(n);
   return slug;
 }
 
@@ -154,7 +155,7 @@ function termErrors(term: Record<string, unknown>, path: string): string[] {
   const label = text(term.label);
   if (!label || label.length > TAXONOMY_LIMITS.label) errors.push(`${path}.label: a name of 1 to ${TAXONOMY_LIMITS.label} characters`);
   const slug = typeof term.slug === 'string' ? term.slug : '';
-  if (!slug || slug !== categorySlug(slug) || slug.length > TAXONOMY_LIMITS.slug + 4) errors.push(`${path}.slug: lowercase letters, digits and hyphens, such as "${categorySlug(label) || 'sport'}"`);
+  if (!slug || slug !== categorySlug(slug) || slug.length > TAXONOMY_LIMITS.slug) errors.push(`${path}.slug: lowercase letters, digits and hyphens, such as "${categorySlug(label) || 'sport'}"`);
   else if (RESERVED_SLUGS.has(slug)) errors.push(`${path}.slug: "${slug}" is reserved for numbered pages`);
   for (const key of TERM_TEXT_FIELDS) {
     if (term[key] !== undefined && typeof term[key] !== 'string') errors.push(`${path}.${key}: must be text`);

@@ -120,8 +120,8 @@ function withTaxonomy(field: FieldDefinition, stored: FieldDefinition | undefine
   if (!taxonomy) throw new ContentTypeError(errors.slice(0, 5).join('; '));
   // A choice the field had must stay: Pages store it. Convert with configure_taxonomy to keep them all.
   const ids = new Set(taxonomy.terms.map(term => term.id));
-  const lost = (field.options ?? []).filter(option => !ids.has(option));
-  if (stored?.options?.length && lost.length) throw new ContentTypeError(`${field.name}: the taxonomy has no term for the choices ${lost.slice(0, 5).map(value => JSON.stringify(value)).join(', ')}. Convert the field with configure_taxonomy, which keeps every choice as a term.`, 409, 'taxonomy_choices_lost');
+  const lost = [...new Set([...(stored?.options ?? []), ...(field.options ?? [])])].filter(option => !ids.has(option));
+  if (lost.length) throw new ContentTypeError(`${field.name}: the taxonomy has no term for the choices ${lost.slice(0, 5).map(value => JSON.stringify(value)).join(', ')}. Convert the field with configure_taxonomy, which keeps every choice as a term.`, 409, 'taxonomy_choices_lost');
   return { ...field, taxonomy, ...taxonomyOptions(taxonomy) };
 }
 export async function removeContentType(ctx: ContentTypeContext, name: string): Promise<void> {

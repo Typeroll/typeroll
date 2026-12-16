@@ -51,7 +51,7 @@ function Convert({ base, type, field, onChanged }: { base: string; type: Content
     <h3 id={`${id}-title`}>Manage “{field.label}” as categories</h3>
     <p className="text-sm">Every choice becomes a category that keeps its stored value as its id, so no page changes. Nothing is converted until you confirm.</p>
     <label>Archive address of a category<input value={archivePath} onChange={event => { setArchivePath(event.target.value); setPlan(null); }} aria-describedby={`${id}-path-help`} /></label>
-    <p id={`${id}-path-help`} className="muted text-sm">End with {'{term}'}, for example /news/{'{term}'}/. The list of {type.label_plural.toLowerCase()} whose “Category pages” setting names this field shows each category there.</p>
+    <p id={`${id}-path-help`} className="muted text-sm">End with {'{term}'}, for example /news/{'{term}'}/. The list of {type.label_plural.toLowerCase()} whose “Category pages for field” setting names this field shows each category there.</p>
     {!plan ? <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={() => run(true)}>{busy ? 'Checking…' : 'Preview the categories'}</button> : <>
       <p className="text-sm"><strong>{plan.taxonomy.terms.length}</strong> {plan.taxonomy.terms.length === 1 ? 'category' : 'categories'}:</p>
       <ul className="text-sm">{plan.taxonomy.terms.map(term => <li key={term.id}>{term.label} <span className="muted">{archivePath.replace('{term}', term.slug)} · {term.usage} {term.usage === 1 ? 'page' : 'pages'}</span></li>)}</ul>
@@ -122,7 +122,7 @@ function TermsEditor({ base, field, onChanged }: { base: string; field: FieldDef
     </form>
     <div className="taxonomy-editor__address">
       <label>Archive address<input value={archivePath} onChange={event => setArchivePath(event.target.value)} aria-describedby={`${id}-address-help`} /></label>
-      <p id={`${id}-address-help`} className="muted text-sm">End with {'{term}'}. Each category’s page is shown by the list whose “Category pages” setting names this field. A new address redirects the old ones.</p>
+      <p id={`${id}-address-help`} className="muted text-sm">End with {'{term}'}. Each category’s page is shown by the list whose “Category pages for field” setting names this field. A new address redirects the old ones.</p>
       <button type="button" className="btn btn--secondary btn--sm" disabled={busy || archivePath.trim() === summary.archive_path}
         onClick={() => act(() => call(base, 'PUT', { archive_path: archivePath.trim() }), result => `Saved the archive address. ${redirectText(result.redirects)}`.trim())}>Save address</button>
     </div>
@@ -148,7 +148,7 @@ function TermForm({ term, archivePath, busy, onSave, onCancel }: { term: Term; a
     if (Object.keys(patch).length) onSave(patch); else onCancel();
   }}>
     <label>Name<input required value={draft.label} maxLength={120} onChange={event => set('label', event.target.value)} /></label>
-    <label>Address<input required value={draft.slug} maxLength={84} aria-describedby={`${id}-slug`} onChange={event => { setSlugFollows(false); set('slug', event.target.value); }} /></label>
+    <label>Address<input required value={draft.slug} maxLength={80} aria-describedby={`${id}-slug`} onChange={event => { setSlugFollows(false); set('slug', event.target.value); }} /></label>
     <p id={`${id}-slug`} className="muted text-sm">{archivePath.replace('{term}', draft.slug || '…')}{draft.slug !== term.slug ? ` — the old address ${archivePath.replace('{term}', term.slug)} will redirect here.` : ''}</p>
     <label>Heading of the archive page (optional)<input value={draft.heading} maxLength={200} placeholder={draft.label} onChange={event => set('heading', event.target.value)} /></label>
     <label>Intro (optional)<textarea value={draft.intro} maxLength={4000} rows={3} onChange={event => set('intro', event.target.value)} /></label>
