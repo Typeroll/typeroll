@@ -39,6 +39,11 @@ without shortening the configured auto-publish debounce for newer edits.
 
 Each store object's alarm delivers its due entries through the portal's
 `Scheduler` entrypoint. Retries re-deliver the **same event**, not a new build.
+A delivery leases its entry for 60 seconds and renews the lease every 20 seconds
+while it runs; the publication target lease of a coordinator attempt works the
+same way. An attempt that dies (for example, over the Worker memory limit) stops
+renewing, and the object's alarm, which waits for the lease, delivers the same
+event again about a minute later instead of after a fixed five minutes.
 The portal's five-minute Cron sweep wakes objects whose alarm is overdue; it
 does not traverse organizations, sites, pages or publication histories and does
 not poll running builds. Local development uses process timers; fixtures and

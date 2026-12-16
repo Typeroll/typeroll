@@ -106,7 +106,11 @@ interface Target { job_id: string | null; lease_id: string | null; lease_until: 
 /** Probes of the serving host before a publication counts as not served (about two minutes with the poll backoff). */
 export const HOSTED_VERIFICATION_ATTEMPTS = 8;
 const MARKER = '/.well-known/typeroll/publication.json';
-const LEASE_MS = 300_000;
+/** The publication lease, renewed by the heartbeat below; a dead attempt frees the target within it. */
+const LEASE_MS = 60_000;
+const LEASE_RENEW_MS = 20_000;
+/** A restore holds the lease without a heartbeat. */
+const RESTORE_LEASE_MS = 300_000;
 
 export function hostedSourceCommit(publicationId: string): string {
   return digest(`hosted\0${publicationId}`).slice(0, 40);
@@ -159,7 +163,7 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
     return renewal;
   };
   // Keeps ownership during a long upload; never waits for a remote build.
-  const heartbeat = setInterval(() => { void assertLease().catch(() => { leaseLost = true; }); }, 30_000);
+  const heartbeat = setInterval(() => { void assertLease().catch(() => { leaseLost = true; }); }, LEASE_RENEW_MS);
   (heartbeat as { unref?: () => void }).unref?.();
   const checkpoint = async (phase: string, outcome: DeployRunOutcome = 'continue'): Promise<DeployRunOutcome> => {
     await assertLease();
@@ -445,7 +449,7 @@ export async function restoreHostedPublication(orgId: string, siteId: string, in
   const lease = randomUUID();
   await store.createDocIfMissing(targetPath, { job_id: null, lease_id: null, lease_until: 0 });
   const acquired = await store.compareAndUpdateDoc<Target>(targetPath, target => !target.job_id && target.lease_until < Date.now(),
-    { job_id: jobId, lease_id: lease, lease_until: Date.now() + LEASE_MS });
+    { job_id: jobId, lease_id: lease, lease_until: Date.now() + RESTORE_LEASE_MS });
   if (!acquired) throw new ConnectionError('A publication of this site is in progress. Restore it after the publication finishes.', 409, 'publication_in_progress');
   try {
     const deployment = await provider.deployment(ref);

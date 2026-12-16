@@ -190,7 +190,23 @@ next change.
 Bulk rules apply at the proxied website address, not at an immutable
 `pages.dev` candidate. Typeroll verifies their status and destination on the
 website address before reporting the publication as succeeded. The website
-and its media remain static. Query-string sources retain their existing
+and its media remain static.
+
+That check does not fetch every rule on every publication. Once all of a
+publication's overflow rules answer as planned, Typeroll saves a receipt per
+Site and website address: each rule with the time it was checked, and the
+identity of the shared list and rule that served it. The next publication
+reuses a rule from the receipt only while that list and rule are unchanged and
+for 24 hours after the rule was last checked; reuse never extends that time.
+A publication whose overflow is unchanged keeps the active list, so its rules
+are reused. Any change to the list, by this Site or by another Site in the same
+hosting account, writes every entry into the other list. All rules are then
+checked again. Every new or changed rule is checked, and so is a sample of up to
+five reused rules, at least one per address, chosen anew for each publication.
+A sample rule that no longer answers holds the publication like any other.
+Checks run in batches that save their progress. The job phase shows the counts,
+for example `verifying static redirect overflow (12 of 40 new or changed, 292
+reused, 5 of them checked again)`, and `redirect_overflow_checks` keeps them. Query-string sources retain their existing
 in-page delivery; arbitrary patterns remain subject to Pages' 100-dynamic-rule
 limit. Earlier Core releases still reject excess Pages rules with
 `publication_redirect_limit`.

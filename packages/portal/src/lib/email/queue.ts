@@ -6,7 +6,10 @@ import type { ReadWriteStore } from '../datastore';
 import type { DeliveryReceipt, MailScope } from './delivery';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
-const DAY = 86_400_000, LEASE = 300_000;
+const DAY = 86_400_000;
+/** A dispatch holds its delivery group this long; a heartbeat renews it every LEASE_RENEW_MS while the dispatch runs. */
+export const EMAIL_GROUP_LEASE_MS = 60_000, EMAIL_GROUP_LEASE_RENEW_MS = 20_000;
+const LEASE = EMAIL_GROUP_LEASE_MS;
 const identifier = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(value);
 export class EmailQueueError extends Error {
   constructor(message: string, readonly status = 400, readonly code = 'queue_error', readonly retry_after?: number) { super(message); }
@@ -82,6 +85,14 @@ function copyEntry(value: unknown): QueueEntry {
   return { id: item.id, to: item.to.trim().toLowerCase(), subject: item.subject, text: item.text,
     ...(item.format ? { format: item.format } : {}),
     ...(item.preparation ? { preparation: { ...item.preparation } } : {}), status: 'queued' };
+}
+
+/** The group differs from `before` only by a later, unexpired lease of the same owner. */
+function renewedOnly(before: Group, after: Group, owner: string, now: number): boolean {
+  const { lease_until: _before, id: _beforeId, ...rest } = before as Group & { id?: string };
+  const { lease_until: until, id: _afterId, ...latest } = after as Group & { id?: string };
+  const fields = (group: object) => JSON.stringify(Object.entries(group).sort(([a], [b]) => a.localeCompare(b)));
+  return after.lease_owner === owner && (until ?? 0) > now && fields(rest) === fields(latest);
 }
 
 export class ApplicationEmailQueues {
@@ -200,6 +211,15 @@ export class ApplicationEmailQueues {
       if (await this.deps.store.compareAndReplaceDoc(gp, group, next)) break;
       if (tries === 7) throw new EmailQueueError('Delivery group is busy', 409);
     }
+    // Renew the group lease while this dispatch runs; a dispatch that died frees the group within a lease.
+    let renewal: Promise<unknown> = Promise.resolve();
+    const heartbeat = setInterval(() => {
+      renewal = renewal.then(() => {
+        const at = this.deps.now();
+        return this.deps.store.compareAndUpdateDoc<Group>(gp, group => group.lease_owner === owner && (group.lease_until ?? 0) > at, { lease_until: at + LEASE });
+      }).catch(() => { /* the next beat tries again while the lease is unexpired */ });
+    }, EMAIL_GROUP_LEASE_RENEW_MS);
+    (heartbeat as { unref?: () => void }).unref?.();
     try {
       q = await this.read(scope, id);
       if (q.status !== 'active') return;
@@ -256,8 +276,15 @@ export class ApplicationEmailQueues {
       const dispatchAt = this.deps.now();
       if ((currentGroup.lease_until ?? 0) <= dispatchAt) return;
       entries[index] = { ...entries[index]!, status: 'sending' };
-      const reserved = { ...currentGroup, day: utcDay(dispatchAt), count: (currentGroup.day === utcDay(dispatchAt) ? currentGroup.count : 0) + 1, next_at: dispatchAt + q.interval_ms };
-      if (!await this.deps.store.compareAndReplaceDoc(emailQueuePath(scope, id), q, { ...q, entries }, [{ path: gp, expected: currentGroup, replace: true, data: reserved }])) throw new EmailQueueError('Queue changed before dispatch', 409);
+      let reservedFrom = currentGroup, reserved: Group;
+      for (let tries = 0; ; tries++) {
+        reserved = { ...reservedFrom, day: utcDay(dispatchAt), count: (reservedFrom.day === utcDay(dispatchAt) ? reservedFrom.count : 0) + 1, next_at: dispatchAt + q.interval_ms };
+        if (await this.deps.store.compareAndReplaceDoc(emailQueuePath(scope, id), q, { ...q, entries }, [{ path: gp, expected: reservedFrom, replace: true, data: reserved }])) break;
+        // Only this dispatch's own heartbeat moved the group: reserve again against the renewed lease.
+        const latest = await this.deps.store.getDoc<Group>(gp);
+        if (tries < 3 && latest && renewedOnly(reservedFrom, latest, owner, this.deps.now())) { reservedFrom = latest; continue; }
+        throw new EmailQueueError('Queue changed before dispatch', 409);
+      }
       try { await this.settle(scope, id, entry.id, await this.deps.send(scope, intent)); }
       catch (error) {
         if (error instanceof EmailQueueError && error.code === 'account_unavailable') {
@@ -272,6 +299,8 @@ export class ApplicationEmailQueues {
       }
       await this.wake(scope, id, reserved.next_at);
     } finally {
+      clearInterval(heartbeat);
+      await renewal;
       await this.deps.store.compareAndUpdateDoc<Group>(gp, group => group.lease_owner === owner, { lease_owner: null, lease_until: 0 });
     }
   }

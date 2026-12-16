@@ -2,7 +2,7 @@ import { freezeMediaPreparation } from '../../../../../scripts/fixtures/static-p
 import { freezeMediaRedirects } from './media-redirect-policy';
 import { mediaPathRedirects } from './media-path-redirects';
 import { pagesRedirectsFile, pagesBulkRedirects } from '@typeroll/shared';
-import { preflightBulkRedirects, prepareBulkRedirects, publicationBulkRedirects, saveBulkPlan, readBulkPlan, verifyBulkRedirects, rollbackBulkRedirects, releaseStagedBulkRedirects, type BulkPlanReference } from './bulk-redirects';
+import { preflightBulkRedirects, prepareBulkRedirects, publicationBulkRedirects, saveBulkPlan, readBulkPlan, inspectBulkRedirects, rollbackBulkRedirects, releaseStagedBulkRedirects, type BulkPlanReference } from './bulk-redirects';
 import { previousHostHolders, previousWebsiteHosts, preparePreviousHosts, retirePreviousHosts } from './previous-hosts';
 import { refreshBuildFailure } from '../builds/failure-status';
 import { buildTaskPhase, buildingPhase } from '../builds/progress-phase';
@@ -203,7 +203,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
   }
   const acquired = await measurePublicationStep('acquire_target', () => store.compareAndUpdateDoc<Target>(targetPath,
     target => (!target.job_id || target.job_id === args.jobId) && target.lease_until < Date.now(),
-    { job_id: args.jobId, lease_id: lease, lease_until: Date.now() + 300_000 }));
+    { job_id: args.jobId, lease_id: lease, lease_until: Date.now() + 60_000 }));
   if (!acquired) {
     const owner = await store.getDoc<Target>(targetPath);
     if (owner?.job_id && owner.job_id !== args.jobId) await store.updateDoc(jobPath, { waiting_for_job_id: owner.job_id, phase: 'waiting for the previous publication' });
@@ -224,7 +224,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
   let renewal: Promise<void> = Promise.resolve();
   const assertLease = () => {
     renewal = renewal.then(async () => {
-      if (leaseLost || !await store.compareAndUpdateDoc<Target>(targetPath, target => target.lease_id === lease && target.lease_until > Date.now(), { lease_until: Date.now() + 300_000 })) {
+      if (leaseLost || !await store.compareAndUpdateDoc<Target>(targetPath, target => target.lease_id === lease && target.lease_until > Date.now(), { lease_until: Date.now() + 60_000 })) {
         leaseLost = true;
         throw new ConnectionError('Publication ownership changed; continuing from the saved checkpoint.', 409, 'publication_lease_lost');
       }
@@ -233,7 +233,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
   };
   // Keep ownership during an active provider request. Waiting builds release
   // ownership and the HTTP request; this timer never waits for a remote build.
-  const heartbeat = setInterval(() => { void assertLease().catch(() => { leaseLost = true; }); }, 30_000);
+  const heartbeat = setInterval(() => { void assertLease().catch(() => { leaseLost = true; }); }, 20_000);
   heartbeat.unref?.();
   const checkpoint = (phase: string, completedPhase = phase, outcome: DeployRunOutcome = 'continue'): Promise<DeployRunOutcome> => measurePublicationStep('checkpoint_save', async () => {
     await assertLease();
@@ -836,10 +836,11 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         return await waitForPublicationCondition(jobPath, 'retrying public verification');
       }
       const bulk = await readBulkPlan(jobPath, publication.bulk_redirects);
-      if (bulk.length && !await verifyBulkRedirects({ org: args.orgId, account: publication.account_id, site: args.siteId, version: sharedPreview ? SITE_PREVIEW_TARGET : args.versionId,
-        host: publication.website_host, publication: publication.publication_id, job: jobPath }, bulk)) {
-        return await waitForPublicationCondition(jobPath, 'retrying public redirect verification');
-      }
+      const redirects = bulk.length ? (await inspectBulkRedirects({ org: args.orgId, account: publication.account_id, site: args.siteId, version: sharedPreview ? SITE_PREVIEW_TARGET : args.versionId,
+        host: publication.website_host, publication: publication.publication_id, job: jobPath }, bulk)).status : 'verified';
+      // Checked rules are progress: continue at once. Only a batch that does not answer yet waits on the backoff.
+      if (redirects === 'progress') return await schedulePublication(jobPath, 'retrying public redirect verification');
+      if (redirects === 'failed') return await waitForPublicationCondition(jobPath, 'retrying public redirect verification');
       await assertLease();
       return await finishPublication(publication, domains, frozen);
     }
@@ -1327,8 +1328,14 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       }
     }
     if (await measurePublicationStep('redirect_verify', () => pendingRedirect(jobPath, publication!, redirectPreparations))) return await waitForPublicationCondition(jobPath, (await store.getDoc<GitJob>(jobPath))?.phase ?? 'provider');
-    if (bulkRules.length && !await measurePublicationStep('redirect_verify', () => verifyBulkRedirects(bulkContext, bulkRules))) {
-      await store.updateDoc(jobPath, { phase: 'verifying static redirect overflow' });
+    const overflow = bulkRules.length ? await measurePublicationStep('redirect_verify', () => inspectBulkRedirects(bulkContext, bulkRules)) : null;
+    const redirects = overflow?.status ?? 'verified';
+    // Counts of new or changed rules checked and of rules reused from the last verified publication's receipt.
+    if (overflow) await store.updateDoc(jobPath, { redirect_overflow_checks: { total: overflow.total, changed: overflow.changed, checked: overflow.changed_checked, reused: overflow.reused + overflow.sampled, sampled: overflow.sampled },
+      ...(redirects === 'verified' ? {} : { phase: overflow.phase }) });
+    if (redirects !== 'verified') {
+      // Checked rules are progress: continue at once. Only a batch that does not answer yet waits on the backoff.
+      if (redirects === 'progress') return await schedulePublication(jobPath, 'verifying static redirect overflow');
       return await waitForPublicationCondition(jobPath, 'verifying static redirect overflow');
     }
     // With a verified rule, one read of the live home page, the heaviest other page and one own stylesheet or script

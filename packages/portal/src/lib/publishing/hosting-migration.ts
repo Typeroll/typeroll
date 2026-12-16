@@ -40,6 +40,7 @@
 // migration without one and a migration stranded that way recovers on its
 // next read. There is no sweep over migrations.
 
+import { RENEWED_LEASE_MS, renewWhileRunning } from '../runtime/lease-renewal';
 import { createHash, randomUUID } from 'node:crypto';
 import { paths, type Site, type SiteApps } from '@typeroll/shared';
 import { getStore } from '../datastore';
@@ -86,7 +87,8 @@ const COPY_VERIFY_ATTEMPTS = 10;
 const DEPLOY_WAIT_LIMIT = 120;
 /** Consecutive provider outages a scheduled step absorbs, with growing pauses, before it stops for the owner. */
 const MAX_TRANSIENT_FAILURES = 8;
-const LEASE_MS = 300_000;
+/** One step's hold on the record or the publishing target, renewed while the step runs. */
+const LEASE_MS = RENEWED_LEASE_MS;
 /**
  * Activation checks after the owner signalled the nameserver change: the
  * domain switch's follow-up offsets, then hourly until a day has passed.
@@ -295,8 +297,13 @@ async function withLease<T>(org: string, site: string, id: string, work: (record
     if (!await store.getDoc(path)) throw new ConnectionError('Hosting migration not found.', 404, 'hosting_migration_not_found');
     throw new ConnectionError('The hosting migration is busy with another step. Read its status again in a moment.', 409, 'hosting_migration_busy');
   }
+  const stopRenewing = renewWhileRunning(async () => {
+    const at = runtime.now();
+    return !!await store.compareAndUpdateDoc<HostingMigration>(path, value => value.lease_id === lease && (value.lease_until ?? 0) > at, { lease_until: at + LEASE_MS });
+  });
   try { return await work((await store.getDoc<HostingMigration>(path))!); }
   finally {
+    await stopRenewing();
     await store.compareAndUpdateDoc<HostingMigration>(path, value => value.lease_id === lease, { lease_id: null, lease_until: 0 });
     await syncMarker(await store.getDoc<HostingMigration>(path)).catch(() => {});
   }
@@ -1310,7 +1317,14 @@ async function holdPublishingTarget(record: HostingMigration): Promise<() => Pro
     { job_id: `hosting-migration-${record.id}`, lease_id: lease, lease_until: now + LEASE_MS })) {
     throw new ConnectionError('A publication of this site is running. Wait until it finishes, then try again.', 409, 'publication_in_progress');
   }
-  return async () => { await store.compareAndUpdateDoc<any>(path, value => value.lease_id === lease, { job_id: null, lease_id: null, lease_until: 0 }); };
+  const stopRenewing = renewWhileRunning(async () => {
+    const at = runtime.now();
+    return !!await store.compareAndUpdateDoc<any>(path, value => value.lease_id === lease && (value.lease_until ?? 0) > at, { lease_until: at + LEASE_MS });
+  });
+  return async () => {
+    await stopRenewing();
+    await store.compareAndUpdateDoc<any>(path, value => value.lease_id === lease, { job_id: null, lease_id: null, lease_until: 0 });
+  };
 }
 
 async function rollback(record: HostingMigration, input: Record<string, unknown>): Promise<HostingMigration> {

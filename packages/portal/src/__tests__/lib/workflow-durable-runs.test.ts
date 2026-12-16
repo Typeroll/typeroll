@@ -38,7 +38,7 @@ vi.mock('../../lib/net/safe-fetch', async (importOriginal) => ({
 }));
 
 import { getStore } from '../../lib/datastore';
-import { WorkflowEngine, WORKFLOW_CHUNK_LEASE_MS } from '../../lib/workflows/engine';
+import { WorkflowEngine, WORKFLOW_CHUNK_LEASE_MS, WORKFLOW_CHUNK_LEASE_RENEW_MS } from '../../lib/workflows/engine';
 import type { WorkflowChunkQueue, WorkflowChunkRef } from '../../lib/workflows/queue';
 import {
   cancelRun, settleInterruptedRun,
@@ -47,7 +47,7 @@ import {
 import { startSiteWorkflow, workflowSummary } from '../../lib/workflows/service';
 import { urlParityWorkflow } from '../../lib/workflows/url-parity';
 import { LINK_CHECK_LINKS_PER_CHUNK, linkCheckWorkflow } from '../../lib/workflows/link-check';
-import { isStepYield, type WorkflowContext, type WorkflowRecord } from '../../lib/workflows/types';
+import { isStepYield, type WorkflowContext, type WorkflowDef, type WorkflowRecord } from '../../lib/workflows/types';
 import { runDueScheduledWork } from '../../lib/scheduling/worker';
 
 const ORG = 'moveria';
@@ -159,6 +159,36 @@ describe('url_parity in chunks', () => {
     expect((await engine.runChunk(lost)).outcome).toBe('continued');
     await drive();
     await expectFinished(id);
+  });
+
+  it('keeps the lease of a running chunk through renewals, however long its step takes', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { queue, engine } = setup();
+      let started!: () => void, finish!: () => void;
+      const begun = new Promise<void>((resolve) => { started = resolve; });
+      const slow: WorkflowDef = { ...urlParityWorkflow, steps: [{ name: 'slow', label: 'Slow step', run: async () => { started(); await new Promise<void>((resolve) => { finish = resolve; }); return {}; } }] };
+      const id = await engine.create({ orgId: ORG, siteId: SITE, def: slow, triggeredBy: 'manual', createdBy: 'person' });
+      await engine.start(ORG, id, slow);
+      const ref = queue.refs.shift()!;
+      const running = engine.runChunk(ref, slow);
+      await begun;
+      const owner = (await read(id)).chunk!.lease_owner;
+      for (let beat = 1; beat <= 6; beat++) {
+        net.clock.t += WORKFLOW_CHUNK_LEASE_RENEW_MS;
+        await vi.advanceTimersByTimeAsync(WORKFLOW_CHUNK_LEASE_RENEW_MS);
+        // The fixture store writes files: wait for the renewal itself, not a fixed number of ticks.
+        for (let i = 0; i < 500 && (await read(id)).chunk!.lease_until !== net.clock.t + WORKFLOW_CHUNK_LEASE_MS; i++) await new Promise((resolve) => setImmediate(resolve));
+        expect((await read(id)).chunk).toMatchObject({ lease_owner: owner, lease_until: net.clock.t + WORKFLOW_CHUNK_LEASE_MS });
+      }
+      // Two minutes in, past the first lease: a redelivery is still told to wait.
+      expect(await engine.runChunk(ref, slow)).toEqual({ outcome: 'busy', leaseUntil: net.clock.t + WORKFLOW_CHUNK_LEASE_MS });
+      finish();
+      expect((await running).outcome).toBe('completed');
+      expect((await read(id)).status).toBe('completed');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('resumes a run whose chunk was never delivered when a read finds it stale', async () => {

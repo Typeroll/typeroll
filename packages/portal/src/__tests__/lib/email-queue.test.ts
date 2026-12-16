@@ -5,7 +5,7 @@ import { encryptSecret, decryptSecret } from '../../lib/secret-crypto';
 import { readDelivery, readDeliveryByKey, type DeliveryReceipt } from '../../lib/email/delivery';
 import { createHash } from 'node:crypto';
 import { paths } from '@typeroll/shared';
-import { ApplicationEmailQueues, EmailQueueError, applicationDeliveryId, emailQueuePath, publicEmailQueue, type QueueDependencies } from '../../lib/email/queue';
+import { ApplicationEmailQueues, EMAIL_GROUP_LEASE_MS, EMAIL_GROUP_LEASE_RENEW_MS, EmailQueueError, applicationDeliveryId, emailQueuePath, publicEmailQueue, type QueueDependencies } from '../../lib/email/queue';
 import { scheduledIndexWrites } from '../../lib/scheduling';
 
 vi.mock('../../lib/scheduling/transport', () => ({ deliverCommitted: vi.fn() }));
@@ -70,6 +70,54 @@ describe('shared application email queues', () => {
     await ctx.queue.run(scope, q.id); ctx.advance(15 * 60_000); await ctx.queue.run(scope, q.id);
     ctx.advance(15 * 60_000); await ctx.queue.run(scope, q.id); expect(ctx.send).toHaveBeenCalledTimes(2);
     ctx.setTime('2026-11-24T00:00:01Z'); await ctx.queue.run(scope, q.id); expect(ctx.send).toHaveBeenCalledTimes(3);
+  });
+  it('renews the delivery group lease while a slow dispatch runs, and frees it when the dispatch ends', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const ctx = setup(), q = await ctx.start();
+      let started!: () => void, finish!: () => void;
+      const begun = new Promise<void>(resolve => { started = resolve; });
+      vi.mocked(ctx.deps.prepare).mockImplementationOnce(async () => {
+        started(); await new Promise<void>(resolve => { finish = resolve; });
+        return { values: { link: 'https://synthetic.example.test/edit?t=private-token', expires: 'tomorrow' } };
+      });
+      const running = ctx.queue.run(scope, q.id);
+      await begun;
+      const group = async () => (await getStore().listDocs<{ lease_until: number; lease_owner: string | null }>(`${paths.site(scope.orgId, scope.siteId)}/mail_queue_groups`))[0]!;
+      const start = Date.parse('2026-11-23T08:00:00Z');
+      expect((await group()).lease_until).toBe(start + EMAIL_GROUP_LEASE_MS);
+      for (let beat = 1; beat <= 6; beat++) {
+        ctx.advance(EMAIL_GROUP_LEASE_RENEW_MS);
+        await vi.advanceTimersByTimeAsync(EMAIL_GROUP_LEASE_RENEW_MS);
+        const expected = start + beat * EMAIL_GROUP_LEASE_RENEW_MS + EMAIL_GROUP_LEASE_MS;
+        for (let i = 0; i < 500 && (await group()).lease_until !== expected; i++) await new Promise(resolve => setImmediate(resolve));
+        expect((await group()).lease_until).toBe(expected);
+      }
+      // Two minutes in, past the first lease: another worker still finds the group running.
+      await expect(new ApplicationEmailQueues(ctx.deps).run(scope, q.id)).rejects.toMatchObject({ status: 409 });
+      finish();
+      await running;
+      expect(ctx.send).toHaveBeenCalledTimes(1);
+      expect(await group()).toMatchObject({ lease_owner: null, lease_until: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('dispatches when its own lease renewal lands between the last group read and the reservation', async () => {
+    const ctx = setup(), q = await ctx.start();
+    const groups = `${paths.site(scope.orgId, scope.siteId)}/mail_queue_groups`;
+    let checks = 0;
+    vi.mocked(ctx.deps.preflight).mockImplementation(async () => {
+      // The final check runs after the group was read for the reservation: a heartbeat renews the lease then.
+      if (++checks === 2) {
+        const [group] = await getStore().listDocs<{ id: string; lease_until: number }>(groups);
+        await getStore().compareAndUpdateDoc(`${groups}/${group!.id}`, () => true, { lease_until: group!.lease_until + EMAIL_GROUP_LEASE_RENEW_MS });
+      }
+      return 'ready' as const;
+    });
+    await ctx.queue.run(scope, q.id);
+    expect(ctx.send).toHaveBeenCalledTimes(1);
+    expect((await ctx.queue.read(scope, q.id)).entries[0]?.status).toBe('accepted');
   });
   it('deduplicates simultaneous workers', async () => {
     const ctx = setup(), q = await ctx.start();

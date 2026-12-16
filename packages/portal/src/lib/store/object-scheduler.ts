@@ -8,7 +8,10 @@
 // alarm drains the object's outbox, then hands each due item to the portal's
 // executor through `hooks.deliver`; generation and lease checks there make a
 // late or repeated delivery harmless. A failed or unconsumed delivery backs
-// off in the mirror only, never in the durable document.
+// off in the mirror only, never in the durable document. An item whose lease
+// is held is not ready before `lease_until`: a delivery that died holding it
+// (and stopped renewing it) is retried as soon as the lease expires, without
+// backoff.
 //
 // The same alarm is the store's TTL: a document with a past `delete_at` is
 // removed on the next alarm, which is set for the earliest expiry rounded up
@@ -228,6 +231,7 @@ export class ObjectScheduler {
     try { await this.options.hooks.deliver({ object: this.options.name, id, kind: row.kind, generation: row.generation, due_at: row.due_at, attempt: row.attempts }); }
     catch { failed = true; }
     // Still due with the same generation: failed, or not consumed. Back off so it cannot spin.
+    // A lease still held (the delivery died while running) already sets the retry time: its expiry.
     const after = this.exec<Row>('SELECT * FROM scheduling_due WHERE path = ?', row.path)[0];
     const finished = this.now();
     if (after && after.generation === row.generation && Math.max(after.ready_at, after.retry_at) <= finished) {
