@@ -189,7 +189,12 @@ The readiness report does not replace `get_migration_launch_report`: URL
 parity and SEO acceptance remain the migration's own launch gate. Do not call
 the migration finished while `read_organization_media_migration` lists
 `failed_media` for the site or a page import failed, unless each failure is
-reviewed and accepted; check the live pages' images once after publication.
+reviewed and accepted. After publication, read `publication_receipt` in
+`get_deploy_status`: it already lists every media file checked at its public
+address and every published file's checksum (`list_published_files`). Do not
+request every image or `srcset` address yourself; look at the images on a
+sample of pages within `request_policy`, starting with `changed_pages`
+(details in `tr-edit-site`).
 
 Run `read_site_readiness` again after the publication. It reads saved content
 and settings, so confirm the rest on the live site: the AI crawler zone check

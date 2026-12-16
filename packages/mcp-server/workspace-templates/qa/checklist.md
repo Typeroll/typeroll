@@ -44,8 +44,11 @@
   routers and DNS can throttle rapid requests. Run full-site checks, URL parity
   and screenshot runs on large sites in a cloud session (scripts/README.md).
 - A migration is finished only when no media or Page has failed, or each failure
-  is reviewed and accepted as a notebook decision. After publication, check the
-  live Pages' images once.
+  is reviewed and accepted as a notebook decision. After publication, read
+  `publication_receipt` in `get_deploy_status`: it lists the media files and
+  published files Typeroll already verified. Look at the images on a sample of
+  pages, changed pages first; never request every image or srcset address, and
+  stay within its `request_policy` (2 at a time, 1 per second, 100 in total).
 - Treat 403/network/DNS failures as unverified. Do not claim search-bot access
   from a user-agent string or turn off customer protection without approval.
 - Record tested pages, viewports, revision, results and unresolved issues per QA

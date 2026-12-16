@@ -34,6 +34,15 @@ or block ID when available, and suggested remediation. Shared partial issues
 carry their block ID on every affected page. Review the counts as well as the
 examples: reports retain up to 100 examples per severity and have a bounded size.
 
+From Core 0.3.132, a succeeded publication also reports what it verified in
+one place: `publication_receipt` in `get_deploy_status` and in the portal under
+**Recent deploys** and the Publish menu. It lists the pages built, the internal
+links, the published files, the media files at their public addresses and the
+redirects, each with a count, result and time, the pages that changed since
+the previous publication and what is left to review by hand, with sample sizes.
+Review that sample instead of requesting every page or image of the live site;
+see [Publication receipt](../../tools/deploy/#publication-receipt).
+
 When a technical check stops a publication, the portal's Publish menu and
 Overview state that the site was not published and list each problem in plain
 language, grouped by problem, with links that open the pages it was found on.
