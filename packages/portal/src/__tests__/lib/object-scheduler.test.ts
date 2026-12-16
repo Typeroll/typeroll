@@ -326,3 +326,31 @@ it('keeps a stuck media preparation chain bounded over an hour of alarms', async
   expect(runs).toBeLessThanOrEqual(3_600_000 / CHAIN_FLOOR_MS + 1);
   expect(platform.deliveries).toBeLessThanOrEqual(runs + 1);
 });
+
+it('redelivers a media chain delivery whose Worker died while it ran, from the alarm', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  vi.setSystemTime(T0);
+  let started!: () => void;
+  const begun = new Promise<void>(resolve => { started = resolve; });
+  // The first run never finishes: the Worker exceeds its memory limit once it started.
+  mocks.media.mockImplementationOnce(() => { started(); return new Promise(() => {}); }).mockResolvedValue(null);
+  platform.intercept = async run => {
+    platform.intercept = null;
+    void run();
+    await begun;
+    throw new Error('Worker exceeded memory limit');
+  };
+  await enqueueMediaMigration('o');
+  await platform.runUntil(T0);
+  expect(mocks.media).toHaveBeenCalledOnce();
+  // No new request arrives: the object's alarm alone runs the chain again, about a minute later.
+  await platform.runUntil(T0 + 2 * 60_000);
+  expect(mocks.media).toHaveBeenCalledTimes(2);
+  const org = platform.object('org:o').store;
+  const pending = org.list('scheduled_work').map(doc => doc.data as ScheduledWork).filter(item => item.kind === 'media_chain');
+  expect(pending.map(item => item.due_at)).toEqual([NEVER]);
+  // The chain is idle again: a later request starts a new delivery at once.
+  await enqueueMediaMigration('o');
+  await platform.runUntil(Date.now() + CHAIN_FLOOR_MS);
+  expect(mocks.media).toHaveBeenCalledTimes(3);
+});
