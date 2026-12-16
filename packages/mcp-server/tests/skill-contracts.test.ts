@@ -36,6 +36,7 @@ const NOT_TOOLS = new Set<string>([
   'start_date', // add_event_schema argument
   'list_style', // Table of contents block field
   'upload_url', // create_upload_url response field
+  'archive_path', // create_taxonomy / configure_taxonomy argument
 ]);
 
 // Tool names start with a verb; fields such as `default_og_image` do not.

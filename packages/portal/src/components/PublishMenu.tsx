@@ -25,7 +25,9 @@ import { cacheSummary, forecastSummary } from '../lib/publishing/cache-summary';
 import { startPublication } from './startPublication';
 import { customerDeployError, customerDeployWarnings, customerPhase, customerPlanNote, customerQueueNotice, customerVerificationNotice } from '../lib/publishing/customer-messages';
 import { DeployErrorView, VerificationNoticeView } from './DeployErrorView';
+import { NO_PUBLISH_TEXT, RETRY_LABEL, RETRY_TITLE, UPLOAD_MISMATCH_TEXT, UPLOAD_RETRY_TEXT, VERIFICATION_RETRY_TEXT, uploadMismatch, uploadRecoveryText, uploadedPartsText, usePublicationRetry } from './publicationRetry';
 import { PublicationLinkWarnings } from './PublicationLinkWarnings';
+import { PublicationReceiptView } from './PublicationReceiptView';
 
 export interface StatusOption {
   value: string;
@@ -314,10 +316,27 @@ export default function PublishMenu({
 
   const [deployErr, setDeployErr] = useState<string | null>(null);
   const { setup: publishingSetup, error: setupError, refresh: refreshSetup } = usePublishingReadiness(siteId, open);
-  const { job, setJob, watch } = useDeployProgress(siteId, setDeployErr, undefined, !hasUnsaved && !saving);
+  const { job, setJob, watch, canPublish } = useDeployProgress(siteId, setDeployErr, undefined, !hasUnsaved && !saving);
+  // Publishing and its retries need `publish` (can_publish), as on the site overview.
+  const mayPublish = canPublish !== false;
+  const retrying = usePublicationRetry(siteId, job, setJob, watch, setDeployErr);
+  const retry = canPublish === true ? retrying.kind : null;
+  const uploadRetry = retry === 'upload';
+  const uploadRecovery = uploadRecoveryText(job);
   const busy = job?.status === 'queued' || job?.status === 'running';
   const ranHere = useRef(false);
   if (busy) ranHere.current = true;
+
+  // Above 1000 px the panel hangs below the trigger; its height is capped to the space under it
+  // (--pmenu-top), so long setup notices or warnings scroll inside and the deploy buttons stay on screen.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!open || !root) return;
+    const place = () => root.style.setProperty('--pmenu-top', `${Math.max(0, Math.ceil(root.getBoundingClientRect().bottom + 6))}px`);
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [open]);
 
   const pending = isPendingDeploy(pubStatus, docUpdatedAt, lastDeployedAt);
   const attention = (hasUnsaved && !saveInToolbar) || pending;
@@ -382,7 +401,8 @@ export default function PublishMenu({
   }
 
   const deployState = deployButtonState({ job, changes, lastDeployedAt, ranHere: ranHere.current });
-  const deployLabel = deployState.label;
+  // After a refused retry the one action left is a normal publication.
+  const deployLabel = retrying.refusal ? 'Publish again' : deployState.label;
   const notice = busy ? customerVerificationNotice(job, siteId) : null;
   const neverDeployed = changes ? changes.never_deployed : !lastDeployedAt;
 
@@ -524,6 +544,7 @@ export default function PublishMenu({
               {warnings.technical.length > 0 && <details className="pmenu__tech"><summary>Technical details</summary>{warnings.technical.map((line, index) => <p key={index}>{line}</p>)}</details>}
             </details>; })()}
             <PublicationLinkWarnings siteId={siteId} warnings={job?.link_warnings} total={job?.link_warnings_total} />
+            <PublicationReceiptView siteId={siteId} className="pmenu__hint" receipt={job?.publication_receipt} />
             {job?.seo_report && <details className="pmenu__hint pmenu__validation">
               <summary>Publication checks: {job.seo_report.error_count} errors · {job.seo_report.warning_count} editorial warnings</summary>
               <p>{job.seo_report.checked_pages} built pages checked. Editorial warnings need review; no content was rewritten.</p>
@@ -597,8 +618,9 @@ export default function PublishMenu({
           </div>
           </div>
           <div className="pmenu__section pmenu__deploy-footer">
-            <div className="pmenu__setup"><PublishingRequirements setup={publishingSetup} error={setupError} retry={() => { void refreshSetup(); }} /></div>
-            <div className="pmenu__actions">
+            {!mayPublish && <p className="pmenu__hint">{NO_PUBLISH_TEXT}</p>}
+            {mayPublish && <div className="pmenu__setup"><PublishingRequirements setup={publishingSetup} error={setupError} retry={() => { void refreshSetup(); }} /></div>}
+            {mayPublish && <div className="pmenu__actions">
               <button
                 type="button"
                 className="pmenu__btn pmenu__btn--primary"
@@ -608,8 +630,22 @@ export default function PublishMenu({
               >
                 {!busy && publishingSetup?.ready !== true ? (publishingSetup ? 'Publishing setup required' : 'Checking setup…') : deployLabel}
               </button>
-            </div>
-            {deployErr && <div className="pmenu__error"><DeployErrorView error={customerDeployError(job, deployErr, siteId)} className="pmenu__hint pmenu__hint--error" /></div>}
+              {retry && (
+                <button type="button" className="pmenu__btn pmenu__btn--ghost" onClick={() => void retrying.retry(retry)} title={RETRY_TITLE[retry]}>
+                  {RETRY_LABEL[retry]}
+                </button>
+              )}
+            </div>}
+            {busy && uploadRecovery && <p className="pmenu__hint" role="status">{uploadRecovery}</p>}
+            {retrying.refusal ? (
+              <div className="pmenu__error" role="alert"><p className="pmenu__hint pmenu__hint--error">{retrying.refusal}</p></div>
+            ) : deployErr && (retry || (mayPublish && uploadMismatch(job))) ? (
+              <div className="pmenu__error" role="alert">
+                <p className="pmenu__hint pmenu__hint--error">{retry === 'upload' ? UPLOAD_RETRY_TEXT : retry === 'verification' ? VERIFICATION_RETRY_TEXT : UPLOAD_MISMATCH_TEXT}</p>
+                {uploadRetry && uploadedPartsText(job) && <p className="pmenu__hint">{uploadedPartsText(job)}</p>}
+                <details className="pmenu__hint"><summary>Technical details</summary><p>{deployErr}</p></details>
+              </div>
+            ) : deployErr && <div className="pmenu__error"><DeployErrorView error={customerDeployError(job, deployErr, siteId)} className="pmenu__hint pmenu__hint--error" /></div>}
             {!changesLoading && changes && changes.total > 0 && (
               <details className="pmenu__change-details">
                 <summary>
@@ -726,6 +762,13 @@ export default function PublishMenu({
         .pmenu__technical { display: block; margin-top: 2px; font-size: 0.75rem; overflow-wrap: anywhere; }
         .pmenu__detail { grid-column: 2; font-size: 0.75rem; color: #a1a1aa; overflow-wrap: anywhere; }
         .pmenu__by { display: block; margin-top: 2px; }
+        @media (min-width: 1001px) {
+          .pmenu__panel { display: flex; flex-direction: column; max-height: calc(100dvh - var(--pmenu-top, 64px) - 12px); overflow: hidden; }
+          .pmenu__body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+          .pmenu__deploy-footer { flex-shrink: 0; }
+          /* Long setup notices and errors in the footer scroll on their own, above the deploy buttons. */
+          .pmenu__setup, .pmenu__error { max-height: 30dvh; overflow-y: auto; overscroll-behavior: contain; }
+        }
         @media (max-width: 1000px) {
           .pmenu__trigger { min-height: 44px; white-space: nowrap; }
           .pmenu__panel { position: fixed; top: max(12px, env(safe-area-inset-top)); right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); width: min(360px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); display: flex; flex-direction: column; overflow: hidden; }

@@ -41,6 +41,7 @@ import { formsRuntimeJs, formShellCss,
   prepareHeadingOutline,
   pageBodyContext,
   composePageWithTemplate,
+  categoryTermBlocks,
   expandExtensionIncludes,
   hasExtensionBlockTypes,
   expandFormIncludes,
@@ -156,6 +157,8 @@ const renderCtx: RenderContext = {
   facet: props.facet ? { filters: props.facet.filters } : undefined,
   // Render version 37: the list with category pages on this route, and the category shown.
   ...(props.category ? { category: props.category } : {}),
+  // Render version 37: the taxonomies whose term archive pages this publication has.
+  ...(props.taxonomy_archives ? { taxonomy_archives: props.taxonomy_archives } : {}),
   pagination: {
         current: props.pageNum ?? 1,
         base_url: (() => {
@@ -227,7 +230,9 @@ let formsRuntimeTag = '';
       renderVersion,
       globalBlockSource,
     }), iframeAllowedHosts);
-    bodyBlocks = effectiveBlocks;
+    // Render version 37: a term's own blocks on its archive page ship their block assets too.
+    const termBlocks = categoryTermBlocks(props.category);
+    bodyBlocks = termBlocks.length ? [...effectiveBlocks, ...termBlocks] : effectiveBlocks;
     blocksBody = true;
   }
 // Authored text: {{site.current_year}}, and from render version 15 {{site.name}} and {{site.fields.*}} (the publication's frozen values).
@@ -316,7 +321,7 @@ const imagePreconnectOrigin = pageImagePriority(bodyHtml ?? '', Astro.site?.href
 if (bodyHtml) bodyHtml = prepareHeadingOutline(normalizePageH1s(bodyHtml)).html;
 
 ---
-<BaseLayout contentType={contentType} identity={identity} breadcrumbs={props.breadcrumbs} page={props.page} settings={settings} apps={appsPublic} extensions={extensionsPublic} extensionMounts={hasExtensionBlockTypes(blockRegistry.values())} blockCss={blockCss} blockCssParts={blockCssParts} blockJs={blockJs} clientCapabilities={clientCapabilities} extraJsonLd={extraJsonLd} mediaByUrl={mediaLookup.byUrl} preloadImages={preloadImages} backgroundVariantStyle={backgroundVariants.style} imagePreconnectOrigin={imagePreconnectOrigin}>
+<BaseLayout archivePage={identityInput.pageNum} contentType={contentType} identity={identity} breadcrumbs={props.breadcrumbs} page={props.page} settings={settings} apps={appsPublic} extensions={extensionsPublic} extensionMounts={hasExtensionBlockTypes(blockRegistry.values())} blockCss={blockCss} blockCssParts={blockCssParts} blockJs={blockJs} clientCapabilities={clientCapabilities} extraJsonLd={extraJsonLd} mediaByUrl={mediaLookup.byUrl} preloadImages={preloadImages} backgroundVariantStyle={backgroundVariants.style} imagePreconnectOrigin={imagePreconnectOrigin}>
   <Header partial={header} settings={settings} context={renderCtx} freeBlocks={freeBlocks} extensionSource={extensionSource} />
 
   {bodyHtml ? (

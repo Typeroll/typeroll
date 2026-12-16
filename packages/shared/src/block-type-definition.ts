@@ -17,7 +17,7 @@ import { PART_STYLES_FIELD, blockPartsProblems, withPartStylesField, type BlockP
 import { blockScopeSelector, scopeBlockCss, templateRootBlockName } from './block-css-scope.js';
 import { COMPOSITION_MAX_DEPTH, walkComposition } from './composed-blocks.js';
 import { CUSTOM_CSS_MAX_LENGTH, checkCustomCss } from './custom-css.js';
-import { BLOCK_ROOT_NAME_RENDER_VERSION, blockOutputForVersion, resolveRenderVersion } from './render-version.js';
+import { BLOCK_ROOT_NAME_RENDER_VERSION, COMPOSED_LIST_PAGES_RENDER_VERSION, blockOutputForVersion, resolveRenderVersion } from './render-version.js';
 import { parseSections, sectionNames, type SectionNode } from './template-sections.js';
 import type { Block, BlockType, FieldDefinition, FieldType } from './types.js';
 
@@ -206,6 +206,7 @@ export function validateBlockTypeDefinition(input: unknown, options: ValidateBlo
     if (merged.container === 'slots' && !Number.isInteger(merged.slot_count)) error('/slot_count', 'A slots container needs slot_count (1–8).');
     if (value.composition || (value.schema && merged.composition?.length)) checkComposition(merged, id, options.resolveType, error, warn);
     if (value.composition && options.renderVersion !== undefined) checkIconsInLinks(merged, options.resolveType, options.renderVersion, warn);
+    if (value.composition && options.renderVersion !== undefined) checkPaginatedLists(merged, options.resolveType, options.renderVersion, warn);
     if (value.template !== undefined || (value.schema && merged.template)) checkTemplate(merged, error, warn);
     if (value.styles !== undefined) checkStyles(merged.styles ?? '', merged.name, error, warn);
     if (value.template !== undefined || value.styles !== undefined) checkStyledRoot(merged, options.renderVersion, warn);
@@ -385,6 +386,60 @@ function checkIconsInLinks(
     });
   };
   visit(type.composition ?? [], '/composition');
+}
+
+/** List settings route planning reads to count a paginated list's pages. */
+const PLANNED_LIST_FIELDS = ['source_type', 'content_type', 'paginate', 'sort_by', 'sort_order', 'filter_field', 'filter_value', 'filter_values'] as const;
+/** Bindings route planning has no value for: a repeater item, the content type or a category page. */
+const UNPLANNED_BINDING = /\{\{\s*(item|content_type|category)\.[\w.-]+\s*\}\}/;
+const UNPLANNED_CONDITION = /(?:^|[^\w.])(item|content_type|category)\./;
+
+/**
+ * A paginated list of Pages (`paginate`) inside a composition shows a pager.
+ * Its numbered pages (/page/2/ and on) are generated from render version 37,
+ * planned with the instance's props and show-if conditions; before that, or
+ * when what decides the list's pages is something route planning has no value
+ * for (a repeater item, the content type, a category page), its pager links
+ * to pages that are not published.
+ */
+function checkPaginatedLists(
+  type: BlockType,
+  resolveType: (id: string) => BlockType | undefined,
+  renderVersion: number,
+  warn: (path: string, message: string) => void,
+): void {
+  const version = resolveRenderVersion(renderVersion);
+  const visit = (blocks: readonly Block[], path: string, conditions: string[], inRepeater: boolean) => {
+    blocks.forEach((block, index) => {
+      if (!block || typeof block !== 'object') return;
+      const at = `${path}/${index}`;
+      const inner = resolveType(block.type);
+      const isList = block.type === 'core/repeater' || inner?.expand_to?.target === 'core/repeater';
+      const data = isList ? { ...(block.type === 'core/repeater' ? {} : inner?.expand_to?.defaults), ...(block.data ?? {}) } : {};
+      const paginates = isList && (typeof data.paginate === 'number' ? data.paginate > 0 : typeof data.paginate === 'string' && data.paginate.includes('{{'))
+        && (data.source_type === 'pages' || (typeof data.source_type === 'string' && data.source_type.includes('{{')));
+      if (paginates) {
+        if (version < COMPOSED_LIST_PAGES_RENDER_VERSION) {
+          warn(`${at}/data/paginate`, `This site renders with render version ${version}, where the publication generates the numbered pages of a paginated list (/page/2/ and on) only for a list placed in a Page or its Page template, not in a block type. This list shows a pager whose pages are not published. Upgrade the site to render version ${COMPOSED_LIST_PAGES_RENDER_VERSION} or later, or place the list in the Page.`);
+        } else {
+          const unplanned = PLANNED_LIST_FIELDS.find(name => typeof data[name] === 'string' && UNPLANNED_BINDING.test(data[name] as string));
+          const condition = conditions.find(text => UNPLANNED_CONDITION.test(text.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, '$1')));
+          if (unplanned) {
+            warn(`${at}/data/${unplanned}`, `The numbered pages of this paginated list (/page/2/ and on) are planned when the site is published, where ${UNPLANNED_BINDING.exec(data[unplanned] as string)![0]} has no value. Its pager can link to pages that are not published. Bind ${unplanned} to a field of this block type ({{props.…}}) or set it directly.`);
+          } else if (condition !== undefined) {
+            warn(`${at}/data/paginate`, `This paginated list is inside a show-if whose condition (${condition}) reads a repeater item, the content type or a category page, which publishing has no value for when it plans the numbered pages (/page/2/ and on). Its pager can link to pages that are not published. Use a condition on the block type's fields ({{props.…}}), the Page or the site.`);
+          } else if (inRepeater) {
+            warn(`${at}/data/paginate`, 'This paginated list is repeated for every item of a list around it. Publishing plans the numbered pages (/page/2/ and on) for one paginated list per Page, so the pagers of the other copies can link to pages that are not published. Place the paginated list outside the repeater.');
+          }
+        }
+      }
+      const isCondition = block.type === 'core/show_if' || inner?.container === 'conditional';
+      const childConditions = isCondition ? [...conditions, String(block.data?.condition ?? inner?.schema?.find(field => field.name === 'condition')?.default ?? '')] : conditions;
+      if (block.children) visit(block.children, `${at}/children`, childConditions, inRepeater || isList);
+      block.slots?.forEach((slot, slotIndex) => visit(slot, `${at}/slots/${slotIndex}`, childConditions, inRepeater || isList));
+    });
+  };
+  visit(type.composition ?? [], '/composition', [], false);
 }
 
 function composedDepth(type: BlockType, resolveType: (id: string) => BlockType | undefined, path: Set<string>): number {

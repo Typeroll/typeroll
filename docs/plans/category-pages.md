@@ -24,9 +24,20 @@ New fields on `core/repeater` and `core/page_list` (`min_render_version: 37`):
 | `category_label` | text | Visible name of the category links (also their accessible name). Default: a visitor filter's label on the same field, else none. |
 
 The list must be a list of Pages (`source_type: "pages"`) of a content type
-other than `page`. One list per Page generates category pages; the first one
-found (Page blocks composed with the Page template, in tree order) wins, like
-archive pagination.
+other than `page`; `category_field` names a field of its `content_type`. A
+list over several content types (`content_types`, render version 37) reads
+each record's value from the field of the same name; when the field links a
+site taxonomy, each listed type contributes its own field linked to that
+taxonomy instead ([taxonomies.md](taxonomies.md)). One list per Page generates category pages; the first one
+found (Page blocks composed with the Page template, with each global block
+reference replaced by the global block's blocks, in tree order) wins.
+
+A list in a global block (`inlineGlobalBlocks`, same depth limit and loop
+check as the renderer) generates category pages under the address of every
+Page that shows it. Archive pagination still reads only the Page and its
+template, except that a Page whose paginated list with category pages comes
+from a global block also gets its `/page/N/` routes, which that list's pager
+links to. Before render version 37 route planning never reads global blocks.
 
 ## Which fields are taxonomy fields
 
@@ -39,6 +50,11 @@ already read it (`listChoices` in `list-view.ts`):
   not a category.
 - **Choice and text** (`select`, `multiselect`, `text`, list fields, numbers
   and booleans as text): the value is the stored text; label = the value.
+- **Linked to a site taxonomy** (a `select` or `multiselect` with
+  `taxonomy`): every term is a category, in term order, also terms no record
+  has; the slug is the term's slug, the label its label, and the address is
+  the taxonomy's `archive_path`, not `<list>/<segment>/<slug>/`. Only the first
+  list over a taxonomy plans its archive pages ([taxonomies.md](taxonomies.md)).
 
 Multi-valued fields put a record on each of its values' pages. Empty values
 (`""`, `null`, missing, objects) make no category.
@@ -109,16 +125,20 @@ Category pages follow the policy of archive pages (`/page/2/`):
 
 - **Canonical**: self-referencing (the category page's own URL), unless the
   list Page has an explicit `canonical_url`, which archive pages also inherit.
+  A term archive of a site taxonomy is always its own canonical address.
 - **Sitemap**: listed, page 1 and further pages, while the list Page is
   published and not `noindex`; no hreflang alternates (archive pages have none
-  either).
+  either). A term archive whose term no published Page has is `noindex`
+  and left out until it has Pages.
 - **Robots**: the list Page's `noindex`/`nofollow`, site-wide noindex and
   version blocking apply as on archive pages.
 - **Title and description**: `<list Page SEO title>: <category label>`, so
   no two category pages share a title or a description, unless the list
   Page's SEO title or description uses `{{category.*}}`, which is then filled
-  in (and empty on the list page). Further pages keep the category's title.
-  The rest of the head is the list Page's.
+  in (and empty on the list page). Numbered pages (`…/page/N/` from 2) get
+  `<title> – Page N`, with "Page" in the page's language, and no meta
+  description, as every numbered archive page from render version 37
+  (`archive-seo.ts`). The rest of the head is the list Page's.
 - **Bindings**: `{{category.label|slug|value|count|page}}` in the list Page's
   blocks, exact or inline, from render version 37 and only with category
   pages; partials using them render per route.
@@ -143,6 +163,16 @@ exist, so a cached page cannot point at a route that the planner changed.
 
 ## Out of scope / follow-ups
 
-- Category pages for lists in global blocks or custom block types (archive
-  pagination does not look there either).
-- WordPress URL inventory recognising old category addresses as generated.
+- Category pages for lists in custom block types (a list in a global block
+  has them since the follow-up to Core 0.3.131).
+
+## Migration URL inventory
+
+`analyzeCoverage` (`portal/src/lib/wp/url-inventory.ts`) plans the same
+category routes from the working version (Page, template, global blocks,
+published records) and counts an inventory address they cover as `migrated`
+with `generated: "category_page"` and `category_list_page_id`. An old
+WordPress category section kept at its addresses (for example a list on the
+home page with `category_path: "category"`, giving `/category/<slug>/`) is
+then accounted for without a redirect per category. A Page or a redirect at
+the same address wins, as in the build.

@@ -18,6 +18,10 @@ import {
   matchRedirect,
   paths,
   sortRedirectsForEmit,
+  rendersTaxonomies,
+  siteTaxonomies,
+  termArchiveUrl,
+  TERM_BLOCK_FIELDS,
 } from '@typeroll/shared';
 import type {
   ContentType,
@@ -63,7 +67,7 @@ export interface LinkIssue {
   code: LinkIssueCode;
   severity: LinkIssueSeverity;
   message: string;
-  /** `page:<id>`, `partial:<id>`, `template:<id>` or `menu:<id>`. */
+  /** `page:<id>`, `partial:<id>`, `template:<id>`, `menu:<id>` or `term:<content type>.<field>.<term id>` (a term's own blocks). */
   from: string;
   href: string;
   /** The in-site path the link resolves to, when it is in-site. */
@@ -201,6 +205,11 @@ export function linkReport(content: LinkContent, options: { includeLinks?: boole
   const usedTemplates = new Set([...livePages.map(page => page.template), ...contentTypes.flatMap(type => (type.facets ?? []).map(facet => facet.template))].filter(Boolean));
   for (const template of templates.filter((entry) => entry.status === 'published')) {
     sources.push({ label: `template:${template.id}`, parts: [{ value: template.blocks, field: 'blocks' }], basePath: '/', live: usedTemplates.has(template.id) });
+  }
+  // A taxonomy term's own blocks show on its archive page from render version 37; their links resolve from there.
+  for (const taxonomy of siteTaxonomies(settings)) for (const term of taxonomy.terms) {
+    const parts = TERM_BLOCK_FIELDS.filter(key => term[key]?.length).map(key => ({ value: term[key], field: key }));
+    if (parts.length) sources.push({ label: `term:${taxonomy.id}.${term.id}`, parts, basePath: termArchiveUrl(taxonomy, term.slug, 1, trailingSlash), live: rendersTaxonomies(settings?.render_version) });
   }
   // Menu addresses are checked like any other href; page items below.
   for (const menu of menus) sources.push({ label: `menu:${menu.id}`, parts: [{ value: urlItems(menu.items), field: 'items' }], basePath: '/', live: true });
@@ -375,6 +384,9 @@ function targetIssue(result: LinkTargetResult, href: string, path: string, optio
 /** File types a site serves besides its Pages: media, documents, generated text and feeds. */
 const FILE_EXTENSION = /\.(?:pdf|jpe?g|png|gif|webp|avif|svg|ico|bmp|tiff?|heic|mp4|m4v|webm|mov|mp3|m4a|wav|ogg|oga|flac|txt|md|xml|json|csv|zip|gz|rar|7z|docx?|xlsx?|pptx?|odt|ods|odp|rtf|epub|woff2?|ttf|otf|css|js|vtt|srt|ics|gpx|kml)$/iu;
 
+/** The portal's address of a media file's bytes, `/api/sites/<site>/media/<id>/content`. */
+const PORTAL_MEDIA_CONTENT = /^\/api\/sites\/[^/]+\/media\/[^/]+\/content\/?$/u;
+
 /**
  * Files (media, generated files such as /llms.txt or <page>/index.md) and
  * archive pagination (`…/page/2`) are served only once the build ran: not
@@ -383,6 +395,8 @@ const FILE_EXTENSION = /\.(?:pdf|jpe?g|png|gif|webp|avif|svg|ico|bmp|tiff?|heic|
  */
 function unverifiable(path: string, routes: Set<string>): boolean {
   if (FILE_EXTENSION.test(path.slice(path.lastIndexOf('/') + 1))) return true;
+  // A media file's portal address (its cdn_url): the build rewrites it to the file's published address.
+  if (PORTAL_MEDIA_CONTENT.test(path)) return true;
   const archive = /^(.*)\/page\/\d+$/u.exec(path);
   return Boolean(archive && routes.has(archive[1] || '/'));
 }

@@ -36,7 +36,7 @@ vi.mock('../../lib/net/safe-fetch', () => ({ safeFetch: vi.fn(async (url: URL) =
   return respond();
 }) }));
 
-import { preparePublicMediaDelivery, verifyPublicMediaDelivery, mediaDeliveryScope } from '../../lib/publishing/media-domain';
+import { preparePublicMediaDelivery, verifyPublicMediaDelivery, mediaDeliveryScope, MEDIA_CHECK_PROGRESS_EVERY } from '../../lib/publishing/media-domain';
 import { ConnectionError, getConnection, type Connection } from '../../lib/publishing/connections';
 import { cloudflareClient } from '../../lib/publishing/cloudflare-oauth';
 import { invalidateMediaDeliveryReceipts, mediaDeliveryReceiptPath, MEDIA_DELIVERY_RECEIPT_TTL_MS, type MediaDeliveryReceipt } from '../../lib/publishing/media-delivery-receipt';
@@ -399,4 +399,74 @@ it('checks bytes once when moving from the old credential-revision context to fo
   expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ checked: 10, reused: 0 });
   vi.mocked(getConnection).mockResolvedValue(connected('r2'));
   expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ checked: 1, reused: 9 });
+});
+
+function largeFixture(count: number) {
+  const current = reusableFixture();
+  const entries = Array.from({ length: count }, (_, index) => ({ ...manifest().entries[0], cdn_url: `https://${host}/large-${index}.png` }));
+  for (const entry of entries) serve(entry.cdn_url, bytes);
+  return { ...current, entries };
+}
+
+it('reports progress while it checks and saves what it verified, so a retry after a crash resumes', async () => {
+  const current = largeFixture(2000);
+  const progress: Array<{ done: number; total: number }> = [];
+  const path = mediaDeliveryReceiptPath('org', current.site_prefix);
+  // The attempt dies after its third report, before a finished receipt exists.
+  const crash = Object.assign(new Error('Worker exceeded memory limit.'), { simulated: true });
+  await expect(preparePublicMediaDelivery('org', current, { reuseVerified: true, onProgress: async report => {
+    progress.push(report); if (progress.length === 4) throw crash;
+  } })).rejects.toBe(crash);
+  // Reports follow whole groups of six requests: 252 = 42 groups.
+  expect(MEDIA_CHECK_PROGRESS_EVERY).toBe(250);
+  expect(progress).toEqual([0, 252, 504, 756].map(done => ({ done, total: 2000 })));
+  const saved = (await getStore().getDoc<MediaDeliveryReceipt>(path))!;
+  expect(saved.checks).toHaveLength(756);
+  // The retry downloads only the origin probe and the files the crashed attempt did not reach.
+  vi.mocked(safeFetch).mockClear();
+  const resumed = await preparePublicMediaDelivery('org', current, { reuseVerified: true });
+  expect(resumed).toMatchObject({ ready: true, checked: 1245, reused: 755 });
+  expect(safeFetch).toHaveBeenCalledTimes(1245);
+  if (!resumed.ready) return;
+  expect(resumed.receipt!.checks.find(check => check.url === current.entries[5].cdn_url)!.verified_at).toBe(saved.checks.find(check => check.url === current.entries[5].cdn_url)!.verified_at);
+  expect((await getStore().getDoc<MediaDeliveryReceipt>(path))!.checks).toHaveLength(2000);
+});
+
+it('saves the files verified before a failure, and checks the failing file again', async () => {
+  const current = largeFixture(600);
+  serve(current.entries[520].cdn_url, 'wrong bytes');
+  expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ ready: false, pending: { issue: 'wrong_bytes', url: current.entries[520].cdn_url } });
+  const saved = (await getStore().getDoc<MediaDeliveryReceipt>(mediaDeliveryReceiptPath('org', current.site_prefix)))!;
+  expect(saved.checks.map(check => check.url)).not.toContain(current.entries[520].cdn_url);
+  // Its group of six finished: 0–519 and 521.
+  expect(saved.checks).toHaveLength(521);
+  serve(current.entries[520].cdn_url, bytes); vi.mocked(safeFetch).mockClear();
+  expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ ready: true, reused: 520, checked: 80 });
+  expect(vi.mocked(safeFetch).mock.calls.map(([url]) => String(url))).toContain(current.entries[520].cdn_url);
+});
+
+it('keeps unreached earlier checks of published files in a partial receipt, with their own time, and drops unpublished ones', async () => {
+  const current = largeFixture(300), path = mediaDeliveryReceiptPath('org', current.site_prefix), clock = vi.spyOn(Date, 'now');
+  try {
+    clock.mockReturnValue(1_800_000_000_000);
+    expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ ready: true, checked: 300 });
+    clock.mockReturnValue(1_800_000_060_000);
+    // The next publication no longer publishes the last file.
+    const next = { ...current, entries: current.entries.slice(0, 299) };
+    let partial: MediaDeliveryReceipt | null = null;
+    expect(await preparePublicMediaDelivery('org', next, { reuseVerified: true, onProgress: async ({ done }) => {
+      if (done === 252) partial = await getStore().getDoc<MediaDeliveryReceipt>(path);
+    } })).toMatchObject({ ready: true, checked: 1, reused: 298 });
+    expect(partial!.checks).toHaveLength(299);
+    expect(partial!.checks.every(check => check.verified_at === 1_800_000_000_000 || check.url === current.entries[0].cdn_url)).toBe(true);
+    expect(partial!.checks.map(check => check.url)).not.toContain(current.entries[299].cdn_url);
+  } finally { clock.mockRestore(); }
+});
+
+it('reports progress without saving receipts when reuse is off', async () => {
+  const current = largeFixture(300);
+  const progress: number[] = [];
+  expect(await preparePublicMediaDelivery('org', current, { onProgress: async ({ done }) => { progress.push(done); } })).toMatchObject({ ready: true, checked: 300 });
+  expect(progress).toEqual([0, 252]);
+  expect(await getStore().getDoc(mediaDeliveryReceiptPath('org', current.site_prefix))).toBeNull();
 });

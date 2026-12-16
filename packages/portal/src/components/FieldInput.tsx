@@ -13,6 +13,7 @@ import MediaPicker from './MediaPicker';
 import { loadInternalPages, type InternalPageOption } from './internal-pages';
 import { EmbedConsentBannerNote, EmbedIframeHostNote } from './EmbedFieldNotes';
 import FormPicker, { useSiteForms } from './FormPicker';
+import { CategoryFieldPicker, ContentTypesChecklist } from './ListSourcePickers';
 
 import { EditedBlockDataContext, EditedBlockTypeContext, GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext } from './editor-context';
 import { fontRoleChoices, isFontRoleField } from './font-picker-model';
@@ -64,6 +65,10 @@ export default function FieldInput({
   // The Form block's own submit label: empty uses the chosen form's button text, shown as the placeholder.
   if (editedType?.id === 'core/form' && field.name === 'submit_label' && siteId) {
     return <div style={fieldGroup}>{label}<FormSubmitLabelInput id={fieldId} siteId={siteId} label={field.label} value={v} onChange={onChange} describedBy={describedBy} /></div>;
+  }
+  // A list's category field and extra content types: chosen by name from the site's content types; ids stay stored.
+  if ((editedType?.id === 'core/page_list' || editedType?.id === 'core/repeater') && siteId && (field.name === 'category_field' || field.name === 'content_types')) {
+    return <ListSourceInput fieldId={fieldId} siteId={siteId} field={field} value={value} onChange={onChange} label={label} help={help} describedBy={describedBy} />;
   }
   switch (field.type) {
     case 'part_styles':
@@ -469,6 +474,20 @@ function VariantInput({ id, siteId, installationId, componentId, value, onChange
   return <select id={id} value={current} aria-describedby={describedBy} onChange={(e) => onChange(e.target.value)} style={selectInput}>
     {options.map((variant) => <option key={variant.id} value={variant.id}>{variant.label}</option>)}
   </select>;
+}
+
+function ListSourceInput({ fieldId, siteId, field, value, onChange, label, help, describedBy }: {
+  fieldId: string; siteId: string; field: FieldDefinition; value: unknown; onChange: (value: unknown) => void;
+  label: React.ReactNode; help: React.ReactNode; describedBy?: string;
+}) {
+  const data = useContext(EditedBlockDataContext);
+  const contentType = typeof data?.content_type === 'string' ? data.content_type : '';
+  if (field.name === 'content_types') {
+    return <ContentTypesChecklist id={fieldId} siteId={siteId} label={field.label ?? field.name} help={help} value={value} onChange={onChange} contentType={contentType}
+      textareaStyle={textareaInput} legendStyle={fieldLabel} groupStyle={fieldGroup} />;
+  }
+  return <div style={fieldGroup}>{label}<CategoryFieldPicker id={fieldId} siteId={siteId} label={field.label ?? field.name} value={typeof value === 'string' ? value : ''}
+    onChange={onChange} describedBy={describedBy} selectStyle={selectInput} inputStyle={textInput} contentType={contentType} /></div>;
 }
 
 function FormSubmitLabelInput({ id, siteId, label, value, onChange, describedBy }: {

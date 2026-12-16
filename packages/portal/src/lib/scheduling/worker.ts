@@ -13,6 +13,15 @@ export interface WorkResult { pages_published: number; pages_unpublished: number
 export const emptyWorkResult = (): WorkResult => ({ pages_published: 0, pages_unpublished: 0, deployed: [], auto_deployed: [], skipped_in_flight: [], errors: [] });
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 
+/**
+ * A delivery holds its work for this long, and a heartbeat renews the lease
+ * every WORK_LEASE_RENEW_MS while the work runs. An attempt that dies (memory
+ * limit, eviction) stops renewing, so its work is free again within a lease,
+ * and the store object's alarm, which follows `lease_until`, delivers it then.
+ */
+export const WORK_LEASE_MS = 60_000;
+export const WORK_LEASE_RENEW_MS = 20_000;
+
 /** A store object's alarm hands one due item to the executor (bound by the Worker). Throws to retry. */
 export async function deliverScheduledWork(delivery: Pick<ScheduledDelivery, 'object' | 'id' | 'generation'>): Promise<void> {
   await executeScheduledWork(delivery.id, delivery.generation, new Date(), emptyWorkResult(), delivery.object);
@@ -37,8 +46,9 @@ export async function executeScheduledWork(id: string, generation?: string, now 
   }
   const owner = randomUUID();
   const acquired = await work.compareAndUpdateDoc<ScheduledWork>(path, value => value.generation === current.generation && (value.lease_until ?? 0) <= now.valueOf(),
-    { lease_until: now.valueOf() + 300000, lease_owner: owner });
+    { lease_until: now.valueOf() + WORK_LEASE_MS, lease_owner: owner });
   if (!acquired) throw new Error('Scheduled work is already running');
+  const stopRenewing = renewLease(work, path, current.generation, owner);
   try {
     const parts = current.source.split('/'), org = parts[1], siteId = parts[3];
     if (['page_schedule', 'site_publish'].includes(current.kind) && !(await readOrganizationAccess(org)).can_publish) {
@@ -226,7 +236,37 @@ export async function executeScheduledWork(id: string, generation?: string, now 
   } catch (error) {
     await work.compareAndUpdateDoc<ScheduledWork>(path, value => value.generation === current.generation && value.lease_owner === owner, { lease_until: 0, lease_owner: null });
     throw error;
+  } finally {
+    await stopRenewing();
   }
+}
+
+/**
+ * Renew this delivery's lease while its work runs. A renewal applies only while
+ * the same delivery still holds an unexpired lease of the same generation, so
+ * it never revives a lease that expired, was released or was taken over.
+ * Returns a stop function that also waits for a renewal in flight.
+ */
+function renewLease(work: ReadWriteStore, path: string, generation: string, owner: string): () => Promise<void> {
+  let renewal: Promise<void> = Promise.resolve(), held = true;
+  const timer = setInterval(() => {
+    if (!held) return;
+    renewal = renewal.then(async () => {
+      const at = Date.now();
+      const renewed = await work.compareAndUpdateDoc<ScheduledWork>(path,
+        value => value.generation === generation && value.lease_owner === owner && (value.lease_until ?? 0) > at, { lease_until: at + WORK_LEASE_MS });
+      if (renewed || !held) return;
+      held = false;
+      // Finished or released work has no owner; anything else lost its lease while running.
+      if ((await work.getDoc<ScheduledWork>(path))?.lease_owner) console.warn(JSON.stringify({ event: 'scheduled_work_lease_lost', work: path.split('/').pop() }));
+    }).catch(() => { /* the next beat tries again while the lease is unexpired */ });
+  }, WORK_LEASE_RENEW_MS);
+  (timer as { unref?: () => void }).unref?.();
+  return async () => {
+    held = false;
+    clearInterval(timer);
+    await renewal;
+  };
 }
 
 const SITE_MOVING_RETRY_MS = 120_000;

@@ -249,6 +249,31 @@ link, and every icon renders inside a link of its own, which nests links in a
 linked item. A write that puts an icon in a linked container on such a site
 returns a warning; upgrade the site's rendering first.
 
+## Paginated lists
+
+A list of Pages with **Items per page** (`paginate`) in a composition shows a
+pager. From render version 37 the publication generates the numbered pages it
+links to (`/page/2/` and on, under the address of the Page that shows the
+block), as for a list placed in the Page. It plans them as the block renders:
+with the values of the placed block for `{{props.…}}` bindings (so
+`"paginate": "{{props.per_page}}"` or a bound content type count), and with
+every `core/show_if` in the composition evaluated, so a list its condition
+hides gets no pages. A list placed in the Page itself, or in its Page
+template, still comes first. The site preview serves the same numbered pages.
+
+`validate_block_type`, `create_block_type` and `update_block_type` (and the
+portal's block type editor) warn about such a list when its pages cannot be
+generated:
+
+- the site renders with render version 36 or earlier, where only a list placed
+  in the Page or its Page template gets numbered pages; the pager's links then
+  stop publication validation as broken internal targets;
+- a list setting is bound to something publishing has no value for when it
+  plans the pages: `{{item.…}}`, `{{content_type.…}}` or `{{category.…}}`,
+  also in the condition of a show-if around the list;
+- the list is inside another repeater, so it is repeated for every item while
+  one list per Page gets numbered pages.
+
 ## Changing a block type in use
 
 Renaming a field moves the data on every page, template, header, footer, global

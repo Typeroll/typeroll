@@ -8,11 +8,13 @@
  * See docs/plans/fonts-menus-fields-snippets-templates.md.
  */
 import { MENU_AUTO_ADD_PAGES_ONLY_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { rendersTaxonomies, termArchiveUrl, type TaxonomyIndex } from './taxonomy-terms.js';
+import type { TrailingSlashPolicy } from './url-policy.js';
 
 const escapeHtml = (value: unknown) => String(value ?? '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
-export type MenuItemType = 'page' | 'url' | 'children' | 'heading';
+export type MenuItemType = 'page' | 'url' | 'children' | 'heading' | 'terms';
 
 export interface MenuItem {
   id: string;
@@ -21,6 +23,8 @@ export interface MenuItem {
   page_id?: string;
   /** `url`: an address, path or anchor. */
   href?: string;
+  /** `terms` (render version 37): the id of the site taxonomy whose terms are listed. */
+  taxonomy?: string;
   /** Overrides the page's title (`page`); required for `url` and `heading`. */
   label?: string;
   /** A short line under the label in wide submenus. */
@@ -70,7 +74,7 @@ export function validateMenu(input: unknown): { menu: Menu | null; errors: MenuV
     const entry = value as Record<string, unknown>;
     if (++count > MAX_MENU_ITEMS) { if (count === MAX_MENU_ITEMS + 1) add(path, `A menu has at most ${MAX_MENU_ITEMS} items`); return null; }
     const type = String(entry.type ?? '') as MenuItemType;
-    if (!['page', 'url', 'children', 'heading'].includes(type)) add(`${path}.type`, 'Use page, url, children or heading');
+    if (!['page', 'url', 'children', 'heading', 'terms'].includes(type)) add(`${path}.type`, 'Use page, url, children, heading or terms');
     const itemId = String(entry.id ?? '');
     if (!ID.test(itemId)) add(`${path}.id`, 'Give the item an id (lowercase letters, digits, - and _)');
     else if (ids.has(itemId)) add(`${path}.id`, 'Item ids must be unique in the menu');
@@ -85,11 +89,14 @@ export function validateMenu(input: unknown): { menu: Menu | null; errors: MenuV
       if (!label) add(`${path}.label`, 'Give the link a label');
     }
     if (type === 'heading' && !label) add(`${path}.label`, 'Give the heading a label');
+    if (type === 'terms' && !String(entry.taxonomy ?? '').trim()) add(`${path}.taxonomy`, 'Choose the taxonomy whose categories or tags to list');
     const children = Array.isArray(entry.children) ? entry.children : [];
     if (children.length && depth >= MAX_MENU_DEPTH) add(`${path}.children`, `Menus are at most ${MAX_MENU_DEPTH} levels deep`);
     if (children.length && type === 'children') add(`${path}.children`, 'A page-children item lists its pages by itself');
+    if (children.length && type === 'terms') add(`${path}.children`, 'A terms item lists its terms by itself');
     const out: MenuItem = { id: itemId, type };
-    for (const key of ['page_id', 'href', 'description', 'icon', 'link_rel'] as const)
+    const keys: Array<'page_id' | 'href' | 'description' | 'icon' | 'link_rel' | 'taxonomy'> = ['page_id', 'href', 'description', 'icon', 'link_rel', ...(type === 'terms' ? ['taxonomy'] as const : [])];
+    for (const key of keys)
       if (typeof entry[key] === 'string' && entry[key].trim()) out[key] = (entry[key] as string).trim();
     if (label) out.label = label;
     if (out.description && out.description.length > 200) add(`${path}.description`, 'At most 200 characters');
@@ -136,6 +143,12 @@ export interface MenuPage {
 export interface ResolveMenuOptions {
   /** The site's render version; missing means 1 (see render-version.ts). */
   renderVersion?: unknown;
+  /** The site's taxonomies, for `terms` items (render version 37). */
+  taxonomies?: TaxonomyIndex;
+  /** Which taxonomies (ids) have archive pages (RenderContext.taxonomy_archives); absent: all. */
+  taxonomyArchives?: string[];
+  /** The site's trailing-slash policy for term addresses. */
+  trailingSlash?: TrailingSlashPolicy;
 }
 
 export interface ResolvedMenuItem {
@@ -190,6 +203,21 @@ export function resolveMenu(menu: Menu, pages: MenuPage[], currentPath: string, 
       // With a label the children become a submenu under it; without, they sit in place.
       if (!item.label) return kids;
       resolved = { id: item.id, label: item.label, href: parent.path, current: normalizePath(parent.path) === current, current_ancestor: false, children: kids };
+    } else if (item.type === 'terms') {
+      // Every term of a taxonomy, linked to its archive page, in term order (render version 37).
+      const key = item.taxonomy ?? '';
+      const taxonomy = rendersTaxonomies(options.renderVersion) ? options.taxonomies?.get(key) : undefined;
+      if (!taxonomy || (options.taxonomyArchives && !options.taxonomyArchives.includes(key))) {
+        warnings.push(`Menu "${menu.name}": item ${item.id} lists the terms of the taxonomy "${key}", which ${taxonomy ? 'has no archive pages: no list of Pages names a field linked to it as category_field' : 'does not exist at this render version'}; it is left out.`);
+        return [];
+      }
+      const terms = taxonomy.terms.map((term): ResolvedMenuItem => {
+        const href = termArchiveUrl(taxonomy, term.slug, 1, options.trailingSlash ?? 'always');
+        return { id: `${item.id}-${term.slug}`, label: term.label, href, current: normalizePath(href) === current, current_ancestor: false, children: [] };
+      });
+      // With a label the terms become a submenu under it; without, they sit in place.
+      if (!item.label) return terms;
+      resolved = { id: item.id, label: item.label, href: null, current: false, current_ancestor: false, children: terms };
     } else if (item.type === 'url') {
       const href = item.href ?? '';
       let target = '';

@@ -122,6 +122,88 @@ describe('analyzeCoverage', () => {
     expect(summary.unhandled).toBe(1);
   });
 
+  it('counts the category pages of a list with category pages as migrated from render version 37', async () => {
+    await setup();
+    const { getStore } = await import('../../lib/datastore');
+    await seedContentType({ name: 'topic', route_template: '/topics/{slug}' });
+    await seedContentType({ name: 'posts', route_template: '/blog/{slug}', fields: [
+      { name: 'topic', type: 'page_ref', label: 'Topic', ref_content_type: 'topic' },
+      { name: 'kind', type: 'select', label: 'Kind', options: ['Guide', 'Case'] },
+    ] as ContentType['fields'] });
+    await seedTypedPage('topic', 'events', { slug: 'events' });
+    await seedTypedPage('topic', 'tools', { slug: 'tools' });
+    await seedTypedPage('posts', 'alpha', { slug: 'alpha', fields: { topic: 'events', kind: 'Guide' } });
+    await seedTypedPage('posts', 'beta', { slug: 'beta', fields: { topic: 'events', kind: 'Case' } });
+    await seedTypedPage('posts', 'gamma', { slug: 'gamma', fields: { topic: 'events', kind: 'Guide' } });
+    await seedTypedPage('posts', 'delta', { slug: 'delta', fields: { topic: 'tools', kind: 'Guide' } });
+    const list = (id: string, data: Record<string, unknown>) => ({ id, type: 'core/page_list', data: { content_type: 'posts', ...data } });
+    // The news Page's own list; the old WordPress category section sits on the
+    // home page through a global block, at the WordPress addresses.
+    await seedPage('news', { slug: 'news', content_mode: 'blocks', blocks: [list('news-list', { category_field: 'topic', paginate: 2 })] as Page['blocks'] });
+    await seedPage('home', { slug: '', path: '/', content_mode: 'blocks', blocks: [{ id: 'ref', type: 'core/global_block', data: { global_block_id: 'shelf' } }] as Page['blocks'] });
+    await getStore().setDoc(paths.partial(ORG, SITE, 'shelf'), { name: 'Shelf', kind: 'free', status: 'published', content_mode: 'blocks',
+      blocks: [list('shelf-list', { category_field: 'topic', category_path: 'category', paginate: 2 })] });
+    await seedInventory([
+      { path: '/news/topic/events' },
+      { path: '/news/topic/events/page/2' },
+      { path: '/news/topic/events/page/3' },
+      { path: '/news/topic/unknown' },
+      { path: '/category/events/' },
+      { path: '/category/tools' },
+      { path: '/page/2' },
+    ]);
+    const { analyzeCoverage } = await import('../../lib/wp/url-inventory');
+    const classify = async () => Object.fromEntries((await analyzeCoverage(getStore(), ORG, SITE)).urls.map(url => [url.path, url]));
+
+    // Render version 36 and earlier: no category pages are written.
+    await getStore().setDoc(paths.settings(ORG, SITE), { render_version: 36 });
+    const before = await classify();
+    expect(Object.values(before).filter(url => url.status === 'unhandled').map(url => url.path).sort()).toEqual([
+      '/category/events/', '/category/tools', '/news/topic/events', '/news/topic/events/page/2', '/news/topic/events/page/3', '/news/topic/unknown', '/page/2',
+    ]);
+
+    await getStore().setDoc(paths.settings(ORG, SITE), { render_version: 37 });
+    const byPath = await classify();
+    expect(byPath['/news/topic/events']).toMatchObject({ status: 'migrated', generated: 'category_page', target: '/news/topic/events', category_list_page_id: 'news' });
+    expect(byPath['/news/topic/events/page/2']).toMatchObject({ status: 'migrated', generated: 'category_page', category_list_page_id: 'news' });
+    expect(byPath['/category/events/']).toMatchObject({ status: 'migrated', generated: 'category_page', category_list_page_id: 'home' });
+    expect(byPath['/category/tools']).toMatchObject({ status: 'migrated', generated: 'category_page', category_list_page_id: 'home' });
+    // The home page's list in a global block paginates, so it has numbered pages too.
+    expect(byPath['/page/2']).toMatchObject({ status: 'migrated', generated: 'archive_pagination' });
+    // Only values in use, and only as many pages as the category fills.
+    expect(byPath['/news/topic/events/page/3']!.status).toBe('unhandled');
+    expect(byPath['/news/topic/unknown']!.status).toBe('unhandled');
+  });
+
+  it('counts the numbered pages of a list inside a custom block type as migrated from render version 37', async () => {
+    await setup();
+    const { getStore } = await import('../../lib/datastore');
+    await seedContentType({ name: 'posts', route_template: '/blog/{slug}' });
+    for (const id of ['a', 'b', 'c', 'd', 'e']) await seedTypedPage('posts', id, { slug: id });
+    await getStore().setDoc(paths.blockType(ORG, SITE, 'post_archive', MAIN_VERSION_ID), {
+      id: 'post_archive', name: 'post_archive', label: 'Post archive', category: 'custom', container: false, origin: 'user', created_at: new Date().toISOString(),
+      schema: [{ name: 'show', type: 'boolean', label: 'Show', default: true }],
+      composition: [{ id: 'if', type: 'core/show_if', data: { condition: '{{props.show}}' }, children: [
+        { id: 'list', type: 'core/page_list', data: { content_type: 'posts', paginate: 2 } },
+      ] }],
+    });
+    await seedPage('news', { slug: 'news', content_mode: 'blocks', blocks: [{ id: 'b', type: 'post_archive', data: {} }] as Page['blocks'] });
+    await seedPage('quiet', { slug: 'quiet', content_mode: 'blocks', blocks: [{ id: 'b', type: 'post_archive', data: { show: false } }] as Page['blocks'] });
+    await seedInventory([{ path: '/news/page/2' }, { path: '/quiet/page/2' }]);
+    const { analyzeCoverage } = await import('../../lib/wp/url-inventory');
+    const classify = async () => Object.fromEntries((await analyzeCoverage(getStore(), ORG, SITE)).urls.map(url => [url.path, url]));
+
+    // Render version 36 and earlier: the build writes no numbered pages for it.
+    await getStore().setDoc(paths.settings(ORG, SITE), { render_version: 36 });
+    expect((await classify())['/news/page/2']!.status).toBe('unhandled');
+
+    await getStore().setDoc(paths.settings(ORG, SITE), { render_version: 37 });
+    const byPath = await classify();
+    expect(byPath['/news/page/2']).toMatchObject({ status: 'migrated', generated: 'archive_pagination' });
+    // A list its show-if hides has none.
+    expect(byPath['/quiet/page/2']!.status).toBe('unhandled');
+  });
+
   it('classifies a URL covered by a published page as migrated', async () => {
     await setup();
     await seedInventory([{ path: '/about' }]);

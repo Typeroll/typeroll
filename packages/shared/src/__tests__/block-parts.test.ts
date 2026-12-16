@@ -3,6 +3,7 @@ import {
   LATEST_RENDER_VERSION,
   blockFieldTypeWarnings,
   blockPartQuery,
+  blockPartScope,
   blockPartSelector,
   blockPartSelectorError,
   blockPartStylesCss,
@@ -286,4 +287,47 @@ describe('site block types with parts', () => {
     const html = renderBlocks([{ id: 'p', type: 'promo', data: { label: 'New', part_styles: { label: 'lead' } } }], { registry: local });
     expect(html).toContain('data-part-label="lead"');
   });
+});
+
+describe('part styles of template types with their own root name', () => {
+  // These types render data-block="breadcrumbs" and the like, not their type name.
+  const page = {
+    title: 'Sample page', featured_image: '/media/sample.jpg',
+    breadcrumbs: [{ label: 'News', href: '/news/' }, { label: 'Sample page', href: '/news/sample/' }],
+    author: { name: 'Ada Writer', avatar: '/media/ada.jpg' },
+  };
+  const cases: Array<{ block: Block; part: string }> = [
+    { block: { id: 'b', type: 'template/page_breadcrumbs', data: {} }, part: 'link' },
+    { block: { id: 'a', type: 'template/page_author', data: {} }, part: 'name' },
+    { block: { id: 'l', type: 'template/site_logo', data: { image: '/media/logo.png' } }, part: 'logo' },
+    { block: { id: 'f', type: 'template/page_featured_image', data: { field: 'featured_image' } }, part: 'image' },
+  ];
+  const style = (target: string): SiteStyle => ({ id: 'part-style', name: 'Part style', targets: [target as SiteStyle['targets'][number]], base: { weight: 700 } });
+  const matches = async (html: string, selector: string) => {
+    const { Window } = await import('happy-dom');
+    const document = new Window().document;
+    document.body.innerHTML = html;
+    return document.querySelectorAll(selector).length;
+  };
+
+  for (const { block, part: partName } of cases) {
+    it(`reach the ${partName} of ${block.type} from render version 37 only`, async () => {
+      const type = registry.get(block.type)!;
+      const part = type.parts!.find(candidate => candidate.name === partName)!;
+      const html = renderBlocks([block], { registry, renderVersion: 37, context: { page, site: { name: 'Site', logo: '/media/logo.png' } } });
+      expect(await matches(html, `${blockPartScope(type, 37)} ${part.selector}`)).toBeGreaterThan(0);
+      // The scope is the type's own root, not every element with that data-block.
+      expect(await matches(`<div data-block="image"><img src="/x.jpg" alt=""></div>`, `${blockPartScope(type, 37)} ${part.selector}`)).toBe(0);
+
+      const styles = [{ ...style(part.target), parts: [`${block.type}.${partName}`] }];
+      const at = (renderVersion: number) => blockPartStylesCss([block], registry, [block.type], { styles, breakpoints, renderVersion });
+      expect(at(37)).toContain(`${blockPartScope(type, 37)}:not([data-part-${partName}]) ${part.selector}`);
+      // Render version 36 keeps the earlier scope, so published sites render as before.
+      expect(blockPartScope(type, 36)).toBe(`[data-block="${type.name}"]`);
+      expect(at(36)).toContain(`[data-block="${type.name}"]:not([data-part-${partName}])`);
+      // An instance's own choice is scoped by the same root.
+      const own = blockPartSelector(type, part, 'part-style', 37);
+      expect(own).toContain(`${blockPartScope(type, 37)}[data-part-${partName}="part-style"] ${part.selector}`);
+    });
+  }
 });

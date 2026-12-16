@@ -100,7 +100,7 @@ describe('a file\'s details', () => {
     const pdf = item('doc', { filename: 'doc.pdf', mime_type: 'application/pdf' });
     void openMediaDetail({ siteId: 'site', item: pdf, canPublishFiles: false });
     expect(visible().some(node => node.textContent === 'Publish PDF')).toBe(false);
-    expect(dialog().textContent).toContain('A Site administrator can publish this PDF.');
+    expect(dialog().textContent).toContain('A Site administrator with the publish permission can publish this PDF.');
     document.body.replaceChildren();
     void openMediaDetail({ siteId: 'site', item: pdf, canPublishFiles: true });
     expect(visible().some(node => node.textContent === 'Publish PDF')).toBe(true);
@@ -109,7 +109,7 @@ describe('a file\'s details', () => {
   it('offers Publish file for a Word document, like a PDF', () => {
     const word = item('plan', { filename: 'plan.docx', mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
     void openMediaDetail({ siteId: 'site', item: word, canPublishFiles: false });
-    expect(dialog().textContent).toContain('A Site administrator can publish this file.');
+    expect(dialog().textContent).toContain('A Site administrator with the publish permission can publish this file.');
     document.body.replaceChildren();
     void openMediaDetail({ siteId: 'site', item: word, canPublishFiles: true });
     expect(visible().some(node => node.textContent === 'Publish file')).toBe(true);

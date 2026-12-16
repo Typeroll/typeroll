@@ -54,8 +54,15 @@ export async function saveCustomerVerification(org: string, current: CustomerVer
   });
 }
 
-/** Compute all lists from the same authoritative prior read before publishing any checkpoint. */
-export async function saveStaticPublicationVerification(org: string, current: CustomerVerification, files: Record<string, Buffer>, previous?: CustomerVerification | null, direct?: DirectReceipt | null, verify = false) {
+/** What the saved lists hold, for the job's file summary: the full list, the previous one and the checked shares. */
+export interface StaticListsObserved { checks: StaticCheck[]; previous: StaticCheck[] | null; candidate_checks: number | null; public_probes: number | null }
+
+/**
+ * Compute all lists from the same authoritative prior read before publishing any checkpoint.
+ * `observe` receives the lists after they are saved, so the caller can summarize them without reading them again.
+ */
+export async function saveStaticPublicationVerification(org: string, current: CustomerVerification, files: Record<string, Buffer>, previous?: CustomerVerification | null, direct?: DirectReceipt | null, verify = false,
+  observe?: (lists: StaticListsObserved) => void) {
   return buildStorage(org, async storage => {
     // Prior entries are also needed for removals when account/domain/control
     // changes prohibit reusing their verification proofs.
@@ -71,6 +78,7 @@ export async function saveStaticPublicationVerification(org: string, current: Cu
     ]);
     const failure = results.find(result => result.status === 'rejected');
     if (failure?.status === 'rejected') throw failure.reason;
+    observe?.({ checks, previous: previous?.static_checks_key ? old : null, candidate_checks: plan ? plan.changed.length : null, public_probes: plan ? plan.probes.length : null });
     return { static_checks_key: full.key, ...(plan ? { static_controls_sha256: plan.controls, verification_checks_key: changed!.key, probe_checks_key: probes!.key } : {}) };
   });
 }
@@ -142,12 +150,14 @@ export async function verifyStaticBatch(org: string, jobPath: string, checksKey:
       receipt.latest_stage?.name === 'deploy' && receipt.latest_stage.status === 'success';
   }
   const checkPath = `${jobPath}/build_verifications/${sha256(`${checksKey}\0${origin}\0public-v5\0${pagesRetention}`)}`;
-  const state = await store.getDoc<{ cursor: number; complete: boolean; retained?: RetainedImmutable[]; retained_removed?: RetainedRemoval[] }>(checkPath);
+  const state = await store.getDoc<{ cursor: number; complete: boolean; retained?: RetainedImmutable[]; retained_removed?: RetainedRemoval[]; checked_at?: string }>(checkPath);
+  const scope = allowPagesRetention ? 'public' : 'candidate';
   if (state?.complete) {
     // Replaying a completed checkpoint must also replay its durable warnings:
     // the Worker may have stopped between saving progress and updating the job.
     if (state.retained?.length) await recordRetainedImmutable(jobPath, origin, state.retained);
     if (state.retained_removed?.length) await recordRetainedRemovals(jobPath, origin, state.retained_removed);
+    await recordStaticVerification(jobPath, { origin, scope, checked: state.cursor, checked_at: state.checked_at ?? new Date().toISOString() });
     return true;
   }
   const savedChecks = await buildStorage(org, async storage => JSON.parse((await storage.read(checksKey, 32 * 1024 * 1024)).toString('utf8')) as StaticCheck[]);
@@ -192,8 +202,10 @@ export async function verifyStaticBatch(org: string, jobPath: string, checksKey:
     }
     cursor += batch.length;
     const complete = cursor >= checks.length;
-    await store.setDoc(checkPath, { cursor, complete, ...(retained.length ? { retained: retained.slice(0, 50) } : {}), ...(removed.length ? { retained_removed: removed.slice(0, 50) } : {}) });
+    const checkedAt = complete ? new Date().toISOString() : undefined;
+    await store.setDoc(checkPath, { cursor, complete, ...(checkedAt ? { checked_at: checkedAt } : {}), ...(retained.length ? { retained: retained.slice(0, 50) } : {}), ...(removed.length ? { retained_removed: removed.slice(0, 50) } : {}) });
     if (complete) {
+      await recordStaticVerification(jobPath, { origin, scope, checked: cursor, checked_at: checkedAt! });
       if (bounded) console.info(JSON.stringify({ event: 'coordinator_static_probes', files: checks.length, downloaded_bytes: downloaded }));
       if (retained.length) await recordRetainedImmutable(jobPath, origin, retained);
       if (removed.length) await recordRetainedRemovals(jobPath, origin, removed);
@@ -201,6 +213,15 @@ export async function verifyStaticBatch(org: string, jobPath: string, checksKey:
     }
   } while (cursor < limit && Date.now() < deadline);
   return false;
+}
+
+type StaticVerification = NonNullable<import('@typeroll/shared').DeployJob['static_verifications']>[number];
+
+/** The job keeps one entry per address and scope: the last completed byte check there (publication receipt). */
+async function recordStaticVerification(jobPath: string, entry: StaticVerification) {
+  const store = getStore(), job = await store.getDoc<import('@typeroll/shared').DeployJob>(jobPath);
+  const others = (job?.static_verifications ?? []).filter(item => item.origin !== entry.origin || item.scope !== entry.scope);
+  await store.updateDoc(jobPath, { static_verifications: [...others, entry].slice(-8) });
 }
 
 /** A successful new publication does not claim immediate removal from Pages' regional caches. */

@@ -1,11 +1,12 @@
 // Blocks tab of the block type builder (composed mode): the block tree a
 // composed block type renders, edited with the page editor's library, tree
-// and inspector. Next to each bindable field of an inner block, "Bind to
+// and inspector. Without bindings it edits any plain block tree (a
+// category's own blocks, TermBlocksEditor). Next to each bindable field of an inner block, "Bind to
 // field" fills it from one of the type's fields (`{{props.name}}`), or,
 // inside a repeater that loops over a list field, from the item
 // (`{{item.name}}`).
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { Block, BlockType, FieldDefinition } from '@typeroll/shared';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
 import { GripVertical, Plus } from 'lucide-react';
@@ -18,7 +19,7 @@ import { bindingOptions, describeBinding, isBindableField, itemScopeFor, parseBi
 
 const NEW_FIELD = '__new_field__';
 
-export default function BlockTypeCompositionEditor({ siteId, composition, schema, registry, onChange, onSchemaChange }: {
+export default function BlockTypeCompositionEditor({ siteId, composition, schema, registry, onChange, onSchemaChange, bindings = true, emptyHelp }: {
   siteId: string;
   composition: Block[];
   schema: FieldDefinition[];
@@ -26,10 +27,22 @@ export default function BlockTypeCompositionEditor({ siteId, composition, schema
   registry: Map<string, BlockType>;
   onChange: (composition: Block[]) => void;
   onSchemaChange: (schema: FieldDefinition[]) => void;
+  /** Offer "Bind to field" (a composed block type). Off for a plain block tree, such as a category's own blocks. */
+  bindings?: boolean;
+  /** The inspector's text while no block is selected. */
+  emptyHelp?: string;
 }) {
   const [tab, setTab] = useState<'add' | 'structure'>(composition.length ? 'structure' : 'add');
   const [selectedId, setSelectedId] = useState<string | null>(composition[0]?.id ?? null);
   const selected = selectedId ? findBlockIn(composition, selectedId) : null;
+  // The inspector flushes a debounced edit when it unmounts, after a block was
+  // added or another one selected: apply it to the current tree, not to the
+  // tree of the render that showed the inspector, or the new block is lost.
+  const latest = useRef(composition);
+  latest.current = composition;
+  // Leaving the inspector (for a Save button, say) applies an edit still
+  // waiting for the inspector's debounce, so nothing typed is left behind.
+  const fieldFlush = useRef<(() => Promise<void>) | null>(null);
   const customTypes = useMemo(() => [...registry.values()].filter(type => type.origin === 'user' || type.origin === 'third_party'), [registry]);
 
   const newBlock = (typeId: string): Block => {
@@ -130,10 +143,14 @@ export default function BlockTypeCompositionEditor({ siteId, composition, schema
         </div>
         <DragOverlay dropAnimation={null}>{dnd.overlay}</DragOverlay>
       </DndContext>
-      <section className="bb-compose__inspector" aria-label="Selected block">
+      <section className="bb-compose__inspector" aria-label="Selected block" onBlur={event => {
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        void fieldFlush.current?.().catch(() => {});
+      }}>
         {selected ? (
           <BlockFieldForm
             key={selected.block.id}
+            flushRef={fieldFlush}
             siteId={siteId}
             block={selected.block}
             blockType={registry.get(selected.block.type) ?? null}
@@ -141,18 +158,18 @@ export default function BlockTypeCompositionEditor({ siteId, composition, schema
               const clean = { ...data };
               const removed = Object.keys(clean).filter(key => clean[key] === null);
               for (const key of removed) delete clean[key];
-              let tree = updateBlockDataIn(composition, selected.block.id, clean);
+              let tree = updateBlockDataIn(latest.current, selected.block.id, clean);
               if (removed.length) {
                 const found = findBlockIn(tree, selected.block.id);
                 if (found) for (const key of removed) delete found.block.data[key];
               }
               onChange(tree);
             }}
-            onStyleOverrides={async overrides => onChange(setStyleOverridesIn(composition, selected.block.id, overrides))}
-            fieldDecorator={decorate(selected.block)}
+            onStyleOverrides={async overrides => onChange(setStyleOverridesIn(latest.current, selected.block.id, overrides))}
+            fieldDecorator={bindings ? decorate(selected.block) : undefined}
           />
         ) : (
-          <p className="bb-help">Select a block under Structure to set its fields, or add one. Bind a field to let people fill it in when they place this block; everything else stays as you set it here.</p>
+          <p className="bb-help">{emptyHelp ?? 'Select a block under Structure to set its fields, or add one. Bind a field to let people fill it in when they place this block; everything else stays as you set it here.'}</p>
         )}
       </section>
     </div>

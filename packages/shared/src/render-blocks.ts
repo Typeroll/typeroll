@@ -17,7 +17,10 @@ import { prepareStoryBlock } from './story-blocks.js';
 import { CONSENT_EMBED_CSS, consentEmbedHtml, consentEmbedScript, isConsentGatedEmbed } from './consent-embed.js';
 import { EMBED_FALLBACK_RUNTIME, embedFallbackHtml, embedRootAttributes, hasEmbedFallback } from './embed-fallback.js';
 import { datedItems, filterOptions, initiallyShown, listChoices, listItemAttributes, listView, LIST_VIEW_CSS, LIST_VIEW_RUNTIME, sectionOfEmptyList, usesListView, wrapListView, type ListView } from './list-view.js';
-import { CATEGORY_PAGES_CSS, categoryBindingValues, categoryListSettings, categoryPageUrl, categoryValues, renderCategoryNav, usesCategoryPages, type CategoryListSettings, type CategoryScope } from './category-pages.js';
+import { CATEGORY_PAGES_CSS, categoryBindingValues, categoryListSettings, categoryUrl, categoryIntroBlock, categoryValues, renderCategoryNav, usesCategoryPages, type CategoryListSettings, type CategoryScope } from './category-pages.js';
+import { rendersTaxonomies, type TaxonomyIndex } from './taxonomy-terms.js';
+import { listedContentTypes } from './page-source.js';
+import { interactionText } from './interaction-text.js';
 import { dependsOnPage, isLiveList, liveListAddress, liveListHash, liveListKey, LIVE_LIST_RUNTIME, MAX_LIVE_ITEMS, type RenderedLiveList } from './live-list.js';
 import { shareButtonsHtml, sharedPageUrl } from './share-blocks.js';
 import { backgroundMedia, backgroundVideoPauseButton, backgroundVideoSound, effectAssets, hoverZoom, insertAfterFirstTag, lightboxAttributes, motionAttributes, textOverMedia, type EffectContext } from './block-effects.js';
@@ -90,7 +93,7 @@ import { renderFieldList } from './field-list.js';
 import { STYLE_ID_PATTERN, styleClassName, surfaceToneOfBlock, type SiteColors } from './site-styles.js';
 import { defaultSiteSettings } from './defaults.js';
 import { clickableCardContent } from './clickable-cards.js';
-import { BLOCK_ROOT_NAME_RENDER_VERSION, BUTTON_SURFACE_COLORS_RENDER_VERSION, CATEGORY_PAGES_RENDER_VERSION, CARD_TITLE_DISPLAY_RENDER_VERSION, LONG_MONTH_DATE_RENDER_VERSION, SITE_LOGO_HEIGHT_ATTRIBUTE, SITE_LOGO_SIZES_RENDER_VERSION, LOGO_VARIANTS_RENDER_VERSION, SITE_LOGO_VARIANTS_ATTRIBUTE, SPACING_DEFAULTS_RENDER_VERSION, STACKED_HERO_GAP_RENDER_VERSION, EMBED_FALLBACK_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion, GROUP_CHOICE_ORDER_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, REFERENCE_LIST_FILTER_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, COMPOSED_BLOCK_LAYOUT_RENDER_VERSION, CONDITION_BINDINGS_RENDER_VERSION, EMPTY_HEADING_HIDDEN_RENDER_VERSION, EMPTY_IMAGE_HIDDEN_RENDER_VERSION } from './render-version.js';
+import { BLOCK_ROOT_NAME_RENDER_VERSION, BUTTON_SURFACE_COLORS_RENDER_VERSION, CATEGORY_PAGES_RENDER_VERSION, COMPOSED_LIST_PAGES_RENDER_VERSION, CARD_TITLE_DISPLAY_RENDER_VERSION, LONG_MONTH_DATE_RENDER_VERSION, SITE_LOGO_HEIGHT_ATTRIBUTE, SITE_LOGO_SIZES_RENDER_VERSION, LOGO_VARIANTS_RENDER_VERSION, SITE_LOGO_VARIANTS_ATTRIBUTE, SPACING_DEFAULTS_RENDER_VERSION, STACKED_HERO_GAP_RENDER_VERSION, EMBED_FALLBACK_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion, GROUP_CHOICE_ORDER_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, REFERENCE_LIST_FILTER_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, COMPOSED_BLOCK_LAYOUT_RENDER_VERSION, CONDITION_BINDINGS_RENDER_VERSION, EMPTY_HEADING_HIDDEN_RENDER_VERSION, EMPTY_IMAGE_HIDDEN_RENDER_VERSION } from './render-version.js';
 import { FEATURED_IMAGE_ASPECTS } from './template-blocks.js';
 import { styleElementText } from './custom-css.js';
 import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, type GlobalBlockSource } from './reusable-blocks.js';
@@ -158,6 +161,13 @@ export interface RenderContext {
    * category pages that do not exist. See category-pages.ts.
    */
   category?: CategoryScope;
+  /**
+   * Render version 37: the taxonomies (their ids) whose term archive pages
+   * this publication generates. Set by the SSG on every route
+   * of a site with a taxonomy; field lists and `terms` menu items link only
+   * to these. Without it (previews) every taxonomy counts as generated.
+   */
+  taxonomy_archives?: string[];
   /**
    * Data an installed app computed from this publication's frozen accepted
    * content — see lib/publishing/build-derivation.ts. Keyed by derived source
@@ -228,9 +238,15 @@ export interface RenderBlocksOptions {
     order_by_filter_values?: boolean;
     pinned_ids?: string[];
     exclude_id?: string;
+    /** Render version 37: the Pages of several content types, merged (page-source.ts). */
+    content_types?: string[];
   }) => Record<string, unknown>[]) & {
     /** The choices of a content type's choice field in their defined order (createPageSource). */
     choiceOrder?: (contentType: string, field: string) => string[] | undefined;
+    /** The site's taxonomies and the fields that link them (createPageSource; render version 37). */
+    taxonomy?: TaxonomyIndex;
+    /** A content type's singular label (createPageSource), for lists over several content types. */
+    contentTypeLabel?: (contentType: string) => string | undefined;
   };
   /**
    * Forms 2.0: resolver for core/form blocks. Receives the block's form_id
@@ -258,6 +274,11 @@ export interface RenderBlocksOptions {
    * stored value there). Off everywhere except the editor iframe preview.
    */
   editable?: boolean;
+  /**
+   * Internal (render version 37): a term's intro and own blocks are already
+   * placed around this list (termBlocksAround), so they are not placed again.
+   */
+  termBlocksPlacedFor?: string;
   /**
    * Platform render version (render-version.ts). Output changes that would
    * alter existing pages are gated on this. Defaults to the baseline.
@@ -399,6 +420,9 @@ function sectionHomeHref(site: Record<string, unknown> | undefined, language: un
 }
 
 export function renderBlock(block: Block, options: RenderBlocksOptions): string {
+  // Render version 37: a term's own blocks around the list that makes its archive page.
+  const around = termBlocksAround(block, options);
+  if (around) return around.before + renderBlock(block, around.options) + around.after;
   const site = options.context?.site;
   let html = renderBlockContent(block, options);
   // Transparent global/conditional/composed blocks pass through their children's markers.
@@ -410,6 +434,28 @@ export function renderBlock(block: Block, options: RenderBlocksOptions): string 
   // Without a site context (a bare preview) only the year expands, as before.
   if (!site) return resolveBuildVariables(html, undefined);
   return resolveAuthoredVariables(html, { year: site.current_year, renderVersion: resolveRenderVersion(options.renderVersion), siteName: site.name, fields: site.fields as Record<string, unknown> | undefined });
+}
+
+/**
+ * On a term's archive page (render version 37), the term's intro and
+ * `blocks_before` render just above, and `blocks_after` just below, the list
+ * that makes the archive (RenderContext.category.block_id), through the same
+ * renderer as a Page's blocks: heading, intro, the term's content, the
+ * category links, the list. The intro is a Text block in
+ * `<div class="tr-list-category-intro">`, spaced like the blocks around it.
+ * They render, and the list then renders, with a context whose term has no
+ * blocks and that marks them placed, so nothing inserts them twice.
+ */
+function termBlocksAround(block: Block, options: RenderBlocksOptions): { before: string; after: string; options: RenderBlocksOptions } | null {
+  const scope = options.context?.category;
+  const term = scope?.current?.term;
+  if (!term || !block.id || block.id !== scope.block_id || options.termBlocksPlacedFor === block.id || !(term.intro || term.blocks_before?.length || term.blocks_after?.length) || !rendersTaxonomies(options.renderVersion)) return null;
+  const { blocks_before: before, blocks_after: after, ...rest } = term;
+  const inner: RenderBlocksOptions = { ...options, termBlocksPlacedFor: block.id, context: { ...options.context, category: { ...scope, current: { ...scope.current!, term: rest } } } };
+  // Not part of the Page's block tree, so the editor never offers it for editing.
+  const introBlock = categoryIntroBlock(scope);
+  const intro = introBlock ? `<div class="tr-list-category-intro">${renderBlock(introBlock, { ...inner, annotate: false, editable: false })}</div>` : '';
+  return { before: intro + (before?.length ? renderBlocks(before, inner) : ''), after: after?.length ? renderBlocks(after, inner) : '', options: inner };
 }
 
 function renderBlockContent(block: Block, options: RenderBlocksOptions): string {
@@ -504,15 +550,7 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   // template blocks like "only show the featured image section if the
   // page has one".
   if (blockType.container === 'conditional') {
-    // Render version 36: a block type's default condition applies, and values
-    // may be written as bindings ({{props.logo}}), as in other block fields.
-    const bindings = resolveRenderVersion(options.renderVersion) >= CONDITION_BINDINGS_RENDER_VERSION;
-    const conditionData = bindings ? withFieldDefaults(blockType.schema, effectiveBlock.data ?? {}) : effectiveBlock.data ?? {};
-    let cond = String(conditionData.condition ?? '');
-    if (bindings) cond = cond.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, '$1');
-    if (!evaluateCondition(cond, options.context, conditionData)) {
-      return '';
-    }
+    if (!conditionShows(effectiveBlock, blockType, options)) return '';
     return effectiveBlock.children ? renderBlocks(effectiveBlock.children, options) : '';
   }
 
@@ -619,6 +657,8 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
         language: page?.language ?? options.context?.site?.language,
         pageSource: options.pageSource as Parameters<typeof renderMenuNavigation>[2]['pageSource'],
         renderVersion: options.renderVersion,
+        taxonomyArchives: options.context?.taxonomy_archives,
+        trailingSlash: options.context?.pagination?.trailing_slash,
       });
       compiled.flatData.navigation_links_html = menu.html;
       if (menu.submenus) compiled.flatData.navigation_submenus = 'true';
@@ -1013,23 +1053,9 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
  * selectable unit, edited through its props.
  */
 function renderComposedBlock(block: Block, effectiveBlock: Block, blockType: BlockType, options: RenderBlocksOptions): string {
-  const stack = options.compositionStack ?? [];
-  if (stack.includes(blockType.id) || stack.length >= COMPOSITION_MAX_DEPTH) {
-    return `<!-- composed block ${escapeHtml(blockType.id)}: nested too deep -->`;
-  }
-  const compiled = compileResponsiveData(effectiveBlock, blockType, options.renderVersion);
-  resolveFieldBindings(blockType, compiled.flatData, options);
-  const props = deriveFieldValues(blockType.schema, withFieldDefaults(blockType.schema, compiled.flatData), pageUrlResolverFromSource(options.pageSource));
-  const innerOptions: RenderBlocksOptions = {
-    ...options,
-    annotate: false,
-    provenance: false,
-    editable: false,
-    compositionStack: [...stack, blockType.id],
-    context: { ...options.context, props },
-  };
-  const inner = instanceTree(blockType.composition!, sanitizeCssId(effectiveBlock.id || blockType.name))
-    .map(child => renderBlock(child, innerOptions)).join('');
+  const instance = composedInstance(effectiveBlock, blockType, options);
+  if (!instance) return `<!-- composed block ${escapeHtml(blockType.id)}: nested too deep -->`;
+  const inner = instance.blocks.map(child => renderBlock(child, instance.options)).join('');
   const attrs: Record<string, string> = {};
   if (options.provenance && block.id) { attrs['data-source-block-id'] = block.id; attrs['data-source-block-type'] = block.type; }
   if (options.annotate && block.id) { attrs['data-block-id'] = block.id; attrs['data-block-type'] = block.type; }
@@ -1042,6 +1068,31 @@ function renderComposedBlock(block: Block, effectiveBlock: Block, blockType: Blo
   html = applySiteStyle(html, effectiveBlock, blockType, options.renderVersion);
   html = applyStyleOverrides(html, effectiveBlock, blockType, options.renderVersion);
   return html;
+}
+
+/**
+ * The blocks a composed block instance renders and the options they render
+ * with: the composition with instance ids, and the instance's props (with
+ * derived values) in context. Null past the nesting limit or in a loop.
+ * Rendering and route planning (findPaginatedListing) both use it.
+ */
+function composedInstance(effectiveBlock: Block, blockType: BlockType, options: RenderBlocksOptions): { blocks: Block[]; options: RenderBlocksOptions } | null {
+  const stack = options.compositionStack ?? [];
+  if (stack.includes(blockType.id) || stack.length >= COMPOSITION_MAX_DEPTH) return null;
+  const compiled = compileResponsiveData(effectiveBlock, blockType, options.renderVersion);
+  resolveFieldBindings(blockType, compiled.flatData, options);
+  const props = deriveFieldValues(blockType.schema, withFieldDefaults(blockType.schema, compiled.flatData), pageUrlResolverFromSource(options.pageSource));
+  return {
+    blocks: instanceTree(blockType.composition!, sanitizeCssId(effectiveBlock.id || blockType.name)),
+    options: {
+      ...options,
+      annotate: false,
+      provenance: false,
+      editable: false,
+      compositionStack: [...stack, blockType.id],
+      context: { ...options.context, props },
+    },
+  };
 }
 
 /** A composition of one section, hero or full-width container: a band of the page. */
@@ -1178,7 +1229,7 @@ function renderRepeater(
   blockType: BlockType,
   options: RenderBlocksOptions,
 ): string {
-  const data = block.data ?? {};
+  let data = block.data ?? {};
   const sourceType = (data.source_type as string) || 'static';
   const itemBlockId = String(data.item_block ?? '');
   // Without an item_block, a repeater's children are the item template: they
@@ -1194,7 +1245,7 @@ function renderRepeater(
   // Render version 37: the list that generates category pages on this route
   // links to them; a visitor filter on the same field gives way to the links.
   const categoryScope = sourceType === 'pages' && block.id && options.context?.category?.block_id === block.id && !options.context?.facet ? options.context.category : undefined;
-  const categories = categoryScope ? categoryListSettings(data, options.renderVersion) : null;
+  const categories = categoryScope ? categoryListSettings(data, options.renderVersion, options.pageSource?.taxonomy) : null;
   const viewData = categories && Array.isArray(data.visitor_filters)
     ? { ...data, visitor_filters: data.visitor_filters.filter(row => !(row && typeof row === 'object' && String((row as Record<string, unknown>).field ?? '').trim() === categories.field)) }
     : data;
@@ -1203,7 +1254,9 @@ function renderRepeater(
   let view = listView(viewData, { language, site: options.context?.site as { time_zone?: unknown; language?: unknown } | undefined, now: options.now, paginated: sourceType === 'pages' && typeof data.paginate === 'number' && data.paginate > 0 });
   // A live list is the same wherever it is shown, and only the main version has live files.
   // A list with category pages shows what the publication planned (render version 37).
-  if (view?.live && (categories || (options.context?.facet?.filters?.length && !data.filter_field) || options.context?.site?.live_lists === false
+  // Render version 37: a list over several content types (content_types) shows what the publication planned.
+  const listedTypes = sourceType === 'pages' ? listedContentTypes(data, options.renderVersion) : [];
+  if (view?.live && (categories || listedTypes.length > 1 || (options.context?.facet?.filters?.length && !data.filter_field) || options.context?.site?.live_lists === false
     || dependsOnPage(itemTemplate ?? [itemBlockType.template, itemBlockType.composition]))) view = { ...view, live: false };
   // Resolve items: static array from data, or external collection source.
   let items: Record<string, unknown>[] = [];
@@ -1252,6 +1305,7 @@ function renderRepeater(
     if (childrenOf) filterValue = String(pageId);
     items = options.pageSource({
       content_type: String(data.content_type ?? ''),
+      ...(listedTypes.length > 1 ? { content_types: listedTypes } : {}),
       ids: Array.isArray(data.page_ids) && data.page_ids.length ? refIds(data.page_ids) : undefined,
       exclude_id: data.exclude_current === true ? String(options.context?.page?.id ?? '') : undefined,
       // paginate supersedes limit: the archive owns the full item list and
@@ -1267,6 +1321,12 @@ function renderRepeater(
       ...(filterValues && !childrenOf && filterField === data.filter_field ? { filter_values: filterValues, ...(data.order_by_filter_values === true ? { order_by_filter_values: true } : {}) } : {}),
       pinned_ids: Array.isArray(data.pinned_ids) ? (data.pinned_ids as string[]) : undefined,
     });
+    // Several content types in one list: each item also names its type's
+    // label ({{item.content_type_label}}), for cards that show it.
+    if (listedTypes.length > 1) {
+      const label = options.pageSource.contentTypeLabel;
+      items = items.map(item => ({ ...item, content_type_label: label?.(String(item.content_type ?? '')) ?? String(item.content_type ?? '') }));
+    }
     // A combination page carries more than one filter; apply the remainder
     // in-process rather than widening the source contract for a rare shape.
     for (const extra of (options.context?.facet?.filters ?? []).slice(1)) {
@@ -1283,6 +1343,11 @@ function renderRepeater(
       if (perPage === 0 && !view?.condition && !logoLimit && typeof data.limit === 'number' && data.limit > 0) items = items.slice(0, data.limit);
       categoryNav = renderCategoryNav({ id: sanitizeCssId(block.id), settings: categories, values, scope: categoryScope,
         trailingSlash: options.context?.pagination?.trailing_slash, language, buttonStyleId: data.filter_button_style_id });
+      // A term with no Pages yet: its archive page says so in the page's
+      // language, unless the list has an empty-state message of its own
+      // (render version 37 taxonomies; the intro renders above the list).
+      if (categories.taxonomy && shownCategory && items.length === 0 && !data.empty_state)
+        data = { ...data, empty_state: `<p class="tr-list-empty-term">${escapeHtml(interactionText(language, 'nothing_here'))}</p>` };
     }
     if (view?.condition) {
       const ordered = Boolean(data.sort_by) || (Array.isArray(data.page_ids) && data.page_ids.length > 0) || (Array.isArray(data.pinned_ids) && data.pinned_ids.length > 0);
@@ -1293,7 +1358,7 @@ function renderRepeater(
       const current = categories && shownCategory ? Math.max(1, shownCategory.page) : Math.max(1, options.context?.pagination?.current ?? 1);
       const totalPages = Math.max(1, Math.ceil(items.length / perPage));
       const baseUrl = categories && shownCategory && categoryScope
-        ? categoryPageUrl(categoryScope.listing_url, categories.segment, shownCategory.slug, 1, 'always')
+        ? categoryUrl(categories, categoryScope.listing_url, shownCategory.slug, 1, 'always')
         : options.context?.pagination?.base_url ?? '';
       items = items.slice((current - 1) * perPage, current * perPage);
       const pager = totalPages > 1
@@ -1454,6 +1519,13 @@ function renderRepeaterItems(
   const editSource = editable && block.id && data.item_block ? inlineEditableRepeaterSource(block, options.registry) : null;
   const sourceIndex = editSource ? new Map(editSource.items.map((item, index) => [item, index])) : null;
   const editLock: RepeaterItemEditLock = ((data.source_type as string) || 'static') === 'static' ? 'panel' : 'source';
+  // Render version 37: in a list over several content types a post card
+  // names its item's type in its meta row, unless the list turns it off.
+  const typeLabels = itemBlockType.id === 'core/post_card' && data.source_type === 'pages' && data.show_content_type !== false && listedContentTypes(data, options.renderVersion).length > 1;
+  const withTypeLabel = (html: string, item: Record<string, unknown>) => {
+    const label = typeLabels && typeof item.content_type_label === 'string' ? item.content_type_label.trim() : '';
+    return label ? html.replace(/<div class="block-postcard-meta\b[^>]*>/, tag => `${tag}<span class="block-postcard-type">${escapeHtml(label)}</span>`) : html;
+  };
   const withEditLock = (html: string) => editable && /^\s*<[a-zA-Z]/.test(html) ? injectAttrsIntoFirstTag(html.trimStart(), { 'data-edit-locked': editLock }) : html;
   const renderItems = (source: Record<string, unknown>[], offset = 0) => source
     .map((item, i) => {
@@ -1488,7 +1560,7 @@ function renderRepeaterItems(
         ...iterOptions,
         repeaterItemEdit: { itemId: itemBlock.id, repeaterId: block.id, index, locked: Object.keys(overrides) },
       };
-      return marked(withImageSizes(withEditLock(renderBlock(itemBlock, itemOptions)), itemSizes), item);
+      return marked(withImageSizes(withEditLock(withTypeLabel(renderBlock(itemBlock, itemOptions), item)), itemSizes), item);
     })
     .map(html => { renderedItems.push(html); return html; })
     .join('');
@@ -1862,11 +1934,37 @@ function isRawField(blockType: BlockType, field: FieldDefinition): boolean {
     [blockType.template, ...(blockType.render_versions ?? []).map(entry => entry.template)].join('\n'));
 }
 
+/**
+ * Render version 37: `{{item.<field>}}` or `{{page.<field>}}` of a field
+ * linked to a site taxonomy, shown as text, gives the terms' labels (in term
+ * order, comma-separated for tags) instead of the stored term ids. Values
+ * that are no term show as stored. Conditions and structured bindings keep
+ * the ids.
+ */
+function termLabelText(token: string, resolved: unknown, options: Pick<RenderBlocksOptions, 'context' | 'renderVersion' | 'pageSource'>): unknown {
+  const taxonomies = options.pageSource?.taxonomy;
+  if (resolved == null || !taxonomies || !rendersTaxonomies(options.renderVersion)) return resolved;
+  const match = /^(item|page)\.([\w-]+)$/.exec(token);
+  if (!match) return resolved;
+  const record = (match[1] === 'item' ? options.context?.item : options.context?.page) as Record<string, unknown> | undefined;
+  const ownType = typeof record?.content_type === 'string' ? record.content_type : '';
+  const contextType = match[1] === 'page' ? options.context?.content_type as Record<string, unknown> | undefined : undefined;
+  const type = ownType || (typeof contextType?.name === 'string' ? contextType.name : typeof contextType?.id === 'string' ? contextType.id : '');
+  const taxonomy = type ? taxonomies.ofField(type, match[2]!) : undefined;
+  if (!taxonomy) return resolved;
+  const rank = (id: string) => { const index = taxonomy.terms.findIndex(term => term.id === id); return index < 0 ? Infinity : index; };
+  const label = (id: string) => taxonomy.terms.find(term => term.id === id)?.label ?? id;
+  if (typeof resolved === 'string') return label(resolved);
+  if (!Array.isArray(resolved)) return resolved;
+  const ids = [...new Set(resolved.filter((id): id is string => typeof id === 'string' && id !== ''))];
+  return ids.sort((a, b) => rank(a) - rank(b)).map(label).join(', ');
+}
+
 /** Tokens among other text. A value without a text form shows nothing. One pass: an inserted value is never read as a token. */
-function resolveInlineTokens(value: string, data: Record<string, unknown>, context: RenderContext | undefined, withCategory = false): string {
+function resolveInlineTokens(value: string, data: Record<string, unknown>, context: RenderContext | undefined, withCategory = false, display: (token: string, resolved: unknown) => unknown = (_token, resolved) => resolved): string {
   if (!value.includes('{{')) return value;
   return value.replace(withCategory ? INLINE_TOKEN_WITH_CATEGORY : INLINE_TOKEN, (_, token: string) => {
-    const resolved = resolveDottedToken(token, data, context);
+    const resolved = display(token, resolveDottedToken(token, data, context));
     if (resolved == null) return '';
     if (typeof resolved !== 'object') return String(resolved);
     return typeof (resolved as { href?: unknown }).href === 'string' ? (resolved as { href: string }).href : '';
@@ -1882,7 +1980,7 @@ function resolveInlineTokens(value: string, data: Record<string, unknown>, conte
  * fields receive text; arrays, objects, links, booleans and numbers keep their
  * value so a repeater can loop over `{{props.items}}`.
  */
-function resolveFieldBindings(blockType: BlockType, data: Record<string, unknown>, options: Pick<RenderBlocksOptions, 'context' | 'renderVersion'>): void {
+function resolveFieldBindings(blockType: BlockType, data: Record<string, unknown>, options: Pick<RenderBlocksOptions, 'context' | 'renderVersion' | 'pageSource'>): void {
   const context = options.context;
   // Blocks that carry their own code keep their text exactly as written.
   const inlineTokens = resolveRenderVersion(options.renderVersion) >= INLINE_BINDINGS_RENDER_VERSION && !blockType.script_fields?.length;
@@ -1893,10 +1991,14 @@ function resolveFieldBindings(blockType: BlockType, data: Record<string, unknown
     if (typeof value !== 'string') continue;
     const match = value.match(withCategory ? BINDING_WITH_CATEGORY : BINDING);
     if (!match) {
-      if (inlineTokens && INLINE_BINDING_TYPES.has(field.type) && !isRawField(blockType, field)) data[field.name] = resolveInlineTokens(value, data, context, withCategory);
+      if (inlineTokens && INLINE_BINDING_TYPES.has(field.type) && !isRawField(blockType, field)) data[field.name] = resolveInlineTokens(value, data, context, withCategory, (token, resolved) => termLabelText(token, resolved, options));
       continue;
     }
     const resolved = resolveDottedToken(match[1]!, data, context);
+    if (!STRUCTURED_BINDING_TYPES.has(field.type)) {
+      const shown = termLabelText(match[1]!, resolved, options);
+      if (shown !== resolved) { data[field.name] = String(shown); continue; }
+    }
     if (STRUCTURED_BINDING_TYPES.has(field.type)) {
       data[field.name] = field.type === 'boolean' ? resolved === true
         : field.type === 'number' ? (typeof resolved === 'number' && Number.isFinite(resolved) ? resolved : undefined)
@@ -2556,6 +2658,20 @@ function mergeAttrsIntoFirstTag(
   }
 
   return html.replace(FIRST_TAG_RE, (_m2, open, _ex, close) => `${open}${existing}${close}`);
+}
+
+/**
+ * Whether a conditional block (core/show_if) shows its children. Render
+ * version 36: a block type's default condition applies, and values may be
+ * written as bindings ({{props.logo}}), as in other block fields. Rendering
+ * and route planning (findPaginatedListing) both use it.
+ */
+function conditionShows(effectiveBlock: Block, blockType: BlockType, options: Pick<RenderBlocksOptions, 'context' | 'renderVersion'>): boolean {
+  const bindings = resolveRenderVersion(options.renderVersion) >= CONDITION_BINDINGS_RENDER_VERSION;
+  const conditionData = bindings ? withFieldDefaults(blockType.schema, effectiveBlock.data ?? {}) : effectiveBlock.data ?? {};
+  let cond = String(conditionData.condition ?? '');
+  if (bindings) cond = cond.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, '$1');
+  return evaluateCondition(cond, options.context, conditionData);
 }
 
 /**
@@ -3460,6 +3576,8 @@ function listFilterValues(data: Record<string, unknown>, renderVersion: number |
  *  generation needs from a page's block tree. */
 export interface PaginatedListing {
   content_type: string;
+  /** Render version 37: every content type the list shows, when it shows several. */
+  content_types?: string[];
   per_page: number;
   sort_by?: string;
   sort_order?: 'asc' | 'desc';
@@ -3469,14 +3587,62 @@ export interface PaginatedListing {
 }
 
 /**
+ * What route planning knows of the render context a Page renders with, for
+ * lists inside composed block types (render version 37): the Page's values
+ * (`page`) and the site (`site`), which a block instance's bindings and a
+ * core/show_if condition may read, and the records lists read (`pageSource`),
+ * for derived values of the instance's page links.
+ */
+export interface PaginatedListingPlan {
+  context?: RenderContext;
+  pageSource?: RenderBlocksOptions['pageSource'];
+}
+
+/**
  * Find the first paginating collection listing in a block tree (repeater
  * or any alias that expands to one — expand_to defaults are merged under
  * the authored data, mirroring render-time alias expansion). The SSG uses
  * this to decide which /page/N/ routes a page needs; one paginated listing
  * per page is the supported shape (the first found wins, matching what the
  * renderer's pager links assume).
+ *
+ * From render version 37 a list inside a composed block type counts too,
+ * when the tree has none outside one: planned as the instance renders it,
+ * with its props substituted for `{{props.…}}` and each core/show_if inside
+ * the composition evaluated (a hidden list plans no pages), with the
+ * renderer's nesting limit and loop check. `plan` gives what those read.
+ * A list placed in the tree itself still wins, so earlier plans keep their
+ * pages, and every site on render version 36 or earlier is planned as before.
  */
 export function findPaginatedListing(
+  blocks: Block[],
+  registry: RenderBlocksOptions['registry'],
+  renderVersion?: number,
+  plan?: PaginatedListingPlan,
+): PaginatedListing | null {
+  const direct = findDirectPaginatedListing(blocks, registry, renderVersion);
+  if (direct || resolveRenderVersion(renderVersion) < COMPOSED_LIST_PAGES_RENDER_VERSION) return direct;
+  return findComposedPaginatedListing(blocks, { registry, renderVersion, context: plan?.context, pageSource: plan?.pageSource }, false);
+}
+
+/** A list's pagination for route planning, from its (expanded) data; null when it does not paginate Pages. */
+function paginatedListingFrom(data: Record<string, unknown>, renderVersion: number | undefined): PaginatedListing | null {
+  if (data.source_type !== 'pages' || typeof data.paginate !== 'number' || !(data.paginate > 0) || !data.content_type) return null;
+  const types = listedContentTypes(data, renderVersion);
+  return {
+    content_type: String(data.content_type),
+    ...(types.length > 1 ? { content_types: types } : {}),
+    per_page: Math.floor(data.paginate),
+    sort_by: typeof data.sort_by === 'string' ? data.sort_by : undefined,
+    sort_order: data.sort_order === 'asc' || data.sort_order === 'desc' ? data.sort_order : undefined,
+    filter_field: typeof data.filter_field === 'string' ? data.filter_field : undefined,
+    filter_value: typeof data.filter_value === 'string' ? data.filter_value : undefined,
+    ...(typeof data.filter_field === 'string' && data.filter_field && listFilterValues(data, renderVersion) ? { filter_values: listFilterValues(data, renderVersion) } : {}),
+  };
+}
+
+/** A paginated list placed in the tree itself, as authored (every render version). */
+function findDirectPaginatedListing(
   blocks: Block[],
   registry: RenderBlocksOptions['registry'],
   renderVersion?: number,
@@ -3488,21 +3654,48 @@ export function findPaginatedListing(
     else if (bt?.expand_to?.target === 'core/repeater') {
       data = { ...bt.expand_to.defaults, ...(b.data ?? {}) };
     }
-    if (data && data.source_type === 'pages' && typeof data.paginate === 'number' && data.paginate > 0 && data.content_type) {
-      return {
-        content_type: String(data.content_type),
-        per_page: Math.floor(data.paginate),
-        sort_by: typeof data.sort_by === 'string' ? data.sort_by : undefined,
-        sort_order: data.sort_order === 'asc' || data.sort_order === 'desc' ? data.sort_order : undefined,
-        filter_field: typeof data.filter_field === 'string' ? data.filter_field : undefined,
-        filter_value: typeof data.filter_value === 'string' ? data.filter_value : undefined,
-        ...(typeof data.filter_field === 'string' && data.filter_field && listFilterValues(data, renderVersion) ? { filter_values: listFilterValues(data, renderVersion) } : {}),
-      };
-    }
+    const listing = data ? paginatedListingFrom(data, renderVersion) : null;
+    if (listing) return listing;
     const nested =
-      (b.children && findPaginatedListing(b.children, registry, renderVersion)) ||
-      (b.slots ?? []).map((s) => findPaginatedListing(s, registry, renderVersion)).find(Boolean);
+      (b.children && findDirectPaginatedListing(b.children, registry, renderVersion)) ||
+      (b.slots ?? []).map((s) => findDirectPaginatedListing(s, registry, renderVersion)).find(Boolean);
     if (nested) return nested;
+  }
+  return null;
+}
+
+/**
+ * Render version 37: the first paginated list inside a composed block type,
+ * found as renderBlock renders the tree. Outside a composition the tree is
+ * searched as authored (as findDirectPaginatedListing does); inside one
+ * (`inside`) each block gets its route overrides, a list's settings are
+ * compiled and bound with the instance's props, and a core/show_if whose
+ * condition fails hides what it holds.
+ */
+function findComposedPaginatedListing(blocks: Block[], options: RenderBlocksOptions, inside: boolean): PaginatedListing | null {
+  for (const authored of blocks) {
+    if (!authored || typeof authored !== 'object') continue;
+    const block = inside ? applyRouteOverrides(authored, options.context?.route) : authored;
+    const expanded = expandBlockAlias(block, options.registry);
+    let found: PaginatedListing | null = null;
+    if (expanded && isComposedBlockType(expanded.blockType)) {
+      const instance = composedInstance(expanded.block, expanded.blockType, options);
+      found = instance ? findComposedPaginatedListing(instance.blocks, instance.options, true) : null;
+    } else if (inside && expanded?.blockType.container === 'conditional') {
+      if (!conditionShows(expanded.block, expanded.blockType, options)) continue;
+      found = expanded.block.children ? findComposedPaginatedListing(expanded.block.children, options, true) : null;
+    } else {
+      if (inside && expanded?.block.type === 'core/repeater') {
+        const compiled = compileResponsiveData(expanded.block, expanded.blockType, options.renderVersion);
+        resolveFieldBindings(expanded.blockType, compiled.flatData, options);
+        found = paginatedListingFrom(compiled.flatData, options.renderVersion);
+      }
+      const container = inside && expanded ? expanded.block : block;
+      found ??= (container.children && findComposedPaginatedListing(container.children, options, inside))
+        || (container.slots ?? []).map(slot => findComposedPaginatedListing(slot, options, inside)).find(Boolean)
+        || null;
+    }
+    if (found) return found;
   }
   return null;
 }
@@ -3529,6 +3722,8 @@ export function findCategoryListing(
   registry: RenderBlocksOptions['registry'],
   renderVersion?: number,
   pageId?: string,
+  /** The site's taxonomies: a list over a field linked to one plans its terms' archive pages. */
+  taxonomies?: TaxonomyIndex,
 ): CategoryListing | null {
   if (resolveRenderVersion(renderVersion) < CATEGORY_PAGES_RENDER_VERSION) return null;
   for (const b of blocks) {
@@ -3536,16 +3731,18 @@ export function findCategoryListing(
     let data: Record<string, unknown> | null = null;
     if (b.type === 'core/repeater') data = b.data ?? {};
     else if (bt?.expand_to?.target === 'core/repeater') data = { ...bt.expand_to.defaults, ...(b.data ?? {}) };
-    const settings = data && b.id ? categoryListSettings(data, renderVersion) : null;
+    const settings = data && b.id ? categoryListSettings(data, renderVersion, taxonomies) : null;
     if (data && settings) {
       const filterField = typeof data.filter_field === 'string' && data.filter_field ? data.filter_field : undefined;
       const filterValues = filterField ? listFilterValues(data, renderVersion) : undefined;
+      const types = listedContentTypes(data, renderVersion);
       return {
         block_id: b.id,
         settings,
         per_page: typeof data.paginate === 'number' && data.paginate > 0 ? Math.floor(data.paginate) : 0,
         query: {
           content_type: String(data.content_type),
+          ...(types.length > 1 ? { content_types: types } : {}),
           ids: Array.isArray(data.page_ids) && data.page_ids.length ? refIds(data.page_ids) : undefined,
           exclude_id: data.exclude_current === true && pageId ? pageId : undefined,
           sort_by: typeof data.sort_by === 'string' ? data.sort_by : undefined,
@@ -3558,8 +3755,8 @@ export function findCategoryListing(
       };
     }
     const nested =
-      (b.children && findCategoryListing(b.children, registry, renderVersion, pageId)) ||
-      (b.slots ?? []).map((s) => findCategoryListing(s, registry, renderVersion, pageId)).find(Boolean);
+      (b.children && findCategoryListing(b.children, registry, renderVersion, pageId, taxonomies)) ||
+      (b.slots ?? []).map((s) => findCategoryListing(s, registry, renderVersion, pageId, taxonomies)).find(Boolean);
     if (nested) return nested;
   }
   return null;

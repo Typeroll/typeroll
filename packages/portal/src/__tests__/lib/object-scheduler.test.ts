@@ -15,7 +15,7 @@ import { ShardedStore } from '../../lib/store/sharded-store';
 import { REPORT_ENTRY, SCHEDULED_OBJECTS, scheduledDocumentStore, type AlarmStorage, type ScheduledDocumentStore } from '../../lib/store/object-scheduler';
 import type { StoreTransport } from '../../lib/store/sql-store';
 import { putScheduledWork, workPath, type ScheduledWork } from '../../lib/scheduling/index';
-import { deliverScheduledWork } from '../../lib/scheduling/worker';
+import { WORK_LEASE_MS, WORK_LEASE_RENEW_MS, deliverScheduledWork } from '../../lib/scheduling/worker';
 import { OUTBOX_GRACE_MS, SWEEP_GRACE_MS, drainObjectOutbox, sweepScheduledObjects } from '../../lib/scheduling/sweep';
 import { CHAIN_FLOOR_MS } from '../../lib/scheduling/chain';
 import { enqueueMediaMigration } from '../../lib/publishing/media-migration-queue';
@@ -47,6 +47,8 @@ class Platform {
   readonly sharded: ShardedStore;
   failing = new Set<string>();
   deliveries = 0;
+  /** Wraps the next deliveries, e.g. to let the Worker die while one runs. */
+  intercept: ((run: () => Promise<void>) => Promise<void>) | null = null;
   private ids = 0;
 
   constructor() {
@@ -58,7 +60,11 @@ class Platform {
     if (!object) {
       const storage = fakeStorage();
       const store = scheduledDocumentStore(storage, { name, hooks: {
-        deliver: async delivery => { this.deliveries++; await deliverScheduledWork(delivery); },
+        deliver: async delivery => {
+          this.deliveries++;
+          const run = () => deliverScheduledWork(delivery);
+          await (this.intercept ? this.intercept(run) : run());
+        },
         drainOutbox: object => drainObjectOutbox(object),
       } });
       object = { storage, store };
@@ -186,6 +192,77 @@ it('converges after a crash between the commit and its delivery', async () => {
   expect((await work('a'))!.due_at).toBe(NEVER);
 });
 
+/** Let store commits started by a timer finish (setImmediate is not faked). */
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
+
+it('redelivers work whose delivery died holding its lease as soon as the lease expires', async () => {
+  // Heartbeats run only when the test advances timers; the dead attempt never does.
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  vi.setSystemTime(T0);
+  const due = T0 + 60_000;
+  await put('a', due);
+  let started!: () => void;
+  const begun = new Promise<void>(resolve => { started = resolve; });
+  // The Worker exceeds its memory limit after the work started: no release, no renewal.
+  mocks.retry.mockImplementationOnce(() => { started(); return new Promise(() => {}); });
+  platform.intercept = async run => {
+    platform.intercept = null;
+    void run();
+    await begun;
+    throw new Error('Worker exceeded memory limit');
+  };
+  await platform.runUntil(due);
+  const site = await platform.siteObject();
+  expect(mocks.retry).toHaveBeenCalledOnce();
+  expect(await work('a')).toMatchObject({ due_at: due, lease_until: due + WORK_LEASE_MS });
+  // No backoff on top: the object's alarm is the lease's expiry, about a minute away.
+  expect(WORK_LEASE_MS).toBeLessThanOrEqual(60_000);
+  expect(workDue(site)).toBe(due + WORK_LEASE_MS);
+  expect(site.storage.alarm).toBe(due + WORK_LEASE_MS);
+  await platform.runUntil(due + WORK_LEASE_MS - 1);
+  expect(mocks.retry).toHaveBeenCalledOnce();
+  await platform.runUntil(due + WORK_LEASE_MS);
+  expect(mocks.retry).toHaveBeenCalledTimes(2);
+  expect(await work('a')).toMatchObject({ due_at: NEVER, lease_until: 0, lease_owner: null });
+});
+
+it('keeps the lease of a running delivery through renewals, long past the first lease', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  vi.setSystemTime(T0);
+  const due = T0 + 60_000;
+  await put('a', due);
+  // Drain the index report first, so the alarm follows only the work.
+  await platform.runUntil(due - 1);
+  let started!: () => void, finish!: (next: null) => void;
+  const begun = new Promise<void>(resolve => { started = resolve; });
+  mocks.retry.mockImplementationOnce(() => { started(); return new Promise(resolve => { finish = resolve; }); });
+  const site = await platform.siteObject();
+  vi.setSystemTime(due);
+  const alarm = site.store.alarm();
+  await begun;
+  expect((await work('a'))!.lease_until).toBe(due + WORK_LEASE_MS);
+  for (let beat = 1; beat <= 6; beat++) {
+    await vi.advanceTimersByTimeAsync(WORK_LEASE_RENEW_MS);
+    await settle();
+    const now = due + beat * WORK_LEASE_RENEW_MS;
+    expect((await work('a'))!.lease_until).toBe(now + WORK_LEASE_MS);
+    expect(site.storage.alarm).toBe(now + WORK_LEASE_MS);
+  }
+  // Two minutes in, past the first lease: a second delivery is refused and takes nothing over.
+  const held = (await work('a'))!;
+  await expect(deliverScheduledWork({ object: await platform.sharded.shardName(SITE), id: workPath(source('a'), 'form_webhook_retry').split('/').pop()!, generation: held.generation }))
+    .rejects.toThrow('Scheduled work is already running');
+  expect((await work('a'))!.lease_owner).toBe(held.lease_owner);
+  finish(null);
+  await alarm;
+  expect(mocks.retry).toHaveBeenCalledOnce();
+  expect(await work('a')).toMatchObject({ due_at: NEVER, lease_until: 0, lease_owner: null });
+  // The heartbeat stopped with the work.
+  await vi.advanceTimersByTimeAsync(5 * WORK_LEASE_RENEW_MS);
+  await settle();
+  expect(await work('a')).toMatchObject({ lease_until: 0, lease_owner: null });
+});
+
 it('recovers work whose schedule and alarm were lost, through the sweep', async () => {
   await put('a', T0 + 3_600_000);
   await platform.runUntil(T0 + OUTBOX_GRACE_MS);
@@ -248,4 +325,32 @@ it('keeps a stuck media preparation chain bounded over an hour of alarms', async
   expect(runs).toBeGreaterThan(600);
   expect(runs).toBeLessThanOrEqual(3_600_000 / CHAIN_FLOOR_MS + 1);
   expect(platform.deliveries).toBeLessThanOrEqual(runs + 1);
+});
+
+it('redelivers a media chain delivery whose Worker died while it ran, from the alarm', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  vi.setSystemTime(T0);
+  let started!: () => void;
+  const begun = new Promise<void>(resolve => { started = resolve; });
+  // The first run never finishes: the Worker exceeds its memory limit once it started.
+  mocks.media.mockImplementationOnce(() => { started(); return new Promise(() => {}); }).mockResolvedValue(null);
+  platform.intercept = async run => {
+    platform.intercept = null;
+    void run();
+    await begun;
+    throw new Error('Worker exceeded memory limit');
+  };
+  await enqueueMediaMigration('o');
+  await platform.runUntil(T0);
+  expect(mocks.media).toHaveBeenCalledOnce();
+  // No new request arrives: the object's alarm alone runs the chain again, about a minute later.
+  await platform.runUntil(T0 + 2 * 60_000);
+  expect(mocks.media).toHaveBeenCalledTimes(2);
+  const org = platform.object('org:o').store;
+  const pending = org.list('scheduled_work').map(doc => doc.data as ScheduledWork).filter(item => item.kind === 'media_chain');
+  expect(pending.map(item => item.due_at)).toEqual([NEVER]);
+  // The chain is idle again: a later request starts a new delivery at once.
+  await enqueueMediaMigration('o');
+  await platform.runUntil(Date.now() + CHAIN_FLOOR_MS);
+  expect(mocks.media).toHaveBeenCalledTimes(3);
 });

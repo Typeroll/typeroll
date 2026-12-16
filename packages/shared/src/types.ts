@@ -474,6 +474,12 @@ export interface Site {
 // ─── Site Settings ───────────────────────────────────────────────────────
 
 export interface SiteSettings {
+  /**
+   * The site's taxonomies (render version 37): categories and tags that the
+   * choice fields of several content types link to. Written only by the
+   * taxonomy endpoints and tools, never by a settings save.
+   */
+  taxonomies?: import('./taxonomy-terms.js').SiteTaxonomy[];
   /** Site-specific agent guidance; read live, never an authorization grant. */
   agent_instructions?: string;
   /** Public Extension settings follow the site version; secrets and grants remain site-wide. */
@@ -1338,6 +1344,14 @@ export interface FieldDefinition {
   /** Human-readable labels for `options`, matched by index. Stored values
    * remain the corresponding option so labels can be localized safely. */
   option_labels?: string[];
+  /**
+   * Content type `select` and `multiselect` fields (render version 37): the
+   * id of the site taxonomy (`SiteSettings.taxonomies`) whose terms the
+   * field's values are. `options` and `option_labels` then mirror the terms.
+   * Linked and unlinked with the taxonomy endpoints and tools
+   * (taxonomy-terms.ts), which keep the mirror current.
+   */
+  taxonomy?: string;
   fields?: FieldDefinition[];
   /** Help text shown under the field in the editor. */
   help?: string;
@@ -2227,6 +2241,18 @@ export interface BuildDiagnostic {
   lines: string[];
 }
 
+/** How a failed publication is resumed without a build (DeployJob.failure.retry). */
+export interface DeployFailureRetry {
+  without_build: true;
+  /** The MCP tool, e.g. retry_publication_upload or retry_deploy_verification. */
+  action: string;
+  /** The REST call, e.g. `POST /api/v1/sites/{site_id}/deploy`, and its JSON body. */
+  rest: string;
+  body: Record<string, string>;
+  /** What the retry does again, e.g. upload (the retained built site) or verification. */
+  scope: 'upload' | 'verification';
+}
+
 export interface DeployJob {
   /** A publication queued behind the same site/version; never a worker outage. */
   waiting_for_job_id?: string | null;
@@ -2277,7 +2303,12 @@ export interface DeployJob {
      * it is in, and their total. From the build's validation report or a dry run's source checks. See portal validation-issues.ts.
      */
     validation_issues?: Array<{ code: string; message: string; page_id: string | null; path: string; block_id: string | null; block_type: string | null; field: string | null }>;
-    validation_issues_total?: number };
+    validation_issues_total?: number;
+    /**
+     * Present when this failure can be resumed without building the site again: the MCP tool and the
+     * REST call that do it, with the body to send. Absent means a new publication is needed.
+     */
+    retry?: DeployFailureRetry };
   /** The static candidate was verified, but Pages still serves removed public URLs from its regional cache. */
   pages_cache_retention?: Array<{ origin: string; route: string; cf_ray: string | null; checked_at: string;
     expected_status: 404; actual_status: 200; uncached_status: 404; response_headers: Record<string, string | number> }>;
@@ -2296,6 +2327,29 @@ export interface DeployJob {
   link_warnings?: Array<{ code: string; message: string; href: string; from: string; page_id: string | null; page_title: string | null; path: string | null;
     block_id: string | null; block_type: string | null; field: string | null }>;
   link_warnings_total?: number;
+  /**
+   * What the pre-build link check read, recorded when it passed (from Core 0.3.132): the links it checked in the
+   * version content, the distinct internal targets, the addresses it planned and the warnings it found. Absent on
+   * older jobs and when no link check ran (a domain change republishes the last publication).
+   */
+  link_check?: { checked_at: string; checked_links: number; unique_internal_links: number; routes: number; errors: number; warnings: number };
+  /** When the build engine's result (render, validation and build reports) was recorded on the job. */
+  build_receipt_at?: string;
+  /**
+   * The built site's file list as the publication recorded it before the upload (from Core 0.3.132): counts, and
+   * how it differs from the previous publication of the same version. `list_published_files` lists the files.
+   */
+  published_files?: PublishedFilesSummary;
+  /**
+   * Pages whose built HTML differs from the previous publication of the same version, at most 200 (from Core 0.3.132).
+   * `compared: false` when there was no previous file list to compare with (a first publication).
+   */
+  changed_pages?: ChangedPagesRecord;
+  /**
+   * Byte checks of the published files at an address, once each completed: the address, how many files were requested
+   * and compared, and when. `scope` is `candidate` (the exact deployment before it goes live) or `public`.
+   */
+  static_verifications?: Array<{ origin: string; scope: 'candidate' | 'public'; checked: number; checked_at: string }>;
   /**
    * Whether this publication sends compressed HTML on its website host. `enabled`: Typeroll's Configuration Rule
    * (`response_body_buffering: "none"`) was read back in the host's zone and the publication drops `no-transform` for
@@ -2350,6 +2404,46 @@ export interface DeployJob {
   cost?: DeployCost;
   /** Public, non-secret evidence used to verify the exact uploaded files. */
   availability?: DeploymentAvailability;
+}
+
+/** Counts of a publication's built files (DeployJob.published_files). */
+export interface PublishedFilesSummary {
+  format: 1;
+  recorded_at: string;
+  /** HTML pages of the build. */
+  pages: number;
+  /** Every other file: media variants, styles, scripts, feeds, the publication marker. */
+  files: number;
+  /** Sum of the file sizes; null when an older build engine did not report every size. */
+  bytes: number | null;
+  /** Old addresses answered by a redirect to a published file (checked like the file itself). */
+  file_redirects: number;
+  /** Rules in the deployment's `_redirects` file. */
+  redirect_rules: number;
+  /** Addresses of the previous publication this one no longer serves (each must answer 404). */
+  removed: number;
+  previous_publication_id: string | null;
+  /**
+   * Entries (new or changed files, redirects and removals; every entry when nothing could be reused) the build engine
+   * compares byte for byte at the exact deployment before it goes live. Null for an engine without that check.
+   */
+  candidate_checks: number | null;
+  /** Files compared again at the public address after the switch (at most 16, always the publication marker and the home page). */
+  public_probes: number | null;
+  /** Against the previous publication's file list; null without one. */
+  changes: { added_pages: number; changed_pages: number; removed_pages: number; added_files: number; changed_files: number; removed_files: number } | null;
+}
+
+/** Pages whose published HTML changed since the previous publication (DeployJob.changed_pages). */
+export interface ChangedPagesRecord {
+  compared: boolean;
+  previous_publication_id: string | null;
+  total: number;
+  added: number;
+  changed: number;
+  removed: number;
+  pages: Array<{ path: string; change: 'added' | 'changed' | 'removed' }>;
+  truncated: boolean;
 }
 
 /** Who built a step: a local build agent, or the Organization's Cloudflare or GitHub engine. */

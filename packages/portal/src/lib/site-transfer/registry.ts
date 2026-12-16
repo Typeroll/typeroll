@@ -85,6 +85,8 @@ export const SITE_COLLECTIONS: Readonly<Record<string, SiteCollectionHandling>> 
   publishing_build_slots: 'source',
   domain_cutovers: 'source',
   previous_host_repairs: 'source',
+  // What the source's hosting account last served; the target's first publication checks every rule.
+  bulk_redirect_receipts: 'source',
   // Moves between the source's own Hosting Groups; a transfer waits while one is open, and closed ones stay.
   hosting_migrations: 'source',
   live_files: 'source',

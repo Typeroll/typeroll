@@ -124,8 +124,12 @@ export function encodeArtifact(identity, files) {
   return Buffer.concat([ARTIFACT_MAGIC, length, manifest, ...entries.map(([, bytes]) => bytes)], size);
 }
 
-/** Validate bytes independently before deployment; a matching marker alone is insufficient. */
-export function decodeArtifact(bytes, expectedIdentity, expectedHash) {
+/**
+ * Validate bytes independently before deployment; a matching marker alone is insufficient.
+ * `marker: false` reads one part of a retained upload artifact, which holds the marker only
+ * when that part carries it; the artifact's index binds every part to the publication.
+ */
+export function decodeArtifact(bytes, expectedIdentity, expectedHash, { marker: requireMarker = true } = {}) {
   assertBuildIdentity(expectedIdentity);
   if (bytes.length > MAX_ARTIFACT_BYTES || !hash(expectedHash) || sha256(bytes) !== expectedHash) throw Error('Static artifact integrity mismatch');
   const binary = bytes.subarray(0, ARTIFACT_MAGIC.length).equals(ARTIFACT_MAGIC);
@@ -158,6 +162,7 @@ export function decodeArtifact(bytes, expectedIdentity, expectedHash) {
     files[entry.name] = data;
   }
   if (binary && offset !== bytes.length) throw Error('Static artifact integrity mismatch');
+  if (!requireMarker && !files['.well-known/typeroll/publication.json']) return files;
   const marker = JSON.parse(files['.well-known/typeroll/publication.json']?.toString('utf8') ?? 'null');
   if (marker?.id !== expectedIdentity.publication_id) throw Error('Static publication marker mismatch');
   return files;

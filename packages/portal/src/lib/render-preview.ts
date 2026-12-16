@@ -27,6 +27,7 @@ import type {
 } from '@typeroll/shared';
 import { isDemoSite, markPlannedLinks, withPlannedLinksScript } from '@typeroll/shared';
 import { plannedLinkTarget, siteRouteIndex } from './internal-link-check';
+import { archiveHostsFrom } from './taxonomy-archives';
 import { vstore } from './version-store';
 import { siteSnippets } from './publishing/publication-snippets';
 import {
@@ -45,6 +46,17 @@ import {
   siteTimeZone,
   composePageWithTemplate,
   findCategoryListing,
+  findPaginatedListing,
+  categoryCurrent,
+  categoryPageMetadata,
+  categoryTermBlocks,
+  categoryUrl,
+  categoryValues,
+  planCategoryRoutes,
+  termArchiveRoute,
+  siteTaxonomies,
+  archivePageTitle,
+  rendersArchivePageSeo,
   defaultSiteSettings,
   resolveRenderVersion,
   languageDirection,
@@ -63,6 +75,7 @@ import {
   withCookieFooterLink,
   settingsForLanguage,
   createPageSource,
+  inlineGlobalBlocks,
   DEFAULT_CONTENT_TYPE,
   contentPagePath,
   resolveContentPage,
@@ -170,6 +183,18 @@ export interface PreviewOptions {
   /** Render with this platform render version instead of the site's own,
    *  to preview an upgrade before saving it. */
   renderVersion?: number;
+  /** Render page N (2 and on) of the page's paginated list, as its /page/N/
+   *  route is published. The page renders nothing (null) when its build
+   *  would not generate that numbered page. */
+  pageNum?: number;
+  /**
+   * Render version 37: render the page as the archive page of this taxonomy
+   * term (page N of it), as the build generates it from the page's list over
+   * a field linked to the taxonomy: the term's heading, intro and own blocks.
+   * The page renders nothing (null) when its list does not make that
+   * archive page.
+   */
+  categoryTerm?: { taxonomy: string; term_id: string; page: number };
   /** App-derived data for this version, computed as its next publication
    *  would (lib/publishing/preview-derivation). `dataUrl` serves the dataset
    *  as {{site.derived_data_url}}. Absent: derived listings render empty. */
@@ -289,7 +314,7 @@ async function renderPreviewDocument(
 
   // Pre-load collection items so collection-backed repeaters work in
   // preview the same way they do at build time.
-  const pageSource = createPageSource(contentTypes, previewPages, settings.trailing_slash ?? 'always', { includeDrafts: opts.draftsInLists === true });
+  const pageSource = createPageSource(contentTypes, previewPages, settings.trailing_slash ?? 'always', { includeDrafts: opts.draftsInLists === true, taxonomies: siteTaxonomies(settings) });
   // Site menus for Navigation links blocks that show one (render version 15).
   const menuSource = { menus };
   // The version's site fields: values as {{site.fields.*}}, definitions for core/site_field formats.
@@ -307,10 +332,16 @@ async function renderPreviewDocument(
     const type = contentTypes.find(type => type.id === (candidate.content_type ?? 'page')) ?? DEFAULT_CONTENT_TYPE;
     return resolveContentPage(candidate, type) ?? candidate;
   });
-  const breadcrumbs = pageBreadcrumbs(page, breadcrumbPages, settings.trailing_slash ?? 'always', contentType);
+  // The address being previewed when it is not the page's own (a term archive
+  // or a numbered page): the static build's canonical is the route's pathname.
+  let routePathname: string | undefined;
+  let breadcrumbs = pageBreadcrumbs(page, breadcrumbPages, settings.trailing_slash ?? 'always', contentType);
   // The page's identity, as [...slug].astro builds it: <body data-route> and
   // the route its blocks' route_overrides apply on come from the same input.
-  const identityInput = { page, defaultContentType: 'page' };
+  // A numbered page exists only for a block-mode page with a paginated list (checked below).
+  const pageNum = opts.pageNum && opts.pageNum > 1 ? Math.floor(opts.pageNum) : undefined;
+  if (pageNum && page.content_mode !== 'blocks') return null;
+  const identityInput = { page, defaultContentType: 'page', ...(pageNum ? { pageNum } : {}) };
   const renderCtx: RenderContext = {
     route: routeKind(identityInput),
     content_type: { ...contentType, ...pageNavigation(page, contentType, previewPages, settings.trailing_slash) },
@@ -327,14 +358,13 @@ async function renderPreviewDocument(
       derived: opts.derived.sources,
       derivedSource: (query: Parameters<typeof queryDerivedSource>[1]) => queryDerivedSource(opts.derived!.sources, query),
     } : {}),
-    // Paginating listings render their first slice in the preview; the
-    // pager appears but its /page/N/ links only exist on the deployed
-    // site (route generation is the SSG's job).
+    // Paginating listings render their first slice, or with pageNum the
+    // numbered page the build generates (/page/N/, checked below).
     pagination: (() => {
       const slug = String((page as { slug?: string }).slug ?? '');
       const path = String((page as { path?: string }).path ?? '') || (slug ? `/${slug}` : '/');
       return {
-        current: 1,
+        current: pageNum ?? 1,
         base_url: path.endsWith('/') ? path : `${path}/`,
         trailing_slash: settings.trailing_slash ?? 'always',
       };
@@ -386,9 +416,43 @@ async function renderPreviewDocument(
     const pageBlocks = countBlockH1s(templateBlocks) ? demoteBodyH1s(page.blocks ?? []) : page.blocks ?? [];
     renderCtx.page = { ...renderCtx.page, blocks: pageBlocks };
     // Render version 37: the list with category pages links to them, as on the
-    // published list page (the build generates those pages).
-    const categoryListing = findCategoryListing(templateBlocks.length ? composePageWithTemplate(templateBlocks, pageBlocks) : pageBlocks, blockRegistry, renderVersion, page.id);
+    // published list page (the build generates those pages), also from a global block the page shows.
+    const composedBlocks = templateBlocks.length ? composePageWithTemplate(templateBlocks, pageBlocks) : pageBlocks;
+    const shownBlocks = inlineGlobalBlocks(composedBlocks, globalBlockSource);
+    const categoryListing = findCategoryListing(shownBlocks, blockRegistry, renderVersion, page.id, pageSource.taxonomy);
     if (categoryListing && renderCtx.pagination) renderCtx.category = { block_id: categoryListing.block_id, listing_url: renderCtx.pagination.base_url };
+    // A term's archive page: the list Page showing the term, titled by it (site-template routes.ts).
+    if (opts.categoryTerm) {
+      const term = opts.categoryTerm;
+      const settingsOfList = categoryListing?.settings;
+      if (!categoryListing || !renderCtx.category || settingsOfList?.taxonomy?.id !== term.taxonomy) return null;
+      const { values } = categoryValues(pageSource(categoryListing.query), settingsOfList, pageSource);
+      const route = planCategoryRoutes('', settingsOfList, values.filter(value => value.value === term.term_id), categoryListing.per_page).find(candidate => candidate.page === term.page);
+      if (!route) return null;
+      renderCtx.category = { ...renderCtx.category, current: categoryCurrent(route) };
+      const metadata = categoryPageMetadata(page, renderCtx.category);
+      // As published: the term's own address is canonical, and an empty term is noindex (site-template routes.ts).
+      page = { ...page, ...metadata, ...(rendersArchivePageSeo(renderVersion) ? { canonical_url: undefined, ...(route.count === 0 ? { noindex: true } : {}) } : {}) };
+      // As published: the list Page's trail, then the term as the current item.
+      breadcrumbs = [...breadcrumbs.map(crumb => ({ ...crumb, current: false })),
+        { label: route.label, href: categoryUrl(settingsOfList, renderCtx.category.listing_url, route.slug, 1, settings.trailing_slash ?? 'always'), current: true }];
+      renderCtx.page = { ...renderCtx.page, ...metadata, breadcrumbs };
+      routePathname = categoryUrl(settingsOfList, renderCtx.category.listing_url, route.slug, term.page, settings.trailing_slash ?? 'always');
+    }
+    // A numbered page exists when the build plans it (site-template routes.ts):
+    // the page's paginated list, also one inside a custom block type from
+    // render version 37, and as many pages as its records fill.
+    if (pageNum) {
+      const plan = { context: renderCtx, pageSource };
+      const listing = findPaginatedListing(composedBlocks, blockRegistry, renderVersion, plan)
+        ?? (categoryListing && categoryListing.per_page > 0 && shownBlocks !== composedBlocks ? findPaginatedListing(shownBlocks, blockRegistry, renderVersion, plan) : null);
+      const total = listing ? pageSource({
+        content_type: listing.content_type, ...(listing.content_types ? { content_types: listing.content_types } : {}), sort_by: listing.sort_by, sort_order: listing.sort_order,
+        filter_field: listing.filter_field, filter_value: listing.filter_value, filter_values: listing.filter_values,
+      }).length : 0;
+      if (!listing || pageNum > Math.ceil(total / listing.per_page)) return null;
+      routePathname = applyTrailingSlash(`/${[pagePathSegment(page), 'page', String(pageNum)].filter(Boolean).join('/')}`, settings.trailing_slash ?? 'always');
+    }
     // Normalize before deriving the outline so demoted headings retain TOC links.
     renderCtx.page = { ...renderCtx.page, ...pageBodyContext(normalizePageH1s(sanitizeBody(renderBlocks(pageBlocks, {
       registry: blockRegistry, context: renderCtx, pageSource, menuSource, ...siteFieldOptions, formSource, onMissingType, renderVersion, globalBlockSource,
@@ -411,7 +475,8 @@ async function renderPreviewDocument(
       renderVersion,
       globalBlockSource,
     }), settings.iframe_allowed_hosts));
-    assetBlocks.push(...effectiveBlocks);
+    // Render version 37: a term's own blocks on its archive page.
+    assetBlocks.push(...effectiveBlocks, ...categoryTermBlocks(renderCtx.category));
     blocksBody = true;
   }
 
@@ -483,6 +548,7 @@ async function renderPreviewDocument(
   const scriptLayout = (html: string) => opts.allowScripts === true ? html : withScriptEnhancedLayout(html);
   const documentHtml = buildHtml({
     page,
+    archivePage: pageNum ?? (opts.categoryTerm && opts.categoryTerm.page > 1 ? opts.categoryTerm.page : undefined),
     versionId,
     settings,
     fonts,
@@ -509,7 +575,7 @@ async function renderPreviewDocument(
     bodyAttributes: pageIdentityAttributes(identityInput),
     seoHead: (() => {
       if (!seoBase) return '';
-      const pathname = applyTrailingSlash('/' + pagePathSegment(page), settings.trailing_slash ?? 'always');
+      const pathname = routePathname ?? applyTrailingSlash('/' + pagePathSegment(page), settings.trailing_slash ?? 'always');
       const canonical = page.canonical_url || new URL(pathname, seoBase).href;
       const social = socialMetadata(page, settings, contentType, new URL(pathname, seoBase).href);
       const tags = Object.entries({ 'og:type': social.type, 'og:title': social.title, 'og:description': social.description, 'og:locale': social.locale,
@@ -525,7 +591,8 @@ async function renderPreviewDocument(
     banner: opts.showBanner ? {
       versionId,
       pageStatus: page.status,
-      pageSlug: page.slug,
+      // The address being previewed: a term archive or numbered page shows its own, not the list Page's.
+      path: routePathname ?? applyTrailingSlash('/' + pagePathSegment(page), settings.trailing_slash ?? 'always'),
       liveUrl: opts.liveBase && (page.status === 'published' || page.status === 'unlisted') && isContentDeployed(opts.deployedVersion ?? null, page) ? joinUrl(opts.liveBase, pagePathSegment(page)) : null,
       editorUrl: `/app/sites/${siteId}/pages/${page.id}`,
     } : null,
@@ -599,7 +666,7 @@ export async function renderBlockTypePreview(
   const globalBlockSource = globalBlockSourceFromPartials(partials.filter(p => p.kind === 'free'));
   const contentTypes = await vstore.contentTypes(orgId, siteId, versionId);
   const pages = await vstore.pages(orgId, siteId, versionId);
-  const pageSource = createPageSource(contentTypes, pages, settings.trailing_slash ?? 'always');
+  const pageSource = createPageSource(contentTypes, pages, settings.trailing_slash ?? 'always', { taxonomies: siteTaxonomies(settings) });
   const menuSource = { menus: await vstore.menus(orgId, siteId, versionId) };
   const siteFields = await vstore.siteFields(orgId, siteId, versionId);
   const live = await previewLiveContent(orgId, siteId);
@@ -672,6 +739,40 @@ async function renderPreviewBySlugUncached(
     : pages.find((p) => norm(p.path !== undefined ? p.path : p.slug) === slugPath);
   if (pageMatch) return renderPreview(orgId, siteId, pageMatch.id, versionId, opts, { pages: loadedPages, types: loadedTypes });
 
+  // A numbered page of a paginated list (/<page>/page/N/, N from 2), as the
+  // build generates it. renderPreview answers null when the build would not.
+  const numbered = /^(?:(.*)\/)?page\/([1-9]\d{0,5})$/.exec(slugPath);
+  if (numbered && Number(numbered[2]) >= 2) {
+    const base = numbered[1] ?? '';
+    const listPage = base === ''
+      ? pages.find((p) => ['', 'home', 'index'].includes(norm(p.path !== undefined ? p.path : p.slug)))
+      : pages.find((p) => norm(p.path !== undefined ? p.path : p.slug) === base);
+    if (listPage) return renderPreview(orgId, siteId, listPage.id, versionId, { ...opts, pageNum: Number(numbered[2]) }, { pages: loadedPages, types: loadedTypes });
+  }
+
+  // Render version 37: a taxonomy term's archive page (/topics/{term}/ and
+  // its /page/N/) is the first published list Page over a field linked to the
+  // taxonomy, showing the term, as the build plans it (site-template routes.ts).
+  const settings = await vstore.settings(orgId, siteId, versionId);
+  const archive = termArchiveFor(siteTaxonomies(settings), slugPath);
+  if (archive) {
+    const [templates, partials, blockTypes] = await Promise.all([
+      vstore.pageTemplates(orgId, siteId, versionId), vstore.partials(orgId, siteId, versionId), vstore.blockTypes(orgId, siteId, versionId),
+    ]);
+    const host = archiveHostsFrom({ pages: loadedPages, types: loadedTypes, templates, partials, blockTypes, settings, renderVersion: opts.renderVersion }).get(archive.taxonomy);
+    if (host) return renderPreview(orgId, siteId, host.page.id, versionId, { ...opts, categoryTerm: archive }, { pages: loadedPages, types: loadedTypes });
+  }
+  return null;
+}
+
+/** The taxonomy term whose archive address (or one of its numbered pages) a path is. */
+function termArchiveFor(taxonomies: ReadonlyArray<import('@typeroll/shared').SiteTaxonomy>, slugPath: string): NonNullable<PreviewOptions['categoryTerm']> | null {
+  const numbered = /^(.*)\/page\/([1-9]\d{0,5})$/.exec(slugPath);
+  for (const taxonomy of taxonomies) for (const term of taxonomy.terms) {
+    const route = termArchiveRoute(taxonomy, term.slug);
+    const page = route === slugPath ? 1 : numbered && numbered[1] === route && Number(numbered[2]) >= 2 ? Number(numbered[2]) : 0;
+    if (page) return { taxonomy: taxonomy.id, term_id: term.id, page };
+  }
   return null;
 }
 
@@ -685,7 +786,8 @@ function joinUrl(base: string, slug: string): string {
 interface BannerArgs {
   versionId: string;
   pageStatus: Page['status'];
-  pageSlug: string;
+  /** The previewed address, such as /topics/sport/page/2/. */
+  path: string;
   liveUrl: string | null;
   editorUrl: string | null;
 }
@@ -695,8 +797,8 @@ interface BannerArgs {
  * preview drifts from the live site (an agent setting default_seo_suffix and
  * checking the preview would conclude the setting is broken).
  */
-function composePageTitle(page: Page, settings: SiteSettings): string {
-  const base = page.seo_title || page.title;
+function composePageTitle(page: Page, settings: SiteSettings, archivePage?: number): string {
+  const base = archivePageTitle(page.seo_title || page.title, archivePage, page.language || settings.language, settings.render_version);
   if (!settings.default_seo_suffix || page.append_seo_suffix === false) return base;
   return base.endsWith(settings.default_seo_suffix) ? base : `${base}${settings.default_seo_suffix}`;
 }
@@ -735,6 +837,8 @@ function buildHtml(args: {
   banner: BannerArgs | null;
   /** The page's identity contract on `<body>`, the same attributes the published build writes. */
   bodyAttributes?: Record<string, string>;
+  /** A numbered archive page (/page/N/): from render version 37 titled with its number and without a meta description, as published. */
+  archivePage?: number;
 }): string {
   const { page, settings, headerHtml, footerHtml, bodyHtml, blocksBody, blockCss, blockJs, allowScripts, editorCanvasId, editorCanvasParentOrigin, editorCanvasInteractive, extensionRuntime, editorExtensionRuntime, hideExtensionPlaceholders, previewNavigationBridge, embedHelp, cookieConsentHtml, consentPreset, robotsBlocked, banner } = args;
   const direction = languageDirection(page.language || settings.language || 'en');
@@ -743,6 +847,7 @@ function buildHtml(args: {
   const renderVersion = resolveRenderVersion(settings.render_version);
   const layered = usesCascadeLayers(renderVersion);
   const robots = pageRobots(page, settings, robotsBlocked);
+  const numberedPage = args.archivePage && args.archivePage > 1 && rendersArchivePageSeo(settings.render_version) ? args.archivePage : undefined;
 
   // Head CSS mirrors the published page (site-template BaseLayout): theme
   // tokens, content well, webfont fallback, block CSS, site and page CSS, then
@@ -754,8 +859,8 @@ function buildHtml(args: {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>${escapeHtml(composePageTitle(page, settings))}</title>
-<meta name="description" content="${escapeAttr(page.seo_description || settings.default_meta_description || settings.tagline || '')}" />
+<title>${escapeHtml(composePageTitle(page, settings, numberedPage))}</title>
+${numberedPage ? '' : `<meta name="description" content="${escapeAttr(page.seo_description || settings.default_meta_description || settings.tagline || '')}" />`}
 <meta name="robots" content="${robots}" />
 ${args.seoHead ?? ''}
 ${settings.favicon ? `<link rel="icon" href="${escapeAttr(settings.favicon)}" />` : ''}
@@ -851,7 +956,7 @@ function renderBanner(b: BannerArgs): string {
   return `<div class="tr-banner" role="status">
     <span class="tr-banner__pip" aria-hidden></span>
     <span>Preview</span>
-    <span class="tr-banner__meta">/${escapeHtml(b.pageSlug)} · ${escapeHtml(b.pageStatus)} · ${escapeHtml(versionLabel)}</span>
+    <span class="tr-banner__meta">${escapeHtml(b.path)} · ${escapeHtml(b.pageStatus)} · ${escapeHtml(versionLabel)}</span>
     <span class="tr-banner__spacer"></span>
     <span class="tr-banner__meta">Drafts and unpublished edits visible${live}</span>
     ${editor}

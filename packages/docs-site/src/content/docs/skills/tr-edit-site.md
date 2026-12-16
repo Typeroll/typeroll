@@ -117,6 +117,22 @@ reported cause. After switching an app's version (for example
 live pages keep the version they were published with until the next
 publication.
 
+**After a publication: read the receipt, do not crawl.** A succeeded
+`get_deploy_status` carries `publication_receipt`: what Typeroll already
+verified, with count, result and time for pages built, internal links, the
+published files, every media file at its public address and redirects. Do not
+check those again by requesting the live site. No mass requests against
+published addresses: no crawls, no request for every page, image or `srcset`
+address, no parallel fetchers. Stay within `publication_receipt.request_policy`
+(at most 2 requests at a time, 1 per second and 100 in total per review).
+Review what the receipt leaves to you (`remaining_checks`: visual review,
+content correctness, external links, a redirect sample) on its sample sizes,
+starting with `changed_pages`. To confirm that every file arrived, use
+`list_published_files` (size and SHA-256 of every file, `changed_only: true`
+for what changed); it reads the recorded list, not the site. A check with
+status `not_checked` or `not_recorded` has no result: check that part on a
+small sample, never by crawling.
+
 From Core 0.3.55, a succeeded job can have `pages_cache_retention` and a cache
 warning: the exact static candidate passed, but a removed public URL still
 served cached content while an uncached request returned 404. Report that
@@ -171,7 +187,11 @@ consent. Only a tag the Integrations catalog lacks goes in
 unless the user says otherwise); changing a page's `path` creates one on save.
 Place forms with a `core/form` block or `<x-form id="…" />`, never a
 hand-written `<form>` (`tr-forms`). Lists of articles are a `core/page_list`
-block, never hand-written HTML (`tr-blog`).
+block, never hand-written HTML (`tr-blog`). A new, renamed or re-addressed
+category of a taxonomy (`list_taxonomies`) is one call:
+`create_taxonomy_term` or `update_taxonomy_term` (a new slug writes its
+redirects); its archive page, links and menu follow at the next publication.
+Do not edit the field's choices, `item_links` or menu links by hand.
 
 **Structured data.** For an FAQ, recipe or event page use `add_faq_schema`,
 `add_recipe_schema` or `add_event_schema` instead of hand-writing `json_ld`;

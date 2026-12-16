@@ -72,3 +72,16 @@ it('recovers a saved dataset probe only with a verified replacement and a fresh 
   fixture.full = null;
   await expect(verifyStaticBatch('org', jobPath, 'missing-evidence', origin, true)).rejects.toThrow('missing manifest');
 });
+
+it('records each completed byte check on the job once per address and scope, for the publication receipt', async () => {
+  fixture.checks = [marker];
+  expect(await verifyStaticBatch('org', jobPath, 'checks', origin, true, true)).toBe(true);
+  expect(await verifyStaticBatch('org', jobPath, 'checks', 'https://abc.project.pages.dev', true)).toBe(true);
+  // A replayed checkpoint records the same entry, not a second one.
+  expect(await verifyStaticBatch('org', jobPath, 'checks', origin, true, true)).toBe(true);
+  const job = await getStore().getDoc<any>(jobPath);
+  expect(job.static_verifications).toEqual([
+    { origin: 'https://abc.project.pages.dev', scope: 'candidate', checked: 1, checked_at: expect.any(String) },
+    { origin, scope: 'public', checked: 1, checked_at: expect.any(String) },
+  ]);
+});

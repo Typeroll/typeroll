@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import type { APIRequestContext, Page } from '@playwright/test';
+import type { APIRequestContext, Cookie, Page } from '@playwright/test';
 import { detectSignInFlow, signInThroughProvider } from '../../../../../scripts/lib/e2e-sign-in.mjs';
 
 export type CorePersona = 'owner' | 'editor' | 'viewer' | 'outsider' | 'pending' | 'site_editor' | 'site_guest';
@@ -51,9 +51,36 @@ export interface AuthenticateOptions {
   /** false creates the same persona with an unconfirmed email address
    *  ("Check your email" state). Local E2E sessions only. */
   emailVerified?: boolean;
+  /**
+   * Remote targets: open this Organization when the persona works in it, otherwise the persona's own fixture
+   * Organization. Where an external access provider decides access there are no Site shares: a persona that
+   * reaches a Site through a share elsewhere is a member of the Site's Organization there.
+   */
+  organization?: string;
 }
 
-export async function authenticatePersona(page: Page, persona: CorePersona, { emailVerified = true }: AuthenticateOptions = {}): Promise<void> {
+/**
+ * Provider sign-in sessions of this run, per persona: the portal's cookies and the account they belong to. A
+ * provider may limit sign-ins per address, and a run signs the same personas in from one machine many times, so
+ * each persona signs in there once and later tests reuse its session while the portal still accepts it.
+ */
+const providerSessions = new Map<CorePersona, { cookies: Cookie[]; userId: string }>();
+
+async function reuseProviderSession(page: Page, persona: CorePersona, portalOrigin: string): Promise<boolean> {
+  const saved = providerSessions.get(persona);
+  if (!saved) return false;
+  await page.context().clearCookies();
+  await page.context().addCookies(saved.cookies);
+  const response = await page.request.get(`${portalOrigin}/api/auth/get-session`, { maxRedirects: 0 }).catch(() => null);
+  const session = response?.status() === 200 ? await response.json().catch(() => null) : null;
+  if (session?.user?.id === saved.userId) return true;
+  // Signed out, expired or ended by the provider: sign in again.
+  providerSessions.delete(persona);
+  await page.context().clearCookies();
+  return false;
+}
+
+export async function authenticatePersona(page: Page, persona: CorePersona, { emailVerified = true, organization }: AuthenticateOptions = {}): Promise<void> {
   const target = process.env.TYPEROLL_E2E_TARGET ?? 'local';
   const portalOrigin = process.env.TYPEROLL_E2E_PORTAL_URL ?? 'http://127.0.0.1:4322';
   if (target === 'local') {
@@ -74,7 +101,12 @@ export async function authenticatePersona(page: Page, persona: CorePersona, { em
     // Provider-only sign-in: the persona signs in at the provider in this
     // page, with TYPEROLL_E2E_<PERSONA>_PROVIDER_PASSWORD, and comes back
     // signed in to its own account.
-    await signInThroughProvider(page, { persona, portalOrigin, env: process.env });
+    if (!await reuseProviderSession(page, persona, portalOrigin)) {
+      const { user_id: userId } = await signInThroughProvider(page, { persona, portalOrigin, env: process.env });
+      const portalHost = new URL(portalOrigin).hostname;
+      const cookies = (await page.context().cookies()).filter(cookie => portalHost === cookie.domain.replace(/^\./u, '') || portalHost.endsWith(cookie.domain));
+      providerSessions.set(persona, { cookies, userId });
+    }
   } else {
     // Remote targets sign in with the persona's real password through the
     // portal's account sign-in (Better Auth); the session cookie lands in the
@@ -91,6 +123,12 @@ export async function authenticatePersona(page: Page, persona: CorePersona, { em
   // organization (an operator's own checks use them). Without a selection the
   // session opens the first organization by name, so select the fixture one.
   const orgId = personaOrganization(persona);
+  if (organization && organization !== orgId) {
+    const preferred = await page.request.post('/api/orgs/switch', { headers: { Origin: portalOrigin }, data: { orgId: organization } });
+    if (preferred.ok()) return;
+    // Not a member there (403/404): the persona's own Organization below.
+    if (![403, 404].includes(preferred.status())) throw new Error(`Remote E2E organization selection failed with ${preferred.status()}`);
+  }
   if (!orgId) return;
   const selected = await page.request.post('/api/orgs/switch', { headers: { Origin: portalOrigin }, data: { orgId } });
   if (!selected.ok()) throw new Error(`Remote E2E organization selection failed with ${selected.status()}`);

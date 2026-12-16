@@ -15,8 +15,15 @@ import { getStore } from '../datastore';
 
 /** Minimum gap between two deliveries of one chain. */
 export const CHAIN_FLOOR_MS = 5_000;
-/** A delivery that runs longer than this is presumed lost; the chain may restart. */
-export const CHAIN_LEASE_MS = 5 * 60_000;
+/**
+ * A running delivery holds the chain this long; a heartbeat renews it every
+ * CHAIN_LEASE_RENEW_MS while the work runs. A delivery that died stops
+ * renewing, so its chain is free again within a lease.
+ */
+export const CHAIN_LEASE_MS = 60_000;
+export const CHAIN_LEASE_RENEW_MS = 20_000;
+/** A pending delivery overdue by more than this was lost; a new request restarts the chain. */
+export const CHAIN_LOST_AFTER_MS = 5 * 60_000;
 /** An idle chain record is removed this long after its last change. */
 export const CHAIN_IDLE_TTL_MS = 7 * 24 * 60 * 60_000;
 
@@ -46,8 +53,8 @@ export async function requestChain(key: string, delayMs: number, enqueue: Enqueu
   const record = await update(key, record => {
     if (record.lease_until > now) return record.rerun ? null : { ...record, rerun: true, updated_at: now };
     // A pending delivery at or before the requested time covers this request,
-    // unless it is overdue by more than a lease: then it was lost, so restart.
-    if (record.due_at !== null && record.due_at <= due && record.due_at > now - CHAIN_LEASE_MS) return null;
+    // unless it is overdue by so much that it was lost: then restart.
+    if (record.due_at !== null && record.due_at <= due && record.due_at > now - CHAIN_LOST_AFTER_MS) return null;
     return { ...record, generation: record.generation + 1, due_at: due, updated_at: now };
   });
   if (!record || record.lease_until > now) return 'joined';
@@ -55,25 +62,39 @@ export async function requestChain(key: string, delayMs: number, enqueue: Enqueu
   return 'scheduled';
 }
 
+/** This generation's delivery claimed the chain and died: it left its lease set (a finished one clears it). */
+const crashed = (record: ChainRecord, generation: number) => record.generation === generation && record.due_at === null && record.lease_until > 0;
+
 /**
  * Run one delivery of a chain. `work` returns the delay before it needs to run
  * again, or null when it is done. A delivery from a superseded generation, or
- * while another delivery holds the lease, does nothing.
+ * a repeat of one that already ran, does nothing. A repeat of one that died
+ * while running runs it again once its lease expired, and throws (so the
+ * transport retries it) while that lease is still held.
  */
 export async function runChainDelivery(key: string, generation: number, work: () => Promise<number | null>, enqueue: Enqueue, now = () => Date.now()): Promise<'ran' | 'superseded'> {
   const started = now();
-  // Only the pending delivery of the current generation runs; a repeat after it ran is dropped.
-  const claimed = await update(key, record => record.generation !== generation || record.due_at === null || record.lease_until > started ? null
-    : { ...record, due_at: null, lease_until: started + CHAIN_LEASE_MS, rerun: false, deliveries: record.deliveries + 1, updated_at: started });
+  let held = false;
+  // Only the pending delivery of the current generation runs, or the redelivery of one that died.
+  const claimed = await update(key, record => {
+    if (record.generation !== generation) return null;
+    if (record.lease_until > started) { held = crashed(record, generation); return null; }
+    if (record.due_at === null && !crashed(record, generation)) return null;
+    return { ...record, due_at: null, lease_until: started + CHAIN_LEASE_MS, rerun: false, deliveries: record.deliveries + 1, updated_at: started };
+  });
+  if (held) throw new Error(`Chain ${key} delivery is still running or its lease has not expired; retry`);
   if (!claimed) return 'superseded';
   console.info(JSON.stringify({ event: 'scheduled_delivery', chain: key, generation, deliveries: claimed.deliveries }));
+  const stopRenewing = renewChainLease(key, generation, claimed.lease_until, now);
   let delay: number | null;
   try { delay = await work(); }
   catch (error) {
+    await stopRenewing();
     // Release the lease and leave it pending so the transport's retry of this delivery can claim it again.
     await update(key, record => record.generation === generation ? { ...record, lease_until: 0, due_at: now(), updated_at: now() } : null);
     throw error;
   }
+  await stopRenewing();
   const finished = now();
   const next = await update(key, record => {
     if (record.generation !== generation) return null;
@@ -91,4 +112,29 @@ export async function runChainDelivery(key: string, generation: number, work: ()
     }
   }
   return 'ran';
+}
+
+/**
+ * Renew a running delivery's chain lease while its work runs. A renewal applies
+ * only while this generation's delivery still holds the unexpired lease it set
+ * (identified by its last lease time), so it never revives an expired lease.
+ */
+function renewChainLease(key: string, generation: number, leaseUntil: number, now: () => number): () => Promise<void> {
+  let renewal: Promise<void> = Promise.resolve(), held = true, current = leaseUntil;
+  const timer = setInterval(() => {
+    if (!held) return;
+    renewal = renewal.then(async () => {
+      const at = now(), until = at + CHAIN_LEASE_MS;
+      const renewed = await update(key, record => record.generation === generation && record.due_at === null && record.lease_until === current && current > at
+        ? { ...record, lease_until: until, updated_at: at } : null);
+      if (renewed) current = until;
+      else held = false;
+    }).catch(() => { /* the next beat tries again while the lease is unexpired */ });
+  }, CHAIN_LEASE_RENEW_MS);
+  (timer as { unref?: () => void }).unref?.();
+  return async () => {
+    held = false;
+    clearInterval(timer);
+    await renewal;
+  };
 }

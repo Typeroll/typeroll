@@ -1,5 +1,5 @@
 import { trackedPageSource, trackedBacklinks, trackedMenuPages, trackedSiteFields, trackedSnippets, trackedMediaLookup } from './publication-dependencies.mjs';
-import { buildMediaLookup, createPageSource, DEFAULT_CONTENT_TYPE, menuPagesFromSource, resolveContentPage, publicContentPage, siteFieldValues, liveBaseUrlOf, siteTimeZone, snippetFile, snippetReceipt, snippetSourceFrom, type MenuPage, type Snippet, type SnippetFile, type SnippetSource, type MenuSource, type PageSourceConfig, type SiteFieldGroup, type SiteFields } from '@typeroll/shared';
+import { buildMediaLookup, createPageSource, DEFAULT_CONTENT_TYPE, siteTaxonomies, menuPagesFromSource, resolveContentPage, publicContentPage, siteFieldValues, liveBaseUrlOf, siteTimeZone, snippetFile, snippetReceipt, snippetSourceFrom, type MenuPage, type Snippet, type SnippetFile, type SnippetSource, type MenuSource, type SiteFieldGroup, type SiteFields } from '@typeroll/shared';
 // Build-time content fetching. All functions resolve the org+site IDs from
 // env vars so call sites don't need to thread them through.
 
@@ -654,8 +654,10 @@ async function loadBacklinks(): Promise<import('@typeroll/shared').BacklinkIndex
 }
 export let buildBacklinks = buildMemo(loadBacklinks);
 
-async function loadPageSource(): Promise<(config: PageSourceConfig) => Record<string, unknown>[]> {
-  return trackedPageSource(createPageSource(await getContentTypes(), await getPages(), (await getSiteSettings()).trailing_slash ?? 'always'));
+async function loadPageSource(): Promise<import('@typeroll/shared').PageSource> {
+  const settings = await getSiteSettings();
+  // Render version 37: the site's taxonomies (settings) and the fields that link them.
+  return trackedPageSource(createPageSource(await getContentTypes(), await getPages(), settings.trailing_slash ?? 'always', { taxonomies: siteTaxonomies(settings) }));
 }
 export let buildPageSource = buildMemo(loadPageSource);
 

@@ -1,8 +1,10 @@
 import { useRef, useState } from 'react';
 import { announceSaved, announceSavedOnNextPage } from './saved-notice';
+import FieldTaxonomyLink from './FieldTaxonomyLink';
+import { TAXONOMY_EDITOR_CSS } from './taxonomy-ui';
 import { CONTENT_TYPE_ID_INPUT_PATTERN, FIELD_ID_INPUT_PATTERN, FIELD_TYPE_OPTIONS, contentTypeIdError, contentTypeIdFrom, fieldIdError, fieldIdFrom, fieldIndexOfError, suggestedRoute } from './content-type-editor-model';
 import { templateMatchesContentType, type PageTemplate, type ContentType, type FieldDefinition } from '@typeroll/shared';
-import { blocksShowingFields, canShowFieldAutomatically, fieldsMissingFromTemplate, freeIdPrefix, insertBeforePageContent } from '../lib/content-type-field-display';
+import { blocksShowingFields, canShowFieldAutomatically, fieldsMissingFromTemplate, freeIdPrefix, insertBeforePageContent, newTemplateShowingFields } from '../lib/content-type-field-display';
 export default function ContentTypeEditor({ siteId, contentType, templates: initialTemplates }: { siteId: string; contentType?: ContentType; templates: PageTemplate[] }) {
   const [type, setType] = useState<Partial<ContentType>>(contentType ?? { fields: [], route_template: '/{slug}' });
   // The saved content type and templates: what pages show now.
@@ -37,6 +39,20 @@ export default function ContentTypeEditor({ siteId, contentType, templates: init
     }
     return next;
   }) });
+  // A taxonomy link saves through the taxonomy API: take the stored field (its taxonomy id and mirrored choices) and keep other unsaved edits.
+  const refreshTaxonomy = async (name: string) => {
+    if (!contentType) return;
+    const response = await fetch(`/api/sites/${siteId}/content-types/${contentType.id}`);
+    if (!response.ok) return;
+    const next = (await response.json()).content_type as ContentType;
+    const stored = next.fields.find(field => field.name === name);
+    setSaved(current => current ? { ...current, fields: current.fields.map(field => field.name === name && stored ? stored : field) } : next);
+    setType(current => ({ ...current, fields: current.fields?.map(field => {
+      if (field.name !== name) return field;
+      const { taxonomy: _old, ...rest } = field;
+      return stored ? { ...rest, ...(typeof stored.taxonomy === 'string' && stored.taxonomy ? { taxonomy: stored.taxonomy } : {}), options: stored.options, option_labels: stored.option_labels } : field;
+    }) }));
+  };
   return <form className="card content-type-editor" onSubmit={async event => {
     event.preventDefault();
     if (idError) { fail(idError, 'id'); return; }
@@ -78,6 +94,7 @@ export default function ContentTypeEditor({ siteId, contentType, templates: init
       .content-type-editor__remove { color:var(--color-danger); }
       .content-type-editor__on-page { display:flex; flex-direction:column; gap:.6rem; min-width:0; padding:1rem; border:1px solid var(--color-border); border-radius:.5rem; }
       .content-type-editor__on-page > button { align-self:flex-start; min-height:44px; white-space:normal; text-align:left; }
+      ${TAXONOMY_EDITOR_CSS}
     ` }} />
     <label>Singular name<input required placeholder="Article" value={type.label_singular ?? ''} onChange={e => {
       const label_singular = e.target.value;
@@ -127,7 +144,13 @@ export default function ContentTypeEditor({ siteId, contentType, templates: init
         {FIELD_TYPE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         {!FIELD_TYPE_OPTIONS.some(option => option.value === field.type) && <option value={field.type}>{field.type}</option>}
       </select></label>
-      {['select', 'multiselect'].includes(field.type) && <label>Choices, one per line<textarea value={(field.options ?? []).join('\n')} onChange={e => editField(index, { options: e.target.value.split('\n') })} /></label>}
+      {['select', 'multiselect'].includes(field.type) && !field.taxonomy && <label>Choices, one per line<textarea value={(field.options ?? []).join('\n')} onChange={e => editField(index, { options: e.target.value.split('\n') })} /></label>}
+      {['select', 'multiselect'].includes(field.type) && saved && (() => {
+        // Categories are managed on the saved field: a new or changed field is saved first.
+        const stored = saved.fields.find(candidate => candidate.name === field.name);
+        if (!stored || stored.type !== field.type) return field.taxonomy ? null : <p className="muted text-sm">Save the content type to manage these choices as categories.</p>;
+        return <FieldTaxonomyLink siteId={siteId} type={saved} field={stored} onChanged={() => { void refreshTaxonomy(field.name); }} />;
+      })()}
       <label><input type="checkbox" checked={!!field.required} onChange={e => editField(index, { required: e.target.checked })} /> Required</label>
       <button type="button" className="btn btn--ghost btn--sm content-type-editor__remove" onClick={() => update({ fields: type.fields?.filter((_, i) => i !== index) })}>Remove field</button>
     </fieldset>)}
@@ -187,10 +210,10 @@ function FieldsOnPage({ siteId, saved, templates, unsaved, onTemplate, onDefault
         onTemplate(next);
         setMessage(`Added ${names(addable)} to “${template.label}”, just before the page’s own content. Pages that use it show them in previews now and on the live site after the next deploy.`);
       } else {
-        // The page's own blocks come first: pages without a template start with their own H1 title.
+        // The Page title, the page's own blocks, then the fields.
         const created = await request(`/api/sites/${siteId}/templates`, 'POST', {
           name: `${saved.label_singular} page`, applies_to: `content_type:${saved.id}`, status: 'published',
-          blocks: [{ id: 'body', type: 'template_content_slot', data: {} }, ...blocksShowingFields(addable)],
+          blocks: newTemplateShowingFields(addable),
         }) as PageTemplate;
         const allowed = Array.isArray(saved.allowed_templates) ? [...saved.allowed_templates, created.id] : saved.allowed_templates;
         let result: { content_type?: ContentType };
@@ -203,7 +226,7 @@ function FieldsOnPage({ siteId, saved, templates, unsaved, onTemplate, onDefault
         }
         onTemplate(created);
         onDefault(result.content_type as ContentType);
-        setMessage(`Created the template “${created.label}”, which shows ${names(addable)} after the page’s own content, and made it the default. Open it to move them.`);
+        setMessage(`Created the template “${created.label}”, which shows the page title, the page’s own content and then ${names(addable)}, and made it the default. Open it to move them.`);
       }
     } catch (caught) { setError((caught as Error).message); } finally { setBusy(false); }
   }

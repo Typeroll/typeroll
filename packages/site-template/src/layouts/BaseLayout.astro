@@ -76,9 +76,11 @@ interface Props {
   backgroundVariantStyle?: string;
   /** One proven external origin of the complete body's first high-priority image. */
   imagePreconnectOrigin?: string | null;
+  /** The number of a numbered archive page (/page/N/), for its title and description (render version 37, see SEOHead). */
+  archivePage?: number;
 }
 
-const { page, contentType, settings, blockCss, blockCssParts, blockJs, clientCapabilities, extraJsonLd, apps, extensions, extensionMounts, breadcrumbs, mediaByUrl, preloadImages, backgroundVariantStyle, imagePreconnectOrigin } = Astro.props;
+const { page, contentType, settings, blockCss, blockCssParts, blockJs, clientCapabilities, extraJsonLd, apps, extensions, extensionMounts, breadcrumbs, mediaByUrl, preloadImages, backgroundVariantStyle, imagePreconnectOrigin, archivePage } = Astro.props;
 const extensionRuntime = extensions?.installations?.length
   ? buildExtensionRuntimeScript(extensions, { analytics: apps?.apps?.analytics?.enabled && typeof apps.apps.analytics.config.event_token === 'string' && typeof apps.apps.analytics.config.event_endpoint === 'string'
       ? { endpoint: apps.apps.analytics.config.event_endpoint, token: apps.apps.analytics.config.event_token, requires_consent: settings.cookie_consent?.enabled === true } : undefined })
@@ -214,7 +216,7 @@ const sharedBlockCss = sharedStylesheets && blockCss && blockCssParts ? blockCss
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     {extensionUsesSensitiveUrlContext && <meta name="referrer" content="no-referrer" />}
 
-    <SEOHead contentType={contentType} page={page} settings={settings} extraJsonLd={extraJsonLd} breadcrumbs={breadcrumbs} mediaByUrl={mediaByUrl} />
+    <SEOHead contentType={contentType} page={page} settings={settings} extraJsonLd={extraJsonLd} breadcrumbs={breadcrumbs} mediaByUrl={mediaByUrl} archivePage={archivePage} />
     {preloadImages?.map(image => <link rel="preload" as="image" href={image.href} type={image.type} media={image.media} fetchpriority="high" />)}
     {backgroundVariantStyle && <Fragment set:html={backgroundVariantStyle} />}
     {imagePreconnectOrigin && !existingConnectionOrigins.has(imagePreconnectOrigin) && <link rel="preconnect" href={imagePreconnectOrigin} data-tr-image-preconnect />}

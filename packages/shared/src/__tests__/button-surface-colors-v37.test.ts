@@ -174,13 +174,32 @@ describe('style CSS', () => {
     // The outline button's border follows its text on a dark surface.
     expect(out).toContain(':where([data-surface="dark"]) .s-button-secondary:not(#\\#){background-color:transparent;color:#ffffff;border-color:#ffffff}');
     expect(out).not.toContain('.s-lead:not(#\\#):hover');
-    expect(out.match(/data-surface="dark"\]\) \.s-button:not/g)).toHaveLength(2);
+    expect(out.match(/:where\(\[data-surface="dark"\]\) \.s-button:not/g)).toHaveLength(2);
   });
 
-  it('stays small: about 1 KB for the standard button styles', () => {
+  it('nests three levels: a dark surface inside a light one inside a dark one uses the dark colours again', () => {
+    const out = css([button, secondary], V37);
+    const rules = out.split('\n');
+    const at = (selector: string) => rules.findIndex(rule => rule.startsWith(selector));
+    const dark = ':where([data-surface="dark"]) .s-button:not(#\\#){';
+    const light = ':where([data-surface="dark"] [data-surface="light"]) .s-button:not(#\\#){';
+    const third = ':where([data-surface="dark"] [data-surface="light"] [data-surface="dark"]) .s-button:not(#\\#){';
+    const declarations = (selector: string) => rules[at(selector)]!.slice(selector.length);
+    expect(at(dark)).toBeGreaterThanOrEqual(0);
+    // Same specificity, so the innermost surface wins by coming later.
+    expect(at(dark)).toBeLessThan(at(light));
+    expect(at(light)).toBeLessThan(at(third));
+    expect(declarations(third)).toBe(declarations(dark));
+    expect(declarations(`${third.slice(0, -1)}:hover{`)).toBe(declarations(`${dark.slice(0, -1)}:hover{`));
+    // The outline button's border follows its text on the third level too.
+    expect(out).toContain(':where([data-surface="dark"] [data-surface="light"] [data-surface="dark"]) .s-button-secondary:not(#\\#){background-color:transparent;color:#ffffff;border-color:#ffffff}');
+    expect(css([button], V36)).not.toContain('data-surface');
+  });
+
+  it('stays small: under 2 KB for the standard button styles, three levels included', () => {
     const extra = css(STANDARD_STYLES as SiteStyle[], V37).split('\n').filter(rule => rule.includes('data-surface')).join('\n').length;
     expect(extra).toBeGreaterThan(0);
-    expect(extra).toBeLessThan(1400);
+    expect(extra).toBeLessThan(2000);
   });
 });
 

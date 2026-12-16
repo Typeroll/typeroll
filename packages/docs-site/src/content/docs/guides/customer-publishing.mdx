@@ -827,7 +827,9 @@ Cloudflare Pages limits: at most 20,000 files, each at most 25 MiB. There is no
 total size limit. The engine uploads a large output in runs of at most 256 MiB
 and 4,000 files, each with its own upload grant and time limit, then deploys it
 once; the provider log shows `TYPEROLL_UPLOAD_CHUNK` per run. Pages stores files
-by content hash, so a retried build skips everything already uploaded. When a
+by content hash, so a retried build skips everything already uploaded. From Core
+0.3.132 a stopped upload is retried without building; see
+[An upload that stopped](#an-upload-that-stopped-retry-without-building). When a
 build exceeds a limit, the provider log line `TYPEROLL_OUTPUT_LIMIT` names the
 limit, the file count, the total size, the largest files and the largest
 top-level folders. Older binary-artifact engines retain their 128 MiB package
@@ -1323,6 +1325,16 @@ concurrently and hashes image streams without buffering whole originals. The
 publication's `git_publication.public_media_receipt.duration_ms`, when present,
 measures that public-media check separately from the runner.
 
+While the check runs, the job's phase is `checking published media (n of N)`,
+counting the addresses handled. Every 250 addresses, and before it stops at a
+failure, it saves what it has verified to the site's media delivery receipt.
+A retry after an interrupted attempt reuses those checks like a finished
+receipt: only in the same storage and domain context, within 24 hours of each
+check, and after one current check on each media host. It then checks the
+addresses the earlier attempt did not reach. During the check the coordinator
+keeps only the media manifest in memory, not the whole frozen publication, and
+it reads the frozen publication once for the media check and the redirect plan.
+
 HTML reuse does not measure total publishing time. Updated organization engines
 record `job.build_report`: `phases` contains measured milliseconds for source,
 sandbox, dependency installation, media, Extension assets, rendering and artifact
@@ -1477,6 +1489,13 @@ access to configure DNS and R2 rules, then ask Typeroll to verify them.
 | Retry media migration              | `retry_organization_media_migration`          | `POST /publishing/media-migration`           |
 | Read a private image temporarily   | `read_private_media_url`                      | `GET /sites/{site}/media/{media}/content`    |
 | Revoke a preview                   | `revoke_preview_link`                         | `POST /sites/{site}/preview-link/revoke`     |
+
+Preparing a domain change (`prepare_publishing_domain_change`, or
+`guide_publishing_domain_change` with `prepare`) publishes the site, and approving
+the cutover or rolling it back (`approve`, `rollback`) switches its live traffic.
+Like a deploy, they need the `publish` capability on top of site admin
+permission; without it they answer `403 capability_required`. Reading, checking,
+previewing and saving future hosts stay at site admin.
 
 Before enabling Analytics or saving redirect hosts, an agent reads
 `cloudflare_permissions` from `read_organization_publishing_connections` (one
@@ -1842,6 +1861,63 @@ happens, on every build engine revision; prepared media is reused. A second
 timeout fails the publication: publish again after a few minutes. Other
 `artifact_build_failed` causes are not retried automatically; read the cause
 before publishing again.
+
+### An upload that stopped: retry without building
+
+From Core 0.3.132, a build engine with the `upload_retry` capability keeps the
+built site until its upload has succeeded, so a publication whose upload stops
+is uploaded again without rendering anything. Before the first file goes to the
+host, the engine stores the output it just checked in the Organization's
+private build storage, in parts of at most 120 MiB (one part per upload run),
+with an index that names the publication, its Git commit, the digests of the
+frozen content and configuration, the checked output's tree digest and every
+file's size and checksum. Typeroll checks the index against what the
+publication's validation approved before it accepts it; the build log shows
+`TYPEROLL_UPLOAD_ARTIFACT retained`. A site with more than 64 parts, or a site
+whose output could not be stored, is uploaded as before and a failed upload
+needs a new build (`TYPEROLL_UPLOAD_ARTIFACT not retained`).
+
+When the upload then stops, for example because build storage or the host did
+not answer (`artifact_artifact_upload_failed`, `artifact_transfer_timeout`), the
+build run lost its connection or ran out of time (`build_connection_lost`,
+`artifact_build_process_timeout`) or Typeroll was briefly unavailable
+(`artifact_coordinator_503`):
+
+- Typeroll queues the same step again to upload only, at most twice for each
+  publication and within its attempt limit. `build_progress.upload_recovery`
+  says so (`uploading_again`, `upload_retries`, `parts`, `uploaded_parts`).
+- The next run downloads the kept parts, checks every file against the index
+  and the approved tree digest, and uploads it with the same publication ID and
+  commit. A part the host already holds completely is skipped; the host also
+  skips every single file it already stores. Nothing is rendered and no media is
+  prepared again.
+- Anything that does not match (another publication, a changed digest, a part
+  of the wrong size or checksum) fails the publication with
+  `artifact_upload_artifact_mismatch` and is not retried; nothing unchecked is
+  uploaded. Publish again.
+
+If the publication still fails, `job.failure.retry` says whether it can be
+retried without a build and how:
+`{ "without_build": true, "action": "retry_publication_upload", "rest": "POST /api/v1/sites/{site_id}/deploy", "body": { "retry_upload_job_id": "…" }, "scope": "upload" }`.
+In the portal, choose **Retry upload** beside the failed publication on the
+site overview, in **Recent deploys** or in the editor's **Publish** menu; the
+same places offer **Retry verification** for a verification failure. Both are
+shown only to people who may publish, and the overview shows how many parts
+have already arrived and, while the retry runs, how many are uploaded. Agents call
+[`retry_publication_upload`](../../tools/deploy/#retry_publication_upload)
+with the job ID, or send that body to the deploy endpoint; `list_deploys`
+(`GET /api/v1/sites/{siteId}/deploys`) carries `upload_recovery` on such a job,
+with the parts that already arrived. The retry keeps the
+same job, needs the same build engine revision as the failed run and is refused
+(`upload_retry_unavailable`) once a newer publication of the same Site version
+exists; the portal then says why and offers **Publish again**. Without
+`job.failure.retry`, publish again.
+
+The kept site is deleted as soon as its upload has succeeded, or when a newer
+publication of the same Site version starts its build. Retries are possible for
+six days; temporary build objects are removed after seven days in any case.
+Older build engines keep working exactly as before: they do not keep the built
+site, and a failed upload needs a new build.
 
 ### Publishing stopped during an update of Typeroll
 

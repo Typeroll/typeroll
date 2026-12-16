@@ -5,8 +5,10 @@ import { withoutToolReferences as forPeople } from '../lib/publishing/customer-m
 type Guide = { previous_hosts?: Array<{ host: string; target_host: string; mode: 'redirect' | 'noindex'; status: string; message: string; issue?: { code: string; remedy: string } | null }>; title: string; revision: string; state: string; current_phase: string; traffic_live: boolean; next_action: string; can_prepare?: boolean; published_main?: boolean; elapsed_seconds?: number | null; candidate?: { id: string }; cutover?: { state: string; errors: string[] } | null; checks: Array<{ id: string; status: string; message: string; details?: { status?: string } }>;
   preparation?: { validation_blocker?: { resolution: string } }; switch_summary: { interruption: string; rollback: string; validation_timeout_minutes: number; previous_host?: { message: string } | null }; };
 
+export const DOMAIN_NO_PUBLISH_TEXT = 'Publishing for the new domain and switching or restoring its traffic need the publish permission. Ask someone who can publish this site.';
+
 /** A single visible journey; polling only refreshes status and never advances a traffic action. */
-export default function PublishingDomainGuide({ siteId }: { siteId: string }) {
+export default function PublishingDomainGuide({ siteId, canPublish = true }: { siteId: string; canPublish?: boolean }) {
   const endpoint = `/api/sites/${encodeURIComponent(siteId)}/publishing/domain-guide`;
   const [guide, setGuide] = useState<Guide | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false), [notice, setNotice] = useState('');
   const [review, setReview] = useState(false), [accept, setAccept] = useState(false);
@@ -83,9 +85,9 @@ export default function PublishingDomainGuide({ siteId }: { siteId: string }) {
       <button type="button" className="btn" disabled={busy} onClick={() => void action('check')}>Refresh checks</button>
       {guide?.next_action === 'publish_first' && <a className="btn btn-primary" href={`/app/sites/${encodeURIComponent(siteId)}`}>Publish your site first</a>}
       {guide?.next_action === 'prepare' && <p>This republishes the last published content with the new website and media addresses, replacing the site at its current address. Newer unpublished edits are excluded. DNS changes separately afterward; links using the new addresses may not work until then.</p>}
-      {guide?.next_action === 'refresh' && <button type="button" className="btn" disabled={busy} onClick={() => void action('prepare')}>Refresh domain setup</button>}
-      {guide?.next_action === 'prepare' && <button type="button" className="btn btn-primary" disabled={busy || guide.can_prepare === false} onClick={() => void action('prepare')}>Publish for the new domain</button>}
-      {guide?.next_action === 'resolve_noindex' && <div className="stack" role="region" aria-label="Search engine visibility">
+      {canPublish && guide?.next_action === 'refresh' && <button type="button" className="btn" disabled={busy} onClick={() => void action('prepare')}>Refresh domain setup</button>}
+      {canPublish && guide?.next_action === 'prepare' && <button type="button" className="btn btn-primary" disabled={busy || guide.can_prepare === false} onClick={() => void action('prepare')}>Publish for the new domain</button>}
+      {canPublish && guide?.next_action === 'resolve_noindex' && <div className="stack" role="region" aria-label="Search engine visibility">
         <p>{guide.checks.find(check => check.id === 'candidate_noindex')?.message ?? 'This site tells search engines not to index it.'}</p>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '.75rem' }}>
           <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void action('prepare', { confirm_disable_noindex: true })}>Turn off noindex and publish for the new domain</button>
@@ -95,10 +97,11 @@ export default function PublishingDomainGuide({ siteId }: { siteId: string }) {
       {guide?.next_action === 'retry_validation' && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void action('retry_validation')}>Retry validation</button>}
       {canRelease && <button type="button" className="btn" disabled={busy} onClick={() => void releaseDomain()}>Release this domain</button>}
       {guide?.next_action === 'repair_previous_host_redirects' && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void action('repair_previous_host_redirects')}>Repair address redirects</button>}
-      {guide?.next_action === 'approve' && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => setReview(true)}>Review traffic switch</button>}
-      {guide?.cutover && guide.cutover.state !== 'rolled_back' && <button type="button" className="btn" disabled={busy} onClick={() => { if (window.confirm('Restore the DNS records saved before this traffic switch? Later external edits will be reported instead of overwritten.')) void action('rollback'); }}>Restore previous traffic</button>}
+      {canPublish && guide?.next_action === 'approve' && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => setReview(true)}>Review traffic switch</button>}
+      {canPublish && guide?.cutover && guide.cutover.state !== 'rolled_back' && <button type="button" className="btn" disabled={busy} onClick={() => { if (window.confirm('Restore the DNS records saved before this traffic switch? Later external edits will be reported instead of overwritten.')) void action('rollback'); }}>Restore previous traffic</button>}
     </div>
-    {review && guide && <div className="stack" role="region" aria-label="Review traffic switch">
+    {!canPublish && guide && (['prepare', 'refresh', 'resolve_noindex', 'approve'].includes(guide.next_action) || (guide.cutover && guide.cutover.state !== 'rolled_back')) && <p className="muted" role="note">{DOMAIN_NO_PUBLISH_TEXT}</p>}
+    {canPublish && review && guide && <div className="stack" role="region" aria-label="Review traffic switch">
       <h4>Switch DNS to the current publication</h4><p>{guide.switch_summary.interruption}</p>{guide.switch_summary.previous_host && <p role="note"><strong>Previous host:</strong> {forPeople(guide.switch_summary.previous_host.message)}</p>}<p>{guide.switch_summary.rollback}</p>
       <p>Automatic validation window: 15 minutes from the traffic change. DNS propagation may outlast a rollback.</p>
       {needsWindow && <label><input type="checkbox" checked={accept} onChange={event => setAccept(event.target.checked)} /> I accept that the website may be unavailable until Cloudflare validates it.</label>}

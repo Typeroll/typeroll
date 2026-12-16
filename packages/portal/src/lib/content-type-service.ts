@@ -1,4 +1,4 @@
-import { schemaFieldMapError } from '@typeroll/shared';
+import { schemaFieldMapError, isTaxonomyField, siteTaxonomies, taxonomyOptions, type SiteTaxonomy } from '@typeroll/shared';
 import { DEFAULT_CONTENT_TYPE, PAGE_BUILTIN_FIELDS, CONFIGURABLE_PAGE_FIELDS, contentTypeAllowsTemplate, templateMatchesContentType, type ContentType, type FieldDefinition } from '@typeroll/shared';
 import { vstore } from './version-store';
 import { markSiteDirty } from './auto-deploy';
@@ -24,6 +24,16 @@ export async function saveContentType(ctx: ContentTypeContext, name: string, inp
   if (typeof next.route_template !== 'string' || (next.route_template && (!next.route_template.startsWith('/') || /[?#]|\.\.|\/\//.test(next.route_template)))) throw new ContentTypeError('URL pattern must start with /, or be empty for pages without a public URL');
   if (!Array.isArray(next.fields)) throw new ContentTypeError('fields must be an array');
   const names = new Set<string>();
+  // Taxonomies (categories and tags) are site records linked from choice
+  // fields by the taxonomy endpoints, which check values and keep the
+  // choices mirrored. A content type write keeps a field's link and rewrites
+  // its choices from the terms; it cannot add, change or drop a link.
+  const taxonomies = siteTaxonomies(await vstore.settings(ctx.orgId, ctx.siteId, ctx.versionId));
+  const storedLinks = new Map((existing?.fields ?? []).filter(isTaxonomyField).map(field => [field.name, field]));
+  const storedFields = new Map((existing?.fields ?? []).map(field => [field.name, field]));
+  next.fields = Array.isArray(next.fields) ? next.fields.map(field => withTaxonomy(field, storedFields.get(field?.name), taxonomies)) : next.fields;
+  for (const [name, field] of storedLinks) if (!next.fields?.some(candidate => candidate?.name === name))
+    throw new ContentTypeError(`${name}: this field is linked to the taxonomy "${field.taxonomy}". Unlink it first (unlink_taxonomy_field; its choices are kept), then remove or rename the field.`, 409, 'taxonomy_field_removed');
   const validateSchema = (fields: FieldDefinition[], top = true, depth = 0): void => {
     if (!Array.isArray(fields) || depth > 8) throw new ContentTypeError('Field groups must be arrays with at most eight nesting levels');
     const used = top ? names : new Set<string>();
@@ -32,7 +42,8 @@ export async function saveContentType(ctx: ContentTypeContext, name: string, inp
       if (used.has(field.name)) throw new ContentTypeError(`${field.name}: duplicate field name`);
       if (typeof field.label !== 'string' || !field.label.trim()) throw new ContentTypeError(`${field.name}: a nonempty label is required`);
       if (!fieldTypes.has(field.type)) throw new ContentTypeError(`${field.name}: unsupported field type ${String(field.type)}. Supported types: ${[...fieldTypes].join(', ')}`);
-      if (field.type === 'multiselect' && (!Array.isArray(field.options) || !field.options.length)) throw new ContentTypeError(`${field.name}: multiselect requires options`);
+      if (field.taxonomy !== undefined && !top) throw new ContentTypeError(`${field.name}: only a top-level choice field can link a taxonomy`);
+      if (field.type === 'multiselect' && !field.taxonomy && (!Array.isArray(field.options) || !field.options.length)) throw new ContentTypeError(`${field.name}: multiselect requires options`);
       if (top && PAGE_BUILTIN_FIELDS.has(field.name)) throw new ContentTypeError(`${field.name} is already a built-in Page field`);
       used.add(field.name);
       if (field.options !== undefined && (!Array.isArray(field.options) || field.options.some(option => typeof option !== 'string'))) throw new ContentTypeError(`${field.name}: choices must be strings`);
@@ -88,6 +99,20 @@ export async function saveContentType(ctx: ContentTypeContext, name: string, inp
   await vstore.writeContentType(ctx.orgId, ctx.siteId, ctx.versionId, name, next);
   await markSiteDirty(ctx.orgId, ctx.siteId, ctx.versionId);
   return next;
+}
+/** A field as it will be stored: its stored taxonomy link kept and its choices mirrored from the terms; no new or changed link. */
+function withTaxonomy(field: FieldDefinition, stored: FieldDefinition | undefined, taxonomies: SiteTaxonomy[]): FieldDefinition {
+  if (!field || typeof field !== 'object') return field;
+  const linkHint = 'Link and unlink taxonomies with the taxonomy endpoints (MCP: link_taxonomy_field, unlink_taxonomy_field, create_taxonomy), not in the content type. Send the field without taxonomy to keep its link.';
+  if (isTaxonomyField(stored)) {
+    if (field.type !== 'select' && field.type !== 'multiselect') throw new ContentTypeError(`${field.name}: this field is linked to the taxonomy "${stored.taxonomy}" and must stay a choice field (select or multiselect). Unlink it first.`, 409, 'taxonomy_field_type');
+    if (field.taxonomy !== undefined && field.taxonomy !== stored.taxonomy) throw new ContentTypeError(`${field.name}: ${linkHint}`, 409, 'taxonomy_managed');
+    const taxonomy = taxonomies.find(candidate => candidate.id === stored.taxonomy);
+    return { ...field, taxonomy: stored.taxonomy, ...(taxonomy ? taxonomyOptions(taxonomy) : { options: stored.options, option_labels: stored.option_labels }) };
+  }
+  if (field.taxonomy === null) { const { taxonomy: _removed, ...rest } = field; return rest as FieldDefinition; }
+  if (field.taxonomy !== undefined) throw new ContentTypeError(`${field.name}: ${linkHint}`, 409, 'taxonomy_managed');
+  return field;
 }
 export async function removeContentType(ctx: ContentTypeContext, name: string): Promise<void> {
   if (name === 'page') throw new ContentTypeError('The standard Page type cannot be deleted');

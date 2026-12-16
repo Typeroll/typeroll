@@ -76,7 +76,10 @@ test('the trusted supervisor invokes the official project uploader with only the
   assert.match(source, /planUploadChunks\(description\.files\)/);
   // Wrangler's generic authentication gate needs its token variable as well;
   // both receive the same restricted asset JWT, never the customer's OAuth token.
-  assert.match(source, /CF_PAGES_UPLOAD_JWT: grant\.jwt, CLOUDFLARE_API_TOKEN: grant\.jwt/);
+  assert.match(source, /CF_PAGES_UPLOAD_JWT: jwt, CLOUDFLARE_API_TOKEN: jwt, CI: 'true'/);
+  // Every caller passes the asset-upload grant's JWT, also on an upload retry.
+  assert.match(source, /withUploadChunk\(dist, [^\n]*directory => upload\(directory, grant\.jwt\)\)/);
+  assert.match(source, /uploadRetainedArtifact\(\{[^\n]*grant: nextGrant, uploadPart: upload,/);
 });
 
 
@@ -88,7 +91,8 @@ test('Cloudflare installs the locked trusted uploader before qualifying or uploa
   assert.match(setup, /'uploader-install\.mjs': uploaderInstallSource/);
   assert.match(executor, /if \(job.kind === 'qualification'\) \{[\s\S]*?stage = 'uploader';\s+await options\.uploader\?\.ready\(\);[\s\S]*?'--version'/);
   // Pages uploads await the same install before the first uploader run.
-  assert.match(executor, /if \(options\.uploader\) \{ const resume = stage; stage = 'uploader'; await options\.uploader\.ready\(\); stage = resume; \}\s+for \(const \[index, names\] of chunks\.entries\(\)\)/);
+  // The uploader setup awaits it before it defines the upload function, so no upload runs earlier.
+  assert.match(executor, /const pagesUploader = \(\) => uploaderSetup \?\?= \(async \(\) => \{[\s\S]*?if \(options\.uploader\) \{ const resume = stage; stage = 'uploader'; await options\.uploader\.ready\(\); stage = resume; \}\s+\/\*\* Upload one directory[^\n]*\n\s+const upload = async \(directory, jwt\) =>/);
 });
 
 test('the build command installs the uploader first for any runner commit that cannot install it itself', async t => {

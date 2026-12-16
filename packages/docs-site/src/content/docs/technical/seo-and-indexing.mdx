@@ -55,6 +55,36 @@ verified build with the intended URLs **before switching traffic**. Current
 publishing separates preparation, verification and cutover. Merely entering a
 hostname is not proof that the new address is live.
 
+## Paginated lists and category archives
+
+A list with **Items per page** gets numbered pages (`/news/page/2/`), and a list
+with category pages or a site [taxonomy](../../guides/categories-and-tags/)
+gets an archive page per category (`/topics/sport/`, `/topics/sport/page/2/`).
+From render version 37:
+
+- **Numbered pages** (`/page/N/` from 2), of ordinary lists, category pages and
+  term archives alike, get a distinct document title, `<title> – Page N`, with
+  "Page" in the page's language and the site's suffix after it, and no meta
+  description. Only page 1 carries the description, so the pages are not
+  duplicates.
+- **Term archives** are always their own canonical address; they do not
+  inherit the list Page's `canonical_url`.
+- **Empty terms.** A term no published Page has keeps its archive page, but it
+  is `noindex` and left out of the sitemap until it has Pages.
+- **First-page content.** A term's intro and own blocks show on its first
+  archive page only.
+- **Redirects.** A new term address or archive address writes a 301 from the
+  old archive page (and `/page/*` to the new numbered pages), once, whatever
+  content types use the term; a deleted term's address redirects to the list
+  Page that made the archive pages, or to the archive root when a published
+  Page has it. Redirects written by hand for the old address win, and automatic
+  ones never chain.
+- **Breadcrumbs** on an archive page are the list Page's trail with the
+  category as the current item.
+
+Render version 36 and earlier keep the list Page's title and description on
+every numbered page.
+
 ## Indexing and following links are independent
 
 | Intended public behavior                            | Page settings                     | HTML robots value  |

@@ -106,7 +106,11 @@ interface Target { job_id: string | null; lease_id: string | null; lease_until: 
 /** Probes of the serving host before a publication counts as not served (about two minutes with the poll backoff). */
 export const HOSTED_VERIFICATION_ATTEMPTS = 8;
 const MARKER = '/.well-known/typeroll/publication.json';
-const LEASE_MS = 300_000;
+/** The publication lease, renewed by the heartbeat below; a dead attempt frees the target within it. */
+const LEASE_MS = 60_000;
+const LEASE_RENEW_MS = 20_000;
+/** A restore holds the lease without a heartbeat. */
+const RESTORE_LEASE_MS = 300_000;
 
 export function hostedSourceCommit(publicationId: string): string {
   return digest(`hosted\0${publicationId}`).slice(0, 40);
@@ -159,7 +163,7 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
     return renewal;
   };
   // Keeps ownership during a long upload; never waits for a remote build.
-  const heartbeat = setInterval(() => { void assertLease().catch(() => { leaseLost = true; }); }, 30_000);
+  const heartbeat = setInterval(() => { void assertLease().catch(() => { leaseLost = true; }); }, LEASE_RENEW_MS);
   (heartbeat as { unref?: () => void }).unref?.();
   const checkpoint = async (phase: string, outcome: DeployRunOutcome = 'continue'): Promise<DeployRunOutcome> => {
     await assertLease();
@@ -228,7 +232,7 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       // A demo's links to pages not built yet: listed here too, so a dry run (which does not build) shows them.
       const plannedWarnings = await demoPlannedLinkWarnings({ store, orgId: args.orgId, siteId: args.siteId, versionId: args.versionId, site, trailingSlash: frozen.settings?.trailing_slash });
       const warnings = [...mapped.warnings, ...markupWarnings, ...plannedWarnings, ...gate.warnings, ...publicationLanguageWarnings(frozen), ...publicationCookieReopenWarnings(frozen), ...publicationSiteFieldWarnings(frozen), ...publicationGlobalBlockWarnings(frozen), ...publicationSnippetWarnings(frozen), ...publicationLiveListWarnings(frozen), ...publicationDemoMediaWarnings(mapped.sourceMedia), ...publicationPlaceholderWarnings(frozen), ...emptyFields.warnings];
-      if (warnings.length) await store.updateDoc(jobPath, { warnings, ...emptyFields.job, ...gate.job });
+      await store.updateDoc(jobPath, { ...(warnings.length ? { warnings, ...emptyFields.job, ...gate.job } : {}), link_check: gate.check });
       const impactSnapshot = await capturePublicationImpact(frozen, args.orgId, args.siteId, domains, organization, mapped.sourceMedia);
       // Absolute links to earlier addresses of the site are frozen as links to its canonical host.
       const previousOrigins = [`https://${platformHost}`, site?.domain ? `https://${site.domain}` : '', prior?.site_url ?? '', ...(prior?.reference_mapping?.website_origins ?? [])].filter(Boolean);
@@ -334,7 +338,7 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
         await store.updateDoc(jobPath, { git_publication: publication });
       }
       await store.updateDoc(jobPath, { phase: 'uploading the site',
-        ...(result.task.seo_report ? { seo_report: result.task.seo_report } : {}), ...(result.task.render_report ? { render_report: result.task.render_report } : {}) });
+        ...(result.task.seo_report ? { seo_report: result.task.seo_report } : {}), ...(result.task.render_report ? { render_report: result.task.render_report } : {}), build_receipt_at: new Date().toISOString() });
       const frozen = await readSnapshot(args, publication);
       await assertLease();
       const deployed = await provider.publish({ site: ref, publication_id: publication.publication_id,
@@ -445,7 +449,7 @@ export async function restoreHostedPublication(orgId: string, siteId: string, in
   const lease = randomUUID();
   await store.createDocIfMissing(targetPath, { job_id: null, lease_id: null, lease_until: 0 });
   const acquired = await store.compareAndUpdateDoc<Target>(targetPath, target => !target.job_id && target.lease_until < Date.now(),
-    { job_id: jobId, lease_id: lease, lease_until: Date.now() + LEASE_MS });
+    { job_id: jobId, lease_id: lease, lease_until: Date.now() + RESTORE_LEASE_MS });
   if (!acquired) throw new ConnectionError('A publication of this site is in progress. Restore it after the publication finishes.', 409, 'publication_in_progress');
   try {
     const deployment = await provider.deployment(ref);

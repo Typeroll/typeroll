@@ -3,7 +3,7 @@ import {
   buildCoreBlockRegistry,
   composePageWithTemplate,
   countBlockH1s,
-  createPageSource,
+  createPageSource, siteTaxonomies,
   demoteBodyH1s,
   expandIncludes,
   globalBlockSourceFromPartials,
@@ -53,7 +53,7 @@ export function createPageAnchorIndex(input: {
   for (const type of input.blockTypes) registry.set(type.id, type);
   const freeBlocks = input.partials.filter(partial => partial.kind === 'free');
   const globalBlockSource = globalBlockSourceFromPartials(freeBlocks);
-  const pageSource = createPageSource(input.contentTypes, input.pages, settings.trailing_slash ?? 'always');
+  const pageSource = createPageSource(input.contentTypes, input.pages, settings.trailing_slash ?? 'always', { taxonomies: siteTaxonomies(settings) });
   const menuSource = { menus: input.menus };
   const types = new Map(input.contentTypes.map(type => [type.id, type]));
   const templates = new Map(input.templates.map(template => [template.id, template]));

@@ -37,12 +37,16 @@ function input(renderVersion, categories = true) {
         { id: 'kinds-heading', type: 'core/heading', data: { text: 'Kinds {{category.label}}', level: 'h1' } },
         list('kinds-list', opt({ category_field: 'kind', category_path: 'type' })),
       ] }),
+      // The library shows a global block whose list has category pages.
+      page('library', { blocks: [{ id: 'library-ref', type: 'core/global_block', data: { global_block_id: 'shelf' } }] }),
       page('taken', { path: '/news/topic/tools/' }),
       page('events', { content_type: 'topic' }), page('tools', { content_type: 'topic' }),
       post('alpha', 'events', 'Guide'), post('beta', 'events', 'Москва'), post('gamma', 'events', 'Guide'),
       post('delta', 'tools', 'Guide'),
     ],
-    partials: [], media: [], forms: [], extensions: [], blockTypes: [], pageTemplates: [], redirects: [],
+    partials: [{ id: 'shelf', name: 'Shelf', kind: 'free', status: 'published', content_mode: 'blocks',
+      blocks: [{ id: 'shelf-section', type: 'core/section', data: {}, children: [list('shelf-list', opt({ category_field: 'kind', category_path: 'kind', ...(renderVersion >= 37 ? { paginate: 3 } : {}) }))] }] }],
+    media: [], forms: [], extensions: [], blockTypes: [], pageTemplates: [], redirects: [],
   };
 }
 
@@ -75,7 +79,7 @@ test('a list with category pages publishes a page per value, linked, paginated a
   assert.deepEqual(titles(second), ['Gamma']);
   assert.match(second, /<link rel="canonical" href="https:\/\/example.invalid\/news\/topic\/events\/page\/2\/"/);
   assert.match(second, /data-page-number="2"/);
-  assert.equal(titleOf(second), 'News: Events');
+  assert.equal(titleOf(second), 'News: Events – Page 2');
 
   // A real Page keeps its address; the category page is not generated there,
   // which the publication reports as a warning that does not stop it.
@@ -102,8 +106,22 @@ test('a list with category pages publishes a page per value, linked, paginated a
   const pageTitles = [news, kinds, events, guide, moscow].map(titleOf);
   assert.equal(new Set(pageTitles).size, pageTitles.length, pageTitles.join(', '));
 
+  // A list in a global block: its Page gets the category pages, and the
+  // archive pages its pager links to (a paginated list in a global block
+  // without category pages still gets none, as before).
+  const library = await read('library/index.html');
+  assert.deepEqual(categoryLinks(library), ['/library/', '/library/kind/guide/', '/library/kind/%D0%BC%D0%BE%D1%81%D0%BA%D0%B2%D0%B0/']);
+  assert.deepEqual(titles(library), ['Alpha', 'Beta', 'Delta']);
+  assert.match(library, /<a href="\/library\/page\/2\/" rel="next">/);
+  assert.deepEqual(titles(await read('library/page/2/index.html')), ['Gamma']);
+  const shelfGuide = await read('library/kind/guide/index.html');
+  assert.deepEqual(titles(shelfGuide), ['Alpha', 'Delta', 'Gamma']);
+  assert.equal(titleOf(shelfGuide), 'Library: Guide');
+  assert.match(shelfGuide, /aria-current="page">Guide</);
+  assert.deepEqual(titles(await read('library/kind/москва/index.html')), ['Beta']);
+
   const sitemap = await read('sitemap.xml');
-  for (const loc of ['/news/topic/events/', '/news/topic/events/page/2/', '/kinds/type/guide/']) assert.ok(sitemap.includes(`<loc>https://example.invalid${loc}</loc>`), loc);
+  for (const loc of ['/news/topic/events/', '/news/topic/events/page/2/', '/kinds/type/guide/', '/library/kind/guide/']) assert.ok(sitemap.includes(`<loc>https://example.invalid${loc}</loc>`), loc);
 
   // A record that changes topic: the routes follow, the old page is gone and
   // the list page and its category pages render again rather than from the cache.
@@ -128,7 +146,7 @@ test('category pages change nothing before render version 37 or without the sett
     await harness.run(true);
     return harness.output();
   };
-  const generated = files => Object.keys(files).filter(name => /^(news\/topic\/events|kinds\/type)\//.test(name));
+  const generated = files => Object.keys(files).filter(name => /^(news\/topic\/events|kinds\/type|library\/kind|library\/page)\//.test(name));
   const v36 = await output(input(36));
   assert.deepEqual(v36, await output(input(36, false)));
   assert.deepEqual(generated(v36), []);

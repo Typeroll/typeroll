@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { HostingMigrationCard } from '../../components/HostingMigrationCard';
+import { HostingMigrationCard, HOSTING_NO_PUBLISH_TEXT } from '../../components/HostingMigrationCard';
 
 const SITE = 'shop';
 const URL_BASE = `/api/sites/${SITE}/publishing/hosting-migration`;
@@ -22,7 +22,7 @@ afterEach(async () => {
 });
 const settle = () => act(async () => { for (let step = 0; step < 5; step++) await new Promise(resolve => setTimeout(resolve, 0)); });
 
-async function render(view: Record<string, unknown>, props: { targetGroupId?: string; after?: Record<string, unknown> } = {}) {
+async function render(view: Record<string, unknown>, props: { targetGroupId?: string; after?: Record<string, unknown>; canPublish?: boolean } = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const posts: any[] = [];
   vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
@@ -30,7 +30,7 @@ async function render(view: Record<string, unknown>, props: { targetGroupId?: st
     return Response.json(view);
   }));
   const container = document.createElement('div'); document.body.append(container); root = createRoot(container);
-  await act(async () => root!.render(createElement(HostingMigrationCard, { siteId: SITE, targetGroupId: props.targetGroupId, onClose: () => {} })));
+  await act(async () => root!.render(createElement(HostingMigrationCard, { siteId: SITE, targetGroupId: props.targetGroupId, onClose: () => {}, ...(props.canPublish === undefined ? {} : { canPublish: props.canPublish }) })));
   await settle();
   /** Buttons a person sees without opening anything collapsed. */
   const visibleButtons = () => [...container.querySelectorAll('button')].filter(node => !node.closest('details')).map(node => node.textContent);
@@ -107,5 +107,31 @@ describe('Hosting migration card', () => {
     expect(visibleButtons()).toEqual(['Retry']);
     expect([...container.querySelectorAll('[data-hosting-migration-options] button')].map(node => node.textContent)).toEqual(['Cancel migration']);
     expect(container.querySelector('[data-hosting-migration-details] code')?.textContent).toBe('artifact_deploy_failed');
+  });
+
+  describe('an owner without publish', () => {
+    it('is not offered the approval, and is told who can approve', async () => {
+      const { container, visibleButtons, posts } = await render({ migration: migration({ state: 'ready', proof: null }), next_action: 'approve', next_step: 'Approve the move.', cancel_available: true }, { canPublish: false });
+      expect(visibleButtons()).toEqual([]);
+      expect(container.querySelector('.hosting-migration__action [role="note"]')?.textContent).toBe(HOSTING_NO_PUBLISH_TEXT);
+      // Cancelling before anything switched changes nothing live and stays available.
+      expect([...container.querySelectorAll('[data-hosting-migration-options] button')].map(node => node.textContent)).toEqual(['Cancel migration']);
+      expect(posts).toEqual([]);
+    });
+
+    it('keeps cleanup and finish once live, but not the rollback', async () => {
+      const { container, visibleButtons } = await render({ migration: migration(), next_action: 'cleanup', next_step: 'Remove the old project.',
+        rollback_available: true, finish_available: true, cancel_available: false }, { canPublish: false });
+      expect(visibleButtons()).toEqual(['Remove the old project']);
+      expect([...container.querySelectorAll('[data-hosting-migration-options] button')].map(node => node.textContent)).toEqual(['Finish']);
+      expect(container.querySelector('[role="note"]')?.textContent).toBe(HOSTING_NO_PUBLISH_TEXT);
+    });
+
+    it('is not offered to withdraw an approval that waits for the nameservers', async () => {
+      const zone = { name: 'example.com', target_name_servers: ['a.ns.cloudflare.com'], source_name_servers: ['old.ns.example'], plan: null };
+      const { container } = await render({ migration: migration({ state: 'armed', mode: 'zone_moves', zone, proof: null }), next_action: 'expect_activation', next_step: 'Then call expect_activation.', rollback_available: true }, { canPublish: false });
+      expect([...container.querySelectorAll('button')].map(node => node.textContent)).not.toContain('Withdraw approval');
+      expect(container.querySelector('[role="note"]')?.textContent).toBe(HOSTING_NO_PUBLISH_TEXT);
+    });
   });
 });

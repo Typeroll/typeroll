@@ -2,6 +2,7 @@ import type { BlockType, FieldDefinition } from './types.js';
 import type { RenderBlocksOptions } from './render-blocks.js';
 import { formatDisplayDate } from './ui-text.js';
 import { applyTrailingSlash } from './url-policy.js';
+import { isTaxonomyField, rendersTaxonomies, termArchiveUrl } from './taxonomy-terms.js';
 
 /** Values remain on the Page; the template stores only field names and presentation. */
 export const FIELD_LIST_BLOCK: BlockType = {
@@ -96,14 +97,23 @@ export function renderFieldList(
       case 'date': case 'datetime':
         return escape(formatDisplayDate(text(value), options.context?.page?.language ?? options.context?.site?.language, options.context?.site?.date_format));
       case 'select': case 'multiselect': {
+        // Render version 37: a taxonomy's terms link to their archive pages
+        // (an option link of the row still wins) and keep the terms' order.
+        const taxonomy = isTaxonomyField(field) && rendersTaxonomies(options.renderVersion) ? options.pageSource?.taxonomy?.get(field.taxonomy) : undefined;
+        const archives = options.context?.taxonomy_archives;
+        const archived = !!taxonomy && (!Array.isArray(archives) || archives.includes(taxonomy.id));
+        const trailingSlash = options.context?.pagination?.trailing_slash ?? 'always';
         const option = (v: string) => {
-          const label = field.option_labels?.[field.options?.indexOf(v) ?? -1] || v;
+          const term = taxonomy?.terms.find(candidate => candidate.id === v);
+          const label = term?.label || field.option_labels?.[field.options?.indexOf(v) ?? -1] || v;
           const links = Array.isArray(row.item_links) ? row.item_links.filter(record) : [];
-          const href = webUrl(links.find(link => link.value === v)?.url);
+          const href = webUrl(links.find(link => link.value === v)?.url) || (term && archived ? termArchiveUrl(taxonomy!, term.slug, 1, trailingSlash) : '');
           return item(label, href ? `<a href="${escape(href)}">${escape(label)}</a>` : escape(label));
         };
+        const rank = (v: string) => { const index = taxonomy ? taxonomy.terms.findIndex(term => term.id === v) : -1; return index < 0 ? Infinity : index; };
+        const ordered = (values: string[]) => taxonomy ? [...values].sort((a, b) => rank(a) - rank(b)) : values;
         return field.type === 'select' ? (text(value) ? option(text(value)) : '')
-          : Array.isArray(value) ? list([...new Set(value.map(text).filter(Boolean))].map(option), Boolean(text(row.item_html))) : '';
+          : Array.isArray(value) ? list(ordered([...new Set(value.map(text).filter(Boolean))]).map(option), Boolean(text(row.item_html))) : '';
       }
       case 'page_ref': case 'page_ref_list': {
         const ids = field.type === 'page_ref' ? [text(value)].filter(Boolean)

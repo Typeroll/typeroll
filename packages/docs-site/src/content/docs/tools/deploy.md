@@ -362,6 +362,118 @@ comes from the report the build already sends, so it needs no build engine
 update. From Core 0.3.131 page writes and imports see the same content
 findings earlier, in their `validation_issues`; see [pages](../pages/).
 
+From Core 0.3.132, a failed job that can continue without a build names the
+call in `job.failure.retry`: `without_build` (always `true`), the MCP `action`,
+the `rest` endpoint, the request `body` and the `scope`. It is set for an upload
+that stopped with a kept built site (`retry_publication_upload`, scope `upload`)
+and for the verification failures in
+[`retry_deploy_verification`](#retry_deploy_verification) that it accepts by
+failure code (scope `verification`). Verification start failures are not
+named; check that section before publishing again. While a build
+engine keeps the built site for an upload retry, `build_progress.upload_recovery`
+reports `kept`, `parts`, `files`, `uploaded_parts`, `uploading_again`,
+`upload_retries` and a `message`; see
+[`retry_publication_upload`](#retry_publication_upload). Both fields are
+additive.
+
+### Publication receipt
+
+From Core 0.3.132, a succeeded job carries `publication_receipt` at the top
+level of the response, next to `job` (`null` while the job runs, for a failed
+job and for a dry run). It collects what the publication already verified, so
+an agent does not check it again by requesting the live site:
+
+```json
+{
+  "job": { "status": "succeeded" },
+  "publication_receipt": {
+    "all_verified": true,
+    "checks": {
+      "pages": {
+        "status": "passed",
+        "count": 2000,
+        "checked_at": "…",
+        "summary": "…",
+        "details": {}
+      },
+      "internal_links": {
+        "status": "passed",
+        "count": 48000,
+        "checked_at": "…"
+      },
+      "published_files": {
+        "status": "passed",
+        "count": 15300,
+        "checked_at": "…"
+      },
+      "media": { "status": "passed", "count": 3366, "checked_at": "…" },
+      "redirects": { "status": "partial", "count": 40, "checked_at": "…" }
+    },
+    "changed_pages": {
+      "compared": true,
+      "total": 41,
+      "added": 2,
+      "changed": 38,
+      "removed": 1,
+      "sample": ["/about/"]
+    },
+    "remaining_checks": [
+      { "check": "visual_review", "sample_size": 25, "why": "…", "how": "…" }
+    ],
+    "request_policy": {
+      "max_concurrent_requests": 2,
+      "max_requests_per_second": 1,
+      "max_requests": 100
+    }
+  }
+}
+```
+
+Each check has a `status`, a `count`, the time it finished (`checked_at`), one
+sentence (`summary`) and the recorded numbers (`details`):
+
+- `pages`: the pages built (rendered and reused) and the build's validation of
+  every page.
+- `internal_links`: the links the pre-build check read in the published
+  content (`job.link_check`). Links to other websites are not requested.
+- `published_files`: the built files and how they were verified: the build
+  engine compares every new, changed or removed file byte for byte at the exact
+  deployment before it goes live (unchanged files were verified by an earlier
+  publication on the same hosting), and a few files, always the publication
+  marker and the home page, are compared again at the public address.
+- `media`: every media file at its public media address, downloaded and
+  compared with its SHA-256 before the deployment went live, or reused from a
+  check of the same file within 24 hours; and the home page images requested
+  once after going live. Images in the website deployment, `srcset` variants
+  included, are files of the build and part of `published_files`.
+- `redirects`: redirects to published files (checked with the files), overflow
+  rules and redirect hosts. Rules in the `_redirects` file are deployed with the
+  site but not requested one by one, so they make the check `partial`.
+
+Only recorded results count. `not_checked` means the check did not run for this
+job (a domain change, for example, publishes the previous publication again);
+`not_recorded` means the job left no record of it (a job from before Core
+0.3.132, or a publishing mode that does not record it). Neither is a pass.
+`not_applicable` means there was nothing to check, such as a site without
+redirects.
+
+`changed_pages` lists the pages whose built HTML differs from the previous
+publication of the same version (`compared: false` on a first publication).
+A site-wide change, such as the header or the styles, changes every page.
+`job.changed_pages` keeps up to 200 of them; `list_published_files` with
+`changed_only: true` lists them all.
+
+`remaining_checks` is what Typeroll does not check, with a `sample_size`: a
+visual review (changed pages first, then a few unchanged pages of other
+templates), content correctness, external links and, when redirects are
+`partial`, a sample of old addresses. Review within `request_policy`: at most
+2 requests at a time, 1 per second and 100 in total. Do not crawl the site or
+request every image or `srcset` address.
+
+The portal shows the same receipt under each succeeded publication in **Recent
+deploys** on the site overview and in the editor's Publish menu, with the
+changed pages, the remaining checks and the published file list.
+
 ### Queued builds
 
 While the build or verification step waits for a runner, `build_progress.queue`
@@ -437,6 +549,32 @@ Two caveats worth stating plainly:
 Self-hosters can retune the rates — or set them to zero, if you run on hardware
 you already pay for — with the `DEPLOY_COST_*` environment variables. See
 [Self-Hosting](../../guides/self-hosting/).
+
+## `list_published_files`
+
+Lists the files a publication published, with their path, `kind` (`page`,
+`file`, `redirect` or `removed`), `size` and `sha256`, from the file list the
+publication recorded before its upload. Nothing requests the live site, so use
+it to confirm that everything got there.
+
+```
+list_published_files job_id=<id>
+list_published_files job_id=<id> changed_only=true kind=page
+```
+
+Over the API: `GET /api/v1/sites/{siteId}/deploys/{jobId}/files` with the query
+parameters `cursor`, `limit` (1–2000, default 500), `changed_only`, `kind` and
+`prefix` (for example `/blog/`). The list is sorted by path; pass `next_cursor`
+back as `cursor` until it is `null`. Each file carries `change` (`added`,
+`changed`, `unchanged` or `removed`) when the previous publication's list was
+available (`compared: true`). `summary` is the job's `published_files` counts.
+
+A job without a list answers 409: `published_files_pending` while the build
+runs, `published_files_unavailable` for a dry run, a job that stopped before its
+build finished or one published before Core 0.3.132 or in a mode that records no
+list, and `published_files_not_compared` for `changed_only` on a first
+publication. In the portal, **Show published files** under a publication's
+receipt shows the same list, page by page, with **Changed only**.
 
 ## `get_preview_link`
 
@@ -638,6 +776,52 @@ Core 0.2.16 public probes do not require immediate deletion of retired versioned
 Extension or hashed Astro CSS/JavaScript bundles, which Cloudflare may retain.
 The exact candidate still checks their absence. Removed Pages/media and all
 current files remain verified. See [verification and retired bundles](../../guides/customer-publishing/#verification-and-retired-static-bundles).
+
+## `retry_publication_upload`
+
+From **Core 0.3.132**, uploads a failed publication's built site again without
+building it. It applies only when `job.failure.retry.action` is
+`retry_publication_upload`: the build finished and passed validation, the build
+engine (with the `upload_retry` capability) kept the checked output in the
+Organization's private build storage, and the upload stopped before the
+deployment existed.
+
+The retry keeps the same job ID, publication ID, Git commit, frozen content and
+validation result. The build engine downloads the kept parts, checks every file
+against the recorded index and tree digest, skips parts the host already holds
+and uploads the rest; nothing is rendered and no media is prepared again. A
+file that does not match fails the job with
+`artifact_upload_artifact_mismatch` instead of being uploaded. Poll
+`get_deploy_status` for the same job; `build_progress.upload_recovery` shows
+`parts`, `uploaded_parts` and `uploading_again`. To find such a job,
+`list_deploys` (`GET /api/v1/sites/{siteId}/deploys`) carries the same
+`upload_recovery` on each failed publication whose built site is kept, so the
+number of parts that already arrived shows without reading each job. The field
+is additive and absent on every other job.
+In the portal the same retry is **Retry upload** on the site overview, in Recent
+deploys and in the editor's Publish menu, for people who may publish.
+
+```json
+{ "job_id": "deployment-id", "version": "main" }
+```
+
+The equivalent authenticated API call is
+`POST /api/v1/sites/{siteId}/deploy?version=main` with
+`{ "retry_upload_job_id": "deployment-id" }`. Do not combine it with `dry_run` or
+`retry_verification_job_id`. Requesting it again while the upload retry runs
+returns the same job. It needs the `publish` capability, like
+`trigger_deploy`.
+
+It is refused with 409 `upload_retry_unavailable` when the build did not stop in
+the upload, the kept site was deleted (after a newer publication of the same
+Site version started, or after six days), or a newer publication of the version
+exists, and with `upload_retry_engine_changed` when the Organization's build
+engine changed since the failed run. Publish again in those cases.
+
+Typeroll already retries such an upload automatically at most twice per
+publication, within its attempt limit, so call this tool only for a job that
+has failed. See
+[An upload that stopped](../../guides/customer-publishing/#an-upload-that-stopped-retry-without-building).
 
 ## `retry_deploy_verification`
 

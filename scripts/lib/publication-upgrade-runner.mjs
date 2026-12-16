@@ -13,7 +13,8 @@ import { pathToFileURL } from 'node:url';
 
 const [releaseDir, storeDir, workDir] = process.argv.slice(2);
 const module = name => import(pathToFileURL(path.join(releaseDir, 'scripts/fixtures/static-publication', name)).href);
-const { MEDIA_RECIPE_VERSION, MEDIA_VARIANT_SLOTS, mediaVariantSuffix } = await module('media-recipe.mjs');
+const recipe = await module('media-recipe.mjs');
+const { MEDIA_RECIPE_VERSION, MEDIA_VARIANT_SLOTS, mediaVariantSuffix } = recipe;
 const { mediaReceiptKey } = await module('media-receipt.mjs');
 const media = await module('media.mjs');
 
@@ -36,7 +37,11 @@ globalThis.fetch = async (address, options = {}) => {
   try { return new Response(await fs.readFile(file)); } catch (error) { if (error.code === 'ENOENT') return new Response(null, { status: 404 }); throw error; }
 };
 
-const manifest = { delivery: 'static', account_id: account, original_bucket: 'private', public_bucket: 'public', site_prefix: prefix,
+// The library's media recipe: v2 (no `media_recipe`, as frozen legacy
+// publications) or v3, which adds prepared-image metadata and the site logo's
+// logo variants (recipe l1) where the release knows them.
+const version = fixture.media_recipe ?? 'v2';
+const manifest = { delivery: 'static', ...(fixture.media_recipe ? { media_recipe: fixture.media_recipe } : {}), account_id: account, original_bucket: 'private', public_bucket: 'public', site_prefix: prefix,
   website_host: 'www.example.com', media_host: 'www.example.com', entries: fixture.entries };
 const publication = { publication_id: 'f'.repeat(64), media: fixture.entries.map(entry => ({ id: entry.id })), media_manifest: manifest };
 const grant = (key) => ({ get: `${origin}/${key}`, put: `${origin}/${key}`, headers: {} });
@@ -45,14 +50,20 @@ for (const entry of fixture.entries) {
   originals[entry.source_key] = `${origin}/${entry.source_key}`;
   const suffixes = [''];
   if (entry.mime_type.startsWith('image/')) for (const slot of MEDIA_VARIANT_SLOTS) for (const format of ['webp', 'avif']) {
-    for (const tail of ['', '.receipt.json']) { const key = `private/${prefix}/prepared/v2/${entry.sha256}/${slot}.${format}${tail}`; prepared[key] = grant(key); }
-    const suffix = mediaVariantSuffix(slot, entry.sha256, format, 'v2'); suffixes.push(suffix, suffix + '.receipt.json');
+    for (const tail of ['', '.receipt.json']) { const key = `private/${prefix}/prepared/${version}/${entry.sha256}/${slot}.${format}${tail}`; prepared[key] = grant(key); }
+    const suffix = mediaVariantSuffix(slot, entry.sha256, format, version); suffixes.push(suffix, suffix + '.receipt.json');
+  }
+  if (version === 'v3' && entry.mime_type.startsWith('image/') && typeof recipe.preparedImageReceiptKey === 'function') {
+    const key = recipe.preparedImageReceiptKey(prefix, entry.sha256, version, entry.mime_type); prepared[key] = grant(key);
   }
   for (const base of [entry.public_key, ...entry.aliases.map(alias => alias.key)]) for (const suffix of suffixes) objects[base + suffix] = grant(base + suffix);
+  // The site logo's logo variants and their receipt, under the logo's own key, where the release prepares them.
+  const logo = typeof recipe.logoVariantTarget === 'function' ? recipe.logoVariantTarget(manifest, entry) : null;
+  if (logo) for (const key of [logo.receipt_key, ...logo.variants.map(variant => variant.key)]) objects[key] = grant(key);
   const completion = mediaReceiptKey(manifest, entry); objects[completion] = grant(completion);
 }
 const grants = Buffer.from(JSON.stringify({ publication_id: publication.publication_id, expires_at: Date.now() + 3600_000, account_id: account, original_bucket: 'private', public_bucket: 'public', originals, objects, prepared }));
-const grantKey = `grants/${MEDIA_RECIPE_VERSION}-${process.pid}`;
+const grantKey = `grants/${MEDIA_RECIPE_VERSION}-${version}-${process.pid}`;
 await fs.writeFile(objectFile(grantKey), grants);
 process.env.TYPEROLL_BUILD_MEDIA_ACCESS = JSON.stringify({ grant_url: `${origin}/${grantKey}`, sha256: sha(grants) });
 
@@ -65,4 +76,4 @@ if (typeof media.prepareMediaBatch === 'function') {
 } else files = await media.prepareMedia(publication, workDir);
 const output = {};
 for (const file of files) if (file.source) output[file.path] = sha(await fs.readFile(file.source));
-console.log(JSON.stringify({ recipe_version: MEDIA_RECIPE_VERSION, writes: writes.filter(key => !key.startsWith('grants/')), files: output }));
+console.log(JSON.stringify({ recipe_version: MEDIA_RECIPE_VERSION, logo_recipe: recipe.LOGO_RECIPE_VERSION ?? null, writes: writes.filter(key => !key.startsWith('grants/')), files: output }));

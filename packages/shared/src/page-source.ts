@@ -3,8 +3,16 @@ import { contentPagePath, DEFAULT_CONTENT_TYPE, pageContentValues, publicContent
 import type { ContentType, Page } from './types.js';
 import { pageSort, comparePageValues } from './page-options.js';
 import { expandPageRefs } from './page-refs.js';
+import { taxonomyIndex, type SiteTaxonomy, type TaxonomyIndex } from './taxonomy-terms.js';
+import { MULTI_TYPE_LIST_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 export interface PageSourceConfig {
   content_type?: string;
+  /**
+   * Render version 37: the Pages of all these content types, merged and
+   * sorted together (a list's `content_type` and `content_types`). Wins over
+   * `content_type`.
+   */
+  content_types?: string[];
   ids?: string[];
   limit?: number;
   sort_by?: string;
@@ -26,8 +34,34 @@ export interface PageSourceConfig {
  */
 export type PageSource = ((config: PageSourceConfig) => Record<string, unknown>[]) & {
   choiceOrder?: (contentType: string, field: string) => string[] | undefined;
+  /** The site's taxonomies and the fields that link them (render version 37). Comes from content types and settings, like choiceOrder. */
+  taxonomy?: TaxonomyIndex;
+  /** A content type's singular label, for lists over several content types (render version 37). */
+  contentTypeLabel?: (contentType: string) => string | undefined;
 };
-export function createPageSource(types: ContentType[], pages: Page[], trailingSlash: TrailingSlashPolicy = 'ignore', options: { includeDrafts?: boolean } = {}): PageSource {
+
+/**
+ * The content types a list of Pages shows: its `content_type` and, from
+ * render version 37, the further types of its `content_types`, each once.
+ */
+export function listedContentTypes(data: Record<string, unknown>, renderVersion: unknown): string[] {
+  const first = typeof data.content_type === 'string' ? data.content_type.trim() : '';
+  if (resolveRenderVersion(renderVersion) < MULTI_TYPE_LIST_RENDER_VERSION || !Array.isArray(data.content_types)) return first ? [first] : [];
+  const more = data.content_types.filter((entry): entry is string => typeof entry === 'string' && entry.trim() !== '').map(entry => entry.trim());
+  return [...new Set([...(first ? [first] : []), ...more])];
+}
+
+/**
+ * The default order of a list over several content types: their shared
+ * default sort when they all have the same, else newest first by publication
+ * date.
+ */
+function mergedSort(types: Array<ContentType | undefined>): ContentType | undefined {
+  const [first, ...rest] = types;
+  if (first && rest.every(type => type && (type.sort_field ?? '') === (first.sort_field ?? '') && (type.sort_dir ?? '') === (first.sort_dir ?? ''))) return first;
+  return { sort_field: 'date_published', sort_dir: 'desc' } as ContentType;
+}
+export function createPageSource(types: ContentType[], pages: Page[], trailingSlash: TrailingSlashPolicy = 'ignore', options: { includeDrafts?: boolean; taxonomies?: SiteTaxonomy[] } = {}): PageSource {
   const byType = new Map([[DEFAULT_CONTENT_TYPE.id, DEFAULT_CONTENT_TYPE], ...types.map(type => [type.id, type] as const)]);
   const listed = (page: Page) => page.status === 'published' || (options.includeDrafts === true && page.status === 'draft');
   const publicPages = pages.filter(page => listed(page) && byType.has(page.content_type ?? 'page'))
@@ -46,7 +80,8 @@ export function createPageSource(types: ContentType[], pages: Page[], trailingSl
   };
   return Object.assign((config: PageSourceConfig) => {
     let result = config.ids ? config.ids.flatMap(id => byId.has(id) ? [byId.get(id)!] : []) : values.slice();
-    result = result.filter(page => (!config.content_type || page.content_type === config.content_type) && page.id !== config.exclude_id);
+    const several = config.content_types?.length ? new Set(config.content_types) : undefined;
+    result = result.filter(page => (several ? several.has(page.content_type) : !config.content_type || page.content_type === config.content_type) && page.id !== config.exclude_id);
     const anyOf = config.filter_values?.length ? config.filter_values.map(String) : undefined;
     const valuesOf = (page: { id: string }): string[] => {
       const value = rawValues.get(page.id)?.[config.filter_field!];
@@ -62,7 +97,8 @@ export function createPageSource(types: ContentType[], pages: Page[], trailingSl
       });
     }
     if (!config.ids) {
-      const sort = pageSort(config.content_type ? byType.get(config.content_type) : undefined, config);
+      const sort = pageSort(several && several.size > 1 ? mergedSort([...several].map(id => byType.get(id)))
+        : several ? byType.get([...several][0]!) : config.content_type ? byType.get(config.content_type) : undefined, config);
       result.sort((a, b) => comparePageValues(a, b, sort));
     }
     if (config.filter_field && anyOf && config.order_by_filter_values) {
@@ -74,5 +110,5 @@ export function createPageSource(types: ContentType[], pages: Page[], trailingSl
       result.sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity));
     }
     return config.limit && config.limit > 0 ? result.slice(0, config.limit) : result;
-  }, { choiceOrder });
+  }, { choiceOrder, taxonomy: taxonomyIndex(types, options.taxonomies), contentTypeLabel: (contentType: string) => byType.get(contentType)?.label_singular });
 }

@@ -78,6 +78,9 @@ describe('link checks agree before and after the build', () => {
     expect(after.redirects).toEqual(['/old']);
     expect(before.gate.warnings).toEqual([expect.stringContaining('1 with a doubled scheme (link_scheme_doubled)')]);
     expect(before.gate.job.link_warnings_total).toBe(7);
+    // What the check read is recorded for the publication receipt, warnings or not.
+    expect(before.gate.check).toEqual({ checked_at: expect.any(String), checked_links: before.links.checked_links, unique_internal_links: before.links.unique_internal_links,
+      routes: before.links.routes, errors: 0, warnings: 7 });
     // check_internal_links (with media read and fragments checked) gives the same blocking answer and adds the anchor warnings.
     const checked = linkReport({ ...content(tolerated), templates: [], media: [], site }, { anchorsOf: target => new Set(target.id === 'history' ? ['ar-1900'] : ['intro']) });
     expect(checked.error_count).toBe(0);
@@ -102,6 +105,14 @@ describe('link checks agree before and after the build', () => {
     expect(before.links.issues.find(issue => issue.href === 'www.example.org' && issue.code === 'link_relative')).toMatchObject({ severity: 'warning' });
     const checked = linkReport({ ...content(refused), templates: [], media: [], site });
     expect(checked.issues.filter(issue => issue.severity === 'error').map(issue => issue.href).sort()).toEqual(before.errors);
+  });
+
+  it('a link to a media file by its portal address passes before the build on a site, which rewrites it', () => {
+    const pages = [page('home', '/', '<h1>Home</h1><a href="/api/sites/site/media/m1/content">Minutes (PDF)</a>'
+      + '<a href="https://www.example.com/api/sites/site/media/m2/content/">Photo</a>'), page('history', '/history', '<h1>History</h1>')];
+    const before = preBuild(pages);
+    expect(before.errors).toEqual([]);
+    expect(before.gate.errors).toEqual([]);
   });
 
   it('a demo site publishes links to pages not built yet, before and after the build', () => {

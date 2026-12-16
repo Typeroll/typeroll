@@ -37,7 +37,7 @@ export function countItems(items: MenuItem[]): number {
 
 /** Whether an item may hold children of its own at this depth. */
 export function canHoldChildren(item: MenuItem, depth: number): boolean {
-  return item.type !== 'children' && depth < MAX_MENU_DEPTH;
+  return item.type !== 'children' && item.type !== 'terms' && depth < MAX_MENU_DEPTH;
 }
 
 /** Replaces the sibling list that holds `parentId`'s children (or the top level). */

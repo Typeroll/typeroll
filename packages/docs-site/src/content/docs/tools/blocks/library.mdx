@@ -560,6 +560,11 @@ label as a link; other selected options remain plain labels. `item_links`
 uses stored option values for matching. Unsafe link URLs are ignored. You can
 use a custom image inside `item_html` instead of the checkbox character.
 
+A field linked to a site [taxonomy](../../taxonomies/) (categories or tags) needs no
+`item_links`: from render version 37 each term shows its name and links to its
+archive page by itself, and tags follow the term order. An `item_links` entry
+for a value still wins for that value.
+
 Use the block's Custom CSS for the list and icon, for example:
 
 ```css
@@ -614,7 +619,12 @@ the current Page. `core/post_card` provides the image, title and link presentati
 `core/page_list` and `core/repeater` can let visitors filter (`visitor_filters`),
 show only upcoming or past records (`date_condition`), hide their section when
 empty (`hide_section_when_empty`) and update without a publication
-(`live_updates`). See [Lists, filters and events](../../../guides/lists/).
+(`live_updates`). From render version 37 they can also list the Pages of
+several content types together (`content_types`, merged with `content_type`;
+each item gets `{{item.content_type_label}}`, which post cards show before
+the date unless `show_content_type` is `false`), and `category_field` gives each
+category or tag its own archive page. See
+[Lists, filters and events](../../../guides/lists/).
 
 The message shown when a list has no items (`empty_state`) starts at the left
 in the list's first column. From render version 23, `empty_state_align`

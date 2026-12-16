@@ -266,6 +266,7 @@ describe('every core block field changes what renders', () => {
     'template/site_logo.mode': { image:'/logo.svg' },
     ...Object.fromEntries(['limit', 'sort_by', 'sort_order', 'filter_field', 'filter_value', 'pinned_ids', 'exclude_current', 'paginate']
       .map(name => [`core/repeater.${name}`, { source_type: 'pages', item_block: 'core/post_card' }])),
+    'core/repeater.content_types': { source_type: 'pages', item_block: 'core/post_card', content_type: 'news' },
     ...Object.fromEntries(['group_sort_order', 'group_heading_level', 'ungrouped_label'].map(name => [`core/repeater.${name}`, { group_by: 'group' }])),
     'core/repeater.empty_state': { items: [] },
     // Render version 36: several filter values, and a logo cloud of Pages (the stand-in Pages give their url as logo and link).
@@ -318,6 +319,7 @@ describe('every core block field changes what renders', () => {
     ...Object.fromEntries(['repeater', 'page_list'].flatMap(type => ['filter_empty_text', 'filter_button_style_id', 'date_condition', 'date_start_field', 'date_end_field']
       .map(name => [`core/${type}.${name}`, 'needs records with values to filter or dates (list-view.test.ts)']))),
     ...Object.fromEntries(['repeater', 'page_list'].map(type => [`core/${type}.live_updates`, 'needs a site with live files (live-list.test.ts)'])),
+    ...Object.fromEntries(['repeater', 'page_list'].map(type => [`core/${type}.show_content_type`, 'needs Pages of several content types with labels (taxonomy-terms.test.ts)'])),
     ...Object.fromEntries(['repeater', 'page_list'].flatMap(type => ['category_field', 'category_path', 'category_label']
       .map(name => [`core/${type}.${name}`, 'needs the category scope the build gives the list page (category-pages.test.ts)']))),
     'core/container.clickable': 'applies only to a container in a grid whose links go to one address (clickable-cards-v26.test.ts)',

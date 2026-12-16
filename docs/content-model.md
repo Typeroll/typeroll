@@ -101,6 +101,24 @@ shared CSS. Visibility checks precede all custom presentation. The same shared
 renderer drives preview and static output; no storage/model migration is needed.
 See the public Blocks guide for the payload and type semantics.
 
+## Site taxonomies (render version 37)
+
+A taxonomy (categories or tags) is a site record in the version's settings,
+`settings.taxonomies: [{ id, label, archive_path, terms }]`, versioned,
+branched, promoted and published with the settings. Terms have a stable `id`
+(what Pages store), `label`, `slug` and optional `heading`, `intro`,
+`seo_title`, `seo_description`, `blocks_before` and `blocks_after`. A
+top-level `select` (one term per Page) or `multiselect` (tags) field of any
+content type links to it with `taxonomy: "<id>"`; its `options` and
+`option_labels` mirror the terms. Several content types can link the same
+taxonomy, one field each. It is not a second content store and not a new field
+type: Pages keep term ids, and renames change no Page. From render version 37
+the first list whose `category_field` names a linked field generates an
+archive page per term, listing the Pages of every listed content type with the
+term; field lists link terms and a `terms` menu item lists them. Taxonomies,
+links and terms change only through the taxonomy endpoints. Design:
+[plans/taxonomies.md](plans/taxonomies.md).
+
 ## Main heading ownership (Core 0.2.13)
 
 Page templates may provide one H1. Creation and Page write/Save validation reject

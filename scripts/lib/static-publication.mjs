@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { digest } from './customer-publishing.mjs';
-import { projectPublicationBlocks, projectPublicationBlockTypes, projectPublicationData, projectPublicationSchema } from './publication-blocks.mjs';
+import { projectPublicationBlocks, projectPublicationBlockTypes, projectPublicationData, projectPublicationSchema, projectPublicationTaxonomies } from './publication-blocks.mjs';
 
 import { externalRoutesError } from '../../packages/shared/src/external-routes.mjs';
 
@@ -138,7 +138,7 @@ function assertIdentity(doc) {
 
 // Mirrors validateMenu (packages/shared/src/menus.ts): menus travel with the
 // publication as structured values, and only known fields reach a build.
-const MENU_ITEM_TYPES = ['page', 'url', 'children', 'heading'];
+const MENU_ITEM_TYPES = ['page', 'url', 'children', 'heading', 'terms'];
 const menuId = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 /** A site menu as the renderer reads it (render version 15); timestamps are not render input. */
 export function projectMenu(menu) {
@@ -152,7 +152,7 @@ export function projectMenu(menu) {
   let count = 0;
   const item = (value, depth) => {
     if (!value || typeof value !== 'object' || Array.isArray(value) || !menuId.test(value.id ?? '') || !MENU_ITEM_TYPES.includes(value.type) || ++count > 200 || depth > 3) throw new Error('Invalid publication menu item');
-    const projected = projectStrings(value, ['id', 'type', 'page_id', 'href', 'label', 'description', 'icon', 'link_rel']);
+    const projected = projectStrings(value, ['id', 'type', 'page_id', 'href', 'label', 'description', 'icon', 'link_rel', ...(value.type === 'terms' ? ['taxonomy'] : [])]);
     if (projected.href !== undefined && /^\s*(javascript|data|vbscript):/i.test(projected.href)) throw new Error('Invalid publication menu address');
     if (value.children !== undefined) {
       if (!Array.isArray(value.children)) throw new Error('Invalid publication menu item');
@@ -276,7 +276,7 @@ export function projectStaticPublication(input, { siteUrl, coreCommit, published
     if (!definition || typeof definition !== 'object') throw new Error('Invalid publication content type');
     const projected = assertIdentity(projectStrings(definition, ['id', 'name', 'label_singular', 'label_plural', 'icon', 'sort_field', 'sort_dir', 'route_template', 'schema_type', 'schema_field_mode', 'template']));
     if (!safeId.test(projected.name ?? '') || typeof projected.route_template !== 'string') throw new Error('Invalid publication content type');
-    projected.fields = projectPublicationSchema(definition.fields);
+    projected.fields = projectPublicationSchema(definition.fields, definitions);
     if (definition.schema_field_map) projected.schema_field_map = projectStrings(definition.schema_field_map, [...projected.fields.map(field => field.name), 'title', 'body', 'author', 'date_published', 'date_updated', 'og_image', 'seo_description']);
     if (definition.facets) projected.facets = definition.facets.map(facet => ({ ...projectStrings(facet, ['field', 'base_path', 'label_singular', 'template']), ...projectNumbers(facet, ['min_items']) }));
     if (definition.facet_combinations) {
@@ -343,6 +343,8 @@ export function projectStaticPublication(input, { siteUrl, coreCommit, published
     });
   }
   if (input.settings?.iframe_allowed_hosts !== undefined) settings.iframe_allowed_hosts = projectStringArray(input.settings.iframe_allowed_hosts, 'iframe_allowed_hosts');
+  // Render version 37: the site's taxonomies, with their terms' public texts and own blocks.
+  if (Array.isArray(input.settings?.taxonomies) && input.settings.taxonomies.length) settings.taxonomies = projectPublicationTaxonomies(input.settings.taxonomies, definitions);
   if (input.settings?.seo_review) settings.seo_review = {
     forbidden_markers: projectStringArray(input.settings.seo_review.forbidden_markers ?? [], 'seo_review.forbidden_markers'),
     notes: projectStringArray(input.settings.seo_review.notes ?? [], 'seo_review.notes'),

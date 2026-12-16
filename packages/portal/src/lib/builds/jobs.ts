@@ -19,6 +19,7 @@ import { freezeBuildMedia } from './media-source';
 import { preparedEntryKeyFormat } from './media-key-format';
 import { describeBuildQueue, readQueueEntries, recordProviderStatus } from './queue-state';
 import { readyAgentFor } from './agents';
+import { releaseReplacedUploadArtifact } from './upload-artifact';
 
 export async function enqueueBuild(config: EngineConfiguration, identity: Omit<BuildIdentity, 'source_sha256' | 'protocol' | 'node_version'>, files: Record<string, string>, kind: BuildInput['kind'] = 'publication', options: { requeueFailed?: boolean; directUpload?: boolean; warmParent?: string } = {}) {
   if (kind === 'publication' && !files['packages/site-template/src/lib/publication-validation.mjs'])
@@ -62,6 +63,8 @@ export async function enqueueBuild(config: EngineConfiguration, identity: Omit<B
     await getStore().updateDoc(buildInputPath(identity.org_id, queued.key), { dispatch_id: null, dispatch_uncertain: false, dispatch_attempt: 0, dispatch_lease_until: 0, dispatch_nonce: null, provider_status: null, provider_status_at: null, storage_account_id: config.account_id });
     queued.task = (await new OrganizationBuildQueue().requeue(identity.org_id, queued.key, config.revision, { keepPreparedMedia: kind === 'publication' }))!;
   }
+  // A newer publication of this Site version replaces the built site an older one kept for an upload retry.
+  if (kind === 'publication') await releaseReplacedUploadArtifact(frozen, queued.key);
   try { await dispatchPendingBuild(identity.org_id, queued.key, config); }
   catch (error) { await new OrganizationBuildQueue().cancel(identity.org_id, queued.key); throw error; }
   return queued;

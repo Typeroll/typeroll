@@ -159,6 +159,8 @@ function decodeBase64Package(value: unknown): Uint8Array {
  * not know are not copied.
  */
 export const SITE_COPY_SETTINGS: { [K in keyof Required<SiteSettings>]: 'copy' | 'design' | 'package' | 'new' | 'strip' } = {
+  // Taxonomies (categories and tags) belong with the content types that link them.
+  taxonomies: 'copy',
   agent_instructions: 'copy',
   // Settings of the source's app installations, which are not copied.
   extension_public_config: 'strip',

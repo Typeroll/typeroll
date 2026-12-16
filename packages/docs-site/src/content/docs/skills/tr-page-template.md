@@ -91,6 +91,8 @@ For checkbox lists, `item_html` decorates each selected option with the same
 label/value slots (for example a check icon). `item_links: [{ value, url }]`
 links only chosen stored options to listing URLs, retaining their schema labels.
 Style list items via the row css_class and normal block Custom CSS.
+A field linked to a taxonomy (`list_taxonomies`) needs no `item_links`: from
+render version 37 its terms link to their archive pages by themselves.
 
 ## Heading and field-list defaults (Core 0.2.13)
 

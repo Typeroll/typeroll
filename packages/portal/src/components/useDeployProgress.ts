@@ -1,18 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CacheRecovery } from '../lib/publishing/cache-recovery';
 import type { DeployJob } from '@typeroll/shared';
+import type { PublicationReceipt } from '../lib/publishing/publication-receipt';
+
+export interface UploadRecovery { kept: boolean; parts: number; files: number; uploaded_parts: number; uploading_again: boolean; upload_retries: number; message: string }
 
 export interface DeployProgress {
   cache_recovery?: CacheRecovery;
   build_progress?: { status: string; attempt: number; media_continuations?: number; retries?: number; step: string; completed: number; total: number;
     /** Why a queued step has not started yet (see lib/builds/queue-state.ts). */
-    queue?: { state: 'waiting_for_provider' | 'waiting_for_other_builds' | 'waiting_for_build_agent'; message: string; queued_for_seconds: number; provider: 'cloudflare' | 'github' } | null } | null;
+    queue?: { state: 'waiting_for_provider' | 'waiting_for_other_builds' | 'waiting_for_build_agent'; message: string; queued_for_seconds: number; provider: 'cloudflare' | 'github' } | null;
+    /** The built site kept for an upload retry (lib/builds/public-progress.ts uploadRecovery). */
+    upload_recovery?: UploadRecovery | null } | null;
+  /** A job list entry's kept built site (GET /deploy), before the job is polled. */
+  upload_recovery?: UploadRecovery | null;
   render_report?: DeployJob['render_report'];
   seo_report?: DeployJob['seo_report'];
   warnings?: DeployJob['warnings'];
   link_warnings?: DeployJob['link_warnings'];
   link_warnings_total?: DeployJob['link_warnings_total'];
   pages_cache_retention?: DeployJob['pages_cache_retention'];
+  /** What a succeeded publication verified and what remains for a reviewer (lib/publishing/publication-receipt.ts). */
+  publication_receipt?: PublicationReceipt | null;
   id?: string;
   status: 'queued' | 'running' | 'succeeded' | 'failed';
   phase?: string;
@@ -25,6 +34,8 @@ export interface DeployProgress {
 /** Resume an active deploy after navigation; timers and requests end on unmount. */
 export function useDeployProgress(siteId: string, onFailure: (message: string) => void, onDeployed?: () => void, canReload = true) {
   const [job, setJob] = useState<DeployProgress | null>(null);
+  // Whether this person may publish here (GET /deploy can_publish); null until known, and from older servers.
+  const [canPublish, setCanPublish] = useState<boolean | null>(null);
   const [jobId, watch] = useState<string | null>(null);
   const selectedJob = useRef<string | null>(null);
   const [watchRevision, setWatchRevision] = useState(0);
@@ -36,7 +47,9 @@ export function useDeployProgress(siteId: string, onFailure: (message: string) =
     void fetch(`/api/sites/${siteId}/deploy`, { signal: controller.signal })
       .then(response => response.ok ? response.json() : null)
       .then(data => {
-        if (controller.signal.aborted || selectedJob.current) return;
+        if (controller.signal.aborted) return;
+        if (typeof data?.can_publish === 'boolean') setCanPublish(data.can_publish);
+        if (selectedJob.current) return;
         if (data?.active_job?.id) {
           setJob(data.active_job);
           selectJob(data.active_job.id);
@@ -81,7 +94,7 @@ export function useDeployProgress(siteId: string, onFailure: (message: string) =
     void tick();
     return () => { controller.abort(); clearTimeout(timer); delete document.documentElement.dataset.typerollDeployment; };
   }, [siteId, jobId, watchRevision]);
-  return { job, setJob, watch: selectJob };
+  return { job, setJob, watch: selectJob, canPublish };
 }
 
 /** A queue state's message as a sentence. */
