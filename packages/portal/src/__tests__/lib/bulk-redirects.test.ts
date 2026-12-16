@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { getStore } from '../../lib/datastore';
-import { bulkRedirectItems, preflightBulkRedirects, prepareBulkRedirects, rollbackBulkRedirects, publicationBulkRedirects, saveBulkPlan, readBulkPlan, verifyBulkRedirects, releaseStagedBulkRedirects, pruneBulkRedirects, pruneBulkRedirectsAfter, type BulkRedirectContext } from '../../lib/publishing/bulk-redirects';
+import { bulkRedirectItems, preflightBulkRedirects, prepareBulkRedirects, rollbackBulkRedirects, publicationBulkRedirects, saveBulkPlan, readBulkPlan, verifyBulkRedirects, checkBulkRedirects, BULK_REDIRECT_CHECKS_PER_ATTEMPT, releaseStagedBulkRedirects, pruneBulkRedirects, pruneBulkRedirectsAfter, type BulkRedirectContext } from '../../lib/publishing/bulk-redirects';
 import { pagesRedirectsFile, paths, siteTransferPaths, type PagesPathRedirect } from '@typeroll/shared';
 import { siteDomainConfigPath } from '../../lib/publishing/domain-config';
 import { digest, ProviderError, type ProviderClient } from '../../lib/publishing/providers.mjs';
@@ -295,11 +295,44 @@ it('reads canonical empty plans from their exact digest while preserving old coo
   await expect(readBulkPlan(ctx.job, { ...reference, count: 1 })).rejects.toThrow('Missing');
 });
 it('verifies real redirect statuses and destinations in bounded publication batches', async () => {
-  const redirects = Array.from({ length: 12 }, (_, i) => ({ from_path: `/old-${i}`, to_path: '/new/#part', status_code: 301 as const }));
+  const redirects = Array.from({ length: BULK_REDIRECT_CHECKS_PER_ATTEMPT + 12 }, (_, i) => ({ from_path: `/old-${i}`, to_path: '/new/#part', status_code: 301 as const }));
   const edge = async () => new Response(null, { status: 301, headers: { location: 'https://www.example.test/new/#part' } });
   expect(await verifyBulkRedirects(ctx, redirects, edge)).toBe(false);
   expect(await verifyBulkRedirects(ctx, redirects, edge)).toBe(true);
   expect(await verifyBulkRedirects({ ...ctx, job: ctx.job + 'other' }, redirects, async () => new Response(null, { status: 302, headers: { location: '/new/#part' } }))).toBe(false);
+});
+
+it('reports checked rules as progress and waits only when a batch does not answer yet', async () => {
+  const redirects = Array.from({ length: 80 }, (_, i) => ({ from_path: `/old-${i}`, to_path: '/new/', status_code: 301 as const }));
+  let pending = new Set(['/old-35']);
+  const checked: string[] = [];
+  const edge = (async (url: string) => {
+    const path = new URL(url).pathname;
+    checked.push(path);
+    return pending.has(path) ? new Response('old page', { status: 200 }) : new Response(null, { status: 301, headers: { location: '/new/' } });
+  }) as unknown as typeof fetch;
+  const job = { ...ctx, job: ctx.job + '-progress' };
+  // Three batches pass, the fourth holds a rule the edge does not serve yet: progress, not a wait.
+  expect(await checkBulkRedirects(job, redirects, edge)).toBe('progress');
+  expect(checked).toHaveLength(40);
+  // The next attempt starts at that batch; with no progress at all it waits.
+  checked.length = 0;
+  expect(await checkBulkRedirects(job, redirects, edge)).toBe('failed');
+  expect(checked[0]).toBe('/old-30');
+  pending = new Set();
+  checked.length = 0;
+  // The remaining 50 rules fit in this attempt's share.
+  expect(await checkBulkRedirects(job, redirects, edge)).toBe('verified');
+  expect(checked).toHaveLength(BULK_REDIRECT_CHECKS_PER_ATTEMPT);
+});
+
+it('verifies a large overflow in a few attempts', async () => {
+  // A production site with 332 rules needed 34 attempts of 10 rules, each waiting on the poll backoff.
+  const redirects = Array.from({ length: 332 }, (_, i) => ({ from_path: `/old-${i}`, to_path: '/new/', status_code: 301 as const }));
+  const edge = async () => new Response(null, { status: 301, headers: { location: '/new/' } });
+  const outcomes: string[] = [];
+  for (let attempt = 0; attempt < 20 && outcomes.at(-1) !== 'verified'; attempt++) outcomes.push(await checkBulkRedirects({ ...ctx, job: ctx.job + '-large' }, redirects, edge));
+  expect(outcomes).toEqual([...Array(6).fill('progress'), 'verified']);
 });
 
 it('releases a parked candidate and rebases it on sites published during approval', async () => {

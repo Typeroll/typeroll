@@ -507,20 +507,46 @@ export async function rollbackBulkRedirects(ctx: BulkRedirectContext, provider: 
 }
 
 /** One bounded part of publication verification, not a recurring site monitor. */
-export async function verifyBulkRedirects(ctx: BulkRedirectContext, rules: PagesPathRedirect[], fetchImpl = createSafeFetch({ label: 'Published redirect', maxRedirects: 0, timeoutMs: 10000, maxBytes: 1024 })): Promise<boolean> {
+/** Rules checked in parallel at a time; the cursor is saved after each batch that passed. */
+export const BULK_REDIRECT_CHECK_BATCH = 10;
+/** Rules one attempt checks at most: a few batches, well inside a Worker invocation's subrequest budget. */
+export const BULK_REDIRECT_CHECKS_PER_ATTEMPT = 50;
+
+/**
+ * `verified`: every rule answered as planned. `progress`: the saved cursor
+ * advanced and rules remain, so the caller continues at once. `failed`: the
+ * first unchecked batch did not answer as planned yet, so the caller waits.
+ */
+export type BulkRedirectVerification = 'verified' | 'progress' | 'failed';
+
+/**
+ * Check the published redirects from the saved cursor on, batch by batch,
+ * until all are verified, a batch fails or this attempt's share is checked.
+ */
+export async function checkBulkRedirects(ctx: BulkRedirectContext, rules: PagesPathRedirect[], fetchImpl = createSafeFetch({ label: 'Published redirect', maxRedirects: 0, timeoutMs: 10000, maxBytes: 1024 })): Promise<BulkRedirectVerification> {
   const store = getStore(), key = `${ctx.job}/bulk_redirect_checks/progress`, hash = digest(JSON.stringify(rules));
   const saved = await store.getDoc<{ hash: string; cursor: number }>(key);
-  const cursor = saved?.hash === hash ? saved.cursor : 0;
-  const batch = rules.slice(cursor, cursor + 10);
-  const results = await mapPublicationParts(batch, async rule => {
-    const host = (rule as JournalRedirect).host ?? ctx.host;
-    try {
-      const response = await fetchImpl(`https://${host}${rule.from_path}`, { method: 'GET', redirect: 'manual' });
-      await response.body?.cancel();
-      return response.status === rule.status_code && new URL(response.headers.get('location') || '', `https://${host}${rule.from_path}`).href === new URL(rule.to_path, `https://${host}`).href;
-    } catch { return false; }
-  }, 5);
-  if (results.some(result => !result)) return false;
-  await store.setDoc(key, { hash, cursor: cursor + batch.length });
-  return cursor + batch.length === rules.length;
+  const start = saved?.hash === hash ? saved.cursor : 0;
+  let cursor = start;
+  while (cursor < rules.length && cursor - start < BULK_REDIRECT_CHECKS_PER_ATTEMPT) {
+    const batch = rules.slice(cursor, cursor + Math.min(BULK_REDIRECT_CHECK_BATCH, start + BULK_REDIRECT_CHECKS_PER_ATTEMPT - cursor));
+    const results = await mapPublicationParts(batch, async rule => {
+      const host = (rule as JournalRedirect).host ?? ctx.host;
+      try {
+        const response = await fetchImpl(`https://${host}${rule.from_path}`, { method: 'GET', redirect: 'manual' });
+        await response.body?.cancel();
+        return response.status === rule.status_code && new URL(response.headers.get('location') || '', `https://${host}${rule.from_path}`).href === new URL(rule.to_path, `https://${host}`).href;
+      } catch { return false; }
+    }, 5);
+    // A failing batch after passing ones is still progress: the next attempt starts at the failing batch.
+    if (results.some(result => !result)) return cursor > start ? 'progress' : 'failed';
+    cursor += batch.length;
+    await store.setDoc(key, { hash, cursor });
+  }
+  return cursor >= rules.length ? 'verified' : 'progress';
+}
+
+/** True once every rule is verified; see checkBulkRedirects. */
+export async function verifyBulkRedirects(ctx: BulkRedirectContext, rules: PagesPathRedirect[], fetchImpl?: Parameters<typeof checkBulkRedirects>[2]): Promise<boolean> {
+  return await checkBulkRedirects(ctx, rules, fetchImpl) === 'verified';
 }

@@ -28,3 +28,14 @@ it('fails a publication that polls without progress beyond its budget', async ()
   // The job's failure handler observes what the website serves; the budget alone cannot know it.
   expect(error.message).not.toMatch(/unchanged/i);
 });
+
+it('continues at once with quick polling after verification progress, however long it polled before', async () => {
+  // Redirect overflow checks that advance their cursor reschedule as progress, not as another poll.
+  for (let i = 0; i < 10; i++) await waitForPublicationCondition(job, 'verifying static redirect overflow');
+  expect(await delay()).toBeGreaterThanOrEqual(POLL_DELAYS_MS.at(-1)! - 1000);
+  await schedulePublication(job, 'verifying static redirect overflow');
+  expect(await delay()).toBeLessThanOrEqual(0);
+  expect((await getStore().getDoc<any>(job)).continuation.polls).toBe(0);
+  await waitForPublicationCondition(job, 'verifying static redirect overflow');
+  expect(await delay()).toBeLessThanOrEqual(POLL_DELAYS_MS[0]!);
+});
