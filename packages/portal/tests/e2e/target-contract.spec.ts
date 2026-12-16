@@ -4,6 +4,7 @@ import { authenticatePersona, personaCredentials, remoteSignInFlow, type CorePer
 import { signInThroughProvider } from '../../../../scripts/lib/e2e-sign-in.mjs';
 
 const SITE_ID = 'e2e-core-site';
+const SITE_ORG = 'e2e-core';
 const targetKind = process.env.TYPEROLL_E2E_TARGET ?? 'local';
 const portalOrigin = process.env.TYPEROLL_E2E_PORTAL_URL ?? 'http://127.0.0.1:4322';
 const formsUrl = process.env.TYPEROLL_E2E_FORMS_URL ?? 'http://127.0.0.1:4322';
@@ -46,7 +47,9 @@ const accessCases: Array<{
 
 for (const scenario of accessCases) {
   test(`${scenario.persona} has the expected Core permission boundary`, { tag: '@server' }, async ({ page }) => {
-    await authenticatePersona(page, scenario.persona);
+    // The Site's Organization where the persona works in it (with an external access provider the viewer is a
+    // member there), otherwise its own: the viewer then reaches the Site through Core's built-in Site share.
+    await authenticatePersona(page, scenario.persona, { organization: SITE_ORG });
     const read = await page.request.get(`/api/sites/${SITE_ID}/pages/home`);
     expect(read.status()).toBe(scenario.read);
 
