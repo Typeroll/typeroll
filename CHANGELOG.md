@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.132
 
 Render version 37 follow-ups. Only sites on render version 37 change; sites on version 36 or earlier render byte for byte as before:
 
