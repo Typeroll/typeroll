@@ -12,7 +12,10 @@
 // with that release's media code and its own locked sharp and S3 client, then
 // publishes the same library with this source. The upgrade must succeed,
 // publish byte-identical files and, under the same recipe version, write no
-// variant again.
+// variant again. The library is prepared once as a legacy (v2) publication
+// and once with the v3 recipe, where the release has it; the v3 library has a
+// site logo, so the logo variants (recipe l1) are prepared, verified and
+// published too.
 //
 //   node scripts/publication-upgrade-check.mjs [--from core-v0.2.71 ...] [--count 3]
 import fs from 'node:fs/promises';
@@ -45,10 +48,19 @@ export function upgradeProblems(previous, current) {
     else if (current.files[file] !== digest) problems.push(`${file} changed bytes (${digest.slice(0, 12)} -> ${current.files[file].slice(0, 12)})`);
   }
   if (previous.recipe_version === current.recipe_version) {
-    const rewritten = current.writes.filter(key => !/\.prepared-[^/]+\.json$/.test(key));
+    // A release that did not know the logo recipe never wrote logo variants: this source writes them once.
+    const firstLogo = key => Boolean(current.logo_recipe) && previous.logo_recipe !== current.logo_recipe && key.includes(`.logo-${current.logo_recipe}.`);
+    const rewritten = current.writes.filter(key => !/\.prepared-[^/]+\.json$/.test(key) && !firstLogo(key));
     if (rewritten.length) problems.push(`prepared media was written again under the same recipe version: ${rewritten.slice(0, 5).join(', ')}${rewritten.length > 5 ? ', …' : ''}`);
   }
   return problems;
+}
+
+/** Whether a publication of the v3 library published the site logo's logo variants, so that path was checked. */
+export function logoProblems(result) {
+  if (!result.logo_recipe) return [];
+  const logos = Object.keys(result.files).filter(file => file.startsWith('/media/logo.png.logo-') && file.includes(`.logo-${result.logo_recipe}.`));
+  return logos.length ? [] : [`the site logo got no logo variants (recipe ${result.logo_recipe}), so the logo path was not checked`];
 }
 
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -85,8 +97,11 @@ async function releaseTree(tag, modules, temp) {
   return dir;
 }
 
-/** Three images (one below the smallest variant width) and one document, as originals in the store. */
-async function createStore(dir) {
+/**
+ * Three images (one below the smallest variant width) and one document, as
+ * originals in the store. With the v3 recipe the logo is the site logo.
+ */
+async function createStore(dir, recipe = 'v2') {
   const sharp = (await import('sharp')).default;
   const account = 'a'.repeat(32), prefix = 'media/upgradecheck';
   const images = [
@@ -101,9 +116,10 @@ async function createStore(dir) {
     const source = `private/${prefix}/originals/${name}`, sha256 = createHash('sha256').update(bytes).digest('hex');
     await fs.writeFile(path.join(dir, 'objects', encodeURIComponent(source)), bytes);
     entries.push({ id: name, source_key: source, public_key: `${prefix}/${name}`, public_path: `/media/${name}`, mime_type: mime,
-      cdn_url: `https://www.example.com/media/${name}`, sha256, size_bytes: bytes.length, aliases: [{ key: `${prefix}/shared/${name}`, url: `https://www.example.com/shared/${name}` }] });
+      cdn_url: `https://www.example.com/media/${name}`, sha256, size_bytes: bytes.length, aliases: [{ key: `${prefix}/shared/${name}`, url: `https://www.example.com/shared/${name}` }],
+      ...(recipe === 'v2' ? {} : { media_recipe: recipe, ...(name === 'logo.png' ? { logo_source: true } : {}) }) });
   }
-  await fs.writeFile(path.join(dir, 'fixture.json'), JSON.stringify({ account, prefix, entries }));
+  await fs.writeFile(path.join(dir, 'fixture.json'), JSON.stringify({ account, prefix, ...(recipe === 'v2' ? {} : { media_recipe: recipe }), entries }));
 }
 
 function runRelease(releaseDir, store, work) {
@@ -115,22 +131,35 @@ function runRelease(releaseDir, store, work) {
   return JSON.parse(result.stdout.trim().split('\n').at(-1));
 }
 
+/** The media recipes a release prepares: v2, and v3 from the release that introduced it. */
+function releaseRecipes(tag) {
+  const source = git('show', `${tag}:${MEDIA_DIR}/media-recipe.mjs`);
+  return /MEDIA_RECIPE_VERSIONS\s*=\s*\[[^\]]*'v3'|MEDIA_RECIPE_VERSION\s*=\s*'v3'/.test(source) ? ['v2', 'v3'] : ['v2'];
+}
+
 export async function checkUpgrade(tag, { temp, cache }) {
   const versions = lockedVersions(tag);
   if (RUNTIME_PACKAGES.some(name => !versions[name])) return { tag, skipped: 'the release has no locked media runtime' };
   try { git('cat-file', '-e', `${tag}:${MEDIA_DIR}/media.mjs`); } catch { return { tag, skipped: 'the release has no media preparation' }; }
-  const store = path.join(temp, `${tag}-store`);
-  await createStore(store);
-  const previous = runRelease(await releaseTree(tag, await dependencies(versions, cache), temp), store, path.join(temp, `${tag}-previous`));
-  // Not this source's fault, but a check that cannot run must not pass.
-  if (previous.error) return { tag, versions, problems: [`the release itself could not prepare the fixture, so the upgrade was not checked:\n${previous.error}`] };
-  const current = runRelease(root, store, path.join(temp, `${tag}-current`));
-  if (current.error) return { tag, versions, problems: [`publishing failed:\n${current.error}`] };
-  // Earlier releases may not have written completion receipts; check per-variant receipts on their own too.
-  for (const name of await fs.readdir(path.join(store, 'objects'))) if (/\.prepared-[^/]+\.json$/.test(decodeURIComponent(name))) await fs.rm(path.join(store, 'objects', name));
-  const variants = runRelease(root, store, path.join(temp, `${tag}-variants`));
-  if (variants.error) return { tag, versions, problems: [`publishing from per-variant receipts failed:\n${variants.error}`] };
-  return { tag, versions, problems: [...upgradeProblems(previous, current), ...upgradeProblems(previous, variants)] };
+  const release = await releaseTree(tag, await dependencies(versions, cache), temp);
+  const problems = [];
+  for (const recipe of releaseRecipes(tag)) {
+    const at = (problem) => `${recipe}: ${problem}`;
+    const store = path.join(temp, `${tag}-${recipe}-store`);
+    await createStore(store, recipe);
+    const previous = runRelease(release, store, path.join(temp, `${tag}-${recipe}-previous`));
+    // Not this source's fault, but a check that cannot run must not pass.
+    if (previous.error) { problems.push(at(`the release itself could not prepare the fixture, so the upgrade was not checked:\n${previous.error}`)); continue; }
+    const current = runRelease(root, store, path.join(temp, `${tag}-${recipe}-current`));
+    if (current.error) { problems.push(at(`publishing failed:\n${current.error}`)); continue; }
+    // Earlier releases may not have written completion receipts; check per-variant receipts on their own too.
+    for (const name of await fs.readdir(path.join(store, 'objects'))) if (/\.prepared-[^/]+\.json$/.test(decodeURIComponent(name))) await fs.rm(path.join(store, 'objects', name));
+    const variants = runRelease(root, store, path.join(temp, `${tag}-${recipe}-variants`));
+    if (variants.error) { problems.push(at(`publishing from per-variant receipts failed:\n${variants.error}`)); continue; }
+    problems.push(...[...upgradeProblems(previous, current), ...upgradeProblems(previous, variants),
+      ...(recipe === 'v3' ? [...logoProblems(current), ...logoProblems(variants)] : [])].map(at));
+  }
+  return { tag, versions, recipes: releaseRecipes(tag), problems };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -147,7 +176,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const result = await checkUpgrade(tag, { temp, cache });
       const from = result.versions ? ` (sharp ${result.versions.sharp})` : '';
       if (result.skipped) console.log(`- ${tag}${from}: skipped, ${result.skipped}`);
-      else if (!result.problems.length) console.log(`- ${tag}${from}: ok`);
+      else if (!result.problems.length) console.log(`- ${tag}${from}: ok (${result.recipes.join(', ')})`);
       else { failed = true; console.error(`- ${tag}${from}: FAILED\n${result.problems.map(problem => `    ${problem.replaceAll('\n', '\n    ')}`).join('\n')}`); }
     }
   } finally { await fs.rm(temp, { recursive: true, force: true }); }
