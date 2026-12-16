@@ -1,12 +1,16 @@
 // The categories or tags of a choice field, in the content type editor:
 // convert the field (explicitly, with a preview), then add, rename,
-// re-address, sort and delete terms and edit their archive texts. Every
-// change saves at once through the taxonomy API, like the API and MCP tools.
-import { useEffect, useId, useState } from 'react';
-import { categorySlug, suggestedArchivePath, type ContentType, type FieldDefinition } from '@typeroll/shared';
+// re-address, sort and delete terms and edit their archive texts and their
+// own page content (TermBlocksEditor). Every change saves at once through
+// the taxonomy API, like the API and MCP tools.
+import { lazy, Suspense, useEffect, useId, useState } from 'react';
+import { categorySlug, suggestedArchivePath, type Block, type ContentType, type FieldDefinition } from '@typeroll/shared';
 import { announceSaved } from './saved-notice';
 
-interface Term { id: string; label: string; slug: string; heading?: string; intro?: string; seo_title?: string; seo_description?: string; usage: number }
+// The block editor loads only when someone edits a category's page content.
+const TermBlocksEditor = lazy(() => import('./TermBlocksEditor'));
+
+interface Term { id: string; label: string; slug: string; heading?: string; intro?: string; seo_title?: string; seo_description?: string; blocks_before?: Block[]; blocks_after?: Block[]; usage: number }
 interface Summary { content_type: string; field: string; archive_path: string; terms: Term[] }
 interface Redirect { from_path: string; to_path: string; action: string; reason?: string }
 
@@ -27,7 +31,7 @@ const redirectText = (redirects: Redirect[] | undefined) => {
 /** Converts a choice field to a taxonomy, or manages the taxonomy it holds. Saved fields only. */
 export default function TaxonomyEditor({ siteId, type, field, onChanged }: { siteId: string; type: ContentType; field: FieldDefinition; onChanged: () => void }) {
   const base = `/api/sites/${siteId}/content-types/${encodeURIComponent(type.id)}/taxonomies/${encodeURIComponent(field.name)}`;
-  return field.taxonomy ? <TermsEditor base={base} field={field} onChanged={onChanged} /> : <Convert base={base} type={type} field={field} onChanged={onChanged} />;
+  return field.taxonomy ? <TermsEditor siteId={siteId} base={base} field={field} onChanged={onChanged} /> : <Convert base={base} type={type} field={field} onChanged={onChanged} />;
 }
 
 function Convert({ base, type, field, onChanged }: { base: string; type: ContentType; field: FieldDefinition; onChanged: () => void }) {
@@ -63,12 +67,13 @@ function Convert({ base, type, field, onChanged }: { base: string; type: Content
   </div>;
 }
 
-function TermsEditor({ base, field, onChanged }: { base: string; field: FieldDefinition; onChanged: () => void }) {
+function TermsEditor({ siteId, base, field, onChanged }: { siteId: string; base: string; field: FieldDefinition; onChanged: () => void }) {
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const [summary, setSummary] = useState<Summary | null>(null);
   const [archivePath, setArchivePath] = useState(field.taxonomy?.archive_path ?? '');
   const [newLabel, setNewLabel] = useState('');
   const [editing, setEditing] = useState<string | null>(null);
+  const [editingContent, setEditingContent] = useState<string | null>(null);
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [error, setError] = useState('');
   const [inUse, setInUse] = useState<{ term: string; pages: Array<{ page_id: string; title: string; working_copy?: boolean }> } | null>(null);
   useEffect(() => { call(base, 'GET').then(result => setSummary(result.taxonomy)).catch(caught => setError((caught as Error).message)); }, [base]);
@@ -103,6 +108,7 @@ function TermsEditor({ base, field, onChanged }: { base: string; field: FieldDef
           <span><strong>{term.label}</strong> <span className="muted text-sm">{summary.archive_path.replace('{term}', term.slug)} · {term.usage} {term.usage === 1 ? 'page' : 'pages'}</span></span>
           <span className="taxonomy-editor__actions">
             <button type="button" className="btn btn--ghost btn--sm" aria-expanded={editing === term.id} onClick={() => setEditing(editing === term.id ? null : term.id)} aria-label={`Edit ${term.label}`}>Edit</button>
+            <button type="button" className="btn btn--ghost btn--sm" aria-expanded={editingContent === term.id} onClick={() => setEditingContent(editingContent === term.id ? null : term.id)} aria-label={`Edit the page content of ${term.label}`}>Page content{blockCount(term) ? ` (${blockCount(term)})` : ''}</button>
             <button type="button" className="btn btn--ghost btn--sm" disabled={busy || index === 0} onClick={() => move(index, -1)} aria-label={`Move ${term.label} up`}>↑</button>
             <button type="button" className="btn btn--ghost btn--sm" disabled={busy || index === terms.length - 1} onClick={() => move(index, 1)} aria-label={`Move ${term.label} down`}>↓</button>
             <button type="button" className="btn btn--ghost btn--sm content-type-editor__remove" disabled={busy} aria-describedby={term.usage ? `${id}-${index}-used` : undefined}
@@ -113,6 +119,13 @@ function TermsEditor({ base, field, onChanged }: { base: string; field: FieldDef
         {editing === term.id && <TermForm term={term} archivePath={summary.archive_path} busy={busy}
           onSave={patch => act(() => call(`${base}/terms/${encodeURIComponent(term.id)}`, 'PATCH', patch), result => { setEditing(null); return `Saved “${result.term.label}”. ${redirectText(result.redirects)}`.trim(); })}
           onCancel={() => setEditing(null)} />}
+        {editingContent === term.id && <Suspense fallback={<p className="muted text-sm">Loading the block editor…</p>}>
+          <TermBlocksEditor siteId={siteId} termLabel={term.label} busy={busy}
+            initial={{ blocks_before: term.blocks_before ?? [], blocks_after: term.blocks_after ?? [] }}
+            previewHref={`/api/sites/${encodeURIComponent(siteId)}/preview/browse${summary.archive_path.replace('{term}', encodeURIComponent(term.slug))}`}
+            onSave={blocks => act(() => call(`${base}/terms/${encodeURIComponent(term.id)}`, 'PATCH', blocks), result => { setEditingContent(null); return `Saved the page content of “${result.term.label}”.`; })}
+            onCancel={() => setEditingContent(null)} />
+        </Suspense>}
       </li>)}
     </ol>
     {inUse && <ul className="text-sm" aria-label="Pages that use the category">{inUse.pages.map(page => <li key={page.page_id}>{page.title || page.page_id}{page.working_copy ? ' (unsaved changes)' : ''}</li>)}</ul>}
@@ -134,6 +147,8 @@ function TermsEditor({ base, field, onChanged }: { base: string; field: FieldDef
     {error && <p className="content-type-editor__error" role="alert">{error}</p>}
   </div>;
 }
+
+const blockCount = (term: Term) => (term.blocks_before?.length ?? 0) + (term.blocks_after?.length ?? 0);
 
 function TermForm({ term, archivePath, busy, onSave, onCancel }: { term: Term; archivePath: string; busy: boolean; onSave: (patch: Record<string, string>) => void; onCancel: () => void }) {
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '');

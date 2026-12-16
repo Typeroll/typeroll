@@ -59,6 +59,19 @@ describe('taxonomy tools', () => {
       ['create_taxonomy_term', 'write'], ['update_taxonomy_term', 'write'], ['delete_taxonomy_term', 'write'], ['reorder_taxonomy_terms', 'write'],
     ]);
   });
+  it('send a term\'s own blocks and accept null to clear them', async () => {
+    const { client, siteId, calls } = setup();
+    const target = { content_type: 'news', field: 'category' };
+    const blocks = [{ type: 'core/heading', data: { text: 'Sport' } }];
+    const create = z.object(tool('create_taxonomy_term').inputSchema!);
+    const update = z.object(tool('update_taxonomy_term').inputSchema!);
+    expect(create.parse({ ...target, label: 'Sport', blocks_before: blocks }).blocks_before).toEqual(blocks);
+    expect(update.parse({ ...target, term_id: 'sport', blocks_after: null }).blocks_after).toBeNull();
+    expect(() => update.parse({ ...target, term_id: 'sport', blocks_before: 'text' })).toThrow();
+    await tool('create_taxonomy_term').handler({ ...target, label: 'Sport', blocks_before: blocks } as never, { client, siteId });
+    await tool('update_taxonomy_term').handler({ ...target, term_id: 'sport', blocks_before: null, blocks_after: blocks } as never, { client, siteId });
+    expect(calls.map(call => call.body)).toEqual([{ label: 'Sport', blocks_before: blocks }, { blocks_before: null, blocks_after: blocks }]);
+  });
   it('let menus hold a terms item', () => {
     const schema = z.object(menuTools.find(t => t.name === 'add_menu_item')!.inputSchema!);
     const input = { menu_id: 'main', item: { type: 'terms', content_type: 'news', field: 'category' } };

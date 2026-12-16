@@ -46,6 +46,14 @@ import {
   composePageWithTemplate,
   findCategoryListing,
   findPaginatedListing,
+  categoryCurrent,
+  categoryPageMetadata,
+  categoryTermBlocks,
+  categoryValues,
+  planCategoryRoutes,
+  taxonomyFields,
+  termArchiveRoute,
+  taxonomyLookup,
   defaultSiteSettings,
   resolveRenderVersion,
   languageDirection,
@@ -176,6 +184,13 @@ export interface PreviewOptions {
    *  route is published. The page renders nothing (null) when its build
    *  would not generate that numbered page. */
   pageNum?: number;
+  /**
+   * Render version 37: render the page as the archive page of this taxonomy
+   * term (page N of it), as the build generates it from the page's list over
+   * the field: the term's heading, intro and own blocks. The page renders
+   * nothing (null) when its list does not make that archive page.
+   */
+  categoryTerm?: { content_type: string; field: string; term_id: string; page: number };
   /** App-derived data for this version, computed as its next publication
    *  would (lib/publishing/preview-derivation). `dataUrl` serves the dataset
    *  as {{site.derived_data_url}}. Absent: derived listings render empty. */
@@ -399,6 +414,19 @@ async function renderPreviewDocument(
     const shownBlocks = inlineGlobalBlocks(composedBlocks, globalBlockSource);
     const categoryListing = findCategoryListing(shownBlocks, blockRegistry, renderVersion, page.id, pageSource.taxonomy);
     if (categoryListing && renderCtx.pagination) renderCtx.category = { block_id: categoryListing.block_id, listing_url: renderCtx.pagination.base_url };
+    // A term's archive page: the list Page showing the term, titled by it (site-template routes.ts).
+    if (opts.categoryTerm) {
+      const term = opts.categoryTerm;
+      const settingsOfList = categoryListing?.settings;
+      if (!categoryListing || !renderCtx.category || !settingsOfList?.taxonomy || categoryListing.query.content_type !== term.content_type || settingsOfList.field !== term.field) return null;
+      const { values } = categoryValues(pageSource(categoryListing.query), settingsOfList, pageSource);
+      const route = planCategoryRoutes('', settingsOfList, values.filter(value => value.value === term.term_id), categoryListing.per_page).find(candidate => candidate.page === term.page);
+      if (!route) return null;
+      renderCtx.category = { ...renderCtx.category, current: categoryCurrent(route) };
+      const metadata = categoryPageMetadata(page, renderCtx.category);
+      page = { ...page, ...metadata };
+      renderCtx.page = { ...renderCtx.page, ...metadata };
+    }
     // A numbered page exists when the build plans it (site-template routes.ts):
     // the page's paginated list, also one inside a custom block type from
     // render version 37, and as many pages as its records fill.
@@ -434,7 +462,8 @@ async function renderPreviewDocument(
       renderVersion,
       globalBlockSource,
     }), settings.iframe_allowed_hosts));
-    assetBlocks.push(...effectiveBlocks);
+    // Render version 37: a term's own blocks on its archive page.
+    assetBlocks.push(...effectiveBlocks, ...categoryTermBlocks(renderCtx.category));
     blocksBody = true;
   }
 
@@ -704,6 +733,40 @@ async function renderPreviewBySlugUncached(
       ? pages.find((p) => ['', 'home', 'index'].includes(norm(p.path !== undefined ? p.path : p.slug)))
       : pages.find((p) => norm(p.path !== undefined ? p.path : p.slug) === base);
     if (listPage) return renderPreview(orgId, siteId, listPage.id, versionId, { ...opts, pageNum: Number(numbered[2]) }, { pages: loadedPages, types: loadedTypes });
+  }
+
+  // Render version 37: a taxonomy term's archive page (/news/{term}/ and its
+  // /page/N/) is the first published list Page over the field showing the
+  // term, as the build plans it (site-template routes.ts).
+  const archive = termArchiveFor(loadedTypes, slugPath);
+  if (archive) {
+    const [templates, partials, blockTypes, settings] = await Promise.all([
+      vstore.pageTemplates(orgId, siteId, versionId), vstore.partials(orgId, siteId, versionId), vstore.blockTypes(orgId, siteId, versionId), vstore.settings(orgId, siteId, versionId),
+    ]);
+    const renderVersion = resolveRenderVersion(opts.renderVersion ?? settings?.render_version);
+    const registry = buildCoreBlockRegistry();
+    for (const type of blockTypes) registry.set(type.id, type);
+    const globalBlocks = globalBlockSourceFromPartials(partials.filter(partial => partial.kind === 'free'));
+    const taxonomies = taxonomyLookup(loadedTypes);
+    for (const page of pages) {
+      if ((page.status !== 'published' && page.status !== 'unlisted') || page.content_mode !== 'blocks' || !page.blocks?.length) continue;
+      const template = page.template ? templates.find(candidate => candidate.id === page.template) : undefined;
+      const blocks = inlineGlobalBlocks(template?.blocks?.length ? composePageWithTemplate(template.blocks, page.blocks) : page.blocks, globalBlocks);
+      const listing = findCategoryListing(blocks, registry, renderVersion, page.id, taxonomies);
+      if (!listing?.settings.taxonomy || listing.query.content_type !== archive.content_type || listing.settings.field !== archive.field) continue;
+      return renderPreview(orgId, siteId, page.id, versionId, { ...opts, categoryTerm: archive }, { pages: loadedPages, types: loadedTypes });
+    }
+  }
+  return null;
+}
+
+/** The taxonomy term whose archive address (or one of its numbered pages) a path is. */
+function termArchiveFor(types: ReadonlyArray<import('@typeroll/shared').ContentType>, slugPath: string): NonNullable<PreviewOptions['categoryTerm']> | null {
+  const numbered = /^(.*)\/page\/([1-9]\d{0,5})$/.exec(slugPath);
+  for (const type of types) for (const field of taxonomyFields(type)) for (const term of field.taxonomy.terms) {
+    const route = termArchiveRoute(field.taxonomy, term.slug);
+    const page = route === slugPath ? 1 : numbered && numbered[1] === route && Number(numbered[2]) >= 2 ? Number(numbered[2]) : 0;
+    if (page) return { content_type: type.id, field: field.name, term_id: term.id, page };
   }
   return null;
 }

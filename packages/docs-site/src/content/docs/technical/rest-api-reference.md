@@ -1458,7 +1458,7 @@ Delete an unused content type. Reassign or delete its pages first; the standard 
 
 Permission: `read`
 
-Read one taxonomy: its archive_path and its terms in order, with usage counts.
+Read one taxonomy: its archive_path and its terms in order, with usage counts and each term's texts and own blocks (blocks_before, blocks_after).
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -1502,7 +1502,7 @@ Turn a taxonomy back into a plain choice field. Its choices (term ids, labels) a
 
 Permission: `write`
 
-Add a category or tag. id and slug follow the label unless given (the id never changes later). position (0-based) places it, default last. Pages then store its id in the field.
+Add a category or tag. id and slug follow the label unless given (the id never changes later). position (0-based) places it, default last. Pages then store its id in the field. blocks_before and blocks_after give the term its own content on its archive page.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -1516,6 +1516,8 @@ Add a category or tag. id and slug follow the label unless given (the id never c
 | `intro` | body | string \| null | no | Text above the list on the archive page. A blank line starts a new paragraph. |
 | `seo_title` | body | string \| null | no | SEO title of the archive page. Empty: "&lt;list title&gt;: &lt;label&gt;". |
 | `seo_description` | body | string \| null | no | Meta description of the archive page. Empty: the intro's first paragraph. |
+| `blocks_before` | body | object[] \| null | no | Block tree (as a Page's blocks) shown on the first page of the term's archive just above the list. Replaces the whole list; null or [] clears it. Blocks without an id get one. Select values outside their options are refused (400 invalid_field_value). |
+| `blocks_after` | body | object[] \| null | no | Block tree shown on the first page of the term's archive just below the list. Same rules as blocks_before. |
 | `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
 
 ### `update_taxonomy_term`
@@ -1524,7 +1526,7 @@ Add a category or tag. id and slug follow the label unless given (the id never c
 
 Permission: `write`
 
-Rename a term, change its address (slug) or edit its heading, intro and SEO texts; null or "" clears a text. Pages keep the term id, so they follow. A new slug writes a 301 from the old archive address (and its numbered pages) to the new one; renaming the label alone keeps the address. Returns the redirects written.
+Rename a term, change its address (slug) or edit its heading, intro, SEO texts or own blocks (blocks_before, blocks_after: each replaces the whole list, read_taxonomy first to keep blocks); null or "" clears a text, null or [] a block list. Pages keep the term id, so they follow. A new slug writes a 301 from the old archive address (and its numbered pages) to the new one; renaming the label alone keeps the address. Returns the redirects written.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -1537,6 +1539,8 @@ Rename a term, change its address (slug) or edit its heading, intro and SEO text
 | `intro` | body | string \| null | no | Text above the list on the archive page. A blank line starts a new paragraph. |
 | `seo_title` | body | string \| null | no | SEO title of the archive page. Empty: "&lt;list title&gt;: &lt;label&gt;". |
 | `seo_description` | body | string \| null | no | Meta description of the archive page. Empty: the intro's first paragraph. |
+| `blocks_before` | body | object[] \| null | no | Block tree (as a Page's blocks) shown on the first page of the term's archive just above the list. Replaces the whole list; null or [] clears it. Blocks without an id get one. Select values outside their options are refused (400 invalid_field_value). |
+| `blocks_after` | body | object[] \| null | no | Block tree shown on the first page of the term's archive just below the list. Same rules as blocks_before. |
 | `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
 
 ### `delete_taxonomy_term`
@@ -5201,7 +5205,7 @@ Add the standard styles the site is missing (body, H1–H6, link, lead, eyebrow,
 
 Permission: `read`
 
-List the site's taxonomies (categories and tags), optionally of one content type, with their terms in order and how many Pages (saved or in a working copy) use each term. A taxonomy is a choice field (select for one category, multiselect for tags) of a content type whose choices are terms with a stable `id`, a `label`, a `slug` and optional `heading`, `intro`, `seo_title` and `seo_description`. Pages store term ids in the field, so renaming a term or changing its slug changes no Page: field lists, menus and archive pages follow at the next publication. Each term has an archive page at the taxonomy's `archive_path` (such as /news/{term}/), with /page/N/ pages, titled by its heading and showing its intro; it is generated by the list of the content type's Pages (core/page_list or a repeater of Pages) whose `category_field` names the field, in that list Page's layout. A Page field list (core/field_list) links each term to its archive page by itself (no item_links needed), and a menu item { type: "terms", content_type, field } lists every term. Needs render version 37. Use this instead of a hand-made select field with copied link lists, submenus and category pages.
+List the site's taxonomies (categories and tags), optionally of one content type, with their terms in order and how many Pages (saved or in a working copy) use each term. Terms' own blocks are left out; read_taxonomy returns them. A taxonomy is a choice field (select for one category, multiselect for tags) of a content type whose choices are terms with a stable `id`, a `label`, a `slug` and optional `heading`, `intro`, `seo_title` and `seo_description`. Pages store term ids in the field, so renaming a term or changing its slug changes no Page: field lists, menus and archive pages follow at the next publication. Each term has an archive page at the taxonomy's `archive_path` (such as /news/{term}/), with /page/N/ pages, titled by its heading and showing its intro; it is generated by the list of the content type's Pages (core/page_list or a repeater of Pages) whose `category_field` names the field, in that list Page's layout. A term may also carry its own content blocks, `blocks_before` and `blocks_after` (block trees as a Page's `blocks`), shown on the first page of its archive just above and below that list; the list Page's layout stays shared. A Page field list (core/field_list) links each term to its archive page by itself (no item_links needed), and a menu item { type: "terms", content_type, field } lists every term. Needs render version 37. Use this instead of a hand-made select field with copied link lists, submenus and category pages.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |

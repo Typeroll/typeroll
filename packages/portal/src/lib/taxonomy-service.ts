@@ -7,14 +7,17 @@
 // Design: docs/plans/taxonomies.md.
 import {
   archivePathError, isTaxonomyField, newTermId, normalizeTerm, paths, pagesShadowedByRedirect, suggestedArchivePath, taxonomyFromChoices,
-  taxonomyOptions, termArchiveRedirectPath, termIdsOf, uniqueTermSlug, validateTaxonomy, categorySlug, TERM_TEXT_FIELDS, TAXONOMY_LIMITS,
-  type ContentType, type FieldDefinition, type FieldTaxonomy, type Redirect, type TaxonomyTerm, type WorkingCopy,
+  taxonomyOptions, termArchiveRedirectPath, termIdsOf, uniqueTermSlug, validateTaxonomy, categorySlug, TERM_BLOCK_FIELDS, TERM_TEXT_FIELDS, TAXONOMY_LIMITS,
+  ensureBlockIds, invalidFieldValuesBody, invalidSelectValues,
+  type Block, type ContentType, type FieldDefinition, type FieldTaxonomy, type Redirect, type TaxonomyTerm, type WorkingCopy,
 } from '@typeroll/shared';
 import { vstore } from './version-store';
 import { getStore } from './datastore';
 import { markSiteDirty } from './auto-deploy';
 import { assignRedirectDocId, loadRedirectWriteContext } from './redirect-write';
 import { listContentTypes, type ContentTypeContext } from './content-type-service';
+import { blockTreeInputError } from './block-tree-input';
+import { siteBlockRegistry } from './block-write-warnings';
 
 export class TaxonomyError extends Error {
   constructor(message: string, public status = 400, public code?: string, public details?: Record<string, unknown>) { super(message); }
@@ -85,12 +88,19 @@ async function store(ctx: ContentTypeContext, type: ContentType, index: number, 
   return next;
 }
 
-/** Every taxonomy of the site (or of one content type), with how many Pages use each term. */
+/**
+ * Every taxonomy of the site (or of one content type), with how many Pages
+ * use each term. The terms' own blocks are left out to keep the list small;
+ * readTaxonomy returns them.
+ */
 export async function listTaxonomies(ctx: ContentTypeContext, contentType?: string): Promise<TaxonomySummary[]> {
   const out: TaxonomySummary[] = [];
   for (const type of await listContentTypes(ctx)) {
     if (contentType && type.id !== contentType) continue;
-    for (const field of type.fields.filter(isTaxonomyField)) out.push(summary(type, field, field.taxonomy, await termUsage(ctx, type.id, field.name)));
+    for (const field of type.fields.filter(isTaxonomyField)) {
+      const full = summary(type, field, field.taxonomy, await termUsage(ctx, type.id, field.name));
+      out.push({ ...full, terms: full.terms.map(({ blocks_before: _before, blocks_after: _after, ...term }) => term) });
+    }
   }
   return out;
 }
@@ -189,13 +199,27 @@ export async function removeTaxonomy(ctx: ContentTypeContext, contentType: strin
   return { content_type: await store(ctx, type, index, null) };
 }
 
-const TERM_INPUT_KEYS = new Set(['id', 'label', 'slug', 'position', ...TERM_TEXT_FIELDS]);
+const TERM_INPUT_KEYS = new Set<string>(['id', 'label', 'slug', 'position', ...TERM_TEXT_FIELDS, ...TERM_BLOCK_FIELDS]);
 
 function checkTermInput(input: Record<string, unknown>, creating: boolean): void {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TaxonomyError('JSON object required');
   for (const key of Object.keys(input)) if (!TERM_INPUT_KEYS.has(key) || (!creating && (key === 'id' || key === 'position'))) throw new TaxonomyError(`Unknown term property: ${key}${!creating && key === 'id' ? ' (a term id never changes)' : ''}`);
   for (const key of ['label', 'slug', ...TERM_TEXT_FIELDS] as const)
     if (input[key] !== undefined && input[key] !== null && typeof input[key] !== 'string') throw new TaxonomyError(`${key} must be text`);
+}
+
+/**
+ * A term's blocks as a Page's blocks are written: a valid block tree, select
+ * values among their options (a value the stored blocks already hold stays),
+ * every block with an id. Empty or null clears the list (undefined).
+ */
+async function termBlocksInput(ctx: ContentTypeContext, key: typeof TERM_BLOCK_FIELDS[number], value: unknown, stored: Block[] | undefined): Promise<Block[] | undefined> {
+  if (value === null || (Array.isArray(value) && value.length === 0)) return undefined;
+  const error = blockTreeInputError(value, key);
+  if (error) throw new TaxonomyError(error, 400, 'invalid_blocks');
+  const invalid = invalidSelectValues(value, await siteBlockRegistry(ctx), { root: key, stored: stored ?? [] });
+  if (invalid.length) { const body = invalidFieldValuesBody(invalid); throw new TaxonomyError(body.error, 400, body.code, body.details); }
+  return ensureBlockIds(structuredClone(value) as Block[]);
 }
 
 function validated(taxonomy: FieldTaxonomy): FieldTaxonomy {
@@ -218,6 +242,7 @@ export async function createTerm(ctx: ContentTypeContext, contentType: string, f
   if (taxonomy.terms.some(term => term.id === id)) throw new TaxonomyError(`The term id "${id}" is taken`, 409, 'term_id_taken');
   const term: TaxonomyTerm = { id, label, slug };
   for (const key of TERM_TEXT_FIELDS) if (typeof input[key] === 'string' && (input[key] as string).trim()) term[key] = input[key] as string;
+  for (const key of TERM_BLOCK_FIELDS) if (input[key] !== undefined) { const blocks = await termBlocksInput(ctx, key, input[key], undefined); if (blocks) term[key] = blocks; }
   const position = typeof input.position === 'number' && Number.isInteger(input.position) ? Math.max(0, Math.min(input.position, taxonomy.terms.length)) : taxonomy.terms.length;
   if (taxonomy.terms.length >= TAXONOMY_LIMITS.terms) throw new TaxonomyError(`A taxonomy has at most ${TAXONOMY_LIMITS.terms} terms`);
   const next = validated({ ...taxonomy, terms: [...taxonomy.terms.slice(0, position), term, ...taxonomy.terms.slice(position)] });
@@ -234,9 +259,10 @@ async function retireRedirectsFrom(ctx: ContentTypeContext, path: string): Promi
 }
 
 /**
- * Change a term: its name, address (slug), heading, intro or SEO texts; null
- * or '' clears an optional text. Pages keep the term id, so they follow. A
- * new slug writes a 301 from the old archive address.
+ * Change a term: its name, address (slug), heading, intro, SEO texts or
+ * own blocks; null or '' clears an optional text, null or [] a block list.
+ * Pages keep the term id, so they follow. A new slug writes a 301 from the
+ * old archive address.
  */
 export async function updateTerm(ctx: ContentTypeContext, contentType: string, fieldName: string, termId: string, input: Record<string, unknown>): Promise<{ term: TaxonomyTerm; taxonomy: TaxonomySummary; redirects: TermRedirect[] }> {
   checkTermInput(input, false);
@@ -261,6 +287,10 @@ export async function updateTerm(ctx: ContentTypeContext, contentType: string, f
     const value = input[key];
     if (value === null || (typeof value === 'string' && !value.trim())) delete updated[key];
     else updated[key] = value as string;
+  }
+  for (const key of TERM_BLOCK_FIELDS) if (key in input) {
+    const blocks = await termBlocksInput(ctx, key, input[key], current[key]);
+    if (blocks) updated[key] = blocks; else delete updated[key];
   }
   const next = validated({ ...taxonomy, terms: taxonomy.terms.map((term, i) => i === at ? normalizeTerm(updated) : term) });
   const stored = await store(ctx, type, index, next);

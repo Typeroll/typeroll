@@ -179,6 +179,45 @@ describe('taxonomies', () => {
     expect(type.fields[0].options).toEqual(['economie', 'Culture', 'Sport']);
   });
 
+  it('keeps a term’s own blocks, checked and given ids as a Page’s blocks are', async () => {
+    await convert();
+    const heading = { type: 'core/heading', data: { text: 'All about {{category.label}}', level: 'h2' } };
+    const created = await call(termsRoute(), 'POST', `${base}/terms`, params, { label: 'Weather', blocks_before: [heading], blocks_after: [] });
+    expect(created.status).toBe(201);
+    const term = (await created.json()).term;
+    expect(term.blocks_before).toEqual([{ ...heading, id: expect.stringMatching(/^blk_/) }]);
+    expect(term).not.toHaveProperty('blocks_after');
+
+    // read_taxonomy returns them; the list leaves them out.
+    const read = await (await call(taxonomyRoute(), 'GET', base, params)).json();
+    expect(read.taxonomy.terms.find((entry: { id: string }) => entry.id === 'weather').blocks_before).toEqual(term.blocks_before);
+    const listed = await (await call(listRoute(), 'GET', `${root}/taxonomies`, { siteId: SITE })).json();
+    expect(listed.taxonomies[0].terms.find((entry: { id: string }) => entry.id === 'weather')).not.toHaveProperty('blocks_before');
+
+    // A content type write that sends the taxonomy unchanged, blocks and all, keeps it.
+    const type = (await (await call(detailRoute(), 'GET', `${root}/content-types/news`, { siteId: SITE, name: 'news' })).json()).content_type;
+    expect((await call(detailRoute(), 'PATCH', `${root}/content-types/news`, { siteId: SITE, name: 'news' }, { fields: type.fields })).status).toBe(200);
+
+    // An update replaces a list; null clears it; the texts stay.
+    const after = [{ id: 'weather-end', type: 'core/prose', data: { html: '<p>See <a href="/news/">all news</a>.</p>' } }];
+    const updated = await call(termRoute(), 'PATCH', `${base}/terms/weather`, { ...params, termId: 'weather' }, { blocks_before: null, blocks_after: after, intro: 'Forecasts.' });
+    expect(updated.status).toBe(200);
+    expect((await updated.json()).term).toEqual({ id: 'weather', label: 'Weather', slug: 'weather', intro: 'Forecasts.', blocks_after: after });
+
+    // Refused like a Page's blocks: no tree, a select value outside its options, an unknown property.
+    const refuse = (body: Record<string, unknown>) => call(termRoute(), 'PATCH', `${base}/terms/weather`, { ...params, termId: 'weather' }, body);
+    const notTree = await refuse({ blocks_before: [{ data: {} }] });
+    expect(notTree.status).toBe(400);
+    expect(await notTree.json()).toMatchObject({ code: 'invalid_blocks', error: 'blocks_before[0].type must be a non-empty string.' });
+    const badSelect = await refuse({ blocks_before: [{ type: 'core/heading', data: { text: 'X', level: 2 } }] });
+    expect(badSelect.status).toBe(400);
+    expect(await badSelect.json()).toMatchObject({ code: 'invalid_field_value', details: { invalid_fields: [expect.objectContaining({ field: 'level' })] } });
+    expect((await refuse({ blocks: [] })).status).toBe(400);
+    const stored = (await (await call(taxonomyRoute(), 'GET', base, params)).json()).taxonomy.terms.find((entry: { id: string }) => entry.id === 'weather');
+    expect(stored.blocks_after).toEqual(after);
+    expect(stored).not.toHaveProperty('blocks_before');
+  });
+
   it('keeps a redirect someone wrote for the old address', async () => {
     await convert();
     expect((await call(redirectsRoute(), 'POST', `${root}/redirects`, { siteId: SITE }, { from_path: '/news/culture', to_path: '/arts', status_code: 301 })).status).toBeLessThan(300);

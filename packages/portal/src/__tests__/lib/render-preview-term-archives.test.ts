@@ -1,0 +1,70 @@
+// The preview serves a taxonomy term's archive pages (render version 37) as
+// the build generates them: the list Page over the field, titled by the
+// term, with the term's own blocks above and below the list on page 1.
+
+import { describe, it, expect } from 'vitest';
+import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
+import { MAIN_VERSION_ID, paths } from '@typeroll/shared';
+import type { ContentType, Site, SiteVersion } from '@typeroll/shared';
+
+const ORG = 'orgone';
+const SITE = 'mysite';
+
+async function setup(renderVersion: number): Promise<void> {
+  makeTmpFixtures();
+  await resetDatastore();
+  const { getStore } = await import('../../lib/datastore');
+  const store = getStore();
+  const now = new Date().toISOString();
+  await store.setDoc(paths.site(ORG, SITE), { name: 'My Site', created_at: now } satisfies Partial<Site>);
+  await store.setDoc(paths.version(ORG, SITE, MAIN_VERSION_ID), { name: 'Main', kind: 'main', created_at: now, robots_blocked: false } satisfies Partial<SiteVersion>);
+  await store.setDoc(paths.settings(ORG, SITE), { render_version: renderVersion });
+  const taxonomy = { archive_path: '/news/{term}/', terms: [
+    { id: 'sport', label: 'Sport', slug: 'sport', heading: 'All about sport',
+      blocks_before: [{ id: 'above', type: 'core/prose', data: { html: '<p>Above the sport list</p>' } }],
+      blocks_after: [{ id: 'below', type: 'core/prose', data: { html: '<p>Below the sport list</p>' } }] },
+    { id: 'culture', label: 'Culture', slug: 'culture' },
+  ] };
+  await store.setDoc(paths.contentType(ORG, SITE, 'news'), { name: 'news', label_singular: 'News', label_plural: 'News', route_template: '/news/{slug}', created_at: now,
+    fields: [{ name: 'category', type: 'select', label: 'Category', options: ['sport', 'culture'], option_labels: ['Sport', 'Culture'], taxonomy }] } satisfies Partial<ContentType>);
+  for (let i = 1; i <= 3; i++) {
+    await store.setDoc(paths.page(ORG, SITE, `n${i}`, MAIN_VERSION_ID), {
+      content_type: 'news', title: `Story ${i}`, slug: `n${i}`, content_mode: 'blocks', blocks: [], status: 'published', fields: { category: 'sport' },
+      date_published: `2026-01-0${i}`, created_at: now, updated_at: now,
+    });
+  }
+  await store.setDoc(paths.page(ORG, SITE, 'news', MAIN_VERSION_ID), { title: 'News', slug: 'news', content_mode: 'blocks', status: 'published', created_at: now, updated_at: now,
+    blocks: [{ id: 'list', type: 'core/page_list', data: { content_type: 'news', sort_by: 'date_published', sort_order: 'asc', paginate: 2, category_field: 'category' } }] });
+}
+
+const render = async (slug: string) => {
+  const { renderPreviewBySlug } = await import('../../lib/render-preview');
+  return renderPreviewBySlug(ORG, SITE, slug.split('/'), MAIN_VERSION_ID, {});
+};
+
+describe('preview of term archive pages', () => {
+  it('shows the term’s own blocks around the list on its first page only', async () => {
+    await setup(37);
+    const sport = (await render('news/sport'))!;
+    expect(sport).toBeTypeOf('string');
+    expect(sport).toMatch(/<title>News: Sport/);
+    const above = sport.indexOf('Above the sport list'), below = sport.indexOf('Below the sport list');
+    expect(above).toBeGreaterThan(0);
+    expect(above).toBeLessThan(sport.indexOf('Story 1'));
+    expect(below).toBeGreaterThan(sport.indexOf('Story 2'));
+    const second = (await render('news/sport/page/2'))!;
+    expect(second).toContain('Story 3');
+    expect(second).not.toContain('Above the sport list');
+    expect(await render('news/sport/page/3')).toBeNull();
+    const news = (await render('news'))!;
+    expect(news).not.toContain('Above the sport list');
+    const culture = (await render('news/culture'))!;
+    expect(culture).toBeTypeOf('string');
+    expect(culture).not.toContain('Above the sport list');
+  });
+
+  it('has no term archive pages before render version 37', async () => {
+    await setup(36);
+    expect(await render('news/sport')).toBeNull();
+  });
+});

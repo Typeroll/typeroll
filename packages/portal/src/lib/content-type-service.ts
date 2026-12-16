@@ -1,4 +1,4 @@
-import { schemaFieldMapError, isTaxonomyField, taxonomyOptions, validateTaxonomy } from '@typeroll/shared';
+import { ensureBlockIds, schemaFieldMapError, isTaxonomyField, taxonomyOptions, validateTaxonomy, TERM_BLOCK_FIELDS } from '@typeroll/shared';
 import { DEFAULT_CONTENT_TYPE, PAGE_BUILTIN_FIELDS, CONFIGURABLE_PAGE_FIELDS, contentTypeAllowsTemplate, templateMatchesContentType, type ContentType, type FieldDefinition } from '@typeroll/shared';
 import { vstore } from './version-store';
 import { markSiteDirty } from './auto-deploy';
@@ -122,6 +122,8 @@ function withTaxonomy(field: FieldDefinition, stored: FieldDefinition | undefine
   const ids = new Set(taxonomy.terms.map(term => term.id));
   const lost = [...new Set([...(stored?.options ?? []), ...(field.options ?? [])])].filter(option => !ids.has(option));
   if (lost.length) throw new ContentTypeError(`${field.name}: the taxonomy has no term for the choices ${lost.slice(0, 5).map(value => JSON.stringify(value)).join(', ')}. Convert the field with configure_taxonomy, which keeps every choice as a term.`, 409, 'taxonomy_choices_lost');
+  // A term's own blocks are stored as a Page's are: every block with an id.
+  for (const term of taxonomy.terms) for (const key of TERM_BLOCK_FIELDS) if (term[key]) term[key] = ensureBlockIds(structuredClone(term[key]));
   return { ...field, taxonomy, ...taxonomyOptions(taxonomy) };
 }
 export async function removeContentType(ctx: ContentTypeContext, name: string): Promise<void> {
