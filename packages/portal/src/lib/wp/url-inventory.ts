@@ -478,7 +478,7 @@ export async function analyzeCoverage(
       // An old WordPress address (old_wp_url) of the list Page is not where its category pages are written.
       const type = types.get(page.content_type ?? 'page');
       if (!pageSource || !type || normalizePath(contentPagePath(page, type) ?? '') !== url) continue;
-      const listing = findCategoryListing(inlineGlobalBlocks(blocks, globalBlocks), registry, renderVersion, page.id);
+      const listing = findCategoryListing(inlineGlobalBlocks(blocks, globalBlocks), registry, renderVersion, page.id, pageSource?.taxonomy);
       if (!listing) continue;
       // Its list page then also has numbered pages (routes.ts plans them for a list in a global block too).
       if (listing.per_page > 0) paginatedBases.add(url);

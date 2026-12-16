@@ -14,7 +14,7 @@ const MENU_MODEL =
   'A menu has an id, a name, optional `locations` and a tree of `items` at most 3 levels deep (top level, submenu, and a third level that makes a wide submenu in columns). ' +
   'Item types: `page` (page_id; links by page id, so the label and address follow renames and moves, and an unpublished or deleted page drops out with a warning; `label` overrides the title), ' +
   '`url` (href and label; an external address, a path or an #anchor), `children` (page_id; lists that page\'s published child pages automatically: with a label they form a submenu under it, without one they sit in place) ' +
-  'and `heading` (label only, no link; a column title in a wide submenu). Any item may set `description` (a short line in submenus), `icon` and `link_rel`. Items with `children` get a submenu. ' +
+  '`heading` (label only, no link; a column title in a wide submenu) and `terms` (content_type and field, render version 37: every term of that taxonomy, linked to its archive page and in term order, so a category submenu follows when a term is added, renamed or reordered; with a label they form a submenu under it, without one they sit in place). Any item may set `description` (a short line in submenus), `icon` and `link_rel`. Items with `children` get a submenu. ' +
   'Locations: `primary` (header), `footer` and `mobile`, or another short lowercase name; one menu per location per site. A site can have any number of menus: a menu without locations is shown by its id (menu: "<id>"). To put your own menu in a location another menu fills (a new site\'s `primary` and `footer` menus fill those two), save it with take_locations: true: the location moves to your menu and the other menu keeps its items, so nothing has to be deleted first. ' +
   '`auto_add_pages: true` appends new top-level published pages (other than the home page) to the end automatically; from render version 31 only ordinary Pages, never records of a content type such as news posts. ' +
   'To show a menu, use a `core/navigation_links` block with data { source: "menu", menu: "location:primary" } (or a menu id) and optionally `submenus`: auto (dropdown in a row, accordion in a column and the mobile drawer), dropdown, accordion, expanded or none. It needs render version 15 (read_site_settings → render.version; raise it with tr-upgrade-rendering).';
@@ -23,9 +23,11 @@ const MENU_MODEL =
 // not recursive (the server validates the whole tree and reports each path).
 const itemShape = z.object({
   id: z.string().optional().describe('Unique in the menu (lowercase letters, digits, - and _). Omit for a new item to get one.'),
-  type: z.enum(['page', 'url', 'children', 'heading']),
+  type: z.enum(['page', 'url', 'children', 'heading', 'terms']),
   page_id: z.string().optional().describe('page and children items: the page id (not its slug or URL).'),
   href: z.string().optional().describe('url items: the address, path or #anchor.'),
+  content_type: z.string().optional().describe('terms items: the content type whose taxonomy is listed.'),
+  field: z.string().optional().describe('terms items: the choice field that holds the taxonomy (list_taxonomies).'),
   label: z.string().optional().describe('Required for url and heading; overrides the page title for page items.'),
   description: z.string().optional(),
   icon: z.string().optional(),

@@ -388,7 +388,7 @@ async function renderPreviewDocument(
     renderCtx.page = { ...renderCtx.page, blocks: pageBlocks };
     // Render version 37: the list with category pages links to them, as on the
     // published list page (the build generates those pages), also from a global block the page shows.
-    const categoryListing = findCategoryListing(inlineGlobalBlocks(templateBlocks.length ? composePageWithTemplate(templateBlocks, pageBlocks) : pageBlocks, globalBlockSource), blockRegistry, renderVersion, page.id);
+    const categoryListing = findCategoryListing(inlineGlobalBlocks(templateBlocks.length ? composePageWithTemplate(templateBlocks, pageBlocks) : pageBlocks, globalBlockSource), blockRegistry, renderVersion, page.id, pageSource.taxonomy);
     if (categoryListing && renderCtx.pagination) renderCtx.category = { block_id: categoryListing.block_id, listing_url: renderCtx.pagination.base_url };
     // Normalize before deriving the outline so demoted headings retain TOC links.
     renderCtx.page = { ...renderCtx.page, ...pageBodyContext(normalizePageH1s(sanitizeBody(renderBlocks(pageBlocks, {
