@@ -72,6 +72,22 @@ describe('capabilities', () => {
     expect(toolAllowed('trigger_deploy', effectFor('trigger_deploy'), 'read')).toBe(false);
   });
 
+  it('domain changes that publish or switch traffic need `publish` on top of admin', () => {
+    for (const name of ['prepare_publishing_domain_change', 'approve_publishing_domain_cutover', 'activate_domain']) {
+      expect(TOOL_CAPABILITY[name]).toBe('publish');
+      expect(toolAllowed(name, effectFor(name), 'admin', false, ['publish', 'dns', 'forms'])).toBe(true);
+      expect(toolAllowed(name, effectFor(name), 'admin', false, ['dns', 'forms'])).toBe(false);
+      // Unlike a deploy, `publish` does not replace the permission level (the routes also require admin).
+      expect(toolAllowed(name, effectFor(name), 'read', false, ['publish'])).toBe(false);
+      expect(toolAllowed('trigger_deploy', effectFor('trigger_deploy'), 'read', false, ['publish'])).toBe(true);
+      // Without reported capabilities (API keys), the permission decides and the route checks `publish`.
+      expect(toolAllowed(name, effectFor(name), 'admin')).toBe(true);
+      expect(toolAllowed(name, effectFor(name), 'read')).toBe(false);
+    }
+    // Reading and saving domains stay at their permission; the guide refuses its traffic actions server-side.
+    for (const name of ['read_publishing_domains', 'set_publishing_domains', 'guide_publishing_domain_change']) expect(TOOL_CAPABILITY[name]).toBeUndefined();
+  });
+
   it('form submissions need `forms` on top of the permission', () => {
     expect(toolAllowed('list_form_submissions', effectFor('list_form_submissions'), 'read', false, ['forms'])).toBe(true);
     expect(toolAllowed('list_form_submissions', effectFor('list_form_submissions'), 'admin', false, ['publish'])).toBe(false);

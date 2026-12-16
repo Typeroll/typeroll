@@ -33,7 +33,7 @@ type DomainData = {
  * `currentAddress`: the address the site answers on before it has its own,
  * such as its address under the organization's site address base.
  */
-export default function PublishingDomains({ siteId, currentAddress }: { siteId?: string; currentAddress?: string }) {
+export default function PublishingDomains({ siteId, currentAddress, canPublish = true }: { siteId?: string; currentAddress?: string; canPublish?: boolean }) {
   const FormContainer = 'details';
   const endpoint = siteId ? `/api/sites/${encodeURIComponent(siteId)}/publishing/domains` : '/api/orgs/publishing/domains';
   const [data, setData] = useState<DomainData | null>(null);
@@ -221,7 +221,7 @@ export default function PublishingDomains({ siteId, currentAddress }: { siteId?:
       <div><button className="btn" type="submit" disabled={busy || checking}>{busy ? 'Saving…' : 'Save domain settings'}</button></div>
     {!siteId && feedbackLocation === 'manual' && organizationFeedback}
     </form></FormContainer>}
-    {siteId && <PublishingDomainGuide siteId={siteId} />}
+    {siteId && <PublishingDomainGuide siteId={siteId} canPublish={canPublish} />}
     {!siteId && data?.sites_domain && <p className="muted">Site address base: <strong>{data.sites_domain}</strong></p>}
     {!siteId && data && <OrganizationDomainStatus key={data.revision} status={data.domain_status} checking={checking || busy} onRefresh={checkOrganizationDomain} />}
   </>;

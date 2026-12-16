@@ -36,6 +36,14 @@ import { POST as declareDomain } from '../../pages/api/sites/[siteId]/domain/ind
 import { POST as activateDomain } from '../../pages/api/sites/[siteId]/domain/activate';
 import { POST as apiDeclareDomain } from '../../pages/api/v1/sites/[siteId]/domain/index';
 import { POST as apiActivateDomain } from '../../pages/api/v1/sites/[siteId]/domain/activate';
+import { POST as prepareDomain } from '../../pages/api/sites/[siteId]/publishing/prepare';
+import { POST as cutoverDomain } from '../../pages/api/sites/[siteId]/publishing/cutover';
+import { GET as readGuide, POST as guideDomain } from '../../pages/api/sites/[siteId]/publishing/domain-guide';
+import { GET as readPublishingDomains } from '../../pages/api/sites/[siteId]/publishing/domains';
+import { POST as apiPrepareDomain } from '../../pages/api/v1/sites/[siteId]/publishing/prepare';
+import { POST as apiCutoverDomain } from '../../pages/api/v1/sites/[siteId]/publishing/cutover';
+import { POST as apiGuideDomain } from '../../pages/api/v1/sites/[siteId]/publishing/domain-guide';
+import { GET as apiReadPublishingDomains } from '../../pages/api/v1/sites/[siteId]/publishing/domains';
 import { POST as publishFile } from '../../pages/api/sites/[siteId]/media/[mediaId]/publish';
 import { POST as apiPublishFile } from '../../pages/api/v1/sites/[siteId]/media/[mediaId]/publish';
 
@@ -69,8 +77,9 @@ function bind(grant: readonly string[], as: typeof role = 'editor') {
   setAccessProviderRuntime(() => service);
 }
 
-async function call(handler: Handler, pathname: string, params: Record<string, string>, init: { method?: string; body?: unknown; token?: string } = {}): Promise<Response> {
+async function call(handler: Handler, pathname: string, params: Record<string, string>, init: { method?: string; body?: unknown; token?: string; sameOrigin?: boolean } = {}): Promise<Response> {
   const headers: Record<string, string> = {};
+  if (init.sameOrigin) headers.Origin = new URL(process.env.PORTAL_PUBLIC_URL || 'https://portal.test').origin;
   if (init.body !== undefined) headers['Content-Type'] = 'application/json';
   if (init.token) { headers.Authorization = `Bearer ${init.token}`; headers['Typeroll-Organization'] = 'acme'; }
   const request = new Request(`https://portal.test${pathname}`, {
@@ -198,21 +207,73 @@ describe('domain changes that publish, and PDF publication, need publish as well
     const { token } = await createPersonalConnection('u1', 'agent');
     for (const response of [
       await call(declareDomain as Handler, domain, { siteId: SITE }, { method: 'POST', body: { hostname: 'shop.example.test' } }),
-      await call(activateDomain as Handler, `${domain}/activate`, { siteId: SITE }, { method: 'POST', body: {} }),
       await call(apiDeclareDomain as Handler, `/api/v1${domain}`, { siteId: SITE }, { method: 'POST', body: { hostname: 'shop.example.test' }, token }),
-      await call(apiActivateDomain as Handler, `/api/v1${domain}/activate`, { siteId: SITE }, { method: 'POST', body: {}, token }),
     ]) {
       expect(response.status).toBe(403);
       expect(await response.json()).toMatchObject({ ...refusedFor('publish'), error: expect.stringContaining('auto_deploy: false') });
     }
+    // Activation launches the site on the domain, which switches live traffic: refused with or without the deploy.
+    for (const body of [{}, { auto_deploy: false }]) {
+      for (const response of [
+        await call(activateDomain as Handler, `${domain}/activate`, { siteId: SITE }, { method: 'POST', body }),
+        await call(apiActivateDomain as Handler, `/api/v1${domain}/activate`, { siteId: SITE }, { method: 'POST', body, token }),
+      ]) {
+        expect(response.status).toBe(403);
+        expect(await response.json()).toMatchObject({ ...refusedFor('publish'), error: expect.stringContaining('switches its live traffic') });
+      }
+    }
     expect(await domainOf()).toBeNull();
     expect(await getStore().listDocs(paths.deploys('acme', SITE))).toEqual([]);
 
-    // Without the deploy, admin permission is enough, as before (past every gate: this Site has no publishing set up).
+    // Declaring without the deploy is inert: admin permission is enough, as before (past every gate: this Site has no publishing set up).
     const declared = await call(declareDomain as Handler, domain, { siteId: SITE }, { method: 'POST', body: { hostname: 'shop.example.test', auto_deploy: false } });
     expect(declared.status).not.toBe(403);
-    const api = await call(apiActivateDomain as Handler, `/api/v1${domain}/activate`, { siteId: SITE }, { method: 'POST', body: { auto_deploy: false }, token });
-    expect(api.status).not.toBe(403);
+  });
+
+  it('refuses preparing, approving and rolling back a domain change to an administrator without publish', async () => {
+    bind(ADMIN, 'admin');
+    const { token } = await createPersonalConnection('u1', 'agent');
+    const publishing = `/api/sites/${SITE}/publishing`;
+    const body = { revision: 'r1', candidate_id: 'c1' };
+    const refused = [
+      await call(prepareDomain as Handler, `${publishing}/prepare`, { siteId: SITE }, { method: 'POST', body }),
+      await call(cutoverDomain as Handler, `${publishing}/cutover`, { siteId: SITE }, { method: 'POST', body }),
+      await call(apiPrepareDomain as Handler, `/api/v1${publishing}/prepare`, { siteId: SITE }, { method: 'POST', body, token }),
+      await call(apiCutoverDomain as Handler, `/api/v1${publishing}/cutover`, { siteId: SITE }, { method: 'POST', body, token }),
+    ];
+    for (const action of ['prepare', 'approve', 'rollback']) {
+      refused.push(await call(guideDomain as Handler, `${publishing}/domain-guide`, { siteId: SITE }, { method: 'POST', body: { ...body, action }, sameOrigin: true }));
+      refused.push(await call(apiGuideDomain as Handler, `/api/v1${publishing}/domain-guide`, { siteId: SITE }, { method: 'POST', body: { ...body, action }, token }));
+    }
+    for (const response of refused) {
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ ...refusedFor('publish'), error: expect.stringContaining('needs the publish capability') });
+    }
+    expect(await getStore().listDocs(paths.deploys('acme', SITE))).toEqual([]);
+
+    // Reading and the inert guide actions stay at admin permission (past every gate: this Site has no publishing set up).
+    for (const response of [
+      await call(readPublishingDomains as Handler, `${publishing}/domains`, { siteId: SITE }),
+      await call(readGuide as Handler, `${publishing}/domain-guide`, { siteId: SITE }),
+      await call(guideDomain as Handler, `${publishing}/domain-guide`, { siteId: SITE }, { method: 'POST', body: { action: 'check' }, sameOrigin: true }),
+      await call(apiReadPublishingDomains as Handler, `/api/v1${publishing}/domains`, { siteId: SITE }, { token }),
+      await call(apiGuideDomain as Handler, `/api/v1${publishing}/domain-guide`, { siteId: SITE }, { method: 'POST', body: { action: 'check' }, token }),
+    ]) expect(response.status).not.toBe(403);
+  });
+
+  it('lets an administrator with publish past the publish gate of domain traffic changes', async () => {
+    bind([...ADMIN, 'typeroll.site.publish'], 'admin');
+    const { token } = await createPersonalConnection('u1', 'agent');
+    const publishing = `/api/sites/${SITE}/publishing`;
+    for (const response of [
+      await call(prepareDomain as Handler, `${publishing}/prepare`, { siteId: SITE }, { method: 'POST', body: {} }),
+      await call(cutoverDomain as Handler, `${publishing}/cutover`, { siteId: SITE }, { method: 'POST', body: {} }),
+      await call(apiPrepareDomain as Handler, `/api/v1${publishing}/prepare`, { siteId: SITE }, { method: 'POST', body: {}, token }),
+      await call(apiGuideDomain as Handler, `/api/v1${publishing}/domain-guide`, { siteId: SITE }, { method: 'POST', body: { action: 'rollback' }, token }),
+      await call(activateDomain as Handler, `/api/sites/${SITE}/domain/activate`, { siteId: SITE }, { method: 'POST', body: { auto_deploy: false } }),
+    ]) {
+      expect(response.status === 403 ? (await response.json()).code : 'passed').not.toBe('capability_required');
+    }
   });
 
   it('lets an administrator with publish declare the domain and deploy', async () => {

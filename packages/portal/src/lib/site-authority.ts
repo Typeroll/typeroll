@@ -76,6 +76,19 @@ export function publishRequiredRefusal(message: string): ReturnType<typeof capab
   return { ...capabilityRefusal('publish'), error: message };
 }
 
+/**
+ * Domain changes that publish or switch live traffic: preparing a domain
+ * change (it republishes main for the new origins), approving its cutover and
+ * rolling it back (both change which site answers the domain), and launching a
+ * hosted site on its domain (domain/activate). Like a deploy,
+ * they need `publish` on top of the admin permission domain management needs;
+ * reading, previewing and saving inert settings stay at admin.
+ */
+export const DOMAIN_TRAFFIC_ACTIONS: ReadonlySet<string> = new Set(['prepare', 'approve', 'rollback']);
+export const DOMAIN_TRAFFIC_REFUSAL = 'Preparing, approving or rolling back a domain change publishes the site or switches its live traffic, which needs the publish capability on the site.';
+
+export const DOMAIN_LAUNCH_REFUSAL = 'Activating the domain launches the site on it, which switches its live traffic and needs the publish capability on the site.';
+
 export const DOMAIN_AUTO_DEPLOY_REFUSAL = 'This also publishes the site (auto_deploy), which needs the publish capability on the site. Send auto_deploy: false to change the domain without publishing, and let someone who can publish deploy it.';
 
 /**
@@ -117,6 +130,11 @@ export function requireApiSiteCapability(ctx: ApiContext, capability: SiteCapabi
     return { ok: false, response: withApiIdentity(ctx, json(capabilityRefusal(capability), 403)) };
   }
   return { ok: true, value: ctx };
+}
+
+/** The `/api/v1` refusal of a change that also publishes, or null when the caller holds `publish`. */
+export function apiPublishRequired(ctx: ApiContext, message: string): Response | null {
+  return canPublishSite(apiSiteAuthority(ctx)) ? null : withApiIdentity(ctx, json(publishRequiredRefusal(message), 403));
 }
 
 /** The SiteAuthority of an API caller. */

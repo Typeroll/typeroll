@@ -1480,6 +1480,13 @@ access to configure DNS and R2 rules, then ask Typeroll to verify them.
 | Read a private image temporarily   | `read_private_media_url`                      | `GET /sites/{site}/media/{media}/content`    |
 | Revoke a preview                   | `revoke_preview_link`                         | `POST /sites/{site}/preview-link/revoke`     |
 
+Preparing a domain change (`prepare_publishing_domain_change`, or
+`guide_publishing_domain_change` with `prepare`) publishes the site, and approving
+the cutover or rolling it back (`approve`, `rollback`) switches its live traffic.
+Like a deploy, they need the `publish` capability on top of site admin
+permission; without it they answer `403 capability_required`. Reading, checking,
+previewing and saving future hosts stay at site admin.
+
 Before enabling Analytics or saving redirect hosts, an agent reads
 `cloudflare_permissions` from `read_organization_publishing_connections` (one
 entry per Hosting Group) or `permissions` from

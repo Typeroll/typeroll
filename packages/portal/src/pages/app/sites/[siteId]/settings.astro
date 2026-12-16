@@ -101,7 +101,7 @@ const siteImageFields = [
     must walk through pending → verified → live. See
     docs/domain-lifecycle-plan.md.
   -->
-  {usesCustomerPublishing(site) ? <PublishingDomains siteId={siteId} currentAddress={siteHost?.isFallback ? siteHost.host : undefined} client:load /> : <div class="card stack" style="max-width: 720px; margin-bottom: 1rem;">
+  {usesCustomerPublishing(site) ? <PublishingDomains siteId={siteId} currentAddress={siteHost?.isFallback ? siteHost.host : undefined} canPublish={canPublishSite(ctx)} client:load /> : <div class="card stack" style="max-width: 720px; margin-bottom: 1rem;">
     <h2 style="font-size: 1.125rem;">Custom domain</h2>
     <DomainManager
       client:load
