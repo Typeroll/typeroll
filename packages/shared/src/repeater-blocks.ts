@@ -38,7 +38,7 @@ const LIST_FILTER_VALUES_FIELDS: FieldDefinition[] = [
  * together, merged, sorted and paginated as one list (page-source.ts).
  */
 const LIST_CONTENT_TYPES_FIELD: FieldDefinition = { name: 'content_types', type: 'list_simple', label: 'Also list these content types', min_render_version: MULTI_TYPE_LIST_RENDER_VERSION,
-  help: 'Content type ids whose Pages this list shows too, merged with the content type above and sorted and paginated together (newest first by publication date unless they share a default sort or a sort field is set). Items show the fields they share, such as title, address, date, excerpt and image; {{item.content_type_label}} names each item\'s type.' };
+  help: 'Content types whose Pages this list shows too, merged with the content type above and sorted and paginated together (newest first by publication date unless they share a default sort or a sort field is set). Items show the fields they share, such as title, address, date, excerpt and image; {{item.content_type_label}} names each item\'s type.' };
 /** Render version 37: in a list over several content types, post cards name their item's content type. */
 const LIST_SHOW_CONTENT_TYPE_FIELD: FieldDefinition = { name: 'show_content_type', type: 'boolean', label: 'Show each item\'s content type', default: true, min_render_version: MULTI_TYPE_LIST_RENDER_VERSION,
   help: 'In a list over several content types, each post card shows its content type\'s name (such as Video or Article) before the date. Other item blocks can show it with {{item.content_type_label}}.' };

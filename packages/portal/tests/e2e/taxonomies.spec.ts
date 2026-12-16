@@ -10,8 +10,11 @@
  *     terms (a used one is refused), create and delete an empty taxonomy
  *   - a menu lists the terms; a list Page at /topics/ over all three types
  *     hosts the archive pages; an article's field list links its topics
- *   - the site preview of the list, a term's archive and its second page, the
- *     empty term and an article
+ *   - the list Page's settings pick the category field and the other content
+ *     types by name
+ *   - the site preview of the list, a term's archive (heading, intro, own
+ *     content, links, cards naming their type) and its second page, the empty
+ *     term's message and an article, with the previewed address in the bar
  * Screenshots go to the test's output directory, or to
  * TYPEROLL_E2E_SHOTS_DIR when it is set.
  */
@@ -152,7 +155,7 @@ test('categories and tags shared by three content types, with archive pages in t
     await gotoReady(page, `/app/sites/${SITE}/taxonomies`);
     await expect(page.getByRole('heading', { name: 'Categories and tags (1)' })).toBeVisible();
     await expect(page.getByText('/topics/{term}/ · 4 terms')).toBeVisible();
-    await expect(page.getByText('Used by tx-articles.topics, tx-press.topics, tx-videos.topics')).toBeVisible();
+    await expect(page.getByText('Used by Articles › Topics, Press releases › Topics, Videos › Topics')).toBeVisible();
     await shot('05-categories-screen-list', { fullPage: false });
     await page.setViewportSize({ width: 390, height: 844 });
     await gotoReady(page, `/app/sites/${SITE}/taxonomies`);
@@ -261,18 +264,29 @@ test('categories and tags shared by three content types, with archive pages in t
     await e2eStore.set(`${DEFAULT_MAIN}/pages/${LIST_PAGE}`, { title: 'Topics', slug: 'topics', path: '/topics/', status: 'published', content_mode: 'blocks', blocks: [
       { id: 'tx-crumbs', type: 'template/page_breadcrumbs', data: {} },
       { id: 'tx-title', type: 'core/heading', data: { text: '{{page.title}}', level: 'h1' } },
-      { id: 'tx-menu', type: 'core/navigation_links', data: { source: 'menu', menu: menuId } },
       { id: 'tx-list', name: 'Topic list', type: 'core/page_list', data: { content_type: 'tx-videos', content_types: ['tx-articles', 'tx-press'], paginate: 6 } },
+      { id: 'tx-menu', type: 'core/navigation_links', data: { source: 'menu', menu: menuId } },
     ] });
     await gotoReady(page, `/app/sites/${SITE}/pages/${LIST_PAGE}`);
     await page.getByRole('button', { name: 'Structure', exact: true }).click();
     await page.getByRole('button', { name: 'Edit Topic list', exact: true }).click();
-    await page.getByLabel('Category pages for field').fill('topics');
+    // Pickers: the list's fields by name, and the site's other content types as a checklist.
+    const categoryField = page.getByLabel('Category pages for field');
+    await expect(categoryField.locator('option', { hasText: 'Topics — Topics tags' })).toHaveCount(1);
+    await categoryField.selectOption('topics');
+    const alsoListed = page.getByRole('group', { name: 'Also list these content types' });
+    await expect(alsoListed.getByRole('checkbox', { name: 'Articles' })).toBeChecked();
+    await expect(alsoListed.getByRole('checkbox', { name: 'Press releases' })).toBeChecked();
+    await expect(alsoListed.getByRole('checkbox', { name: 'Videos' })).toHaveCount(0);
     await expect(page.locator('text=/Unsaved changes/i').first()).toBeVisible({ timeout: 10_000 });
     const canvas = page.locator('iframe[title="Preview"]');
     await expect(canvas).toHaveAttribute('aria-busy', 'false', { timeout: 15_000 });
     await expect(page.frameLocator('iframe[title="Preview"]').locator('[data-block="post_card"]').first()).toBeVisible({ timeout: 15_000 });
     await shot('15-list-page-editor', { fullPage: false });
+    await categoryField.scrollIntoViewIfNeeded();
+    await shot('15b-list-settings-category-field', { fullPage: false });
+    await alsoListed.evaluate(element => element.scrollIntoView({ block: 'center' }));
+    await shot('15c-list-settings-content-types', { fullPage: false });
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
     await page.getByRole('button', { name: /^save$/i }).click();
     await expect(page.locator('text=/All changes saved/i')).toBeVisible({ timeout: 10_000 });
@@ -304,26 +318,38 @@ test('categories and tags shared by three content types, with archive pages in t
     }));
     const h1 = site.getByRole('heading', { level: 1 });
 
+    const banner = site.locator('.tr-banner');
+    const typeLabels = site.locator('[data-block="post_card"] .block-postcard-type');
     await preview('/topics/');
+    await expect(banner).toContainText('/topics/ · published');
     await expect(h1).toHaveText('Topics');
     await expect(cards).toHaveCount(6);
     await expect(cards.first()).toContainText('Science video');
+    await expect(typeLabels.first()).toHaveText('Video');
     await expect(site.locator('.tr-list-categories a')).toHaveText(['All', 'Sport', 'Science', 'Culture', 'Travel']);
     await expect(site.locator('main [data-block="navigation_links"] a')).toHaveText(['Sport', 'Science', 'Culture', 'Travel']);
     await previewShot('16-preview-topics');
 
     await preview('/topics/sport/');
+    await expect(banner).toContainText('/topics/sport/ · published');
     await expect(h1).toHaveText('All about sport');
-    await expect(site.locator('.tr-list-category-intro p')).toHaveText(['Matches, results and interviews.', 'Updated every week.']);
+    const intro = site.locator('.tr-list-category-intro');
+    await expect(intro.locator('p')).toHaveText(['Matches, results and interviews.', 'Updated every week.']);
     await expect(cards).toHaveCount(6);
-    // Newest first across the three types.
+    // Newest first across the three types, each card naming its type.
     for (const [index, title] of ['Sport article 5', 'Sport video 5', 'Sport press release 4', 'Sport article 4', 'Sport video 4', 'Sport press release 3'].entries())
       await expect(cards.nth(index)).toContainText(title);
+    await expect(typeLabels).toHaveText(['Article', 'Video', 'Press release', 'Article', 'Video', 'Press release']);
     const above = site.getByRole('heading', { name: 'Sport this season' }), below = site.getByRole('heading', { name: 'More from the sports desk' });
     await expect(above).toBeVisible();
     await expect(site.getByText('The season so far, in videos, articles and press releases.')).toBeVisible();
     await expect(below).toBeVisible();
-    expect((await above.boundingBox())!.y).toBeLessThan((await cards.first().boundingBox())!.y);
+    // Heading, intro, the term's own content, the category links, the list, the content below.
+    const top = async (locator: Locator) => (await locator.boundingBox())!.y;
+    const order = [await top(h1), await top(intro), await top(above), await top(site.locator('.tr-list-categories')), await top(cards.first())];
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    // The intro keeps the page's block spacing from what follows it.
+    expect(await top(above) - ((await intro.boundingBox())!.y + (await intro.boundingBox())!.height)).toBeGreaterThanOrEqual(16);
     expect((await below.boundingBox())!.y).toBeGreaterThan((await cards.last().boundingBox())!.y);
     const crumbs = site.getByRole('navigation', { name: 'Breadcrumb' });
     await expect(crumbs.getByRole('link', { name: 'Topics' })).toBeVisible();
@@ -337,6 +363,7 @@ test('categories and tags shared by three content types, with archive pages in t
     await previewShot('17b-preview-term-sport-390', 390);
 
     await preview('/topics/sport/page/2/');
+    await expect(banner).toContainText('/topics/sport/page/2/ · published');
     await expect(h1).toHaveText('All about sport');
     await expect(cards).toHaveCount(6);
     await expect(site.locator('.tr-list-category-intro')).toHaveCount(0);
@@ -354,10 +381,15 @@ test('categories and tags shared by three content types, with archive pages in t
     await preview('/topics/travel/');
     await expect(h1).toHaveText('Travel');
     await expect(cards).toHaveCount(0);
+    // The empty term says so in the site's language.
+    await expect(site.locator('.tr-list-empty-term')).toHaveText('Nothing here yet.');
     expect((await head()).robots).toContain('noindex');
     await previewShot('20-preview-empty-term');
+    await previewShot('20b-preview-empty-term-390', 390);
 
     await preview('/articles/tx-article-1/');
+    // The generated template starts with the page title.
+    await expect(h1).toHaveText('Sport article 1');
     const fieldLinks = site.locator('[data-block="field_list"] a');
     await expect(fieldLinks).toHaveText(['Sport', 'Science']);
     await expect(fieldLinks.first()).toHaveAttribute('href', /\/topics\/sport\/$/);

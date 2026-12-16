@@ -127,4 +127,4 @@ export function ContentTypesChecklist({ id, siteId, label, help, value, onChange
 }
 
 const noteStyle: React.CSSProperties = { margin: '.25rem 0 0', fontSize: '.78rem', lineHeight: 1.45, color: 'var(--color-text-muted)' };
-const checkRow: React.CSSProperties = { display: 'flex', gap: 8, alignItems: 'center', minHeight: 44 };
+const checkRow: React.CSSProperties = { display: 'flex', gap: 8, alignItems: 'center', minHeight: 36, fontSize: '.85rem' };

@@ -54,7 +54,7 @@ describe('content type fields on the page', () => {
   it('creates a template with the Page title, the page content and the fields', () => {
     const blocks = newTemplateShowingFields(fields.filter(canShowFieldAutomatically));
     expect(blocks.map(block => [block.id, block.type])).toEqual([
-      ['title', 'template/page_title'], ['body', 'template_content_slot'], ['fields_omslag', 'template/page_featured_image'], ['fields_list', 'core/field_list'],
+      ['breadcrumbs', 'template/page_breadcrumbs'], ['title', 'template/page_title'], ['body', 'template_content_slot'], ['fields_omslag', 'template/page_featured_image'], ['fields_list', 'core/field_list'],
     ]);
     const html = renderBlocks(composePageWithTemplate(blocks, [{ id: 'p', type: 'core/prose', data: { html: '<p>Body</p>' } }]), {
       registry: buildCoreBlockRegistry(),

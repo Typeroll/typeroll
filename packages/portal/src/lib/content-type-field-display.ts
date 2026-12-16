@@ -67,12 +67,14 @@ export function blocksShowingFields(fields: readonly FieldDefinition[], idPrefix
 }
 
 /**
- * The blocks of a new template that shows the given fields: the Page title
- * (the H1, as every starter template has; it demotes H1s in the page's own
- * blocks), the page's own content, then the fields.
+ * The blocks of a new template that shows the given fields: breadcrumbs and
+ * the Page title, as the article starter template has (the title is the H1
+ * and demotes H1s in the page's own blocks), the page's own content, then the
+ * fields.
  */
 export function newTemplateShowingFields(fields: readonly FieldDefinition[]): Block[] {
   return [
+    { id: 'breadcrumbs', type: 'template/page_breadcrumbs', data: { home_label: 'Home', aria_label: 'Breadcrumbs' } },
     { id: 'title', type: 'template/page_title', data: { level: 'h1', size: 'auto' } },
     { id: 'body', type: 'template_content_slot', data: {} },
     ...blocksShowingFields(fields),
