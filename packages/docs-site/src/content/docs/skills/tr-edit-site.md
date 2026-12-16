@@ -171,7 +171,11 @@ consent. Only a tag the Integrations catalog lacks goes in
 unless the user says otherwise); changing a page's `path` creates one on save.
 Place forms with a `core/form` block or `<x-form id="…" />`, never a
 hand-written `<form>` (`tr-forms`). Lists of articles are a `core/page_list`
-block, never hand-written HTML (`tr-blog`).
+block, never hand-written HTML (`tr-blog`). A new, renamed or re-addressed
+category of a field that holds a taxonomy (`list_taxonomies`) is one call:
+`create_taxonomy_term` or `update_taxonomy_term` (a new slug writes its
+redirects); its archive page, links and menu follow at the next publication.
+Do not edit the field's choices, `item_links` or menu links by hand.
 
 **Structured data.** For an FAQ, recipe or event page use `add_faq_schema`,
 `add_recipe_schema` or `add_event_schema` instead of hand-writing `json_ld`;

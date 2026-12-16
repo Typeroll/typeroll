@@ -560,6 +560,11 @@ label as a link; other selected options remain plain labels. `item_links`
 uses stored option values for matching. Unsafe link URLs are ignored. You can
 use a custom image inside `item_html` instead of the checkbox character.
 
+A field that holds a [taxonomy](../../taxonomies/) (categories or tags) needs no
+`item_links`: from render version 37 each term shows its name and links to its
+archive page by itself, and tags follow the term order. An `item_links` entry
+for a value still wins for that value.
+
 Use the block's Custom CSS for the list and icon, for example:
 
 ```css

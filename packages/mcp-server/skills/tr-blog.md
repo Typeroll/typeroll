@@ -46,9 +46,18 @@ only custom values in `fields`.
    `data: { content_type: "articles", sort_by: "date_published", sort_order: "desc", paginate: 10 }`.
    A homepage teaser can use `limit: 6` instead. Both resolve saved Pages at
    render time; adding an article needs no listing regeneration.
-6. Link to the archive from navigation. Preview representative articles and
+6. Categories or tags (render version 37): give the type a `select` field
+   (`multiselect` for tags) and make it a taxonomy with `configure_taxonomy`
+   (`dry_run: true` first, `archive_path: "/articles/{term}/"`); add more with
+   `create_taxonomy_term`. Add `category_field: "category"` to the archive
+   list: it generates every category's paginated archive page. A
+   `core/field_list` row for the field in the article template links each
+   category, and a menu item `{ type: "terms", content_type: "articles", field: "category" }`
+   lists them. Never build category Pages, `item_links` or category submenus
+   by hand. Guide: https://typeroll.com/docs/guides/categories-and-tags/.
+7. Link to the archive from navigation. Preview representative articles and
    the archive on desktop and mobile with `get_preview_link page_id=...`.
-7. Save any working copies before publication. `update_page` and block edits
+8. Save any working copies before publication. `update_page` and block edits
    need `save: true` or `commit_working_copy`; new Pages and template definitions
    are saved immediately. Deploy only within the user's authorized scope and
    verify the returned job and public URL.

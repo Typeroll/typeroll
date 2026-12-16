@@ -132,6 +132,17 @@ take the list's `filter_button_style_id`.
   **Items per page** also its numbered pages. A list inside a custom block
   type has none.
 
+When `category_field` names a choice field that holds a
+[taxonomy](../categories-and-tags/), the categories are its terms instead: every
+term, in term order, also one no record has yet, at the taxonomy's
+`archive_path` (`/news/sport/`, `/news/sport/page/2/`) rather than under the
+list with `category_path`. The first such list of the content type's Pages
+makes the archive pages; later lists over the same field link to them. A term's
+page is titled by its heading, shows its intro in
+`<div class="tr-list-category-intro">` and uses its SEO title and description;
+`{{category.heading}}`, `{{category.intro}}` and `{{category.description}}`
+bind them.
+
 The list Page's own blocks, SEO title and meta description can name the
 category with `{{category.label}}` (the link text), `{{category.slug}}` (the
 address part), `{{category.value}}` (the stored value), `{{category.count}}`

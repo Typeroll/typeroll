@@ -47,9 +47,11 @@ one-off link list, use inline `links` instead.
 2. Build the link tree with `update_menu` (read it first and pass
    `expected_updated_at`) or `add_menu_item`: `type: "page"` with the
    `page_id` from `list_pages` for every Page, `type: "children"` with a
-   label for an automatic submenu of a Page's children, `type: "url"` only for
-   external addresses or anchors, and `type: "heading"` for a column title in
-   a wide submenu. An anchor (`/#kontakt`) needs a block with that id: set
+   label for an automatic submenu of a Page's children, `type: "terms"` with
+   `content_type` and `field` for every category of a taxonomy (render version
+   37; `list_taxonomies`) instead of copied category links, `type: "url"` only
+   for external addresses or anchors, and `type: "heading"` for a column title
+   in a wide submenu. An anchor (`/#kontakt`) needs a block with that id: set
    `style_overrides.html_id: "kontakt"` on the target section, never
    `anchor_id` or `id` in its `data`. At most 3 levels; keep the top level to a handful of items.
 3. Keep `auto_add_pages` on while the site is being built if every new
