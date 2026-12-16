@@ -1882,11 +1882,16 @@ build run lost its connection or ran out of time (`build_connection_lost`,
 If the publication still fails, `job.failure.retry` says whether it can be
 retried without a build and how:
 `{ "without_build": true, "action": "retry_publication_upload", "rest": "POST /api/v1/sites/{site_id}/deploy", "body": { "retry_upload_job_id": "…" }, "scope": "upload" }`.
-Call [`retry_publication_upload`](../../tools/deploy/#retry_publication_upload)
+In the portal, choose **Retry upload** beside the failed publication on the
+site overview or in the editor's **Publish** menu; it is shown only to people
+who may publish, and while it runs the overview shows how many parts have
+arrived. Agents call
+[`retry_publication_upload`](../../tools/deploy/#retry_publication_upload)
 with the job ID, or send that body to the deploy endpoint. The retry keeps the
 same job, needs the same build engine revision as the failed run and is refused
 (`upload_retry_unavailable`) once a newer publication of the same Site version
-exists. Without `job.failure.retry`, publish again.
+exists; the portal then says why and offers **Publish again**. Without
+`job.failure.retry`, publish again.
 
 The kept site is deleted as soon as its upload has succeeded, or when a newer
 publication of the same Site version starts its build. Retries are possible for
