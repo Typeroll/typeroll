@@ -48,6 +48,7 @@ import { preparePagesDomain, applyPreparedTraffic, validationWindowAllowed, find
 import { hostPointsAtProject, observePagesDomain, pagesDomainIssue, type PagesDomainIssue, type PagesDomainObservation } from './pages-domain-status';
 import { finishDryRun, publicationLanguageWarnings } from './dry-run-validation';
 import { assertPublicationGate, publicationGate, publicationLinkReport, type PublicationGate } from './publication-link-gate';
+import { redirectRuleCount, summarizePublishedFiles } from './published-files';
 import { failureValidationIssues } from './validation-issues';
 import { demoPlannedLinkWarnings } from './demo-planned-links';
 import { publicationCookieReopenWarnings, publicationMenuWarnings, publicationSiteFieldWarnings, publicationSnippetWarnings, publicationGlobalBlockWarnings, publicationLiveListWarnings } from './content-preflight';
@@ -114,6 +115,8 @@ interface GitPublication extends CustomerVerification, PublicationFormProtection
    */
   repository_created_at?: string | null;
   release_branch?: 'main' | null; snapshot_job_id?: string; cache_purged_deployment?: string; cache_purged_hosts?: string[];
+  /** The previous publication's file list, kept so list_published_files can mark what changed. */
+  previous_static_checks_key?: string | null;
   /** Hosts frozen with this publication that must answer 301 to website_host before it is live. */
   redirect_hosts?: string[]; redirect_preparations?: RedirectPreparation[] | null;
   /** App version per installation frozen into this publication; `GET /extensions/self` reports it as `published_version`. */
@@ -135,7 +138,7 @@ function projectCreationMessage(error: ProviderError, publication?: GitPublicati
 async function pendingRedirect(jobPath: string, publication: GitPublication, preparations: RedirectPreparation[] = publication.redirect_preparations ?? []): Promise<string | null> {
   if (!publication.redirect_hosts?.length) return null;
   const checks = [];
-  for (const host of publication.redirect_hosts) checks.push({ host, ...await verifyRedirectHost(host, publication.website_host, publication.publication_id.slice(0, 16)) });
+  for (const host of publication.redirect_hosts) checks.push({ host, ...await verifyRedirectHost(host, publication.website_host, publication.publication_id.slice(0, 16)), checked_at: new Date().toISOString() });
   const failing = checks.find(check => !check.ok);
   const preparation = preparations.find(item => item.hostname === failing?.host);
   await getStore().updateDoc(jobPath, { redirect_checks: checks, ...(failing ? {
@@ -555,7 +558,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       let frozen: Record<string, any>;
       let markupWarnings: string[] = [];
       // A domain change republishes the last publication's content, which already passed validation.
-      let gate: PublicationGate = { errors: [], warnings: [], job: {} };
+      let gate: PublicationGate | null = null;
       if (job.publication_intent === 'domain_prepare') {
         if (!prior) throw new ConnectionError('The last public snapshot is missing. Publish the site before preparing domains.', 409);
         frozen = structuredClone(prior);
@@ -632,8 +635,9 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       const emptyFields = publicationEmptyFields(frozen);
       // A demo's links to pages not built yet: listed here too, so a dry run (which does not build) shows them.
       const plannedWarnings = job.publication_intent === 'domain_prepare' ? [] : await demoPlannedLinkWarnings({ store, orgId: args.orgId, siteId: args.siteId, versionId: args.versionId, site, trailingSlash: frozen.settings?.trailing_slash });
-      const warnings = [...mapped.warnings, ...markupWarnings, ...plannedWarnings, ...gate.warnings, ...publicationLanguageWarnings(frozen), ...publicationCookieReopenWarnings(frozen), ...publicationMenuWarnings(frozen), ...publicationSiteFieldWarnings(frozen), ...publicationGlobalBlockWarnings(frozen), ...publicationSnippetWarnings(frozen), ...publicationLiveListWarnings(frozen), ...publicationDemoMediaWarnings(mapped.sourceMedia), ...publicationPlaceholderWarnings(frozen), ...emptyFields.warnings];
-      if (warnings.length) await store.updateDoc(jobPath, { warnings, ...emptyFields.job, ...gate.job });
+      const warnings = [...mapped.warnings, ...markupWarnings, ...plannedWarnings, ...gate?.warnings ?? [], ...publicationLanguageWarnings(frozen), ...publicationCookieReopenWarnings(frozen), ...publicationMenuWarnings(frozen), ...publicationSiteFieldWarnings(frozen), ...publicationGlobalBlockWarnings(frozen), ...publicationSnippetWarnings(frozen), ...publicationLiveListWarnings(frozen), ...publicationDemoMediaWarnings(mapped.sourceMedia), ...publicationPlaceholderWarnings(frozen), ...emptyFields.warnings];
+      // What the link check read goes on the job when it passed, warnings or not (publication receipt).
+      if (warnings.length || gate) await store.updateDoc(jobPath, { ...(warnings.length ? { warnings, ...emptyFields.job, ...gate?.job } : {}), ...(gate ? { link_check: gate.check } : {}) });
       // Compare the exact media records frozen into the manifest, without a second datastore read.
       // A domain change republishes the prior content at new addresses: it keeps that fingerprint with
       // only its addresses replaced, so the next comparison has a baseline. Clearing authored noindex
@@ -1025,10 +1029,15 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         // have reached the POST and lost the response: only then search for that
         // deployment again before creating one. A first attempt finalizes at once.
         const finalizeMayHaveStarted = Boolean(publication.static_checks_key);
+        // The same lists summarized for the job: file counts and the pages changed since the previous publication (publication receipt).
+        const recorded: { files?: ReturnType<typeof summarizePublishedFiles> } = {};
         const verification = await measurePublicationStep('static_verification_prepare', () => saveStaticPublicationVerification(
-          args.orgId, publication!, result.files, acquired.last_publication, result.direct, engine.static_verification === true));
-        publication = { ...publication, ...verification };
-        await store.updateDoc(jobPath, { git_publication: publication, phase: 'uploading static files to the Hosting Group',
+          args.orgId, publication!, result.files, acquired.last_publication, result.direct, engine.static_verification === true, lists => {
+            recorded.files = summarizePublishedFiles(lists.checks, lists.previous, { previousPublicationId: acquired.last_publication?.publication_id ?? null,
+              redirectRules: redirectRuleCount(Buffer.from(result.direct?.controls._redirects ?? '', 'base64').toString('utf8')), candidateChecks: lists.candidate_checks, publicProbes: lists.public_probes });
+          }));
+        publication = { ...publication, ...verification, previous_static_checks_key: acquired.last_publication?.static_checks_key ?? null };
+        await store.updateDoc(jobPath, { git_publication: publication, phase: 'uploading static files to the Hosting Group', build_receipt_at: new Date().toISOString(), ...recorded.files,
           ...(result.task.seo_report ? { seo_report: result.task.seo_report } : {}),
           ...(result.task.render_report ? { render_report: result.task.render_report } : {}),
           ...(result.task.build_report ? { build_report: result.task.build_report } : {}) });
@@ -1332,7 +1341,8 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     const overflow = bulkRules.length ? await measurePublicationStep('redirect_verify', () => inspectBulkRedirects(bulkContext, bulkRules)) : null;
     const redirects = overflow?.status ?? 'verified';
     // Counts of new or changed rules checked and of rules reused from the last verified publication's receipt.
-    if (overflow) await store.updateDoc(jobPath, { redirect_overflow_checks: { total: overflow.total, changed: overflow.changed, checked: overflow.changed_checked, reused: overflow.reused + overflow.sampled, sampled: overflow.sampled },
+    if (overflow) await store.updateDoc(jobPath, { redirect_overflow_checks: { total: overflow.total, changed: overflow.changed, checked: overflow.changed_checked, reused: overflow.reused + overflow.sampled, sampled: overflow.sampled,
+      ...(redirects === 'verified' ? { checked_at: new Date().toISOString() } : {}) },
       ...(redirects === 'verified' ? {} : { phase: overflow.phase }) });
     if (redirects !== 'verified') {
       // Checked rules are progress: continue at once. Only a batch that does not answer yet waits on the backoff.

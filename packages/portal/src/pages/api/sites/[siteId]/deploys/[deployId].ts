@@ -11,6 +11,7 @@ import { getStore } from '../../../../../lib/datastore';
 import { paths } from '@typeroll/shared';
 import type { DeployJob } from '@typeroll/shared';
 import { refreshDeploymentAvailability } from '../../../../../lib/deploy/availability';
+import { publicationReceipt } from '../../../../../lib/publishing/publication-receipt';
 
 export const GET: APIRoute = async ({ cookies, params, locals, request }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -27,5 +28,5 @@ export const GET: APIRoute = async ({ cookies, params, locals, request }) => {
   job = await refreshDeploymentAvailability(owner_org_id, site.id, job);
   // The phase follows the build step's saved progress, read once with build_progress.
   const status = await publicationStatus(owner_org_id, site.id, { ...job, id: deployId });
-  return json({ ...status.job, build_progress: status.build_progress });
+  return json({ ...status.job, build_progress: status.build_progress, publication_receipt: publicationReceipt(status.job) });
 };

@@ -232,7 +232,7 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       // A demo's links to pages not built yet: listed here too, so a dry run (which does not build) shows them.
       const plannedWarnings = await demoPlannedLinkWarnings({ store, orgId: args.orgId, siteId: args.siteId, versionId: args.versionId, site, trailingSlash: frozen.settings?.trailing_slash });
       const warnings = [...mapped.warnings, ...markupWarnings, ...plannedWarnings, ...gate.warnings, ...publicationLanguageWarnings(frozen), ...publicationCookieReopenWarnings(frozen), ...publicationSiteFieldWarnings(frozen), ...publicationGlobalBlockWarnings(frozen), ...publicationSnippetWarnings(frozen), ...publicationLiveListWarnings(frozen), ...publicationDemoMediaWarnings(mapped.sourceMedia), ...publicationPlaceholderWarnings(frozen), ...emptyFields.warnings];
-      if (warnings.length) await store.updateDoc(jobPath, { warnings, ...emptyFields.job, ...gate.job });
+      await store.updateDoc(jobPath, { ...(warnings.length ? { warnings, ...emptyFields.job, ...gate.job } : {}), link_check: gate.check });
       const impactSnapshot = await capturePublicationImpact(frozen, args.orgId, args.siteId, domains, organization, mapped.sourceMedia);
       // Absolute links to earlier addresses of the site are frozen as links to its canonical host.
       const previousOrigins = [`https://${platformHost}`, site?.domain ? `https://${site.domain}` : '', prior?.site_url ?? '', ...(prior?.reference_mapping?.website_origins ?? [])].filter(Boolean);
@@ -338,7 +338,7 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
         await store.updateDoc(jobPath, { git_publication: publication });
       }
       await store.updateDoc(jobPath, { phase: 'uploading the site',
-        ...(result.task.seo_report ? { seo_report: result.task.seo_report } : {}), ...(result.task.render_report ? { render_report: result.task.render_report } : {}) });
+        ...(result.task.seo_report ? { seo_report: result.task.seo_report } : {}), ...(result.task.render_report ? { render_report: result.task.render_report } : {}), build_receipt_at: new Date().toISOString() });
       const frozen = await readSnapshot(args, publication);
       await assertLease();
       const deployed = await provider.publish({ site: ref, publication_id: publication.publication_id,

@@ -41,7 +41,7 @@ vi.mock('../../lib/builds/jobs', () => ({ enqueueBuild: mocks.enqueue, completed
 const engineSetup = vi.hoisted(() => vi.fn());
 vi.mock('../../lib/builds/setup', async original => ({ ...await original<object>(), configureBuildEngine: engineSetup }));
 vi.mock('../../lib/builds/upload', () => ({ finalizeDirectUpload: mocks.direct }));
-vi.mock('../../lib/builds/publication', async original => ({ ...await original<object>(), saveStaticPublicationVerification: async (org: string, current: any, _files: any, previous: any, direct: any, verify: boolean) => ({ static_checks_key: 'builds/org/checks/verified.json', ...(direct && verify ? await mocks.verificationPlan(org, { ...current, static_checks_key: 'builds/org/checks/verified.json' }, direct, previous) : {}) }), verifyStaticBatch: mocks.verify, verifyCustomerCandidate: mocks.candidateVerification, saveCustomerVerification: mocks.verificationPlan }));
+vi.mock('../../lib/builds/publication', async original => ({ ...await original<object>(), saveStaticPublicationVerification: async (org: string, current: any, _files: any, previous: any, direct: any, verify: boolean, observe?: (lists: any) => void) => (observe?.({ checks: [{ route: '/', status: 200, sha256: 'a'.repeat(64), size: 5 }, { route: '/robots.txt', status: 200, sha256: 'b'.repeat(64), size: 3 }], previous: null, candidate_checks: null, public_probes: null }), { static_checks_key: 'builds/org/checks/verified.json', ...(direct && verify ? await mocks.verificationPlan(org, { ...current, static_checks_key: 'builds/org/checks/verified.json' }, direct, previous) : {}) }), verifyStaticBatch: mocks.verify, verifyCustomerCandidate: mocks.candidateVerification, saveCustomerVerification: mocks.verificationPlan }));
 vi.mock('../../lib/deploy/availability', () => ({ probePublication: mocks.probe }));
 const mediaReady = (checked = 1) => ({ ready: true as const, scope: 'scope', checked });
 const mediaPending = (issue: string, host = 'media.example.org') => ({ ready: false as const, scope: 'scope', checked: 0,
@@ -631,6 +631,9 @@ it.each(['cloudflare', 'github'] as const)('uses the %s engine and blocks the li
   expect(mocks.direct).toHaveBeenCalledWith(mocks.cloudflare, expect.objectContaining({ account: 'a'.repeat(32), project, branch: 'main' }), { format: 1, controls: {} }, { recover: false });
   expect((await getStore().getDoc<any>(jobPath)).deploy_url).toBeUndefined();
   expect((await getStore().getDoc<any>(jobPath)).render_report).toEqual(renderReport);
+  // The publication receipt's facts: the link check, the build's time and the file list summary of a first publication.
+  expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ build_receipt_at: expect.any(String), link_check: { errors: 0, checked_at: expect.any(String) },
+    published_files: { pages: 1, files: 1, bytes: 8, changes: null }, changed_pages: { compared: false, total: 0 } });
   mocks.verify.mockResolvedValue(true);
   expect(await executeCustomerPublication(args)).toBe('ran');
   expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded', execution_backend: providerName === 'github' ? 'organization_github' : 'organization_cloudflare' });

@@ -9,7 +9,7 @@
 // are recorded on the job. A large site no longer builds for many minutes only
 // to be refused for one malformed link.
 
-import type { Site } from '@typeroll/shared';
+import type { DeployJob, Site } from '@typeroll/shared';
 import { linkReport, type InternalLinkReport, type LinkContent, type LinkIssue } from '../internal-link-check';
 import { ConnectionError } from './connections';
 import { dryRunIssueList, dryRunValidationIssues } from './dry-run-validation';
@@ -26,6 +26,8 @@ export interface PublicationGate {
   /** One sentence per kind of warning, for `job.warnings`. */
   warnings: string[];
   job: { link_warnings?: LinkWarning[]; link_warnings_total?: number };
+  /** What the check read, for `job.link_check` and the publication receipt. */
+  check: NonNullable<DeployJob['link_check']>;
 }
 
 /** A link finding in the shape `job.failure.validation_issues` lists. */
@@ -57,6 +59,8 @@ export function publicationGate(input: { frozenPages: Array<Record<string, any>>
   return {
     errors,
     warnings,
+    check: { checked_at: new Date().toISOString(), checked_links: input.links.checked_links, unique_internal_links: input.links.unique_internal_links,
+      routes: input.links.routes, errors: errors.length, warnings: linkWarnings.length },
     job: linkWarnings.length ? {
       link_warnings: linkWarnings.slice(0, MAX_LINK_WARNINGS).map(({ code, message, href, page_id, page_title, path, block_id, block_type, field, from }) => ({ code, message, href, page_id, page_title, path, block_id, block_type, field, from })),
       link_warnings_total: linkWarnings.length,

@@ -513,7 +513,13 @@ maps to one HTTP endpoint; the actual logic runs in the customer's portal
 
 - **Deploys.** Customers see live changes only after a deploy. Preview
   sees saved content unless `include_working_copy:true` is requested. `trigger_deploy` enqueues; `get_deploy_status`
-  reports `queued → running → succeeded | failed`. All sites in an
+  reports `queued → running → succeeded | failed`. A succeeded job carries
+  `publication_receipt`: what Typeroll verified (pages, internal links,
+  published files, media, redirects), the `changed_pages` and the
+  `remaining_checks` with sample sizes. Do not crawl the published site or
+  request every image to check it again; stay within its `request_policy`
+  and use `list_published_files` to see every file's size and checksum
+  (details in `tr-edit-site`). All sites in an
   organization share one build engine: publish one site at a time and start
   the next only when the previous job has finished and
   `read_organization_build_engine` shows no `active_jobs` (details in

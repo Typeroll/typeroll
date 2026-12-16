@@ -21,6 +21,7 @@ import { publicUrlsFor } from '../../../../../../lib/site-public-urls';
 import { paths } from '@typeroll/shared';
 import type { DeployJob } from '@typeroll/shared';
 import { refreshDeploymentAvailability } from '../../../../../../lib/deploy/availability';
+import { publicationReceipt } from '../../../../../../lib/publishing/publication-receipt';
 
 // 5 minutes. Real deploys dispatch in seconds; 5 min in queued means
 // the Cloud Tasks worker isn't being invoked (auth, networking, or
@@ -67,6 +68,8 @@ export const GET: APIRoute = async ({ request, params }) => {
   return apiResponse(ctx, {
     job: status.job,
     build_progress: status.build_progress,
+    // Once the job succeeded: what Typeroll verified and what remains for a reviewer (null until then).
+    publication_receipt: publicationReceipt(status.job),
     queued_for_seconds: queuedFor,
     waiting_for_job_id: doc.waiting_for_job_id ?? null,
     supersedes_previous: false,

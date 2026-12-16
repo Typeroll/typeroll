@@ -17,6 +17,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DeployJob } from '@typeroll/shared';
 import { BuildFailureDetails } from './BuildFailureDetails';
+import { PublicationReceiptView } from './PublicationReceiptView';
+import type { PublicationReceipt } from '../lib/publishing/publication-receipt';
 import { DEPLOY_RETRY_EVENT, RETRY_LABEL, RETRY_TITLE, UPLOAD_RETRY_PHASE, VERIFICATION_RETRY_PHASE, requestPublicationRetry, retryKind, uploadedPartsText, type RetryKind } from './publicationRetry';
 import type { DeployProgress } from './useDeployProgress';
 import { customerDeployError, customerDeployWarnings, customerJobStatus, customerJobTarget, customerPhase, customerTriggeredBy, publishingSettingsHref } from '../lib/publishing/customer-messages';
@@ -202,6 +204,7 @@ export default function DeployHistory({ siteId }: Props) {
               {warnings.notes.map((note) => (
                 <div key={note} className="text-sm dh__note">{note}</div>
               ))}
+              <PublicationReceiptView siteId={siteId} className="text-sm dh__receipt" receipt={(j as DeployJob & { publication_receipt?: PublicationReceipt }).publication_receipt} />
               <details className="dh__technical text-sm">
                 <summary>Technical details</summary>
                 {runner && <div data-runner={j.runner?.type ?? j.execution_backend}>{runner}</div>}
@@ -238,6 +241,7 @@ export default function DeployHistory({ siteId }: Props) {
         .dh__note { color: #b7791f; margin-top: 2px; }
         .dh__note a { color: inherit; text-decoration: underline; }
         .dh__actions { margin-top: 4px; }
+        .dh__receipt { margin-top: 4px; }
         .dh__technical { margin-top: 4px; color: var(--color-text-muted); }
         .dh__technical summary { cursor: pointer; }
         .dh__technical div { margin-top: 2px; }
