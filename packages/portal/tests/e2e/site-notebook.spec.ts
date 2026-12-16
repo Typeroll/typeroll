@@ -62,7 +62,7 @@ test('editors keep the notebook, viewers read it, and a Page shows its notes bes
     await gotoReady(page, notebook('rule'));
     await page.getByRole('button', { name: 'Add rule' }).click();
     const form = page.locator('[data-record-form="rule"]');
-    await form.getByLabel('Text', { exact: true }).fill('Opening hours are written as 11–14, never 11am–2pm.');
+    await form.getByLabel('Rule', { exact: true }).fill('Opening hours are written as 11–14, never 11am–2pm.');
     await form.getByLabel('Area', { exact: true }).selectOption('writing');
     await form.getByRole('button', { name: 'Add rule' }).click();
     await expect(form.getByLabel('Approved by', { exact: true })).toHaveAttribute('aria-invalid', 'true');
@@ -72,8 +72,8 @@ test('editors keep the notebook, viewers read it, and a Page shows its notes bes
     const oldRule = page.locator(`[data-record-id="${old.id}"]`);
     await oldRule.getByRole('button', { name: 'Supersede' }).click();
     const supersede = page.locator('[data-record-form="rule"]');
-    await expect(supersede.getByLabel('Text', { exact: true })).toHaveValue('Prices always include VAT.');
-    await supersede.getByLabel('Text', { exact: true }).fill('Prices always include VAT and are written with a comma: 125,00 kr.');
+    await expect(supersede.getByLabel('Rule', { exact: true })).toHaveValue('Prices always include VAT.');
+    await supersede.getByLabel('Rule', { exact: true }).fill('Prices always include VAT and are written with a comma: 125,00 kr.');
     await supersede.getByRole('button', { name: 'Supersede rule' }).click();
     await expect(oldRule).toHaveCount(0);
     await page.getByLabel('Show superseded').check();

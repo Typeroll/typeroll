@@ -874,9 +874,8 @@ const styles = `
 }
 .editor__body { display: grid; grid-template-columns: 380px minmax(0, 1fr); flex: 1; min-height: 0; overflow: hidden; }
 .editor__sidebar { padding: 1.25rem; overflow-y: auto; border-right: 1px solid var(--color-border); background: var(--color-surface); min-width: 0; }
-/* One row that fits five or six tabs in the 380px panel; a narrower screen scrolls the row instead of clipping a tab. */
-.editor__tabs { display: flex; gap: 0; margin-bottom: 1.25rem; border-bottom: 1px solid var(--color-border); overflow-x: auto; scrollbar-width: none; }
-.editor__tabs::-webkit-scrollbar { display: none; }
+/* Tabs wrap to a second row when they do not fit the 380px panel, so every tab stays whole and reachable. */
+.editor__tabs { display: flex; flex-wrap: wrap; gap: 0; margin-bottom: 1.25rem; border-bottom: 1px solid var(--color-border); }
 .editor__tabs button {
   flex: 1 0 auto; min-height: 40px; padding: 0.5rem 0.55rem; background: none; border: 0; cursor: pointer; white-space: nowrap;
   font-size: 0.875rem; color: var(--color-text-muted); font-weight: 500; border-bottom: 2px solid transparent;
