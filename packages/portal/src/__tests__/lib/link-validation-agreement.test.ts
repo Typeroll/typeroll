@@ -104,6 +104,14 @@ describe('link checks agree before and after the build', () => {
     expect(checked.issues.filter(issue => issue.severity === 'error').map(issue => issue.href).sort()).toEqual(before.errors);
   });
 
+  it('a link to a media file by its portal address passes before the build on a site, which rewrites it', () => {
+    const pages = [page('home', '/', '<h1>Home</h1><a href="/api/sites/site/media/m1/content">Minutes (PDF)</a>'
+      + '<a href="https://www.example.com/api/sites/site/media/m2/content/">Photo</a>'), page('history', '/history', '<h1>History</h1>')];
+    const before = preBuild(pages);
+    expect(before.errors).toEqual([]);
+    expect(before.gate.errors).toEqual([]);
+  });
+
   it('a demo site publishes links to pages not built yet, before and after the build', () => {
     const demo = { ...site, kind: 'demo' } as Site;
     const pages = [page('home', '/', '<h1>Home</h1><a href="/matches/">Matches</a>'), page('history', '/history', '<h1>History</h1>')];

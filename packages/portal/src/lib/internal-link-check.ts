@@ -375,6 +375,9 @@ function targetIssue(result: LinkTargetResult, href: string, path: string, optio
 /** File types a site serves besides its Pages: media, documents, generated text and feeds. */
 const FILE_EXTENSION = /\.(?:pdf|jpe?g|png|gif|webp|avif|svg|ico|bmp|tiff?|heic|mp4|m4v|webm|mov|mp3|m4a|wav|ogg|oga|flac|txt|md|xml|json|csv|zip|gz|rar|7z|docx?|xlsx?|pptx?|odt|ods|odp|rtf|epub|woff2?|ttf|otf|css|js|vtt|srt|ics|gpx|kml)$/iu;
 
+/** The portal's address of a media file's bytes, `/api/sites/<site>/media/<id>/content`. */
+const PORTAL_MEDIA_CONTENT = /^\/api\/sites\/[^/]+\/media\/[^/]+\/content\/?$/u;
+
 /**
  * Files (media, generated files such as /llms.txt or <page>/index.md) and
  * archive pagination (`…/page/2`) are served only once the build ran: not
@@ -383,6 +386,8 @@ const FILE_EXTENSION = /\.(?:pdf|jpe?g|png|gif|webp|avif|svg|ico|bmp|tiff?|heic|
  */
 function unverifiable(path: string, routes: Set<string>): boolean {
   if (FILE_EXTENSION.test(path.slice(path.lastIndexOf('/') + 1))) return true;
+  // A media file's portal address (its cdn_url): the build rewrites it to the file's published address.
+  if (PORTAL_MEDIA_CONTENT.test(path)) return true;
   const archive = /^(.*)\/page\/\d+$/u.exec(path);
   return Boolean(archive && routes.has(archive[1] || '/'));
 }
