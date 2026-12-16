@@ -44,7 +44,7 @@
   routers and DNS can throttle rapid requests. Run full-site checks, URL parity
   and screenshot runs on large sites in a cloud session (scripts/README.md).
 - A migration is finished only when no media or Page has failed, or each failure
-  is reviewed and accepted in brief/migration.md. After publication, check the
+  is reviewed and accepted as a notebook decision. After publication, check the
   live Pages' images once.
 - Treat 403/network/DNS failures as unverified. Do not claim search-bot access
   from a user-agent string or turn off customer protection without approval.
@@ -61,13 +61,13 @@ major changes. The report covers the whole site; it warns and never blocks.
 
 - [ ] Run `read_site_readiness` on the confirmed Site and Version.
 - [ ] Fix each `warning` and `suggestion` with the tool its `fix` names, or
-  record in decisions.md why it stays open. A missing default share image is a
+  record why it stays open as a notebook decision. A missing default share image is a
   suggestion; leave it when the owner chose to skip it.
 - [ ] Save the result as qa/launch-readiness.md: date, Site, Version, deployed
   revision, each open item with its decision, and the next review date.
 - [ ] After publication, run it again. It reads saved content and settings, so
   confirm in Search Console itself that the property is verified and the
-  sitemap is submitted, and record the date in brief/seo.md.
+  sitemap is submitted, and record the date in the notebook's seo document (Measurement).
 - [ ] Keep `get_migration_launch_report` as the separate gate for migrations.
 
 Commands/dependencies/limits: scripts/README.md. Design: workflows/design.md.
@@ -85,7 +85,7 @@ indexing have distinct effects but do not require repeated approval if covered.
 ## Design tokens (Core 0.2.106+)
 
 - [ ] Run `lint_design_tokens` before launch and after major design changes.
-- [ ] Review hardcoded colours, fonts and sizes; record justified exceptions in decisions.md.
+- [ ] Review hardcoded colours, fonts and sizes; record justified exceptions as notebook decisions.
 - [ ] Dry-run colour migration; do not infer semantic roles from equal hex values.
 - [ ] Change primary and surface in a test Version: header, footer, cards, menus and buttons follow without block edits at mobile/tablet/desktop widths. Restore the test settings.
 - [ ] Report actual versus simulated before/after counts separately; do not claim a migration was applied from a dry run.
@@ -102,12 +102,12 @@ indexing have distinct effects but do not require repeated approval if covered.
 - [ ] Inspect the frozen candidate's noindex/robots output, not only current CMS settings.
 - [ ] Review owner facts and dates against the chosen preserve/renew text policy.
 
-## Internal Page notes
+## Page notes
 
-Follow workflows/page-notes.md and pages/README.md. Create notes during migration,
-read before edits, update afterward, check external links at each editorial review,
-and archive notes for confirmed removed Pages under pages/archived/. Refreshing
-generated facts never counts as a completed review. Keep notes out of public output.
+Page notes live in the Site notebook (kind `page_note`). Read a Page's note
+before editing it and add a dated log line afterward. At each editorial review,
+check the rendered Page and every external link, and record the result in the
+note's log. The notebook is never published.
 
 - Before a render-version upgrade, screenshot 390, 768 and 1440px and record
   computed boxes from a preview at the current version and one at the target
@@ -118,7 +118,7 @@ generated facts never counts as a completed review. Keep notes out of public out
   and 1280px. Opening headings in cards, boxes and sections must not add the
   editorial heading's top margin. Check actual fonts as well as the Site settings
   scale preview. Run `node scripts/typeroll/check_heading_spacing.cjs <origin>`
-  and review deliberate exceptions in decisions.md.
+  and review deliberate exceptions in the notebook's decisions.
 
 ### Sharing metadata
 

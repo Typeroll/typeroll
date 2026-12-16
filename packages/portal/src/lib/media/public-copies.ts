@@ -114,8 +114,8 @@ export const PUBLICATION_SCAN_BATCH = 25;
 const LISTING_CONCURRENCY = 6;
 
 // Suffixes the build writes beside a base object (lib/publishing/r2-build-grants.ts):
-// responsive variants and their receipts, the publication receipt, and share copies.
-const DERIVED_SUFFIX = /(\.v\d+\.(?:w\d+|original)\.[a-f0-9]{16}\.(?:webp|avif)(?:\.receipt\.json)?|\.prepared-v\d+\.[a-f0-9]{64}\.json|\.share-s\d+\.(?:photo\.[a-f0-9]{16}\.jpg|card\.[a-f0-9]{16}\.[0-9a-f]{6}\.png)(?:\.receipt\.json)?)$/;
+// responsive variants and their receipts, the publication receipt, share copies and logo variants.
+const DERIVED_SUFFIX = /(\.v\d+\.(?:w\d+|original)\.[a-f0-9]{16}\.(?:webp|avif)(?:\.receipt\.json)?|\.logo-l\d+\.(?:w\d+\.[a-f0-9]{16}\.(?:webp|avif)|[a-f0-9]{16}\.receipt\.json)|\.prepared-v\d+\.[a-f0-9]{64}\.json|\.share-s\d+\.(?:photo\.[a-f0-9]{16}\.jpg|card\.[a-f0-9]{16}\.[0-9a-f]{6}\.png)(?:\.receipt\.json)?)$/;
 /** The default published name, `<first 16 hex of sha256>-<sanitized filename>`. */
 const DEFAULT_COPY_NAME = /^[a-f0-9]{16}-[A-Za-z0-9._-]+$/;
 const MEDIA_ID = /^[A-Za-z0-9_-]{1,128}$/;

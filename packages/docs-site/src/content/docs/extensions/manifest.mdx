@@ -29,6 +29,7 @@ Extension release. Manifest v3 uses these top-level fields:
 | `forms`                 | no       | Actions and live option sources for ordinary Site forms.           |
 | `invocations`           | no       | Operations other apps on the same Site may invoke.                 |
 | `build_derivation`      | no       | Build-time derived data endpoint.                                  |
+| `record_types`          | no       | Site record types in the app's namespace; see below.               |
 
 ## Frontend entries
 
@@ -159,6 +160,15 @@ deploy. The developer CLI and MCP tool queue that deploy by default.
   object: the checklist, start page and structure lock of
   [handing a site over](../../guides/handover/); every other settings key is
   refused)
+- `site:notebook:read`, `site:notebook:write` (the
+  [Site notebook](../../guides/site-notebook/): read it, and add or change its
+  documents and entries; restoring a revision stays with people)
+- `site:records:read`, `site:records:write` (the records of the app's own
+  [record types](#site-record-types-core-03130))
+- `site:records:sensitive:read` (also read the sensitive fields of the app's
+  own records; site administrator approval required)
+- `site:records:shared:read` (read the record types other apps on the Site
+  declare `shareable`, without their sensitive fields)
 
 The effective permission is the intersection of the manifest request, the
 site administrator's grant, and the current Typeroll user's permission. The
@@ -204,6 +214,113 @@ native navigation form carried to the component's page, and only for block
 instances that the page author binds to that form. Visitors type personal data
 such as addresses into those forms, so grant it only to a provider whose
 privacy terms cover that data.
+
+## Site record types (Core 0.3.131)
+
+From Core 0.3.131 an app can keep working data with the Site as
+[Site records](../../guides/site-notebook/#site-records) instead of in its own
+database: data that describes or supports the Site but is never published by
+itself. A directory app might keep the contact people behind each listing, an
+SEO app its keyword research. The records move with the Site, are part of its
+export and are listed in the portal's **Notebook** area under the app's name.
+
+Declare the types in `record_types`. Each one lives in the app's namespace,
+which is always its `id`; a declaration cannot name another namespace.
+
+```json
+{
+  "permissions": [
+    { "scope": "site:records:read", "reason": "Read the contact people." },
+    { "scope": "site:records:write", "reason": "Keep the contact people." }
+  ],
+  "record_types": [
+    {
+      "type": "contact",
+      "label": "Contact person",
+      "description": "Who to ask about a listing. One record per person.",
+      "shape": "entry",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "title": "Name", "maxLength": 200 },
+          "email": { "type": "string", "title": "Email", "format": "email" },
+          "listing": { "type": "string", "title": "Listing", "maxLength": 200 }
+        }
+      },
+      "filterable": ["listing"],
+      "sensitive": ["email"],
+      "title_field": "name",
+      "page_link": "optional",
+      "shareable": true
+    }
+  ]
+}
+```
+
+A declaration has the fields of Core's own record types: `type`, `label`,
+`description`, `shape` (`entry`, or `document` with `headings`), a JSON Schema
+in `schema` (give each field a `title`; the portal uses it as the label),
+`filterable`, `sensitive`, `title_field` and `supersede`. These have
+defaults:
+
+| Field         | Default                                |
+| ------------- | -------------------------------------- |
+| `page_link`   | `none`                                 |
+| `history`     | `editable`                             |
+| `permissions` | `{ "read": "read", "write": "write" }` |
+| `max_chars`   | 4,000                                  |
+| `max_records` | 10,000                                 |
+
+An app declares at most 50 types. Two fields exist only for app types:
+
+- `shareable: true` lets other apps on the Site read the type's records, never
+  their sensitive fields, when a site administrator granted them
+  `site:records:shared:read`.
+- `publishable` lists sensitive fields the app's own build derivation may
+  still read; see below.
+
+**Who reads and writes them.** People use the type's `permissions` on the
+Site role ladder, and see sensitive fields from `permissions.sensitive_read`
+(admin by default). An installation credential needs `site:records:read` to
+read its own records and `site:records:write` to add and change them. It
+reads as a viewer (an editor with `site:records:write`) and writes as an
+editor, so a type whose `permissions` ask for more refuses it. With
+`site:records:sensitive:read` it reads as an administrator and sees the
+sensitive fields; without it, only when `sensitive_read` lets its role see
+them. Another app's records need
+`site:records:shared:read` and a `shareable` type, and are read-only. A
+request outside these answers HTTP 403 with `code: "record_scope_denied"`.
+
+**Types only grow.** Every release of the app reads the records earlier
+releases wrote, so publishing a release that removes or renames a type or a
+field, changes a field's type, removes an enum value, tightens a limit, adds a
+required field, stops treating a field as sensitive or narrows `page_link` or
+`sensitive_read` is refused with HTTP 409 `record_types_not_additive`, which
+lists each change. The check compares the new release with the app's earlier
+published and deprecated releases of the same `contract`. Adding types,
+optional fields and enum values is always allowed.
+
+**Disable and uninstall.** While the app is disabled its records stay visible
+but cannot be changed. When it is uninstalled they stay readable and in the
+export for 30 days, then they are deleted. There is no scheduled job: the
+deletion happens the next time the Site's records are read after the 30 days,
+and installing the app again within them makes the records writable again.
+The portal shows the date. Deletion is recorded in the audit log as
+`extension.records_deleted`.
+
+**Build input.** Records are never build input by default: no publication,
+preview or content snapshot reads them. A [build
+derivation](../backend/#build-time-derived-data) may name types of its own
+namespace in `build_derivation.record_types`. Their records, without
+sensitive fields except those in `publishable`, are then sent in its request
+as `records`; see the backend guide.
+
+`list_site_record_types` (MCP) and `GET /api/v1/sites/{siteId}/records` list
+an app's types with the app's name and status, and the response's `apps`
+carries each app's `guidance` (its `documentation.agent_instructions`) and
+`documentation_url`, so an agent knows how to use them.
 
 ## Direct provider API
 

@@ -92,6 +92,21 @@ describe('font uploads', () => {
     expect(Buffer.from(await readSiteFontBytes(OWNER, SITE, listed!, 'original')).equals(Buffer.from(ttf))).toBe(true);
   });
 
+  it('marks a file with a condensed width class and warns when its family becomes the body font', async () => {
+    const response = await call('index', 'POST', '', upload(testTrueTypeFont({ family: 'Brand Sans', widthClass: 3 }), { licence_confirmed: 'true' }));
+    expect(response.status).toBe(201);
+    const { font } = await response.json() as { font: SiteFontFile };
+    expect(font).toMatchObject({ family: 'Brand Sans', width_class: 3, condensed: true });
+    const { fontSettingsWarnings, listSiteFonts, fontCatalogResponse } = await import('../../lib/fonts/font-library');
+    const library = await listSiteFonts(OWNER, SITE);
+    expect(fontSettingsWarnings({ heading: 'Brand Sans', body: 'Inter' } as never, library)).toEqual([]);
+    expect(fontSettingsWarnings({ heading: 'Inter', body: 'Brand Sans' } as never, library)).toEqual([expect.stringMatching(/^fonts\.body "Brand Sans" is a condensed \(narrow\) face/)]);
+    expect(fontSettingsWarnings({ heading: 'Inter', body: 'Oswald' } as never, [])).toEqual([expect.stringContaining('condensed')]);
+    const catalog = await fontCatalogResponse(OWNER, SITE, { query: 's', limit: 250 });
+    expect(catalog.library).toEqual([expect.objectContaining({ family: 'Brand Sans', condensed: true })]);
+    expect(catalog.fonts.find(entry => entry.family === 'Oswald')).toMatchObject({ condensed: true, source: 'google' });
+  });
+
   it('lets the uploader correct the family, weight, style and category', async () => {
     const response = await call('index', 'POST', '', upload(testTrueTypeFont(), { licence_confirmed: 'true', family: 'Brand Serif', weight: '700', style: 'normal' }));
     expect((await response.json() as { font: SiteFontFile }).font).toMatchObject({ family: 'Brand Serif', weight: 700, style: 'normal', category: 'serif' });

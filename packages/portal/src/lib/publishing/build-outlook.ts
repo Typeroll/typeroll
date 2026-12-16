@@ -4,7 +4,7 @@ import { readEngineConfiguration } from '../builds/state';
 import { mediaPreparationStatus } from '../media/preparation';
 import { paths, type DeployJob } from '@typeroll/shared';
 import { getStore } from '../datastore';
-import { buildTimeBudget, measuredRenderRate, renderRate, type BuildTimeBudget } from '../builds/build-budget.mjs';
+import { buildTimeBudget, measuredRenderRate, measuredPreRenderMs, renderRate, type BuildTimeBudget } from '../builds/build-budget.mjs';
 
 export interface BuildOutlookNote { code: string; message: string }
 /**
@@ -31,14 +31,15 @@ async function lastRenderMeasurement(orgId: string, siteId: string, versionId: s
   const jobs = await getStore().listDocs<DeployJob>(paths.deploys(orgId, siteId), { filters: [{ field: 'status', op: '==', value: 'succeeded' }], limit: 20 });
   const measured = jobs.filter(job => !job.dry_run && job.version_id === versionId && job.render_report && job.build_report)
     .sort((a, b) => String(b.finished_at ?? '').localeCompare(String(a.finished_at ?? '')))[0];
-  return measured ? { rate: measuredRenderRate(measured.build_report, measured.render_report), routes: measured.render_report!.total } : null;
+  return measured ? { rate: measuredRenderRate(measured.build_report, measured.render_report), routes: measured.render_report!.total, preRenderMs: measuredPreRenderMs(measured.build_report) } : null;
 }
 
 /** The publication's build time budget; `pageCount` is the frozen publication's when known. */
 export async function publicationBuildBudget(orgId: string, siteId: string, versionId: string, provider: string | null | undefined, pageCount?: number | null, mediaTotal = 0) {
   const last = await lastRenderMeasurement(orgId, siteId, versionId).catch(() => null);
   const pages = Number.isSafeInteger(pageCount) ? pageCount! : last?.routes ?? null;
-  const budget = buildTimeBudget({ provider: provider ?? 'cloudflare', pages, rate: renderRate(last?.rate), mediaTotal });
+  // A measurement of a much smaller or partial render is not trusted below the default (renderRate); prepared media still costs every run time before rendering.
+  const budget = buildTimeBudget({ provider: provider ?? 'cloudflare', pages, rate: renderRate(last?.rate, { pages }), mediaTotal, preRenderMs: last?.preRenderMs ?? null });
   return { ...budget, page_count_source: Number.isSafeInteger(pageCount) ? 'publication' as const : pages === null ? null : 'last_publication' as const };
 }
 

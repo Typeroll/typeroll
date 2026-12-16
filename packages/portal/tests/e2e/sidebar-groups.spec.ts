@@ -15,7 +15,7 @@ test('a site\'s navigation has Content, Design and Website groups, keeps every l
   await gotoReady(page, `${site}/pages`);
   expect(await linkNames(page, 'Content')).toEqual(['Pages', 'Media', 'Forms', 'Menus', 'Site fields', 'Snippets', 'Workflows']);
   expect((await linkNames(page, 'Design')).slice(0, 6)).toEqual(['Page templates', 'Global blocks', 'Block types', 'Fonts', 'Styles', 'Packages']);
-  expect((await linkNames(page, 'Website')).slice(0, 4)).toEqual(['Site settings', 'Publishing', 'Redirects', 'Migration']);
+  expect((await linkNames(page, 'Website')).slice(0, 5)).toEqual(['Site settings', 'Publishing', 'Notebook', 'Redirects', 'Migration']);
   await expect(nav(page).getByRole('link', { name: 'Overview', exact: true })).toHaveAttribute('href', site);
   await expect(group(page, 'Website').getByRole('link', { name: 'Publishing', exact: true })).toHaveAttribute('href', `${site}/settings?section=publishing`);
   // Media, one of the most used places, is on screen without scrolling.
@@ -24,7 +24,7 @@ test('a site\'s navigation has Content, Design and Website groups, keeps every l
 
   // Every link of the former flat list is still there.
   const hrefs = await nav(page).getByRole('link').evaluateAll(links => links.map(link => link.getAttribute('href')));
-  for (const path of ['', '/pages', '/forms', '/partials', '/menus', '/site-fields', '/snippets', '/fonts', '/styles', '/blocks', '/templates', '/packages', '/media', '/redirects', '/migration', '/workflows', '/settings', '/settings/extensions']) {
+  for (const path of ['', '/pages', '/forms', '/partials', '/menus', '/site-fields', '/snippets', '/fonts', '/styles', '/blocks', '/templates', '/packages', '/media', '/notebook', '/redirects', '/migration', '/workflows', '/settings', '/settings/extensions']) {
     expect(hrefs, path).toContain(`${site}${path}`);
   }
   for (const href of ['/app/settings', '/app/settings/members', '/app/settings/ai-connections', '/app/settings/api-keys', '/app/developer']) expect(hrefs).toContain(href);

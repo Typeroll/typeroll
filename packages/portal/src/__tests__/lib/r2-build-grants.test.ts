@@ -63,6 +63,34 @@ it('grants the exact share copy and receipt of a share image on a separate media
   } finally { client.destroy(); }
 });
 
+it('grants the exact logo variants and receipt of the site logo, under its own key only, and nothing for other images', async () => {
+  const client = new S3Client({ region: 'auto', endpoint: 'https://example.r2.cloudflarestorage.com', forcePathStyle: true, credentials: { accessKeyId: 'synthetic', secretAccessKey: 'synthetic' } });
+  let grant: any;
+  vi.spyOn(client, 'send').mockImplementation(async (command: any) => { grant = JSON.parse(command.input.Body.toString()); return {}; });
+  const entry = { source_key: 'private/media/site/originals/logo.png', public_key: 'media/site/logo.png', public_path: '/logo.png', cdn_url: 'https://media.example.com/logo.png',
+    sha256: 'a'.repeat(64), mime_type: 'image/png', logo_source: true, aliases: [{ key: 'media/site/old/logo.png', url: 'https://media.shared.example/old/logo.png' }] };
+  const photo = { ...entry, source_key: 'private/media/site/originals/photo.png', public_key: 'media/site/photo.png', public_path: '/photo.png', cdn_url: 'https://media.example.com/photo.png',
+    sha256: 'c'.repeat(64), logo_source: undefined, aliases: [] };
+  const manifest = { delivery: 'r2', media_recipe: 'v3', media_host: 'media.example.com', website_host: 'www.example.com', account_id: 'a'.repeat(32), site_prefix: 'media/site', original_bucket: 'private', public_bucket: 'public', entries: [entry, photo] };
+  const hash = 'a'.repeat(16);
+  const expected = [...[80, 160, 240].flatMap(width => ['webp', 'avif'].map(format => `media/site/logo.png.logo-l1.w${width}.${hash}.${format}`)), `media/site/logo.png.logo-l1.${hash}.receipt.json`];
+  try {
+    await createBuildMediaGrants(client, manifest, 'b'.repeat(64));
+    const logoKeys = Object.keys(grant.objects).filter(key => key.includes('.logo-'));
+    expect(logoKeys.sort()).toEqual(expected.sort());
+    expect(grant.objects['media/site/logo.png.logo-l1.w80.' + hash + '.avif'].headers).toMatchObject({ 'content-type': 'image/avif', 'if-none-match': '*', 'cache-control': 'public, max-age=31536000, immutable' });
+    expect(grant.objects[`media/site/logo.png.logo-l1.${hash}.receipt.json`].headers).toMatchObject({ 'content-type': 'application/json' });
+    // The ordinary variants are granted exactly as before: ten with receipts for each image, and the logo's alias copies.
+    expect(Object.keys(grant.objects).filter(key => key.includes('.v3.'))).toHaveLength(50);
+    // Final materialization reads the receipt and copies; it writes nothing.
+    await createBuildMediaGrants(client, manifest, 'b'.repeat(64), 21600, true);
+    expect(Object.keys(grant.objects).filter(key => key.includes('.logo-')).sort()).toEqual(expected.sort());
+    expect(expected.every(key => Object.keys(grant.objects[key]).join() === 'get')).toBe(true);
+    await createBuildMediaGrants(client, { ...manifest, media_recipe: undefined }, 'b'.repeat(64));
+    expect(Object.keys(grant.objects).some(key => key.includes('.logo-'))).toBe(false);
+  } finally { client.destroy(); }
+});
+
 it('grants each entry with its own manifest and refuses manifests from another storage target', async () => {
   const client = new S3Client({ region: 'auto', endpoint: 'https://example.r2.cloudflarestorage.com', forcePathStyle: true, credentials: { accessKeyId: 'synthetic', secretAccessKey: 'synthetic' } });
   let grant: any;

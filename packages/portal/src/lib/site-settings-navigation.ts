@@ -138,9 +138,11 @@ export function initializeSiteSettings() {
         if (languageChanged) savedLanguage = language;
         // Sections that change the website also get the saved notice, which says when the website follows; one message is enough.
         const announces = section !== 'publishing' && section !== 'access';
-        messages.set(section, { text: languageChanged
+        // Font warnings (a family Typeroll cannot load, a condensed body font) never stop the save; show them with it.
+        const warnings = Array.isArray(result.warnings) ? result.warnings.filter((warning: unknown): warning is string => typeof warning === 'string') : [];
+        messages.set(section, { text: (languageChanged
           ? 'Saved. The live site keeps its previous language, cookie banner and 404 page included, until you deploy the site again.'
-          : announces ? 'Saved.' : 'Saved. Publish the site when you want these changes to go live.' });
+          : announces ? 'Saved.' : 'Saved. Publish the site when you want these changes to go live.') + (warnings.length ? ` ${warnings.join(' ')}` : '') });
         if (announces) announceSaved({ settings: true });
       } else messages.set(section, { text: 'Saved. You have newer unsaved changes in this section.' });
     } catch (error) {

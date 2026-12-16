@@ -1130,6 +1130,12 @@ export interface Media {
    * files like PDFs).
    */
   variants?: MediaVariant[];
+  /**
+   * Prepared copies of the site logo 80, 160 and 240 px wide (WebP and AVIF),
+   * only those narrower than the image. A site logo image lists them in its
+   * srcset from render version 37. Absent for every other file.
+   */
+  logo_variants?: Array<MediaVariant & { sha256: string }>;
 }
 
 export interface MediaVariant {
@@ -2298,7 +2304,13 @@ export interface DeployJob {
   transport_compression?: { state: 'enabled' | 'permission_required' | 'unavailable' | 'not_applicable' | 'degraded'; code: string; message: string;
     hosts?: string[]; zone_id?: string; rule_ref?: string; next_step?: string | null; action?: 'approve_update' | null; checked_at: string;
     /** The live home page read once after publishing: its Content-Encoding, or null when uncompressed or unanswered. */
-    observed?: { checked_at: string; url: string; content_encoding: string | null; answered: boolean } };
+    observed?: { checked_at: string; url: string; content_encoding: string | null; answered: boolean };
+    /**
+     * Read in the same single check: the heaviest other page of the build output, and one of its own stylesheets
+     * (else scripts). At most one entry each; absent when the build output has none. `size` is the built file's bytes.
+     */
+    observed_pages?: Array<{ checked_at: string; url: string; content_encoding: string | null; answered: boolean; size?: number }>;
+    observed_assets?: Array<{ checked_at: string; url: string; content_encoding: string | null; answered: boolean; size?: number }> };
   /**
    * External iframes of the publication, read once after it went live: whether this host may show each one
    * (iframe allowlist, X-Frame-Options, CSP frame-ancestors). Informational; never blocks a publication.
@@ -2556,6 +2568,18 @@ export const paths = {
     `organizations/${orgId}/sites/${siteId}/submissions`,
   formWebhookDeliveries: (orgId: string, siteId: string) =>
     `organizations/${orgId}/sites/${siteId}/form_webhook_deliveries`,
+  // Site records (site-records.ts): working data about the Site that is never
+  // published (Core's notebook, later apps' records). Per site, not per
+  // version. The namespace document is its index: counts, sizes and last
+  // changes per type, updated in the same transaction as each record.
+  siteRecordNamespace: (orgId: string, siteId: string, namespace: string) =>
+    `organizations/${orgId}/sites/${siteId}/records/${namespace}`,
+  siteRecords: (orgId: string, siteId: string, namespace: string, type: string) =>
+    `organizations/${orgId}/sites/${siteId}/records/${namespace}/${type}`,
+  siteRecord: (orgId: string, siteId: string, namespace: string, type: string, recordId: string) =>
+    `organizations/${orgId}/sites/${siteId}/records/${namespace}/${type}/${recordId}`,
+  siteRecordRevisions: (orgId: string, siteId: string, namespace: string, type: string, recordId: string) =>
+    `organizations/${orgId}/sites/${siteId}/records/${namespace}/${type}/${recordId}/revisions`,
   // Site-level integration config (email connectors, …) shared across all
   // Typeroll apps and across versions. Single doc; secrets stored encrypted.
   integrations: (orgId: string, siteId: string) =>

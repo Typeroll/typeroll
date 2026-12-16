@@ -9,6 +9,8 @@ import type { MiddlewareHandler } from 'astro';
 import { MAIN_VERSION_ID } from '@typeroll/shared';
 import { enforceCsrf } from './lib/csrf';
 import { getSessionIdentity } from './lib/auth';
+import { signInMode } from './lib/identity/portal-auth';
+import { safeReturnPath } from './lib/return-path';
 import { hasSiteMemberships } from './lib/site-member-access';
 import { isSiteMemberAppPath } from './lib/site-member-surface';
 import { serviceRole } from './lib/release';
@@ -165,6 +167,12 @@ const handleRequest = (async (context, next) => {
     const identity = await getSessionIdentity(context.cookies);
     if (identity && !identity.emailVerified) {
       return context.redirect(pathname === '/app' || pathname === '/' ? '/verify-email' : `/verify-email?next=${encodeURIComponent(context.url.pathname + context.url.search)}`);
+    }
+    // Provider-only sign-in (lib/identity/provider-only.ts): a signed-out visit to an application page
+    // goes to /login, which continues to the provider, and comes back to the same page afterwards.
+    if (!identity && ['GET', 'HEAD'].includes(context.request.method) && (pathname === '/app' || pathname.startsWith('/app/')) && signInMode().kind === 'provider_only') {
+      const next = safeReturnPath(pathname + context.url.search);
+      return context.redirect(next && next !== '/app' ? `/login?next=${encodeURIComponent(next)}` : '/login');
     }
     const session = identity;
     if (session && !session.orgId && !(isSiteMemberAppPath(pathname) && await hasSiteMemberships(session.userId))) {

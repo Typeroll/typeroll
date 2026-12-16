@@ -12,6 +12,11 @@ const source = process.argv[2]
   ? JSON.parse(readFileSync(process.argv[2], 'utf8'))
   : await (await fetch('https://fonts.google.com/metadata/fonts')).json();
 const CATEGORY = { 'Sans Serif': 'sans', Serif: 'serif', Display: 'display', Handwriting: 'handwriting', Monospace: 'mono' };
+// Condensed faces (OS/2 usWidthClass below 5). The metadata has no width class, so
+// a family is condensed by its name or when it is one of these known condensed
+// families. Keep the name rule in step with CONDENSED_FAMILY_NAME in font-plan.ts.
+const CONDENSED_NAME = /\b(?:condensed|narrow|compressed)\b/i;
+const CONDENSED_FAMILIES = new Set(['Anton', 'Antonio', 'Bebas Neue', 'Fjalla One', 'League Gothic', 'Oswald', 'Pathway Gothic One', 'Smooch Sans', 'Teko', 'Yanone Kaffeesatz']);
 
 const families = source.familyMetadataList
   .filter((family) => family.isOpenSource && !family.isNoto && !family.isBrandFont && family.subsets.includes('latin') && CATEGORY[family.category])
@@ -29,6 +34,7 @@ const families = source.familyMetadataList
       ...(italic.length ? { italic } : {}),
       ...(wght ? { variable: [wght.min, wght.max] } : {}),
       ...(family.subsets.includes('latin-ext') ? { latin_ext: true } : {}),
+      ...(CONDENSED_NAME.test(family.family) || CONDENSED_FAMILIES.has(family.family) ? { condensed: true } : {}),
     };
   })
   .sort((a, b) => a.family.localeCompare(b.family));
@@ -49,6 +55,8 @@ export interface CatalogFont {
   variable?: [number, number];
   /** Has the extended Latin subset (Polish, Czech, Turkish and more). */
   latin_ext?: boolean;
+  /** A condensed (narrow) face, width class below normal: fine for headings, harder to read as body text. */
+  condensed?: boolean;
 }
 
 export const FONT_CATALOG: readonly CatalogFont[] = [

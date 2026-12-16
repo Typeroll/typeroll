@@ -1,6 +1,7 @@
 // GET    /api/v1/sites/{siteId}/styles/{styleId}
-// PATCH  /api/v1/sites/{siteId}/styles/{styleId} — base, hover and each
-//        breakpoint under `at` merge per property (null removes one)
+// PATCH  /api/v1/sites/{siteId}/styles/{styleId} — base, hover, visited,
+//        on_dark and each breakpoint under `at` merge per property (null
+//        removes one)
 // DELETE /api/v1/sites/{siteId}/styles/{styleId}
 
 import type { APIRoute } from 'astro';

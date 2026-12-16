@@ -10,6 +10,8 @@ export interface DeployProgress {
   render_report?: DeployJob['render_report'];
   seo_report?: DeployJob['seo_report'];
   warnings?: DeployJob['warnings'];
+  link_warnings?: DeployJob['link_warnings'];
+  link_warnings_total?: DeployJob['link_warnings_total'];
   pages_cache_retention?: DeployJob['pages_cache_retention'];
   id?: string;
   status: 'queued' | 'running' | 'succeeded' | 'failed';

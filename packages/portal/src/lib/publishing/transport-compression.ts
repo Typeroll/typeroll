@@ -65,6 +65,10 @@ export interface TransportCompressionReport {
   checked_at: string;
   /** What the home page answered once, right after the publication went live (observeTransportCompression). */
   observed?: TransportCompressionObservation;
+  /** The heaviest other page of the publication, read in the same single check (at most one entry). */
+  observed_pages?: TransportCompressionObservation[];
+  /** One of the publication's own stylesheets or scripts, read in the same single check (at most one entry). */
+  observed_assets?: TransportCompressionObservation[];
 }
 
 export interface TransportCompressionObservation {
@@ -72,8 +76,33 @@ export interface TransportCompressionObservation {
   url: string;
   /** The response's Content-Encoding (br, gzip, zstd …), or null when it came uncompressed. */
   content_encoding: string | null;
-  /** False when the home page could not be read; content_encoding is then null and says nothing. */
+  /** False when the address could not be read; content_encoding is then null and says nothing. */
   answered: boolean;
+  /** Its size in the build output in bytes, when the build recorded it (pages and assets only). */
+  size?: number;
+}
+
+/** What the observation reads besides the home page: paths of the publication's own website host. */
+export interface CompressionTargets { page: { path: string; size?: number } | null; asset: { path: string; size?: number } | null }
+
+type BuiltFile = { route: string; status: number; size?: number; redirect_target?: string };
+
+/**
+ * Picks what one observation reads besides the home page, from the build output's file list (the publication's
+ * static checks: route, status, size). The page is the largest HTML page other than the home page; the asset is the
+ * largest own stylesheet, else the largest own script. Without sizes the first in address order is taken, so the
+ * choice is the same for the same build. Redirect copies, removed routes and `/.well-known/` files are skipped.
+ */
+export function compressionTargets(files: BuiltFile[]): CompressionTargets {
+  const served = files.filter(file => file.status === 200 && !file.redirect_target && file.route.startsWith('/') && !file.route.startsWith('/.well-known/'));
+  const heaviest = (list: BuiltFile[]) => list.length ? [...list].sort((a, b) => (b.size ?? -1) - (a.size ?? -1) || a.route.localeCompare(b.route))[0]! : null;
+  const target = (file: BuiltFile | null) => file ? { path: file.route, ...(typeof file.size === 'number' ? { size: file.size } : {}) } : null;
+  const extension = (route: string) => /\.([a-z0-9]+)$/i.exec(route.slice(route.lastIndexOf('/') + 1))?.[1]?.toLowerCase() ?? '';
+  // An HTML file is served at its route without the extension (`about/index.html` at /about/, `about.html` at /about).
+  const pages = served.filter(file => file.route !== '/' && extension(file.route) === '');
+  const sheets = served.filter(file => extension(file.route) === 'css');
+  const scripts = served.filter(file => ['js', 'mjs'].includes(extension(file.route)));
+  return { page: target(heaviest(pages)), asset: target(heaviest(sheets) ?? heaviest(scripts)) };
 }
 
 export type TransportRuleResult = { proof: TransportCompressionProof; reason: null } | { proof: null; reason: Exclude<TransportCompressionCode, 'rule_verified' | 'version_address' | 'fallback_host' | 'domain_not_active' | 'external_dns' | 'zone_unavailable' | 'dry_run' | 'rule_changed'> };
@@ -332,8 +361,9 @@ export async function recheckTransportCompression(input: { orgId: string; groupI
  * publication, after the deployment is live; it never fails or delays the publication. A publication without a
  * verified rule is expected to be uncompressed: the observation confirms what its report says.
  */
-export async function observeTransportCompression(host: string, options: { fetchImpl?: typeof fetch; validate?: (url: URL) => Promise<unknown> } = {}): Promise<TransportCompressionObservation> {
-  const url = `https://${host}/`;
+export async function observeTransportCompression(host: string, options: { fetchImpl?: typeof fetch; validate?: (url: URL) => Promise<unknown>; path?: string; size?: number } = {}): Promise<TransportCompressionObservation> {
+  const url = `https://${host}${options.path ?? '/'}`;
+  const size = typeof options.size === 'number' ? { size: options.size } : {};
   const { publicationResponse } = await import('../deploy/public-response');
   const { createSafeFetch } = await import('../net/safe-fetch');
   try {
@@ -344,16 +374,66 @@ export async function observeTransportCompression(host: string, options: { fetch
       ...(options.validate ? { validate: options.validate } : {}) } as Parameters<typeof publicationResponse>[2]);
     try {
       const encoding = handle.response.headers.get('content-encoding')?.trim().toLowerCase() || null;
-      return { checked_at: now(), url, content_encoding: encoding && encoding !== 'identity' ? encoding.slice(0, 32) : null, answered: handle.response.status === 200 };
+      return { checked_at: now(), url, content_encoding: encoding && encoding !== 'identity' ? encoding.slice(0, 32) : null, answered: handle.response.status === 200, ...size };
     } finally { await handle.close(); }
-  } catch { return { checked_at: now(), url, content_encoding: null, answered: false }; }
+  } catch { return { checked_at: now(), url, content_encoding: null, answered: false, ...size }; }
 }
 
-/** The publication's report with the observation added, and a clear message when a verified rule did not compress. */
-export function withCompressionObservation(report: TransportCompressionReport, observed: TransportCompressionObservation): TransportCompressionReport {
-  if (report.state === 'enabled' && observed.answered && !observed.content_encoding) {
-    return { ...report, observed, message: `${report.message} The home page still came uncompressed when it was read after publishing (no Content-Encoding). ` +
-      'Check Cloudflare → Speed → Optimization → Content Optimization (compression) and any Compression Rule for this host.' };
+/**
+ * The targets of a publication's build output, read from its static checks in the organization's build storage.
+ * Null (home page only) when the publication has no such list or it cannot be read; never throws but a lost lease.
+ */
+export async function publicationCompressionTargets(orgId: string, staticChecksKey: string | null | undefined): Promise<CompressionTargets | null> {
+  if (!staticChecksKey) return null;
+  try {
+    const { buildStorage } = await import('../builds/storage');
+    const files = await buildStorage(orgId, async storage => JSON.parse((await storage.read(staticChecksKey, 32 * 1024 * 1024)).toString('utf8')) as unknown);
+    return Array.isArray(files) ? compressionTargets(files.filter((file): file is BuiltFile => typeof file?.route === 'string' && typeof file?.status === 'number')) : null;
+  } catch (error) {
+    if (isFatal(error)) throw error;
+    return null;
   }
-  return { ...report, observed };
+}
+
+/**
+ * The one observation of a publication: the home page and, when the build output has them, its heaviest other page
+ * and one own stylesheet or script. Each address is read once, as observeTransportCompression reads the home page.
+ */
+export async function observePublicationCompression(host: string, targets: CompressionTargets | null, options: { fetchImpl?: typeof fetch; validate?: (url: URL) => Promise<unknown> } = {}) {
+  const read = (target: { path: string; size?: number } | null | undefined) => target ? observeTransportCompression(host, { ...options, path: target.path, size: target.size }) : null;
+  const [observed, page, asset] = await Promise.all([observeTransportCompression(host, options), read(targets?.page), read(targets?.asset)]);
+  return { observed, ...(page ? { observed_pages: [page] } : {}), ...(asset ? { observed_assets: [asset] } : {}) };
+}
+
+/** Every answered observation of a report that came without Content-Encoding, home page first. */
+export function uncompressedObservations(report: Pick<TransportCompressionReport, 'observed' | 'observed_pages' | 'observed_assets'>): Array<{ kind: 'home' | 'page' | 'stylesheet' | 'script' | 'file'; url: string }> {
+  const kind = (url: string, asset: boolean) => !asset ? 'page' as const : /\.css(?:$|\?)/i.test(url) ? 'stylesheet' as const : /\.m?js(?:$|\?)/i.test(url) ? 'script' as const : 'file' as const;
+  const plain = (entry: TransportCompressionObservation | undefined) => entry?.answered === true && !entry.content_encoding;
+  return [
+    ...(plain(report.observed) ? [{ kind: 'home' as const, url: report.observed!.url }] : []),
+    ...(report.observed_pages ?? []).filter(plain).map(entry => ({ kind: kind(entry.url, false), url: entry.url })),
+    ...(report.observed_assets ?? []).filter(plain).map(entry => ({ kind: kind(entry.url, true), url: entry.url })),
+  ];
+}
+
+/** "the home page", "the page /about/", "the stylesheet /_astro/site.css" … joined into one phrase. */
+export function describeObservations(list: Array<{ kind: string; url: string }>): string {
+  const names = list.map(entry => entry.kind === 'home' ? 'the home page' : `the ${entry.kind} ${(() => { try { return new URL(entry.url).pathname; } catch { return entry.url; } })()}`);
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0] ?? '';
+}
+
+/**
+ * The publication's report with the observation added, and a clear message when a verified rule did not compress
+ * the home page, the other page or the asset. `observed` may be the home page alone (older callers) or the result
+ * of observePublicationCompression.
+ */
+export function withCompressionObservation(report: TransportCompressionReport,
+  observation: TransportCompressionObservation | Pick<TransportCompressionReport, 'observed' | 'observed_pages' | 'observed_assets'>): TransportCompressionReport {
+  const added = 'url' in observation ? { observed: observation as TransportCompressionObservation } : observation;
+  const next = { ...report, ...added };
+  const plain = report.state === 'enabled' ? uncompressedObservations(next) : [];
+  if (!plain.length) return next;
+  const which = describeObservations(plain);
+  return { ...next, message: `${report.message} ${which[0]!.toUpperCase()}${which.slice(1)} still came uncompressed when ${plain.length > 1 ? 'they were' : 'it was'} read after publishing (no Content-Encoding). ` +
+    'Check Cloudflare → Speed → Optimization → Content Optimization (compression) and any Compression Rule for this host.' };
 }

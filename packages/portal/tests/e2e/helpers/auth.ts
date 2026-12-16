@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
-import type { Page } from '@playwright/test';
+import type { APIRequestContext, Page } from '@playwright/test';
+import { detectSignInFlow, signInThroughProvider } from '../../../../../scripts/lib/e2e-sign-in.mjs';
 
 export type CorePersona = 'owner' | 'editor' | 'viewer' | 'outsider' | 'pending' | 'site_editor' | 'site_guest';
 
@@ -33,6 +34,19 @@ export function personaCredentials(persona: CorePersona) {
   return { email: required(keys.email), password: required(keys.password) };
 }
 
+let remoteFlow: Promise<'password' | 'provider'> | null = null;
+
+/**
+ * How the remote target signs people in: with a password, or only through its OpenID Connect provider where an
+ * external access provider decides access (provider-only sign-in). TYPEROLL_E2E_SIGN_IN=password|provider names
+ * it; otherwise the target's public /api/version answer decides (scripts/lib/e2e-sign-in.mjs). Asked once.
+ */
+export function remoteSignInFlow(request: APIRequestContext): Promise<'password' | 'provider'> {
+  const portalOrigin = process.env.TYPEROLL_E2E_PORTAL_URL ?? 'http://127.0.0.1:4322';
+  remoteFlow ??= detectSignInFlow(request, portalOrigin, process.env).catch(error => { remoteFlow = null; throw error; });
+  return remoteFlow;
+}
+
 export interface AuthenticateOptions {
   /** false creates the same persona with an unconfirmed email address
    *  ("Check your email" state). Local E2E sessions only. */
@@ -56,15 +70,22 @@ export async function authenticatePersona(page: Page, persona: CorePersona, { em
   // Remote personas are provisioned with confirmed addresses.
   if (!emailVerified) throw new Error('Unconfirmed-email sessions are only available against the local E2E server');
 
-  // Remote targets sign in with the persona's real password through the
-  // portal's account sign-in (Better Auth); the session cookie lands in the
-  // page's browser context.
-  const { email, password } = personaCredentials(persona);
-  const response = await page.request.post('/api/auth/sign-in/email', {
-    headers: { Origin: portalOrigin },
-    data: { email, password },
-  });
-  if (!response.ok()) throw new Error(`Remote E2E password sign-in failed with ${response.status()}`);
+  if (await remoteSignInFlow(page.request) === 'provider') {
+    // Provider-only sign-in: the persona signs in at the provider in this
+    // page, with TYPEROLL_E2E_<PERSONA>_PROVIDER_PASSWORD, and comes back
+    // signed in to its own account.
+    await signInThroughProvider(page, { persona, portalOrigin, env: process.env });
+  } else {
+    // Remote targets sign in with the persona's real password through the
+    // portal's account sign-in (Better Auth); the session cookie lands in the
+    // page's browser context.
+    const { email, password } = personaCredentials(persona);
+    const response = await page.request.post('/api/auth/sign-in/email', {
+      headers: { Origin: portalOrigin },
+      data: { email, password },
+    });
+    if (!response.ok()) throw new Error(`Remote E2E password sign-in failed with ${response.status()}`);
+  }
 
   // A permanent target may give a persona memberships beyond its fixture
   // organization (an operator's own checks use them). Without a selection the

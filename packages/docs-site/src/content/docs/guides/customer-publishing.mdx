@@ -836,6 +836,23 @@ are updated. Images and generated variants remain outside
 Git. Corruption, conflicting immutable paths and access errors stop publication;
 retry after fixing the reported problem. Verified preparation is retained.
 
+From Core 0.3.131, the engine checks the whole build output before the first
+file is uploaded and logs `output check passed` with the file count and size.
+A file it refuses is named with its path relative to the build directory and
+the rule it breaks (a symbolic link, a hard link, a special file, a parent that
+is not a real directory, or a size limit), in the build log and in
+`job.failure.diagnostic`. Engines up to Core 0.3.131 refused the publication
+marker of a site with about 2,000 or more pages after uploading it, with only
+`artifact_unsafe_build_work_file`; update the build engine to publish such a
+site. With automatic engine updates on, that failure updates the engine and
+retries the same publication once.
+
+From Core 0.3.131, a build that finished preparing images also proves that
+preparation when a later step fails. Publishing the same content again, or the
+same publication retried after an engine update, skips image preparation; the
+build still reads and verifies every prepared file. A build that then finds a
+prepared file missing prepares everything again, as before.
+
 For an existing organization, after upgrading Core, go to **Publishing → Builds**
 and select **Update build engine** when no build is running. From Core 0.2.74 the
 Builds card says **Build engine update available** when the engine runs older
@@ -1008,6 +1025,32 @@ revocable data belongs behind an authenticated runtime.
 This also applies when the updated server resumes a pending publication. No
 account reconnection, manual status override, or site content change is needed.
 See [Cloudflare's asset retention behavior](https://developers.cloudflare.com/pages/configuration/serving-pages/#asset-retention).
+
+## Shared stylesheets
+
+From render version 37 (Core 0.3.131), the CSS every page repeats is published
+as stylesheet files instead of inline in each page: the platform's reset, base
+and theme styles with the content well (`typeroll-platform`), the block styles
+of a page's block types (`typeroll-blocks`; pages with the same blocks share one
+file) and the site's styles (`typeroll-site-styles`). Each file is named by its
+content, for example `/_astro/typeroll-platform.3eaf92acc0ca937a.css`, and is
+served from the website's own address with one-year immutable caching, so a
+visitor downloads it once and later pages load only their HTML. A change gives
+the file a new name; a retired name does not block verification (see above).
+
+Each `<link rel="stylesheet">` takes the place of the inline `<style>` it
+replaces, so the order of the CSS and therefore the result is unchanged, and
+the page still waits for these styles before it is drawn. A block's own CSS,
+site CSS, page CSS, footer spacing and font rules stay inline. Media hosts do
+not change. The build writes the files from every page's HTML, including pages
+reused by a [partial build](#partial-builds); this travels with the frozen
+publication, so it also works on organization build engines that have not been
+updated. [Publication checks](../publication-validation/) stop a publication
+whose page links a shared stylesheet that is missing or does not match its name
+(`stylesheet_missing`, `stylesheet_mismatch`); a missing stylesheet the site
+links itself is a warning.
+Sites on render version 36 or earlier keep their inline CSS byte for byte until
+they [upgrade their render version](../../tools/settings/#render-versions).
 
 ## Safe replacements for older media URLs
 
@@ -1695,6 +1738,21 @@ instead of `rendering_build_process_exit_1`; `rendering_build_render_killed` and
 `rendering_build_render_out_of_memory` name a renderer the build machine
 stopped or that ran out of memory. The build log line `TYPEROLL_BUILD_FAILURE`
 records how the renderer ended, with the time it took and its limit.
+
+From Core 0.3.131 the engine renders everything in one run only when the
+estimate fits with a 25 % safety margin and room for the checks after
+rendering; otherwise it renders in portions, also sized with that margin. A
+rate measured on a much smaller site, or on a publication that reused most of
+its pages, is never used below 400 ms a page. The estimate before publishing
+also counts the time every run spends copying the site's prepared images
+before it renders (`build_budget.pre_render_ms`), so a site that only fits
+without that time is no longer reported as fitting one run. When rendering
+still runs out of time on an engine from Core 0.3.131 or later, the build is
+retried automatically in portions, and a portion that runs out of time is
+retried at about half its size; `build_progress.render_recovery` shows this.
+Only an engine older than 0.3.130, or a build that keeps running out of time,
+fails with `rendering_build_render_timeout`, and its message says to update
+the build engine.
 
 When the site's background image preparation has stopped, a publication says so
 in `job.warnings` and `job.media_preparation` (state, `error_code`, error), since

@@ -1,6 +1,7 @@
 // Customer content export — the anti-lock-in feature. Zips the site's full
 // content tree (site, apps projection, version, settings, pages, partials,
-// redirects, block types, page templates, content types, forms, media docs) as
+// redirects, block types, page templates, content types, forms, media docs,
+// and the site records such as the notebook, which no build reads) as
 // JSON files in the fixtures layout the OSS site-template builds from: an
 // exported zip unpacked into a fixtures dir IS a working local site.
 //
@@ -182,6 +183,11 @@ export async function buildContentExport(
   for (const [docPath, data] of await contentSnapshot(store, orgId, siteId, versionId)) {
     zip.file(`${docPath}.json`, JSON.stringify(data, null, 2));
   }
+  // Site records (the notebook and app records) at their store paths. They are
+  // never part of the content snapshot a build reads, only of the export.
+  const { allSiteRecords } = await import('./site-records/store');
+  const records = await allSiteRecords({ orgId, siteId });
+  for (const record of records) zip.file(`${record.path}.json`, JSON.stringify(record.data, null, 2));
 
   // Flat media URL list — everything a mirror script needs to also pull the
   // binaries. Best-effort: an unreadable media collection never blocks a
@@ -209,7 +215,9 @@ export async function buildContentExport(
         notes: [
           'The fixtures tree in this zip is the exact layout the Typeroll site-template builds from: point TYPEROLL_FIXTURES_DIR at the unpacked directory for a working local site.',
           'Media binaries are not included; media_urls lists every original + variant CDN URL for mirroring.',
+          'Site records (the notebook and app records) are under records/{namespace}/{type}/{id}.json beside the site document. They are working data and never published; the site-template does not read them.',
         ],
+        site_records: records.length,
         media_urls: mediaUrls,
       },
       null,

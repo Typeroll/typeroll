@@ -28,7 +28,6 @@ export const SMALL_PAGES = [
   'guides/page-templates',
   'guides/multilingual-sites',
   'guides/typeroll-cloud',
-  'guides/cloud-trial',
   'guides/ai-connections',
   'guides/publication-validation',
   'guides/launch-checklist',

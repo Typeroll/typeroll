@@ -132,6 +132,8 @@ const identityInput = {
   page: props.page,
   ...(facetScope ? { facet: { field: facetScope.field, value: String(facetScope.value ?? '') } } : {}),
   ...(props.pageNum ? { pageNum: props.pageNum } : {}),
+  // A category page's own page number (render version 37).
+  ...(props.category?.current && props.category.current.page > 1 ? { pageNum: props.category.current.page } : {}),
   defaultContentType: 'page',
 };
 const identity = pageIdentityAttributes(identityInput);
@@ -152,6 +154,8 @@ const renderCtx: RenderContext = {
   // inherits this, so the same block works on a normal page and on
   // /bransch/rormokare/ without per-route configuration.
   facet: props.facet ? { filters: props.facet.filters } : undefined,
+  // Render version 37: the list with category pages on this route, and the category shown.
+  ...(props.category ? { category: props.category } : {}),
   pagination: {
         current: props.pageNum ?? 1,
         base_url: (() => {
@@ -175,6 +179,7 @@ const formSource = await buildFormSource(blockRegistry, settings.language, (bloc
 
 let bodyHtml: string | null = null;
 let blockCss = '';
+let blockCssParts: { shared: string; instance: string } | undefined;
 let blockJs = '';
 let clientCapabilities: string[] = [];
 // The body's block tree, kept so CSS/JS can be collected in ONE pass together
@@ -249,12 +254,13 @@ if (bodyHtml) bodyHtml = resolveAuthoredVariables(bodyHtml, { year: getBuildYear
     // Live snippets and live site fields ship their script only with a live base URL.
     liveBaseUrl, siteFieldDefinitions: siteFields.definitions,
     // Block part styles (site-wide and per instance), the same CSS the preview emits.
-    siteStyles: { styles: settings.styles, breakpoints: resolveBreakpointWidths(settings.responsive_breakpoints) },
+    siteStyles: { styles: settings.styles, breakpoints: resolveBreakpointWidths(settings.responsive_breakpoints), colors: settings.colors },
   });
   // Same tree as the asset pass — a header banner and a footer banner both
   // asking for addresses must produce one loader, not two.
   clientCapabilities = [...collectClientCapabilities(applyRouteOverridesToTree(withGlobalBlockContent([...partialBlocks, ...(bodyBlocks ?? []), ...formBlocks], globalBlockSource), renderCtx.route))];
   blockCss = assets.css;
+  blockCssParts = { shared: assets.shared_css, instance: assets.instance_css };
   blockJs = assets.js;
 }
 // Forms 2.0 runtime ships once per page when any form rendered. Appended
@@ -310,7 +316,7 @@ const imagePreconnectOrigin = pageImagePriority(bodyHtml ?? '', Astro.site?.href
 if (bodyHtml) bodyHtml = prepareHeadingOutline(normalizePageH1s(bodyHtml)).html;
 
 ---
-<BaseLayout contentType={contentType} identity={identity} breadcrumbs={props.breadcrumbs} page={props.page} settings={settings} apps={appsPublic} extensions={extensionsPublic} extensionMounts={hasExtensionBlockTypes(blockRegistry.values())} blockCss={blockCss} blockJs={blockJs} clientCapabilities={clientCapabilities} extraJsonLd={extraJsonLd} mediaByUrl={mediaLookup.byUrl} preloadImages={preloadImages} backgroundVariantStyle={backgroundVariants.style} imagePreconnectOrigin={imagePreconnectOrigin}>
+<BaseLayout contentType={contentType} identity={identity} breadcrumbs={props.breadcrumbs} page={props.page} settings={settings} apps={appsPublic} extensions={extensionsPublic} extensionMounts={hasExtensionBlockTypes(blockRegistry.values())} blockCss={blockCss} blockCssParts={blockCssParts} blockJs={blockJs} clientCapabilities={clientCapabilities} extraJsonLd={extraJsonLd} mediaByUrl={mediaLookup.byUrl} preloadImages={preloadImages} backgroundVariantStyle={backgroundVariants.style} imagePreconnectOrigin={imagePreconnectOrigin}>
   <Header partial={header} settings={settings} context={renderCtx} freeBlocks={freeBlocks} extensionSource={extensionSource} />
 
   {bodyHtml ? (

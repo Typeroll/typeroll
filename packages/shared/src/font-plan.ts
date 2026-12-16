@@ -100,6 +100,10 @@ export interface SiteFontFile {
   original?: { format: 'ttf' | 'otf' | 'woff'; bytes: number; sha256: string; key: string; name?: string };
   /** Metrics read from the file, for its metric-matched fallback. */
   metrics?: import('./font-file.js').FontMetrics;
+  /** The file's OS/2 usWidthClass (1–9, 5 is normal), when it has one. Files uploaded before width detection have none. */
+  width_class?: number;
+  /** A condensed face: width class below 5. */
+  condensed?: boolean;
   category?: 'sans' | 'serif';
   /** The uploader confirmed the licence allows use on this website. */
   licence: { confirmed: true; by: string; at: string; note?: string };
@@ -181,6 +185,35 @@ export interface FontSearchFilters {
   /** Only families with at least this many weights. */
   min_weights?: number;
   limit?: number;
+}
+
+/** Family names that say the face is narrow: "Roboto Condensed", "PT Sans Narrow", "… Compressed". */
+export const CONDENSED_FAMILY_NAME = /\b(?:condensed|narrow|compressed)\b/i;
+
+/** OS/2 usWidthClass below normal (5) is a condensed face. */
+export const isCondensedWidthClass = (widthClass: unknown): boolean => Number.isInteger(widthClass) && (widthClass as number) >= 1 && (widthClass as number) < 5;
+
+/**
+ * Whether a family is condensed: the catalog says so, a library file of that family has a condensed width class,
+ * or its name says it is narrow. Unknown families with a plain name count as normal width.
+ */
+export function isCondensedFamily(family: string | undefined | null, library: readonly Pick<SiteFontFile, 'family' | 'condensed' | 'width_class'>[] = []): boolean {
+  const name = family?.trim();
+  if (!name) return false;
+  const key = name.toLowerCase();
+  const files = library.filter(file => file.family.trim().toLowerCase() === key);
+  if (files.length) return files.some(file => file.condensed === true || isCondensedWidthClass(file.width_class)) || CONDENSED_FAMILY_NAME.test(name);
+  return catalogFont(name)?.condensed === true || CONDENSED_FAMILY_NAME.test(name);
+}
+
+/**
+ * A warning when the body font is a condensed face: narrow letters suit headings and display text, but make
+ * running text harder to read. Never blocks a change; null when the body font is normal width.
+ */
+export function condensedBodyFontWarning(fonts: Pick<FontSettings, 'body'> | undefined | null, library: readonly Pick<SiteFontFile, 'family' | 'condensed' | 'width_class'>[] = []): string | null {
+  const body = fonts?.body;
+  if (typeof body !== 'string' || !isCondensedFamily(body, library)) return null;
+  return `fonts.body "${body.trim()}" is a condensed (narrow) face. Narrow letters suit headings and display text but make running text harder to read. Keep it for headings or display, and choose a normal-width family for body text (search_fonts marks condensed families with condensed: true).`;
 }
 
 /** Search the catalog: exact name first, then names starting with the query, then names containing it. */

@@ -13,10 +13,21 @@ just carries the bearer through.
 ## Website starter workspace
 
 Run `npx @typeroll/mcp-server@latest init ./my-site` to generate a project folder
-for your own repository. It keeps owner rules in `brief/rules.md`, search strategy
-in `brief/seo.md`, a migration brief, task entry points under `workflows/`, decisions
-and QA. MCP 0.45.77 adds the rules/SEO/routines files. Use `init ./my-site --update`
-to add them to an existing workspace; edited files are preserved for manual review.
+for your own repository. It holds what the people who build a Site work with:
+task entry points under `workflows/`, the migration skills, scripts and a local
+migration brief, design notes and QA. Editor knowledge (the brief, voice, owner
+rules, decisions, sources, Page notes and the work log) lives in the Site notebook
+on the server, which every editor and agent of the Site reads through MCP
+(`read_site_instructions` and the notebook tools). Use `init ./my-site --update`
+to refresh an existing workspace; edited files are preserved for manual review.
+
+From Core 0.3.131, `init` no longer writes `brief/`, `decisions.md`,
+`sources/README.md` or `pages/` notes, and `--update` keeps any you have. Move
+them to the notebook once with `typeroll notebook import ./my-site --dry-run`,
+then without `--dry-run`: it writes only what it can map, never overwrites, and
+lists what is left for you to place. `typeroll notebook pull ./my-site` writes a
+read-only snapshot to `notebook/` for agents that work offline. Both use the
+workspace's `typeroll.json` and the `TYPEROLL_API_KEY` in your environment.
 
 This is separate from the generated publication repository. The CMS owns current
 content and settings. Hosted MCP does not require a local workspace. Read the
@@ -24,8 +35,8 @@ content and settings. Hosted MCP does not require a local workspace. Read the
 [guided-start documentation](https://typeroll.com/docs/getting-started/agent-workspace/#guided-start).
 Kickoff prompts live only in the starter files: `workflows/new-site.md` and
 `workflows/migration.md`. `workflows/interview.md` guides missing decisions one
-question at a time and resumes from `brief/interview.md`. Migrations choose text
-and design/image preservation independently.
+question at a time and resumes from the notebook's open questions. Migrations
+choose text and design/image preservation independently.
 Load task recipes on demand instead of copying the complete manual into context.
 
 ## One Page model
@@ -437,6 +448,8 @@ Use `workspace-mcp` to bind local calls to `typeroll.json`; no credentials are
 stored there. Because `typeroll.json` is committed, its `portal` receives the
 API key only when it is `https://app.typeroll.com` or matches a privately set
 `TYPEROLL_API_URL`. Recipes are optional rather than automatically injected.
+`typeroll notebook import` and `typeroll notebook pull` use the same binding and
+key, and check the Site, Organization and Version with `GET` before anything else.
 
 Compact mode exposes five discovery/execution tools instead of every schema.
 Choose `?tools=compact` on the hosted endpoint (Core 0.2.27+), `tool_mode` in the

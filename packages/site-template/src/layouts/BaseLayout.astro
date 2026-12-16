@@ -1,6 +1,6 @@
 ---
 import type { BreadcrumbItem, ContentType, ExtensionRuntimeSnapshot, Page, SiteApps, SiteSettings } from '@typeroll/shared';
-import { footerSpacingCss, directionCss, languageDirection, resolveBreakpointWidths, resolveRenderVersion, siteStylesCss, styleElementText, siteThemeCss, headingWrapCss, webFontFamilies, googleFontsCssUrl, fontDelivery, SELF_HOSTED_FONTS_CSS_PATH, selfHostedFontHead, WEBFONT_FALLBACK_CSS, webfontFallbackCss, contentWellCss, platformLayer, usesCascadeLayers, PLATFORM_LAYER_ORDER_CSS, buildConsentEarlyPaintRuntime, buildExtensionRuntimeScript, EXTENSION_PLACEHOLDER_HIDDEN_CSS, renderClientCapabilityScripts, renderIntegrationTags, conversionPageConfig, CONVERSIONS_RUNTIME_JS, wrapConsentScripts, STICKY_HEADER_RUNTIME_JS, EARLY_IMAGE_LOADING_RUNTIME_JS, inputModalityRuntime, activeHeaderBehavior, HEADER_BEHAVIOR_CSS, HEADER_BEHAVIOR_RUNTIME_JS } from '@typeroll/shared';
+import { footerSpacingCss, directionCss, languageDirection, resolveBreakpointWidths, resolveRenderVersion, siteStylesCss, styleElementText, siteThemeCss, headingWrapCss, webFontFamilies, googleFontsCssUrl, fontDelivery, SELF_HOSTED_FONTS_CSS_PATH, selfHostedFontHead, WEBFONT_FALLBACK_CSS, webfontFallbackCss, contentWellCss, platformLayer, usesCascadeLayers, PLATFORM_LAYER_ORDER_CSS, buildConsentEarlyPaintRuntime, buildExtensionRuntimeScript, EXTENSION_PLACEHOLDER_HIDDEN_CSS, renderClientCapabilityScripts, renderIntegrationTags, conversionPageConfig, CONVERSIONS_RUNTIME_JS, wrapConsentScripts, STICKY_HEADER_RUNTIME_JS, EARLY_IMAGE_LOADING_RUNTIME_JS, inputModalityRuntime, activeHeaderBehavior, HEADER_BEHAVIOR_CSS, HEADER_BEHAVIOR_RUNTIME_JS, usesSharedStylesheets } from '@typeroll/shared';
 import SEOHead from '../components/SEOHead.astro';
 import CookieConsent from '../components/CookieConsent.astro';
 // Inlined rather than imported: from render version 14 they go into cascade
@@ -41,6 +41,13 @@ interface Props {
    */
   blockCss?: string;
   /**
+   * `blockCss` split into the platform CSS of the page's block types and the
+   * CSS of block instances (collectBlockAssets). From render version 37 the
+   * platform part is published as a shared stylesheet and the instance part
+   * stays inline.
+   */
+  blockCssParts?: { shared: string; instance: string };
+  /**
    * Concatenated JS for every block type with a `script` field that's
    * used on this page. Loaded at end-of-body — non-blocking. Wrapped in
    * an IIFE that exposes window.TyperollBlocks.register/init so
@@ -71,7 +78,7 @@ interface Props {
   imagePreconnectOrigin?: string | null;
 }
 
-const { page, contentType, settings, blockCss, blockJs, clientCapabilities, extraJsonLd, apps, extensions, extensionMounts, breadcrumbs, mediaByUrl, preloadImages, backgroundVariantStyle, imagePreconnectOrigin } = Astro.props;
+const { page, contentType, settings, blockCss, blockCssParts, blockJs, clientCapabilities, extraJsonLd, apps, extensions, extensionMounts, breadcrumbs, mediaByUrl, preloadImages, backgroundVariantStyle, imagePreconnectOrigin } = Astro.props;
 const extensionRuntime = extensions?.installations?.length
   ? buildExtensionRuntimeScript(extensions, { analytics: apps?.apps?.analytics?.enabled && typeof apps.apps.analytics.config.event_token === 'string' && typeof apps.apps.analytics.config.event_endpoint === 'string'
       ? { endpoint: apps.apps.analytics.config.event_endpoint, token: apps.apps.analytics.config.event_token, requires_consent: settings.cookie_consent?.enabled === true } : undefined })
@@ -188,6 +195,17 @@ const fontFallbackStyle = plannedFamilies ? webfontFallbackCss(renderVersion, fo
 // Right-to-left pages get dir and the mirror stylesheet; left-to-right output is unchanged.
 const direction = languageDirection(page.language || settings.language || 'en');
 const siteStyles = siteStylesCss(settings.styles, { breakpoints: resolveBreakpointWidths(settings.responsive_breakpoints), colors: settings.colors ?? {}, renderVersion: resolveRenderVersion(settings.render_version) });
+// Render version 37: the CSS every page shares is marked for the publication's
+// postprocess, which moves it to content-hashed files in /_astro/ and links
+// them at the same position (shared-stylesheets.ts). The site-wide platform
+// styles at the top of <head> become one file, in their previous order.
+const sharedStylesheets = layered && usesSharedStylesheets(renderVersion);
+const sharedPlatformCss = sharedStylesheets ? [
+  `${PLATFORM_LAYER_ORDER_CSS}\n${platformLayer('reset', resetCss, renderVersion)}\n${platformLayer('base', globalCss, renderVersion)}`,
+  themeStyle, headingWrapStyle, headerBehavior ? platformLayer('content', HEADER_BEHAVIOR_CSS, renderVersion) : '',
+  platformLayer('content', contentWellCss(renderVersion), renderVersion),
+].filter(Boolean).join('\n') : '';
+const sharedBlockCss = sharedStylesheets && blockCss && blockCssParts ? blockCssParts : null;
 ---
 <!doctype html>
 <html lang={page.language || settings.language || 'en'} dir={direction === 'rtl' ? 'rtl' : undefined} data-tr-render={resolveRenderVersion(settings.render_version)} data-tr-conversions={conversions ? JSON.stringify(conversions) : undefined}>
@@ -201,11 +219,12 @@ const siteStyles = siteStylesCss(settings.styles, { breakpoints: resolveBreakpoi
     {backgroundVariantStyle && <Fragment set:html={backgroundVariantStyle} />}
     {imagePreconnectOrigin && !existingConnectionOrigins.has(imagePreconnectOrigin) && <link rel="preconnect" href={imagePreconnectOrigin} data-tr-image-preconnect />}
 
-    {layered && <style set:html={`${PLATFORM_LAYER_ORDER_CSS}\n${platformLayer('reset', resetCss, renderVersion)}\n${platformLayer('base', globalCss, renderVersion)}`} />}
-    <style set:html={themeStyle} />
-    {headingWrapStyle && <style set:html={headingWrapStyle} />}
-    {headerBehavior && <style set:html={platformLayer('content', HEADER_BEHAVIOR_CSS, renderVersion)} />}
-    <style set:html={platformLayer('content', contentWellCss(renderVersion), renderVersion)} />
+    {sharedPlatformCss && <style data-tr-shared-css="platform" set:html={sharedPlatformCss} />}
+    {!sharedPlatformCss && layered && <style set:html={`${PLATFORM_LAYER_ORDER_CSS}\n${platformLayer('reset', resetCss, renderVersion)}\n${platformLayer('base', globalCss, renderVersion)}`} />}
+    {!sharedPlatformCss && <style set:html={themeStyle} />}
+    {!sharedPlatformCss && headingWrapStyle && <style set:html={headingWrapStyle} />}
+    {!sharedPlatformCss && headerBehavior && <style set:html={platformLayer('content', HEADER_BEHAVIOR_CSS, renderVersion)} />}
+    {!sharedPlatformCss && <style set:html={platformLayer('content', contentWellCss(renderVersion), renderVersion)} />}
 
     {googleFontUrl && (
       <>
@@ -246,10 +265,13 @@ const siteStyles = siteStylesCss(settings.styles, { breakpoints: resolveBreakpoi
     {serviceStylesheets.map(url => <link rel="stylesheet" href={url} />)}
     {fontFallbackStyle && <style set:html={fontFallbackStyle} />}
 
-    {blockCss && <style set:html={blockCss} />}
+    {blockCss && !sharedBlockCss && <style set:html={blockCss} />}
+    {sharedBlockCss?.shared && <style data-tr-shared-css="blocks" set:html={sharedBlockCss.shared} />}
+    {sharedBlockCss?.instance && <style set:html={sharedBlockCss.instance} />}
     {(extensionMounts || Boolean(extensions?.installations?.length)) && <style data-tr-extension-mounts set:html={EXTENSION_PLACEHOLDER_HIDDEN_CSS} />}
     {direction === 'rtl' && <style data-direction set:html={directionCss(direction, renderVersion)} />}
-    {siteStyles && <style data-site-styles set:html={platformLayer('styles', siteStyles, renderVersion)} />}
+    {siteStyles && !sharedStylesheets && <style data-site-styles set:html={platformLayer('styles', siteStyles, renderVersion)} />}
+    {siteStyles && sharedStylesheets && <style data-tr-shared-css="site-styles" set:html={platformLayer('styles', siteStyles, renderVersion)} />}
     {footerSpacingCss(settings, page) && <style data-footer-spacing set:html={footerSpacingCss(settings, page)} />}
     {settings.custom_css && <style set:html={styleElementText(settings.custom_css)} />}
     {/* Page-level CSS after site CSS so a page can override the site theme. */}

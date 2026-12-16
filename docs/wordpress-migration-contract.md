@@ -22,7 +22,10 @@ prototypes for renewed design while still accounting for source content and URLs
 Canonical kickoff prompts and the resumable interview live in
 `packages/mcp-server/workspace-templates/`. `typeroll init` generates those exact
 files; public docs describe the flow and reference them rather than duplicate
-prompts. `brief/interview.md` preserves answers, unknowns and the next question.
+prompts. The interview saves confirmed answers, rules and decisions in the Site
+notebook and keeps unknowns as open notebook questions; migration-only choices
+(text and design intent, source URLs, exceptions) stay in the workspace's
+`migration/brief.md`.
 MCP recipes load on demand and use this same independent-choice contract.
 
 ## Extraction and mapping
@@ -167,7 +170,6 @@ source 404s or redirect whole archive families without a reviewed decision.
 Inventory each market's actual business flow, with authorized synthetic tests
 and safe recipients. Loading, interaction and delivery have separate results.
 No domain/DNS cutover is implied by creating or inventorying a site.
-
 
 ### CTA and field-type evidence
 

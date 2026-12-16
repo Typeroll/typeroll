@@ -15,6 +15,9 @@ const OUTDATED_ENGINE_CODE = /(?:^|_)(?:unsupported_build_runtime|invalid_pages_
 export function engineUpdateFixes(code: string | null | undefined, diagnostic?: BuildDiagnostic | null): boolean {
   if (!code) return false;
   if (OUTDATED_ENGINE_CODE.test(code)) return true;
+  // Engines up to Core 0.3.130 refused the publication marker of a site with about 2,000 or more pages after
+  // uploading it, and named no file. A current engine reads it and names any file it refuses.
+  if (code === 'artifact_unsafe_build_work_file' && !diagnostic?.cause && !diagnostic?.lines?.length) return true;
   return [diagnostic?.cause ?? '', ...(diagnostic?.lines ?? [])].some(line => SANDBOX_MOUNT_REFUSED.test(line));
 }
 
@@ -50,8 +53,9 @@ const HEAP_EXHAUSTED = /JavaScript heap out of memory|Reached heap limit|Publica
 const REASONS: Array<[RegExp, (match: RegExpMatchArray) => Reason]> = [
   [/^build_process_timeout$/, () => ({ text: 'the step did not finish within its time limit.' })],
   // The frozen renderer reports how Astro and the publication validation ended (TYPEROLL_BUILD_FAILURE).
-  [/^build_render_timeout$/, () => ({ text: 'rendering the pages did not finish within the time this build run had left.', action: 'The build log line TYPEROLL_BUILD_BUDGET shows the estimate and the limit. Publish again with a current build engine, which renders large sites over several runs, or build on a local build agent, which has no provider time limit. The live site is unchanged.' })],
-  [/^build_validation_timeout$/, () => ({ text: 'checking the built pages did not finish within the time this build run had left.', action: 'Publish again with a current build engine, or build on a local build agent, which has no provider time limit. The live site is unchanged.' })],
+  // A build engine with render checkpoints (Core 0.3.130 and later) retries such a render in portions automatically; this is what is left when it could not.
+  [/^build_render_timeout$/, () => ({ text: 'rendering the pages did not finish within the time this build run had left.', action: 'The build log line TYPEROLL_BUILD_BUDGET shows the estimate and the limit. If the build engine is older than Core 0.3.130, update it in Publishing → Builds: a current engine renders large sites over several runs and retries a render that ran out of time in smaller portions by itself. Then publish again, or build on a local build agent, which has no provider time limit. The live site is unchanged.' })],
+  [/^build_validation_timeout$/, () => ({ text: 'checking the built pages did not finish within the time this build run had left.', action: 'If the build engine is older than Core 0.3.130, update it in Publishing → Builds: a current engine renders large sites over several runs and retries in smaller portions by itself. Then publish again, or build on a local build agent, which has no provider time limit. The live site is unchanged.' })],
   [/^build_(?:render|validation)_killed$/, () => ({ text: 'the build machine stopped the renderer (SIGKILL), usually because it ran out of memory.', action: 'Retry publishing. If it fails again, reduce the largest pages or build on a local build agent. The live site is unchanged.' })],
   [/^build_(?:render|validation)_out_of_memory$|^build_out_of_memory$/, () => ({ text: 'the build process ran out of memory.', action: 'Retry publishing. If it fails again, report it with this code. The live site is unchanged.' })],
   [/^build_process_exit_(\d+)$/, match => ({ text: `the step exited with code ${match[1]}.` })],
@@ -74,6 +78,8 @@ const REASONS: Array<[RegExp, (match: RegExpMatchArray) => Reason]> = [
   [/^transfer_timeout$/, () => ({ text: 'a request to Typeroll or to build storage did not answer in time.', action: 'This is usually temporary; the build is retried once automatically. Publish again in a few minutes; the live site is unchanged.' })],
   [/^static_output_size_limit$/, () => ({ text: 'the finished site exceeds the static output limit or contains a file larger than 25 MiB.', action: 'The provider log line TYPEROLL_OUTPUT_LIMIT names the limit, the totals and the largest files. Reduce those files, then retry publishing.' })],
   [/^(?:invalid_static_path|invalid_static_file|unsafe_build_output)$/, () => ({ text: 'the build produced a file that cannot be published.' })],
+  // The diagnostic names the file and the rule (a link, a special file, a size limit). Without one, the engine predates Core 0.3.131.
+  [/^unsafe_build_work_file$/, () => ({ text: 'the build engine refused a file in the build directory.' })],
   [/^publication_validation_failed$/, () => ({ text: 'the built pages failed publication validation.', action: 'Fix the reported pages, then publish again.' })],
   [/^publication_report_too_large$/, () => ({ text: 'the publication validation report was too large to return.', action: 'Fix the pages with the most validation errors, then publish again.' })],
   [/^(?:unsupported_build_runtime|invalid_pages_upload_grant|artifact_format_unsupported)$/, () => ({ text: 'the build engine is older than this version of Typeroll.', action: 'Update the build engine in Publishing → Builds, then retry publishing.' })],
@@ -116,6 +122,8 @@ export function buildFailureMessage(code: string, diagnostic?: BuildDiagnostic |
     const where = stage ? `The build failed while ${STAGES[stage]}` : 'The build failed';
     return `${where}: the build process ran out of memory. Nothing was published and the live site is unchanged. Retry publishing: new publications check their pages one at a time in a separate process, which needs far less memory. If it fails again, report it with this code. (${code})`;
   }
+  if (code === 'artifact_unsafe_build_work_file' && engineUpdateFixes(code, diagnostic))
+    return `The build failed while uploading the built site: build engines before Core 0.3.131 refuse the publication marker of a site with about 2,000 or more pages after uploading it, the usual cause of this failure. Update the build engine in Publishing → Builds (an organization admin approves it), then retry publishing. The live site is unchanged. (${code})`;
   const known = REASONS.map(([pattern, describe]) => { const match = reason.match(pattern); return match && describe(match); }).find(Boolean);
   const action = known?.action ?? (diagnostic?.cause ? 'Resolve the cause, then retry publishing.' : 'Check the build log, then retry publishing.');
   if (!known && !stage) return `${withCause('The build engine reported a failed or cancelled attempt.', diagnostic)} ${action} (${code})`;

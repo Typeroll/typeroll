@@ -234,10 +234,14 @@ describe('the build outlook a dry run reports', () => {
     await getStore().setDoc(paths.deploy('org', 'site', 'measured'), { version_id: 'main', status: 'succeeded', finished_at: '2026-12-01T10:00:00Z',
       render_report: { format: 1, mode: 'full', rendered: 2051, reused: 0, total: 2051, removed: 0, reason: 'no_valid_cache' },
       build_report: { format: 1, source: 'runner', phases: {}, media: { reused_files: 0, reused_bytes: 0, materialization_ms: 0, rendering_ms: 2051 * 320 } } });
-    expect((await publicationBuildOutlook('org', 'site', 'main')).build_budget).toMatchObject({ page_count: 2051, page_count_source: 'last_publication', ms_per_page: 320, rate_source: 'measured', fits: true });
+    // 656 s of rendering fits the 14 minutes a run leaves only without the 25 % margin and the checks after rendering.
+    expect((await publicationBuildOutlook('org', 'site', 'main')).build_budget).toMatchObject({ page_count: 2051, page_count_source: 'last_publication', ms_per_page: 320, rate_source: 'measured', fits: false, runs: 2 });
+    expect((await publicationBuildOutlook('org', 'site', 'main', { pageCount: 1900 })).build_budget).toMatchObject({ page_count: 1900, ms_per_page: 320, rate_source: 'measured' });
+    expect((await publicationBuildOutlook('org', 'site', 'main', { pageCount: 1000 })).build_budget).toMatchObject({ page_count: 1000, ms_per_page: 320, rate_source: 'measured', fits: true, runs: 1 });
+    // A site three times the measured one is not planned at the smaller site's rate.
     const large = await publicationBuildOutlook('org', 'site', 'main', { pageCount: 6000 });
     expect(large.would_fail).toBe(false);
-    expect(large.build_budget).toMatchObject({ page_count: 6000, page_count_source: 'publication', fits: false, estimated_render_ms: 6000 * 320 });
+    expect(large.build_budget).toMatchObject({ page_count: 6000, page_count_source: 'publication', fits: false, rate_source: 'measured_smaller', estimated_render_ms: 6000 * 400 });
     expect(large.notes).toEqual([{ code: 'render_time_exceeds_run', message: expect.stringMatching(/split over about \d+ runs/) }]);
   });
 });

@@ -22,7 +22,7 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 //     with an Extension client secret and a short-lived single-use code
 //   /api/auth/dev-session — local-only test authentication
 //   POST /api/public/email/unsubscribe — see EMAIL_UNSUBSCRIBE_PATH below
-const CREDENTIAL_PATH = /^\/api\/auth\/(?!dev-session$|e2e-session$|logout$)/;
+const CREDENTIAL_PATH = /^\/api\/auth\/(?!dev-session$|e2e-session$|logout$|backchannel-logout$)/;
 
 const CSRF_EXEMPT_PATHS = new Set([
   // Bearer-token only (TYPEROLL_STORE_TRANSFER_TOKEN), never cookies; 404 without it.
@@ -36,6 +36,10 @@ const CSRF_EXEMPT_PATHS = new Set([
   '/api/analytics/events',
   '/api/extensions/token',
   '/api/auth/dev-session',
+  // OpenID Connect back-channel logout: posted by the sign-in provider, server
+  // to server; a logout token signed by the provider is the authorization, and
+  // it can only end sessions.
+  '/api/auth/backchannel-logout',
   // MCP Streamable HTTP transport — Bearer-authed, not browser-driven.
   '/api/mcp',
   // Build agent registration — a build_agent OAuth access token only, never cookies.

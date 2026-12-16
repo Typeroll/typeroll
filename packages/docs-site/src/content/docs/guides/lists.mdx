@@ -84,6 +84,62 @@ come first.
 This shows gold partners, then silver partners, each in alphabetical order, in
 one list. A paginated list counts its archive pages the same way.
 
+## Category pages
+
+From render version 37 (Core 0.3.131), a list of the Pages of a content type
+can give each value of one field a page of its own. Set `category_field` to a
+reference field (`page_ref`, `page_ref_list`) that points to term Pages, or to
+a choice or text field:
+
+```json
+{
+  "source_type": "pages",
+  "content_type": "post",
+  "category_field": "topic",
+  "category_path": "topic",
+  "category_label": "Topics",
+  "paginate": 12
+}
+```
+
+On a list at `/news/`, the publication builds `/news/topic/events/` for every
+value in use, with only the records that have it, in the list page's own
+layout; with **Items per page** also `/news/topic/events/page/2/` and on. The
+list shows plain links to the whole list and to each category, so filtering
+works without JavaScript. The current link has `aria-current` and the links
+take the list's `filter_button_style_id`.
+
+- A reference uses the referenced Page's slug in the address and its title in
+  the link; only published term Pages count. Other values are turned into an
+  address: `Café` becomes `cafe`, letters of other scripts stay. When two
+  values give the same address, the later one gets `-2`.
+- `category_path` is the address part before the value; empty uses the field
+  name. `category_label` names the links; empty uses the label of a visitor
+  filter on the same field, which the links replace.
+- The categories come from every record the list shows, before `limit`; on a
+  category page `limit` or **Items per page** applies to its records.
+- A category page is a generated page of the list Page, like its archive pages:
+  it has its own canonical address, is in the sitemap and follows the list
+  Page's `noindex`. A Page or other generated page at the same address wins:
+  that category gets no page, its link leads to that Page, and the
+  publication shows the warning `category_page_address_taken` with the
+  category's address, the list Page and the Page that has the address. The
+  warning does not stop publishing.
+- One list per Page has category pages, the first one found, and not a list
+  in a global block or custom block type.
+
+The list Page's own blocks, SEO title and meta description can name the
+category with `{{category.label}}` (the link text), `{{category.slug}}` (the
+address part), `{{category.value}}` (the stored value), `{{category.count}}`
+(its records) and `{{category.page}}` (the page number), like `{{page.*}}`
+bindings. On the list page itself they are empty, so a heading
+`News {{category.label}}` reads "News" there and "News Events" on the Events
+page. A condition on `category.label` shows content only on category pages.
+
+Without a category binding, a category page's title and meta description are
+the list Page's SEO title (or title) and the category: `News: Events`. Its
+further pages keep that title, like archive pages keep the list's.
+
 ## Groups
 
 `group_by` names a field: the list shows a titled group per value, in

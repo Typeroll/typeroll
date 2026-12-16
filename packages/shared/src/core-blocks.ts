@@ -61,6 +61,7 @@ const section: BlockType = {
     { name: 'background', type: 'color', label: 'Background color' },
     backgroundGradientField,
     { name: 'text_color', type: 'color', label: 'Text color' },
+    { name: 'surface_tone', type: 'select', label: 'Surface for buttons', options: ['auto', 'light', 'dark'], option_labels: ['Automatic (from the background colour)', 'Light', 'Dark'], default: 'auto', min_render_version: 37, editor_group: 'appearance', help: 'Buttons use their style\'s colours for dark surfaces on a dark surface. Automatic measures the background colour; choose Light or Dark when it cannot be measured, such as over a background image.' },
     // Shaped section transitions. The divider is filled with THIS section's
     // own background colour and overlaps the neighbour by 1px — so it never
     // needs to know the adjacent colour and can never leave a hairline seam.

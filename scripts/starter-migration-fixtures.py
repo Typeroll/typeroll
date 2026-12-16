@@ -64,7 +64,7 @@ class Cms:
                 self.redirects.update({rule['from_path']: rule['to_path'] for rule in args['redirects']})
             return {'results': results}
         if tool == 'read_block_type':
-            return {'block_type': {'schema': [{'name': name} for name in ('html', 'src', 'alt')]}}
+            return {'block_type': {'schema': [{'name': name} for name in ('html', 'src', 'alt', 'link')]}}
         if tool == 'upload_media_batch_from_urls':
             return {'results': [{'ok': False} if item['source_url'] in self.fail_media else
                                 {'ok': True, 'media_id': item['source_url'][-8:], 'cdn_url': 'https://media.example.test/' + item['source_url'].rsplit('/', 1)[1]} for item in args['items']]}
@@ -505,6 +505,40 @@ class Migration(unittest.TestCase):
         with self.assertRaisesRegex(migration.StepError, 'another type: email, photo, boss'):
             self.run_import(cms, 'prototype')
         self.assertEqual(cms.pages, {})
+
+    def test_linked_images_without_alt_text_are_listed_before_writing_and_still_written(self):
+        self.model()
+        self.write('/', blocks=[{'id': 'logo', 'type': 'core/image', 'data': {'src': '/logo.png', 'link': '/partner/', 'alt': ''}},
+                                {'id': 'copy', 'type': 'core/prose', 'data': {'html': '<p><a href="/offer/"><img src="/o.png" alt=""></a> <a href="/named/"><img src="/n.png" alt="Named"></a></p>'}}])
+
+        class Reporting(Cms):
+            """Typeroll lists what its own check finds on the pages it creates."""
+            def __call__(self, tool, args=None):
+                answer = super().__call__(tool, args)
+                if tool == 'create_page' and args['id'] == 'people-people-person-1':
+                    answer['validation_issues'] = [{'code': 'image_link_unnamed', 'message': 'Image link has no accessible name: /elsewhere', 'page_id': args['id'],
+                                                    'path': '/people/person-1', 'block_id': 'b1', 'block_type': 'core/prose', 'field': 'html'}]
+                return answer
+        cms = Reporting()
+        _, dry = self.run_import(cms, 'prototype', apply=False)
+        self.assertEqual(cms.pages, {})
+        self.assertEqual([(issue['page_id'], issue['path'], issue['block_id'], issue['block_type'], issue['field'], issue['message']) for issue in dry['validation_issues']], [
+            ('home', '/', 'logo', 'core/image', 'alt', 'Image link has no accessible name: /partner/'),
+            ('home', '/', 'copy', 'core/prose', 'html', 'Image link has no accessible name: /offer/')])
+        self.assertIn('a publication refuses them', dry['validation_note'])
+        # Reported, not refused: the pages are written, with what Typeroll found added once.
+        ok, data = self.run_import(cms, 'prototype')
+        self.assertTrue(ok, data)
+        self.assertIn('home', cms.pages)
+        self.assertEqual([issue['message'].rsplit(' ', 1)[1] for issue in data['validation_issues']], ['/partner/', '/offer/', '/elsewhere'])
+
+    def test_an_image_link_is_named_as_the_publication_names_it(self):
+        found = write_pages.unnamed_image_links('<a href="/a"><img src="/a.png" alt=""></a><a href="/b"><img src="/b.png" alt="B"></a><a href="/c" aria-label="C"><img src="/c.png"></a>'
+                                                '<a href="/d"><img src="/d.png"> Text</a><a href="/e"><span hidden>Hidden</span><span aria-hidden="true">x</span><img src="/e.png"/></a>'
+                                                '<a href="/f" aria-labelledby="t"><img src="/f.png"></a><span id="t">Label</span><a href="/g" title="G"><img src="/g.png"></a><a href="/h">No image</a>')
+        self.assertEqual(found, ['/a', '/e'])
+        self.assertEqual(write_pages.content_issues({'id': 'x', 'fields': {'bio': '<a href="/y"><img src="/y.png"></a>'}, 'blocks': [{'type': 'core/image', 'data': {'link': '/z', 'alt': 'Z'}}]}, '/x/'),
+                         [{'code': 'image_link_unnamed', 'message': 'Image link has no accessible name: /y', 'page_id': 'x', 'path': '/x/', 'block_id': None, 'block_type': None, 'field': 'bio'}])
 
     def test_the_journal_belongs_to_one_site(self):
         self.model()

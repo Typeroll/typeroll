@@ -17,8 +17,15 @@ Files on the old site are copied. Nothing else is done to what the agent wrote:
 a part that is not running text is refused, an unknown field is refused. Without
 --apply nothing is written. Run it again after an interruption. A page that
 somebody changed in the CMS is left alone and reported. It never publishes.
+
+Before writing, every page gets the content check the publication runs: a
+linked image without alt text (an Image block with a link, or <a><img></a> in
+text) is listed in validation_issues with its page, block and field, together
+with what Typeroll reports for the pages it wrote. The pages are written all the
+same, but a publication refuses them until each finding is fixed.
 """
 import argparse
+from html.parser import HTMLParser
 import json
 import re
 import unicodedata
@@ -101,6 +108,117 @@ def page_id(page):
         return 'home'
     name = re.sub(r'[^a-z0-9]+', '-', path.lower()).strip('-')
     return f"{page['content_type']}-{name}".replace('_', '-')[:100]
+
+
+VOID = {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr'}
+
+
+class Fragment(HTMLParser):
+    """A small element tree of an HTML fragment, enough to name a link as a browser does."""
+
+    def __init__(self, markup):
+        super().__init__(convert_charrefs=True)
+        self.root = {'name': None, 'attrs': {}, 'children': []}
+        self.open = [self.root]
+        self.feed(markup)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        node = {'name': tag, 'attrs': {key: value or '' for key, value in attrs}, 'children': []}
+        self.open[-1]['children'].append(node)
+        if tag not in VOID:
+            self.open.append(node)
+
+    def handle_startendtag(self, tag, attrs):
+        self.open[-1]['children'].append({'name': tag, 'attrs': {key: value or '' for key, value in attrs}, 'children': []})
+
+    def handle_endtag(self, tag):
+        for index in range(len(self.open) - 1, 0, -1):
+            if self.open[index]['name'] == tag:
+                del self.open[index:]
+                return
+
+    def handle_data(self, data):
+        self.open[-1]['children'].append({'text': data})
+
+
+def descendants(node):
+    for child in node.get('children', []):
+        yield child
+        yield from descendants(child)
+
+
+def all_text(node, visible=False):
+    if 'text' in node:
+        return node['text']
+    attrs = node.get('attrs', {})
+    if visible and (node.get('name') in ('script', 'style', 'template') or 'hidden' in attrs or attrs.get('aria-hidden') == 'true'):
+        return ''
+    return ''.join(all_text(child, visible) for child in node.get('children', []))
+
+
+def unnamed_image_links(markup):
+    """Addresses of links that hold an image and have no accessible name, as the publication
+    finds them: no aria-label, aria-labelledby text, visible text, image alt or title."""
+    every = list(descendants(Fragment(markup).root))
+    found = []
+    for link in every:
+        href = link.get('attrs', {}).get('href') if link.get('name') == 'a' else None
+        images = [node for node in descendants(link) if node.get('name') == 'img'] if href else []
+        if not images:
+            continue
+        attrs = link['attrs']
+        labelled = ' '.join(all_text(next((node for node in every if node.get('attrs', {}).get('id') == name), {})) for name in attrs.get('aria-labelledby', '').split())
+        names = (attrs.get('aria-label', ''), labelled, all_text(link, visible=True), ' '.join(image['attrs'].get('alt', '') for image in images), attrs.get('title', ''))
+        if not any(' '.join(name.split()) for name in names):
+            found.append(href)
+    return found
+
+
+def content_issues(page, path):
+    """What the publication's content check refuses on a page as it is written, in the shape
+    Typeroll reports it: linked images without alt text, in Image blocks and in HTML."""
+    issues = []
+
+    def add(href, block, field):
+        issues.append({'code': 'image_link_unnamed', 'message': f'Image link has no accessible name: {href}', 'page_id': page.get('id'), 'path': path,
+                       'block_id': (block or {}).get('id'), 'block_type': (block or {}).get('type'), 'field': field})
+
+    def visit(value, block, field):
+        if not value:
+            return
+        if isinstance(value, str):
+            if re.search(r'<a[\s>]', value, re.I) and re.search(r'<img[\s>]', value, re.I):
+                for href in unnamed_image_links(value):
+                    add(href, block, field)
+            return
+        if isinstance(value, list):
+            for item in value:
+                visit(item, block, field)
+            return
+        if not isinstance(value, dict):
+            return
+        own = block
+        if value is not page and isinstance(value.get('type'), str) and value['type'] and isinstance(value.get('data'), dict):
+            own = {'id': value.get('id') if isinstance(value.get('id'), str) and value.get('id') else None, 'type': value['type']}
+            if value['type'] == 'core/image' and str(value['data'].get('link') or '').strip() and not str(value['data'].get('alt') or '').strip():
+                add(str(value['data']['link']).strip(), own, 'alt')
+        for key, item in value.items():
+            visit(item, own, key)
+
+    visit(page, None, '')
+    return issues
+
+
+def merge_issues(*lists):
+    """One list, without a finding twice: the local check and Typeroll find the same ones."""
+    seen, merged = set(), []
+    for issue in (issue for items in lists for issue in items):
+        key = tuple(issue.get(name) for name in ('code', 'message', 'page_id', 'block_id', 'field'))
+        if key not in seen:
+            seen.add(key)
+            merged.append(issue)
+    return merged
 
 
 def walk(value, change):
@@ -439,7 +557,7 @@ def late(record):
 def write(rows, journal, apply):
     """Create or update. Returns ids per outcome."""
     outcome = {'created': [], 'updated': [], 'unchanged': [], 'changed_in_cms': [], 'taken': [], 'failed': []}
-    why = {}
+    why, reported = {}, []
     current = {}
     ids = [page['id'] for page, _ in rows]
     for start in range(0, len(ids), 200):
@@ -465,7 +583,8 @@ def write(rows, journal, apply):
                 journal.pages[page['id']] = {'wanted': wanted, 'stored': None}
                 journal.save()
                 try:
-                    trlib.call('create_page', page)
+                    answer = trlib.call('create_page', page)
+                    reported += (answer or {}).get('validation_issues') or []
                 except RuntimeError as error:
                     outcome['created'].pop()
                     outcome['failed'].append(page['id'])
@@ -480,6 +599,7 @@ def write(rows, journal, apply):
             answer = trlib.call('batch_update_pages', {'updates': [
                 {'page_id': page['id'], 'patch': {key: value for key, value in page.items() if key not in skip}, 'save': True, 'write_mode': 'import'} for page, _, _ in batch]})
             good = {row['page_id'] for row in answer['results'] if row.get('ok')}
+            reported += [issue for row in answer['results'] for issue in row.get('validation_issues') or []]
             errors = {row['page_id']: row.get('error') for row in answer['results'] if not row.get('ok')}
             for page, _, wanted in batch:
                 if page['id'] in good:
@@ -503,7 +623,7 @@ def write(rows, journal, apply):
             for name, page in found.items():
                 journal.pages[name]['stored'] = stored(page)
         journal.save()
-    outcome['why'] = why
+    outcome['why'], outcome['validation_issues'] = why, reported
     return outcome
 
 
@@ -548,7 +668,10 @@ def run(step, chosen, apply):
             refused[page.get('path') or page['id']] = found
         else:
             rows.append((built, page))
+    # The publication's content check, before anything is written; Typeroll adds what it finds on the pages it writes.
+    checked = [issue for built, page in rows for issue in content_issues(built, page.get('path') or built['id'])]
     outcome = write(rows, journal, apply)
+    validation_issues = merge_issues(checked, outcome['validation_issues'])
     # A page that is gone answers 404 on the new site, so it gets no redirect.
     skipped = [{'from': path, 'to': page['to']} for path, page in sorted(model['pages'].items()) if page['type'] == 'skip' and page.get('to') not in (None, '', 'gone')]
     without = {entry['content_type'] for entry in model['types'] if not entry.get('own_pages', True)}
@@ -560,10 +683,12 @@ def run(step, chosen, apply):
     # The import makes every redirect itself; the prototype only checks them, so a problem shows early.
     redirect_problems = make_redirects(redirects, ok and step == 'import') if redirects and apply else {}
     ok = ok and not (step == 'import' and redirect_problems)
-    data = {'counts': {key: len(value) for key, value in outcome.items() if key != 'why'}, 'refused': refused, 'missing': missing, 'failed_media': failed_media, 'media_why': {url: builder.media_why[url] for url in failed_media if url in builder.media_why}, 'pending_media': pending,
+    data = {'counts': {key: len(value) for key, value in outcome.items() if key not in ('why', 'validation_issues')}, 'refused': refused, 'missing': missing, 'failed_media': failed_media, 'media_why': {url: builder.media_why[url] for url in failed_media if url in builder.media_why}, 'pending_media': pending,
             'media': len(builder.wanted), 'pages': [built['id'] for built, _ in rows], 'content_types_created': made, 'redirects': redirects, 'redirect_problems': redirect_problems,
             **({'empty_fields': empty_fields(model, everything.values())} if step == 'import' else {}),
-            **{key: outcome[key] for key in ('changed_in_cms', 'taken', 'failed', 'why')}}
+            **{key: outcome[key] for key in ('changed_in_cms', 'taken', 'failed', 'why')}, 'validation_issues': validation_issues,
+            **({'validation_note': f'{len(validation_issues)} linked images have no alt text and no link text. The pages are written, but a publication '
+                'refuses them until each has meaningful alt text or link text: fix the page files (or the pages) and run again.'} if validation_issues else {})}
     if apply:
         migration.save(step, ok, **data)
         if step == 'import':

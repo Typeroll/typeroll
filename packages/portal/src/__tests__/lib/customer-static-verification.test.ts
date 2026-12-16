@@ -116,6 +116,8 @@ it('allows retired immutable bundles only on public hosts, retaining all candida
     '/_assets/extensions/se.example.widget/0.2.2/lead-form/index.css',
     '/_assets/extensions/se.example.widget/0.2.2/lead-form/index.js',
     '/_astro/index.D4ff2xqW.css',
+    // A shared stylesheet of render version 37 (shared-stylesheets.ts) whose content changed.
+    '/_astro/typeroll-blocks.3e68bd27024fbba9.css',
     '/_typeroll/fonts/2ed9d3531c262c2389e526091ff8a16f.woff2',
   ].map(route => ({ route, status: 404 as const }));
   const required = [

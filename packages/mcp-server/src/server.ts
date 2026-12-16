@@ -39,6 +39,7 @@ import { pageBlockTools } from './tools/page-blocks.js';
 import { workingCopyTools } from './tools/working-copy.js';
 import { settingsTools } from './tools/settings.js';
 import { handoverTools } from './tools/handover.js';
+import { notebookTools, siteRecordTools } from './tools/site-records.js';
 import { fontTools } from './tools/fonts.js';
 import { packageTools } from './tools/packages.js';
 import { siteTools } from './tools/sites.js';
@@ -89,6 +90,8 @@ export const ALL_TOOLS: ToolDef[] = [
   ...emailTools,
   ...settingsTools,
   ...handoverTools,
+  ...notebookTools,
+  ...siteRecordTools,
   ...fontTools,
   ...appTools,
   ...extensionTools,
@@ -141,6 +144,8 @@ export function effectFor(name: string): ToolEffect {
     // The handover needs design rights, like the portal's Handover editor
     // (administrators, and builders through DESIGN_TOOLS).
     || name === 'set_site_handover'
+    // Restoring notebook history is site administration, like branch resets.
+    || name === 'restore_notebook_revision'
     // Fonts are settings; an upload also records a licence confirmation.
     || name === 'set_site_fonts'
     || name === 'upload_font'
@@ -358,9 +363,11 @@ The full playbook ships with this server — use it:
    list_skills FIRST, then read_skill <name> for the step-by-step recipe
    (tr-new-site, tr-migrate-wp, tr-brand, tr-blog, tr-responsive, …). These are
    the canonical how-to; don't improvise what a skill already covers.
-2. Discover before you write: read_site_instructions, read_app_documentation, get_site, get_site_capabilities,
-   read_site_settings, list_pages, list_block_types. Never hardcode block ids
-   or field names — they're per-site. For installed Extension config, call
+2. Discover before you write: read_site_instructions first (right after
+   select_site): the Site's agent instructions, editorial constraints, active
+   rules, voice and an index of its notebook. Then read_app_documentation,
+   get_site, get_site_capabilities, read_site_settings, list_pages,
+   list_block_types. Never hardcode block ids or field names — they're per-site. For installed Extension config, call
    list_extension_installations then read_extension_installation before an
    update.
 3. THE BUFFER MODEL: content edits to Pages, blocks and partials land in an
@@ -400,6 +407,14 @@ The full playbook ships with this server — use it:
    (get_publication_impact reports production and targets). Review with
    get_preview_link include_working_copy instead of deploying.
 
+11. The Site notebook is the shared memory of everyone working on the Site:
+   brief, voice, seo and content_plan documents, rules, decisions, log,
+   questions, sources and Page notes. Read the relevant document or Page note
+   before you write (read_notebook_document, list_notebook_entries). Record
+   rules the owner confirmed (with approved_by), decisions and sources with
+   add_notebook_entry as soon as they are confirmed, never only in local files
+   or the chat. Supersede a changed rule or decision; nothing is deleted.
+
 If anything here conflicts with what a tool returns, trust the tool. Every
 tool's own description carries its specifics.
 `.trim();
@@ -411,7 +426,7 @@ export function buildServer(options: BuildServerOptions): McpServer {
 
   const server = new McpServer(options.info ?? DEFAULT_INFO, {
     capabilities: { tools: {} },
-    instructions: (options.selection ? 'First ask which site to work on. List sites, confirm its organization/name with the user, then call select_site. Carry the returned site_context on every site call. Never search across sites or silently switch sites or versions. Select a new context to switch. Organization administration requires an explicit organization_id and the user’s permission. ' : '') + (options.toolMode === 'compact' ? COMPACT_INSTRUCTIONS : SERVER_INSTRUCTIONS),
+    instructions: (options.selection ? 'First ask which site to work on. List sites, confirm its organization/name with the user, then call select_site, then read_site_instructions. Carry the returned site_context on every site call. Never search across sites or silently switch sites or versions. Select a new context to switch. Organization administration requires an explicit organization_id and the user’s permission. ' : '') + (options.toolMode === 'compact' ? COMPACT_INSTRUCTIONS : SERVER_INSTRUCTIONS),
   });
 
   const allTools = ALL_TOOLS;

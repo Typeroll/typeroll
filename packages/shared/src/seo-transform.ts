@@ -18,7 +18,7 @@
 import type { Media, MediaVariant } from '@typeroll/shared';
 import { Parser } from 'htmlparser2';
 import { efficientImageVariants, verifiedImageByteCost } from './image-variant-selection.js';
-import { BACKGROUND_VARIANTS_RENDER_VERSION, LIBRARY_ALT_MARKER, SITE_LOGO_HEIGHT_ATTRIBUTE } from './render-version.js';
+import { BACKGROUND_VARIANTS_RENDER_VERSION, LIBRARY_ALT_MARKER, SITE_LOGO_HEIGHT_ATTRIBUTE, SITE_LOGO_VARIANTS_ATTRIBUTE } from './render-version.js';
 
 interface MediaLookupEntry {
   width?: number;
@@ -37,6 +37,8 @@ interface MediaLookupEntry {
   generatedVariantSources?: unknown;
   registeredVariantAliases?: unknown;
   animated?: boolean;
+  /** Prepared logo variants (80, 160 and 240 px) of the site logo; a site logo image lists them from render version 37. */
+  logoVariants?: MediaVariant[];
 }
 
 interface MediaLookup {
@@ -83,6 +85,8 @@ export function buildMediaLookup(media: Media[]): MediaLookup {
       generatedVariantSources: 'generated_variant_sources' in m ? m.generated_variant_sources : undefined,
       registeredVariantAliases: 'registered_variant_aliases' in m ? m.registered_variant_aliases : undefined,
       animated: 'animated' in m && m.animated === true,
+      // Only a site logo has them; every other entry, and its render dependency, is unchanged.
+      ...(Array.isArray(m.logo_variants) && m.logo_variants.length ? { logoVariants: m.logo_variants } : {}),
     });
   }
   const variantOwners = new Map<string, number>();
@@ -321,6 +325,9 @@ function transformActiveBodyForSeo(html: string, lookup: MediaLookup, opts: Tran
     const siteLogo = SITE_LOGO_HEIGHT_ATTRIBUTE in attrs;
     const logoHeight = Number(attrs[SITE_LOGO_HEIGHT_ATTRIBUTE]);
     delete attrs[SITE_LOGO_HEIGHT_ATTRIBUTE];
+    // From render version 37 it may also list its small logo variants.
+    const withLogoVariants = siteLogo && SITE_LOGO_VARIANTS_ATTRIBUTE in attrs;
+    delete attrs[SITE_LOGO_VARIANTS_ATTRIBUTE];
     if (siteLogo && !opts.deferImageLoading && opts.chrome === 'header') {
       if (!('loading' in attrs)) attrs.loading = 'eager';
       if (!('fetchpriority' in attrs)) attrs.fetchpriority = 'high';
@@ -387,10 +394,14 @@ function transformActiveBodyForSeo(html: string, lookup: MediaLookup, opts: Tran
         // below unless the image is lazy with known width and height.
         const sizes = layoutSizes(attrs.sizes ?? fallback);
         const sources: string[] = [];
+        // A logo shown 40 to 60 px tall picks one of its small logo variants
+        // instead of a 320 px or wider one. Only variants the publication's
+        // media data proves were prepared are listed.
+        const logoVariants = withLogoVariants ? verifiedLogoVariants(meta) : [];
         // <source> order matters: browsers pick the first they support.
         // AVIF first (smallest), then WebP, then fall through to <img>.
         for (const fmt of ['avif', 'webp'] as const) {
-          const srcset = buildVariantSrcset(meta.variants, fmt);
+          const srcset = buildVariantSrcset(logoVariants.length ? [...logoVariants, ...meta.variants] : meta.variants, fmt);
           if (srcset) {
             sources.push(`<source type="image/${fmt}" srcset="${escapeAttr(srcset)}" sizes="${escapeAttr(sizes)}" />`);
           }
@@ -539,6 +550,13 @@ export function leadingBackgroundPreloads(html: string | null | undefined, looku
 function siteLogoSizes(height: number, meta: { width?: number; height?: number } | undefined): string | undefined {
   if (!(height > 0) || !meta?.width || !meta.height) return undefined;
   return `${Math.ceil(height * meta.width / meta.height)}px`;
+}
+
+/** A site logo's logo variants with a proven file (SHA-256 and size), narrower than the image itself. */
+function verifiedLogoVariants(meta: MediaLookupEntry): MediaVariant[] {
+  if (!Array.isArray(meta.logoVariants) || meta.animated) return [];
+  return meta.logoVariants.filter(variant => variant && ['avif', 'webp'].includes(variant.format) && [80, 160, 240].includes(variant.width) &&
+    (!meta.width || variant.width < meta.width) && validVariantLocation(variant.cdn_url) && verifiedImageByteCost(variant) !== null);
 }
 
 function layoutSizes(fallback: string): string {

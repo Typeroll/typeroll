@@ -1,0 +1,280 @@
+// Signing out with the OpenID Connect sign-in provider.
+//
+// Two standard flows, both only for the provider configured by OIDC_SIGNIN_*
+// (portal-auth.ts), in every sign-in mode:
+//
+// - RP-Initiated Logout 1.0: when a session that began at the provider signs
+//   out of Typeroll, the browser continues to the provider's
+//   `end_session_endpoint` (from its discovery document) with `id_token_hint`
+//   (the session's ID token), `client_id`, `post_logout_redirect_uri`
+//   (`<portal>/login?signed_out=1`) and a `state`, so the person is signed out
+//   there, and so of every application that signs in through it. Without that
+//   endpoint, sign-out stays local.
+// - Back-Channel Logout 1.0: the provider posts a signed `logout_token` to
+//   POST /api/auth/backchannel-logout when the person signs out elsewhere.
+//   Typeroll ends the matching sessions; API keys, personal tokens and
+//   MCP/OAuth connections stay.
+//
+// Sessions that begin at the provider record it (`signInProvider`), the ID
+// token's `sid`, when it has one (`oidcSid`), so a logout token naming that
+// provider session ends exactly those sessions, and the ID token itself,
+// encrypted with the auth secret (`oidcIdToken`), for `id_token_hint`. None of
+// them is returned to the browser; the ID token leaves the server only in the
+// sign-out redirect to the provider that issued it.
+//
+// Imports no runtime code of portal-auth.ts, which uses this module.
+
+import { createHash, randomBytes } from 'node:crypto';
+import { symmetricDecrypt, symmetricEncrypt, type SecretConfig } from 'better-auth/crypto';
+import { decodeJwt, errors as joseErrors, jwtVerify, type JWTVerifyGetKey } from 'jose';
+import { TTL_FIELD, type ReadWriteStore } from '../datastore';
+import { PORTAL_AUTH_PREFIX } from './constants';
+import type { OidcSignInConfig, PortalAuth } from './portal-auth';
+
+export const BACKCHANNEL_LOGOUT_PATH = '/api/auth/backchannel-logout';
+export const BACKCHANNEL_LOGOUT_EVENT = 'http://schemas.openid.net/event/backchannel-logout';
+/** Where the provider returns the browser after signing out (register it as a post-logout redirect URI). */
+export const SIGNED_OUT_PATH = '/login?signed_out=1';
+/** A logout token older than this (by `iat`) is refused. */
+export const LOGOUT_TOKEN_MAX_AGE_S = 300;
+const CLOCK_TOLERANCE_S = 60;
+const MAX_LOGOUT_REQUEST_BYTES = 16 * 1024;
+const MAX_CLAIM_LENGTH = 512;
+/** A longer ID token is not kept: sign-out then sends no id_token_hint. */
+export const MAX_ID_TOKEN_HINT_LENGTH = 8 * 1024;
+
+/** What the provider's discovery document says about signing out, kept by the sign-in plugin. */
+export interface OidcLogoutEndpoints {
+  /** `end_session_endpoint`, or null when the provider has none (sign-out stays local). */
+  endSessionUrl: string | null;
+  /** The provider's keys (`jwks_uri`) and signature algorithms, as for its ID tokens. */
+  jwks: JWTVerifyGetKey;
+  algorithms: string[];
+}
+
+const discovered = new Map<string, OidcLogoutEndpoints>();
+
+/** Kept from every discovery document that passed checkOidcDiscovery (portal-auth.ts). */
+export function rememberOidcLogoutEndpoints(discoveryUrl: string, endpoints: OidcLogoutEndpoints): void {
+  discovered.set(discoveryUrl, endpoints);
+}
+
+export function oidcLogoutEndpoints(discoveryUrl: string): OidcLogoutEndpoints | null {
+  return discovered.get(discoveryUrl) ?? null;
+}
+
+/** The provider's `end_session_endpoint` with the RP-Initiated Logout parameters. */
+export function endSessionUrl(
+  endpoint: string,
+  { clientId, origin, state, idTokenHint = null }: { clientId: string; origin: string; state: string; idTokenHint?: string | null },
+): string {
+  const url = new URL(endpoint);
+  if (idTokenHint) url.searchParams.set('id_token_hint', idTokenHint);
+  url.searchParams.set('client_id', clientId);
+  url.searchParams.set('post_logout_redirect_uri', new URL(SIGNED_OUT_PATH, origin).toString());
+  url.searchParams.set('state', state);
+  return url.toString();
+}
+
+/** The session that has just signed out: the provider it began at and its sealed ID token (sealIdToken). */
+export interface EndedSession {
+  signInProvider: string | null;
+  oidcIdToken?: string | null;
+}
+
+/**
+ * Where sign-out continues for a session that began at the configured provider: its
+ * `end_session_endpoint` with id_token_hint (when the session kept an ID token that provider issued to
+ * this client), client_id, post_logout_redirect_uri and a fresh state; null for another session, without
+ * that endpoint, or before the provider could be discovered (sign-out stays local). The `state` comes back
+ * to /login?signed_out=1, which acts on nothing, so it is not kept.
+ */
+export async function providerSignOutUrl(
+  ended: EndedSession | null | undefined,
+  { auth, oidc, state = randomBytes(16).toString('base64url') }: { auth: PortalAuth | null; oidc: OidcSignInConfig | null; state?: string },
+): Promise<string | null> {
+  if (!auth || !oidc || !ended?.signInProvider || ended.signInProvider !== oidc.providerId) return null;
+  // Discovery runs when the instance starts (portal-auth.ts).
+  const context = await auth.$context;
+  const endpoint = oidcLogoutEndpoints(oidc.discoveryUrl)?.endSessionUrl;
+  if (!endpoint) return null;
+  const idToken = await openIdToken(context.secretConfig, ended.oidcIdToken);
+  return endSessionUrl(endpoint, {
+    clientId: oidc.clientId,
+    origin: String(auth.options.baseURL),
+    state,
+    idTokenHint: idToken && issuedTo(idToken, oidc) ? idToken : null,
+  });
+}
+
+/** The ID token of a sign-in, encrypted with the auth secret for the session row; null when there is none or it is too long. */
+export async function sealIdToken(secret: string | SecretConfig, idToken: unknown): Promise<string | null> {
+  if (typeof idToken !== 'string' || !idToken || idToken.length > MAX_ID_TOKEN_HINT_LENGTH) return null;
+  return symmetricEncrypt({ key: secret, data: idToken });
+}
+
+/** A sealed ID token back in the clear; null without one, or when it cannot be decrypted (a replaced secret). */
+export async function openIdToken(secret: string | SecretConfig, sealed: unknown): Promise<string | null> {
+  if (typeof sealed !== 'string' || !sealed) return null;
+  try {
+    const idToken = await symmetricDecrypt({ key: secret, data: sealed });
+    return idToken && idToken.length <= MAX_ID_TOKEN_HINT_LENGTH ? idToken : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether an ID token names the configured provider as issuer and this client as audience, so it may go back to it. */
+function issuedTo(idToken: string, oidc: Pick<OidcSignInConfig, 'issuer' | 'clientId'>): boolean {
+  try {
+    const { iss, aud } = decodeJwt(idToken);
+    return iss === oidc.issuer && (aud === oidc.clientId || (Array.isArray(aud) && aud.includes(oidc.clientId)));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The provider's session id (`sid`) of a sign-in, read from the ID token the sign-in plugin has just
+ * verified; null without one.
+ */
+export function idTokenSessionId(idToken: unknown): string | null {
+  if (typeof idToken !== 'string') return null;
+  try {
+    const sid = decodeJwt(idToken).sid;
+    return typeof sid === 'string' && sid && sid.length <= MAX_CLAIM_LENGTH ? sid : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface LogoutClaims {
+  sub: string | null;
+  sid: string | null;
+  jti: string;
+}
+
+/**
+ * A verified logout token's claims, or why it is refused. Required: a signature by the provider's keys with
+ * one of its ID token algorithms, `iss` (the configured issuer), `aud` (the client id), `iat` (at most
+ * LOGOUT_TOKEN_MAX_AGE_S old), `jti`, `events` with the back-channel logout event, and `sub` or `sid` (or
+ * both). `exp` is checked when present. A `nonce` is refused, so an ID token is never one.
+ */
+export async function verifyLogoutToken(
+  token: string,
+  { issuer, clientId, endpoints, now = Date.now() }: { issuer: string; clientId: string; endpoints: OidcLogoutEndpoints; now?: number },
+): Promise<LogoutClaims | string> {
+  let payload: Record<string, unknown>;
+  let typ: unknown;
+  try {
+    const verified = await jwtVerify(token, endpoints.jwks, {
+      issuer,
+      audience: clientId,
+      algorithms: endpoints.algorithms,
+      maxTokenAge: LOGOUT_TOKEN_MAX_AGE_S,
+      clockTolerance: CLOCK_TOLERANCE_S,
+      requiredClaims: ['iat', 'jti'],
+      currentDate: new Date(now),
+    });
+    payload = verified.payload;
+    typ = verified.protectedHeader.typ;
+  } catch (error) {
+    if (error instanceof joseErrors.JWTExpired) return 'the token has expired';
+    if (error instanceof joseErrors.JWTClaimValidationFailed) return `the ${error.claim} claim is not valid`;
+    return 'the token is not signed by the provider';
+  }
+  // Explicit typing (Back-Channel Logout 1.0, 2.4) when the provider sets one.
+  if (typ !== undefined && !['jwt', 'logout+jwt', 'application/logout+jwt'].includes(String(typ).toLowerCase())) return 'the token type is not a logout token';
+  const events = payload.events as Record<string, unknown> | undefined;
+  const event = events && typeof events === 'object' && !Array.isArray(events) ? events[BACKCHANNEL_LOGOUT_EVENT] : undefined;
+  if (!event || typeof event !== 'object' || Array.isArray(event)) return 'the events claim has no back-channel logout event';
+  if ('nonce' in payload) return 'a logout token has no nonce';
+  const text = (value: unknown) => typeof value === 'string' && value && value.length <= MAX_CLAIM_LENGTH ? value : null;
+  const jti = text(payload.jti);
+  if (!jti) return 'the jti claim is not valid';
+  const sub = text(payload.sub);
+  const sid = text(payload.sid);
+  if (('sub' in payload && !sub) || ('sid' in payload && !sid)) return 'the sub or sid claim is not valid';
+  if (!sub && !sid) return 'the token names neither sub nor sid';
+  return { sub, sid, jti };
+}
+
+type BackchannelDeps = {
+  auth: PortalAuth;
+  oidc: OidcSignInConfig;
+  store: () => ReadWriteStore;
+  now?: () => number;
+};
+
+const answer = (status: 200 | 400, body?: { error: string; error_description: string }) =>
+  new Response(body ? JSON.stringify(body) : null, {
+    status,
+    headers: { 'Cache-Control': 'no-store', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+  });
+const invalid = (description: string) => answer(400, { error: 'invalid_request', error_description: description });
+
+/**
+ * POST /api/auth/backchannel-logout (Back-Channel Logout 1.0): verify the provider's logout token, refuse a
+ * token seen before (`jti`), and end the sessions it names. 200 when done (also when no session matched),
+ * 400 otherwise; nothing but sessions ends.
+ */
+export async function receiveBackchannelLogout(request: Request, { auth, oidc, store, now = Date.now }: BackchannelDeps): Promise<Response> {
+  if (!/^application\/x-www-form-urlencoded\b/i.test(request.headers.get('content-type') ?? '')) return invalid('Send logout_token as application/x-www-form-urlencoded.');
+  const declared = Number(request.headers.get('content-length') ?? 0);
+  if (declared > MAX_LOGOUT_REQUEST_BYTES) return invalid('The request is too large.');
+  let form: URLSearchParams;
+  try {
+    const body = await request.text();
+    if (body.length > MAX_LOGOUT_REQUEST_BYTES) return invalid('The request is too large.');
+    form = new URLSearchParams(body);
+  } catch {
+    return invalid('The request could not be read.');
+  }
+  const token = form.getAll('logout_token');
+  if (token.length !== 1 || !token[0]) return invalid('Send exactly one logout_token.');
+  // Discovery runs when the instance starts (portal-auth.ts).
+  const context = await auth.$context;
+  const endpoints = oidcLogoutEndpoints(oidc.discoveryUrl);
+  if (!endpoints) return invalid('The provider\'s keys are not available right now.');
+  const claims = await verifyLogoutToken(token[0], { issuer: oidc.issuer, clientId: oidc.clientId, endpoints, now: now() });
+  if (typeof claims === 'string') return invalid(`The logout token is not valid: ${claims}.`);
+  const seen = await claimLogoutToken(store, oidc.issuer, claims.jti, now()).catch(() => null);
+  if (seen === null) return invalid('The logout token cannot be recorded right now.');
+  if (!seen) return invalid('The logout token was used before.');
+  try {
+    await endProviderSessions(context, oidc.providerId, claims);
+  } catch (error) {
+    // Let the provider send it again.
+    await store().deleteDoc(logoutTokenPath(oidc.issuer, claims.jti)).catch(() => {});
+    console.error(JSON.stringify({ event: 'backchannel_logout_failed', error: error instanceof Error ? error.message.slice(0, 200) : 'unknown' }));
+    return invalid('The sessions could not be ended right now.');
+  }
+  return answer(200);
+}
+
+const logoutTokenPath = (issuer: string, jti: string) =>
+  `${PORTAL_AUTH_PREFIX}_logout_token/${createHash('sha256').update(`${issuer}\u0000${jti}`).digest('hex')}`;
+
+/** True when this `jti` is new (and is now recorded until any token carrying it is too old), false for a replay. */
+async function claimLogoutToken(store: () => ReadWriteStore, issuer: string, jti: string, now: number): Promise<boolean> {
+  const expires = now + (LOGOUT_TOKEN_MAX_AGE_S + 2 * CLOCK_TOLERANCE_S) * 1000;
+  return store().compareAndReplaceDoc(logoutTokenPath(issuer, jti), null, { received_at: new Date(now).toISOString(), [TTL_FIELD]: expires });
+}
+
+type AuthContext = Awaited<PortalAuth['$context']>;
+type SessionRow = { token: string; userId: string; signInProvider?: string | null };
+
+/**
+ * End the sessions a logout token names. With `sid`: the sessions that began in that provider session (and
+ * belong to `sub`'s person, when it names one). With `sub` alone, or a `sid` no session recorded: every
+ * session of the person whose provider account is `sub`.
+ */
+export async function endProviderSessions(context: AuthContext, providerId: string, { sub, sid }: Pick<LogoutClaims, 'sub' | 'sid'>): Promise<void> {
+  const userId = sub ? (await context.internalAdapter.findAccountByKey({ providerId, accountId: sub }))?.userId ?? null : null;
+  if (sid) {
+    const rows = await context.adapter.findMany<SessionRow>({ model: 'session', where: [{ field: 'oidcSid', value: sid }] });
+    const tokens = rows.filter(row => row.signInProvider === providerId && (!sub || row.userId === userId)).map(row => row.token);
+    if (tokens.length) return context.internalAdapter.deleteSessions(tokens);
+  }
+  if (userId) await context.internalAdapter.deleteUserSessions(userId);
+}

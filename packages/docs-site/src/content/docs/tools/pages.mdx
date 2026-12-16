@@ -76,6 +76,11 @@ working copy) answers with `validation_issues`: `code`, `severity`, `message`,
 `href`, page, block and field for each. The content is stored as written. An
 `error`, such as `http:// www.example.com`, refuses publication until fixed; see
 [Link check before the build](../deploy/#link-check-before-the-build).
+From Core 0.3.131 the list also holds the publication's content findings, such
+as a linked image without an accessible name (`image_link_unnamed`: an Image
+block with a link and no alt text, `field: "alt"`, or `<a><img></a>` in text
+with an empty alt and no link text). It holds at most 100 entries, with
+`validation_issues_total` when there are more.
 
 The page id is derived from its address (`/category/news/diy` becomes `category_news_diy`). Pass `id` to choose it yourself, for example to keep `parent` or filter values stable during a migration: 1–100 letters, digits, dots, underscores or hyphens, starting with a letter or digit. An id that is already in use fails with 409; a supplied id is never replaced.
 

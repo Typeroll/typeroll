@@ -21,6 +21,8 @@
 //                                (prompt=create at the provider; off by default)
 //   AUTH_PASSWORD_SIGNUP=off     no new password accounts
 //   AUTH_PASSWORD_SIGNIN=off     no password sign-in, sign-up, reset or change
+//   (an access provider in ACCESS_PROVIDER_MODE=enforce makes sign-in
+//   provider-only whatever these say: provider-only.ts)
 //   ACCOUNT_EMAIL                provider for confirmation and reset mail
 //   LEGACY_FIREBASE_SCRYPT       only while imported Firebase hashes remain
 
@@ -32,6 +34,9 @@ import { createRemoteJWKSet } from 'jose';
 import { getStore, type ReadWriteStore } from '../datastore';
 import { sendAccountMail, verificationMail, passwordResetMail, existingAccountSignUpMail } from './account-mail';
 import { forgetProviderPerson, handOverProviderSignIn } from '../access-provider/sign-in';
+import { boundAccessProvider } from '../access-provider';
+import { closedAuthRoute, signInModeFor, type SignInMode } from './provider-only';
+import { idTokenSessionId, rememberOidcLogoutEndpoints, sealIdToken } from './oidc-logout';
 import { firebaseScryptParamsFromEnv, isFirebaseScryptHash, verifyFirebaseScrypt } from './firebase-scrypt';
 import { consumeRateLimit, storeAdapter, storeRateLimitStorage } from './store-adapter';
 import { reservePasswordAttempt, returnPasswordAttempt } from './password-attempts';
@@ -154,6 +159,30 @@ function switchedOn(name: string, value: string | undefined, fallback = true): b
   throw new Error(`${name} must be on or off`);
 }
 
+/**
+ * How people sign in here (provider-only.ts): provider-only while an external access provider decides
+ * access (ACCESS_PROVIDER_MODE=enforce), and then a misconfiguration without OpenID Connect sign-in or
+ * accounts; otherwise standard. A configuration that cannot be read counts as a misconfiguration, so it
+ * never falls back to passwords.
+ */
+export function signInMode(env: Record<string, string | undefined> = process.env): SignInMode {
+  try {
+    if (!boundAccessProvider()) return { kind: 'standard' };
+    return signInModeFor(true, isIdentityConfigured(env) ? oidcSignInConfig(env) : null);
+  } catch (error) {
+    return { kind: 'misconfigured', message: `Sign-in is unavailable: ${error instanceof Error ? error.message : 'the sign-in configuration cannot be read'}.` };
+  }
+}
+
+/** The sign-in mode of an instance configured with `oidc`; a mode that cannot be read closes sign-in. */
+function instanceSignInMode(oidc: OidcSignInConfig | undefined): SignInMode {
+  try {
+    return signInModeFor(!!boundAccessProvider(), oidc);
+  } catch (error) {
+    return { kind: 'misconfigured', message: `Sign-in is unavailable: ${error instanceof Error ? error.message : 'the sign-in configuration cannot be read'}.` };
+  }
+}
+
 /** Default scrypt for new hashes; Firebase's modified scrypt only for imported ones. */
 export async function verifyAccountPassword({ hash, password }: { hash: string; password: string }): Promise<boolean> {
   if (isFirebaseScryptHash(hash)) return verifyFirebaseScrypt(hash, password, firebaseScryptParamsFromEnv());
@@ -252,11 +281,21 @@ export function portalAuthOptions(config: PortalAuthConfig) {
       updateAge: 24 * 60 * 60,
       freshAge: 5 * 60,
       cookieCache: { enabled: false },
+      // A session that began at the OpenID Connect provider records it, the provider's session id
+      // (`sid`) when its ID token has one, and the ID token encrypted with the auth secret: sign-out
+      // continues to the provider with it as id_token_hint, and the provider's back-channel logout ends
+      // exactly these sessions (oidc-logout.ts). Neither the sid nor the ID token is returned.
+      additionalFields: {
+        signInProvider: { type: 'string', required: false, input: false },
+        oidcSid: { type: 'string', required: false, input: false, returned: false },
+        oidcIdToken: { type: 'string', required: false, input: false, returned: false },
+      },
     },
     // Better Auth serves this route to browsers although the portal never uses it: it would check
     // passwords outside the shared budget (password-attempts.ts). Without password sign-in
-    // (AUTH_PASSWORD_SIGNIN=off) the password routes answer 404 too; existing sessions stay.
-    disabledPaths: ['/verify-password', ...passwordSignIn ? [] : PASSWORD_PATHS],
+    // (AUTH_PASSWORD_SIGNIN=off) the password routes answer 404 too (hooks.before, after provider-only
+    // sign-in has answered them with its own refusal); existing sessions stay.
+    disabledPaths: ['/verify-password'],
     plugins: config.oidc ? [externalOidc(config.oidc, config.oidcDiscoveryTimeoutMs ?? OIDC_DISCOVERY_TIMEOUT_MS)] : [],
     rateLimit: {
       enabled: true,
@@ -296,6 +335,7 @@ export function portalAuthOptions(config: PortalAuthConfig) {
           before: async (account, ctx) => {
             if (account.providerId === 'credential') return;
             if (ctx) await claimUnconfirmedAccount(ctx.context.internalAdapter, store, String(account.userId));
+            rememberProviderSignIn(config.oidc?.providerId, account, ctx);
             // An external access provider receives the sign-in's tokens before they are dropped.
             await handOverProviderSignIn(config.oidc?.providerId, account, ctx as never);
             return { data: withoutProviderTokens(account) };
@@ -304,9 +344,10 @@ export function portalAuthOptions(config: PortalAuthConfig) {
         // Removing the OpenID Connect link (claimUnconfirmedAccount) first removes it at the access provider.
         delete: { before: async (account) => { await forgetProviderPerson(config.oidc?.providerId, account); } },
         update: {
-          // Every provider sign-in brings fresh tokens; none is kept (an
+          // Every provider sign-in brings fresh tokens; the account keeps none (an
           // external access provider receives them first).
           before: async (account, ctx) => {
+            rememberProviderSignIn(config.oidc?.providerId, account, ctx);
             await handOverProviderSignIn(config.oidc?.providerId, account, ctx as never);
             return { data: withoutProviderTokens(account) };
           },
@@ -317,6 +358,10 @@ export function portalAuthOptions(config: PortalAuthConfig) {
           before: async (session, ctx) => {
             const user = await ctx?.context.internalAdapter.findUserById(session.userId) as { disabled?: boolean } | null;
             if (!user || user.disabled) return false;
+            const providerSignIn = ctx ? providerSignIns.get(ctx) : undefined;
+            if (!providerSignIn) return;
+            const oidcIdToken = await sealIdToken(ctx!.context.secretConfig, providerSignIn.idToken);
+            return { data: { ...session, signInProvider: providerSignIn.providerId, oidcSid: providerSignIn.sid, oidcIdToken } };
           },
         },
       },
@@ -325,6 +370,22 @@ export function portalAuthOptions(config: PortalAuthConfig) {
       // Changing the password checks the current one: the same budget as
       // confirming it (password-attempts.ts). Storage failure refuses.
       before: createAuthMiddleware(async ctx => {
+        // Provider-only sign-in (provider-only.ts): only the OpenID Connect provider's redirect flow and
+        // the routes of existing sessions stay open, decided on every request because the access
+        // provider is a runtime binding.
+        const mode = instanceSignInMode(config.oidc);
+        const provider = ctx.path === '/callback/:id' ? (ctx.params as { id?: unknown } | undefined)?.id : (ctx.body as { provider?: unknown } | undefined)?.provider;
+        const callbackURL = (ctx.query as { callbackURL?: unknown } | undefined)?.callbackURL;
+        const closed = closedAuthRoute(mode, { path: ctx.path, provider, callbackURL });
+        if (closed) {
+          if (closed.redirect) throw ctx.redirect(`${origin}${closed.redirect}`);
+          throw new APIError(closed.status === 503 ? 'SERVICE_UNAVAILABLE' : 'FORBIDDEN', { code: closed.code, message: closed.message });
+        }
+        if (!passwordSignIn && PASSWORD_PATHS.includes(ctx.path)) throw new APIError('NOT_FOUND');
+        if (ctx.path === '/unlink-account' && mode.kind === 'provider_only') {
+          await refuseUnlinkingLastProvider(ctx, mode.providerId);
+          return;
+        }
         // Only the redirect flow (state, PKCE and nonce) signs in or links a
         // provider account; an ID token posted on its own proves none of them.
         if ((ctx.path === '/sign-in/social' || ctx.path === '/link-social') && (ctx.body as { idToken?: unknown } | undefined)?.idToken !== undefined) {
@@ -374,29 +435,41 @@ export function portalAuthOptions(config: PortalAuthConfig) {
 /**
  * Better Auth adds a request's `additionalParams` to the provider's authorization request, after the configured
  * ones, so a caller could replace the OpenID Connect provider's `resource` or ask for another `prompt`. For that
- * provider only `{ prompt: 'create' }` passes, and only to sign in (not to link) with OIDC_SIGNIN_SIGNUP on.
+ * provider only one passes, and only to sign in (not to link): `{ prompt: 'create' }` with OIDC_SIGNIN_SIGNUP on.
  * Other providers are unchanged.
  */
 function refuseAuthorizationParams(oidc: OidcSignInConfig | undefined, path: string, body: unknown): void {
   const { provider, additionalParams } = (body ?? {}) as { provider?: unknown; additionalParams?: unknown };
   if (!oidc || provider !== oidc.providerId || additionalParams === undefined) return;
-  if (path === '/sign-in/social' && oidc.signUp && isProviderSignUp(additionalParams)) return;
+  if (path === '/sign-in/social' && oidc.signUp && isOnlyPrompt(additionalParams, PROVIDER_SIGN_UP_PARAMS.prompt)) return;
   throw new APIError('BAD_REQUEST', { code: 'AUTHORIZATION_PARAMS_NOT_ALLOWED', message: 'Sign in through the provider.' });
 }
 
-/** The only extra authorization parameters Core sends: account creation at the provider. */
+/** The extra authorization parameters Core sends: account creation at the provider. */
 export const PROVIDER_SIGN_UP_PARAMS = Object.freeze({ prompt: 'create' });
 
-function isProviderSignUp(value: unknown): boolean {
+function isOnlyPrompt(value: unknown, prompt: string): boolean {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const entries = Object.entries(value);
-  return entries.length === 1 && entries[0]![0] === 'prompt' && entries[0]![1] === PROVIDER_SIGN_UP_PARAMS.prompt;
+  return entries.length === 1 && entries[0]![0] === 'prompt' && entries[0]![1] === prompt;
+}
+
+/** The OpenID Connect sign-in of a request (its endpoint context), for the session it then creates. */
+const providerSignIns = new WeakMap<object, { providerId: string; sid: string | null; idToken: string }>();
+
+/**
+ * The provider's account is written with the ID token Better Auth has just verified: keep it and its
+ * `sid` for the session (not the account, whose tokens are dropped).
+ */
+function rememberProviderSignIn(oidcProviderId: string | undefined, account: { providerId?: unknown; idToken?: unknown }, ctx: object | null | undefined): void {
+  if (!ctx || !oidcProviderId || account.providerId !== oidcProviderId || typeof account.idToken !== 'string') return;
+  providerSignIns.set(ctx, { providerId: oidcProviderId, sid: idTokenSessionId(account.idToken), idToken: account.idToken });
 }
 
 /** Better Auth routes that take or set a password. */
 const PASSWORD_PATHS = ['/sign-in/email', '/sign-up/email', '/request-password-reset', '/reset-password', '/change-password'];
 
-/** Provider tokens are not used after sign-in, so none is stored. */
+/** Provider tokens are not stored with the account; the session keeps the ID token for sign-out (rememberProviderSignIn). */
 function withoutProviderTokens<T extends Record<string, unknown>>(account: T): T {
   const kept: Record<string, unknown> = { ...account };
   for (const field of ['idToken', 'accessToken', 'refreshToken'] as const) if (field in kept) kept[field] = null;
@@ -405,15 +478,18 @@ function withoutProviderTokens<T extends Record<string, unknown>>(account: T): T
 
 /**
  * Without password sign-in a password is no way in: unlinking must leave the
- * person at least one provider account, or the account is lost to them.
+ * person at least one provider account, or the account is lost to them. With
+ * provider-only sign-in that must be the `requiredProviderId` provider.
  */
-async function refuseUnlinkingLastProvider(ctx: Parameters<typeof getSessionFromCtx>[0]): Promise<void> {
+async function refuseUnlinkingLastProvider(ctx: Parameters<typeof getSessionFromCtx>[0], requiredProviderId?: string): Promise<void> {
   const current = await getSessionFromCtx(ctx);
   if (!current) throw new APIError('UNAUTHORIZED', { message: 'Sign in again.' });
   // `accountId` is the account row's id.
   const { accountId } = (ctx.body ?? {}) as { accountId?: unknown };
   const accounts = await ctx.context.internalAdapter.findAccounts(current.user.id);
-  const remaining = accounts.filter(account => account.providerId !== 'credential' && account.id !== accountId);
+  // Provider-only sign-in: only the OpenID Connect provider is a way in.
+  const remaining = accounts.filter(account => account.providerId !== 'credential' && account.id !== accountId
+    && (!requiredProviderId || account.providerId === requiredProviderId));
   if (!remaining.length) throw new APIError('BAD_REQUEST', { code: 'FAILED_TO_UNLINK_LAST_ACCOUNT', message: 'This is your only way to sign in.' });
 }
 
@@ -424,9 +500,14 @@ type OidcDiscovery = {
   userinfo_endpoint?: unknown;
   jwks_uri?: unknown;
   id_token_signing_alg_values_supported?: unknown;
+  end_session_endpoint?: unknown;
 };
 
-type DiscoveredEndpoints = { authorizationUrl: string; tokenUrl: string; userInfoUrl?: string; jwksUrl: string; algorithms: string[] };
+type DiscoveredEndpoints = {
+  authorizationUrl: string; tokenUrl: string; userInfoUrl?: string; jwksUrl: string; algorithms: string[];
+  /** RP-Initiated Logout; null without one, or when it is not an https URL (sign-out then stays local). */
+  endSessionUrl: string | null;
+};
 
 /**
  * The discovery document's endpoints, or the reason it cannot be used: it
@@ -450,6 +531,7 @@ export function checkOidcDiscovery(oidc: Pick<OidcSignInConfig, 'issuer'>, docum
     userInfoUrl: document.userinfo_endpoint as string | undefined,
     jwksUrl: endpoints.jwks_uri as string,
     algorithms: algorithms as string[],
+    endSessionUrl: typeof document.end_session_endpoint === 'string' && isSecureUrl(document.end_session_endpoint) ? document.end_session_endpoint : null,
   };
 }
 
@@ -510,8 +592,10 @@ function externalOidc(oidc: OidcSignInConfig, discoveryTimeoutMs: number) {
         config.userInfoUrl = checked.userInfoUrl;
         const built = (await init(ctx)).context.socialProviders.find(candidate => candidate.id === oidc.providerId);
         if (!built?.idToken || built.issuer !== oidc.issuer) throw new Error('the provider could not be set up from its discovery document');
-        // Verify ID tokens against what was checked, whatever the plugin read.
-        built.idToken = { ...built.idToken, issuer: oidc.issuer, jwks: createRemoteJWKSet(new URL(checked.jwksUrl)), algorithms: checked.algorithms } as typeof built.idToken;
+        // Verify ID tokens against what was checked, whatever the plugin read; logout tokens too.
+        const jwks = createRemoteJWKSet(new URL(checked.jwksUrl));
+        built.idToken = { ...built.idToken, issuer: oidc.issuer, jwks, algorithms: checked.algorithms } as typeof built.idToken;
+        rememberOidcLogoutEndpoints(oidc.discoveryUrl, { endSessionUrl: checked.endSessionUrl, jwks, algorithms: checked.algorithms });
         return built;
       });
       if (!provider) ctx.logger.error(`OIDC sign-in "${oidc.providerId}": discovery took longer than ${discoveryTimeoutMs} ms; retrying at its next sign-in`);

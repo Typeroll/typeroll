@@ -4,6 +4,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { assertFilePath } from './contract.mjs';
+import { fileRule, unsafeFileError } from './diagnostics.mjs';
 
 /**
  * One Wrangler upload run sends at most this much. Cloudflare Pages limits a
@@ -44,8 +45,9 @@ export async function describeStaticOutput(root, limits = OUTPUT_LIMITS) {
       const name = prefix + entry.name; assertFilePath(name, { artifact: true });
       if (name === DIRECT_RECEIPT) throw Error('reserved_build_output');
       const target = path.join(dir, entry.name), stat = await fs.lstat(target);
-      if (stat.isSymbolicLink() || (!stat.isDirectory() && !stat.isFile()) || stat.isFile() && stat.nlink !== 1) throw Error('unsafe_build_output');
       if (stat.isDirectory()) { await walk(target, name + '/'); continue; }
+      const rule = fileRule(stat);
+      if (rule) throw unsafeFileError('unsafe_build_output', name, rule);
       measure.add(name, stat.size);
       if (entries.length <= limits.files) entries.push({ name, target, size: stat.size });
     }

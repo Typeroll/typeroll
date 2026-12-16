@@ -14,12 +14,15 @@
 // A site copy also carries what the package format does not: the settings
 // that are content (SITE_COPY_SETTINGS), HTML pages and records of other
 // content types, the content types themselves, forms (without their
-// actions) and live snippets. Their media travel with the package.
+// actions) and live snippets. Their media travel with the package. Unless
+// `options.notebook` is false it also carries the notebook's documents
+// (brief, voice, seo, content_plan) and its active rules.
 //
 // Never copied: domains and domain declarations, publishing and hosting
 // settings, API keys, shares, app installations (listed as warnings), form
 // actions and their credentials, integrations and analytics, custom
-// scripts, redirects, deploy history and revisions.
+// scripts, redirects, deploy history and revisions, the notebook's
+// decisions, log, questions, sources and Page notes, and app records.
 
 import {
   paths, verifySitePackage,
@@ -39,6 +42,7 @@ import type { PackageMediaIO } from './package-media';
 import { memoryFiles, PackageError, readSitePackageZip, type PackageFiles, type PackageInput } from './package-zip';
 import { assertPackageScriptsAllowed, listAllPackageScripts, type PackageScript } from './package-scripts';
 import { listBlockTemplates } from '../block-templates-store';
+import { notebookCopy, type NotebookCopy } from '../site-records/store';
 
 // ── Request ───────────────────────────────────────────────────────────────
 
@@ -61,9 +65,11 @@ export interface NewSiteImportOptions {
   font_licence_confirmed?: boolean;
   /** The creator reviewed the JavaScript the source adds (the preview's `scripts`) and allows it on the new site. */
   allow_scripts?: boolean;
+  /** A copy of another site: its notebook documents and active rules (default true). */
+  notebook?: boolean;
 }
 
-const OPTION_KEYS = ['design', 'fonts', 'font_licence_confirmed', 'allow_scripts'];
+const OPTION_KEYS = ['design', 'fonts', 'font_licence_confirmed', 'allow_scripts', 'notebook'];
 const invalid = (message: string) => new PackageError(message, 400, 'site_source_invalid');
 
 /** Import options of a new site; absent options take the whole look. */
@@ -76,7 +82,7 @@ export function parseNewSiteImportOptions(input: unknown): NewSiteImportOptions 
   if (unknown.length) throw invalid(`Unknown options: ${unknown.join(', ')}. Accepted: ${OPTION_KEYS.join(', ')}`);
   const design = value.design ?? 'full';
   if (design !== 'full' && design !== 'styles' && design !== 'content') throw invalid('options.design must be "full", "styles" or "content"');
-  for (const key of ['fonts', 'font_licence_confirmed', 'allow_scripts'] as const) {
+  for (const key of ['fonts', 'font_licence_confirmed', 'allow_scripts', 'notebook'] as const) {
     if (value[key] !== undefined && typeof value[key] !== 'boolean') throw invalid(`options.${key} must be true or false`);
   }
   return {
@@ -84,6 +90,7 @@ export function parseNewSiteImportOptions(input: unknown): NewSiteImportOptions 
     ...(value.fonts !== undefined ? { fonts: value.fonts as boolean } : {}),
     ...(value.font_licence_confirmed !== undefined ? { font_licence_confirmed: value.font_licence_confirmed as boolean } : {}),
     ...(value.allow_scripts !== undefined ? { allow_scripts: value.allow_scripts as boolean } : {}),
+    ...(value.notebook !== undefined ? { notebook: value.notebook as boolean } : {}),
   };
 }
 
@@ -253,6 +260,8 @@ export interface SiteCopyExtra {
   /** Forms without their actions (email, webhooks, app targets). */
   forms: Form[];
   snippets: Snippet[];
+  /** The notebook's documents and active rules (site-records/store notebookCopy). */
+  notebook?: NotebookCopy;
   time_zone?: string;
 }
 
@@ -328,6 +337,7 @@ async function siteSource(orgId: string, siteId: string, versionId: string, opti
     pages: pages.filter(page => page.id && outsidePackage(page)).map(copyPage),
     forms: copiedForms,
     snippets: snippets.map(snippet => clone(snippet)),
+    ...(options.notebook !== false ? { notebook: await notebookCopy({ orgId, siteId }) } : {}),
     ...(settings.time_zone ? { time_zone: settings.time_zone } : {}),
   };
 

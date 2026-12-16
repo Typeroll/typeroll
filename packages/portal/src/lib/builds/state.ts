@@ -64,6 +64,8 @@ export interface BuildInput {
   media_batched?: boolean;
   /** The prepared-entry key format the frozen scripts/media.mjs declares. Read when the build is queued, so a claim never opens the whole source. */
   media_key_format?: number;
+  /** The media scope this step prepares (publication and media preparation): a step that finishes its media stage proves it. */
+  media_scope?: { scope: string; recipe: string; total: number };
   validation_source_sha256?: string;
   validation_configuration_sha256?: string; provider?: BuildProvider; dispatch_nonce?: string; source_key: string; kind: 'qualification' | 'publication' | 'media_preparation' | 'static_verification';
   /** False when the publication is not hosted on Pages (hosted sites): the engine returns the whole site. */

@@ -11,13 +11,13 @@ import { ConnectionError } from '../publishing/connections';
 import { privateJson, publishingJsonBody, connectionFailure } from '../publishing/http';
 import { customerBuildMediaAccess } from '../publishing/r2-build-credentials';
 import { rateLimit } from '../rate-limit';
-import { OrganizationBuildQueue, buildTasksPath, buildAttemptLimit, equalToken, renderPlanRecord, MAX_RENDER_CONTINUATIONS, type BuildTask, type BuildClaim } from './queue';
+import { OrganizationBuildQueue, buildTasksPath, buildAttemptLimit, equalToken, renderPlanRecord, renderTimeoutRetry, MAX_RENDER_CONTINUATIONS, type BuildTask, type BuildClaim } from './queue';
 import { measuredRenderRate } from './build-budget.mjs';
 import { authorizeEngine, assertEngineConnections, readEngineConfiguration, buildInputPath, engineConfigurationPath, renderCachePath, assetCachePath, dependencyCachePath, cachePointerUsable, type CachePointerWriter, type DependencyCacheLease, type DependencyCachePointer, type AssetCachePointer, type RenderCachePointer, type BuildInput, type EngineConfiguration } from './state';
 import { buildStorage } from './storage';
 import { readBuildMedia } from './media-source';
 import { inspectArtifact, retainNamed } from './artifact-stream';
-import { normalizeDiagnostic, transientFailureCode } from './diagnostics.mjs';
+import { normalizeDiagnostic, transientFailureCode, rendererFailureCode } from './diagnostics.mjs';
 import { CLAIM_WAIT_INTERVAL_MS, decodeSource, MAX_SOURCE_BYTES, MAX_RUNNER_RESULT_BYTES, sha256, renderReport, buildReport, seoReport, outputDigest } from './contract.mjs';
 import { publicationStillRunning, buildRunnerAwaitingStep } from './jobs';
 import { qualificationFiles } from './qualification';
@@ -235,7 +235,7 @@ export async function runnerRequest(request: Request, org: string, action: strin
       const stage = reportedStage === 'complete' ? 'artifact' : reportedStage;
       const validation = input.seo_report ? seoReport(input.seo_report, task.identity.publication_id) : undefined;
       const diagnostic = normalizeDiagnostic(input.diagnostic) ?? null;
-      const code = transientFailureCode(stage, reportedCode, diagnostic);
+      const code = rendererFailureCode(stage, transientFailureCode(stage, reportedCode, diagnostic), diagnostic);
       const retryMedia = ((metadata.kind !== 'qualification' && stage === 'media' && ['build_process_timeout', 'media_transfer_interrupted'].includes(code)) ||
         (metadata.kind === 'static_verification' && stage === 'verification' && code === 'static_verification_pending')) && task.attempt < buildAttemptLimit(task);
       // Build storage refusing the finished artifact (R2 HTTP 5xx or a dropped
@@ -252,13 +252,19 @@ export async function runnerRequest(request: Request, org: string, action: strin
       // nothing about the site: give the step back once, to the cloud engine only.
       const retryAgent = !retryMedia && !retryUpload && task.runner?.type === 'agent' && ['build_agent_container_exit', 'build_agent_container_killed'].includes(reportedCode) &&
         !task.agent_failure_retried && task.attempt < buildAttemptLimit(task);
-      const retry = retryMedia || retryUpload || retryAgent;
+      // A render that ran out of time is queued again to render in (smaller) portions
+      // on an engine with render checkpoints, instead of failing the publication.
+      const retryRender = !retryMedia && !retryUpload && !retryAgent && metadata.kind === 'publication' && stage === 'rendering' &&
+        ['build_render_timeout', 'build_validation_timeout'].includes(code) ? renderTimeoutRetry(task) : null;
+      const retry = retryMedia || retryUpload || retryAgent || Boolean(retryRender);
       await store.compareAndUpdateDoc<BuildTask>(`${buildTasksPath(org)}/${key}`, value => value.status === 'running' && value.lease_id === lease && value.token_hash === task.token_hash && value.lease_until > Date.now() && value.deadline > Date.now(),
         // A retry waits its own queue window; keeping the first attempt's queue time
         // expired it within minutes and replaced the cause with a queue timeout.
         { ...(validation ? { seo_report: validation } : {}), status: retry ? 'queued' : 'failed', ...(retry ? { queued_at: Date.now() } : {}), ...(retryUpload ? { artifact_upload_retried: true } : {}), ...(retryAgent ? { cloud_only: true, agent_failure_retried: true, runner: null } : {}),
-          token_hash: null, error_code: `${stage}_${code}`, error_detail: diagnostic, lease_until: 0 });
+          ...(retryRender ?? {}), token_hash: null, error_code: `${stage}_${code}`, error_detail: diagnostic, lease_until: 0 });
       if (retryUpload) console.warn(JSON.stringify({ event: 'build_artifact_upload_retry', org_id: org, task: key, kind: metadata.kind, attempt: task.attempt }));
+      if (retryRender) console.warn(JSON.stringify({ event: 'build_render_timeout_retry', org_id: org, task: key, code, attempt: task.attempt,
+        render_timeouts: retryRender.render_timeouts, render_rate_floor: retryRender.render_rate_floor }));
       if (metadata.kind === 'qualification' && !retry) {
         const disabled = await store.compareAndUpdateDoc<EngineConfiguration>(engineConfigurationPath(org, provider), value => value.revision === engine.revision && value.status === 'qualifying', { status: 'disabled' });
         if (disabled) {
@@ -446,8 +452,14 @@ async function claimedStep(org: string, engine: EngineConfiguration, claim: Buil
         }
       } catch { renderCacheState = 'grant_failed'; }
     }
+    // After a render ran out of time (renderTimeoutRetry): every engine with checkpoints renders a portion, planned with at least the
+    // rate floor, so the portion is about half of what the failed run planned. Older executors read only ms_per_page and mode.
+    const rateFloor = metadata.kind === 'publication' && input.render_checkpoint === true && Number.isSafeInteger(task.render_rate_floor) && task.render_rate_floor! > 0 ? task.render_rate_floor! : null;
+    if (rateFloor) renderRate = { ms_per_page: Math.max(rateFloor, renderRate?.ms_per_page ?? 0), mode: 'full' as const, after_timeout: true };
     const renderCheckpoints = metadata.kind === 'publication' && input.render_checkpoint === true ? { render_checkpoint_supported: true,
-      ...(task.render_checkpoint && Number.isSafeInteger(task.render_remaining) ? { render_progress: { remaining: task.render_remaining, routes: task.render_routes ?? null } } : {}),
+      ...(task.render_checkpoint && Number.isSafeInteger(task.render_remaining) ? { render_progress: { remaining: task.render_remaining, routes: task.render_routes ?? null } }
+        // Forced before the first checkpoint: the routes the failed run planned for, from the site's baseline cache.
+        : task.render_batching_forced ? { render_progress: { remaining: task.render_plan?.remaining ?? task.render_plan?.pages ?? 0, routes: task.render_routes ?? null } } : {}),
       // After the last allowed checkpoint the rest renders in one run.
       ...(task.render_batching_disabled || (task.render_continuations ?? 0) >= MAX_RENDER_CONTINUATIONS ? { render_batching: false } : {}) } : {};
     if (metadata.kind === 'publication' && input.asset_cache === true) {

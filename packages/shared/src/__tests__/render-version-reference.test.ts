@@ -264,6 +264,31 @@ const EXTRA_SAMPLES: Array<{ name: string; block: Block; from?: number; options?
     name: 'template__site_logo--image', from: 36,
     block: { id: 'ref', type: 'template/site_logo', data: { image: '/media/logo.png', height: 'lg' } },
   },
+  // Render version 37: heroes and calls to action are light or dark surfaces for their buttons.
+  {
+    name: 'core__hero--surface-dark-background', from: 37,
+    block: { id: 'ref', type: 'core/hero', data: { heading: 'Sample hero', primary_label: 'Start', primary_url: '/start/', background: '#0b1f3a' } },
+  },
+  {
+    name: 'core__hero--surface-dark-overlay', from: 37,
+    block: { id: 'ref', type: 'core/hero', data: { heading: 'Sample hero', primary_label: 'Start', primary_url: '/start/', layout: 'full-image', image: '/media/still.jpg', overlay_color: '#000000', overlay_opacity: 70 } },
+  },
+  {
+    name: 'core__hero--surface-light-override', from: 37,
+    block: { id: 'ref', type: 'core/hero', data: { heading: 'Sample hero', primary_label: 'Start', primary_url: '/start/', background: '#0b1f3a', surface_tone: 'light' } },
+  },
+  {
+    name: 'core__cta--surface-light', from: 37,
+    block: { id: 'ref', type: 'core/cta', data: { heading: 'Sample call', primary_label: 'Start', primary_url: '/start/', background: '#f8fafc', text_color: '#0f172a' } },
+  },
+  {
+    name: 'core__cta--surface-dark-overlay', from: 37, options: { now: new Date('2026-11-09T10:30:00Z') },
+    block: { id: 'ref', type: 'core/cta', data: { heading: 'Sample call', primary_label: 'Start', primary_url: '/start/', background: '#f8fafc', background_video: '/media/loop.mp4', background_overlay: 70 } },
+  },
+  {
+    name: 'core__cta--surface-dark-override', from: 37,
+    block: { id: 'ref', type: 'core/cta', data: { heading: 'Sample call', primary_label: 'Start', primary_url: '/start/', image_position: 'background', background_image: '/media/still.jpg', surface_tone: 'dark' } },
+  },
 ];
 
 function render(type: BlockType, renderVersion: number, sample?: Block, options: Partial<RenderBlocksOptions> = {}): string {

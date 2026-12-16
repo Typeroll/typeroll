@@ -78,6 +78,32 @@ export function normalizeDiagnostic(value) {
   return cause || lines.length ? { cause: cause || null, lines } : undefined;
 }
 
+/**
+ * A refused build file that says which file and which rule. The message stays
+ * the bare code, which is matched; `detail` names the path relative to the
+ * build's work or output directory (never an absolute or host path) and the
+ * rule, and becomes the failure's diagnostic.
+ * @param {string} code @param {string} relative @param {string} rule
+ */
+export function unsafeFileError(code, relative, rule) {
+  const name = String(relative ?? '').slice(0, 200);
+  return Object.assign(Error(code), { detail: `${code === 'unsafe_build_work_file' ? 'Unsafe build work file' : 'Unsafe build output file'} ${JSON.stringify(name)}: ${rule}` });
+}
+
+/**
+ * Which rule a file breaks, or null when it is a single-link regular file within the limit.
+ * @param {{ isSymbolicLink(): boolean, isFile(): boolean, isDirectory(): boolean, isFIFO?(): boolean, isSocket?(): boolean, nlink: number, size: number }} stat
+ * @param {number} [limit]
+ */
+export function fileRule(stat, limit = Infinity) {
+  if (stat.isSymbolicLink()) return 'it is a symbolic link';
+  if (stat.isDirectory()) return 'it is a directory, not a regular file';
+  if (!stat.isFile()) return `it is not a regular file (${stat.isFIFO?.() ? 'a FIFO' : stat.isSocket?.() ? 'a socket' : 'a device or other special file'})`;
+  if (stat.nlink !== 1) return `it is a hard link (${stat.nlink} links)`;
+  if (stat.size > limit) return `it is ${stat.size} bytes, over the ${limit}-byte limit`;
+  return null;
+}
+
 /** Older installed engines sanitize DOMException timeouts to build_failed.
  * Recover that specific transient cause without retrying arbitrary failures,
  * cancelled operations, integrity errors or a different build stage. The queue
@@ -102,4 +128,25 @@ export function mediaFailureCode(stage, code, diagnostic) {
 export function transientFailureCode(stage, code, diagnostic) {
   if (stage === 'artifact' && code === 'build_failed' && TIMED_OUT.test(diagnostic?.cause ?? '')) return 'transfer_timeout';
   return mediaFailureCode(stage, code, diagnostic);
+}
+
+/**
+ * How the renderer ended, for engines from before Core 0.3.130 that report a
+ * renderer failure only as `build_process_exit_<n>`. Frozen renderers print
+ * `TYPEROLL_BUILD_FAILURE {step, outcome, ...}` (and the executor of a
+ * current engine reads it, stepFailureCode); the coordinator reads the same
+ * line from the step's diagnostic, so a render that ran out of time on an
+ * older engine is reported as `build_render_timeout` with its advice instead
+ * of "exited with code 1".
+ */
+export function rendererFailureCode(stage, code, diagnostic) {
+  if (stage !== 'rendering' || !/^build_process_exit_\d+$/.test(code)) return code;
+  const marker = [diagnostic?.cause ?? '', ...(diagnostic?.lines ?? [])].map(line => String(line).match(/TYPEROLL_BUILD_FAILURE (\{[^\n]*\})/)?.[1]).filter(Boolean).at(-1);
+  if (!marker) return code;
+  try {
+    const failure = JSON.parse(marker);
+    const step = failure?.step === 'validation' ? 'validation' : 'render';
+    if (['timeout', 'out_of_memory', 'killed'].includes(failure?.outcome)) return `build_${step}_${failure.outcome}`;
+  } catch { /* A cut-off line names nothing. */ }
+  return code;
 }

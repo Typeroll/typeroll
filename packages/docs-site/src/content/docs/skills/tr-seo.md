@@ -25,6 +25,14 @@ whole site, with a fix and a guide link per item. Most of what search engines
 and AI agents need, the platform produces on its own; your work is the content
 and the few settings only the owner can decide.
 
+The Site's SEO strategy lives in its notebook, the `seo` document (Business
+goals and markets; Search intent and topics; Page roles and URL plan;
+Indexing policy; Measurement). Read it first with
+`read_notebook_document kind: "seo"`, with the `content_plan` document for the
+Page plan, and record what the owner decides in the matching section with
+`update_notebook_document`. Record a decision or a skipped item as a
+`decision` entry (`add_notebook_entry`) with its reason.
+
 ## What Typeroll handles automatically
 
 Every publication produces these without any tool call. Do not recreate them
@@ -118,7 +126,7 @@ For each important Page, check:
 ### 2. Launch basics only the owner can decide
 
 Read `read_site_settings` first and ask only for what is missing. Each item is
-optional; record a skipped item in `decisions.md`.
+optional; record a skipped item as a notebook `decision` with the reason.
 
 - **Default share image.** Ask the user to choose or create the image shown
   when a page has none of its own: upload one (`create_upload_url` or
@@ -260,8 +268,9 @@ For several languages on one site, use `language_sections` and Page
 Ask the owner to add the site in Google Search Console. A Domain property
 verified with a DNS TXT record covers every address. For a URL-prefix
 property, put Google's verification `<meta>` tag in `scripts_head` (admin
-permission). Then submit `https://<host>/sitemap.xml`. Record the property in
-`brief/seo.md`. After launch, `import_gsc_performance` reads page clicks and
+permission). Then submit `https://<host>/sitemap.xml`. Record the property,
+its verification method, who has access and the sitemap date in the `seo`
+document's Measurement section (`update_notebook_document`). After launch, `import_gsc_performance` reads page clicks and
 impressions into the URL inventory.
 
 ### 9. Publish and check

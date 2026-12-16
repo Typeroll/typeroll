@@ -237,6 +237,7 @@ export async function publicationMediaManifest<T extends Record<string, any>>(or
     media.splice(media.indexOf(item), 1);
   }
   const shareSources = shareImageSourceUrls(content);
+  const logoSources = siteLogoSourceUrls(content);
   const repairedNames = new Set(media.filter(item => publishableMediaPath(item.public_path || `/${item.filename}`, item.mime_type).renamed).map(item => item.id));
   if (!fromPrevious) {
     const names = await allocatePublicMediaPaths(orgId, siteId, media, all, { dryRun: options.dryRun });
@@ -256,6 +257,7 @@ export async function publicationMediaManifest<T extends Record<string, any>>(or
       // The same file imported twice (two folders, AT-14): publish it once and point both records at it.
       for (const url of references(item)) replacements.set(url, taken.cdn_url);
       if (references(item).some(url => shareSources.has(url))) taken.share_source = true;
+      if (references(item).some(url => logoSources.has(url))) taken.logo_source = true;
       warnings.push(`Media ${item.id} (${item.filename}) is the same file as ${taken.id} and is published once at ${publicPath}.`);
       return null;
     }
@@ -287,7 +289,7 @@ export async function publicationMediaManifest<T extends Record<string, any>>(or
         // source_aliases includes responsive/share copies for reference lookup.
         // Their bytes differ from the original, even when the extension matches.
         // Keep them in the lookup, never in the list promoted as original bytes.
-        const derivative = /\.(?:v\d+\.(?:w\d+|original)|share-s\d+\.(?:photo|card))\.([a-f0-9]{16})(?:\.[a-f0-9]{6})?\.(?:webp|avif|jpg|png)$/.exec(legacy?.[1] ?? '');
+        const derivative = /\.(?:v\d+\.(?:w\d+|original)|share-s\d+\.(?:photo|card)|logo-l\d+\.w\d+)\.([a-f0-9]{16})(?:\.[a-f0-9]{6})?\.(?:webp|avif|jpg|png)$/.exec(legacy?.[1] ?? '');
         if (derivative?.[1] === item.sha256!.slice(0, 16)) continue;
         if (legacy?.[1].startsWith(`${item.sha256!.slice(0, 16)}-`) && mediaNameMatchesType(legacy[1], item.mime_type)) {
           oldPaths.add(`/${legacy[1]}`); legacyUrls.push(parsed.href);
@@ -318,7 +320,9 @@ export async function publicationMediaManifest<T extends Record<string, any>>(or
         ? { wordpress_upload: { ...(wordpressMediaPath((item as ImportingMedia).source_url) ?? (item as any).wordpress_upload),
           ...(item.wordpress_upload_prefix ? { declared: true } : {}) } } : {}),
       // The build's media stage sees no pages, so it learns here which files a page may share.
-      ...(references(item).some(url => shareSources.has(url)) ? { share_source: true } : {}) };
+      ...(references(item).some(url => shareSources.has(url)) ? { share_source: true } : {}),
+      // A site logo gets small logo variants (render version 37); the build learns here which file it is.
+      ...(references(item).some(url => logoSources.has(url)) ? { logo_source: true } : {}) };
     byPath.set(publicPath, entry);
     return entry;
   }).filter((entry): entry is Record<string, any> => entry !== null);
@@ -528,3 +532,24 @@ function shareImageSourceUrls(content: Record<string, any>): Set<string> {
   return sources;
 }
 
+/**
+ * The images a site logo shows: the site's logo setting, and the image a Site
+ * logo block in a header or footer sets for its own background.
+ */
+function siteLogoSourceUrls(content: Record<string, any>): Set<string> {
+  const sources = new Set<string>();
+  const add = (value: unknown) => { if (typeof value === 'string' && value.trim()) sources.add(value.trim()); };
+  add(content.settings?.logo);
+  const visit = (value: unknown, depth: number): void => {
+    if (!value || typeof value !== 'object' || depth > 32) return;
+    if (Array.isArray(value)) { for (const item of value) visit(item, depth + 1); return; }
+    const block = value as Record<string, any>;
+    if (block.type === 'template/site_logo') {
+      add(block.data?.image);
+      for (const override of Object.values(block.responsive ?? {})) add((override as any)?.data_overrides?.image);
+    }
+    for (const child of [block.children, block.slots, block.blocks]) visit(child, depth + 1);
+  };
+  for (const partial of content.partials ?? []) visit(partial?.blocks, 0);
+  return sources;
+}

@@ -3,10 +3,13 @@ import AppLayout from '../../../../../layouts/AppLayout.astro';
 import { loadSiteContext } from '../../../../../lib/access';
 import { vstore } from '../../../../../lib/version-store';
 import HandoverEditor from '../../../../../components/HandoverEditor.tsx';
+import { OpenQuestions } from '../../../../../components/OpenQuestions.tsx';
+import { openNotebookQuestions } from '../../../../../lib/notebook-open-questions';
+import '../../../../../components/SiteRecords.css';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
-const { site, owner_org_id: orgId, versionId, design } = ctx;
+const { site, owner_org_id: orgId, versionId, design, permission } = ctx;
 const siteId = site.id;
 
 // Design rights (administrators and builders), as PATCH /api/sites/{siteId}/settings { handover }.
@@ -16,6 +19,8 @@ const settings = await vstore.settings(orgId, siteId, versionId);
 const pages = (await vstore.pages(orgId, siteId, versionId))
   .map(page => ({ id: page.id, title: page.title, path: page.path || (page.slug ? `/${page.slug}` : '/') }))
   .sort((a, b) => a.title.localeCompare(b.title));
+// The notebook's open questions, next to the checklist.
+const openQuestions = await openNotebookQuestions({ orgId, siteId }, permission, async id => pages.find(page => page.id === id)?.title ?? null);
 ---
 <AppLayout title={`Handover — ${site.name}`} siteId={siteId}>
   <div class="app-header">
@@ -25,8 +30,9 @@ const pages = (await vstore.pages(orgId, siteId, versionId))
     </p>
   </div>
 
-  <div style="max-width: 760px;">
+  <div class="handover-with-questions" style="max-width: 1180px;">
     <HandoverEditor client:load siteId={siteId} initial={settings?.handover ?? null} pages={pages} />
+    <OpenQuestions siteId={siteId} questions={openQuestions.questions} more={openQuestions.more} />
   </div>
 
   <p class="text-sm muted" style="margin-top: 1.5rem;">

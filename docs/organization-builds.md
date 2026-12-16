@@ -172,6 +172,38 @@ complete) gives rendering to a fresh run when too little time is left;
 action with 404, which the executor treats as "render in this run". Protocol 1
 is unchanged.
 
+From Core 0.3.131 the plan keeps a margin. The rate is a whole-render-step
+rate and Astro gets the render deadline less `postRenderReserveMs(pages)`, so
+`render` needs `estimate × 1.25 + postRenderReserveMs(pages) ≤ available`
+(`required_ms` in the plan); a portion is `(available − post reserve) /
+(rate × 1.25)` routes, also in batched runs. `renderRate` uses a measured rate
+as it is only when it measured a full render of at least 80 % of the current
+pages (`render_rate.routes`, sent from Core 0.3.131), scaled up by pages /
+measured routes when the site grew; a partial render, a smaller site or a
+measurement without routes plans with `max(measured, 400 ms)`. The fresh-run
+overhead in the plan is what this run spent before rendering, less media
+preparation. `buildTimeBudget` (dry run, publication plan) subtracts
+`pre_render_ms` from the run: 2 minutes plus 50 ms for each prepared media
+file, or the last completed build's measured preparation
+(`measuredPreRenderMs`) when longer, and `fits` uses the same margin.
+
+A render that ran out of time (`build_render_timeout` or
+`build_validation_timeout` in the rendering stage) on an engine that claimed
+with `render_checkpoint` is queued again instead of failing
+(`renderTimeoutRetry` in `queue.ts`): the task records
+`render_batching_forced`, `render_timeouts` and `render_rate_floor` (twice the
+rate the failed run planned with), and extends its deadline like a
+checkpoint. Later claims send `render_progress` even before the first
+checkpoint, which makes engines from Core 0.3.130 render a portion, and
+`render_rate: { ms_per_page: floor, mode: 'full', after_timeout: true }`, so
+each portion is about half of the one that ran out of time. Forcing happens
+once; a forced run that still rendered everything, a step whose batching was
+turned off, the third timeout or the attempt limit fail as before. The
+coordinator also reads `TYPEROLL_BUILD_FAILURE` from the diagnostic of older
+engines that report `build_process_exit_1` (`rendererFailureCode`), whose
+failure message asks for an engine update. `build_progress.render_recovery`
+reports the retry.
+
 ## Isolation, storage and static hosting
 
 The Linux x64 supervisor pins Node and a SHA-256-verified Bubblewrap package.

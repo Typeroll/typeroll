@@ -302,9 +302,14 @@ in `job.transport_compression`: `enabled`, `permission_required` (with the
 `rule_changed`: the rule changed between the check and the deployment going
 live), with a reason `code`. When the rule was verified, Typeroll reads the home page once right after the
 publication goes live and records the answer's `Content-Encoding` in
-`transport_compression.observed`; when it still came uncompressed, the message
-says so. The launch checklist reports
-the result as `compressed_pages`. Typeroll checks the rule with each publication of
+`transport_compression.observed`. From Core 0.3.131 the same single check reads the
+publication's heaviest other page (`observed_pages`: the largest HTML page of
+the build output other than the home page, or the first by address when the
+build recorded no sizes) and one of its own stylesheets, or a script when it has
+no stylesheet (`observed_assets`). Each entry has `url`, `content_encoding`,
+`answered`, `checked_at` and the built file's `size` when known. When any of them
+still came uncompressed, the message names it. Nothing is read again until the
+next publication. The launch checklist reports the result as `compressed_pages`. Typeroll checks the rule with each publication of
 the live version and recreates it while the connection has the permission. If
 you delete or change it while a compressed publication is live, Cloudflare's
 body features can change that host's HTML again until the next publication.

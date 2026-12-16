@@ -14,12 +14,12 @@ const utf16 = (text: string) => { const out = new Uint8Array(text.length * 2); t
  * A minimal static TrueType font (the shape the shared font-file tests use):
  * `family` in style `subfamily`, usWeightClass `weight`, italic when asked.
  */
-export function testTrueTypeFont(options: { family?: string; subfamily?: string; weight?: number; italic?: boolean } = {}): Uint8Array {
+export function testTrueTypeFont(options: { family?: string; subfamily?: string; weight?: number; italic?: boolean; widthClass?: number } = {}): Uint8Array {
   const family = utf16(options.family ?? 'Test Sans'), style = utf16(options.subfamily ?? 'Semibold Italic');
   const tables: Record<string, Uint8Array> = {
     head: table(54, v => { v.setUint32(0, 0x00010000); v.setUint16(18, 1000); }),
     hhea: table(36, v => { v.setInt16(4, 800); v.setInt16(6, -200); v.setInt16(8, 0); v.setUint16(34, 3); }),
-    'OS/2': table(96, v => { v.setUint16(0, 4); v.setInt16(2, 500); v.setUint16(4, options.weight ?? 600); v.setUint16(62, options.italic === false ? 0 : 1); v.setInt16(86, 500); v.setInt16(88, 700); }),
+    'OS/2': table(96, v => { v.setUint16(0, 4); v.setInt16(2, 500); v.setUint16(4, options.weight ?? 600); v.setUint16(6, options.widthClass ?? 0); v.setUint16(62, options.italic === false ? 0 : 1); v.setInt16(86, 500); v.setInt16(88, 700); }),
     name: table(30 + family.length + style.length, (v, b) => {
       v.setUint16(2, 2); v.setUint16(4, 30);
       [[1, family.length, 0], [2, style.length, family.length]].forEach(([id, length, offset], i) => {

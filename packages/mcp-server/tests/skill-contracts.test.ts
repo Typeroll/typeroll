@@ -129,9 +129,9 @@ describe('launch steps', () => {
 describe('starter templates plan pages and launch', () => {
   it('asks for launch basics and a page plan before design', async () => {
     const { workspaceTemplates } = await import('../src/workspace.js');
-    expect(workspaceTemplates['brief/seo.md']).toContain('## Launch basics');
-    expect(workspaceTemplates['brief/seo.md']).toContain('default_og_image');
-    expect(workspaceTemplates['brief/content-model.md']).toContain('## Page plan');
+    // The page plan and SEO strategy live in the notebook's content_plan and seo documents.
+    expect(Object.keys(workspaceTemplates).filter(name => /^(brief|pages|sources)\/|^decisions\.md$/.test(name))).toEqual([]);
+    expect(workspaceTemplates['workflows/interview.md']).toContain('content_plan document');
     expect(workspaceTemplates['workflows/interview.md']).toContain('Which pages does the business need?');
     expect(workspaceTemplates['workflows/new-site.md']).toContain('page plan');
   });

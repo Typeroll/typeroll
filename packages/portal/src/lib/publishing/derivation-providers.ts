@@ -12,7 +12,8 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import type { ExtensionInstallation, ExtensionRuntimeSnapshot, ExtensionVersion } from '@typeroll/shared';
-import { paths } from '@typeroll/shared';
+import { extensionRecordTypeDefinitions, paths } from '@typeroll/shared';
+import { derivationRecords } from '../site-records/store';
 import { getStore } from '../datastore';
 import { signInstallationAssertion } from '../extensions/auth';
 import { adminDestination, requestApprovedAdmin } from '../extensions/admin-request';
@@ -116,16 +117,24 @@ export async function derivationProvidersFor(
     const base = manifest.api.base_url;
     const path = derivation.path;
     const version = manifest.version;
+    // Only the record types of its own namespace the derivation declared,
+    // from the frozen release's manifest. Records are no other build input.
+    const recordTypes = new Set(derivation.record_types ?? []);
+    const records = recordTypes.size
+      ? await derivationRecords({ orgId, siteId }, extensionRecordTypeDefinitions(manifest).filter(definition => recordTypes.has(definition.type)))
+      : undefined;
     providers.push({
       id: installation.id,
       version,
       required: derivation.required === true,
       config: structuredClone(runtimeInstallation.public_config ?? {}),
       sources: derivation.sources,
+      ...(records ? { records } : {}),
       request: async (input: DerivationInput) => {
         if (!input.content || input.content.version_id !== input.version_id ||
             publicationContentDigest(input.content) !== input.content_digest || !input.config ||
-            stableDigest(input.config) !== input.config_digest)
+            stableDigest(input.config) !== input.config_digest ||
+            (input.records !== undefined && stableDigest(input.records) !== input.records_digest))
           throw new DerivationError('Frozen public derivation input is missing or inconsistent', installation.id);
         // Serialized once: the proof's body_sha256 covers exactly the bytes sent.
         const bodyJson = JSON.stringify(input);

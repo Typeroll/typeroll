@@ -7,9 +7,13 @@ import MarketingLayout from '../layouts/MarketingLayout.astro';
 import VerifyEmailPanel from '../components/VerifyEmailPanel.tsx';
 import { getSessionIdentity } from '../lib/auth';
 import { safeReturnPath } from '../lib/return-path';
+import { signInMode } from '../lib/identity/portal-auth';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
 const next = safeReturnPath(Astro.url.searchParams.get('next'));
+// Provider-only sign-in sends no confirmation links: signing in through the
+// provider with the verified address confirms the account (lib/identity/provider-only.ts).
+if (signInMode().kind !== 'standard') return Astro.redirect(`/login${next ? `?next=${encodeURIComponent(next)}` : ''}`);
 const identity = await getSessionIdentity(Astro.cookies);
 if (!identity) return Astro.redirect(`/login${next ? `?next=${encodeURIComponent(next)}` : ''}`);
 // Already confirmed: continue the same way /login does.

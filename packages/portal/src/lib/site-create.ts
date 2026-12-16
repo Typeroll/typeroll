@@ -31,6 +31,7 @@ import { purgeSiteMedia } from './media-deletion';
 import { deleteSiteFont, listSiteFonts } from './fonts/font-library';
 import { importSitePackageIntoVersion, preparePackageImport, type PackageImportReport } from './packages/package-import';
 import { assertNewSiteSource, type NewSiteImportOptions, type NewSiteSource, type SiteCopyExtra } from './packages/new-site-source';
+import { applyNotebookCopy } from './site-records/store';
 import type { PackageMediaIO } from './packages/package-media';
 import { PackageError } from './packages/package-zip';
 import { externalAccessActive } from './access-provider';
@@ -447,6 +448,8 @@ async function applySiteCopy(ctx: { orgId: string; siteId: string; versionId: st
     const { id, ...body } = tools.replace(snippet);
     await store.setDoc(paths.snippet(orgId, siteId, id), { ...body, updated_at: now, updated_by: tools.actor });
   }
+  // The notebook's documents and active rules, with their history starting at the copy.
+  if (copy.notebook) await applyNotebookCopy({ orgId, siteId }, tools.replace(copy.notebook), tools.actor);
 }
 
 /** A home page, header, footer and the primary and footer menus, each only where the new site has none. */

@@ -24,7 +24,8 @@ const BASE = `${PREFIX}/630c00d43ea74e18-${NAME}`;
 const variant = (slot: string, format: string) => `.v2.${slot}.630c00d43ea74e18.${format}`;
 // Every object the build writes for one image on the organization host, plus the same file under a site media host path.
 const COPIES = [BASE, BASE + variant('original', 'webp'), BASE + variant('original', 'avif'), BASE + variant('w320', 'webp'),
-  BASE + variant('w320', 'webp') + '.receipt.json', BASE + `.prepared-v2.${'b'.repeat(64)}.json`, BASE + '.share-s1.photo.630c00d43ea74e18.jpg'];
+  BASE + variant('w320', 'webp') + '.receipt.json', BASE + `.prepared-v2.${'b'.repeat(64)}.json`, BASE + '.share-s1.photo.630c00d43ea74e18.jpg',
+  BASE + '.logo-l1.w80.630c00d43ea74e18.avif', BASE + '.logo-l1.630c00d43ea74e18.receipt.json'];
 const SITE_KEY = `${PREFIX}/images/630c00d43ea74e18-${NAME}`;
 const ORIGINAL = `private/${PREFIX}/originals/${SHA}/${NAME}`;
 const PREPARED = [`private/${PREFIX}/prepared/v2/${SHA}/w320.webp`, `private/${PREFIX}/prepared/v2/${SHA}/w320.webp.receipt.json`];

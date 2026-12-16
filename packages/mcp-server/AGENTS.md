@@ -12,8 +12,9 @@ describe_tool and separate call_read_tool/call_write_tool/call_admin_tool wrappe
 Discover the specific tool, read its schema, then call it. Use read_guide with
 sections_only=true and section=<id> rather than loading this whole guide at every
 session. Full mode retains named tools. Load only relevant recipes and app guides.
-The local agent-neutral workspace is project intent, not the generated publishing
-repository; current CMS content remains authoritative.
+The local agent-neutral workspace holds building material (routines, migration
+material, scripts, QA), not the generated publishing repository; current CMS
+content remains authoritative and editor knowledge lives in the Site notebook.
 
 **Start here for site-shaped tasks.** When the user wants to build,
 migrate, redesign, or brand a site, call `list_skills` first — the server
@@ -45,8 +46,10 @@ exceptions. Keep every old public URL working or meaningfully redirected.
 Managed HTML import is only an intermediate step, not completed reconstruction.
 The external agent rebuilds it with ordinary block tools; the owner need not
 manually convert each Page. No automatic converter or editor conversion preview
-is available. The workspace stores owner rules in brief/rules.md, search strategy
-in brief/seo.md and task entry points in workflows/.
+is available. The Site notebook holds the owner's rules, the brief, the voice,
+the search strategy and the content plan, decisions and page notes: call
+`read_site_instructions` after `select_site`, and record new rules, decisions
+and page notes with the notebook tools. Task entry points stay in workflows/.
 Use personal OAuth or a scoped API key with the required Site/Organization access.
 
 ## What this is
@@ -669,7 +672,10 @@ the live page, not from a local draft, unless told otherwise. And if you edit
 copy directly on the live site, sync it back to the corresponding draft file
 in the same pass — otherwise the two diverge and the next agent inherits stale
 text. (This is a real failure mode: a copy draft that had drifted from the live
-page once sent a whole redesign off the approved wording.)
+page once sent a whole redesign off the approved wording.) The Site notebook
+(`read_notebook_document`, `list_notebook_entries`) is the shared record of
+the owner's rules, decisions, sources and page notes. Keep them there rather
+than in local files, so every agent and person on the Site reads the same.
 
 **Don't have a site yet?** With an org-scoped key you can `create_site
 name="Acme"` — it bootstraps settings + a published Home page + a published
@@ -1430,7 +1436,7 @@ preview.
 | **Global blocks (partials)** | `list_partials` (summary by default), `read_partial`, `create_free_block` (`blocks` or `html_content`), `update_partial`, `replace_partial`, `set_partial_mode`, `delete_partial`, `find_pages_using_block`, `make_block_global`, `detach_global_block`. Block pages reference a global block with `core/global_block` (`global_block_id`); HTML pages use `<x-include>`. |
 | **Menus** | `list_menus`, `read_menu`, `update_menu` (whole tree, `expected_updated_at`), `add_menu_item`, `delete_menu`, `find_menu_usage`. Items: `page` (`page_id`, follows renames), `url`, `children` (a page's child pages as a submenu), `heading`; at most 3 levels. Locations `primary`, `footer`, `mobile`, one menu each; `take_locations: true` moves a taken location to the menu you save (the other menu keeps its items). `auto_add_pages` appends new top-level pages. A `core/navigation_links` block with `source: "menu"`, `menu: "location:primary"` shows one (render version 15). Saved directly, live at the next publication. |
 | **Site fields** | `read_site_fields`, `define_site_fields` (all groups, site admin, `expected_updated_at`), `update_site_fields` (values patch; `null` removes). Settings pages the client fills in: groups of typed fields with `access` `editor` or `admin`; opening hours are an `object` field with `presentation: "opening_hours"`. Pages show values with `{{site.fields.name}}`, the `core/site_field` block and `core/show_if` conditions such as `site.fields.show_booking`. Saved directly, live at the next publication. |
-| **Lists and events** | `core/page_list` and `core/repeater` take `visitor_filters` (`[{ field, label, control: "select" \| "buttons" }]`), `date_condition` `upcoming`/`past` with `date_start_field`/`date_end_field` (checked in the visitor's browser), `hide_section_when_empty`, and `live_updates: true`: a record **saved** as published on main reaches the live list within a minute without publishing, so treat such a save as public. `own_page: false` on `create_page`/`update_page` makes a record that only appears in lists (no address); a record with its own page enters the list at the next publication. No pagination, groups, carousel or `exclude_current` in a live list; the publication warns when one cannot be live. |
+| **Lists and events** | `core/page_list` and `core/repeater` take `visitor_filters` (`[{ field, label, control: "select" \| "buttons" }]`), `date_condition` `upcoming`/`past` with `date_start_field`/`date_end_field` (checked in the visitor's browser), `hide_section_when_empty`, and `live_updates: true`: a record **saved** as published on main reaches the live list within a minute without publishing, so treat such a save as public. `own_page: false` on `create_page`/`update_page` makes a record that only appears in lists (no address); a record with its own page enters the list at the next publication. No pagination, groups, carousel or `exclude_current` in a live list; the publication warns when one cannot be live. From render version 37 `category_field` (a reference, choice or text field) gives each value its own generated page, `/<list page>/<category_path or field>/<value>/`, linked from the list; its blocks, SEO title and description can use `{{category.label}}`, `{{category.slug}}` and `{{category.count}}` (empty on the list page), else the title is `<list title>: <category>`. |
 | **Live snippets** | `list_snippets`, `read_snippet`, `update_snippet` (create or replace the whole snippet, `expected_updated_at`), `delete_snippet`. Content outside the build: a save reaches the live site within a minute without publishing. `kind` `html`, `text` or `dated` (entries by `weekday` or `date`, `fallback`; today's entry is chosen in the visitor's browser in the site's time zone), so a week's lunch is one write per week. Show one with a `core/snippet` block (`snippet`: id); a site field with `live: true` shown by `core/site_field` updates the same way. Per site, not per branch. |
 | **Block templates** | `list_block_templates`, `read_block_template`, `save_block_template` (from `blocks` or `from: { page_id, block_id }`), `update_block_template`, `delete_block_template`, `insert_block_template` (copies with new ids). Per site, not per branch. |
 | **Styles** | `list_styles`, `create_style`, `update_style`, `delete_style`, `apply_standard_styles`. Blocks pick a style with `style_id` (heading parts: `eyebrow_style_id`, `subtitle_style_id`). Other named block parts (`read_block_type` → `parts`, e.g. `core/rich_heading.link`, `core/hero.primary_button`) take a style site-wide through the style's `parts`, or on one block through `data.part_styles`; the block's choice replaces the site-wide one, and a style class on the element wins over both. Contrast below WCAG AA is refused. |
@@ -1570,9 +1576,10 @@ information into each article body.
 Personal connections follow live memberships and shares across organizations.
 Confirm one site and version, call `select_site`, and pass its `site_context`
 on every site operation. Do not silently search or switch sites. Use
-`resolve_page_url` for a URL within the selected site. Read current guidance
-with `read_site_instructions` and enabled App guides with
-`read_app_documentation`. Use `tr-edit-site` for the editor workflow.
+`resolve_page_url` for a URL within the selected site. Right after
+`select_site`, read current guidance with `read_site_instructions` (it returns
+the Site's instructions, active rules, voice and notebook index) and enabled
+App guides with `read_app_documentation`. Use `tr-edit-site` for the editor workflow.
 Organization administration requires an explicit `organization_id` and a
 current owner/admin membership. Manual API keys keep their existing scope.
 

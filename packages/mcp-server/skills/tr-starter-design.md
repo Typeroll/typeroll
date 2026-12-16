@@ -31,8 +31,7 @@ schema: counts, widths and breakpoints are not spacing steps. Pixel values are
 explicit exceptions, not the default authoring method. Configure scales in
 `design_scales`, then reuse them in role styles and blocks.
 
-Record deliberate exceptions in `decisions.md`, with source/block, reason and
-review criteria (for example white text on a photograph). Run `lint_design_tokens`
+Record deliberate exceptions as notebook decisions (`add_notebook_entry`, kind `decision`), with the source/block as scope, the reason and review criteria (for example white text on a photograph). Run `lint_design_tokens`
 before launch and after major design changes. It warns, never blocks launch.
 Use the starter's `scripts/typeroll/color_tokens.py` for an exact-match dry run;
 review the plan before applying it in a dedicated Version. Equal hex values can
@@ -45,8 +44,7 @@ menus and buttons, then restore the test settings. Do not republish automaticall
 
 Brand colours belong in `colors`, font families in `fonts`, sizes and spacing
 in the design scales, and recurring looks in named Styles. Editors can see and
-change all of these, and every page follows them. Use `custom_css` only for an
-exception recorded in `decisions.md`, and never to load a font a second time,
+change all of these, and every page follows them. Use `custom_css` only for an exception recorded as a notebook decision, and never to load a font a second time,
 restyle all headings or buttons, or set a hero background image. Run
 `lint_design_tokens` and check the readiness items `duplicate_fonts` and
 `custom_css_overrides` in `read_site_readiness` before launch.
@@ -149,8 +147,7 @@ Use role-linked `core/heading` size `auto` or `theme`; explicit hero sizes remai
 deliberate exceptions. Do not compensate with per-card negative margins.
 Compare 375, 768 and 1280px in Site settings → Design and in a full site preview.
 After a rendering upgrade/rebuild, recheck cards, boxed headings, leading text
-and webfonts. Boxes should get their outer air from padding. Keep exceptions
-in decisions.md, and run lint_design_tokens before launch.
+and webfonts. Boxes should get their outer air from padding. Keep exceptions as notebook decisions, and run lint_design_tokens before launch.
 
 
 ## Shared page endings

@@ -63,6 +63,8 @@ const styleFields = {
   at: atSchema.optional(),
   hover: z.object({ color: color.optional(), background: color.optional(), decoration: z.enum(['none', 'underline']).optional() }).optional(),
   visited: z.object({ color: color.optional() }).optional().describe('Link role only: the colour of visited links (:visited). Hover still wins on a visited link.'),
+  on_dark: z.object({ background: color.optional(), color: color.optional(), hover_background: color.optional(), hover_color: color.optional() }).optional()
+    .describe('Button styles only (targets include button), from render version 37 (Core 0.3.131): the colours on a dark surface. base/hover are the light-surface colours. A button inside a core/section, core/container, core/hero or core/cta whose background colour (or, over an image or video, even overlay) is dark (white text reaches 4.5:1 on it), or whose surface_tone is "dark", uses these; a light section or container inside it uses base/hover again. Colours left out are derived so text and background reach 4.5:1 and hover visibly changes (a solid button turns light, an outline button gets white text). A pair you set below 4.5:1 is saved and returned in `warnings`. update_style: merges per colour, null removes one, on_dark: null removes all.'),
   css: z.string().optional().describe('Advanced CSS scoped to the style: bare declarations, or rules where `&` is the style selector (e.g. "&::before { content: \'—\' }"). Prefer structured properties.'),
   surface: z.string().optional().describe('Contrast checks only, never rendered: the background the style\'s text sits on when the style sets no background, as a colour token or hex, e.g. "primary" for a light text style used on dark bands. Without it the text is checked on the site background. update_style: null removes it.'),
   parts: z.array(z.string()).optional()
@@ -95,7 +97,7 @@ export const styleTools: ToolDef[] = [
   {
     name: 'update_style',
     description:
-      'Update a style. `base`, `hover`, `visited` and each breakpoint in `at` merge property by property (pass null to remove one); name, targets, description, css, parts and surface replace (parts: [] removes the style from every part; surface: null removes it). Every page using the style changes at once — tell the user which pages that affects when it matters.',
+      'Update a style. `base`, `hover`, `visited`, `on_dark` and each breakpoint in `at` merge property by property (pass null to remove one); name, targets, description, css, parts and surface replace (parts: [] removes the style from every part; surface: null removes it). Every page using the style changes at once — tell the user which pages that affects when it matters.',
     inputSchema: {
       style_id: z.string(),
       name: styleFields.name.optional(),
@@ -106,6 +108,7 @@ export const styleTools: ToolDef[] = [
       at: z.record(z.string(), z.unknown()).optional().describe('Per-breakpoint property patches; null removes a breakpoint or property.'),
       hover: z.record(z.string(), z.unknown()).optional(),
       visited: z.record(z.string(), z.unknown()).optional(),
+      on_dark: z.record(z.string(), z.unknown()).nullable().optional().describe('Patch for the dark-surface colours (background, color, hover_background, hover_color); null removes one, or all when on_dark is null. See create_style.'),
       css: z.string().optional(),
       parts: styleFields.parts,
       surface: styleFields.surface.nullable(),

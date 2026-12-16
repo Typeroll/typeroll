@@ -87,7 +87,7 @@ test('editor stores palette and scale names and labels fixed values as exception
     await expect(heading).toHaveCSS('font-size','24px');
     await expect(color).toHaveValue('primary');
     await color.selectOption('__custom');
-    await expect(page.getByText('Exception: a fixed colour does not follow palette changes. Record the reason in decisions.md.')).toBeVisible();
+    await expect(page.getByText("Exception: a fixed colour does not follow palette changes. Record the reason as a decision in the Site's notebook.")).toBeVisible();
     await page.getByLabel('Text color custom colour').fill('surfase');
     await expect(page.getByRole('alert').filter({hasText:'Unknown colour'})).toBeVisible();
     await color.selectOption('primary');

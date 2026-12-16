@@ -44,6 +44,7 @@ import {
   snippetSourceFrom,
   siteTimeZone,
   composePageWithTemplate,
+  findCategoryListing,
   defaultSiteSettings,
   resolveRenderVersion,
   languageDirection,
@@ -384,6 +385,10 @@ async function renderPreviewDocument(
     const templateBlocks = tpl?.blocks ?? [];
     const pageBlocks = countBlockH1s(templateBlocks) ? demoteBodyH1s(page.blocks ?? []) : page.blocks ?? [];
     renderCtx.page = { ...renderCtx.page, blocks: pageBlocks };
+    // Render version 37: the list with category pages links to them, as on the
+    // published list page (the build generates those pages).
+    const categoryListing = findCategoryListing(templateBlocks.length ? composePageWithTemplate(templateBlocks, pageBlocks) : pageBlocks, blockRegistry, renderVersion, page.id);
+    if (categoryListing && renderCtx.pagination) renderCtx.category = { block_id: categoryListing.block_id, listing_url: renderCtx.pagination.base_url };
     // Normalize before deriving the outline so demoted headings retain TOC links.
     renderCtx.page = { ...renderCtx.page, ...pageBodyContext(normalizePageH1s(sanitizeBody(renderBlocks(pageBlocks, {
       registry: blockRegistry, context: renderCtx, pageSource, menuSource, ...siteFieldOptions, formSource, onMissingType, renderVersion, globalBlockSource,
@@ -430,7 +435,7 @@ async function renderPreviewDocument(
     siteFieldValues: renderCtx.site?.fields,
     liveBaseUrl: live.liveBaseUrl, siteFieldDefinitions: siteFields.groups,
     // Block part styles, as the published build emits them.
-    siteStyles: { styles: settings.styles, breakpoints: resolveBreakpointWidths(settings.responsive_breakpoints) },
+    siteStyles: { styles: settings.styles, breakpoints: resolveBreakpointWidths(settings.responsive_breakpoints), colors: settings.colors },
   });
   blockCss = assets.css;
   blockJs = assets.js;
@@ -612,7 +617,7 @@ export async function renderBlockTypePreview(
   );
   const css = collectBlockAssets([block], registry, {
     includeScripts: false, renderVersion, globalBlockSource,
-    siteStyles: { styles: settings.styles, breakpoints: resolveBreakpointWidths(settings.responsive_breakpoints) },
+    siteStyles: { styles: settings.styles, breakpoints: resolveBreakpointWidths(settings.responsive_breakpoints), colors: settings.colors },
   }).css;
   const page = {
     id: 'block-preview', title: `${type.label} preview`, slug: 'block-preview', status: 'draft',

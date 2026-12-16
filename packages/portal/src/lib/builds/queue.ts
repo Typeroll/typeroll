@@ -4,6 +4,7 @@ import { BUILD_PROTOCOL, assertBuildIdentity, sha256, type BuildIdentity, type R
 import { ConnectionError } from '../publishing/connections';
 import type { BuildDiagnostic } from './diagnostics.mjs';
 import type { BuildRunner } from '@typeroll/shared';
+import { DEFAULT_RENDER_MS_PER_PAGE } from './build-budget.mjs';
 
 export interface BuildTask {
   identity: BuildIdentity;
@@ -68,6 +69,17 @@ export interface BuildTask {
   render_batching_disabled?: boolean;
   /** The last render plan a runner reported (build-budget.mjs planRender). */
   render_plan?: RenderPlanRecord | null;
+  /**
+   * Set when a render that was not batched ran out of time and the step was
+   * queued again to render in portions (renderTimeoutRetry). Claims then send
+   * `render_progress` even before the first checkpoint, which makes every
+   * engine with render checkpoints (Core 0.3.130 and later) render a portion.
+   */
+  render_batching_forced?: boolean;
+  /** Renders of this step that ran out of time and were queued again. */
+  render_timeouts?: number;
+  /** The least ms per page claims send as `render_rate` after a render ran out of time: twice the rate that run planned with. */
+  render_rate_floor?: number | null;
 }
 export interface RenderPlanRecord {
   pages: number; remaining: number; ms_per_page: number; rate_source: string; estimate_ms: number;
@@ -85,8 +97,39 @@ export function renderPlanRecord(value: unknown, now = Date.now()): RenderPlanRe
   if (!plan || typeof plan !== 'object' || count('pages') === null || count('ms_per_page', 60_000) === null || ms('estimate_ms') === null ||
       !['render', 'batch', 'checkpoint', 'over_budget'].includes(String(plan.decision))) return null;
   return { pages: count('pages')!, remaining: count('remaining') ?? count('pages')!, ms_per_page: count('ms_per_page', 60_000)!,
-    rate_source: ['measured', 'measured_partial', 'default'].includes(String(plan.rate_source)) ? String(plan.rate_source) : 'default',
+    rate_source: ['measured', 'measured_partial', 'measured_smaller', 'render_timeout', 'default'].includes(String(plan.rate_source)) ? String(plan.rate_source) : 'default',
     estimate_ms: ms('estimate_ms')!, available_ms: ms('available_ms'), fresh_run_ms: ms('fresh_run_ms'), decision: String(plan.decision), portion: count('portion'), at: now };
+}
+/** At most this many renders of one step that ran out of time are queued again (the first one in portions, each later one with half the portion). */
+export const MAX_RENDER_TIMEOUT_RETRIES = 3;
+/**
+ * Whether a render that ran out of time (`build_render_timeout`,
+ * `build_validation_timeout`) is queued again, and how: null to fail the step.
+ *
+ * A render that ran out of time says the estimate was wrong, not that the
+ * site cannot be built. When the engine declared render checkpoints (Core
+ * 0.3.130 and later), the same frozen step is queued again with batching
+ * forced and the rate floor at twice the rate the failed run planned with, so
+ * the next run renders a portion about half the size it would have planned. A
+ * portion that ran out of time halves again. Forcing happens once per step,
+ * and at most MAX_RENDER_TIMEOUT_RETRIES timeouts are retried, within the
+ * attempt limit; a step whose batching was turned off (a portion without
+ * progress, or the checkpoint limit) fails as before. An engine without
+ * render checkpoints fails as before: its failure message asks for an update.
+ */
+export function renderTimeoutRetry(task: BuildTask, now = Date.now()): Partial<BuildTask> | null {
+  if (!task.runner_usage?.capabilities?.includes('render_checkpoint') || task.render_batching_disabled ||
+      (task.render_continuations ?? 0) >= MAX_RENDER_CONTINUATIONS || (task.render_timeouts ?? 0) >= MAX_RENDER_TIMEOUT_RETRIES ||
+      task.attempt >= buildAttemptLimit(task) || task.deadline <= now) return null;
+  // Was the run that ran out of time rendering a portion? Its plan was recorded before it rendered.
+  const plan = task.render_plan && (task.claimed_at === undefined || task.render_plan.at >= task.claimed_at) ? task.render_plan : null;
+  const batched = plan ? plan.decision === 'batch' : Boolean(task.render_batching_forced || task.render_checkpoint);
+  // Batching was already forced once and this run still rendered everything (a renderer without portions): fail.
+  if (!batched && task.render_batching_forced) return null;
+  const planned = Math.max(plan?.ms_per_page ?? DEFAULT_RENDER_MS_PER_PAGE, task.render_rate_floor ?? 0);
+  return { render_batching_forced: true, render_timeouts: (task.render_timeouts ?? 0) + 1, render_rate_floor: Math.min(60_000, planned * 2),
+    // Like a render checkpoint: the working deadline is at least RENDER_CONTINUATION_DEADLINE_MS ahead, within 6 hours of creation.
+    deadline: Math.max(task.deadline, Math.min(now + RENDER_CONTINUATION_DEADLINE_MS, task.created_at + MEDIA_BUILD_DEADLINE_MS)) };
 }
 /**
  * A local build agent's claim: only queued steps of these Sites and kinds.
@@ -160,15 +203,20 @@ export class OrganizationBuildQueue {
     return { key, task: existing };
   }
   /** Run a failed or cancelled task again, unchanged, on another engine revision (after an engine update). */
-  async requeue(org: string, key: string, engineRevision: string) {
+  async requeue(org: string, key: string, engineRevision: string, options: { keepPreparedMedia?: boolean } = {}) {
     const path = `${buildTasksPath(org)}/${pathPart(key)}`;
     const existing = await this.store.getDoc<BuildTask>(path);
     if (!existing || !['failed', 'cancelled'].includes(existing.status)) return existing;
     const now = this.clock();
+    // Media preparation that finished before a later stage failed stays done: the prepared files are kept,
+    // and materialization still verifies each one. A failure in the media stage prepares from the start again.
+    // Only a publication prepares media; a static verification counts its checks in the same fields.
+    const prepared = options.keepPreparedMedia === true && (existing.media_total ?? 0) > 0 && existing.media_cursor === existing.media_total && !/^media_/.test(existing.error_code ?? '');
     await this.store.compareAndUpdateDoc<BuildTask>(path, value => value.status === existing.status && value.engine_revision === existing.engine_revision && value.attempt === existing.attempt, {
       engine_revision: engineRevision, status: 'queued', queued_at: now, deadline: now + (existing.media_total ? MEDIA_BUILD_DEADLINE_MS : 45 * 60_000),
-      media_cursor: existing.media_reused ?? 0, media_batches: 0, attempt: 0, lease_id: null, lease_until: 0, token_hash: null, artifact_sha256: null, artifact_key: null, error_code: null, error_detail: null,
-      render_checkpoint: null, render_remaining: null, render_routes: null, render_continuations: 0, render_restarted: false, render_batching_disabled: false, render_plan: null });
+      ...(prepared ? { media_cursor: existing.media_total, media_reused: existing.media_total } : { media_cursor: existing.media_reused ?? 0 }), media_batches: 0, attempt: 0, lease_id: null, lease_until: 0, token_hash: null, artifact_sha256: null, artifact_key: null, error_code: null, error_detail: null,
+      render_checkpoint: null, render_remaining: null, render_routes: null, render_continuations: 0, render_restarted: false, render_batching_disabled: false, render_plan: null,
+      render_batching_forced: false, render_timeouts: 0, render_rate_floor: null });
     return this.store.getDoc<BuildTask>(path);
   }
   async claim(org: string, engineRevision: string, protocol: number, expected?: { key: string; dispatch_id: string }, agent?: AgentClaimFilter): Promise<BuildClaim | null> {

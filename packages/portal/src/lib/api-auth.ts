@@ -214,6 +214,13 @@ const EXTENSION_ROUTE_RULES: ExtensionRouteRule[] = [
   { path: /^\/collection\/import$/, scope: (_w, m) => (m === 'POST' ? 'collection:write' : null) },
   { path: new RegExp(`^/collection/${ID}$`), scope: (_w, m) => (m === 'GET' ? 'collection:read' : m === 'PATCH' || m === 'DELETE' ? 'collection:write' : null) },
   { path: /^\/collection(?:\/.*)?$/, scope: () => null },
+  // Site records: the notebook, and each app's own namespace. Restoring a
+  // revision stays with site administrators. Which namespaces a credential
+  // reaches is decided per record type by its grants (lib/site-records/api.ts).
+  { path: /^\/notebook(?:\/.*)?$/, scope: (w) => (w ? 'site:notebook:write' : 'site:notebook:read') },
+  { path: /^\/records\/[^/]+\/[^/]+\/[^/]+\/revisions\/[^/]+\/restore$/, scope: () => null },
+  { path: /^\/records\/notebook(?:\/.*)?$/, scope: (w) => (w ? 'site:notebook:write' : 'site:notebook:read') },
+  { path: /^\/records(?:\/.*)?$/, scope: (w) => (w ? 'site:records:write' : 'site:records:read') },
   {
     path: /^\/(?:pages|content-types|partials|menus|block-types|block-templates|blocks|settings|styles)(?:\/.*)?$/,
     scope: (w) => (w ? 'content:write' : 'content:read'),
@@ -227,6 +234,15 @@ const EXTENSION_ROUTE_RULES: ExtensionRouteRule[] = [
  */
 const EXTENSION_ALTERNATIVE_SCOPES: Array<{ path: RegExp; scope: (method: string) => ExtensionScope | null }> = [
   { path: /^\/settings$/, scope: (m) => (m === 'GET' || m === 'HEAD' || m === 'PATCH' ? 'site:handover' : null) },
+  // Reading records: an app that writes its own also reads them, the notebook
+  // grants reach the type list, and other apps' shareable types are read
+  // with site:records:shared:read. Each type is checked again per namespace.
+  ...(['site:records:write', 'site:records:shared:read'] as const).map(scope => (
+    { path: /^\/records(?:\/(?!notebook(?:\/|$))[^/]+(?:\/.*)?)?$/, scope: (m: string) => (m === 'GET' || m === 'HEAD' ? scope : null) })),
+  { path: /^\/notebook(?:\/.*)?$/, scope: (m) => (m === 'GET' || m === 'HEAD' ? 'site:notebook:write' : null) },
+  { path: /^\/records\/notebook(?:\/.*)?$/, scope: (m) => (m === 'GET' || m === 'HEAD' ? 'site:notebook:write' : null) },
+  ...(['site:notebook:read', 'site:notebook:write'] as const).map(scope => (
+    { path: /^\/records$/, scope: (m: string) => (m === 'GET' || m === 'HEAD' ? scope : null) })),
 ];
 
 /** The scope an installation credential's request runs under: the route's own, else a held alternative; null when refused. */

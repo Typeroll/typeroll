@@ -5,12 +5,13 @@ import { changesVisualPreview, changedEditorFields } from '../lib/editor-preview
 import PageDraftRecovery from './PageDraftRecovery';
 import CustomCssEditor from './CustomCssEditor';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Page, WorkingCopy } from '@typeroll/shared';
+import type { Page, SharePermission, WorkingCopy } from '@typeroll/shared';
 import { Monitor, Tablet, Smartphone, ExternalLink, Copy, Check, Save } from 'lucide-react';
 import CodeMirror from '@uiw/react-codemirror';
 import { html as htmlLang } from '@codemirror/lang-html';
 import { EditorView } from '@codemirror/view';
 import HistoryPanel from './HistoryPanel';
+import PageNotesPanel from './PageNotesPanel';
 import SerpPreview from './SerpPreview';
 import OgPreview from './OgPreview';
 import SharingImageField from './SharingImageField';
@@ -58,6 +59,8 @@ interface Props {
   structureLocked?: boolean;
   /** Write access: a reader sees no page actions. */
   canWrite?: boolean;
+  /** The person's permission on the Site, for the Page notes (administrators restore their history). */
+  permission?: SharePermission;
 }
 
 type Status = 'idle' | 'saving' | 'saved' | 'error';
@@ -69,7 +72,7 @@ export default function HtmlPageEditor(props: Props) {
   </PageDraftRecovery>;
 }
 
-function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, aiChatEnabled = false, contentTypeHasExcerpt = false, ownPageOptional = false, structureLocked = false, canWrite = true }: Props) {
+function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, aiChatEnabled = false, contentTypeHasExcerpt = false, ownPageOptional = false, structureLocked = false, canWrite = true, permission }: Props) {
   const lastDeployedAt = useLastDeployedAt(initialDeployedAt);
   // Edits autosave to a server-side working copy; the canonical page only
   // changes on the deliberate Save (or a status change) in the Publish menu.
@@ -77,7 +80,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
   const [hasWc, setHasWc] = useState<boolean>(!!workingCopy);
   const [status, setStatus] = useState<Status>('idle');
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'content' | 'ai' | 'blocks' | 'seo' | 'settings' | 'history'>('content');
+  const [activeTab, setActiveTab] = useState<'content' | 'ai' | 'blocks' | 'seo' | 'settings' | 'notes' | 'history'>('content');
   const [device, setDevice] = useState<Device>('desktop');
   const [mobilePane, setMobilePane] = useState<'edit' | 'preview'>('edit');
   useEffect(() => {
@@ -418,6 +421,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
             <button className={activeTab === 'blocks' ? 'is-active' : ''} onClick={() => setActiveTab('blocks')}>Blocks</button>
             <button className={activeTab === 'seo' ? 'is-active' : ''} onClick={() => setActiveTab('seo')}>SEO</button>
             <button className={activeTab === 'settings' ? 'is-active' : ''} onClick={() => setActiveTab('settings')}>Settings</button>
+            <button className={activeTab === 'notes' ? 'is-active' : ''} onClick={() => setActiveTab('notes')}>Notes</button>
             <button className={activeTab === 'history' ? 'is-active' : ''} onClick={() => setActiveTab('history')}>History</button>
           </nav>
 
@@ -671,6 +675,8 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
             </div>
           )}
 
+          {activeTab === 'notes' && <PageNotesPanel siteId={siteId} pageId={page.id} permission={permission ?? (canWrite ? 'write' : 'read')} dark />}
+
           {activeTab === 'history' && (
             <HistoryPanel
               endpoint={`/api/sites/${siteId}/pages/${page.id}/revisions`}
@@ -868,9 +874,8 @@ const styles = `
 }
 .editor__body { display: grid; grid-template-columns: 380px minmax(0, 1fr); flex: 1; min-height: 0; overflow: hidden; }
 .editor__sidebar { padding: 1.25rem; overflow-y: auto; border-right: 1px solid var(--color-border); background: var(--color-surface); min-width: 0; }
-/* One row that fits five or six tabs in the 380px panel; a narrower screen scrolls the row instead of clipping a tab. */
-.editor__tabs { display: flex; gap: 0; margin-bottom: 1.25rem; border-bottom: 1px solid var(--color-border); overflow-x: auto; scrollbar-width: none; }
-.editor__tabs::-webkit-scrollbar { display: none; }
+/* Tabs wrap to a second row when they do not fit the 380px panel, so every tab stays whole and reachable. */
+.editor__tabs { display: flex; flex-wrap: wrap; gap: 0; margin-bottom: 1.25rem; border-bottom: 1px solid var(--color-border); }
 .editor__tabs button {
   flex: 1 0 auto; min-height: 40px; padding: 0.5rem 0.55rem; background: none; border: 0; cursor: pointer; white-space: nowrap;
   font-size: 0.875rem; color: var(--color-text-muted); font-weight: 500; border-bottom: 2px solid transparent;

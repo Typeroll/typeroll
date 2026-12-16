@@ -21,6 +21,7 @@ import { pixels, articleHeadingFields, focalPointFields, postCardImageSizing } f
 import { backgroundGradientField } from './surface-presentation.js';
 import { navigationForm } from './navigation-form.js';
 import { HERO_VIDEO_OPTIONAL_PAUSE_RUNTIME, HERO_VIDEO_RUNTIME, VIDEO_FACADE_RUNTIME } from './block-media.js';
+import { EMBED_STYLES_V37 } from './embed-fallback.js';
 import { navigationMenu, navigationLinks } from './navigation-menu.js';
 
 const ISO_EPOCH = '1970-01-01T00:00:00Z';
@@ -172,6 +173,7 @@ const container: BlockType = {
     { name: 'background_image', type: 'image', label: 'Background image' },
     { name: 'min_height', type: 'select', label: 'Minimum height', options: ['auto', 'sm', 'md', 'lg', 'screen'], option_labels: ['Content', 'Small', 'Medium', 'Large', 'Full screen'], default: 'auto' },
     { name: 'text_color', type: 'color', label: 'Text color', min_render_version: 16 },
+    { name: 'surface_tone', type: 'select', label: 'Surface for buttons', options: ['auto', 'light', 'dark'], option_labels: ['Automatic (from the background colour)', 'Light', 'Dark'], default: 'auto', min_render_version: 37, editor_group: 'appearance', help: 'Buttons use their style\'s colours for dark surfaces on a dark surface. Automatic measures the background colour; choose Light or Dark when it cannot be measured, such as over a background image.' },
     // Render version 26: a card in a grid with one link destination opens it from anywhere (clickable-cards.ts).
     { name: 'clickable', type: 'select', label: 'Clickable card', options: ['auto', 'off'], option_labels: ['Automatic (in a grid, a card whose links all go to one address opens it from anywhere on the card)', 'Off (only the links themselves are clickable)'], default: 'auto', min_render_version: 26,
       help: 'Applies to a container placed directly in a grid. With Automatic, when every link in the card goes to the same address, the whole card, including its image and heading, opens that address. Its own link stays the one link for keyboard and screen reader users, and buttons in the card keep working. Cards with links to several addresses, form fields or embedded players stay as they are.' },
@@ -495,6 +497,11 @@ const iconBox: BlockType = {
 
 // ─── Marketing blocks ────────────────────────────────────────────────────
 
+/** Render version 37: a hero's or call to action's surface for its buttons (site-styles.ts, heroSurfaceTone and ctaSurfaceTone). */
+function surfaceToneField(how: string): FieldDefinition {
+  return { name: 'surface_tone', type: 'select', label: 'Surface for buttons', options: ['auto', 'light', 'dark'], option_labels: ['Automatic', 'Light', 'Dark'], default: 'auto', min_render_version: 37, editor_group: 'appearance', help: `Buttons use their style's colours for dark surfaces on a dark surface. ${how}` };
+}
+
 /**
  * `hero` — top-of-page hero with eyebrow + heading + subheading + buttons.
  * Supports four layouts (split left/right, centered, full-image) — the
@@ -555,6 +562,7 @@ const hero: BlockType = {
     { name: 'overlay_opacity', type: 'number', label: 'Overlay opacity (0-100)', default: 0, min: 0, max: 100 },
     { name: 'background', type: 'color', label: 'Background color' },
     { name: 'text_color', type: 'color', label: 'Text color', min_render_version: 16 },
+    surfaceToneField('Automatic measures the background colour under the overlay; over the image or video only an even overlay dark enough for white text counts. Choose Light or Dark when it cannot be measured.'),
   ],
   template: `<section data-block="hero" data-height="{{height}}" data-aspect="{{aspect_ratio}}" style="--hero-fit:{{image_fit}};--hero-align:{{text_vertical}};--hero-justify:{{text_align}};--hero-text-align:{{text_align}};--layout:{{layout}};--bg:{{background}};--overlay:{{overlay_opacity}}%;--bg-image:url({{image}})">
   <div class="block-hero-inner">
@@ -667,6 +675,7 @@ const cta: BlockType = {
     { name: 'secondary_url', type: 'url', label: 'Secondary button link' },
     { name: 'background', type: 'color', label: 'Background color' },
     { name: 'text_color', type: 'color', label: 'Text color', min_render_version: 16 },
+    surfaceToneField('Automatic measures the background colour (the primary colour when none is set); over a background video only an even darkening dark enough for white text counts. Choose Light or Dark when it cannot be measured, such as over a background image.'),
     { name: 'background_image', type: 'image', label: 'Background image' },
     { name: 'image_alt', type: 'text', label: 'Image alt text (image beside the text)', min_render_version: 16 },
     ...(['x', 'y'] as const).map((axis): FieldDefinition => ({
@@ -2045,6 +2054,23 @@ const embed: BlockType = {
       placeholder: 'This content is shown when you accept all cookies.',
       help: 'Shown in place of the embed until the visitor accepts all cookies. Leave empty for a built-in sentence in the page language.',
     },
+    {
+      name: 'reserved_height',
+      type: 'text',
+      label: 'Reserved height',
+      default: '',
+      placeholder: '480px',
+      help: 'Space kept for the embed while it loads, so the page does not jump when it appears: pixels (480 or 480px), rem or vh. Empty: the height its iframe sets, if any.',
+      min_render_version: 37,
+    },
+    {
+      name: 'fallback',
+      type: 'richtext',
+      label: 'Fallback content',
+      default: '',
+      help: 'Shown instead of the embed when it has not loaded a few seconds after it came into view, or when the browser blocks it (some phones block third-party widgets). Add a sentence and a link to the same content, such as the vendor page. Empty: nothing is shown.',
+      min_render_version: 37,
+    },
   ],
   script_fields: ['js'],
   template: `<div data-block="embed">{{{html}}}</div>`,
@@ -2066,6 +2092,13 @@ pricingPlan.render_versions![0]!.styles = `${pricingPlan.styles}
 [data-block="pricing_plan"] .block-pricing-features li::before { content: "✓"; color: var(--color-primary, currentColor); font-weight: 700; }
 [data-block="pricing_plan"] .block-pricing-features li[data-included="false"] { opacity: 0.55; text-decoration: line-through; }
 [data-block="pricing_plan"] .block-pricing-features li[data-included="false"]::before { content: "–"; color: inherit; }`;
+
+// Render version 37: an embed keeps its height while loading and can show fallback content (embed-fallback.ts).
+embed.render_versions = [{
+  from: 37,
+  template: `<div data-block="embed"{{{embed_attrs}}}>{{{html}}}{{{embed_fallback_html}}}</div>`,
+  styles: EMBED_STYLES_V37,
+}];
 
 // Render version 7: the options these blocks declared now render
 // (block-media.ts). Earlier versions keep the templates above.

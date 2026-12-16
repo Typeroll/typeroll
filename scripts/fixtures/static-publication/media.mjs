@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { S3Client, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import sharp from 'sharp';
 import { mediaReceiptKey } from './media-receipt.mjs';
-import { MEDIA_VARIANT_WIDTHS, MEDIA_RASTER_TYPES, CURRENT_RASTER_TYPES, SHARE_RECIPE_VERSION, mediaContentDisposition, mediaRecipe, mediaVariantCandidates, mediaVariantSuffix, rasterFrameCount, animatedRaster, validRasterDimensions, generatedVariantSourcesFor, preparedImageReceiptKey, validPreparedImageReceipt, shareBackground, shareCopyTarget } from './media-recipe.mjs';
+import { MEDIA_VARIANT_WIDTHS, MEDIA_RASTER_TYPES, CURRENT_RASTER_TYPES, SHARE_RECIPE_VERSION, mediaContentDisposition, mediaRecipe, mediaVariantCandidates, mediaVariantSuffix, rasterFrameCount, animatedRaster, validRasterDimensions, generatedVariantSourcesFor, preparedImageReceiptKey, validPreparedImageReceipt, shareBackground, shareCopyTarget, LOGO_RECIPE_VERSION, LOGO_VARIANT_QUALITY, logoVariantTarget, expectedLogoVariants, validLogoVariantReceipt } from './media-recipe.mjs';
 import { isSiteIconEntry } from './site-icons.mjs';
 import { shareFallbackPlan } from './share-fallback.mjs';
 import { isShareImageEntry, needsShareDerivative, shareVariantWidth, renderShareImage, renderShareDerivative } from './share-images.mjs';
@@ -19,9 +19,10 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
  * own bundled copy of them, so the coordinator negotiates narrowed grants only
  * when this frozen source declares the format its own engine code has. Bump it
  * whenever either function changes. 3: the recipe comes from mediaRecipe(manifest)
- * (Core 0.3.75). Sources without this line get full grants.
+ * (Core 0.3.75). 4: a site logo's key names its logo recipe and its reuse needs
+ * its logo variants (Core 0.3.131). Sources without this line get full grants.
  */
-export const PREPARED_ENTRY_KEY_FORMAT = 3;
+export const PREPARED_ENTRY_KEY_FORMAT = 4;
 // Only this module can pass a whole-publication proof into its bounded slices.
 const verifiedRemoteShareFallback = Symbol('verifiedRemoteShareFallback');
 const cache = 'public, max-age=31536000, immutable';
@@ -300,6 +301,76 @@ export async function prepareMedia(publication, root, options = {}) {
     }
     return true;
   }
+  /**
+   * Logo variants (LOGO_VARIANT_WIDTHS) of the site logo, for its srcset from
+   * render version 37. Like a share copy, their keys depend on the source and
+   * recipe only, and one receipt, written after every copy was read back,
+   * names their bytes: an unchanged logo is never encoded again. Without
+   * exact grants, or when the encoder cannot read the logo, the page keeps
+   * its markup without them; storage failures still stop the build.
+   */
+  async function prepareLogoVariants(entry, media, readSource) {
+    if (media && !options.prepareOnly) delete media.logo_variants;
+    const target = logoVariantTarget(manifest, entry);
+    if (!target || options.cacheOnly || !media || media.animated === true) return;
+    const expected = expectedLogoVariants(target, media.width);
+    if (!expected.length || grants && !(grants.objects[target.receipt_key] && expected.every(variant => grants.objects[variant.key]))) return;
+    let receipt;
+    const copies = [];
+    const receiptBytes = await read(manifest.public_bucket, target.receipt_key, false, 'logo_receipt');
+    if (receiptBytes) {
+      try { receipt = JSON.parse(receiptBytes.toString()); } catch { receipt = null; }
+      if (!validLogoVariantReceipt(receipt, entry.sha256, media.width)) throw new Error('Invalid logo variant receipt');
+      for (const [index, variant] of expected.entries()) {
+        const bytes = await read(manifest.public_bucket, variant.key, false, 'logo_variant');
+        if (!bytes || hash(bytes) !== receipt.variants[index].sha256 || bytes.length !== receipt.variants[index].size_bytes) throw new Error('Prepared media failed byte verification');
+        copies.push(bytes);
+      }
+    } else {
+      if (options.materializeOnly) return;
+      const source = await readSource();
+      if (!source) return;
+      for (const variant of expected) {
+        let bytes = await read(manifest.public_bucket, variant.key, false, 'logo_variant');
+        if (!bytes) {
+          let encoded;
+          try {
+            encoded = await encode(() => sharp(source).rotate()
+              .resize({ width: variant.width, withoutEnlargement: true })[variant.format]({ quality: LOGO_VARIANT_QUALITY[variant.format] }).toBuffer());
+          } catch (error) { console.warn(`logo_variants_skipped: ${error instanceof Error ? error.name : 'error'}`); return; }
+          // An earlier, interrupted attempt may have stored this copy: its bytes are the ones described.
+          bytes = await putOnce(variant.key, encoded, variant.mime_type);
+        }
+        copies.push(bytes);
+      }
+      receipt = { format: 1, recipe: LOGO_RECIPE_VERSION, source_sha256: entry.sha256, width: media.width,
+        variants: expected.map((variant, index) => ({ width: variant.width, format: variant.format, sha256: hash(copies[index]), size_bytes: copies[index].length })) };
+      const saved = JSON.parse((await putOnce(target.receipt_key, Buffer.from(JSON.stringify(receipt)), 'application/json')).toString());
+      if (!validLogoVariantReceipt(saved, entry.sha256, media.width) || JSON.stringify(saved.variants) !== JSON.stringify(receipt.variants)) throw new Error('A public media path already contains different bytes. Choose a new path to preserve published versions.');
+    }
+    if (options.prepareOnly) return true;
+    media.logo_variants = expected.map((variant, index) => ({ width: variant.width, format: variant.format, cdn_url: variant.url,
+      size_bytes: receipt.variants[index].size_bytes, sha256: receipt.variants[index].sha256 }));
+    // A website that serves its own media publishes the copies beside the logo.
+    if (manifest.delivery === 'static' || manifest.media_host === manifest.website_host) {
+      for (const [index, variant] of expected.entries()) {
+        const publicPath = entry.public_path + variant.suffix, { sha256, size_bytes } = receipt.variants[index];
+        const reusable = options.reusableFiles?.[publicPath.slice(1)];
+        if (reusable?.sha256 === sha256 && reusable.size === size_bytes) { sameHostFiles.push({ path: publicPath, reused: true, sha256, size: size_bytes }); continue; }
+        const destination = path.resolve(root, '.publication-media', publicPath.slice(1));
+        if (!destination.startsWith(path.resolve(root, '.publication-media') + path.sep)) throw new Error('Invalid media output path');
+        await fs.mkdir(path.dirname(destination), { recursive: true });
+        await fs.writeFile(destination, copies[index]);
+        sameHostFiles.push({ source: destination, path: publicPath });
+      }
+    }
+    return true;
+  }
+  /** Verified original bytes, read only when a logo variant must be encoded. */
+  const originalSource = (entry, original) => async () => {
+    const bytes = original ?? await read(manifest.original_bucket, entry.source_key, true);
+    return bytes && hash(bytes) === entry.sha256 ? bytes : null;
+  };
   /** Verified bytes a share copy is made from: the original for a card, the chosen WebP variant for a photo. */
   const shareSource = (entry, media, original) => async kind => {
     if (kind === 'card') {
@@ -343,6 +414,7 @@ export async function prepareMedia(publication, root, options = {}) {
         media.variants = completed.variants.map(variant => ({ width: variant.width, format: variant.format, size_bytes: variant.size_bytes, sha256: variant.sha256,
           cdn_url: entry.cdn_url + variantSuffix(variant.width === completed.width ? 'original' : `w${variant.width}`, entry.sha256, variant.format) }));
         const sharedCopy = await prepareShareCopy(entry, media, shareSource(entry, media));
+        await prepareLogoVariants(entry, media, originalSource(entry));
         // Without a verified remote share copy, the offline renderer still
         // needs the prepared WebP variant for its local JPEG fallback.
         const websiteServed = manifest.delivery === 'static' || manifest.media_host === manifest.website_host;
@@ -568,6 +640,7 @@ export async function prepareMedia(publication, root, options = {}) {
         }
       }
       await prepareShareCopy(entry, media, shareSource(entry, media, bytes));
+      await prepareLogoVariants(entry, media, originalSource(entry, bytes));
       // Publish last: a partial or interrupted preparation never counts as ready.
       if (canComplete && !options.materializeOnly) {
         const receipt = Buffer.from(JSON.stringify({ format: 1, key: completionKey, recipe_sha256: recipeHash,

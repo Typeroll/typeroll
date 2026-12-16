@@ -59,8 +59,7 @@ before switching modes and never publish the empty page in between.
 ## Launch basics (ask early)
 
 Ask the user for these once, early in the project. Read `read_site_settings` first and ask only for
-what is missing. Each item is optional. Record a skipped item in
-`decisions.md`, so the launch check in the last step holds no surprises.
+what is missing. Each item is optional. Record a skipped item as a notebook `decision`, so the launch check in the last step holds no surprises.
 
 - **Default share image.** Ask the user to choose or create the image that
   social networks and chat apps show when a page has no image of its own:
@@ -138,8 +137,9 @@ get_migration_launch_report      # final launch gate
 
 Fix every `check_internal_links` issue with `severity: "error"` (and the
 `validation_issues` that page writes return) before publishing: a malformed
-link such as `http:// www.example.com` in an old post refuses the publication.
-Correct the link in the content; Typeroll never rewrites it for you.
+link such as `http:// www.example.com` in an old post, or a linked image
+without alt text (`image_link_unnamed`), refuses the publication. Correct the
+content; Typeroll never rewrites it for you.
 
 The inventory merges slash-equivalent addresses and keeps every spelling in
 `observed_paths`; a failing spelling is a real gap. Record
@@ -168,7 +168,7 @@ must be resolved separately.
 A site is not finished until this step has run. Call `read_site_readiness`
 before the production publication and again after it. For every item with the
 status `warning` or `suggestion`, either fix it with the tool its `fix` names,
-or record in `decisions.md` (or the starter's `qa/` folder) why it stays open.
+or record why it stays open as a notebook `decision` (QA evidence may stay in the starter's `qa/` folder).
 Tell the user which items remain. A missing default share image is only a
 suggestion; leave it if the user chose to skip it.
 

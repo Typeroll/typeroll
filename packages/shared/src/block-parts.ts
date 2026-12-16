@@ -46,7 +46,7 @@
 import type { BreakpointWidths } from './breakpoints.js';
 import { parseColor, type TextUse } from './contrast.js';
 import { closestFieldNames } from './closest-names.js';
-import { BUTTON_ROLE_DEFAULT_RENDER_VERSION, LATEST_RENDER_VERSION, OWN_PALETTE_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { BUTTON_ROLE_DEFAULT_RENDER_VERSION, BUTTON_SURFACE_COLORS_RENDER_VERSION, LATEST_RENDER_VERSION, OWN_PALETTE_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import {
   COLOR_TOKENS,
   STYLE_ELEMENT_ROLES,
@@ -55,6 +55,7 @@ import {
   resolveStyleColor,
   styleContrastReport,
   styleRules,
+  surfaceToneOfBlock,
   validateSiteStyle,
   type SiteColors,
   type SiteStyle,
@@ -353,6 +354,28 @@ export interface BlockPartStylesCssOptions {
   styles: readonly unknown[] | undefined;
   breakpoints: BreakpointWidths;
   renderVersion?: number;
+  /**
+   * The site palette. From render version 37, with it, button part styles
+   * also get their dark-surface colours on a page that has a dark section
+   * or container (`hasDarkSurface`).
+   */
+  colors?: SiteColors;
+}
+
+/** Block types that can be a surface for the buttons in them (render version 37, `surface_tone`). */
+export const SURFACE_BLOCK_TYPES: readonly string[] = ['core/section', 'core/container', 'core/hero', 'core/cta'];
+
+/**
+ * Whether a block tree has a section, container, hero or call to action that
+ * is a dark surface for buttons (surfaceToneOfBlock): only then does a page
+ * need the button part styles' dark-surface rules.
+ */
+export function hasDarkSurface(blocks: readonly Block[], colors: SiteColors, renderVersion: number, depth = 0): boolean {
+  if (depth > 50) return false;
+  return blocks.some(block => !!block && typeof block === 'object' && (
+    (SURFACE_BLOCK_TYPES.includes(block.type) && surfaceToneOfBlock(block.type, block.data ?? {}, colors, renderVersion) === 'dark')
+    || (Array.isArray(block.children) && hasDarkSurface(block.children, colors, renderVersion, depth + 1))
+    || (Array.isArray(block.slots) && block.slots.some(slot => Array.isArray(slot) && hasDarkSurface(slot, colors, renderVersion, depth + 1)))));
 }
 
 /** Instance part choices in a tree: blocks, their children and slots, and repeater item data. */
@@ -390,7 +413,9 @@ export function blockPartStylesCss(blocks: readonly Block[], registry: Registry,
   if (!styles.length) return '';
   const byId = new Map(styles.map(style => [style.id, style]));
   const present = new Set(typeIds);
-  const defaults = defaultRolePartRules(styles, registry, present, opts);
+  // Render version 37: dark-surface rules only on a page that has a dark surface.
+  const surfaceColors = opts.colors && resolveRenderVersion(opts.renderVersion) >= BUTTON_SURFACE_COLORS_RENDER_VERSION && hasDarkSurface(blocks, opts.colors, resolveRenderVersion(opts.renderVersion)) ? opts.colors : undefined;
+  const defaults = defaultRolePartRules(styles, registry, present, opts, surfaceColors);
   // Where two parts of a type overlap (a menu's links and its current link),
   // the part declared later wins: rules are ordered by part, not by style.
   const entries: Array<{ type: string; index: number; scope: number; key: string; rules: string[] }> = [];
@@ -403,7 +428,7 @@ export function blockPartStylesCss(blocks: readonly Block[], registry: Registry,
       const part = type && blockPartsAt(type, opts.renderVersion).find(candidate => candidate.name === parsed.part);
       if (!type || !part || !styleFitsPart(style, part)) continue;
       const selector = blockPartSelector(type, part);
-      if (selector) entries.push({ type: type.id, index: indexOf(type, part), scope: 0, key: '', rules: styleRules(style, [selector], opts.breakpoints, opts.renderVersion) });
+      if (selector) entries.push({ type: type.id, index: indexOf(type, part), scope: 0, key: '', rules: styleRules(style, [selector], opts.breakpoints, opts.renderVersion, surfaceColors) });
     }
   }
   const choices = new Map<string, { type: BlockType; part: BlockPart; style: string }>();
@@ -412,7 +437,7 @@ export function blockPartStylesCss(blocks: readonly Block[], registry: Registry,
     const style = byId.get(id);
     if (!style || !styleFitsPart(style, part)) continue;
     const selector = blockPartSelector(type, part, id);
-    if (selector) entries.push({ type: type.id, index: indexOf(type, part), scope: 1, key: id, rules: styleRules(style, [selector], opts.breakpoints, opts.renderVersion) });
+    if (selector) entries.push({ type: type.id, index: indexOf(type, part), scope: 1, key: id, rules: styleRules(style, [selector], opts.breakpoints, opts.renderVersion, surfaceColors) });
   }
   // Stable: site-wide entries keep the library order among themselves.
   entries.sort((a, b) => a.type.localeCompare(b.type) || a.index - b.index || a.scope - b.scope || a.key.localeCompare(b.key));
@@ -428,7 +453,7 @@ export function blockPartStylesCss(blocks: readonly Block[], registry: Registry,
  * element are excluded by the selector. Where the style draws a border and
  * no shadow, the block's own inset outline is removed so it is not doubled.
  */
-function defaultRolePartRules(styles: readonly SiteStyle[], registry: Registry, present: ReadonlySet<string>, opts: BlockPartStylesCssOptions): string[] {
+function defaultRolePartRules(styles: readonly SiteStyle[], registry: Registry, present: ReadonlySet<string>, opts: BlockPartStylesCssOptions, surfaceColors?: SiteColors): string[] {
   if (resolveRenderVersion(opts.renderVersion) < BUTTON_ROLE_DEFAULT_RENDER_VERSION) return [];
   const byRole = new Map<string, SiteStyle>();
   for (const style of styles) if (style.role && (PART_DEFAULT_ROLES as readonly string[]).includes(style.role) && !byRole.has(style.role)) byRole.set(style.role, style);
@@ -446,7 +471,7 @@ function defaultRolePartRules(styles: readonly SiteStyle[], registry: Registry, 
         const scope = `[data-block="${type.name}"]${entry.when ?? ''}:not([data-part-${part.name}])`;
         const selector = `:where(${part.selector.split(',').map(item => `${scope} ${item.trim().replace(/\s+/g, ' ')}`).join(',')})${NOT_STYLED}:not(#\\#)`;
         if (style.base.border && !style.base.shadow) rules.push(`${selector}{box-shadow:none}`);
-        rules.push(...styleRules(style, [selector], opts.breakpoints, opts.renderVersion));
+        rules.push(...styleRules(style, [selector], opts.breakpoints, opts.renderVersion, surfaceColors));
       }
     }
   }
