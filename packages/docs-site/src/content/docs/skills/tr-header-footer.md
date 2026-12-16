@@ -48,7 +48,7 @@ one-off link list, use inline `links` instead.
    `expected_updated_at`) or `add_menu_item`: `type: "page"` with the
    `page_id` from `list_pages` for every Page, `type: "children"` with a
    label for an automatic submenu of a Page's children, `type: "terms"` with
-   `content_type` and `field` for every category of a taxonomy (render version
+   `taxonomy` (its id) for every category of a taxonomy (render version
    37; `list_taxonomies`) instead of copied category links, `type: "url"` only
    for external addresses or anchors, and `type: "heading"` for a column title
    in a wide submenu. An anchor (`/#kontakt`) needs a block with that id: set

@@ -1417,7 +1417,7 @@ Create a Page content type. Title, slug, block body, SEO and status are built in
 
 Permission: `write`
 
-Update a Page content type. Changes affect all its pages at the next publication; explicit per-page paths remain overrides. The default template must be allowed; removing templates used by saved Pages is rejected. A field that holds a taxonomy keeps it: send the field without taxonomy (or unchanged) and change terms with the taxonomy tools (configure_taxonomy, create_taxonomy_term, update_taxonomy_term).
+Update a Page content type. Changes affect all its pages at the next publication; explicit per-page paths remain overrides. The default template must be allowed; removing templates used by saved Pages is rejected. A field linked to a taxonomy keeps its link and its choices follow the terms: send the field without taxonomy (or with the same id). Link, unlink and edit terms with the taxonomy tools (create_taxonomy, link_taxonomy_field, unlink_taxonomy_field, create_taxonomy_term, update_taxonomy_term).
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -1450,127 +1450,6 @@ Delete an unused content type. Reassign or delete its pages first; the standard 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
 | `name` | path | string | yes |  |
-| `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
-
-### `read_taxonomy`
-
-`GET /api/v1/sites/{siteId}/content-types/{content_type}/taxonomies/{field}`
-
-Permission: `read`
-
-Read one taxonomy: its archive_path and its terms in order, with usage counts and each term's texts and own blocks (blocks_before, blocks_after).
-
-| Parameter | In | Type | Required | Description |
-| --- | --- | --- | --- | --- |
-| `content_type` | path | string | yes | Content type id, e.g. "news". |
-| `field` | path | string | yes | The choice field that holds the taxonomy, e.g. "category". |
-| `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
-
-### `configure_taxonomy`
-
-`PUT /api/v1/sites/{siteId}/content-types/{content_type}/taxonomies/{field}`
-
-Permission: `write`
-
-Turn a choice field (select or multiselect) into a taxonomy, or change its archive_path. Converting is explicit and lossless: every existing choice becomes a term whose id is the stored value (labels from option_labels, slugs from the labels), so no Page changes; values Pages have that are no choice are reported in unmatched_values. Use dry_run: true first to see the terms. Changing archive_path writes a 301 from every term's old archive address. archive_path must end with {term}; default /&lt;type route base&gt;/&lt;field&gt;/{term}/. Nothing converts automatically.
-
-| Parameter | In | Type | Required | Description |
-| --- | --- | --- | --- | --- |
-| `content_type` | path | string | yes | Content type id, e.g. "news". |
-| `field` | path | string | yes | The choice field that holds the taxonomy, e.g. "category". |
-| `archive_path` | body | string | no | Archive address with {term} as its last segment, e.g. "/news/{term}/". |
-| `dry_run` | body | boolean | no |  |
-| `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
-
-### `remove_taxonomy`
-
-`DELETE /api/v1/sites/{siteId}/content-types/{content_type}/taxonomies/{field}`
-
-Permission: `write`
-
-Turn a taxonomy back into a plain choice field. Its choices (term ids, labels) and every Page's value stay; archive pages, term links and terms menu items stop at the next publication.
-
-| Parameter | In | Type | Required | Description |
-| --- | --- | --- | --- | --- |
-| `content_type` | path | string | yes | Content type id, e.g. "news". |
-| `field` | path | string | yes | The choice field that holds the taxonomy, e.g. "category". |
-| `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
-
-### `create_taxonomy_term`
-
-`POST /api/v1/sites/{siteId}/content-types/{content_type}/taxonomies/{field}/terms`
-
-Permission: `write`
-
-Add a category or tag. id and slug follow the label unless given (the id never changes later). position (0-based) places it, default last. Pages then store its id in the field. blocks_before and blocks_after give the term its own content on its archive page.
-
-| Parameter | In | Type | Required | Description |
-| --- | --- | --- | --- | --- |
-| `content_type` | path | string | yes | Content type id, e.g. "news". |
-| `field` | path | string | yes | The choice field that holds the taxonomy, e.g. "category". |
-| `label` | body | string | yes |  |
-| `slug` | body | string | no | Address segment: lowercase letters, digits and hyphens. |
-| `id` | body | string | no |  |
-| `position` | body | integer | no |  |
-| `heading` | body | string \| null | no | Main heading of the archive page. Empty: the label. |
-| `intro` | body | string \| null | no | Text above the list on the archive page. A blank line starts a new paragraph. |
-| `seo_title` | body | string \| null | no | SEO title of the archive page. Empty: "&lt;list title&gt;: &lt;label&gt;". |
-| `seo_description` | body | string \| null | no | Meta description of the archive page. Empty: the intro's first paragraph. |
-| `blocks_before` | body | object[] \| null | no | Block tree (as a Page's blocks) shown on the first page of the term's archive just above the list. Replaces the whole list; null or [] clears it. Blocks without an id get one. Select values outside their options are refused (400 invalid_field_value). |
-| `blocks_after` | body | object[] \| null | no | Block tree shown on the first page of the term's archive just below the list. Same rules as blocks_before. |
-| `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
-
-### `update_taxonomy_term`
-
-`PATCH /api/v1/sites/{siteId}/content-types/{content_type}/taxonomies/{field}/terms/{term_id}`
-
-Permission: `write`
-
-Rename a term, change its address (slug) or edit its heading, intro, SEO texts or own blocks (blocks_before, blocks_after: each replaces the whole list, read_taxonomy first to keep blocks); null or "" clears a text, null or [] a block list. Pages keep the term id, so they follow. A new slug writes a 301 from the old archive address (and its numbered pages) to the new one; renaming the label alone keeps the address. Returns the redirects written.
-
-| Parameter | In | Type | Required | Description |
-| --- | --- | --- | --- | --- |
-| `content_type` | path | string | yes | Content type id, e.g. "news". |
-| `field` | path | string | yes | The choice field that holds the taxonomy, e.g. "category". |
-| `term_id` | path | string | yes |  |
-| `label` | body | string | no |  |
-| `slug` | body | string | no |  |
-| `heading` | body | string \| null | no | Main heading of the archive page. Empty: the label. |
-| `intro` | body | string \| null | no | Text above the list on the archive page. A blank line starts a new paragraph. |
-| `seo_title` | body | string \| null | no | SEO title of the archive page. Empty: "&lt;list title&gt;: &lt;label&gt;". |
-| `seo_description` | body | string \| null | no | Meta description of the archive page. Empty: the intro's first paragraph. |
-| `blocks_before` | body | object[] \| null | no | Block tree (as a Page's blocks) shown on the first page of the term's archive just above the list. Replaces the whole list; null or [] clears it. Blocks without an id get one. Select values outside their options are refused (400 invalid_field_value). |
-| `blocks_after` | body | object[] \| null | no | Block tree shown on the first page of the term's archive just below the list. Same rules as blocks_before. |
-| `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
-
-### `delete_taxonomy_term`
-
-`DELETE /api/v1/sites/{siteId}/content-types/{content_type}/taxonomies/{field}/terms/{term_id}`
-
-Permission: `write`
-
-Delete a term no Page uses. A term that saved Pages or working copies still have is refused (409 term_in_use, listing them): give those Pages another term first.
-
-| Parameter | In | Type | Required | Description |
-| --- | --- | --- | --- | --- |
-| `content_type` | path | string | yes | Content type id, e.g. "news". |
-| `field` | path | string | yes | The choice field that holds the taxonomy, e.g. "category". |
-| `term_id` | path | string | yes |  |
-| `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
-
-### `reorder_taxonomy_terms`
-
-`PUT /api/v1/sites/{siteId}/content-types/{content_type}/taxonomies/{field}/order`
-
-Permission: `write`
-
-Put the terms in this order (every term id once). Field lists, menus and category links follow it.
-
-| Parameter | In | Type | Required | Description |
-| --- | --- | --- | --- | --- |
-| `content_type` | path | string | yes | Content type id, e.g. "news". |
-| `field` | path | string | yes | The choice field that holds the taxonomy, e.g. "category". |
-| `term_ids` | body | string[] | yes |  |
 | `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
 
 ## Site: Deletion
@@ -2882,7 +2761,7 @@ Who invited, changed and removed whom on this Site, newest first (kept two years
 
 Permission: `read`
 
-List the site's menus (WordPress-style menus with locations): each with its id, name, locations, auto_add_pages, items and updated_at. Check this before building a header or footer: a new site starts with a `primary` menu (location primary, Home, auto_add_pages on) and a `footer` menu. Edit those, or create your own menus beside them with update_menu (take_locations: true gives yours their location). A menu has an id, a name, optional `locations` and a tree of `items` at most 3 levels deep (top level, submenu, and a third level that makes a wide submenu in columns). Item types: `page` (page_id; links by page id, so the label and address follow renames and moves, and an unpublished or deleted page drops out with a warning; `label` overrides the title), `url` (href and label; an external address, a path or an #anchor), `children` (page_id; lists that page's published child pages automatically: with a label they form a submenu under it, without one they sit in place) `heading` (label only, no link; a column title in a wide submenu) and `terms` (content_type and field, render version 37: every term of that taxonomy, linked to its archive page and in term order, so a category submenu follows when a term is added, renamed or reordered; with a label they form a submenu under it, without one they sit in place). Any item may set `description` (a short line in submenus), `icon` and `link_rel`. Items with `children` get a submenu. Locations: `primary` (header), `footer` and `mobile`, or another short lowercase name; one menu per location per site. A site can have any number of menus: a menu without locations is shown by its id (menu: "&lt;id&gt;"). To put your own menu in a location another menu fills (a new site's `primary` and `footer` menus fill those two), save it with take_locations: true: the location moves to your menu and the other menu keeps its items, so nothing has to be deleted first. `auto_add_pages: true` appends new top-level published pages (other than the home page) to the end automatically; from render version 31 only ordinary Pages, never records of a content type such as news posts. To show a menu, use a `core/navigation_links` block with data { source: "menu", menu: "location:primary" } (or a menu id) and optionally `submenus`: auto (dropdown in a row, accordion in a column and the mobile drawer), dropdown, accordion, expanded or none. It needs render version 15 (read_site_settings → render.version; raise it with tr-upgrade-rendering).
+List the site's menus (WordPress-style menus with locations): each with its id, name, locations, auto_add_pages, items and updated_at. Check this before building a header or footer: a new site starts with a `primary` menu (location primary, Home, auto_add_pages on) and a `footer` menu. Edit those, or create your own menus beside them with update_menu (take_locations: true gives yours their location). A menu has an id, a name, optional `locations` and a tree of `items` at most 3 levels deep (top level, submenu, and a third level that makes a wide submenu in columns). Item types: `page` (page_id; links by page id, so the label and address follow renames and moves, and an unpublished or deleted page drops out with a warning; `label` overrides the title), `url` (href and label; an external address, a path or an #anchor), `children` (page_id; lists that page's published child pages automatically: with a label they form a submenu under it, without one they sit in place) `heading` (label only, no link; a column title in a wide submenu) and `terms` (taxonomy: a taxonomy id, render version 37: every term of that taxonomy, linked to its archive page and in term order, so a category submenu follows when a term is added, renamed or reordered; with a label they form a submenu under it, without one they sit in place). Any item may set `description` (a short line in submenus), `icon` and `link_rel`. Items with `children` get a submenu. Locations: `primary` (header), `footer` and `mobile`, or another short lowercase name; one menu per location per site. A site can have any number of menus: a menu without locations is shown by its id (menu: "&lt;id&gt;"). To put your own menu in a location another menu fills (a new site's `primary` and `footer` menus fill those two), save it with take_locations: true: the location moves to your menu and the other menu keeps its items, so nothing has to be deleted first. `auto_add_pages: true` appends new top-level published pages (other than the home page) to the end automatically; from render version 31 only ordinary Pages, never records of a content type such as news posts. To show a menu, use a `core/navigation_links` block with data { source: "menu", menu: "location:primary" } (or a menu id) and optionally `submenus`: auto (dropdown in a row, accordion in a column and the mobile drawer), dropdown, accordion, expanded or none. It needs render version 15 (read_site_settings → render.version; raise it with tr-upgrade-rendering).
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -2907,7 +2786,7 @@ Read one menu with its whole item tree and updated_at. Pass that updated_at as e
 
 Permission: `write`
 
-Create a menu or replace a whole menu (name, locations, auto_add_pages and the full item tree). Your own menu in the header of a new site, without deleting its starter menu: { name: "Huvudmeny", locations: ["primary"], take_locations: true, items: [...] } creates it and moves the primary location to it. To change an existing menu: read_menu, edit the tree, and send it back with expected_updated_at set to the updated_at you read; a save by someone else in between returns 409. Without menu_id, or with a menu_id that does not exist yet, the menu is created. Every save is validated as a whole and keeps the previous menu as a revision; an invalid menu returns `errors` with the path of each problem (for example items[0].href). Link pages with type "page" and their page_id (from list_pages), not with url items, so renames follow; use a "children" item for an automatic submenu of a page's child pages. Menus are saved directly (no working copy) and reach the live site with the next publication. To add one item, add_menu_item is simpler. A menu has an id, a name, optional `locations` and a tree of `items` at most 3 levels deep (top level, submenu, and a third level that makes a wide submenu in columns). Item types: `page` (page_id; links by page id, so the label and address follow renames and moves, and an unpublished or deleted page drops out with a warning; `label` overrides the title), `url` (href and label; an external address, a path or an #anchor), `children` (page_id; lists that page's published child pages automatically: with a label they form a submenu under it, without one they sit in place) `heading` (label only, no link; a column title in a wide submenu) and `terms` (content_type and field, render version 37: every term of that taxonomy, linked to its archive page and in term order, so a category submenu follows when a term is added, renamed or reordered; with a label they form a submenu under it, without one they sit in place). Any item may set `description` (a short line in submenus), `icon` and `link_rel`. Items with `children` get a submenu. Locations: `primary` (header), `footer` and `mobile`, or another short lowercase name; one menu per location per site. A site can have any number of menus: a menu without locations is shown by its id (menu: "&lt;id&gt;"). To put your own menu in a location another menu fills (a new site's `primary` and `footer` menus fill those two), save it with take_locations: true: the location moves to your menu and the other menu keeps its items, so nothing has to be deleted first. `auto_add_pages: true` appends new top-level published pages (other than the home page) to the end automatically; from render version 31 only ordinary Pages, never records of a content type such as news posts. To show a menu, use a `core/navigation_links` block with data { source: "menu", menu: "location:primary" } (or a menu id) and optionally `submenus`: auto (dropdown in a row, accordion in a column and the mobile drawer), dropdown, accordion, expanded or none. It needs render version 15 (read_site_settings → render.version; raise it with tr-upgrade-rendering).
+Create a menu or replace a whole menu (name, locations, auto_add_pages and the full item tree). Your own menu in the header of a new site, without deleting its starter menu: { name: "Huvudmeny", locations: ["primary"], take_locations: true, items: [...] } creates it and moves the primary location to it. To change an existing menu: read_menu, edit the tree, and send it back with expected_updated_at set to the updated_at you read; a save by someone else in between returns 409. Without menu_id, or with a menu_id that does not exist yet, the menu is created. Every save is validated as a whole and keeps the previous menu as a revision; an invalid menu returns `errors` with the path of each problem (for example items[0].href). Link pages with type "page" and their page_id (from list_pages), not with url items, so renames follow; use a "children" item for an automatic submenu of a page's child pages. Menus are saved directly (no working copy) and reach the live site with the next publication. To add one item, add_menu_item is simpler. A menu has an id, a name, optional `locations` and a tree of `items` at most 3 levels deep (top level, submenu, and a third level that makes a wide submenu in columns). Item types: `page` (page_id; links by page id, so the label and address follow renames and moves, and an unpublished or deleted page drops out with a warning; `label` overrides the title), `url` (href and label; an external address, a path or an #anchor), `children` (page_id; lists that page's published child pages automatically: with a label they form a submenu under it, without one they sit in place) `heading` (label only, no link; a column title in a wide submenu) and `terms` (taxonomy: a taxonomy id, render version 37: every term of that taxonomy, linked to its archive page and in term order, so a category submenu follows when a term is added, renamed or reordered; with a label they form a submenu under it, without one they sit in place). Any item may set `description` (a short line in submenus), `icon` and `link_rel`. Items with `children` get a submenu. Locations: `primary` (header), `footer` and `mobile`, or another short lowercase name; one menu per location per site. A site can have any number of menus: a menu without locations is shown by its id (menu: "&lt;id&gt;"). To put your own menu in a location another menu fills (a new site's `primary` and `footer` menus fill those two), save it with take_locations: true: the location moves to your menu and the other menu keeps its items, so nothing has to be deleted first. `auto_add_pages: true` appends new top-level published pages (other than the home page) to the end automatically; from render version 31 only ordinary Pages, never records of a content type such as news posts. To show a menu, use a `core/navigation_links` block with data { source: "menu", menu: "location:primary" } (or a menu id) and optionally `submenus`: auto (dropdown in a row, accordion in a column and the mobile drawer), dropdown, accordion, expanded or none. It needs render version 15 (read_site_settings → render.version; raise it with tr-upgrade-rendering).
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -2926,7 +2805,7 @@ Create a menu or replace a whole menu (name, locations, auto_add_pages and the f
 
 Permission: `write`
 
-Append one item to a menu, at the top level or under a parent item (parent_item_id), and save it. Reads the menu and saves it with its updated_at, so a concurrent save is refused with 409 rather than lost. Example: { menu_id: "primary", item: { type: "page", page_id: "about" } } or a submenu entry { menu_id: "primary", parent_item_id: "services", item: { type: "url", href: "https://shop.example.com", label: "Shop" } }. Use type "page" with a page_id (it follows renames), "children" for the page's child pages as an automatic submenu, "terms" with content_type and field for every category of a taxonomy (render version 37; list_taxonomies), "url" for other addresses and "heading" for a column title. Menus are at most 3 levels deep. Returns the saved menu and the new item's id. To restructure or remove items, use read_menu and update_menu.
+Append one item to a menu, at the top level or under a parent item (parent_item_id), and save it. Reads the menu and saves it with its updated_at, so a concurrent save is refused with 409 rather than lost. Example: { menu_id: "primary", item: { type: "page", page_id: "about" } } or a submenu entry { menu_id: "primary", parent_item_id: "services", item: { type: "url", href: "https://shop.example.com", label: "Shop" } }. Use type "page" with a page_id (it follows renames), "children" for the page's child pages as an automatic submenu, "terms" with a taxonomy id for every category of a taxonomy (render version 37; list_taxonomies), "url" for other addresses and "heading" for a column title. Menus are at most 3 levels deep. Returns the saved menu and the new item's id. To restructure or remove items, use read_menu and update_menu.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -5205,11 +5084,176 @@ Add the standard styles the site is missing (body, H1–H6, link, lead, eyebrow,
 
 Permission: `read`
 
-List the site's taxonomies (categories and tags), optionally of one content type, with their terms in order and how many Pages (saved or in a working copy) use each term. Terms' own blocks are left out; read_taxonomy returns them. A taxonomy is a choice field (select for one category, multiselect for tags) of a content type whose choices are terms with a stable `id`, a `label`, a `slug` and optional `heading`, `intro`, `seo_title` and `seo_description`. Pages store term ids in the field, so renaming a term or changing its slug changes no Page: field lists, menus and archive pages follow at the next publication. Each term has an archive page at the taxonomy's `archive_path` (such as /news/{term}/), with /page/N/ pages, titled by its heading and showing its intro; it is generated by the list of the content type's Pages (core/page_list or a repeater of Pages) whose `category_field` names the field, in that list Page's layout. A term may also carry its own content blocks, `blocks_before` and `blocks_after` (block trees as a Page's `blocks`), shown on the first page of its archive just above and below that list; the list Page's layout stays shared. A Page field list (core/field_list) links each term to its archive page by itself (no item_links needed), and a menu item { type: "terms", content_type, field } lists every term. Needs render version 37. Use this instead of a hand-made select field with copied link lists, submenus and category pages.
+List the site's taxonomies (categories and tags), or those a content type links, with the linked fields, the terms in order and how many Pages (saved or in a working copy, of every linked content type) use each term. Terms' own blocks are left out; read_taxonomy returns them. A taxonomy is a site-level list of terms with an `id` (never changes), a `label` and an `archive_path` (such as /topics/{term}/). Each term has a stable `id`, a `label`, a `slug` and optional `heading`, `intro`, `seo_title` and `seo_description`. Choice fields of any number of content types link to it (`taxonomy: "<id>"` on a select for one term per Page, a multiselect for tags), one field per content type; their choices then mirror the terms by themselves. Pages store term ids, so renaming a term or changing its slug changes no Page: field lists, menus and archive pages follow at the next publication. Each term has an archive page at the taxonomy's archive_path, with /page/N/ pages, titled by its heading and showing its intro on the first page; it is generated by a list (core/page_list or a repeater of Pages) whose `category_field` names the linked field of its content_type, in that list Page's layout. A list over several content types (`content_types`) shows every listed type's Pages that have the term, merged and sorted together. A term may also carry its own content blocks, `blocks_before` and `blocks_after` (block trees as a Page's `blocks`), shown on the first page of its archive just above and below that list. A Page field list (core/field_list) links each term to its archive page by itself, and a menu item { type: "terms", taxonomy: "&lt;id&gt;" } lists every term. Needs render version 37. Use this instead of hand-made select fields with copied link lists, submenus and category pages.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
-| `content_type` | query | string | no |  |
+| `content_type` | query | string | no | Only the taxonomies this content type links. |
+| `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
+
+### `read_taxonomy`
+
+`GET /api/v1/sites/{siteId}/taxonomies/{taxonomy}`
+
+Permission: `read`
+
+Read one taxonomy: its label, archive_path, linked fields and terms in order, with usage counts and each term's texts and own blocks (blocks_before, blocks_after).
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `taxonomy` | path | string | yes | Taxonomy id, e.g. "topics" (list_taxonomies). |
+| `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
+
+### `create_taxonomy`
+
+`POST /api/v1/sites/{siteId}/taxonomies`
+
+Permission: `write`
+
+Create a taxonomy: empty (give label, then add terms), or converted from a choice field (give content_type and field). Converting is explicit and lossless: every choice becomes a term whose id is the stored value (labels from option_labels, slugs from the labels), so no Page changes, and the field is linked; values Pages have that are no choice are reported in unmatched_values. Use dry_run: true first to see the terms. id follows the label unless given. archive_path must end with {term}; default /&lt;label&gt;/{term}/, or /&lt;type route base&gt;/&lt;field&gt;/{term}/ when converting. To share an existing taxonomy with another content type use link_taxonomy_field instead.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `label` | body | string | no | Name, e.g. "Topics". Required unless converting (default: the field's label). |
+| `id` | body | string | no | Lowercase letters, digits, - and _, starting with a letter. |
+| `archive_path` | body | string | no | Archive address with {term} as its last segment, e.g. "/topics/{term}/". Unique per taxonomy. |
+| `content_type` | body | string | no | Convert this content type's choice field (with field). |
+| `field` | body | string | no |  |
+| `dry_run` | body | boolean | no |  |
+| `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
+
+### `configure_taxonomy`
+
+`PATCH /api/v1/sites/{siteId}/taxonomies/{taxonomy}`
+
+Permission: `write`
+
+Rename a taxonomy (label) or change its archive_path. A new archive_path writes one 301 from every term's old archive address (and its numbered pages), whichever content types use the terms; a redirect someone wrote for an old address is kept. dry_run: true changes nothing. The id never changes.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `taxonomy` | path | string | yes | Taxonomy id, e.g. "topics" (list_taxonomies). |
+| `label` | body | string | no |  |
+| `archive_path` | body | string | no | Archive address with {term} as its last segment, e.g. "/topics/{term}/". Unique per taxonomy. |
+| `dry_run` | body | boolean | no |  |
+| `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
+
+### `remove_taxonomy`
+
+`DELETE /api/v1/sites/{siteId}/taxonomies/{taxonomy}`
+
+Permission: `write`
+
+Delete a taxonomy. Refused while fields link it (409 taxonomy_linked: unlink_taxonomy_field them first; their choices and every Page's value stay) or a menu lists its terms (409 taxonomy_in_menu).
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `taxonomy` | path | string | yes | Taxonomy id, e.g. "topics" (list_taxonomies). |
+| `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
+
+### `link_taxonomy_field`
+
+`PUT /api/v1/sites/{siteId}/taxonomies/{taxonomy}/fields/{content_type}/{field}`
+
+Permission: `write`
+
+Link a content type's choice field (select or multiselect) to an existing taxonomy, so several content types share its terms and archive pages. Each value the field has (its choices and what its Pages store) maps to a term by id, else by label, else by slug; Pages (saved and working copies) storing a value matched by label or slug are rewritten to the term id. Values without a term are reported in unmatched_values (Pages keep them, but they get no archive page) unless add_missing_terms: true makes them terms. The field's choices then mirror the terms. Use dry_run: true first: it reports matches, unmatched_values and rewritten_pages without changing anything. A content type links a taxonomy from one field.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `taxonomy` | path | string | yes | Taxonomy id, e.g. "topics" (list_taxonomies). |
+| `content_type` | path | string | yes | Content type id, e.g. "news". |
+| `field` | path | string | yes | Its choice field (select or multiselect), e.g. "category". |
+| `dry_run` | body | boolean | no |  |
+| `add_missing_terms` | body | boolean | no | Add every unmatched value as a term (the value is its id). |
+| `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
+
+### `unlink_taxonomy_field`
+
+`DELETE /api/v1/sites/{siteId}/taxonomies/{taxonomy}/fields/{content_type}/{field}`
+
+Permission: `write`
+
+Unlink a field from its taxonomy: it becomes a plain choice field with the terms as its choices, and every Page keeps its value; its Pages leave the archive pages, term links and counts at the next publication. Refused (409 taxonomy_archive_host) while a list Page makes the taxonomy's archive pages through this field: change that list first.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `taxonomy` | path | string | yes | Taxonomy id, e.g. "topics" (list_taxonomies). |
+| `content_type` | path | string | yes | Content type id, e.g. "news". |
+| `field` | path | string | yes | Its choice field (select or multiselect), e.g. "category". |
+| `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
+
+### `create_taxonomy_term`
+
+`POST /api/v1/sites/{siteId}/taxonomies/{taxonomy}/terms`
+
+Permission: `write`
+
+Add a category or tag. id and slug follow the label unless given (the id never changes later). position (0-based) places it, default last. Pages then store its id in every linked field. blocks_before and blocks_after give the term its own content on its archive page.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `taxonomy` | path | string | yes | Taxonomy id, e.g. "topics" (list_taxonomies). |
+| `label` | body | string | yes |  |
+| `slug` | body | string | no | Address segment: lowercase letters, digits and hyphens. |
+| `id` | body | string | no |  |
+| `position` | body | integer | no |  |
+| `heading` | body | string \| null | no | Main heading of the archive page. Empty: the label. |
+| `intro` | body | string \| null | no | Text above the list on the first archive page. A blank line starts a new paragraph. |
+| `seo_title` | body | string \| null | no | SEO title of the archive page. Empty: "&lt;list title&gt;: &lt;label&gt;". |
+| `seo_description` | body | string \| null | no | Meta description of the archive page. Empty: the intro's first paragraph. |
+| `blocks_before` | body | object[] \| null | no | Block tree (as a Page's blocks) shown on the first page of the term's archive just above the list. Replaces the whole list; null or [] clears it. Blocks without an id get one. Select values outside their options are refused (400 invalid_field_value). |
+| `blocks_after` | body | object[] \| null | no | Block tree shown on the first page of the term's archive just below the list. Same rules as blocks_before. |
+| `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
+
+### `update_taxonomy_term`
+
+`PATCH /api/v1/sites/{siteId}/taxonomies/{taxonomy}/terms/{term_id}`
+
+Permission: `write`
+
+Rename a term, change its address (slug) or edit its heading, intro, SEO texts or own blocks (blocks_before, blocks_after: each replaces the whole list, read_taxonomy first to keep blocks); null or "" clears a text, null or [] a block list. Pages keep the term id, so they follow. A new slug writes one 301 from the old archive address (and its numbered pages) to the new one, whichever content types use the term; renaming the label alone keeps the address. Returns the redirects written.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `taxonomy` | path | string | yes | Taxonomy id, e.g. "topics" (list_taxonomies). |
+| `term_id` | path | string | yes |  |
+| `label` | body | string | no |  |
+| `slug` | body | string | no |  |
+| `heading` | body | string \| null | no | Main heading of the archive page. Empty: the label. |
+| `intro` | body | string \| null | no | Text above the list on the first archive page. A blank line starts a new paragraph. |
+| `seo_title` | body | string \| null | no | SEO title of the archive page. Empty: "&lt;list title&gt;: &lt;label&gt;". |
+| `seo_description` | body | string \| null | no | Meta description of the archive page. Empty: the intro's first paragraph. |
+| `blocks_before` | body | object[] \| null | no | Block tree (as a Page's blocks) shown on the first page of the term's archive just above the list. Replaces the whole list; null or [] clears it. Blocks without an id get one. Select values outside their options are refused (400 invalid_field_value). |
+| `blocks_after` | body | object[] \| null | no | Block tree shown on the first page of the term's archive just below the list. Same rules as blocks_before. |
+| `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
+
+### `delete_taxonomy_term`
+
+`DELETE /api/v1/sites/{siteId}/taxonomies/{taxonomy}/terms/{term_id}`
+
+Permission: `write`
+
+Delete a term no Page uses. A term that saved Pages or working copies of any linked content type still have is refused (409 term_in_use, listing them): give those Pages another term first. Its archive address (and numbered pages) then redirects (301) to the list Page that made the archive pages, or to the archive root when a Page has that address; the result reports the redirects.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `taxonomy` | path | string | yes | Taxonomy id, e.g. "topics" (list_taxonomies). |
+| `term_id` | path | string | yes |  |
+| `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
+
+### `reorder_taxonomy_terms`
+
+`PUT /api/v1/sites/{siteId}/taxonomies/{taxonomy}/order`
+
+Permission: `write`
+
+Put the terms in this order (every term id once). Field lists, menus and category links follow it.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `taxonomy` | path | string | yes | Taxonomy id, e.g. "topics" (list_taxonomies). |
+| `term_ids` | body | string[] | yes |  |
 | `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
 
 ## Site: Transfer
