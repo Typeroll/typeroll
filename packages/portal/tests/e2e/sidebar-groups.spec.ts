@@ -13,7 +13,7 @@ const DARK_AMBER = 'rgb(180, 83, 9)';
 test('a site\'s navigation has Content, Design and Website groups, keeps every link and fades where it goes on', async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await gotoReady(page, `${site}/pages`);
-  expect(await linkNames(page, 'Content')).toEqual(['Pages', 'Media', 'Forms', 'Menus', 'Site fields', 'Snippets', 'Workflows']);
+  expect(await linkNames(page, 'Content')).toEqual(['Pages', 'Media', 'Forms', 'Menus', 'Categories and tags', 'Site fields', 'Snippets', 'Workflows']);
   expect((await linkNames(page, 'Design')).slice(0, 6)).toEqual(['Page templates', 'Global blocks', 'Block types', 'Fonts', 'Styles', 'Packages']);
   expect((await linkNames(page, 'Website')).slice(0, 5)).toEqual(['Site settings', 'Publishing', 'Notebook', 'Redirects', 'Migration']);
   await expect(nav(page).getByRole('link', { name: 'Overview', exact: true })).toHaveAttribute('href', site);
@@ -24,7 +24,7 @@ test('a site\'s navigation has Content, Design and Website groups, keeps every l
 
   // Every link of the former flat list is still there.
   const hrefs = await nav(page).getByRole('link').evaluateAll(links => links.map(link => link.getAttribute('href')));
-  for (const path of ['', '/pages', '/forms', '/partials', '/menus', '/site-fields', '/snippets', '/fonts', '/styles', '/blocks', '/templates', '/packages', '/media', '/notebook', '/redirects', '/migration', '/workflows', '/settings', '/settings/extensions']) {
+  for (const path of ['', '/pages', '/forms', '/partials', '/menus', '/taxonomies', '/site-fields', '/snippets', '/fonts', '/styles', '/blocks', '/templates', '/packages', '/media', '/notebook', '/redirects', '/migration', '/workflows', '/settings', '/settings/extensions']) {
     expect(hrefs, path).toContain(`${site}${path}`);
   }
   for (const href of ['/app/settings', '/app/settings/members', '/app/settings/ai-connections', '/app/settings/api-keys', '/app/developer']) expect(hrefs).toContain(href);
