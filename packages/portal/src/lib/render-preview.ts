@@ -50,6 +50,7 @@ import {
   categoryCurrent,
   categoryPageMetadata,
   categoryTermBlocks,
+  categoryUrl,
   categoryValues,
   planCategoryRoutes,
   termArchiveRoute,
@@ -331,7 +332,10 @@ async function renderPreviewDocument(
     const type = contentTypes.find(type => type.id === (candidate.content_type ?? 'page')) ?? DEFAULT_CONTENT_TYPE;
     return resolveContentPage(candidate, type) ?? candidate;
   });
-  const breadcrumbs = pageBreadcrumbs(page, breadcrumbPages, settings.trailing_slash ?? 'always', contentType);
+  // The address being previewed when it is not the page's own (a term archive
+  // or a numbered page): the static build's canonical is the route's pathname.
+  let routePathname: string | undefined;
+  let breadcrumbs = pageBreadcrumbs(page, breadcrumbPages, settings.trailing_slash ?? 'always', contentType);
   // The page's identity, as [...slug].astro builds it: <body data-route> and
   // the route its blocks' route_overrides apply on come from the same input.
   // A numbered page exists only for a block-mode page with a paginated list (checked below).
@@ -429,7 +433,11 @@ async function renderPreviewDocument(
       const metadata = categoryPageMetadata(page, renderCtx.category);
       // As published: the term's own address is canonical, and an empty term is noindex (site-template routes.ts).
       page = { ...page, ...metadata, ...(rendersArchivePageSeo(renderVersion) ? { canonical_url: undefined, ...(route.count === 0 ? { noindex: true } : {}) } : {}) };
-      renderCtx.page = { ...renderCtx.page, ...metadata };
+      // As published: the list Page's trail, then the term as the current item.
+      breadcrumbs = [...breadcrumbs.map(crumb => ({ ...crumb, current: false })),
+        { label: route.label, href: categoryUrl(settingsOfList, renderCtx.category.listing_url, route.slug, 1, settings.trailing_slash ?? 'always'), current: true }];
+      renderCtx.page = { ...renderCtx.page, ...metadata, breadcrumbs };
+      routePathname = categoryUrl(settingsOfList, renderCtx.category.listing_url, route.slug, term.page, settings.trailing_slash ?? 'always');
     }
     // A numbered page exists when the build plans it (site-template routes.ts):
     // the page's paginated list, also one inside a custom block type from
@@ -443,6 +451,7 @@ async function renderPreviewDocument(
         filter_field: listing.filter_field, filter_value: listing.filter_value, filter_values: listing.filter_values,
       }).length : 0;
       if (!listing || pageNum > Math.ceil(total / listing.per_page)) return null;
+      routePathname = applyTrailingSlash(`/${[pagePathSegment(page), 'page', String(pageNum)].filter(Boolean).join('/')}`, settings.trailing_slash ?? 'always');
     }
     // Normalize before deriving the outline so demoted headings retain TOC links.
     renderCtx.page = { ...renderCtx.page, ...pageBodyContext(normalizePageH1s(sanitizeBody(renderBlocks(pageBlocks, {
@@ -566,7 +575,7 @@ async function renderPreviewDocument(
     bodyAttributes: pageIdentityAttributes(identityInput),
     seoHead: (() => {
       if (!seoBase) return '';
-      const pathname = applyTrailingSlash('/' + pagePathSegment(page), settings.trailing_slash ?? 'always');
+      const pathname = routePathname ?? applyTrailingSlash('/' + pagePathSegment(page), settings.trailing_slash ?? 'always');
       const canonical = page.canonical_url || new URL(pathname, seoBase).href;
       const social = socialMetadata(page, settings, contentType, new URL(pathname, seoBase).href);
       const tags = Object.entries({ 'og:type': social.type, 'og:title': social.title, 'og:description': social.description, 'og:locale': social.locale,

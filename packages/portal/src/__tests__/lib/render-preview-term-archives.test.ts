@@ -34,12 +34,12 @@ async function setup(renderVersion: number): Promise<void> {
     });
   }
   await store.setDoc(paths.page(ORG, SITE, 'news', MAIN_VERSION_ID), { title: 'News', slug: 'news', content_mode: 'blocks', status: 'published', created_at: now, updated_at: now,
-    blocks: [{ id: 'list', type: 'core/page_list', data: { content_type: 'news', sort_by: 'date_published', sort_order: 'asc', paginate: 2, category_field: 'category' } }] });
+    blocks: [{ id: 'crumbs', type: 'template/page_breadcrumbs', data: {} }, { id: 'list', type: 'core/page_list', data: { content_type: 'news', sort_by: 'date_published', sort_order: 'asc', paginate: 2, category_field: 'category' } }] });
 }
 
 const render = async (slug: string) => {
   const { renderPreviewBySlug } = await import('../../lib/render-preview');
-  return renderPreviewBySlug(ORG, SITE, slug.split('/'), MAIN_VERSION_ID, {});
+  return renderPreviewBySlug(ORG, SITE, slug.split('/'), MAIN_VERSION_ID, { liveBase: 'https://example.test' });
 };
 
 describe('preview of term archive pages', () => {
@@ -51,6 +51,8 @@ describe('preview of term archive pages', () => {
     const above = sport.indexOf('Above the sport list'), below = sport.indexOf('Below the sport list');
     expect(above).toBeGreaterThan(0);
     expect(above).toBeLessThan(sport.indexOf('Story 1'));
+    // As published: the list Page's trail, then the term as the current item.
+    expect(sport).toMatch(/<li><a href="[^"]*\/news\/">News<\/a><\/li><li><span aria-current="page">Sport<\/span><\/li><\/ol>/);
     expect(below).toBeGreaterThan(sport.indexOf('Story 2'));
     const second = (await render('news/sport/page/2'))!;
     expect(second).toContain('Story 3');
@@ -58,6 +60,10 @@ describe('preview of term archive pages', () => {
     // As published: a numbered page has its own title and no meta description.
     expect(second).toMatch(/<title>News: Sport – Page 2/);
     expect(second).not.toContain('<meta name="description"');
+    // Each archive page is its own canonical address, as the build's route pathname.
+    expect(sport).toContain('<link rel="canonical" href="https://example.test/news/sport/" />');
+    expect(second).toContain('<link rel="canonical" href="https://example.test/news/sport/page/2/" />');
+    expect((await render('news/page/2'))!).toContain('<link rel="canonical" href="https://example.test/news/page/2/" />');
     expect(sport).toContain('<meta name="description"');
     expect(await render('news/sport/page/3')).toBeNull();
     const news = (await render('news'))!;
