@@ -167,7 +167,7 @@ describe('url_parity in chunks', () => {
       const { queue, engine } = setup();
       let started!: () => void, finish!: () => void;
       const begun = new Promise<void>((resolve) => { started = resolve; });
-      const slow: WorkflowDef = { ...urlParityWorkflow, steps: [{ name: 'slow', run: async () => { started(); await new Promise<void>((resolve) => { finish = resolve; }); return {}; } }] };
+      const slow: WorkflowDef = { ...urlParityWorkflow, steps: [{ name: 'slow', label: 'Slow step', run: async () => { started(); await new Promise<void>((resolve) => { finish = resolve; }); return {}; } }] };
       const id = await engine.create({ orgId: ORG, siteId: SITE, def: slow, triggeredBy: 'manual', createdBy: 'person' });
       await engine.start(ORG, id, slow);
       const ref = queue.refs.shift()!;

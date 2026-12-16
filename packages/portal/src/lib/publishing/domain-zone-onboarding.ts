@@ -1,3 +1,4 @@
+import { RENEWED_LEASE_MS, renewWhileRunning } from '../runtime/lease-renewal';
 import { randomUUID } from 'node:crypto';
 import { Resolver } from 'node:dns/promises';
 import { paths } from '@typeroll/shared';
@@ -75,10 +76,12 @@ export async function onboardDomainZone(org: string, site: string, input: Record
     if (!plan || plan.revision !== input.plan_revision || plan.zone_id !== zone.id || plan.account_id !== account || plan.connection_revision !== connection.revision || plan.expires_at < Date.now()) throw new ConnectionError('Review a fresh DNS plan before applying it.', 409, 'dns_plan_stale');
     if (input.confirm_inventory !== true || plan.conflicts.length || !plan.records.length && !plan.existing.length) throw new ConnectionError('Confirm the complete DNS inventory and resolve conflicting records before applying.', 409, 'dns_inventory_review_required');
     const lease = randomUUID();
-    if (!await getStore().compareAndUpdateDoc<any>(path, value => value.revision === plan.revision && (!value.lease_until || value.lease_until < Date.now()), { lease, lease_until: Date.now() + 300000 })) throw new ConnectionError('This DNS plan is already being applied. Refresh its status.', 409, 'dns_plan_busy');
+    if (!await getStore().compareAndUpdateDoc<any>(path, value => value.revision === plan.revision && (!value.lease_until || value.lease_until < Date.now()), { lease, lease_until: Date.now() + RENEWED_LEASE_MS })) throw new ConnectionError('This DNS plan is already being applied. Refresh its status.', 409, 'dns_plan_busy');
+    // Renewed while records are applied, also during one slow provider call; an interrupted apply frees the plan within a lease.
+    const stopRenewing = renewWhileRunning(async () => !!await getStore().compareAndUpdateDoc<any>(path, value => value.lease === lease && value.lease_until > Date.now(), { lease_until: Date.now() + RENEWED_LEASE_MS }));
     try {
       for (const record of plan.records) {
-        if (!await getStore().compareAndUpdateDoc<any>(path, value => value.lease === lease && value.lease_until > Date.now(), { lease_until: Date.now() + 300000 })) throw new ConnectionError('DNS plan ownership changed. Refresh before continuing.', 409, 'dns_plan_busy');
+        if (!await getStore().compareAndUpdateDoc<any>(path, value => value.lease === lease && value.lease_until > Date.now(), { lease_until: Date.now() + RENEWED_LEASE_MS })) throw new ConnectionError('DNS plan ownership changed. Refresh before continuing.', 409, 'dns_plan_busy');
         const current = await listCurrent();
         if (current.some((item: any) => identity(item) === identity(record) && item.proxied === true)) throw new ConnectionError('An existing record is proxied. Review a new plan; onboarding never changes existing records.', 409, 'dns_revision_conflict');
         if (current.some((item: any) => identity(item) === identity(record) && item.proxied !== true)) continue;
@@ -87,7 +90,10 @@ export async function onboardDomainZone(org: string, site: string, input: Record
       }
       await getStore().updateDoc(path, { state: 'applied' });
       return { state: 'applied', zone, next_action: 'change_nameservers', message: `DNS-only records copied. At your domain registrar, replace the nameservers with ${(zone.name_servers ?? []).join(', ')}. Then return here and refresh checks. Typeroll has not changed your registrar or enabled proxying.` };
-    } finally { await getStore().compareAndUpdateDoc<any>(path, value => value.lease === lease, { lease: null, lease_until: 0 }); }
+    } finally {
+      await stopRenewing();
+      await getStore().compareAndUpdateDoc<any>(path, value => value.lease === lease, { lease: null, lease_until: 0 });
+    }
   }
   throw new ConnectionError('Choose create_zone, scan_dns, review_dns or apply_dns.', 400);
 }
