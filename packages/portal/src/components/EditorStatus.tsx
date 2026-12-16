@@ -24,6 +24,7 @@ import { startPublication } from './startPublication';
 import { customerDeployError, customerPhase, customerQueueNotice, customerVerificationNotice } from '../lib/publishing/customer-messages';
 import { DeployErrorView, VerificationNoticeView } from './DeployErrorView';
 import { DEPLOY_JOB_EVENT } from './DeployHistory';
+import { UPLOAD_MISMATCH_TEXT, UPLOAD_RETRY_TEXT, uploadMismatch, uploadRecoveryText, uploadedPartsText, useUploadRetry } from './useUploadRetry';
 
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 export type PublishStatus = 'draft' | 'review' | 'unlisted' | 'published' | string;
@@ -101,7 +102,10 @@ interface DeployButtonProps {
 export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgress, staticPreview = false }: DeployButtonProps) {
   const { setup, error: setupError, refresh } = usePublishingReadiness(siteId);
   const [err, setErr] = useState<string | null>(null);
-  const { job, setJob, watch } = useDeployProgress(siteId, setErr, onDeployed);
+  const { job, setJob, watch, canPublish } = useDeployProgress(siteId, setErr, onDeployed);
+  // Retry upload needs `publish`, like every publication; hidden until the server says this person holds it.
+  const upload = useUploadRetry(siteId, job, setJob, watch, setErr);
+  const uploadRetry = upload.available && canPublish === true;
 
   useEffect(() => { onProgress?.(job); }, [job, onProgress]);
   // Recent deploys on the same page follows the publication this button watches.
@@ -163,6 +167,7 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
     return 'Rebuild…';
   })();
   const notice = busy ? customerVerificationNotice(job, siteId) : null;
+  const uploadRecovery = uploadRecoveryText(job);
   const queued = busy ? customerQueueNotice(job) : null;
 
   return (
@@ -178,14 +183,28 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
           {!busy && setup?.ready !== true ? (setup ? 'Publishing setup required' : 'Checking setup…') : label}
         </button>
         {canRetryVerification(job) && <button type="button" className="btn btn--secondary btn--sm" onClick={() => retryVerification()} title="Check the same published files again. No rebuild, upload or DNS change.">Retry verification</button>}
+        {uploadRetry && <button type="button" className="btn btn--sm" onClick={() => void upload.retry()} title="Upload the same built site again. Nothing is rebuilt.">Retry upload</button>}
       </div>
       <div className="deploy-control__details">
         {notice && <VerificationNoticeView notice={notice} className="text-sm" />}
         {queued && <span role="status" className="text-sm">{queued}</span>}
         {job?.render_report && <span role="status" className="text-sm">{job.render_report.rendered} pages rebuilt · {job.render_report.reused} reused</span>}
         {job?.phase === 'distributing' && <span role="status" className="text-sm">Distributing… The link will appear automatically when ready.</span>}
+        {busy && uploadRecovery && <span role="status" className="text-sm">{uploadRecovery}</span>}
         <PublishingRequirements setup={setup} error={setupError} retry={() => { void refresh(); }} />
-        {err && setup?.ready && (verificationFailed ? (
+        {upload.refusal && setup?.ready && (
+          <div className="deploy-error text-sm" role="alert">
+            <p>{upload.refusal}</p>
+            {canPublish && <p><button type="button" className="btn btn--secondary btn--sm" onClick={go}>Publish again</button></p>}
+          </div>
+        )}
+        {err && setup?.ready && !upload.refusal && (uploadRetry || uploadMismatch(job) ? (
+          <div className="deploy-error text-sm" role="alert">
+            <p>{uploadRetry ? UPLOAD_RETRY_TEXT : UPLOAD_MISMATCH_TEXT}</p>
+            {uploadRetry && uploadedPartsText(job) && <p className="muted">{uploadedPartsText(job)}</p>}
+            <details><summary>Technical details</summary><p>{err}</p></details>
+          </div>
+        ) : verificationFailed ? (
           <div className="deploy-error text-sm" role="alert">
             <p>The files have been published, but the final checks have not passed. Retry verification without rebuilding.</p>
             <details><summary>Technical details</summary><p>{err}</p></details>

@@ -25,6 +25,7 @@ import { cacheSummary, forecastSummary } from '../lib/publishing/cache-summary';
 import { startPublication } from './startPublication';
 import { customerDeployError, customerDeployWarnings, customerPhase, customerPlanNote, customerQueueNotice, customerVerificationNotice } from '../lib/publishing/customer-messages';
 import { DeployErrorView, VerificationNoticeView } from './DeployErrorView';
+import { UPLOAD_MISMATCH_TEXT, UPLOAD_RETRY_TEXT, uploadMismatch, uploadRecoveryText, uploadedPartsText, useUploadRetry } from './useUploadRetry';
 import { PublicationLinkWarnings } from './PublicationLinkWarnings';
 
 export interface StatusOption {
@@ -314,7 +315,10 @@ export default function PublishMenu({
 
   const [deployErr, setDeployErr] = useState<string | null>(null);
   const { setup: publishingSetup, error: setupError, refresh: refreshSetup } = usePublishingReadiness(siteId, open);
-  const { job, setJob, watch } = useDeployProgress(siteId, setDeployErr, undefined, !hasUnsaved && !saving);
+  const { job, setJob, watch, canPublish } = useDeployProgress(siteId, setDeployErr, undefined, !hasUnsaved && !saving);
+  const upload = useUploadRetry(siteId, job, setJob, watch, setDeployErr);
+  const uploadRetry = upload.available && canPublish === true;
+  const uploadRecovery = uploadRecoveryText(job);
   const busy = job?.status === 'queued' || job?.status === 'running';
   const ranHere = useRef(false);
   if (busy) ranHere.current = true;
@@ -608,8 +612,22 @@ export default function PublishMenu({
               >
                 {!busy && publishingSetup?.ready !== true ? (publishingSetup ? 'Publishing setup required' : 'Checking setup…') : deployLabel}
               </button>
+              {uploadRetry && (
+                <button type="button" className="pmenu__btn pmenu__btn--ghost" onClick={() => void upload.retry()} title="Upload the same built site again. Nothing is rebuilt.">
+                  Retry upload
+                </button>
+              )}
             </div>
-            {deployErr && <div className="pmenu__error"><DeployErrorView error={customerDeployError(job, deployErr, siteId)} className="pmenu__hint pmenu__hint--error" /></div>}
+            {busy && uploadRecovery && <p className="pmenu__hint" role="status">{uploadRecovery}</p>}
+            {upload.refusal ? (
+              <div className="pmenu__error" role="alert"><p className="pmenu__hint pmenu__hint--error">{upload.refusal}</p></div>
+            ) : deployErr && (uploadRetry || uploadMismatch(job)) ? (
+              <div className="pmenu__error" role="alert">
+                <p className="pmenu__hint pmenu__hint--error">{uploadRetry ? UPLOAD_RETRY_TEXT : UPLOAD_MISMATCH_TEXT}</p>
+                {uploadRetry && uploadedPartsText(job) && <p className="pmenu__hint">{uploadedPartsText(job)}</p>}
+                <details className="pmenu__hint"><summary>Technical details</summary><p>{deployErr}</p></details>
+              </div>
+            ) : deployErr && <div className="pmenu__error"><DeployErrorView error={customerDeployError(job, deployErr, siteId)} className="pmenu__hint pmenu__hint--error" /></div>}
             {!changesLoading && changes && changes.total > 0 && (
               <details className="pmenu__change-details">
                 <summary>
