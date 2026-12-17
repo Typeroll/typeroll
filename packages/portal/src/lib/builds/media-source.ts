@@ -1,6 +1,7 @@
 import { ConnectionError } from '../publishing/connections';
 import { decodeSource, MAX_SOURCE_BYTES, sha256, type BuildIdentity } from './contract.mjs';
 import type { BuildInput } from './state';
+import { sortedJson, stableJson } from '../../../../../scripts/fixtures/static-publication/content.mjs';
 
 type ReadStorage = { read(key: string, limit?: number): Promise<Buffer> };
 type WriteStorage = { put(key: string, bytes: Buffer): Promise<void> };
@@ -40,6 +41,28 @@ function manifestsOf(value: { media_manifest?: any; retained_media_manifests?: a
   return [...(value.retained_media_manifests ?? []), ...(value.media_manifest ? [value.media_manifest] : [])];
 }
 
+/** Page boundaries of a paged index over entries given as their JSON texts, in cursor order. */
+function* mediaIndexPages(publicationId: string, texts: Iterable<string>) {
+  let start = 0, pending: string[] = [], pendingBytes = 0;
+  const page = () => {
+    const bytes = Buffer.from(`{"format":2,"publication_id":${JSON.stringify(publicationId)},"start":${start},"entries":[${pending.join(',')}]}`);
+    const record = { sha256: sha256(bytes), bytes: bytes.length, start, count: pending.length };
+    start += pending.length; pending = []; pendingBytes = 0;
+    return { bytes, record };
+  };
+  for (const text of texts) {
+    if (pending.length && (pending.length >= MEDIA_PAGE_ENTRIES || pendingBytes + text.length + 1 > MEDIA_PAGE_BYTES)) yield page();
+    pending.push(text); pendingBytes += text.length + 1;
+  }
+  if (pending.length) yield page();
+}
+
+function mediaIndexHead(publicationId: string, sourceHash: string, current: boolean, manifests: Array<{ manifest: object; count: number }>, records: Head['pages']) {
+  const total = records.reduce((sum, page) => sum + page.count, 0);
+  if (records.length > MAX_MEDIA_PAGES) throw new ConnectionError('The media index has too many pages.', 413, 'media_index_page_limit');
+  return Buffer.from(JSON.stringify({ format: 2, source_sha256: sourceHash, publication_id: publicationId, total, current, manifests, pages: records }));
+}
+
 /**
  * The paged (format 2) form of the same subset: a head object and its pages.
  * Each manifest is kept without its entries, with `entries: []` in place so
@@ -49,26 +72,10 @@ function manifestsOf(value: { media_manifest?: any; retained_media_manifests?: a
  */
 export function freezeBuildMediaPages(publication: any, sourceHash: string) {
   const manifests = manifestsOf(publication);
-  const pages: Array<{ sha256: string; bytes: Buffer }> = [], records: Array<{ sha256: string; bytes: number; start: number; count: number }> = [];
-  let start = 0, pending: string[] = [], pendingBytes = 0;
-  const flush = () => {
-    if (!pending.length) return;
-    const bytes = Buffer.from(`{"format":2,"publication_id":${JSON.stringify(publication.publication_id)},"start":${start},"entries":[${pending.join(',')}]}`);
-    const digest = sha256(bytes);
-    pages.push({ sha256: digest, bytes }); records.push({ sha256: digest, bytes: bytes.length, start, count: pending.length });
-    start += pending.length; pending = []; pendingBytes = 0;
-  };
-  for (const manifest of manifests) for (const entry of manifest.entries) {
-    const text = JSON.stringify(entry);
-    if (pending.length && (pending.length >= MEDIA_PAGE_ENTRIES || pendingBytes + text.length + 1 > MEDIA_PAGE_BYTES)) flush();
-    pending.push(text); pendingBytes += text.length + 1;
-  }
-  flush();
-  if (records.length > MAX_MEDIA_PAGES) throw new ConnectionError('The media index has too many pages.', 413, 'media_index_page_limit');
-  const index = Buffer.from(JSON.stringify({ format: 2, source_sha256: sourceHash, publication_id: publication.publication_id, total: start,
-    current: Boolean(publication.media_manifest), manifests: manifests.map(manifest => ({ manifest: { ...manifest, entries: [] }, count: manifest.entries.length })),
-    pages: records }));
-  return { index, pages };
+  const pages = [...mediaIndexPages(publication.publication_id, manifests.flatMap(manifest => manifest.entries.map((entry: unknown) => JSON.stringify(entry))))];
+  const index = mediaIndexHead(publication.publication_id, sourceHash, Boolean(publication.media_manifest),
+    manifests.map(manifest => ({ manifest: { ...manifest, entries: [] }, count: manifest.entries.length })), pages.map(page => page.record));
+  return { index, pages: pages.map(page => ({ sha256: page.record.sha256, bytes: page.bytes })) };
 }
 
 /**
@@ -79,6 +86,35 @@ export function freezeBuildMediaPages(publication: any, sourceHash: string) {
 export async function storeBuildMedia(storage: WriteStorage, identity: Pick<BuildIdentity, 'org_id'>, publication: any, sourceHash: string) {
   const { index, pages } = freezeBuildMediaPages(publication, sourceHash);
   for (const page of pages) await storage.put(pageKey(identity, page.sha256), page.bytes);
+  const digest = sha256(index);
+  await storage.put(sourcesKey(identity, `${digest}.media.json`), index);
+  return digest;
+}
+
+/**
+ * The media index of a frozen publication value (a parts source, which never
+ * parses its publication.json): the same bytes and digest as freezeBuildMedia
+ * or storeBuildMedia of the publication.json the single-file source would hold,
+ * whose keys are sorted (content.mjs). The paged form is written one page at a
+ * time, so only one page is held.
+ */
+export async function storeFrozenBuildMedia(storage: WriteStorage, identity: Pick<BuildIdentity, 'org_id'>, publication: any, sourceHash: string) {
+  const sorted = (value: unknown) => JSON.parse(stableJson(value));
+  if (mediaEntryCount(publication) <= PAGED_MEDIA_ENTRIES) {
+    const bytes = freezeBuildMedia({ publication_id: publication.publication_id, media_manifest: publication.media_manifest ? sorted(publication.media_manifest) : publication.media_manifest,
+      retained_media_manifests: publication.retained_media_manifests ? sorted(publication.retained_media_manifests) : publication.retained_media_manifests }, sourceHash);
+    const digest = sha256(bytes);
+    await storage.put(sourcesKey(identity, `${digest}.media.json`), bytes);
+    return digest;
+  }
+  const manifests = manifestsOf(publication), records: Head['pages'] = [];
+  function* texts() { for (const manifest of manifests) for (const entry of manifest.entries) yield sortedJson(entry); }
+  for (const page of mediaIndexPages(publication.publication_id, texts())) {
+    await storage.put(pageKey(identity, page.record.sha256), page.bytes);
+    records.push(page.record);
+  }
+  const index = mediaIndexHead(publication.publication_id, sourceHash, Boolean(publication.media_manifest),
+    manifests.map(manifest => ({ manifest: sorted({ ...manifest, entries: [] }), count: manifest.entries.length })), records);
   const digest = sha256(index);
   await storage.put(sourcesKey(identity, `${digest}.media.json`), index);
   return digest;

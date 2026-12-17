@@ -32,6 +32,12 @@ export async function buildStorage<T>(org: string, work: (storage: {
   /** The object as chunks, size-checked while reading; consume it inside `work`. */
   stream: (key: string, limit?: number) => AsyncIterable<Uint8Array>;
   grant: (key: string, write?: boolean, contentType?: 'application/json' | 'application/octet-stream') => Promise<string>;
+  /**
+   * Store a content-addressed object (its key names its digest): kept when an
+   * object of the same size was stored within `maxAgeMs`, otherwise written
+   * again, so the seven-day expiry of build sources counts from now.
+   */
+  refresh: (key: string, bytes: Buffer, maxAgeMs: number) => Promise<'written' | 'reused'>;
   /** Delete exact private objects in DeleteObjects batches; never throws for storage answers. */
   remove: (keys: string[]) => Promise<BatchDeleteResult>;
 }) => Promise<T>): Promise<T> {
@@ -81,6 +87,15 @@ export async function buildStorage<T>(org: string, work: (storage: {
         if (sha256(await read(key)) !== sha256(bytes)) throw new ConnectionError('Frozen build object changed.', 409); }
     },
     remove: keys => deleteKeys(client, bucket, keys.map(keyFor)),
+    refresh: async (key, bytes, maxAgeMs) => {
+      if (bytes.length > MAX_ARTIFACT_BYTES) throw new ConnectionError('Build object exceeds its size limit.', 413);
+      try {
+        const head = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: keyFor(key) }), { abortSignal: AbortSignal.timeout(10_000) });
+        if (head.ContentLength === bytes.length && head.LastModified && Date.now() - head.LastModified.getTime() < maxAgeMs) return 'reused';
+      } catch (error) { if ((error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode !== 404) throw error; }
+      await client.send(new PutObjectCommand({ Bucket: bucket, Key: keyFor(key), Body: bytes, ContentType: 'application/json', CacheControl: 'private, no-store' }));
+      return 'written';
+    },
     grant: (key, write = false, contentType = 'application/json') => getSignedUrl(client, write
       ? new PutObjectCommand({ Bucket: bucket, Key: keyFor(key), ContentType: contentType })
       : new GetObjectCommand({ Bucket: bucket, Key: keyFor(key) }), { expiresIn: 900 }),

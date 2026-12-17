@@ -19,12 +19,14 @@ import { publicUrlsFor } from '../../lib/site-public-urls';
 import { liveBaseFor } from '../../lib/site-urls';
 
 const mocks = vi.hoisted(() => ({ enqueue: vi.fn(), built: vi.fn(), probe: vi.fn(), source: vi.fn(), freezeRenderer: vi.fn(async (_commit: string) => {}), engine: vi.fn(), prepare: vi.fn(), runtime: null as any }));
-vi.mock('../../lib/builds/jobs', () => ({ enqueueBuild: mocks.enqueue, completedBuild: mocks.built }));
+// The real enqueueBuild makes the build source from the frozen value; the mock does the same with the mocked source tree.
+vi.mock('../../lib/builds/jobs', () => ({ completedBuild: mocks.built, frozenPublicationSource: (frozen: any) => ({ frozen_publication: frozen }),
+  enqueueBuild: async (...args: any[]) => { if (args[2]?.frozen_publication) await mocks.source(args[2].frozen_publication); return mocks.enqueue(...args); } }));
 vi.mock('../../lib/builds/auto-update', async original => ({ ...await original<object>(), prepareEngineForBuild: mocks.prepare }));
 vi.mock('../../lib/builds/selection', async original => ({ ...await original<object>(), selectedBuildProvider: async () => 'cloudflare' }));
 vi.mock('../../lib/builds/state', async original => ({ ...await original<object>(), readEngineConfiguration: mocks.engine }));
 vi.mock('../../lib/deploy/availability', () => ({ probePublication: mocks.probe }));
-vi.mock('../../lib/publishing/source-tree', () => ({ publicationSourceTree: mocks.source, freezePublicationRenderer: mocks.freezeRenderer, publicationRendererDigest: async () => undefined }));
+vi.mock('../../lib/publishing/source-tree', () => ({ publicationSourceTree: mocks.source, assertPublicationSourceSize: async (frozen: any) => { await mocks.source(frozen); }, freezePublicationRenderer: mocks.freezeRenderer, publicationRendererDigest: async () => undefined }));
 // Publications freeze theme fonts from Google; tests never reach the network.
 vi.mock('../../lib/publishing/theme-font-freeze', () => ({ freezeSiteFonts: async () => ({ plan: { render_version: 1, families: [], google_css_url: null, service_stylesheets: [] }, theme_fonts: null }) }));
 vi.mock('../../lib/publishing/runtime-projection', () => ({ publicationRuntime: async () => mocks.runtime ?? ({ forms: [], apps: { apps: {} }, extensions: { installations: [] }, dependencies: [] }) }));

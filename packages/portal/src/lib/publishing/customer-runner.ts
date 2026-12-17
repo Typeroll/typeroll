@@ -40,7 +40,7 @@ import { prepareRedirectHosts, redirectApprovalBlocker, ensureApprovedRedirectRu
 import { maintainImplicitRedirects, implicitRedirectsPending } from './www-redirect';
 import { resolvePublicationVersion } from './publication-version';
 import { assertPublishingReady } from './readiness';
-import { publicationSourceTree, freezePublicationRenderer } from './source-tree';
+import { publicationSourceTree, freezePublicationRenderer, assertPublicationSourceSize } from './source-tree';
 import { liveFormProtection, publicationFormProtection, type PublicationFormProtection } from '../forms/live-protection';
 import { projectStaticPublication, withSiteKind } from '../../../../../scripts/lib/static-publication.mjs';
 import { probePublication } from '../deploy/availability';
@@ -77,8 +77,7 @@ import { recordCustomerCompute } from './compute-cost';
 import { readEngineConfiguration, engineRunsCurrentRuntime, engineRuntime, type BuildProvider } from '../builds/state';
 import { selectedBuildProvider, readBuildSelection, engineRuntimeMessage } from '../builds/selection';
 import { BUILD_RUNTIME, MAX_SOURCE_FILES } from '../builds/contract.mjs';
-import { enqueueBuild, completedBuild, prewarmBuildRunner } from '../builds/jobs';
-import { encodeBuildSource } from '../builds/source-size';
+import { enqueueBuild, completedBuild, prewarmBuildRunner, frozenPublicationSource } from '../builds/jobs';
 import { redactFailureText } from './http';
 import { prepareEngineForBuild, engineUpdateRetryAllowed, engineOutdated, type EngineUpdateRecord } from '../builds/auto-update';
 import type { BuildDiagnostic } from '../builds/diagnostics.mjs';
@@ -741,7 +740,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       // Hashed piece by piece: the same digest as `digest(JSON.stringify(stable))` without the whole text.
       frozen.publication_id = jsonDigest(stable);
       if (args.dryRun) {
-        encodeBuildSource(await measurePublicationStep('source_tree', () => publicationSourceTree(frozen)));
+        await measurePublicationStep('source_tree', () => assertPublicationSourceSize(frozen));
         await finishDryRun(store, jobPath, args, 'source verified (dry-run, no Git push)', contentCutoff, frozen.pages?.length);
         terminal = true; return 'ran';
       }
@@ -1016,7 +1015,8 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
           throw new ConnectionError(`${engineRuntimeMessage(engineRuntime(engine), false)}${update?.state === 'kept' && update.message ? ` ${update.message}` : ''} The live site is unchanged.`, 409, 'build_engine_update_required',
             { node_version: engineRuntime(engine), required_node_version: BUILD_RUNTIME, auto_update: autoUpdate });
         }
-        const source = await measurePublicationStep('source_tree', async () => publicationSourceTree(await measurePublicationStep('snapshot_read', () => readSnapshot(args, publication!))));
+        // The build source is made from the frozen value while it is queued (enqueueBuild): one file, or parts for an engine that reads them.
+        const source = frozenPublicationSource(await measurePublicationStep('snapshot_read', () => readSnapshot(args, publication!)));
         const retry = (await store.getDoc<GitJob>(jobPath))?.engine_update?.reason === 'known_failure';
         const queued = await measurePublicationStep('build_enqueue', () => enqueueBuild(engine, { org_id: args.orgId, site_id: args.siteId, version_id: args.versionId, job_id: args.jobId,
           publication_id: publication!.publication_id, commit: publication!.commit!, branch: publication!.branch }, source, 'publication', { requeueFailed: retry }));

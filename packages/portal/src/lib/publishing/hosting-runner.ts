@@ -34,8 +34,7 @@ import { getStore } from '../datastore';
 import { probePublication } from '../deploy/availability';
 import type { DeployRunOutcome, EnqueueArgs } from '../deploy/queue';
 import { prepareEngineForBuild, type EngineUpdateRecord } from '../builds/auto-update';
-import { completedBuild, enqueueBuild } from '../builds/jobs';
-import { encodeBuildSource } from '../builds/source-size';
+import { completedBuild, enqueueBuild, frozenPublicationSource } from '../builds/jobs';
 import { OrganizationBuildQueue, buildTasksPath, type BuildTask } from '../builds/queue';
 import { selectedBuildProvider } from '../builds/selection';
 import { readEngineConfiguration, type BuildProvider } from '../builds/state';
@@ -67,7 +66,7 @@ import { assertPublishingReady } from './readiness';
 import { publicationRuntime } from './runtime-projection';
 import { prepareExtensionMarkup } from '../extensions/contract-markup';
 import { recordPublishingOrigin } from './runtime-origins';
-import { publicationSourceTree, freezePublicationRenderer } from './source-tree';
+import { freezePublicationRenderer, assertPublicationSourceSize } from './source-tree';
 import { freezeSiteFonts } from './theme-font-freeze';
 import { artifactFiles, ensureHostedPlatformHost, hostedDomains, hostedServingHost, hostedWebsiteHost, hostingSiteRef, HOSTED_MODE, isHostedSite,
   isTemporaryHostingFailure, siteHosting, siteHostingAvailable, SITE_HOSTING_UNAVAILABLE, type ArtifactFiles } from './site-hosting';
@@ -278,7 +277,7 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       // Hashed piece by piece: the same digest as `digest(JSON.stringify(...))` of this value, without the whole text.
       frozen.publication_id = jsonDigest({ ...frozen, media_preparation_scope: { ...frozen.media_preparation_scope, reused: undefined, cursor: undefined }, published_at: undefined, publication_id: undefined });
       if (args.dryRun) {
-        encodeBuildSource(await publicationSourceTree(frozen));
+        await assertPublicationSourceSize(frozen);
         await finishDryRun(store, jobPath, args, 'source verified (dry-run, nothing deployed)', contentCutoff, frozen.pages?.length);
         terminal = true; return 'ran';
       }
@@ -321,7 +320,7 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       const engine = await readEngineConfiguration(args.orgId, publication.build_provider ?? 'cloudflare');
       if (!engine || engine.status !== 'ready' || engine.revision !== publication.build_engine_revision) throw new ConnectionError('The shared build engine changed. Retry this publication.', 409, 'build_engine_changed');
       if (!engine.static_verification) throw new ConnectionError('Update the build engine in Publishing → Builds before publishing.', 409, 'build_engine_update_required');
-      const source = await publicationSourceTree(await readSnapshot(args, publication));
+      const source = frozenPublicationSource(await readSnapshot(args, publication));
       const queued = await enqueueBuild(engine, { org_id: args.orgId, site_id: args.siteId, version_id: args.versionId, job_id: args.jobId,
         publication_id: publication.publication_id, commit: publication.commit, branch: 'main' }, source, 'publication',
         { requeueFailed: current?.engine_update?.reason === 'known_failure', directUpload: false });

@@ -19,7 +19,7 @@ import { buildStorage } from './storage';
 import { readBuildMedia, readBuildMediaWindow } from './media-source';
 import { inspectArtifact, retainNamed } from './artifact-stream';
 import { normalizeDiagnostic, transientFailureCode, rendererFailureCode } from './diagnostics.mjs';
-import { CLAIM_WAIT_INTERVAL_MS, decodeSource, MAX_SOURCE_BYTES, MAX_RUNNER_RESULT_BYTES, sha256, renderReport, buildReport, seoReport, outputDigest, type BuildIdentity } from './contract.mjs';
+import { CLAIM_WAIT_INTERVAL_MS, decodeSource, decodeSourceIndex, MAX_SOURCE_BYTES, MAX_SOURCE_INDEX_BYTES, MAX_RUNNER_RESULT_BYTES, sha256, renderReport, buildReport, seoReport, outputDigest, type BuildIdentity } from './contract.mjs';
 import { publicationStillRunning, buildRunnerAwaitingStep } from './jobs';
 import { qualificationFiles } from './qualification';
 import { enginePath, type BuildEngine } from './cloudflare';
@@ -588,7 +588,12 @@ async function claimedStep(org: string, engine: EngineConfiguration, claim: Buil
       uploaded: Object.fromEntries(Object.entries(retained.uploaded ?? {}).map(([index, entry]) => [index, entry.sha256])) } } : {};
     const mediaAccessSubset = input.media_access_subset === true && metadata.kind === 'publication' && batchedAccess && metadata.media_batched === true &&
       engineSharesKeyFormat(engine, agent) && metadata.media_key_format === CURRENT_PREPARED_ENTRY_KEY_FORMAT;
-    return privateJson({ ...claim, kind: metadata.kind, ...(agent ? { revision: agent.revision, runner: agent.runner } : {}), source_url: await storage.grant(metadata.source_key),
+    // A parts source: a read grant for its index and for every part it lists, in index order. Only runners that
+    // claimed with `source_parts` get here (claimReadsSource); the index is read, never the parts.
+    const sourceParts = metadata.source_format === 'parts' ? { source_format: 'parts', source_parts: await Promise.all(
+      decodeSourceIndex(await storage.read(metadata.source_key, MAX_SOURCE_INDEX_BYTES), claim.identity.source_sha256).parts
+        .map(async part => ({ sha256: part.sha256, url: await storage.grant(`builds/${org}/sources/parts/${part.sha256}.json`) }))) } : {};
+    return privateJson({ ...claim, kind: metadata.kind, ...(agent ? { revision: agent.revision, runner: agent.runner } : {}), source_url: await storage.grant(metadata.source_key), ...sourceParts,
       // Its size sets the download's time limit in engines from Core 0.3.134; older engines ignore it.
       ...(Number.isSafeInteger(metadata.source_bytes) ? { source_bytes: metadata.source_bytes } : {}),
       storage_account_id: storage.account, media_access_batched: batchedAccess, direct_upload: metadata.kind === 'publication' && metadata.direct_upload !== false,

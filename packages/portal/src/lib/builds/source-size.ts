@@ -36,9 +36,13 @@ export function engineSourceBytes(config: Pick<EngineConfiguration, 'source_byte
 /** Only an engine that advertises more than MAX_SOURCE_BYTES reads more than MAX_SOURCE_FILES files. */
 const readsLargeSource = (capacity: number, bytes: number, files: number) => capacity > MAX_SOURCE_BYTES && capacity >= bytes && files <= MAX_LARGE_SOURCE_FILES;
 
-/** Whether a runner that claimed with `capabilities` reads this source; sources every engine reads need nothing. */
-export function claimReadsSource(capabilities: Record<string, unknown>, source: Pick<BuildInput, 'source_bytes' | 'source_files'>): boolean {
+/**
+ * Whether a runner that claimed with `capabilities` reads this source; sources every engine reads need nothing.
+ * A parts source (`source_format: 'parts'`) needs `source_parts`, whatever its size.
+ */
+export function claimReadsSource(capabilities: Record<string, unknown>, source: Pick<BuildInput, 'source_bytes' | 'source_files' | 'source_format'>): boolean {
   const bytes = source.source_bytes ?? 0, files = source.source_files ?? 0;
+  if (source.source_format !== undefined) return source.source_format === 'parts' && capabilities.source_parts === true;
   if (legacySource(bytes, files)) return true;
   return readsLargeSource(engineSourceBytes({ source_bytes: capabilities.source_bytes as number }), bytes, files);
 }
@@ -54,7 +58,10 @@ export function engineSourceMessage(bytes: number, files: number, autoUpdate: bo
 
 /**
  * Refuse to queue a source the engine cannot read: an engine from before Core
- * 0.3.134 would fail it minutes later while it downloads the source.
+ * 0.3.134 would fail it minutes later while it downloads the source. For a
+ * frozen publication the size is measured before the source is built
+ * (measurePublicationSource), so a source that only an engine reading parts
+ * builds is refused without being held in memory.
  */
 export function assertEngineReadsSource(config: Pick<EngineConfiguration, 'source_bytes'>, bytes: number, files: number, autoUpdate: boolean) {
   if (legacySource(bytes, files) || readsLargeSource(engineSourceBytes(config), bytes, files)) return;
@@ -71,7 +78,7 @@ export function assertEngineReadsSource(config: Pick<EngineConfiguration, 'sourc
  * instead of downloading a source it cannot decode. A local build agent gives the
  * step back to the cloud engine. Returns the message for the refusal.
  */
-export async function refuseUnreadableSource(org: string, claim: BuildClaim, source: Pick<BuildInput, 'source_bytes' | 'source_files'>, agent: boolean): Promise<string> {
+export async function refuseUnreadableSource(org: string, claim: BuildClaim, source: Pick<BuildInput, 'source_bytes' | 'source_files' | 'source_format'>, agent: boolean): Promise<string> {
   const store = getStore(), path = `${buildTasksPath(org)}/${claim.key}`, now = Date.now();
   const autoUpdate = (await store.getDoc<BuildSelection>(selectionPath(org)))?.auto_update === true;
   const message = engineSourceMessage(source.source_bytes ?? 0, source.source_files ?? 0, autoUpdate);
@@ -84,11 +91,11 @@ export async function refuseUnreadableSource(org: string, claim: BuildClaim, sou
     await store.compareAndUpdateDoc<BuildTask>(path, held, { status: 'queued', attempt: Math.max(0, task.attempt - 1),
       ...(Number.isFinite(since) ? { deadline: task.deadline - Math.max(0, now - since) } : {}),
       token_hash: null, lease_id: null, lease_until: 0, runner: null, cloud_only: true } as Partial<BuildTask>);
-    console.warn(JSON.stringify({ event: 'build_source_unreadable', org_id: org, task: claim.key, runner: 'agent', source_bytes: source.source_bytes ?? null, source_files: source.source_files ?? null }));
+    console.warn(JSON.stringify({ event: 'build_source_unreadable', org_id: org, task: claim.key, runner: 'agent', source_bytes: source.source_bytes ?? null, source_files: source.source_files ?? null, source_format: source.source_format ?? null }));
     return message;
   }
   await store.compareAndUpdateDoc<BuildTask>(path, held, { status: 'failed', token_hash: null, lease_until: 0, completed_at: now,
     error_code: 'source_build_engine_update_required', error_detail: { cause: message, lines: [] } });
-  console.warn(JSON.stringify({ event: 'build_source_unreadable', org_id: org, task: claim.key, runner: 'engine', source_bytes: source.source_bytes ?? null, source_files: source.source_files ?? null }));
+  console.warn(JSON.stringify({ event: 'build_source_unreadable', org_id: org, task: claim.key, runner: 'engine', source_bytes: source.source_bytes ?? null, source_files: source.source_files ?? null, source_format: source.source_format ?? null }));
   return message;
 }

@@ -191,6 +191,69 @@ export function decodeSource(bytes, expectedHash, { maxBytes = MAX_SOURCE_BYTES 
   return value.files;
 }
 
+/**
+ * A build source in content-addressed parts (claim capability `source_parts`,
+ * Core 0.3.134): the coordinator writes each group of files as its own object
+ * and a small index that lists, for every part, its SHA-256, size and file
+ * names. The SHA-256 of the index bytes is the source's `source_sha256`. Parts
+ * an earlier publication wrote are reused, so neither side holds the whole
+ * source as one value. Engines without the capability get the single-file
+ * source (encodeSource) instead.
+ */
+export const SOURCE_PARTS_FORMAT = 'typeroll-source-parts';
+/** One part: a group of files, or one larger file alone. */
+export const MAX_SOURCE_PART_BYTES = 96 * 1024 * 1024;
+export const MAX_SOURCE_PARTS = 20000;
+export const MAX_SOURCE_INDEX_BYTES = 32 * 1024 * 1024;
+
+/** The bytes of one part: its files in order, as [name, text] pairs. */
+export function encodeSourcePart(entries) {
+  if (!Array.isArray(entries) || !entries.length) throw Error('Invalid build source part');
+  for (const [name, text] of entries) { assertFilePath(name); if (typeof text !== 'string') throw Error('Build source must contain text files'); }
+  const bytes = Buffer.from(JSON.stringify({ protocol: BUILD_PROTOCOL, files: entries }));
+  if (bytes.length > MAX_SOURCE_PART_BYTES) throw Object.assign(Error('Build source part exceeds the size limit'), { code: 'build_source_too_large', bytes: bytes.length, limit: MAX_SOURCE_PART_BYTES, files: entries.length, file: entries[0][0] });
+  return bytes;
+}
+
+/** The files of a part, checked against its index record: exact size, SHA-256 and file names in order. */
+export function decodeSourcePart(bytes, part) {
+  if (bytes.length !== part.bytes || sha256(bytes) !== part.sha256) throw Error('Build source part integrity mismatch');
+  const value = JSON.parse(bytes.toString('utf8'));
+  if (value?.protocol !== BUILD_PROTOCOL || !Array.isArray(value.files) || value.files.length !== part.files.length) throw Error('Invalid build source part');
+  for (const [index, entry] of value.files.entries()) {
+    if (!Array.isArray(entry) || entry.length !== 2 || entry[0] !== part.files[index] || typeof entry[1] !== 'string') throw Error('Invalid build source part');
+  }
+  return value.files;
+}
+
+/** The index of a parts source. `parts`: { sha256, bytes, files } in source order. */
+export function encodeSourceIndex(parts) {
+  const files = parts.reduce((sum, part) => sum + part.files.length, 0), bytes = parts.reduce((sum, part) => sum + part.bytes, 0);
+  return Buffer.from(JSON.stringify({ format: SOURCE_PARTS_FORMAT, protocol: BUILD_PROTOCOL, files, bytes,
+    parts: parts.map(part => ({ sha256: part.sha256, bytes: part.bytes, files: part.files })) }));
+}
+
+/**
+ * The index of a parts source, verified against `source_sha256` and checked
+ * completely before any part is read: every part's digest and size, every file
+ * path, no name twice, and the totals within MAX_LARGE_SOURCE_BYTES and
+ * MAX_LARGE_SOURCE_FILES.
+ */
+export function decodeSourceIndex(bytes, expectedHash) {
+  if (bytes.length > MAX_SOURCE_INDEX_BYTES || !hash(expectedHash) || sha256(bytes) !== expectedHash) throw Error('Build source integrity mismatch');
+  const value = JSON.parse(bytes.toString('utf8'));
+  if (value?.format !== SOURCE_PARTS_FORMAT || value.protocol !== BUILD_PROTOCOL || !Array.isArray(value.parts) || !value.parts.length || value.parts.length > MAX_SOURCE_PARTS) throw Error('Invalid build source index');
+  const names = new Set();
+  let total = 0;
+  for (const part of value.parts) {
+    if (!hash(part?.sha256) || !Number.isSafeInteger(part.bytes) || part.bytes < 1 || part.bytes > MAX_SOURCE_PART_BYTES || !Array.isArray(part.files) || !part.files.length) throw Error('Invalid build source index');
+    for (const name of part.files) { assertFilePath(name); if (names.has(name)) throw Error('Invalid build source index'); names.add(name); }
+    total += part.bytes;
+  }
+  if (names.size !== value.files || total !== value.bytes || names.size > MAX_LARGE_SOURCE_FILES || total > MAX_LARGE_SOURCE_BYTES) throw Error('Invalid build source index');
+  return value;
+}
+
 export function encodeArtifact(identity, files) {
   assertBuildIdentity(identity);
   const entries = Object.entries(files).sort(([a], [b]) => a.localeCompare(b));
