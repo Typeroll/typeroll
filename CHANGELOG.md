@@ -6,6 +6,7 @@
 - Compressed HTML for Sites whose Configuration Rule Core 0.3.79 wrote: the publication no longer PATCHes that rule to the current ref, which Cloudflare refuses, so such Sites stayed uncompressed with `provider_error`. It writes the rule under the current ref first and then deletes the old one, which it may only do for the Site's own hosts; an old rule left behind is deleted by the next publication.
 - A refused rule change records Cloudflare's answer in `transport_compression.provider_error` (HTTP status, error codes, operation) and in the message, and the launch checklist item `compressed_pages` says what to do when it repeats.
 - The check after publishing no longer reports compressed pages as uncompressed. Cloudflare answers the check's Worker without compression, so a missing `Content-Encoding` proves nothing; the check now records `no_transform` and names only addresses that still carry `Cache-Control: no-transform`. Observations recorded before this release are no longer read as uncompressed.
+- The portal logs `access_provider_slow` with the method and duration when a call to the bound access provider (`signed_in`, `access`) takes a second or more, so a slow sign-in can be traced to the provider or ruled out.
 
 ## 0.3.133
 

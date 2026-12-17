@@ -288,11 +288,19 @@ function externalMembership(userId: string, organization: KnownOrganization, sit
   };
 }
 
+/** One line for a provider call that took a second or more, so slow sign-ins can be traced to the provider or not. */
+export function logSlowAccessProviderCall(method: 'access' | 'signed_in', started: number, now = Date.now()): void {
+  const ms = now - started;
+  if (ms >= 1_000) console.warn(JSON.stringify({ event: 'access_provider_slow', method, ms }));
+}
+
 async function load(service: AccessProviderMethods, userId: string): Promise<Known> {
   if (!ID.test(userId)) throw AccessProviderFailure.signInRequired();
   let result: AccessResult<PersonAccess>;
+  const started = Date.now();
   try {
     result = await service.access({ user_id: userId });
+    logSlowAccessProviderCall('access', started);
   } catch (error) {
     console.error(JSON.stringify({ event: 'access_provider_unreachable', error: error instanceof Error ? error.message.slice(0, 300) : 'unknown' }));
     throw AccessProviderFailure.unavailable();
