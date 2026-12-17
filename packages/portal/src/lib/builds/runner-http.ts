@@ -16,7 +16,7 @@ import { recordUploadArtifactPointer, releaseCompletedUploadArtifact } from './u
 import { measuredRenderRate } from './build-budget.mjs';
 import { authorizeEngine, assertEngineConnections, readEngineConfiguration, buildInputPath, engineConfigurationPath, renderCachePath, assetCachePath, dependencyCachePath, cachePointerUsable, type CachePointerWriter, type DependencyCacheLease, type DependencyCachePointer, type AssetCachePointer, type RenderCachePointer, type BuildInput, type EngineConfiguration } from './state';
 import { buildStorage } from './storage';
-import { readBuildMedia } from './media-source';
+import { readBuildMedia, readBuildMediaWindow } from './media-source';
 import { inspectArtifact, retainNamed } from './artifact-stream';
 import { normalizeDiagnostic, transientFailureCode, rendererFailureCode } from './diagnostics.mjs';
 import { CLAIM_WAIT_INTERVAL_MS, decodeSource, MAX_SOURCE_BYTES, MAX_RUNNER_RESULT_BYTES, sha256, renderReport, buildReport, seoReport, outputDigest } from './contract.mjs';
@@ -29,6 +29,7 @@ import { agentVersion } from './agent-version';
 import { runnerUsage, logRunnerUsage } from './runner-usage';
 import { assertBuildAgentActive, buildAgentPath, type BuildAgent } from './agents';
 import { wakeCompletedPublication } from './publication-wakeup';
+import { claimReadsSource, refuseUnreadableSource } from './source-size';
 import { recordCheckpointPhase } from './progress-phase';
 import { restorePreviousEngine } from './engine-restore';
 import { CLOUDFLARE_ENGINE_SOURCE } from './setup';
@@ -234,16 +235,10 @@ export async function runnerRequest(request: Request, org: string, action: strin
           new Set(indices).size !== indices.length)) throw new ConnectionError('Invalid media access subset.', 400);
       return await buildStorage(org, async storage => {
         if (storage.account !== metadata.storage_account_id) throw new ConnectionError('Build storage changed.', 409);
-        const publication = await readBuildMedia(storage, metadata, task.identity);
-        const manifests = [...(publication.retained_media_manifests ?? []), ...(publication.media_manifest ? [publication.media_manifest] : [])];
-        const flattened = manifests.flatMap(manifest => manifest.entries.map((entry: unknown) => ({ manifest, entry })));
-        if (flattened.length !== task.media_total) throw new ConnectionError('Media preparation scope changed.', 409);
-        // A slice can span the retained manifests and the current one. The engine prepares each
-        // entry with its own manifest, so each is granted with it too.
-        const groups = new Map<unknown, unknown[]>();
-        const selected = subset ? [...indices as number[]].sort((a, b) => a - b).map(index => flattened[index]) : flattened.slice(cursor, cursor + 100);
-        for (const { manifest, entry } of selected) groups.set(manifest, [...(groups.get(manifest) ?? []), entry]);
-        const [scoped, ...others] = [...groups].map(([manifest, entries]) => ({ ...(manifest as object), entries }));
+        // A slice can span the retained manifests and the current one; each entry is granted with its own manifest,
+        // as the engine prepares it. A paged index reads only the pages holding this batch.
+        const { scoped, others } = await readBuildMediaWindow(storage, metadata, task.identity,
+          { total: task.media_total ?? 0, cursor, ...(subset ? { indices: indices as number[] } : {}) });
         // Completion is coordinator-owned. Old engines get the same read-only
         // materialization grants without needing a new capability handshake.
         return privateJson(await customerBuildMediaAccess(org, task.identity.site_id, scoped, task.identity.publication_id, others, materializeOnly));
@@ -462,6 +457,13 @@ async function claimedStep(org: string, engine: EngineConfiguration, claim: Buil
   if (!metadata || metadata.storage_account_id !== engine.account_id || (['publication', 'static_verification'].includes(metadata.kind) && (engine.status !== 'ready' || !await publicationStillRunning(task)))) {
     await queue.cancel(org, claim.key); throw new ConnectionError('This publication is no longer eligible to build.', 409);
   }
+  // A source over the limits every engine reads goes only to a runner that advertises `source_bytes` for it.
+  if (!claimReadsSource(input, metadata)) {
+    const message = await refuseUnreadableSource(org, claim, metadata, !!agent);
+    if (agent) return privateJson(null);
+    await wakeCompletedPublication(org, claim.key, metadata.kind);
+    throw new ConnectionError(message, 409, 'build_engine_update_required');
+  }
   // A retry after an agent lost its lease may run on the engine: the job names who builds it now.
   if (metadata.kind === 'publication' && (agent || task.attempt > 1)) await recordJobRunner(task.identity, agent?.runner ?? null);
   const agentRecord = agent?.runner.agent_id ? await store.getDoc<BuildAgent>(buildAgentPath(org, agent.runner.agent_id)) : null;
@@ -558,6 +560,8 @@ async function claimedStep(org: string, engine: EngineConfiguration, claim: Buil
     const mediaAccessSubset = input.media_access_subset === true && metadata.kind === 'publication' && batchedAccess && metadata.media_batched === true &&
       engineSharesKeyFormat(engine, agent) && metadata.media_key_format === CURRENT_PREPARED_ENTRY_KEY_FORMAT;
     return privateJson({ ...claim, kind: metadata.kind, ...(agent ? { revision: agent.revision, runner: agent.runner } : {}), source_url: await storage.grant(metadata.source_key),
+      // Its size sets the download's time limit in engines from Core 0.3.134; older engines ignore it.
+      ...(Number.isSafeInteger(metadata.source_bytes) ? { source_bytes: metadata.source_bytes } : {}),
       storage_account_id: storage.account, media_access_batched: batchedAccess, direct_upload: metadata.kind === 'publication' && metadata.direct_upload !== false,
       ...(mediaAccessSubset ? { media_access_subset: true } : {}),
       ...(input.render_cache === true && metadata.kind === 'publication' ? { render_cache_supported: true, render_cache: renderCache, render_cache_state: renderCacheState } : {}),

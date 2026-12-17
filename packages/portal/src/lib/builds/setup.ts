@@ -34,7 +34,7 @@ import { readBuildEngine, checkBuildEngine, enginePath, buildSettingsChanged, bu
 import { clearWorkersScriptsDenied, isCloudflareDenial, recordWorkersScriptsDenied } from '../publishing/cloudflare-permission-issue';
 import { engineConfigurationPath, readEngineConfiguration, selectionPath, type EngineConfiguration } from './state';
 import { OrganizationBuildQueue, buildTasksPath, buildTaskKey, type BuildTask } from './queue';
-import { encodeSource, sha256, BUILD_PROTOCOL, BUILD_RUNTIME } from './contract.mjs';
+import { encodeSource, sha256, BUILD_PROTOCOL, BUILD_RUNTIME, MAX_LARGE_SOURCE_BYTES } from './contract.mjs';
 import { prepareBuildRetention } from './storage';
 import { qualificationSource } from './qualification';
 import { enqueueBuild, completedBuild } from './jobs';
@@ -93,7 +93,7 @@ export async function configureBuildEngine(org: string, input: Record<string, un
   if (!previous) await store.createDocIfMissing(selectionPath(org), { provider: 'cloudflare', revision: randomUUID(), auto_update: true });
   const revision = randomUUID(), token = randomBytes(32).toString('base64url');
   const { previous: _older, ...replaced } = previous ?? { previous: null };
-  let config: EngineConfiguration = { previous: previous?.status === 'ready' ? replaced as Omit<EngineConfiguration, 'previous'> : null, media_preparation: true, static_verification: true, claim_wait: true, publication_validation: 1, engine_source_sha256: CLOUDFLARE_ENGINE_SOURCE, node_version: BUILD_RUNTIME, revision, account_id: cf.cloudflare.account_id, owner: git.github.owner, installation_id: git.github.installation_id,
+  let config: EngineConfiguration = { previous: previous?.status === 'ready' ? replaced as Omit<EngineConfiguration, 'previous'> : null, media_preparation: true, static_verification: true, claim_wait: true, source_bytes: MAX_LARGE_SOURCE_BYTES, publication_validation: 1, engine_source_sha256: CLOUDFLARE_ENGINE_SOURCE, node_version: BUILD_RUNTIME, revision, account_id: cf.cloudflare.account_id, owner: git.github.owner, installation_id: git.github.installation_id,
     worker_tag: '', trigger_uuid: '', runner_commit: '', token_hash: sha256(token), encrypted_token: encryptSecret(JSON.stringify({ org, token })),
     status: 'preparing', setup_lease_until: Date.now() + 180000 };
   if (previous) {

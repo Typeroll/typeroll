@@ -352,6 +352,20 @@ describe('agent failures', () => {
     // The vanished agent's lease token is no longer accepted.
     expect((await runner('complete', `Bearer ${claimed.token}`, { key, lease_id: claimed.lease_id, revision: claimed.revision, sha256: 'a'.repeat(64) })).status).not.toBe(200);
   });
+
+  it('gives a source over 32 MiB back to the cloud engine when the agent image cannot read it', async () => {
+    const agent = await register();
+    await localBuilds({ enabled: true, sites: 'all', fallback_ms: 60000 });
+    await heartbeat(agent);
+    const key = await enqueue('site', 'job-site');
+    await getStore().updateDoc(buildInputPath(org, key), { source_bytes: 40 * 1024 * 1024, source_files: 12 });
+    // An agent image from before Core 0.3.134 claims without source_bytes: no work, and the step is the engine's.
+    expect(await (await agentClaim(agent.credential)).json()).toBeNull();
+    expect(await task(key)).toMatchObject({ status: 'queued', attempt: 0, runner: null, cloud_only: true, lease_id: null, token_hash: null });
+    expect(await (await agentClaim(agent.credential)).json()).toBeNull();
+    const engineClaim = await runner('claim', `Bearer ${runnerToken}`, { revision: 'engine-1', protocol: BUILD_PROTOCOL, source_bytes: 512 * 1024 * 1024 });
+    expect(await engineClaim.json()).toMatchObject({ key, source_bytes: 40 * 1024 * 1024 });
+  });
 });
 
 describe('dispatch fallback', () => {

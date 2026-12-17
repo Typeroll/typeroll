@@ -10,13 +10,13 @@ import { buildFailureMessage } from './failure-message';
 import { cloudflareClient } from '../publishing/cloudflare-oauth';
 import { dispatchCloudflareBuild } from './cloudflare';
 import { dispatchGithubBuild, githubBuildClient, readGithubDispatch, recordGithubRunnerMissing, GITHUB_RUNNER_MISSING_CODES } from './github';
-import { BUILD_PROTOCOL, BUILD_RUNTIME, CLAIM_WAIT_MS, sha256, type BuildIdentity } from './contract.mjs';
-import { encodeBuildSource } from './source-size';
+import { BUILD_PROTOCOL, BUILD_RUNTIME, CLAIM_WAIT_MS, legacySource, sha256, type BuildIdentity } from './contract.mjs';
+import { assertEngineReadsSource, encodeBuildSource } from './source-size';
 import { inspectArtifact } from './artifact-stream';
 import { OrganizationBuildQueue, buildTasksPath, buildAttemptLimit, buildDeadline, queuedBuildExpired, expireQueuedBuild, type BuildTask } from './queue';
-import { readEngineConfiguration, buildInputPath, buildRunnerPrewarmPath, type BuildInput, type BuildRunnerPrewarm, type EngineConfiguration } from './state';
+import { readEngineConfiguration, buildInputPath, buildRunnerPrewarmPath, selectionPath, type BuildInput, type BuildRunnerPrewarm, type BuildSelection, type EngineConfiguration } from './state';
 import { buildStorage } from './storage';
-import { freezeBuildMedia } from './media-source';
+import { freezeBuildMedia, mediaEntryCount, PAGED_MEDIA_ENTRIES, storeBuildMedia } from './media-source';
 import { preparedEntryKeyFormat } from './media-key-format';
 import { describeBuildQueue, readQueueEntries, recordProviderStatus } from './queue-state';
 import { readyAgentFor } from './agents';
@@ -25,17 +25,24 @@ import { releaseReplacedUploadArtifact } from './upload-artifact';
 export async function enqueueBuild(config: EngineConfiguration, identity: Omit<BuildIdentity, 'source_sha256' | 'protocol' | 'node_version'>, files: Record<string, string>, kind: BuildInput['kind'] = 'publication', options: { requeueFailed?: boolean; directUpload?: boolean; warmParent?: string } = {}) {
   if (kind === 'publication' && !files['packages/site-template/src/lib/publication-validation.mjs'])
     throw new ConnectionError('This frozen renderer predates publication checks. Publish the site with the current Core release before preparing a domain change.', 409, 'publication_renderer_update_required');
-  const source = encodeBuildSource(files);
+  const source = encodeBuildSource(files), sourceFiles = Object.keys(files).length;
+  // A source over the limits every engine reads goes only to an engine that reads it (Core 0.3.134 and later).
+  if (!legacySource(source.length, sourceFiles))
+    assertEngineReadsSource(config, source.length, sourceFiles, (await getStore().getDoc<BuildSelection>(selectionPath(identity.org_id)))?.auto_update === true);
   const frozen: BuildIdentity = { ...identity, source_sha256: sha256(source), protocol: BUILD_PROTOCOL, node_version: BUILD_RUNTIME };
   const sourceKey = `builds/${identity.org_id}/sources/${frozen.source_sha256}.json`;
   const publication = ['publication', 'media_preparation'].includes(kind) ? JSON.parse(files['publication.json']) : null;
-  const mediaSource = publication ? freezeBuildMedia(publication, frozen.source_sha256) : null;
-  const mediaHash = mediaSource ? sha256(mediaSource) : null;
+  // A large media index is frozen in pages, so each media batch reads only its slice; a smaller one keeps the single
+  // file that Core 0.3.133 and earlier read, so a rollback can still finish a queued build.
+  const paged = publication ? mediaEntryCount(publication) > PAGED_MEDIA_ENTRIES : false;
+  const mediaSource = publication && !paged ? freezeBuildMedia(publication, frozen.source_sha256) : null;
+  let mediaHash = mediaSource ? sha256(mediaSource) : null;
   const mediaKeyFormat = preparedEntryKeyFormat(files['scripts/media.mjs']);
   await buildStorage(identity.org_id, async storage => {
     if (storage.account !== config.account_id) throw new ConnectionError('Build storage changed. Set up the shared engine again.', 409);
     await storage.put(sourceKey, source);
     if (mediaSource) await storage.put(`builds/${identity.org_id}/sources/${mediaHash}.media.json`, mediaSource);
+    if (paged) mediaHash = await storeBuildMedia(storage, identity, publication, frozen.source_sha256);
   });
   // Domain-only publications can retain an older immutable renderer. Do not
   // send batch commands to a source template that predates that protocol.
@@ -53,7 +60,7 @@ export async function enqueueBuild(config: EngineConfiguration, identity: Omit<B
   const dependencyScope = kind === 'publication' ? dependencyCacheKey(files, BUILD_RUNTIME) : null;
   const installScope = kind === 'publication' ? dependencyCacheKey(files, BUILD_RUNTIME, { format: 3 }) : null;
   const queued = await new OrganizationBuildQueue().enqueue(frozen, config.revision, mediaTotal, kind === 'static_verification' || kind === 'media_preparation' ? kind : undefined, reuse);
-  await getStore().createDocIfMissing(buildInputPath(identity.org_id, queued.key), { ...validation, ...(dependencyScope ? { dependency_cache_scope: dependencyScope } : {}), ...(installScope ? { dependency_cache_install_scope: installScope } : {}), source_key: sourceKey, kind, storage_account_id: config.account_id, provider: config.provider ?? 'cloudflare',
+  await getStore().createDocIfMissing(buildInputPath(identity.org_id, queued.key), { ...validation, ...(dependencyScope ? { dependency_cache_scope: dependencyScope } : {}), ...(installScope ? { dependency_cache_install_scope: installScope } : {}), source_key: sourceKey, source_bytes: source.length, source_files: sourceFiles, kind, storage_account_id: config.account_id, provider: config.provider ?? 'cloudflare',
     ...(preparedScope && preparedScope.total === mediaTotal ? { media_scope: preparedScope } : {}),
     ...(mediaHash ? { media_source_sha256: mediaHash, media_batched: files['scripts/media.mjs']?.includes('materialize = false') === true,
       ...(mediaKeyFormat === null ? {} : { media_key_format: mediaKeyFormat }) } : {}),

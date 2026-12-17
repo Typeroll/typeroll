@@ -89,21 +89,131 @@ export function validateDirectReceipt(value) {
     if (bytes.toString('base64') !== encoded || bytes.length !== value.files[name]?.size || createHash('sha256').update(bytes).digest('hex') !== value.files[name]?.sha256) throw Error('invalid_direct_controls');
   }
   for (const name of ['_headers', '_redirects']) if (value.files[name] && !(name in value.controls)) throw Error('missing_direct_controls');
-  if (value.prepared_entries !== undefined && (!value.prepared_entries || typeof value.prepared_entries !== 'object' ||
-      Array.isArray(value.prepared_entries) || Object.keys(value.prepared_entries).length > 20000 ||
-      Object.keys(value.prepared_entries).some(key => !/^[a-f0-9]{64}$/.test(key)) ||
-      Buffer.byteLength(JSON.stringify(value.prepared_entries)) > 4 * 1024 * 1024)) throw Error('invalid_prepared_metadata');
-  for (const entry of Object.values(value.prepared_entries ?? {})) {
-    if (!entry || !Array.isArray(entry.media) || entry.media.length !== 1 || typeof entry.media[0]?.id !== 'string' ||
-        !Array.isArray(entry.files) || entry.files.length > 20000) throw Error('invalid_prepared_metadata');
-    for (const file of entry.files) {
-      if (!file || typeof file.path !== 'string' || !file.path.startsWith('/') || !/^[a-f0-9]{64}$/.test(file.sha256 ?? '') ||
-          !Number.isSafeInteger(file.size) || file.size < 0 || file.size > 25 * 1024 * 1024 ||
-          file.local_only !== undefined && typeof file.local_only !== 'boolean') throw Error('invalid_prepared_metadata');
-      assertFilePath(file.path.slice(1), { artifact: true });
+  if (value.prepared_entries !== undefined) {
+    if (!value.prepared_entries || typeof value.prepared_entries !== 'object' || Array.isArray(value.prepared_entries) ||
+        Object.keys(value.prepared_entries).length > 20000 || value.prepared_parts !== undefined) throw Error('invalid_prepared_metadata');
+    for (const [key, entry] of Object.entries(value.prepared_entries)) checkPreparedEntry(key, entry);
+    // Older engines read the previous receipt with an 8 MiB limit: larger metadata travels in parts.
+    if (Buffer.byteLength(JSON.stringify(value.prepared_entries)) > PREPARED_INLINE_BYTES) throw Error('prepared_metadata_inline_limit');
+  }
+  if (value.prepared_parts !== undefined) validatePreparedParts(value.prepared_parts);
+  return value;
+}
+
+/**
+ * Prepared media metadata (`prepared_entries`) lets the next build reuse
+ * media it prepared before. Inline in a receipt or upload artifact index it
+ * is bounded by PREPARED_INLINE_BYTES, which every engine understands. Larger
+ * metadata is kept as content-addressed parts (`prepared_parts`: digest,
+ * size and entry count of each), up to MAX_PREPARED_PARTS parts of
+ * PREPARED_PART_BYTES. Older engines ignore `prepared_parts` and prepare
+ * every image again, which is what they did with metadata above the inline
+ * bound. Beyond the part bound the metadata is refused with
+ * `prepared_metadata_limit`; it is never cut short.
+ */
+export const PREPARED_INLINE_BYTES = 4 * 1024 * 1024;
+export const PREPARED_PART_BYTES = 4 * 1024 * 1024;
+export const MAX_PREPARED_PARTS = 32;
+export const MAX_PREPARED_ENTRIES = 200000;
+const PREPARED_PART_FORMAT = 1;
+
+function checkPreparedEntry(key, entry) {
+  if (!/^[a-f0-9]{64}$/.test(key) || !entry || !Array.isArray(entry.media) || entry.media.length !== 1 || typeof entry.media[0]?.id !== 'string' ||
+      !Array.isArray(entry.files) || entry.files.length > 20000) throw Error('invalid_prepared_metadata');
+  for (const file of entry.files) {
+    if (!file || typeof file.path !== 'string' || !file.path.startsWith('/') || !/^[a-f0-9]{64}$/.test(file.sha256 ?? '') ||
+        !Number.isSafeInteger(file.size) || file.size < 0 || file.size > 25 * 1024 * 1024 ||
+        file.local_only !== undefined && typeof file.local_only !== 'boolean') throw Error('invalid_prepared_metadata');
+    assertFilePath(file.path.slice(1), { artifact: true });
+  }
+}
+
+/** References to prepared metadata parts: bounded, distinct and complete. */
+export function validatePreparedParts(value) {
+  if (!Array.isArray(value) || !value.length) throw Error('invalid_prepared_metadata');
+  if (value.length > MAX_PREPARED_PARTS) throw Error('prepared_metadata_limit');
+  const seen = new Set(); let entries = 0;
+  for (const part of value) {
+    if (!part || Object.keys(part).length !== 3 || !/^[a-f0-9]{64}$/.test(part.sha256 ?? '') || seen.has(part.sha256) ||
+        !Number.isSafeInteger(part.bytes) || part.bytes < 1 || !Number.isSafeInteger(part.entries) || part.entries < 1) throw Error('invalid_prepared_metadata');
+    if (part.bytes > PREPARED_PART_BYTES) throw Error('prepared_metadata_limit');
+    seen.add(part.sha256); entries += part.entries;
+  }
+  if (entries > MAX_PREPARED_ENTRIES) throw Error('prepared_metadata_limit');
+  return value;
+}
+
+/**
+ * Split prepared metadata into content-addressed parts of at most `partBytes`
+ * each, in key order, so equal metadata always gives equal parts. Every
+ * entry is checked first. Throws `prepared_metadata_limit` when an entry or
+ * the whole does not fit the bound; nothing is left out.
+ * @param {Record<string, unknown>} entries
+ * @returns {{ refs: Array<{ sha256: string, bytes: number, entries: number }>, parts: Buffer[] }}
+ */
+export function preparedEntryParts(entries, { partBytes = PREPARED_PART_BYTES, maxParts = MAX_PREPARED_PARTS } = {}) {
+  if (!entries || typeof entries !== 'object' || Array.isArray(entries)) throw Error('invalid_prepared_metadata');
+  const keys = Object.keys(entries).sort();
+  if (keys.length > MAX_PREPARED_ENTRIES) throw Error('prepared_metadata_limit');
+  const refs = [], parts = [], head = `{"format":${PREPARED_PART_FORMAT},"entries":{`, tail = '}}';
+  let pending = [], size = 0;
+  const flush = () => {
+    if (!pending.length) return;
+    if (parts.length >= Math.min(maxParts, MAX_PREPARED_PARTS)) throw Error('prepared_metadata_limit');
+    const bytes = Buffer.from(head + pending.join(',') + tail);
+    refs.push({ sha256: sha256(bytes), bytes: bytes.length, entries: pending.length }); parts.push(bytes);
+    pending = []; size = 0;
+  };
+  for (const key of keys) {
+    checkPreparedEntry(key, entries[key]);
+    const text = `${JSON.stringify(key)}:${JSON.stringify(entries[key])}`, length = Buffer.byteLength(text);
+    if (head.length + length + tail.length > Math.min(partBytes, PREPARED_PART_BYTES)) throw Error('prepared_metadata_limit');
+    if (pending.length && head.length + size + 1 + length + tail.length > Math.min(partBytes, PREPARED_PART_BYTES)) flush();
+    size += (pending.length ? 1 : 0) + length; pending.push(text);
+  }
+  flush();
+  return { refs, parts };
+}
+
+/**
+ * Read prepared metadata parts back, one at a time: each must have exactly the
+ * referenced size, digest and entry count, and no key may appear twice.
+ * `read(ref, index)` returns one part's bytes (read with `ref.bytes` as its limit).
+ * @param {Array<{ sha256: string, bytes: number, entries: number }>} refs
+ * @param {(ref: { sha256: string, bytes: number, entries: number }, index: number) => Promise<Uint8Array>} read
+ */
+export async function joinPreparedEntryParts(refs, read) {
+  validatePreparedParts(refs);
+  const entries = Object.create(null);
+  for (const [index, ref] of refs.entries()) {
+    const bytes = Buffer.from(await read(ref, index));
+    if (bytes.length !== ref.bytes || sha256(bytes) !== ref.sha256) throw Error('invalid_prepared_metadata');
+    let part;
+    try { part = JSON.parse(bytes.toString('utf8')); } catch { throw Error('invalid_prepared_metadata'); }
+    if (part?.format !== PREPARED_PART_FORMAT || !part.entries || typeof part.entries !== 'object' || Array.isArray(part.entries) ||
+        Object.keys(part.entries).length !== ref.entries) throw Error('invalid_prepared_metadata');
+    for (const [key, entry] of Object.entries(part.entries)) {
+      if (Object.hasOwn(entries, key)) throw Error('invalid_prepared_metadata');
+      checkPreparedEntry(key, entry); entries[key] = entry;
     }
   }
-  return value;
+  return entries;
+}
+
+/**
+ * How prepared metadata travels with a receipt or upload artifact index:
+ * inline when it fits PREPARED_INLINE_BYTES, otherwise as the references of
+ * parts the engine stored (`preparedParts`). Large metadata without stored
+ * parts is not cut short or silently left out: the result names it in
+ * `omitted` (code `prepared_metadata_inline_limit`) so the caller logs it.
+ * @param {{ preparedEntries?: unknown, preparedParts?: unknown }} input
+ */
+export function preparedMetadataFields({ preparedEntries, preparedParts } = {}) {
+  if (preparedParts !== undefined && preparedParts !== null) return { fields: { prepared_parts: validatePreparedParts(preparedParts) }, omitted: null };
+  if (!preparedEntries || typeof preparedEntries !== 'object' || !Object.keys(preparedEntries).length) return { fields: {}, omitted: null };
+  const bytes = Buffer.byteLength(JSON.stringify(preparedEntries));
+  if (bytes <= PREPARED_INLINE_BYTES) return { fields: { prepared_entries: preparedEntries }, omitted: null };
+  return { fields: {}, omitted: { code: 'prepared_metadata_inline_limit', entries: Object.keys(preparedEntries).length, bytes } };
 }
 
 /**
@@ -111,14 +221,14 @@ export function validateDirectReceipt(value) {
  * Null preserves the legacy full-receipt probe when that proof is unavailable.
  * An empty receipt is an internal no-byte-reuse decision, never an artifact.
  */
-export function mediaAvailabilityReceipt(previous, references) {
+export function mediaAvailabilityReceipt(previous, references, preparedEntries = previous?.prepared_entries) {
   try {
     validateDirectReceipt(previous);
     if (!Array.isArray(references) || references.length > 20000) return null;
     const files = new Map(), visited = new Set();
     for (const reference of references) {
       if (!/^[a-f0-9]{64}$/.test(reference?.key ?? '') || typeof reference.id !== 'string' || !reference.id || reference.id.length > 200) return null;
-      const entry = previous.prepared_entries?.[reference.key];
+      const entry = preparedEntries && Object.hasOwn(preparedEntries, reference.key) ? preparedEntries[reference.key] : undefined;
       if (!entry || entry.media[0].id !== reference.id || !Array.isArray(entry.files)) return null;
       if (visited.has(reference.key)) continue;
       visited.add(reference.key);
@@ -320,15 +430,28 @@ export function validateUploadArtifactIndex(value, identity, expected = {}) {
   // Every uploadable file is in exactly one part; control files travel in the receipt.
   if (covered.size !== names.filter(name => !['_headers', '_redirects'].includes(name)).length) throw mismatch();
   if (value.prepared_entries !== undefined && (!value.prepared_entries || typeof value.prepared_entries !== 'object' || Array.isArray(value.prepared_entries))) throw mismatch();
+  if (value.prepared_parts !== undefined) {
+    if (value.prepared_entries !== undefined) throw mismatch();
+    try { validatePreparedParts(value.prepared_parts); } catch { throw mismatch(); }
+  }
+  const omitted = value.prepared_omitted;
+  if (omitted !== undefined && (!omitted || omitted.code !== 'prepared_metadata_inline_limit' || !Number.isSafeInteger(omitted.entries) ||
+      !Number.isSafeInteger(omitted.bytes) || Object.keys(omitted).length !== 3)) throw mismatch();
   return value;
 }
 
-/** The index of a retained upload artifact, checked as the coordinator will check it. */
-export function uploadArtifactIndex({ identity, description, reused, preparedEntries, validation, marker, parts, renderReport }) {
-  const prepared = preparedEntries && Buffer.byteLength(JSON.stringify(preparedEntries)) <= 4 * 1024 * 1024 ? { prepared_entries: preparedEntries } : {};
+/**
+ * The index of a retained upload artifact, checked as the coordinator will
+ * check it. Prepared metadata is kept inline or as part references
+ * (preparedMetadataFields); metadata that fits neither is recorded as
+ * `prepared_omitted` with its named code, size and entry count, never dropped unnoticed.
+ */
+export function uploadArtifactIndex({ identity, description, reused, preparedEntries, preparedParts, validation, marker, parts, renderReport }) {
+  const { fields, omitted } = preparedMetadataFields({ preparedEntries, preparedParts });
   return validateUploadArtifactIndex({ format: UPLOAD_ARTIFACT_FORMAT, identity, tree_sha256: validation?.artifact_tree_sha256, validation,
     files: description.files, controls: description.controls, reused: { files: reused.files, manifest: reused.manifest },
-    marker: Buffer.from(marker).toString('base64'), parts, ...prepared, ...(renderReport ? { render_report: renderReport } : {}) }, identity);
+    marker: Buffer.from(marker).toString('base64'), parts, ...fields, ...(omitted ? { prepared_omitted: omitted } : {}),
+    ...(renderReport ? { render_report: renderReport } : {}) }, identity);
 }
 
 const retainReason = error => typeof error?.message === 'string' && /^[a-z0-9_ ]{1,80}$/.test(error.message) ? error.message : 'unavailable';
@@ -339,11 +462,12 @@ const retainReason = error => typeof error?.message === 'string' && /^[a-z0-9_ ]
  * the coordinator recorded the artifact. Optional: a storage failure only
  * means that an upload failure needs a new build, as before.
  * @param {{ dist: string, identity: any, description: { files: Record<string, { sha256: string, size: number }>, controls: Record<string, string> },
- *   reused: { files: Record<string, { sha256: string, size: number }>, manifest: Record<string, string> }, preparedEntries?: unknown, validation: any,
+ *   reused: { files: Record<string, { sha256: string, size: number }>, manifest: Record<string, string> }, preparedEntries?: unknown,
+ *   preparedParts?: Array<{ sha256: string, bytes: number, entries: number }>, validation: any,
  *   marker: Uint8Array, renderReport?: unknown, request: (action: string, body: Record<string, unknown>) => Promise<any>,
  *   put: (url: string, bytes: Buffer) => Promise<void>, log?: (line: string) => void }} input
  */
-export async function retainUploadArtifact({ dist, identity, description, reused, preparedEntries, validation, marker, renderReport, request, put, log = line => console.log(line), partBytes = UPLOAD_PART_BYTES }) {
+export async function retainUploadArtifact({ dist, identity, description, reused, preparedEntries, preparedParts, validation, marker, renderReport, request, put, log = line => console.log(line), partBytes = UPLOAD_PART_BYTES }) {
   const chunks = planUploadChunks(description.files, { maxBytes: Math.min(partBytes, UPLOAD_PART_BYTES) });
   if (chunks.length > MAX_UPLOAD_PARTS) { log(`TYPEROLL_UPLOAD_ARTIFACT not retained (${chunks.length} parts); an upload failure needs a new build`); return { chunks, retained: false }; }
   try {
@@ -363,7 +487,9 @@ export async function retainUploadArtifact({ dist, identity, description, reused
       await put(grant.url, bytes);
       parts.push({ names, sha256: sha256(bytes), bytes: bytes.length });
     }
-    const index = Buffer.from(JSON.stringify(uploadArtifactIndex({ identity, description, reused, preparedEntries, validation, marker, parts, renderReport })));
+    const value = uploadArtifactIndex({ identity, description, reused, preparedEntries, preparedParts, validation, marker, parts, renderReport });
+    if (value.prepared_omitted) log(`TYPEROLL_PREPARED_METADATA not kept with the upload artifact (${value.prepared_omitted.code}: ${value.prepared_omitted.entries} entries, ${value.prepared_omitted.bytes} bytes); a retried upload's next build prepares those images again`);
+    const index = Buffer.from(JSON.stringify(value));
     if (index.length > MAX_UPLOAD_INDEX_BYTES) throw Error('upload_artifact_index_limit');
     const grant = await request('upload-artifact', { object: 'index' });
     await put(grant.url, index);

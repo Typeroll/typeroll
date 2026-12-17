@@ -97,7 +97,7 @@ test('an engine without upload_retry keeps today\'s path: no artifact is kept an
   const body = source.slice(source.indexOf('export async function executeBuild('));
   // Keeping the artifact needs the coordinator's answer to a claim that declared the capability.
   assert.match(body, /if \(job\.upload_retry_supported === true\) \{[\s\S]*?retainUploadArtifact\(/);
-  assert.ok(body.indexOf('if (job.kind === \'publication\' && job.direct_upload && job.upload_retry)') < body.indexOf('await fetchImpl(storageUrl(job.source_url)'),
+  assert.ok(body.indexOf('if (job.kind === \'publication\' && job.direct_upload && job.upload_retry)') < body.indexOf('await downloadSource(job'),
     'a retry starts before any source is downloaded: nothing is built');
   assert.equal((body.match(/uploadRetainedArtifact\(/g) ?? []).length, 1, 'only a claim with upload_retry uploads a kept artifact');
   // Without the coordinator's answer the upload runs are the existing chunks.

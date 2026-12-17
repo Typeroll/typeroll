@@ -5,7 +5,8 @@ import { packDependencies, restoreDependencies, MAX_DEPENDENCY_CACHE_BYTES } fro
 import { readCachedSandbox, cacheSandbox } from './sandbox-cache.mjs';
 import { verifyCandidateBatch } from './static-verifier.mjs';
 import fs from 'node:fs/promises';
-import { lstatSync } from 'node:fs';
+import { lstatSync, createWriteStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import dns from 'node:dns/promises';
 import { isIP } from 'node:net';
 import path from 'node:path';
@@ -16,7 +17,7 @@ import { describeStaticOutput, validateDirectReceipt, availablePagesAssets, medi
 import { buildDiagnostic, redactDiagnosticLine, secretValues, transientFailureCode, fileRule, unsafeFileError, DIAGNOSTIC_CAUSE_LENGTH } from './diagnostics.mjs';
 import { RUN_LIMITS, RENDER_DEADLINE_ENV, runSafeEnd, renderStepBudget, renderRate, planRender } from './build-budget.mjs';
 import { prepareUploader } from './uploader-install.mjs';
-import { BUILD_RUNTIME, CLAIM_WAIT_MS, CLAIM_WAIT_INTERVAL_MS, MAX_SOURCE_BYTES, MAX_ARTIFACT_BYTES, MAX_RENDER_CACHE_BYTES, MAX_SEO_REPORT_BYTES, decodeSource, decodeArtifact, encodeArtifact, sha256, assertFilePath, renderReport, seoReport, outputDigest } from './contract.mjs';
+import { BUILD_RUNTIME, CLAIM_WAIT_MS, CLAIM_WAIT_INTERVAL_MS, MAX_LARGE_SOURCE_BYTES, MAX_ARTIFACT_BYTES, MAX_RENDER_CACHE_BYTES, MAX_SEO_REPORT_BYTES, decodeSource, decodeArtifact, encodeArtifact, sha256, assertFilePath, renderReport, seoReport, outputDigest } from './contract.mjs';
 
 // The rolling package pool removes superseded packages; retain this exact verified binary.
 /**
@@ -592,8 +593,35 @@ export async function claimNextBuild(claim, { waitMs = CLAIM_WAIT_MS, now = Date
   }
 }
 
-/** What this executor can do, sent with every claim. Local build agents send the same body (see packages/build-agent). */
-export const CLAIM_CAPABILITIES = Object.freeze({ protocol: 1, media_batch_access: true, media_access_subset: true, static_verification: true, render_cache: true, asset_cache: true, dependency_cache: true, dependency_cache_format: 3, diagnostics: true, render_checkpoint: true, upload_retry: true });
+/**
+ * What this executor can do, sent with every claim. Local build agents send the same body (see packages/build-agent).
+ * source_bytes: the largest build source it reads (downloadSource); with it, up to MAX_LARGE_SOURCE_FILES files.
+ */
+export const CLAIM_CAPABILITIES = Object.freeze({ protocol: 1, media_batch_access: true, media_access_subset: true, static_verification: true, render_cache: true, asset_cache: true, dependency_cache: true, dependency_cache_format: 3, diagnostics: true, render_checkpoint: true, upload_retry: true, source_bytes: MAX_LARGE_SOURCE_BYTES });
+
+/**
+ * Download and decode the frozen build source. The download streams to a file in
+ * `directory` that is read back once, so a source near MAX_LARGE_SOURCE_BYTES is
+ * held once as bytes instead of as chunks plus their copy, and decodeSource reads
+ * it one file at a time. The claim names the size (Core 0.3.134 and later): the
+ * time limit allows at least 1 MiB/s on top of the minute every source had before.
+ * @param {{ source_url: string, source_bytes?: number, identity: { source_sha256: string } }} job
+ * @param {{ fetchImpl?: (url: URL, init: RequestInit) => Promise<Response>, storageUrl?: (value: string) => URL, directory: string, maxBytes?: number }} options
+ * @returns {Promise<Record<string, string>>}
+ */
+export async function downloadSource(job, { fetchImpl = fetch, storageUrl = value => new URL(value), directory, maxBytes = CLAIM_CAPABILITIES.source_bytes } = {}) {
+  const declared = Number.isSafeInteger(job.source_bytes) && job.source_bytes > 0 ? Math.min(job.source_bytes, maxBytes) : 0;
+  const response = await fetchImpl(storageUrl(job.source_url), { redirect: 'error', signal: AbortSignal.timeout(60000 + Math.ceil(declared / (1024 * 1024)) * 1000) });
+  if (!response.ok || !response.body || Number(response.headers.get('content-length')) > maxBytes) throw Error('build_transfer_failed');
+  const file = path.join(directory, 'source.json');
+  try {
+    let size = 0;
+    await pipeline(async function* () {
+      for await (const chunk of response.body) { size += chunk.length; if (size > maxBytes) throw Error('build_transfer_limit'); yield chunk; }
+    }, createWriteStream(file, { flags: 'wx', mode: 0o600 }));
+    return decodeSource(await fs.readFile(file), job.identity.source_sha256, { maxBytes });
+  } finally { await fs.rm(file, { force: true }); }
+}
 
 /**
  * Local build agents run this executor in their own Linux container
@@ -934,8 +962,7 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
         parts: retried.index.parts.length, skipped_parts: retried.skipped, uploaded_parts: retried.uploaded }));
       return;
     }
-    const bytes = await responseBytes(await fetchImpl(storageUrl(job.source_url), { redirect: 'error', signal: AbortSignal.timeout(60000) }), MAX_SOURCE_BYTES);
-    const files = decodeSource(bytes, job.identity.source_sha256);
+    const files = await downloadSource(job, { fetchImpl, storageUrl, directory: temp });
     if (job.kind === 'static_verification') {
       stage = 'verification'; agentStage(stage);
       const plan = JSON.parse(files['verification.json']);
