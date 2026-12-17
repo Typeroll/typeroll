@@ -9,6 +9,28 @@ export function stableJson(value) {
   return `${JSON.stringify(value, ordered, 2)}\n`;
 }
 
+/**
+ * stableJson with one line per top-level field and per entry below it. A media
+ * list of a few thousand entries is mostly indentation in stableJson and pushed
+ * a large Site past the build source limit; here a diff still shows which entry
+ * changed. Readers parse the same value with the same key order.
+ */
+export function compactStableJson(value) {
+  const ordered = (_, entry) => entry && typeof entry === 'object' && !Array.isArray(entry)
+    ? Object.fromEntries(Object.keys(entry).sort().map(key => [key, entry[key]])) : entry;
+  const text = (entry, depth) => {
+    if (depth >= 2 || !entry || typeof entry !== 'object' || typeof entry.toJSON === 'function') return JSON.stringify(entry, ordered);
+    const inner = '  '.repeat(depth + 1), outer = '  '.repeat(depth);
+    if (Array.isArray(entry)) return entry.length ? `[\n${entry.map(item => inner + (text(item, depth + 1) ?? 'null')).join(',\n')}\n${outer}]` : '[]';
+    const fields = Object.keys(entry).sort().flatMap(key => {
+      const field = text(entry[key], depth + 1);
+      return field === undefined ? [] : [`${inner}${JSON.stringify(key)}: ${field}`];
+    });
+    return fields.length ? `{\n${fields.join(',\n')}\n${outer}}` : '{}';
+  };
+  return `${text(value, 0)}\n`;
+}
+
 // Large derived data and the impact snapshot live in their own files, so
 // publication.json stays small and unchanged parts keep their Git blobs. Fields
 // that a build engine's own scripts read from publication.json (media,
@@ -52,7 +74,7 @@ export function publicationContentFiles(publication) {
   for (const field of SPLIT_FIELDS) {
     if (metadata[field] === undefined) continue;
     const name = `content/metadata/${field}.json`;
-    files[name] = stableJson(metadata[field]);
+    files[name] = compactStableJson(metadata[field]);
     (contentFiles.metadata ??= {})[field] = name;
     delete metadata[field];
   }
@@ -70,7 +92,7 @@ export function publicationContentFiles(publication) {
     delete metadata[kind];
     contentFiles[kind] = names;
   }
-  return { ...files, 'publication.json': stableJson({ ...metadata, content_files: contentFiles }) };
+  return { ...files, 'publication.json': compactStableJson({ ...metadata, content_files: contentFiles }) };
 }
 
 export async function readPublicationContent(metadata, readFile, manifest) {

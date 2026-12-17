@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { publicationContentFiles, readPublicationContent, stableJson } from './fixtures/static-publication/content.mjs';
+import { compactStableJson, publicationContentFiles, readPublicationContent, stableJson } from './fixtures/static-publication/content.mjs';
 import { digest } from './lib/customer-publishing.mjs';
 import { createHash } from 'node:crypto';
 
@@ -87,4 +87,30 @@ test('a split publication only reads indexed, verified parts', async () => {
   await assert.rejects(readPublicationContent({ ...meta, content_files: { ...meta.content_files, derived: [{ source: 'a.b', array: true, files: ['content/derived/other/0000.json'] }] } }, async name => files[name], manifest), /Invalid publication content index/);
   await assert.rejects(readPublicationContent({ ...meta, content_files: { ...meta.content_files, metadata: { settings: 'content/metadata/settings.json' } } }, async name => files[name], manifest), /Invalid publication content index/);
   await assert.rejects(readPublicationContent(meta, async name => files[name], { files: {} }), /Unverified publication record/);
+});
+
+test('publication.json keeps one line per media entry so a large Site fits the build source limit', async () => {
+  const entry = i => ({ url: `/media/${i}.jpg`, id: `m${i}`, variants: [{ width: 640, path: `/media/${i}-640.webp` }, { width: 1280, path: `/media/${i}-1280.webp` }], generated_variant_sources: { a: 1, b: [2, 3] } });
+  const media = Array.from({ length: 300 }, (_, i) => entry(i));
+  const publication = { format: 'typeroll-static-publication', format_version: 2, settings: { z: 1, a: { nested: true } }, media, media_manifest: { entries: media }, empty: [], none: {}, skipped: undefined,
+    source_impact_snapshot: { entries: Array.from({ length: 50 }, (_, i) => ({ path: `/p${i}`, hash: 'h' })) }, pages: [{ id: 'home', title: 'Home' }] };
+  const files = publicationContentFiles(publication);
+  const text = files['publication.json'];
+  // Same value and key order as stableJson, so engines that only parse it read the same publication.
+  const { pages, source_impact_snapshot, ...metadata } = publication;
+  const reference = stableJson({ ...metadata, content_files: { metadata: { source_impact_snapshot: 'content/metadata/source_impact_snapshot.json' }, pages: ['content/pages/home.json'] } });
+  assert.equal(JSON.stringify(JSON.parse(text)), JSON.stringify(JSON.parse(reference)));
+  assert.ok(Buffer.byteLength(text) < Buffer.byteLength(reference) * 0.6);
+  assert.equal(JSON.stringify(JSON.parse(files['content/metadata/source_impact_snapshot.json'])), JSON.stringify(JSON.parse(stableJson(source_impact_snapshot))));
+  const manifest = { files: Object.fromEntries(Object.entries(files).map(([name, value]) => [name, digest(value)])) };
+  assert.deepEqual(await readPublicationContent(JSON.parse(text), async name => files[name], manifest), JSON.parse(JSON.stringify(publication)));
+
+  // An edit to one media entry is a one-line diff in each list that holds it.
+  const edited = structuredClone(media); edited[7].id = 'changed';
+  const after = publicationContentFiles({ ...publication, media: edited, media_manifest: { entries: edited } })['publication.json'].split('\n');
+  const changed = text.split('\n').filter((line, index) => line !== after[index]);
+  assert.equal(changed.length, 2);
+  assert.ok(text.endsWith('\n'));
+  assert.equal(compactStableJson({ b: [], a: {} }), '{\n  "a": {},\n  "b": []\n}\n');
+  assert.equal(compactStableJson([undefined, 1]), '[\n  null,\n  1\n]\n');
 });

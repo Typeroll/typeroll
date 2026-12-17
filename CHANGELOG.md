@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.133
+
+Large Sites fit the build source again:
+
+- `publication.json` and `content/metadata/source_impact_snapshot.json` are written with one line per top-level field and per entry below it, instead of indenting every nested value. The value and key order are unchanged, and a diff still shows which media entry or setting changed. A Site with about 1,700 media entries and their variants went from a 35.1 MB build source, over the 32 MiB limit, to 29.9 MB. The next publication of every Site rewrites these two files once in its repository. Build engines parse the files, so engines in customer accounts need no update; the source limit is unchanged because those engines enforce it too.
+- A build source over the limit fails with `build_source_too_large` (409), naming the size, the limit and the three largest files, instead of `publication_internal_error` ("Publishing stopped during preparing static build"). A dry run now checks the limit too, so it fails the same way instead of passing.
+
 ## 0.3.132
 
 Render version 37 follow-ups. Only sites on render version 37 change; sites on version 36 or earlier render byte for byte as before:

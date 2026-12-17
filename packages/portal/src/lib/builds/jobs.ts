@@ -10,7 +10,8 @@ import { buildFailureMessage } from './failure-message';
 import { cloudflareClient } from '../publishing/cloudflare-oauth';
 import { dispatchCloudflareBuild } from './cloudflare';
 import { dispatchGithubBuild, githubBuildClient, readGithubDispatch, recordGithubRunnerMissing, GITHUB_RUNNER_MISSING_CODES } from './github';
-import { BUILD_PROTOCOL, BUILD_RUNTIME, CLAIM_WAIT_MS, encodeSource, sha256, type BuildIdentity } from './contract.mjs';
+import { BUILD_PROTOCOL, BUILD_RUNTIME, CLAIM_WAIT_MS, sha256, type BuildIdentity } from './contract.mjs';
+import { encodeBuildSource } from './source-size';
 import { inspectArtifact } from './artifact-stream';
 import { OrganizationBuildQueue, buildTasksPath, buildAttemptLimit, buildDeadline, queuedBuildExpired, expireQueuedBuild, type BuildTask } from './queue';
 import { readEngineConfiguration, buildInputPath, buildRunnerPrewarmPath, type BuildInput, type BuildRunnerPrewarm, type EngineConfiguration } from './state';
@@ -24,7 +25,7 @@ import { releaseReplacedUploadArtifact } from './upload-artifact';
 export async function enqueueBuild(config: EngineConfiguration, identity: Omit<BuildIdentity, 'source_sha256' | 'protocol' | 'node_version'>, files: Record<string, string>, kind: BuildInput['kind'] = 'publication', options: { requeueFailed?: boolean; directUpload?: boolean; warmParent?: string } = {}) {
   if (kind === 'publication' && !files['packages/site-template/src/lib/publication-validation.mjs'])
     throw new ConnectionError('This frozen renderer predates publication checks. Publish the site with the current Core release before preparing a domain change.', 409, 'publication_renderer_update_required');
-  const source = encodeSource(files);
+  const source = encodeBuildSource(files);
   const frozen: BuildIdentity = { ...identity, source_sha256: sha256(source), protocol: BUILD_PROTOCOL, node_version: BUILD_RUNTIME };
   const sourceKey = `builds/${identity.org_id}/sources/${frozen.source_sha256}.json`;
   const publication = ['publication', 'media_preparation'].includes(kind) ? JSON.parse(files['publication.json']) : null;
