@@ -3,6 +3,9 @@
 ## Unreleased
 
 - A Tabs and links block (`core/tabs`) shows more than six choices on render version 37: link choices (with `href`) after the sixth are shown too, up to 24 in all, and wrap like the others. Each tab with its own panel still uses one of the six panels, so a choice after the sixth without `href` is not shown. Before, every choice after the sixth was dropped without a warning; a write that leaves a choice out now warns with `tabs_choices_not_shown`, naming the choices on both sides of render version 37. Sites on render version 36 or earlier render byte for byte as before.
+- Compressed HTML for Sites whose Configuration Rule Core 0.3.79 wrote: the publication no longer PATCHes that rule to the current ref, which Cloudflare refuses, so such Sites stayed uncompressed with `provider_error`. It writes the rule under the current ref first and then deletes the old one, which it may only do for the Site's own hosts; an old rule left behind is deleted by the next publication.
+- A refused rule change records Cloudflare's answer in `transport_compression.provider_error` (HTTP status, error codes, operation) and in the message, and the launch checklist item `compressed_pages` says what to do when it repeats.
+- The check after publishing no longer reports compressed pages as uncompressed. Cloudflare answers the check's Worker without compression, so a missing `Content-Encoding` proves nothing; the check now records `no_transform` and names only addresses that still carry `Cache-Control: no-transform`. Observations recorded before this release are no longer read as uncompressed.
 
 ## 0.3.133
 

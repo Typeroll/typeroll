@@ -307,8 +307,13 @@ publication's heaviest other page (`observed_pages`: the largest HTML page of
 the build output other than the home page, or the first by address when the
 build recorded no sizes) and one of its own stylesheets, or a script when it has
 no stylesheet (`observed_assets`). Each entry has `url`, `content_encoding`,
-`answered`, `checked_at` and the built file's `size` when known. When any of them
-still came uncompressed, the message names it. Nothing is read again until the
+`no_transform`, `answered`, `checked_at` and the built file's `size` when known.
+From Core 0.3.134 the check judges by `no_transform`: an address that still
+carries `Cache-Control: no-transform` is not compressed by Cloudflare, and the
+message names it. `content_encoding` is often empty even when visitors get
+compressed pages, because the check runs in a Worker and Cloudflare answers
+Workers uncompressed. When Cloudflare refuses a rule change, `provider_error`
+records its HTTP status, error codes and the operation. Nothing is read again until the
 next publication. The launch checklist reports the result as `compressed_pages`. Typeroll checks the rule with each publication of
 the live version and recreates it while the connection has the permission. If
 you delete or change it while a compressed publication is live, Cloudflare's

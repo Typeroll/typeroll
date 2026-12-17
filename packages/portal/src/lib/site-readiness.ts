@@ -343,7 +343,8 @@ export function buildSiteReadiness(input: ReadinessInput): SiteReadinessReport {
       'Choose the site\'s time zone in Settings, next to Language. It decides which day and hour it is at the business.', timed)
     : item('time_zone', 'ok', input.settings.time_zone ? `The site's time zone is ${input.settings.time_zone}.` : 'Nothing on the site depends on the time zone.', 'None needed.'));
 
-  // compressed_pages: what the last publication decided and, after it went live, observed. No provider call.
+  // compressed_pages: what the last publication decided and, after it went live, observed. No provider call. It stays
+  // on the checklist until a publication verifies the rule, so a failure that repeats is not lost in one job's log.
   const compression = input.transportCompression;
   if (!compression) {
     items.push(item('compressed_pages', 'suggestion', 'No publication of the main version has reported whether its pages are sent compressed.', 'Publish the site; the publication reports it.'));
@@ -351,8 +352,9 @@ export function buildSiteReadiness(input: ReadinessInput): SiteReadinessReport {
     // The home page, the heaviest other page and one stylesheet or script, each read once after the publication went live.
     const plain = uncompressedObservations(compression);
     const encoding = compression.observed?.content_encoding;
-    const others = [...(compression.observed_pages ?? []), ...(compression.observed_assets ?? [])].filter(entry => entry.answered && entry.content_encoding);
-    const alsoChecked = others.length ? ` ${others.map(entry => { try { return new URL(entry.url).pathname; } catch { return entry.url; } }).join(' and ')} came compressed too.` : '';
+    // From a Worker the check rarely sees Content-Encoding; an answer without no-transform is one Cloudflare compresses.
+    const others = [...(compression.observed_pages ?? []), ...(compression.observed_assets ?? [])].filter(entry => entry.answered && (entry.content_encoding || entry.no_transform === false));
+    const alsoChecked = others.length ? ` ${others.map(entry => { try { return new URL(entry.url).pathname; } catch { return entry.url; } }).join(' and ')} ${others.length > 1 ? 'are' : 'is'} sent compressed too.` : '';
     if (compression.state === 'enabled' && !plain.length) {
       items.push(item('compressed_pages', 'ok', `HTML is sent compressed on ${compression.hosts?.join(', ') ?? 'the website host'}${encoding ? ` (${encoding})` : ''}.${alsoChecked}`, 'None needed.'));
     } else if (compression.state === 'enabled' && !plain.some(entry => entry.kind === 'home')) {
@@ -366,7 +368,9 @@ export function buildSiteReadiness(input: ReadinessInput): SiteReadinessReport {
       const fix = compression.next_step
         ?? (compression.code === 'permission_required' ? 'Approve the Config Settings permission on the organization\'s Cloudflare connection, then publish again.'
           : compression.code === 'external_dns' || compression.code === 'zone_unavailable' ? 'Let Typeroll manage the host\'s DNS in a connected Cloudflare account, then publish again.'
-          : waiting ? 'Publish again once the website host is live.' : 'Resolve the cause in the message, then publish again.');
+          : waiting ? 'Publish again once the website host is live.'
+          : compression.code === 'provider_error' ? providerErrorFix(compression.provider_error)
+          : 'Resolve the cause in the message, then publish again.');
       items.push({ ...item('compressed_pages', waiting ? 'suggestion' : 'warning',
         `Pages are sent uncompressed, so they take longer to load on slow connections. ${compression.message}`, fix), code: compression.code });
     }
@@ -545,4 +549,12 @@ async function lastPublicationCompression(store: ReadWriteStore, orgId: string, 
     if (!jobId) return null;
     return (await store.getDoc<DeployJob>(paths.deploy(orgId, siteId, jobId)))?.transport_compression ?? null;
   } catch { return null; }
+}
+
+/** What to do when Cloudflare refused or did not answer Typeroll's Configuration Rule change. */
+function providerErrorFix(failure: { status: number; codes: number[]; operation: string | null } | undefined): string {
+  if (!failure || failure.status >= 500 || failure.status === 429) return 'Cloudflare did not complete the change. Publish again; the next publication retries it.';
+  const codes = failure.codes.length ? `, Cloudflare error ${failure.codes.join(', ')}` : '';
+  return `Cloudflare refused the change (HTTP ${failure.status}${codes}). Publishing again repeats the same change, so if it fails again, ` +
+    'open Cloudflare → Rules → Configuration Rules for this zone and check the rules named typeroll_compression_…, or report the code to the hosting operator.';
 }

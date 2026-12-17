@@ -2357,14 +2357,20 @@ export interface DeployJob {
    */
   transport_compression?: { state: 'enabled' | 'permission_required' | 'unavailable' | 'not_applicable' | 'degraded'; code: string; message: string;
     hosts?: string[]; zone_id?: string; rule_ref?: string; next_step?: string | null; action?: 'approve_update' | null; checked_at: string;
-    /** The live home page read once after publishing: its Content-Encoding, or null when uncompressed or unanswered. */
-    observed?: { checked_at: string; url: string; content_encoding: string | null; answered: boolean };
+    /** With code provider_error: Cloudflare's HTTP status, numeric error codes and the operation, when it answered. */
+    provider_error?: { status: number; codes: number[]; operation: string | null };
+    /**
+     * The live home page read once after publishing. `no_transform` (from Core 0.3.134) says whether it still carried
+     * Cache-Control no-transform, which keeps Cloudflare from compressing it. `content_encoding` is what the check
+     * saw; null alone is not proof of an uncompressed page, because Cloudflare answers the check's Worker uncompressed.
+     */
+    observed?: { checked_at: string; url: string; content_encoding: string | null; no_transform?: boolean; answered: boolean };
     /**
      * Read in the same single check: the heaviest other page of the build output, and one of its own stylesheets
      * (else scripts). At most one entry each; absent when the build output has none. `size` is the built file's bytes.
      */
-    observed_pages?: Array<{ checked_at: string; url: string; content_encoding: string | null; answered: boolean; size?: number }>;
-    observed_assets?: Array<{ checked_at: string; url: string; content_encoding: string | null; answered: boolean; size?: number }> };
+    observed_pages?: Array<{ checked_at: string; url: string; content_encoding: string | null; no_transform?: boolean; answered: boolean; size?: number }>;
+    observed_assets?: Array<{ checked_at: string; url: string; content_encoding: string | null; no_transform?: boolean; answered: boolean; size?: number }> };
   /**
    * External iframes of the publication, read once after it went live: whether this host may show each one
    * (iframe allowlist, X-Frame-Options, CSP frame-ancestors). Informational; never blocks a publication.
