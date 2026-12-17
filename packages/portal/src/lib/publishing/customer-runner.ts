@@ -104,7 +104,7 @@ interface GitPublication extends CustomerVerification, PublicationFormProtection
   build_provider?: BuildProvider; build_engine_revision?: string; build_task_key?: string | null; static_checks_key?: string | null;
   hosting_group_id?: string; hosting_group_revision?: string;
   owner: string; repo: string; project: string; account_id: string; branch: string;
-  publication_id: string; snapshot_chunks: number; snapshot_digest: string; snapshot_format?: 1; snapshot_pruned_at?: string; content_cutoff: string;
+  publication_id: string; snapshot_chunks: number; snapshot_digest: string; snapshot_format?: 1 | 2; snapshot_pruned_at?: string; content_cutoff: string;
   destination?: { hosts: import('./domain-config').PublicationHosts; dns_mode: 'automatic' | 'external' };
   source_publication_id?: string;
   domain_revision: string; website_host: string; commit?: string | null; deployment_id?: string | null;
