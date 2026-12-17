@@ -163,6 +163,8 @@ export async function signInThroughProvider(page, { persona, portalOrigin, env =
       if (!moved && sent === 'password' && await visible(page.locator(form.password).first())) throw new ProviderRefusedSignIn();
     }
   } catch (error) {
+    // The failure's page snapshot (error-context.md) lists field values: never leave the password in it.
+    await page.locator(form.password).first().fill('', { timeout: 2_000 }).catch(() => {});
     if (error instanceof ProviderRefusedSignIn) {
       throw new Error(`The provider did not accept the ${persona} persona's sign-in; check ${personaPrefix(persona)}_PROVIDER_PASSWORD and its address`);
     }

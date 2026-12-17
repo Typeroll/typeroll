@@ -86,12 +86,19 @@ test('remote password login and logout use the real browser flow', async ({ page
   // permanent-target qualification. Attribute selectors exercise the same
   // login behavior across that pinned release and subsequent accessible markup.
   await page.locator('input[type="email"]').fill(credentials.email);
-  await page.locator('input[type="password"]').fill(credentials.password);
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  // The first page after sign-in renders the persona's first organization by
-  // name, which on a permanent target may be a larger one than the fixture,
-  // served from another region than the runner.
-  await expect(page).toHaveURL(/\/app(?:\/|$)/, { timeout: 20_000 });
+  const password = page.locator('input[type="password"]');
+  await password.fill(credentials.password);
+  try {
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    // The first page after sign-in renders the persona's first organization by
+    // name, which on a permanent target may be a larger one than the fixture,
+    // served from another region than the runner.
+    await expect(page).toHaveURL(/\/app(?:\/|$)/, { timeout: 20_000 });
+  } catch (error) {
+    // The failure's page snapshot lists field values: never leave the password in it.
+    await password.fill('', { timeout: 2_000 }).catch(() => {});
+    throw error;
+  }
   const signOut = page.getByRole('button', { name: /sign out/i });
   const navigationToggle = page.getByRole('button', { name: 'Open navigation' });
   if ((page.viewportSize()?.width ?? 1024) < 1024) {

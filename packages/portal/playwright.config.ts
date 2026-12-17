@@ -76,7 +76,9 @@ export default defineConfig({
   reporter: process.env.CI ? [['list'], ['github']] : 'list',
   use: {
     baseURL: target.portalUrl,
-    trace: 'on-first-retry',
+    // A trace records every fill, so a remote target's real persona passwords would land in the uploaded
+    // evidence. Remote runs keep screenshots only; local runs use throwaway accounts.
+    trace: target.isRemote ? 'off' : 'on-first-retry',
     screenshot: 'only-on-failure',
   },
   // Server contracts use HTTP/session APIs and run once per target. Keep real
