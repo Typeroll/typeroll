@@ -21,6 +21,7 @@ import { verifyManagedProject } from './migrated-project';
 import { capturePublicationImpact, domainChangeImpact } from './impact-preview';
 import { compareImpact, legacyBaseline } from './impact';
 import { readSnapshot, saveSnapshot } from './publication-snapshot';
+import { jsonDigest, priorPublicationView, republicationCopy } from './publication-identity';
 import { publicationExtensionVersions } from '../extensions/published-version';
 import { siteHostingGroup, lockSiteHostingGroup } from './hosting-groups';
 import { hostingDns } from './hosting-dns';
@@ -33,7 +34,7 @@ import { getStore } from '../datastore';
 import { getConnection, ConnectionError } from './connections';
 import { githubConfiguration } from './github-connection';
 import { cloudflareClient } from './cloudflare-oauth';
-import { githubInstallationClient, publishTree, pagesProjectBody, matchingDeployment, findPublicationDeployment, setPagesBuildMediaAccess, clearPagesBuildMediaAccess, setPagesNodeVersion, setPagesBuildCommand, isPagesBuildCommand, LEGACY_PAGES_BUILD_COMMAND, assertSuccessfulStaticDeployment, digest, ProviderError, githubFailureHint, ProviderTransportError, type ProviderClient } from './providers.mjs';
+import { githubInstallationClient, publishTree, pagesProjectBody, matchingDeployment, findPublicationDeployment, setPagesBuildMediaAccess, clearPagesBuildMediaAccess, setPagesNodeVersion, setPagesBuildCommand, isPagesBuildCommand, LEGACY_PAGES_BUILD_COMMAND, assertSuccessfulStaticDeployment, ProviderError, githubFailureHint, ProviderTransportError, type ProviderClient } from './providers.mjs';
 import { getSiteDomains, activePublicationDomains, hasPendingPublishedDomains, samePublicationHosts, sameRedirectHosts, getOrganizationDomains, siteDomainConfigPath, type DomainConfiguration } from './domain-config';
 import { prepareRedirectHosts, redirectApprovalBlocker, ensureApprovedRedirectRule, applyRedirectTraffic, verifyRedirectHost, type RedirectPreparation } from './redirect-hosts';
 import { maintainImplicitRedirects, implicitRedirectsPending } from './www-redirect';
@@ -549,7 +550,14 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       await store.updateDoc(jobPath, { status: 'running', phase: 'freezing source', execution_backend: 'customer_git' });
       if (job.publication_intent === 'domain_prepare' && job.domain_revision !== domainPublicationRevision(domains)) throw new ConnectionError('Domain settings changed. Prepare a new candidate.', 409);
       const priorPublication = job.source_publication ?? (sharedPreview && acquired.preview_version_id !== args.versionId ? null : acquired.last_publication);
-      const prior = priorPublication?.snapshot_job_id ? await measurePublicationStep('snapshot_read', () => readSnapshot({ ...args, jobId: priorPublication.snapshot_job_id! }, priorPublication)) : null;
+      // Only the previous publication's fields that freezing reads are kept (publication-identity.ts):
+      // a large site's previous pages are released before its new ones are projected.
+      let previousSnapshot: Record<string, any> | null = priorPublication?.snapshot_job_id
+        ? await measurePublicationStep('snapshot_read', () => readSnapshot({ ...args, jobId: priorPublication.snapshot_job_id! }, priorPublication)) : null;
+      const prior = priorPublicationView(previousSnapshot);
+      // A domain change republishes the previous content: it starts from that snapshot, copying only what is also read from `prior`.
+      let republished = job.publication_intent === 'domain_prepare' && previousSnapshot ? republicationCopy(previousSnapshot) : null;
+      previousSnapshot = null;
       const contentCutoff = job.publication_intent === 'domain_prepare' ? priorPublication!.content_cutoff : new Date().toISOString();
       const generated = generatedCloudflareNames(args.orgId, args.siteId);
       const fallbackHost = fallback;
@@ -561,8 +569,9 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       // A domain change republishes the last publication's content, which already passed validation.
       let gate: PublicationGate | null = null;
       if (job.publication_intent === 'domain_prepare') {
-        if (!prior) throw new ConnectionError('The last public snapshot is missing. Publish the site before preparing domains.', 409);
-        frozen = structuredClone(prior);
+        if (!prior || !republished) throw new ConnectionError('The last public snapshot is missing. Publish the site before preparing domains.', 409);
+        frozen = republished;
+        republished = null;
         // The site's kind as it is now: a demo promoted since that snapshot is checked like any site.
         frozen.site = withSiteKind(frozen.site, site);
         // Start a new immutable attempt with the installed renderer, while keeping
@@ -628,7 +637,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       }
       // Media originals and metadata for a domain-only build come from the public snapshot too.
       const deferReferences = job.publication_intent !== 'domain_prepare' || Boolean(prior?.reference_mapping);
-      const mapped = await measurePublicationStep('media_manifest', () => publicationMediaManifest(args.orgId, args.siteId, frozen, host, job.publication_intent === 'domain_prepare' ? prior : undefined, { deferReferences, domains, dryRun: args.dryRun === true,
+      const mapped = await measurePublicationStep('media_manifest', () => publicationMediaManifest(args.orgId, args.siteId, frozen, host, job.publication_intent === 'domain_prepare' ? prior ?? undefined : undefined, { deferReferences, domains, dryRun: args.dryRun === true,
         // A domain change rebuilds the last publication and never drops a file.
         acceptMissingMedia: job.publication_intent !== 'domain_prepare' && job.accept_missing_media === true }));
       // Non-blocking findings (for example media left out of this publication) stay on the job for users and agents.
@@ -661,6 +670,9 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       }
       const previousMedia = [...(prior?.retained_media_manifests ?? []), ...((prior?.media_manifest?.delivery === 'static' || prior?.media_manifest?.media_host === prior?.media_manifest?.website_host) && prior?.media_manifest ? [prior.media_manifest] : [])];
       const selection = selectRetainedMedia(previousMedia, frozen.media_manifest, frozen, mapped.libraryIds, mapped.forwardedMediaIds);
+      // Not read past this point: the library's media records, and the content `frozen` was built from (a whole copy when its
+      // links were retargeted). Released before the publication identity and the snapshot are written.
+      Object.assign(mapped, { sourceMedia: [], content: null });
       const retained = selection.manifests;
       if (selection.warnings.length) { warnings.push(...selection.warnings); await store.updateDoc(jobPath, { warnings }); }
       frozen.media_replacement_redirects = replacedMediaRedirects(retained, frozen.media_manifest, frozen.redirects, prior?.media_replacement_redirects);
@@ -726,7 +738,8 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         // An explicit domain republication gets a fresh approval/journal identity,
         // including after rollback. Retries of this same job remain deterministic.
         ...(job.publication_intent === 'domain_prepare' ? { domain_transition_id: args.jobId } : {}) };
-      frozen.publication_id = digest(JSON.stringify(stable));
+      // Hashed piece by piece: the same digest as `digest(JSON.stringify(stable))` without the whole text.
+      frozen.publication_id = jsonDigest(stable);
       if (args.dryRun) {
         encodeBuildSource(await measurePublicationStep('source_tree', () => publicationSourceTree(frozen)));
         await finishDryRun(store, jobPath, args, 'source verified (dry-run, no Git push)', contentCutoff, frozen.pages?.length);
