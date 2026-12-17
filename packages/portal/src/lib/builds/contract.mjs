@@ -91,7 +91,7 @@ export function encodeSource(files) {
   if (!files || typeof files !== 'object' || Array.isArray(files) || !Object.keys(files).length || Object.keys(files).length > 10000) throw Error('Invalid build source');
   for (const [name, text] of Object.entries(files)) { assertFilePath(name); if (typeof text !== 'string') throw Error('Build source must contain text files'); }
   const bytes = Buffer.from(JSON.stringify({ protocol: BUILD_PROTOCOL, files }));
-  if (bytes.length > MAX_SOURCE_BYTES) throw Error('Build source exceeds the size limit');
+  if (bytes.length > MAX_SOURCE_BYTES) throw Object.assign(Error('Build source exceeds the size limit'), { code: 'build_source_too_large', bytes: bytes.length, limit: MAX_SOURCE_BYTES });
   return bytes;
 }
 

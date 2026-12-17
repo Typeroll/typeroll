@@ -35,6 +35,7 @@ import { probePublication } from '../deploy/availability';
 import type { DeployRunOutcome, EnqueueArgs } from '../deploy/queue';
 import { prepareEngineForBuild, type EngineUpdateRecord } from '../builds/auto-update';
 import { completedBuild, enqueueBuild } from '../builds/jobs';
+import { encodeBuildSource } from '../builds/source-size';
 import { OrganizationBuildQueue, buildTasksPath, type BuildTask } from '../builds/queue';
 import { selectedBuildProvider } from '../builds/selection';
 import { readEngineConfiguration, type BuildProvider } from '../builds/state';
@@ -269,7 +270,7 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       frozen.media_preparation_scope = freezeMediaPreparation(frozen, prior, Boolean(priorPublication?.deployed));
       frozen.publication_id = digest(JSON.stringify({ ...frozen, media_preparation_scope: { ...frozen.media_preparation_scope, reused: undefined, cursor: undefined }, published_at: undefined, publication_id: undefined }));
       if (args.dryRun) {
-        await publicationSourceTree(frozen);
+        encodeBuildSource(await publicationSourceTree(frozen));
         await finishDryRun(store, jobPath, args, 'source verified (dry-run, nothing deployed)', contentCutoff, frozen.pages?.length);
         terminal = true; return 'ran';
       }

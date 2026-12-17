@@ -77,6 +77,7 @@ import { readEngineConfiguration, engineRunsCurrentRuntime, engineRuntime, type 
 import { selectedBuildProvider, readBuildSelection, engineRuntimeMessage } from '../builds/selection';
 import { BUILD_RUNTIME } from '../builds/contract.mjs';
 import { enqueueBuild, completedBuild, prewarmBuildRunner } from '../builds/jobs';
+import { encodeBuildSource } from '../builds/source-size';
 import { redactFailureText } from './http';
 import { prepareEngineForBuild, engineUpdateRetryAllowed, engineOutdated, type EngineUpdateRecord } from '../builds/auto-update';
 import type { BuildDiagnostic } from '../builds/diagnostics.mjs';
@@ -727,7 +728,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         ...(job.publication_intent === 'domain_prepare' ? { domain_transition_id: args.jobId } : {}) };
       frozen.publication_id = digest(JSON.stringify(stable));
       if (args.dryRun) {
-        await measurePublicationStep('source_tree', () => publicationSourceTree(frozen));
+        encodeBuildSource(await measurePublicationStep('source_tree', () => publicationSourceTree(frozen)));
         await finishDryRun(store, jobPath, args, 'source verified (dry-run, no Git push)', contentCutoff, frozen.pages?.length);
         terminal = true; return 'ran';
       }
