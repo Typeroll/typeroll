@@ -7,6 +7,7 @@ import { finishGithubConnection, githubChoices, selectGithubOrganization, startG
 import { createGithubRepository, type GithubUserGrant } from '../../lib/publishing/github-user';
 import { checkGithubPermissions } from '../../lib/publishing/github-permissions';
 import { githubInstallationClient, publishTree, ensureGithubMainBranch } from '../../lib/publishing/providers.mjs';
+import { gitBlobId, gitTreeId } from '../helpers/fake-git-trees';
 
 const session = { userId: 'synthetic-editor', email: 'editor@example.invalid', orgId: 'synthetic-org' };
 const user = { id: 78, login: 'synthetic-person', type: 'User' };
@@ -91,7 +92,7 @@ it('uses the personal creation endpoint and keeps all branch publication on inst
   const fetcher = provider({
     [`${root}/branches/version-blue`]: { name: 'version-blue', commit: { sha: 'a'.repeat(40), commit: { tree: { sha: 'b'.repeat(40) } } } },
     [`${root}/git/trees/${'b'.repeat(40)}?recursive=1`]: { truncated: false, tree: [] },
-    [`${root}/git/trees`]: { sha: 'new-tree' },
+    [`${root}/git/trees`]: { sha: gitTreeId(new Map([['index.html', { mode: '100644', type: 'blob', sha: gitBlobId('synthetic') }]])) },
     [`${root}/git/commits`]: { sha: 'new-commit' },
     [`${root}/git/refs/heads/version-blue`]: { object: { sha: 'new-commit' } },
   });

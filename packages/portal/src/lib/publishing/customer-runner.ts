@@ -34,7 +34,7 @@ import { getStore } from '../datastore';
 import { getConnection, ConnectionError } from './connections';
 import { githubConfiguration } from './github-connection';
 import { cloudflareClient } from './cloudflare-oauth';
-import { githubInstallationClient, publishTree, pagesProjectBody, matchingDeployment, findPublicationDeployment, setPagesBuildMediaAccess, clearPagesBuildMediaAccess, setPagesNodeVersion, setPagesBuildCommand, isPagesBuildCommand, LEGACY_PAGES_BUILD_COMMAND, assertSuccessfulStaticDeployment, ProviderError, githubFailureHint, ProviderTransportError, type ProviderClient } from './providers.mjs';
+import { githubInstallationClient, publishTree, pagesProjectBody, matchingDeployment, findPublicationDeployment, setPagesBuildMediaAccess, clearPagesBuildMediaAccess, setPagesNodeVersion, setPagesBuildCommand, isPagesBuildCommand, LEGACY_PAGES_BUILD_COMMAND, assertSuccessfulStaticDeployment, ProviderError, githubFailureHint, ProviderTransportError, PublicationFileTooLargeError, type ProviderClient } from './providers.mjs';
 import { getSiteDomains, activePublicationDomains, hasPendingPublishedDomains, samePublicationHosts, sameRedirectHosts, getOrganizationDomains, siteDomainConfigPath, type DomainConfiguration } from './domain-config';
 import { prepareRedirectHosts, redirectApprovalBlocker, ensureApprovedRedirectRule, applyRedirectTraffic, verifyRedirectHost, type RedirectPreparation } from './redirect-hosts';
 import { maintainImplicitRedirects, implicitRedirectsPending } from './www-redirect';
@@ -76,7 +76,7 @@ import { refreshLiveListsAfterPublication } from '../live-lists';
 import { recordCustomerCompute } from './compute-cost';
 import { readEngineConfiguration, engineRunsCurrentRuntime, engineRuntime, type BuildProvider } from '../builds/state';
 import { selectedBuildProvider, readBuildSelection, engineRuntimeMessage } from '../builds/selection';
-import { BUILD_RUNTIME } from '../builds/contract.mjs';
+import { BUILD_RUNTIME, MAX_SOURCE_FILES } from '../builds/contract.mjs';
 import { enqueueBuild, completedBuild, prewarmBuildRunner } from '../builds/jobs';
 import { encodeBuildSource } from '../builds/source-size';
 import { redactFailureText } from './http';
@@ -930,7 +930,14 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       // A Pages Git build deploys this push to the live site without another step.
       if (!publication.build_engine_revision) await recheckCompression(group.id);
       await assertLease();
-      const pushed = await measurePublicationStep('git_publish', () => publishTree(github, { owner: publication!.owner, repo: publication!.repo, branch: publication!.branch, files, message: `Publish ${args.versionId} ${publication!.publication_id.slice(0, 12)}` }));
+      // A Pages Git build (no organization build engine) reads the repository itself and has never been tried above
+      // the old source limit, so it keeps it; an engine reads the source from build storage.
+      const pushed = await measurePublicationStep('git_publish', () => publishTree(github, { owner: publication!.owner, repo: publication!.repo, branch: publication!.branch, files,
+        message: `Publish ${args.versionId} ${publication!.publication_id.slice(0, 12)}`, ...(publication!.build_engine_revision ? {} : { maxFiles: MAX_SOURCE_FILES }) })
+        .catch(error => {
+          if (error instanceof PublicationFileTooLargeError) throw new ConnectionError(error.message, 409, 'build_source_file_too_large', { file: error.file, bytes: error.bytes });
+          throw error;
+        }));
       publication = { ...publication, commit: pushed.commit, project_prepared: true };
       // Record the Git commit before Pages setup: recovery must never capture newer CMS edits.
       await assertLease();

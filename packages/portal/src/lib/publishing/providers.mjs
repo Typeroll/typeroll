@@ -1,6 +1,6 @@
 import { createHash, createSign } from 'node:crypto';
 import { withoutRedirects } from '../net/no-redirect.mjs';
-import { BUILD_RUNTIME } from '../builds/contract.mjs';
+import { BUILD_RUNTIME, MAX_LARGE_SOURCE_FILES } from '../builds/contract.mjs';
 
 const GH = 'https://api.github.com';
 /** GitHub refuses API requests without a User-Agent (403), and Workers' fetch sends none. */
@@ -219,25 +219,128 @@ export async function ensureGithubMainBranch(github, { owner, repo, repository }
 
 /** Files at least this large go to GitHub as separate blobs, never inline in a tree request. */
 const INLINE_BLOB_LIMIT = 256 * 1024;
+/** GitHub refuses a file over 100 MiB, also through the Git database API. */
+export const MAX_GITHUB_FILE_BYTES = 100 * 1024 * 1024;
+/**
+ * One tree request carries at most this many entries and this much inline file
+ * content (each inline file is under INLINE_BLOB_LIMIT), so no request body holds
+ * the whole source: a wide directory is built by chaining requests on base_tree.
+ */
+const TREE_REQUEST_ENTRIES = 2000;
+const TREE_REQUEST_BYTES = 4 * 1024 * 1024;
+/** GitHub requests in flight at once while reading or writing a publication. */
+const GITHUB_CONCURRENCY = 4;
+/**
+ * GitHub's secondary rate limit allows about 80 content-creating requests a
+ * minute. A push planned with more writes than this spaces them by
+ * PACED_WRITE_INTERVAL_MS; a small publication is not slowed down.
+ */
+const PACED_WRITES = 60;
+const PACED_WRITE_INTERVAL_MS = 800;
 
-/** Replace the entire generated tree while preserving history. Never force-push. */
-export async function publishTree(github, { owner, repo, branch = 'main', files, message, retryDelays = [1000, 3000] }) {
+/** A publication file GitHub cannot store. Raised before anything is written. */
+export class PublicationFileTooLargeError extends Error {
+  constructor(file, bytes) {
+    super(`The publication file ${file} is ${(bytes / 1024 / 1024).toFixed(1)} MiB; GitHub stores files up to ${MAX_GITHUB_FILE_BYTES / 1024 / 1024} MiB. Reduce it and publish again.`);
+    this.code = 'build_source_file_too_large';
+    this.status = 409;
+    this.file = file;
+    this.bytes = bytes;
+    this.limit_bytes = MAX_GITHUB_FILE_BYTES;
+    this.details = { file, bytes, limit_bytes: MAX_GITHUB_FILE_BYTES };
+  }
+}
+
+const SHA = /^[a-f0-9]{40}$/;
+const sleep = ms => ms > 0 ? new Promise(resolve => setTimeout(resolve, ms)) : Promise.resolve();
+const childPath = (path, name) => path ? `${path}/${name}` : name;
+/** Git's object id of a file: sha1 of "blob <bytes>\0<bytes>". */
+const gitBlobSha = (content, bytes) => createHash('sha1').update(`blob ${bytes}\0`).update(content).digest('hex');
+/** Git orders tree entries by name bytes, a directory as if its name ended in "/". */
+const gitOrder = entries => entries.map(entry => [Buffer.from(entry.type === 'tree' ? `${entry.name}/` : entry.name), entry])
+  .sort(([a], [b]) => Buffer.compare(a, b)).map(([, entry]) => entry);
+/** Git's object id of a tree with these entries ({ name, mode, type, sha }). */
+function gitTreeSha(entries) {
+  const body = Buffer.concat(gitOrder(entries).flatMap(entry => [
+    Buffer.from(`${entry.mode === '040000' ? '40000' : entry.mode} ${entry.name}\0`), Buffer.from(entry.sha, 'hex')]));
+  return createHash('sha1').update(`tree ${body.length}\0`).update(body).digest('hex');
+}
+
+/** The directories of a publication with each file's Git object id and each directory's tree id, computed locally. */
+function publicationDirectories(entries) {
+  const dirs = new Map([['', { path: '', depth: 0, blobs: new Map(), trees: new Set(), sha: null }]]);
+  for (const [path, content] of entries) {
+    const parts = path.split('/');
+    let dir = dirs.get('');
+    for (const [index, part] of parts.slice(0, -1).entries()) {
+      const next = childPath(dir.path, part);
+      if (dir.blobs.has(part)) throw new Error('Invalid publication file');
+      if (!dirs.has(next)) { dirs.set(next, { path: next, depth: index + 1, blobs: new Map(), trees: new Set(), sha: null }); dir.trees.add(part); }
+      dir = dirs.get(next);
+    }
+    const name = parts.at(-1), bytes = Buffer.byteLength(content);
+    if (dir.trees.has(name)) throw new Error('Invalid publication file');
+    if (bytes > MAX_GITHUB_FILE_BYTES) throw new PublicationFileTooLargeError(path, bytes);
+    dir.blobs.set(name, { name, content, bytes, sha: gitBlobSha(content, bytes) });
+  }
+  for (const dir of [...dirs.values()].sort((a, b) => b.depth - a.depth)) dir.sha = gitTreeSha(localEntries(dirs, dir));
+  return dirs;
+}
+const localEntries = (dirs, dir) => [
+  ...[...dir.blobs.values()].map(file => ({ name: file.name, mode: '100644', type: 'blob', sha: file.sha, file })),
+  ...[...dir.trees].map(name => ({ name, mode: '040000', type: 'tree', sha: dirs.get(childPath(dir.path, name)).sha })),
+];
+
+/** Run `task` for each item with at most `limit` in flight; stop starting new ones after a failure. */
+async function inParallel(items, limit, task) {
+  let next = 0, failed = false;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (!failed && next < items.length) {
+      const item = items[next++];
+      try { await task(item); } catch (error) { failed = true; throw error; }
+    }
+  }));
+}
+
+/** A Git listing entry GitHub returned, checked before it decides anything. */
+function listingEntry(entry) {
+  if (typeof entry?.path !== 'string' || !entry.path || typeof entry.mode !== 'string' || typeof entry.type !== 'string' ||
+      typeof entry.sha !== 'string' || !SHA.test(entry.sha)) throw new Error('GitHub returned an invalid publication tree');
+  return { mode: entry.mode, type: entry.type, sha: entry.sha };
+}
+
+/**
+ * Replace the entire generated tree while preserving history. Never force-push.
+ *
+ * The resulting tree is exactly `files`: stale and manually added files
+ * disappear. Its id is computed locally first, so an unchanged publication
+ * writes nothing, and only directories whose content changed are written. A
+ * changed directory GitHub already has is updated on its base_tree with only its
+ * changed entries; a new one is listed in full. Either way a request carries at
+ * most TREE_REQUEST_ENTRIES entries and TREE_REQUEST_BYTES of inline content, and
+ * every directory GitHub returns must have the locally computed id.
+ */
+export async function publishTree(github, { owner, repo, branch = 'main', files, message, retryDelays = [1000, 3000],
+  maxFiles = MAX_LARGE_SOURCE_FILES, concurrency = GITHUB_CONCURRENCY, writeIntervalMs = PACED_WRITE_INTERVAL_MS }) {
   if (!PUBLICATION_BRANCH.test(branch)) throw new Error('Invalid publication branch');
   const root = repoRoute(owner, repo);
   const treeEntries = Object.entries(files).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
-  if (!treeEntries.length || treeEntries.length > 10_000) throw new Error('Invalid publication file count');
+  if (!treeEntries.length || treeEntries.length > Math.min(maxFiles, MAX_LARGE_SOURCE_FILES)) throw new Error('Invalid publication file count');
   for (const [name, content] of treeEntries) {
     if (name.startsWith('/') || name.includes('\\') || name.split('/').some((part) => !part || part === '.' || part === '..' || part === '.git') ||
         typeof content !== 'string' || /[\x00-\x1f\x7f]/.test(name)) throw new Error('Invalid publication file');
   }
+  // Every check that can refuse the publication (also a file GitHub cannot store) runs before any write.
+  const dirs = publicationDirectories(treeEntries);
+  const limit = Math.max(1, Math.min(concurrency, 6));
   // The branch response binds its name, head and head tree in one read.
   // Ref updates below still use that exact parent and never force a newer head.
   const readBranch = async name => {
     const current = await github(`${root}/branches/${name}`, { missing: true });
     if (current === null) return null;
     const commit = current?.commit?.sha, tree = current?.commit?.commit?.tree?.sha;
-    if (current?.name !== name || typeof commit !== 'string' || !/^[a-f0-9]{40}$/.test(commit) ||
-        typeof tree !== 'string' || !/^[a-f0-9]{40}$/.test(tree)) {
+    if (current?.name !== name || typeof commit !== 'string' || !SHA.test(commit) ||
+        typeof tree !== 'string' || !SHA.test(tree)) {
       throw new Error('GitHub returned an invalid publication branch identity');
     }
     return current;
@@ -250,46 +353,152 @@ export async function publishTree(github, { owner, repo, branch = 'main', files,
     await github(`${root}/git/refs`, { method: 'POST', body: { ref: `refs/heads/${branch}`, sha: current.commit.sha } });
   }
   const parent = current.commit.sha, parentTree = current.commit.commit.tree.sha;
-  const previous = await github(`${root}/git/trees/${parentTree}?recursive=1`);
-  const blobs = new Map((previous.truncated ? [] : previous.tree ?? []).filter(entry => entry.type === 'blob' && entry.mode === '100644').map(entry => [entry.path, entry.sha]));
-  // Large new files are stored as blobs first, so the tree request carries
-  // object ids only. GitHub refused an 11 MB inline publication.json from the
-  // GitHub App with 422 while accepting the same tree from a user (FC, Nov 2026).
-  const uploaded = new Map();
-  for (const [name, content] of treeEntries) {
-    if (Buffer.byteLength(content) < INLINE_BLOB_LIMIT) continue;
-    const sha = createHash('sha1').update(`blob ${Buffer.byteLength(content)}\0`).update(content).digest('hex');
-    if (blobs.get(name) === sha || uploaded.has(sha)) continue;
-    const blob = await github(`${root}/git/blobs`, { method: 'POST', body: { content, encoding: 'utf-8' } });
-    if (blob?.sha !== sha) throw new Error('GitHub stored a different blob than the publication file');
-    uploaded.set(sha, name);
-  }
-  // GitHub can answer 422 validation_failed for a tree that reuses blobs it has
-  // just listed (replication lag, AT-18). Tree creation is content-addressed and
-  // the ref update never forces, so retrying is safe; the last try sends every
-  // file's content instead of reusing blob SHAs.
-  let tree;
-  for (let attempt = 0; ; attempt++) {
-    const reuse = attempt < retryDelays.length;
-    try {
-      tree = await github(`${root}/git/trees`, {
-        method: 'POST',
-        // Deliberately omit base_tree: stale and manually added files disappear.
-        body: { tree: treeEntries.map(([name, content]) => {
-          const sha = createHash('sha1').update(`blob ${Buffer.byteLength(content)}\0`).update(content).digest('hex');
-          return { path: name, mode: '100644', type: 'blob', ...((reuse && blobs.get(name) === sha) || uploaded.has(sha) ? { sha } : { content }) };
-        }) },
+  const target = dirs.get('').sha;
+  if (target === parentTree) return { commit: parent, changed: false, branch };
+
+  // What the parent tree holds, per directory: name -> { mode, type, sha }, or
+  // null when GitHub truncated that directory's listing. One recursive read when
+  // GitHub returns it whole (up to 100,000 entries / 7 MB); otherwise each
+  // changed directory is read on its own, and unchanged ones are never read.
+  const base = new Map();
+  const listing = await github(`${root}/git/trees/${parentTree}?recursive=1`);
+  if (listing?.truncated === false && Array.isArray(listing.tree)) {
+    base.set('', new Map());
+    for (const item of listing.tree) {
+      const entry = listingEntry(item), slash = item.path.lastIndexOf('/');
+      const dir = slash < 0 ? '' : item.path.slice(0, slash);
+      if (!base.has(dir)) base.set(dir, new Map());
+      base.get(dir).set(item.path.slice(slash + 1), entry);
+      if (entry.type === 'tree' && !base.has(item.path)) base.set(item.path, new Map());
+    }
+  } else {
+    for (let level = [['', parentTree]]; level.length;) {
+      const next = [];
+      await inParallel(level, limit, async ([path, sha]) => {
+        const read = await github(`${root}/git/trees/${sha}`);
+        if (read?.truncated !== false || !Array.isArray(read.tree)) { base.set(path, null); return; }
+        const entries = new Map(read.tree.map(item => [item.path, listingEntry(item)]));
+        base.set(path, entries);
+        for (const name of dirs.get(path).trees) {
+          const entry = entries.get(name), child = childPath(path, name);
+          if (entry?.type === 'tree' && entry.sha !== dirs.get(child).sha) next.push([child, entry.sha]);
+        }
       });
-      break;
-    } catch (error) {
-      if (!(error instanceof ProviderError) || error.status !== 422 || attempt >= retryDelays.length) throw error;
-      await new Promise(resolve => setTimeout(resolve, retryDelays[attempt]));
+      level = next;
     }
   }
-  if (parentTree === tree.sha) return { commit: parent, changed: false, branch };
-  const commit = await github(`${root}/git/commits`, {
-    method: 'POST', body: { message, tree: tree.sha, parents: [parent] },
+  /** The parent tree's id for this directory, when it has one there. */
+  const baseSha = path => {
+    if (!path) return parentTree;
+    const slash = path.lastIndexOf('/'), entry = base.get(slash < 0 ? '' : path.slice(0, slash))?.get(path.slice(slash + 1));
+    return entry?.type === 'tree' ? entry.sha : null;
+  };
+  // A directory can differ only inside one that differs, whose listing was read.
+  const changed = [];
+  for (const queue = [dirs.get('')]; queue.length;) {
+    const dir = queue.pop();
+    if (dir.sha === baseSha(dir.path)) continue;
+    changed.push(dir);
+    for (const name of dir.trees) queue.push(dirs.get(childPath(dir.path, name)));
+  }
+  const known = (dir, file) => {
+    const entry = base.get(dir.path)?.get(file.name);
+    return entry?.type === 'blob' && entry.sha === file.sha;
+  };
+
+  // Changed directories that GitHub has are updated with only their changed
+  // entries; deleted names are sent with a null id.
+  const changes = dir => {
+    const previous = base.get(dir.path), entries = localEntries(dirs, dir), names = new Set(entries.map(entry => entry.name));
+    return [
+      ...entries.filter(entry => { const old = previous.get(entry.name); return !(old?.type === entry.type && old.mode === entry.mode && old.sha === entry.sha); }),
+      ...[...previous].filter(([name]) => !names.has(name)).map(([name, old]) => ({ name, mode: old.mode, type: old.type, sha: null })),
+    ];
+  };
+  const diffable = dir => Boolean(baseSha(dir.path) && base.get(dir.path));
+  // Large files are stored as blobs first, so tree requests carry object ids
+  // only for them. GitHub refused an 11 MB inline publication.json from the
+  // GitHub App with 422 while accepting the same tree from a user (FC, Nov 2026).
+  // A large file already at its path in the parent tree keeps its blob.
+  const uploads = new Map();
+  for (const dir of changed) {
+    for (const file of dir.blobs.values()) if (file.bytes >= INLINE_BLOB_LIMIT && !known(dir, file)) uploads.set(file.sha, file);
+  }
+  const requestEntry = entry => entry.type !== 'blob' || entry.sha === null || entry.file.bytes >= INLINE_BLOB_LIMIT
+    ? { path: entry.name, mode: entry.mode, type: entry.type, sha: entry.sha }
+    : { path: entry.name, mode: entry.mode, type: entry.type, content: entry.file.content };
+  const batches = entries => {
+    const result = [];
+    let batch = [], bytes = 0;
+    for (const entry of gitOrder(entries)) {
+      const size = 128 + (entry.file && entry.file.bytes < INLINE_BLOB_LIMIT ? entry.file.bytes : 0);
+      if (batch.length && (batch.length >= TREE_REQUEST_ENTRIES || bytes + size > TREE_REQUEST_BYTES)) { result.push(batch); batch = []; bytes = 0; }
+      batch.push(entry); bytes += size;
+    }
+    if (batch.length) result.push(batch);
+    return result;
+  };
+
+  // Writes are spaced only when this push is large enough to reach GitHub's
+  // per-minute limit on content-creating requests.
+  const plannedWrites = uploads.size + 2 + changed.reduce((sum, dir) => sum + batches(diffable(dir) ? changes(dir) : localEntries(dirs, dir)).length, 0);
+  const interval = plannedWrites > PACED_WRITES ? Math.max(0, writeIntervalMs) : 0;
+  let nextWrite = 0;
+  const write = async (route, body) => {
+    if (interval) {
+      const now = Date.now(), at = Math.max(now, nextWrite);
+      nextWrite = at + interval;
+      await sleep(at - now);
+    }
+    return github(`${root}${route}`, { method: 'POST', body });
+  };
+  // Blob and tree objects are content-addressed, so sending one again is safe.
+  // GitHub can answer 422 validation_failed for a tree that reuses objects it
+  // has just listed (replication lag, AT-18); 5xx and transport failures pass too.
+  const retryable = error => error instanceof ProviderTransportError ||
+    (error instanceof ProviderError && !error.rateLimited && (error.status === 422 || error.status >= 500));
+  const attempt = async (delays, send) => {
+    for (let index = 0; ; index++) {
+      try { return await send(); }
+      catch (error) {
+        if (!retryable(error) || index >= delays.length) throw error;
+        await sleep(delays[index]);
+      }
+    }
+  };
+  await inParallel([...uploads.values()], limit, async file => {
+    const blob = await attempt(retryDelays, () => write('/git/blobs', { content: file.content, encoding: 'utf-8' }));
+    if (blob?.sha !== file.sha) throw new Error('GitHub stored a different blob than the publication file');
   });
+  const chain = async (entries, from, delays) => {
+    let tree = from;
+    for (const batch of batches(entries)) {
+      const created = await attempt(delays, () => write('/git/trees', { ...(tree ? { base_tree: tree } : {}), tree: batch.map(requestEntry) }));
+      if (typeof created?.sha !== 'string' || !SHA.test(created.sha)) throw new Error('GitHub returned an invalid publication tree');
+      tree = created.sha;
+    }
+    return tree;
+  };
+  const build = async dir => {
+    if (diffable(dir)) {
+      // Retries reuse the parent tree; the last try lists the directory in full,
+      // with every small file's content instead of reused blob ids.
+      try {
+        if (await chain(changes(dir), baseSha(dir.path), retryDelays.slice(0, -1)) === dir.sha) return;
+      } catch (error) {
+        if (!(error instanceof ProviderError && error.status === 422)) throw error;
+      }
+      await sleep(retryDelays.at(-1) ?? 0);
+      if (await chain(localEntries(dirs, dir), null, []) === dir.sha) return;
+    } else if (await chain(localEntries(dirs, dir), null, retryDelays) === dir.sha) return;
+    throw new Error('GitHub stored a different tree than the publication');
+  };
+  // Deepest directories first: a parent lists its subdirectories by their ids.
+  for (const depth of [...new Set(changed.map(dir => dir.depth))].sort((a, b) => b - a)) {
+    await inParallel(changed.filter(dir => dir.depth === depth), limit, build);
+  }
+  const commit = await write('/git/commits', { message, tree: target, parents: [parent] });
+  if (interval) await sleep(Math.max(0, nextWrite - Date.now()));
   await github(`${root}/git/refs/heads/${branch}`, { method: 'PATCH', body: { sha: commit.sha, force: false } });
   return { commit: commit.sha, changed: true, branch };
 }

@@ -9,7 +9,10 @@ export function providerOperation(method: string, route: string): string;
 export function githubErrorTypes(body: unknown): ProviderErrorType[];
 export function githubSsoUrl(value: unknown): string | null;
 export function digest(value: string | Uint8Array): string;
-export function publishTree(client: ProviderClient, options: { owner: string; repo: string; branch?: string; files: Record<string, string>; message: string; retryDelays?: number[] }): Promise<{ commit: string; changed: boolean; branch: string }>;
+/** `maxFiles` defaults to MAX_LARGE_SOURCE_FILES and cannot exceed it; `concurrency` (at most 6) and `writeIntervalMs` (spacing of writes in a push large enough to reach GitHub's per-minute limit) are for tests and tuning. */
+export function publishTree(client: ProviderClient, options: { owner: string; repo: string; branch?: string; files: Record<string, string>; message: string; retryDelays?: number[]; maxFiles?: number; concurrency?: number; writeIntervalMs?: number }): Promise<{ commit: string; changed: boolean; branch: string }>;
+export const MAX_GITHUB_FILE_BYTES: number;
+export class PublicationFileTooLargeError extends Error { constructor(file: string, bytes: number); code: 'build_source_file_too_large'; status: 409; file: string; bytes: number; limit_bytes: number; details: { file: string; bytes: number; limit_bytes: number }; }
 export function pagesProjectBody(options: { owner: string; repo: string; repository: any; project: string }): any;
 export const PAGES_BUILD_COMMAND: string;
 export const LEGACY_PAGES_BUILD_COMMAND: string;

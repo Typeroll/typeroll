@@ -87,21 +87,26 @@ async function localGitApi(t) {
       catch { if (options.missing) return null; throw new Error('Missing ref'); }
       return { name, commit: { sha, commit: { tree: { sha: git(['rev-parse', `${sha}^{tree}`]) } } } };
     }
+    const listTree = (sha, recursive) => git(['ls-tree', ...(recursive ? ['-r', '-t'] : []), sha]).split('\n').filter(Boolean).map(line => {
+      const [meta, name] = line.split('\t');
+      const [mode, type, blob] = meta.split(' ');
+      return { path: name, mode, type, sha: blob };
+    });
     if (endpoint.startsWith('/git/trees/')) {
-      const sha = endpoint.slice(11).split('?')[0];
-      return { truncated: false, tree: git(['ls-tree', '-r', sha]).split('\n').filter(Boolean).map(line => {
-        const [mode, type, blob, name] = line.split(/\s+/);
-        return { path: name, mode, type, sha: blob };
-      }) };
+      const [sha, query] = endpoint.slice(11).split('?');
+      return { sha, truncated: false, tree: listTree(sha, query === 'recursive=1') };
     }
+    if (endpoint === '/git/blobs') return { sha: git(['hash-object', '-w', '--stdin'], options.body.content) };
     if (endpoint === '/git/trees') {
-      // Construct real Git objects, independently of the publisher's tree API.
-      git(['read-tree', '--empty']);
+      // Construct real Git objects, independently of the publisher's tree hashing,
+      // with GitHub's create-tree semantics: base_tree entries, overridden by name, null ids deleted.
+      const entries = new Map(options.body.base_tree ? listTree(options.body.base_tree).map(entry => [entry.path, entry]) : []);
       for (const entry of options.body.tree) {
-        const blob = entry.sha ?? git(['hash-object', '-w', '--stdin'], entry.content);
-        git(['update-index', '--add', '--cacheinfo', '100644', blob, entry.path]);
+        assert.ok(!entry.path.includes('/'), 'one directory per tree request');
+        if (entry.sha === null) { entries.delete(entry.path); continue; }
+        entries.set(entry.path, { ...entry, sha: entry.sha ?? git(['hash-object', '-w', '--stdin'], entry.content) });
       }
-      return { sha: git(['write-tree']) };
+      return { sha: git(['mktree'], [...entries.values()].map(entry => `${entry.mode} ${entry.type} ${entry.sha}\t${entry.path}\n`).join('')) };
     }
     if (endpoint === '/git/commits') return { sha: git(['commit-tree', options.body.tree, '-p', options.body.parents[0], '-m', options.body.message]) };
     if (endpoint === '/git/refs') { git(['update-ref', options.body.ref, options.body.sha]); return {}; }
@@ -125,12 +130,12 @@ test('real Git trees remove stray files, preserve history, skip no-ops and isola
   assert.equal(second.changed, true);
   assert.equal(git(['rev-parse', `${second.commit}^`]), first.commit);
   assert.deepEqual(git(['ls-tree', '-r', '--name-only', 'main']).split('\n'), ['nested/source.astro', 'page.json']);
-  assert.ok(requests.filter((request) => request.route.endsWith('/git/trees')).every((request) => !('base_tree' in request.body)));
+  const writes = requests.filter(request => request.method === 'POST').length;
   const again = await publishTree(api, { ...args, files: { 'nested/source.astro': '<h1>Source</h1>', 'page.json': '{"title":"Second"}' } });
   assert.equal(again.commit, second.commit);
   assert.equal(again.changed, false);
-  const reused = requests.filter(request => request.route.endsWith('/git/trees')).at(-1).body.tree;
-  assert.ok(reused.every(entry => entry.sha && !Object.hasOwn(entry, 'content')));
+  // The same files have the same tree id: nothing is listed or written again.
+  assert.equal(requests.filter(request => request.method === 'POST').length, writes);
   const preview = await publishTree(api, { ...args, branch: 'version-next', files: { 'page.json': '{"title":"Preview"}' } });
   assert.equal(git(['rev-parse', 'main']), second.commit);
   assert.equal(git(['rev-parse', `${preview.commit}^`]), second.commit);
@@ -139,6 +144,35 @@ test('real Git trees remove stray files, preserve history, skip no-ops and isola
   assert.ok(requests.every(request => !request.route.includes('/git/ref/') && !request.route.includes('/git/commits/')));
   await assert.rejects(publishTree(api, { ...args, branch: '../main', files: { 'file': 'value' } }), /branch/);
   await assert.rejects(publishTree(api, { ...args, files: { '../outside': 'value' } }), /file/);
+});
+
+test('each publication commits exactly the tree a full replacement listing produced before Core 0.3.134', async (t) => {
+  const { git, api, requests } = await localGitApi(t);
+  const args = { owner: 'synthetic-agency', repo: 'generated-site', message: 'Publish synthetic content', retryDelays: [0, 0] };
+  // The tree earlier releases wrote: every file listed in one request without base_tree.
+  const fullListing = files => {
+    git(['read-tree', '--empty']);
+    for (const [name, content] of Object.entries(files)) git(['update-index', '--add', '--cacheinfo', '100644', git(['hash-object', '-w', '--stdin'], content), name]);
+    return git(['write-tree']);
+  };
+  const site = { 'package.json': '{"name":"site"}', 'src/pages/[...slug].astro': '<h1>Page</h1>', 'src/lib/a.mjs': 'export {}', 'content/pages/home.json': '{"id":"home"}',
+    'content/pages/about.json': '{"id":"about"}', 'publication.json': '{"v":1}', 'large.json': 'x'.repeat(300 * 1024), 'Ünïcode-name.txt': 'u', 'a-b': 'c', 'a/b': 'd' };
+  const publications = [
+    site,
+    { ...site, 'content/pages/about.json': '{"id":"about","title":"About"}', 'publication.json': '{"v":2}' },
+    { ...Object.fromEntries(Object.entries(site).filter(([name]) => !name.startsWith('src/lib/'))), 'content/pages/new.json': '{"id":"new"}', 'large.json': 'y'.repeat(300 * 1024) },
+    { 'content': 'a directory became a file', 'package.json': '{"name":"site"}' },
+    site,
+  ];
+  for (const files of publications) {
+    const result = await publishTree(api, { ...args, files });
+    assert.equal(git(['rev-parse', `${result.commit}^{tree}`]), fullListing(files));
+  }
+  // An unchanged small site keeps its commit and tree and writes nothing.
+  const writes = requests.filter(request => request.method === 'POST').length;
+  const head = git(['rev-parse', 'main']);
+  assert.deepEqual(await publishTree(api, { ...args, files: site }), { commit: head, changed: false, branch: 'main' });
+  assert.equal(requests.filter(request => request.method === 'POST').length, writes);
 });
 
 test('probe output is complete synthetic source, pinned and distinct per version', async (t) => {
@@ -233,11 +267,20 @@ test('observation checks the immutable artifact and live main rather than trusti
 test('three-site onboarding resumes pending builds and verifies a version without republishing main', async () => {
   const repositories = new Map();
   const projects = new Map();
-  const trees = new Map();
-  // Deterministic SHA-1 identities for the in-memory API; the fixture above
+  // A content-addressed in-memory Git database; the fixture above
   // independently constructs and verifies the real Git objects.
   const objectId = value => createHash('sha1').update(value).digest('hex');
-  const initial = objectId('initial'), empty = objectId('empty');
+  const blobs = new Map(), trees = new Map();
+  const putBlob = content => { const sha = objectId(`blob ${Buffer.byteLength(content)}\0${content}`); blobs.set(sha, content); return sha; };
+  const putTree = entries => {
+    const body = Buffer.concat([...entries].sort(([a, x], [b, y]) => Buffer.compare(Buffer.from(x.type === 'tree' ? `${a}/` : a), Buffer.from(y.type === 'tree' ? `${b}/` : b)))
+      .flatMap(([name, entry]) => [Buffer.from(`${entry.mode.replace(/^0/, '')} ${name}\0`), Buffer.from(entry.sha, 'hex')]));
+    const sha = createHash('sha1').update(`tree ${body.length}\0`).update(body).digest('hex');
+    trees.set(sha, new Map(entries));
+    return sha;
+  };
+  const rootFile = (tree, name) => blobs.get(trees.get(tree).get(name).sha);
+  const initial = objectId('initial'), empty = putTree(new Map());
   const commits = new Map([[initial, { tree: { sha: empty } }]]);
   const refs = new Map();
   const deployments = new Map();
@@ -259,11 +302,18 @@ test('three-site onboarding resumes pending builds and verifies a version withou
       assert.ok(head, 'Branch must identify an existing commit');
       return { name: branch, commit: { sha, commit: { tree: { sha: head.tree.sha } } } };
     }
-    if (endpoint.startsWith('/git/trees/')) return { truncated: false, tree: [] };
+    if (endpoint.startsWith('/git/trees/')) {
+      const list = (sha, prefix) => [...trees.get(sha)].flatMap(([path, entry]) => [{ ...entry, path: prefix + path }, ...(entry.type === 'tree' && endpoint.endsWith('?recursive=1') ? list(entry.sha, `${prefix}${path}/`) : [])]);
+      return { truncated: false, tree: list(endpoint.slice(11).split('?')[0], '') };
+    }
+    if (endpoint === '/git/blobs') return { sha: putBlob(body.content) };
     if (endpoint === '/git/trees') {
-      const sha = objectId(JSON.stringify(body.tree));
-      trees.set(sha, Object.fromEntries(body.tree.map((entry) => [entry.path, entry.content])));
-      return { sha };
+      const entries = new Map(body.base_tree ? trees.get(body.base_tree) : []);
+      for (const entry of body.tree) {
+        if (entry.sha === null) entries.delete(entry.path);
+        else entries.set(entry.path, { mode: entry.mode, type: entry.type, sha: entry.sha ?? putBlob(entry.content) });
+      }
+      return { sha: putTree(entries) };
     }
     if (endpoint === '/git/commits') {
       const sha = objectId(JSON.stringify({ ...body, sequence: ++counter }));
@@ -308,8 +358,7 @@ test('three-site onboarding resumes pending builds and verifies a version withou
     const hostname = new URL(url).hostname;
     const item = [...deployments.values()].find((entry) => new URL(entry.url).hostname === hostname) ??
       deployments.get(projects.get(hostname.replace('.pages.dev', ''))?.canonical_deployment?.id);
-    const files = trees.get(commits.get(item.deployment_trigger.metadata.commit_hash).tree.sha);
-    const content = JSON.parse(files['publication.json']);
+    const content = JSON.parse(rootFile(commits.get(item.deployment_trigger.metadata.commit_hash).tree.sha, 'publication.json'));
     return new Response(`<body data-probe-site="${content.site}" data-probe-revision="${content.revision}">Synthetic</body>`);
   };
   const clients = { github, cloudflare, fetchImpl, probeMedia: async () => ({ state: 'verified' }) };
