@@ -27,19 +27,58 @@ export function shareImageSources(publication) {
   return sources;
 }
 
+const mappingCache = new WeakMap();
+/**
+ * The URL a reference mapping gives `raw`, or `raw`: the first pair naming it
+ * wins, as a search of the pairs in order would find. The lookup is built once
+ * per mapping (and again if pairs are added): searching tens of thousands of
+ * pairs for every entry and source made a large Site's media stage quadratic.
+ */
+export function mappedMediaUrl(publication, raw) {
+  const pairs = publication.reference_mapping?.media;
+  if (!Array.isArray(pairs)) return pairs?.find(([from]) => from === raw)?.[1] ?? raw;
+  let cached = mappingCache.get(pairs);
+  if (!cached || cached.length !== pairs.length) {
+    const targets = new Map();
+    for (const [from, to] of pairs) if (!targets.has(from)) targets.set(from, to);
+    cached = { length: pairs.length, targets };
+    mappingCache.set(pairs, cached);
+  }
+  return cached.targets.get(raw) ?? raw;
+}
+
 export function matchesShareEntry(publication, entry, raw) {
-  const url = publication.reference_mapping?.media?.find(([from]) => from === raw)?.[1] ?? raw;
+  const url = mappedMediaUrl(publication, raw);
   if (entry.cdn_url === url || entry.public_path === url || entry.aliases?.some(alias => alias.url === url)) return true;
   try { return Boolean(publication.site_url) && new URL(entry.public_path, publication.site_url).href === url; }
   catch { return false; }
 }
 
-/** Whether the frozen publication selects this entry for a share image. */
+const resolvedSourceCache = new WeakMap();
+/** The mapped URLs of shareImageSources, kept with that (cached) set. */
+function resolvedShareSources(publication) {
+  const sources = shareImageSources(publication), pairs = publication.reference_mapping?.media;
+  let cached = resolvedSourceCache.get(sources);
+  if (!cached || cached.pairs !== pairs || cached.length !== pairs?.length) {
+    cached = { pairs, length: pairs?.length, urls: new Set([...sources].map(source => mappedMediaUrl(publication, source))) };
+    resolvedSourceCache.set(sources, cached);
+  }
+  return cached.urls;
+}
+
+/**
+ * Whether the frozen publication selects this entry for a share image: the
+ * same answer as matching the entry against every source in turn, with the
+ * entry's own URLs looked up in the set of mapped sources instead.
+ */
 export function isSelectedShareImage(publication, entry) {
   // The portal marks share images; the build's media stage has no pages to find them.
   if (entry.share_source === true) return true;
-  for (const source of shareImageSources(publication)) if (matchesShareEntry(publication, entry, source)) return true;
-  return false;
+  const urls = resolvedShareSources(publication);
+  if (!urls.size) return false;
+  if (urls.has(entry.cdn_url) || urls.has(entry.public_path) || entry.aliases?.some(alias => urls.has(alias.url))) return true;
+  try { return Boolean(publication.site_url) && urls.has(new URL(entry.public_path, publication.site_url).href); }
+  catch { return false; }
 }
 
 /** A selected image that networks cannot show as it is. */
@@ -58,7 +97,7 @@ export function isSiteIconEntry(publication, entry) {
 }
 
 export function matchesIcon(publication, entry, raw) {
-  const url = publication.reference_mapping?.media?.find(([from]) => from === raw)?.[1] ?? raw;
+  const url = mappedMediaUrl(publication, raw);
   return (
     entry.cdn_url === url || entry.public_path === url || entry.aliases?.some(alias => alias.url === url)
     || (publication.site_url && new URL(entry.public_path, publication.site_url).href === url));

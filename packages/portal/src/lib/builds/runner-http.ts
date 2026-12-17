@@ -4,7 +4,7 @@ import { paths, type DeployJob, type BuildRunner } from '@typeroll/shared';
 import { cloudflareClient } from '../publishing/cloudflare-oauth';
 import { getConnection } from '../publishing/connections';
 import { siteHostingGroup } from '../publishing/hosting-groups';
-import { DIRECT_RECEIPT, MAX_UPLOAD_INDEX_BYTES, MAX_UPLOAD_PARTS, validateDirectReceipt, validateUploadArtifactIndex } from './direct-upload.mjs';
+import { DIRECT_RECEIPT, MAX_PREPARED_PARTS, MAX_UPLOAD_INDEX_BYTES, MAX_UPLOAD_PARTS, validateDirectReceipt, validateUploadArtifactIndex, type PreparedPartRef } from './direct-upload.mjs';
 import { randomUUID } from 'node:crypto';
 import { getStore } from '../datastore';
 import { ConnectionError } from '../publishing/connections';
@@ -19,7 +19,7 @@ import { buildStorage } from './storage';
 import { readBuildMedia, readBuildMediaWindow } from './media-source';
 import { inspectArtifact, retainNamed } from './artifact-stream';
 import { normalizeDiagnostic, transientFailureCode, rendererFailureCode } from './diagnostics.mjs';
-import { CLAIM_WAIT_INTERVAL_MS, decodeSource, MAX_SOURCE_BYTES, MAX_RUNNER_RESULT_BYTES, sha256, renderReport, buildReport, seoReport, outputDigest } from './contract.mjs';
+import { CLAIM_WAIT_INTERVAL_MS, decodeSource, MAX_SOURCE_BYTES, MAX_RUNNER_RESULT_BYTES, sha256, renderReport, buildReport, seoReport, outputDigest, type BuildIdentity } from './contract.mjs';
 import { publicationStillRunning, buildRunnerAwaitingStep } from './jobs';
 import { qualificationFiles } from './qualification';
 import { enginePath, type BuildEngine } from './cloudflare';
@@ -51,10 +51,18 @@ function engineSharesKeyFormat(engine: EngineConfiguration, agent: unknown) {
   return engine.engine_source_sha256 === current;
 }
 
+/**
+ * Prepared media metadata parts (executor.mjs storePreparedParts) live beside the attempt's artifact and
+ * expire with it under the seven-day lifecycle of temporary build objects. The asset cache pointer names
+ * the attempt that stored a receipt's parts: on a retried upload that is the attempt that kept the artifact.
+ */
+const preparedPartKey = (org: string, key: string, lease: string, digest: string) => `builds/${org}/tasks/${key}/${lease}/prepared/${digest}.json`;
+type PreparedPartsPointer = AssetCachePointer & { prepared_parts?: { key: string; lease: string; refs: PreparedPartRef[] } };
+
 /** These endpoints never use browser cookies or organization API keys. */
 export async function runnerRequest(request: Request, org: string, action: string) {
   try {
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(org) || !['claim', 'heartbeat', 'upload', 'complete', 'fail', 'media-checkpoint', 'direct-upload', 'media-access', 'verification-checkpoint', 'render-cache-upload', 'dependency-cache-upload', 'warm-claim', 'release', 'render-checkpoint', 'upload-artifact', 'upload-checkpoint'].includes(action)) return privateJson({ error: 'Not found' }, 404);
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(org) || !['claim', 'heartbeat', 'upload', 'complete', 'fail', 'media-checkpoint', 'direct-upload', 'media-access', 'verification-checkpoint', 'render-cache-upload', 'dependency-cache-upload', 'warm-claim', 'release', 'render-checkpoint', 'upload-artifact', 'upload-checkpoint', 'prepared-part'].includes(action)) return privateJson({ error: 'Not found' }, 404);
     // A local build agent claims with its own credential; every later call uses the step's lease token like an engine.
     const agentCredential = action === 'claim' && request.headers.get('authorization')?.startsWith('Agent ') ? request.headers.get('authorization')! : null;
     const token = agentCredential ? '' : request.headers.get('authorization')?.match(/^Bearer ([a-zA-Z0-9_.-]{1,16384})$/)?.[1] ?? '';
@@ -223,6 +231,17 @@ export async function runnerRequest(request: Request, org: string, action: strin
       console.info(JSON.stringify({ event: 'build_upload_artifact_retained', org_id: org, task: key, parts, files: recorded.files, bytes: recorded.bytes }));
       return privateJson({ ok: true, retained: true });
     }
+    if (action === 'prepared-part') {
+      // Prepared media metadata too large for the receipt (executor.mjs storePreparedParts): content-addressed parts
+      // under this attempt's lease. Only engines that claim with `prepared_parts` ask; the next build checks each digest.
+      if (metadata.kind !== 'publication' || metadata.direct_upload === false) throw new ConnectionError('This step keeps no prepared media metadata.', 409, 'prepared_parts_unsupported');
+      const digest = String(input.sha256);
+      if (!/^[a-f0-9]{64}$/.test(digest)) throw new ConnectionError('Invalid prepared metadata part.', 400);
+      return await buildStorage(org, async storage => {
+        if (storage.account !== metadata.storage_account_id) throw new ConnectionError('Build storage changed.', 409);
+        return privateJson({ url: await storage.grant(preparedPartKey(org, key, lease, digest), true, 'application/octet-stream') });
+      });
+    }
     if (action === 'media-access') {
       if (!['publication', 'media_preparation'].includes(metadata.kind)) throw new ConnectionError('This task has no media.', 409);
       const cursor = Number(input.cursor);
@@ -336,7 +355,7 @@ export async function runnerRequest(request: Request, org: string, action: strin
       return privateJson({ ok: true });
     }
     const artifactKey = `builds/${org}/tasks/${key}/${lease}/artifact.json`;
-    let cacheableAssets = false;
+    let cacheableAssets = false, preparedParts: PreparedPartRef[] | undefined;
     const validation = metadata.kind === 'publication' ? seoReport(input.seo_report, task.identity.publication_id) : undefined;
     if (validation && (validation.source_sha256 !== metadata.validation_source_sha256 || validation.configuration_sha256 !== metadata.validation_configuration_sha256)) throw new ConnectionError('Validation belongs to different frozen source or settings.', 409);
     if (validation && !validation.passed) throw new ConnectionError('Static publication validation failed.', 409);
@@ -363,6 +382,7 @@ export async function runnerRequest(request: Request, org: string, action: strin
         if (count !== 2) throw new ConnectionError('Invalid static upload receipt.', 409);
         const receipt = validateDirectReceipt(JSON.parse(files[DIRECT_RECEIPT].toString('utf8')));
         cacheableAssets = Boolean(receipt.target);
+        preparedParts = receipt.prepared_parts;
         if (receipt.files['.well-known/typeroll/publication.json']?.sha256 !== sha256(files['.well-known/typeroll/publication.json']))
           throw new ConnectionError('The static upload marker does not match its manifest.', 409);
       }
@@ -402,12 +422,15 @@ export async function runnerRequest(request: Request, org: string, action: strin
       } catch { console.warn('[dependency-cache] optional pointer could not be saved'); }
     }
     if (metadata.kind === 'publication' && cacheableAssets) {
-      const pointer: AssetCachePointer = { key, lease, sha256: String(input.sha256), identity: task.identity, account: metadata.storage_account_id, created_at: task.created_at,
-        ...(agentWriter ? { writer: agentWriter, writer_agent_id: agentWriter.agent_id } : {}) };
+      // A retried upload copies the parts the attempt that kept its artifact stored, under that attempt's lease.
+      const partsLease = task.upload_retry_pending && task.upload_artifact ? task.upload_artifact.lease : lease;
+      const pointer: PreparedPartsPointer = { key, lease, sha256: String(input.sha256), identity: task.identity, account: metadata.storage_account_id, created_at: task.created_at,
+        ...(agentWriter ? { writer: agentWriter, writer_agent_id: agentWriter.agent_id } : {}),
+        ...(preparedParts ? { prepared_parts: { key, lease: partsLease, refs: preparedParts } } : {}) };
       try {
         const path = assetCachePath(task.identity);
         await store.createDocIfMissing(path, pointer);
-        await store.compareAndUpdateDoc<AssetCachePointer>(path, value => value.created_at <= pointer.created_at, pointer);
+        await store.compareAndUpdateDoc<PreparedPartsPointer>(path, value => value.created_at <= pointer.created_at, pointer);
       } catch { /* The completed artifact remains valid without an optional cache pointer. */ }
     }
     if (metadata.kind === 'publication' && typeof input.render_cache_sha256 === 'string' && /^[a-f0-9]{64}$/.test(input.render_cache_sha256)) {
@@ -499,7 +522,7 @@ async function claimedStep(org: string, engine: EngineConfiguration, claim: Buil
           mediaAccess = await customerBuildMediaAccess(org, claim.identity.site_id, publication.media_manifest, claim.identity.publication_id, publication.retained_media_manifests);
       }
     }
-    let renderCache, assetCache, dependencyCache, renderRate;
+    let renderCache, assetCache: { url: string; sha256: string; identity: BuildIdentity; prepared_parts?: Array<{ sha256: string; url: string }> } | undefined, dependencyCache, renderRate;
     let renderCacheState = 'pointer_missing';
     // A batched publication continues from its own render checkpoint, not from the site's baseline.
     const checkpoint = metadata.kind === 'publication' && input.render_cache === true && input.render_checkpoint === true ? task.render_checkpoint : null;
@@ -534,10 +557,16 @@ async function claimedStep(org: string, engine: EngineConfiguration, claim: Buil
       ...(task.render_batching_disabled || (task.render_continuations ?? 0) >= MAX_RENDER_CONTINUATIONS ? { render_batching: false } : {}) } : {};
     if (metadata.kind === 'publication' && input.asset_cache === true) {
       try {
-        const cached = await store.getDoc<AssetCachePointer>(assetCachePath(claim.identity));
+        const cached = await store.getDoc<PreparedPartsPointer>(assetCachePath(claim.identity));
         if (cached?.account === storage.account && cachePointerUsable(cached, !!agent) && /^[a-f0-9]{64}$/.test(cached.key) && /^[a-f0-9]{64}$/.test(cached.sha256) && /^[a-f0-9-]{36}$/.test(cached.lease) &&
-            ['org_id', 'site_id', 'version_id'].every(key => cached.identity?.[key as keyof typeof cached.identity] === claim.identity[key as keyof typeof claim.identity]))
+            ['org_id', 'site_id', 'version_id'].every(key => cached.identity?.[key as keyof typeof cached.identity] === claim.identity[key as keyof typeof claim.identity])) {
           assetCache = { url: await storage.grant(`builds/${org}/tasks/${cached.key}/${cached.lease}/artifact.json`), sha256: cached.sha256, identity: cached.identity };
+          // Read grants for the receipt's prepared metadata parts, only for engines that read them (and only this pointer's own).
+          const parts = cached.prepared_parts;
+          if (input.prepared_parts === true && parts?.key === cached.key && /^[a-f0-9-]{36}$/.test(parts.lease) && Array.isArray(parts.refs) && parts.refs.length <= MAX_PREPARED_PARTS &&
+              parts.refs.every(ref => /^[a-f0-9]{64}$/.test(ref?.sha256 ?? '')))
+            assetCache.prepared_parts = await Promise.all(parts.refs.map(async ref => ({ sha256: ref.sha256, url: await storage.grant(preparedPartKey(org, cached.key, parts.lease, ref.sha256)) })));
+        }
       } catch { /* Expired or unavailable receipts fall back to ordinary downloads. */ }
     }
     const dependencyScope = installScope ?? metadata.dependency_cache_scope;
@@ -567,6 +596,8 @@ async function claimedStep(org: string, engine: EngineConfiguration, claim: Buil
       ...(input.render_cache === true && metadata.kind === 'publication' ? { render_cache_supported: true, render_cache: renderCache, render_cache_state: renderCacheState } : {}),
       ...renderCheckpoints, ...(renderRate ? { render_rate: renderRate } : {}),
       ...(uploadRetrySupported ? { upload_retry_supported: true } : {}), ...uploadRetryAnswer,
+      // Engines from Core 0.3.134 keep large prepared media metadata in parts; older engines never see the field.
+      ...(metadata.kind === 'publication' && metadata.direct_upload !== false && input.prepared_parts === true ? { prepared_parts_supported: true } : {}),
       ...(assetCache ? { asset_cache: assetCache } : {}),
       ...(dependencyCache ? { dependency_cache: dependencyCache } : {}),
       ...(installScope ? { dependency_cache_format: 3, dependency_cache_scope: installScope } : {}),

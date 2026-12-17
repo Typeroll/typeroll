@@ -13,7 +13,8 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { describeStaticOutput, validateDirectReceipt, availablePagesAssets, mediaAvailabilityReceipt, retainPagesAssets, reusedMediaReceipt, mergeDirectReceipt, planUploadChunks, withUploadChunk, DIRECT_RECEIPT, retainUploadArtifact, recordUploadedPart, uploadRetainedArtifact } from './direct-upload.mjs';
+import { describeStaticOutput, validateDirectReceipt, availablePagesAssets, mediaAvailabilityReceipt, retainPagesAssets, reusedMediaReceipt, mergeDirectReceipt, planUploadChunks, withUploadChunk, DIRECT_RECEIPT, retainUploadArtifact, recordUploadedPart, uploadRetainedArtifact,
+  PREPARED_INLINE_BYTES, preparedEntryParts, joinPreparedEntryParts } from './direct-upload.mjs';
 import { buildDiagnostic, redactDiagnosticLine, secretValues, transientFailureCode, fileRule, unsafeFileError, DIAGNOSTIC_CAUSE_LENGTH } from './diagnostics.mjs';
 import { RUN_LIMITS, RENDER_DEADLINE_ENV, runSafeEnd, renderStepBudget, renderRate, planRender } from './build-budget.mjs';
 import { prepareUploader } from './uploader-install.mjs';
@@ -456,13 +457,22 @@ export function renderBudgetWarning(plan, limit) {
     'Rendering anyway: the step reports a render timeout if the estimate holds. A local build agent has no provider time limit.';
 }
 
+/**
+ * Every media entry of a frozen publication in grant order, with its manifest, and whether
+ * the current manifest's share images stay on the media host. Worked out once per
+ * publication by a caller that reads it for every batch (shareFallbackPlan hashes every entry).
+ */
+export function publicationMediaScope(publication) {
+  const manifests = [...(publication.retained_media_manifests ?? []), ...(publication.media_manifest ? [publication.media_manifest] : [])];
+  return { entries: manifests.flatMap(manifest => manifest.entries.map(entry => ({ manifest, entry }))), remoteShareOnly: Boolean(shareFallbackPlan(publication)) };
+}
+
 /** Validate only receipt references from an offline frozen-media prepass. */
 export function cachedMediaWindows(plan, publication, preparedEntries, reusableFiles, sourceHash) {
-  const manifests = [...(publication.retained_media_manifests ?? []), ...(publication.media_manifest ? [publication.media_manifest] : [])];
-  const entries = manifests.flatMap(manifest => manifest.entries.map(entry => ({ manifest, entry })));
+  const { entries, remoteShareOnly } = publicationMediaScope(publication);
   if (plan?.format !== 1 || plan.publication_id !== publication.publication_id || plan.source_sha256 !== sourceHash ||
       plan.total !== entries.length || !Array.isArray(plan.windows) || plan.windows.length !== Math.ceil(entries.length / 100)) throw Error('media_reuse_plan_scope');
-  const result = new Map(), remoteShareOnly = Boolean(shareFallbackPlan(publication));
+  const result = new Map();
   for (const [index, window] of plan.windows.entries()) {
     const cursor = index * 100, group = entries.slice(cursor, cursor + 100);
     if (window.cursor !== cursor || window.keys !== null && (!Array.isArray(window.keys) || window.keys.length !== group.length)) throw Error('media_reuse_plan_window');
@@ -491,31 +501,35 @@ export function cachedMediaWindows(plan, publication, preparedEntries, reusableF
   return result;
 }
 
-/** Probe only metadata-proven current media files; older snapshots keep the original path. */
-export async function availablePreparedMediaAssets(previous, publication, frozenMediaSource, requestGrant, fetchImpl = fetch) {
+/**
+ * Probe only metadata-proven current media files; older snapshots keep the original path.
+ * `preparedEntries`: the previous receipt's metadata read from its parts (readPreparedParts), when it keeps them so.
+ */
+export async function availablePreparedMediaAssets(previous, publication, frozenMediaSource, requestGrant, fetchImpl = fetch, preparedEntries = undefined) {
   validateDirectReceipt(previous);
   let candidates = previous;
   if (typeof frozenMediaSource === 'string' && frozenMediaSource.includes('export function preparedMediaWindows(')) {
-    const manifests = [...(publication.retained_media_manifests ?? []), ...(publication.media_manifest ? [publication.media_manifest] : [])];
-    const remoteShareOnly = Boolean(shareFallbackPlan(publication));
-    const references = manifests.flatMap(manifest => manifest.entries.map(entry => ({ id: entry.id,
-      key: preparedEntryKey(publication, manifest, entry, manifest === publication.media_manifest && remoteShareOnly) })));
-    candidates = mediaAvailabilityReceipt(previous, references) ?? previous;
+    const { entries, remoteShareOnly } = publicationMediaScope(publication);
+    const references = entries.map(({ manifest, entry }) => ({ id: entry.id,
+      key: preparedEntryKey(publication, manifest, entry, manifest === publication.media_manifest && remoteShareOnly) }));
+    candidates = mediaAvailabilityReceipt(previous, references, preparedEntries) ?? previous;
   }
   if (!Object.keys(candidates.files).length) return {};
   return availablePagesAssets(candidates, await requestGrant(), fetchImpl);
 }
 
-/** Narrow read-only grants only after independently proving every omitted entry reusable. */
-export function materializationAccessIndices(job, publication, preparedEntries, reusableFiles, cursor, maximum, frozenMediaSource) {
+/**
+ * Narrow read-only grants only after independently proving every omitted entry reusable.
+ * `scope`: publicationMediaScope(publication), when the caller asks for every batch of one publication.
+ */
+export function materializationAccessIndices(job, publication, preparedEntries, reusableFiles, cursor, maximum, frozenMediaSource, scope = undefined) {
   if (job.media_access_subset !== true || typeof frozenMediaSource !== 'string' || !frozenMediaSource.includes('export function preparedMediaWindows(') ||
       !preparedEntries || !Object.keys(preparedEntries).length) return undefined;
   try {
-    const manifests = [...(publication.retained_media_manifests ?? []), ...(publication.media_manifest ? [publication.media_manifest] : [])];
-    const entries = manifests.flatMap(manifest => manifest.entries.map(entry => ({ manifest, entry })));
+    const { entries, remoteShareOnly } = scope ?? publicationMediaScope(publication);
     if (entries.length !== job.media_total || !Number.isSafeInteger(cursor) || cursor < 0 || !Number.isSafeInteger(maximum) || maximum < 1 ||
         maximum > 100 || cursor + maximum > entries.length) return undefined;
-    const remoteShareOnly = Boolean(shareFallbackPlan(publication)), indices = [];
+    const indices = [];
     for (let index = cursor; index < cursor + maximum; index++) {
       const { manifest, entry } = entries[index];
       const { reusable, prior } = preparedMediaReuse(publication, manifest, entry, reusableFiles, preparedEntries, manifest === publication.media_manifest && remoteShareOnly);
@@ -596,8 +610,53 @@ export async function claimNextBuild(claim, { waitMs = CLAIM_WAIT_MS, now = Date
 /**
  * What this executor can do, sent with every claim. Local build agents send the same body (see packages/build-agent).
  * source_bytes: the largest build source it reads (downloadSource); with it, up to MAX_LARGE_SOURCE_FILES files.
+ * prepared_parts: it keeps prepared media metadata above PREPARED_INLINE_BYTES as parts in build storage
+ * (storePreparedParts) and reads a previous receipt's parts back (readPreparedParts).
  */
-export const CLAIM_CAPABILITIES = Object.freeze({ protocol: 1, media_batch_access: true, media_access_subset: true, static_verification: true, render_cache: true, asset_cache: true, dependency_cache: true, dependency_cache_format: 3, diagnostics: true, render_checkpoint: true, upload_retry: true, source_bytes: MAX_LARGE_SOURCE_BYTES });
+export const CLAIM_CAPABILITIES = Object.freeze({ protocol: 1, media_batch_access: true, media_access_subset: true, static_verification: true, render_cache: true, asset_cache: true, dependency_cache: true, dependency_cache_format: 3, diagnostics: true, render_checkpoint: true, upload_retry: true, source_bytes: MAX_LARGE_SOURCE_BYTES, prepared_parts: true });
+
+/**
+ * Keep prepared media metadata too large to travel inline in a receipt as content-addressed
+ * parts under this attempt (direct-upload.mjs preparedEntryParts), each written through
+ * its own coordinator grant (`prepared-part`). Only for a coordinator that answered the
+ * claim with `prepared_parts_supported`. Returns the part references, or undefined when the
+ * metadata fits inline or cannot be kept: then the next build prepares those images again,
+ * as every build did before, and the log says why.
+ * @param {Record<string, unknown>} preparedEntries
+ * @param {{ request: (action: string, body: Record<string, unknown>) => Promise<any>, put: (url: string, bytes: Buffer) => Promise<void>, log?: (line: string) => void, bytes?: number }} io
+ */
+export async function storePreparedParts(preparedEntries, { request, put, log = line => console.log(line), bytes = Buffer.byteLength(JSON.stringify(preparedEntries)) }) {
+  if (bytes <= PREPARED_INLINE_BYTES) return undefined;
+  try {
+    const { refs, parts } = preparedEntryParts(preparedEntries);
+    for (const [index, ref] of refs.entries()) {
+      const grant = await request('prepared-part', { sha256: ref.sha256 });
+      await put(grant.url, parts[index]);
+    }
+    log(`TYPEROLL_PREPARED_METADATA kept as ${refs.length} parts (${Object.keys(preparedEntries).length} entries, ${bytes} bytes)`);
+    return refs;
+  } catch (error) {
+    log(`TYPEROLL_PREPARED_METADATA not kept (${transferFailureReason(error)}: ${Object.keys(preparedEntries).length} entries, ${bytes} bytes); the next build prepares those images again`);
+    return undefined;
+  }
+}
+
+/**
+ * The prepared media metadata a previous receipt keeps as parts (`prepared_parts`), read
+ * through the read grants the claim lists with its asset cache. Every part is checked
+ * against its reference (joinPreparedEntryParts); a missing grant fails the whole read.
+ * @param {Array<{ sha256: string, bytes: number, entries: number }>} refs
+ * @param {unknown} grants `asset_cache.prepared_parts`: `{ sha256, url }` for each part
+ * @param {(url: string, limit: number) => Promise<Uint8Array>} get
+ */
+export async function readPreparedParts(refs, grants, get) {
+  if (!Array.isArray(grants)) throw Error('prepared_parts_unavailable');
+  const urls = new Map(grants.filter(grant => /^[a-f0-9]{64}$/.test(grant?.sha256 ?? '') && typeof grant.url === 'string').map(grant => [grant.sha256, grant.url]));
+  return joinPreparedEntryParts(refs, async ref => {
+    if (!urls.has(ref.sha256)) throw Error('prepared_parts_unavailable');
+    return get(urls.get(ref.sha256), ref.bytes);
+  });
+}
 
 /**
  * Download and decode the frozen build source. The download streams to a file in
@@ -950,6 +1009,8 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
       const reused = { format: 1, files: retried.index.reused.files, manifest: retried.index.reused.manifest, controls: {}, target: grant.target };
       const receipt = mergeDirectReceipt({ files: retried.index.files, controls: retried.index.controls }, retried.manifest, reused, grant.target);
       if (retried.index.prepared_entries) receipt.prepared_entries = retried.index.prepared_entries;
+      // Parts the attempt that kept this artifact stored; the coordinator records where they are.
+      else if (retried.index.prepared_parts) receipt.prepared_parts = retried.index.prepared_parts;
       if (!await retainPagesAssets(reused, grant, fetchImpl)) console.log('TYPEROLL_MEDIA_CACHE availability index refresh failed; future builds may download files again');
       const artifact = encodeArtifact(job.identity, { [DIRECT_RECEIPT]: Buffer.from(JSON.stringify(receipt)), [PUBLICATION_MARKER]: retried.marker });
       const artifactGrant = await request('upload', job.token, { ...attempt, artifact_format: 2 });
@@ -1014,9 +1075,15 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
         const bytes = await responseBytes(response, 8 * 1024 * 1024);
         const cached = decodeArtifact(bytes, job.asset_cache.identity, job.asset_cache.sha256);
         previousAssets = validateDirectReceipt(JSON.parse(cached[DIRECT_RECEIPT].toString('utf8')));
+        // Large prepared metadata travels in parts (storePreparedParts). Without them every image is prepared again, as before.
+        let previousEntries;
+        if (previousAssets.prepared_parts) {
+          try { previousEntries = await readPreparedParts(previousAssets.prepared_parts, job.asset_cache.prepared_parts, storageGet); }
+          catch (error) { console.log(`TYPEROLL_MEDIA_CACHE prepared metadata unavailable (${transferFailureReason(error)}); preparing those images again`); }
+        }
         reusableFiles = await availablePreparedMediaAssets(previousAssets, JSON.parse(files['publication.json']), files['scripts/media.mjs'],
-          () => request('direct-upload', job.token, attempt), fetchImpl);
-        preparedEntries = previousAssets.prepared_entries ?? {};
+          () => request('direct-upload', job.token, attempt), fetchImpl, previousEntries);
+        preparedEntries = previousEntries ?? previousAssets.prepared_entries ?? {};
       } catch (error) {
         previousAssets = undefined; reusableFiles = {};
         console.log(`TYPEROLL_MEDIA_CACHE unavailable (${transferFailureReason(error)}); downloading every required media file instead of reusing the previous publication's`);
@@ -1134,6 +1201,10 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
         // Only this trusted media stage receives exact publication-scoped object grants.
         if (job.media_access_batched && job.media_total) {
           let cachedWindows = new Map(), grantRequests = 0, sandboxStarts = 0, prepass = 0;
+          // Read once for every batch: the supervisor never changes it, and a large Site's is tens of megabytes.
+          const publication = JSON.parse(files['publication.json']);
+          let scope;
+          try { scope = publicationMediaScope(publication); } catch { /* materializationAccessIndices then checks each batch itself. */ }
           // Capability is frozen with the publication, never imported into the supervisor.
           // No credential or network access enters this optional metadata-only sandbox.
           if (Object.keys(preparedEntries).length && files['scripts/media.mjs']?.includes('export function preparedMediaWindows(')) {
@@ -1143,11 +1214,11 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
               prepass = 1; sandboxStarts++;
               await run(['.typeroll-runner/media-reuse.mjs'], false);
               const plan = JSON.parse(await readWorkFile(work, '.typeroll-runner/media-reuse.json', 4 * 1024 * 1024));
-              cachedWindows = cachedMediaWindows(plan, JSON.parse(files['publication.json']), preparedEntries, reusable, sha256(files['publication.json']));
+              cachedWindows = cachedMediaWindows(plan, publication, preparedEntries, reusable, sha256(files['publication.json']));
             } catch { console.log('TYPEROLL_MEDIA_CACHE metadata prepass unavailable; materializing ordinary batches'); }
           }
           const prepared = await materializeMediaBatches(job.media_total, cachedWindows, async (cursor, maximum) => {
-            const indices = materializationAccessIndices(job, JSON.parse(files['publication.json']), preparedEntries, reusable, cursor, maximum, files['scripts/media.mjs']);
+            const indices = materializationAccessIndices(job, publication, preparedEntries, reusable, cursor, maximum, files['scripts/media.mjs'], scope);
             const access = await request('media-access', job.token, { ...attempt, cursor, ...(indices ? { entry_indices: indices } : {}) }); grantRequests++;
             secretValues(access, secrets);
             await writeWorkFile(work, '.typeroll-runner/materialize.mjs',
@@ -1163,7 +1234,6 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
           console.log('TYPEROLL_MEDIA_BATCHING ' + JSON.stringify({ prepass, grant_requests: grantRequests, sandbox_starts: sandboxStarts,
             skipped_windows: cachedWindows.size, metadata_reused: mediaReport.metadata_reused }));
           const byId = new Map(prepared.media.map(media => [media.id, media]));
-          const publication = JSON.parse(files['publication.json']);
           if (publication.media_manifest.entries.some(entry => !byId.has(entry.id))) throw Error('media_materialization_incomplete');
           prepared.media = publication.media.map(media => byId.get(media.id) ?? media);
           preparedMediaFiles = prepared.files;
@@ -1271,10 +1341,14 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
       // kept first, one part per run, so an upload failure is retried without building.
       let chunks = planUploadChunks(description.files), retained = false;
       const manifest = {}, attemptRequest = (action, body) => request(action, job.token, { ...attempt, ...body });
+      // Prepared metadata above the inline bound was left out of the receipt; a coordinator that keeps parts takes it in parts.
+      const preparedBytes = Buffer.byteLength(JSON.stringify(preparedEntries));
+      const preparedParts = job.prepared_parts_supported === true
+        ? await storePreparedParts(preparedEntries, { request: attemptRequest, put: storagePut, bytes: preparedBytes }) : undefined;
       if (job.upload_retry_supported === true) {
         let renderSummary;
         try { renderSummary = renderReport(JSON.parse(await readWorkFile(work, '.publication-work/render-report.json', 4096))); } catch { /* Older frozen renderers have no report. */ }
-        ({ chunks, retained } = await retainUploadArtifact({ dist, identity: job.identity, description, reused, preparedEntries, validation, marker,
+        ({ chunks, retained } = await retainUploadArtifact({ dist, identity: job.identity, description, reused, preparedEntries, preparedParts, validation, marker,
           renderReport: renderSummary, request: attemptRequest, put: storagePut }));
       }
       for (const [index, names] of chunks.entries()) {
@@ -1287,7 +1361,8 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
         if (retained) await recordUploadedPart({ index, manifest: Object.fromEntries(names.map(name => ['/' + name, uploaded['/' + name]])), request: attemptRequest, put: storagePut });
       }
       const receipt = mergeDirectReceipt(description, manifest, reused, grant.target);
-      if (Buffer.byteLength(JSON.stringify(preparedEntries)) <= 4 * 1024 * 1024) receipt.prepared_entries = preparedEntries;
+      if (preparedParts) receipt.prepared_parts = preparedParts;
+      else if (preparedBytes <= PREPARED_INLINE_BYTES) receipt.prepared_entries = preparedEntries;
       if (!await retainPagesAssets(reused, grant, fetchImpl)) console.log('TYPEROLL_MEDIA_CACHE availability index refresh failed; future builds may download files again');
       mediaReport.reused_files = Object.keys(reused.files).length;
       mediaReport.reused_bytes = Object.values(reused.files).reduce((total, file) => total + file.size, 0);

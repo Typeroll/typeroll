@@ -10,7 +10,7 @@ import { prepareMedia } from './media.mjs';
 import { writeSiteIcons, readFrozenIcon } from './site-icons.mjs';
 import { writeShareImages, readFrozenShareImage } from './share-images.mjs';
 import { readPublicationContent } from './content.mjs';
-import { resolvePublicationReferences } from './references.mjs';
+import { resolveFrozenPublicationReferences } from './references.mjs';
 import { createRenderPlan, inspectRenderCache, createRenderCacheEncoder, cacheInvalidations, hydrateRouteReceipt, MAX_RENDER_CACHE_BYTES, RENDER_CACHE_FORMAT, RENDER_CACHE_INPUT_FILE } from '../packages/site-template/src/lib/publication-render-cache.mjs';
 
 console.log('TYPEROLL_BUILD_RUNTIME ' + JSON.stringify({ platform: process.platform, arch: process.arch, node: process.version }));
@@ -46,9 +46,11 @@ for (const [relative, expected] of Object.entries(manifest.files)) {
   const hash = createHash('sha256').update(await fs.readFile(target)).digest('hex');
   if (hash !== expected) throw new Error(`Publication file differs from its frozen manifest: ${relative}`);
 }
-const frozenPublication = await readPublicationContent(JSON.parse(await fs.readFile(path.join(root, 'publication.json'), 'utf8')), name => fs.readFile(path.join(root, name), 'utf8'), manifest);
+let frozenPublication = await readPublicationContent(JSON.parse(await fs.readFile(path.join(root, 'publication.json'), 'utf8')), name => fs.readFile(path.join(root, name), 'utf8'), manifest);
 const configurationHash = createHash('sha256').update(JSON.stringify({ settings: frozenPublication.settings, contentTypes: frozenPublication.contentTypes })).digest('hex');
-const publication = resolvePublicationReferences(frozenPublication);
+// Resolved without copying what no reference changes; the frozen copy is not kept beside it.
+const publication = resolveFrozenPublicationReferences(frozenPublication);
+frozenPublication = null;
 if (publication.format !== 'typeroll-static-publication' || publication.format_version !== 2) throw new Error('Unsupported publication format');
 markPhase('source_verify');
 let sameHostMedia;
@@ -245,13 +247,22 @@ await writeSiteIcons(dist, publication.settings, url => readFrozenIcon(publicati
 markPhase('site_icons');
 // Networks do not show SVG share images: give those pages a PNG copy.
 // Large raster share images get a ~1200 px JPEG copy from a verified, locally prepared WebP variant.
+// The first locally prepared file for a path or share copy, looked up instead of searched for each page.
+let localFiles;
+const localFile = (field, value) => {
+  if (!localFiles) {
+    localFiles = { path: new Map(), share_copy_sha256: new Map() };
+    for (const file of sameHostMedia) if (file.source && !file.reused) for (const [name, files] of Object.entries(localFiles)) if (!files.has(file[name])) files.set(file[name], file);
+  }
+  return localFiles[field].get(value);
+};
 await writeShareImages(dist, publication, url => readFrozenShareImage(publication, sameHostMedia, url), async source => {
   let pathname;
   try { pathname = new URL(source.url).pathname; } catch { return null; }
-  const file = sameHostMedia.find(candidate => candidate.path === pathname && candidate.source && !candidate.reused);
+  const file = localFile('path', pathname);
   return file ? fs.readFile(file.source) : null;
 }, async copy => {
-  const file = sameHostMedia.find(candidate => candidate.share_copy_sha256 === copy.sha256 && candidate.source && !candidate.reused);
+  const file = localFile('share_copy_sha256', copy.sha256);
   return file ? fs.readFile(file.source) : null;
 });
 markPhase('share_images');

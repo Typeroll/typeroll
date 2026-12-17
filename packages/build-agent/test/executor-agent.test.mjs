@@ -20,7 +20,7 @@ const marker = () => true;
 
 test('the claim capabilities are one frozen body', () => {
   assert.ok(Object.isFrozen(CLAIM_CAPABILITIES));
-  assert.deepEqual(CLAIM_CAPABILITIES, { protocol: 1, media_batch_access: true, media_access_subset: true, static_verification: true, render_cache: true, asset_cache: true, dependency_cache: true, dependency_cache_format: 3, diagnostics: true, render_checkpoint: true, upload_retry: true, source_bytes: 512 * 1024 * 1024 });
+  assert.deepEqual(CLAIM_CAPABILITIES, { protocol: 1, media_batch_access: true, media_access_subset: true, static_verification: true, render_cache: true, asset_cache: true, dependency_cache: true, dependency_cache_format: 3, diagnostics: true, render_checkpoint: true, upload_retry: true, source_bytes: 512 * 1024 * 1024, prepared_parts: true });
 });
 
 test('stage lines are printed only inside the agent container', () => {
