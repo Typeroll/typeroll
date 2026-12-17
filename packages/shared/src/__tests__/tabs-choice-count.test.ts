@@ -18,7 +18,7 @@ describe('tabs with more than six choices', () => {
   });
 
   it('keeps render version 36 and earlier byte for byte: six choices', () => {
-    const before = renderBlock({ ...row(), data: { labels: row().data.labels.slice(0, 6) } } as Block, { registry, renderVersion: 36 });
+    const before = renderBlock({ ...row(), data: { labels: (row().data.labels as unknown[]).slice(0, 6) } } as Block, { registry, renderVersion: 36 });
     expect(renderBlock(row(), { registry, renderVersion: 36 })).toBe(before);
     expect(shown(before)).toHaveLength(6);
   });
@@ -39,6 +39,6 @@ describe('tabs with more than six choices', () => {
     expect(warning).toMatchObject({ block_id: 'row', field: 'labels', path: 'blocks[0].data.labels' });
     expect(warning!.message).toContain('"Bolån", "Panel" are left out');
     expect(warning!.message).toContain('"Panel" is still left out');
-    expect(blockTreeWarnings([{ ...row(), data: { labels: row().data.labels.slice(0, 6) } }]).some(item => item.code === 'tabs_choices_not_shown')).toBe(false);
+    expect(blockTreeWarnings([{ ...row(), data: { labels: (row().data.labels as unknown[]).slice(0, 6) } }]).some(item => item.code === 'tabs_choices_not_shown')).toBe(false);
   });
 });
