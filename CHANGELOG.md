@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A Tabs and links block (`core/tabs`) shows more than six choices on render version 37: link choices (with `href`) after the sixth are shown too, up to 24 in all, and wrap like the others. Each tab with its own panel still uses one of the six panels, so a choice after the sixth without `href` is not shown. Before, every choice after the sixth was dropped without a warning; a write that leaves a choice out now warns with `tabs_choices_not_shown`, naming the choices on both sides of render version 37. Sites on render version 36 or earlier render byte for byte as before.
+
 ## 0.3.133
 
 Large Sites fit the build source again:

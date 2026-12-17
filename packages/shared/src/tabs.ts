@@ -4,6 +4,7 @@ import { renderIconHtml } from "./icons.js";
 import { uiLanguage } from "./ui-text.js";
 import { linkTargetAttributes } from "./link-attributes.js";
 import { surfaceColor } from "./surface-presentation.js";
+import { resolveRenderVersion, TABS_LINK_CHOICES_RENDER_VERSION } from "./render-version.js";
 const esc = (value: unknown) =>
   String(value ?? "").replace(
     /[&<>"']/g,
@@ -75,11 +76,33 @@ function tabsLanguage(language: unknown): keyof typeof TABS_TEXT {
   return uiLanguage(language);
 }
 
+/** A tab with its own panel uses one of these; the panels are the block's slots. */
+export const TABS_PANEL_COUNT = 6;
+/** Choices a Tabs and links block shows, from TABS_LINK_CHOICES_RENDER_VERSION: link choices may follow the sixth. */
+export const TABS_MAX_CHOICES = 24;
+
+/**
+ * Which of `labels` a page shows at `renderVersion` (indexes), and which it leaves out. Before
+ * TABS_LINK_CHOICES_RENDER_VERSION only the first six are shown; from it link choices (href) after the sixth are
+ * shown too, up to TABS_MAX_CHOICES. A choice without a link after the sixth has no panel and is never shown.
+ * (A tab in the first six without panel content is not shown either; that is the panel's, not the count's, doing.)
+ */
+export function tabChoiceLimits(labels: unknown, renderVersion: unknown): { shown: number[]; omitted: number[] } {
+  const list = Array.isArray(labels) ? labels : [];
+  const more = resolveRenderVersion(renderVersion) >= TABS_LINK_CHOICES_RENDER_VERSION;
+  const shown: number[] = [], omitted: number[] = [];
+  list.forEach((label, index) => {
+    const link = Boolean(label && typeof label === "object" && (label as { href?: unknown }).href);
+    (index < TABS_PANEL_COUNT || (more && link && index < TABS_MAX_CHOICES) ? shown : omitted).push(index);
+  });
+  return { shown, omitted };
+}
+
 export function prepareTabs(
   data: Record<string, unknown>,
   id: string,
   slots: unknown[][] = [],
-  context: { authored?: Record<string, unknown>; language?: unknown } = {},
+  context: { authored?: Record<string, unknown>; language?: unknown; renderVersion?: unknown } = {},
 ): void {
   const text = TABS_TEXT[tabsLanguage(context.language)];
   // A stored English default (saved by an editor) is not an authored label.
@@ -92,7 +115,10 @@ export function prepareTabs(
   const labels = Array.isArray(data.labels) ? data.labels : [];
   const tabs: string[] = [],
     links: string[] = [];
-  for (let i = 0; i < 6; i++) {
+  const shown = new Set(tabChoiceLimits(labels, context.renderVersion).shown);
+  const count = Math.max(TABS_PANEL_COUNT, labels.length);
+  for (let i = 0; i < count; i++) {
+    if (i >= TABS_PANEL_COUNT && !shown.has(i)) continue;
     const label = labels[i] || {};
     const title = esc(label.label || `Tab ${i + 1}`),
       icon = label.icon

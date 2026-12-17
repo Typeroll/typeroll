@@ -671,7 +671,7 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
       );
     }
   }
-  if (effectiveBlock.type === 'core/tabs') prepareTabs(compiled.flatData, effectiveBlock.id, effectiveBlock.slots, { authored: effectiveBlock.data, language: options.context?.page?.language ?? options.context?.site?.language });
+  if (effectiveBlock.type === 'core/tabs') prepareTabs(compiled.flatData, effectiveBlock.id, effectiveBlock.slots, { authored: effectiveBlock.data, language: options.context?.page?.language ?? options.context?.site?.language, renderVersion: options.renderVersion });
   // Read only by the render version 7 templates (block-media.ts).
   if (effectiveBlock.type === 'core/video') {
     const renderVersion = resolveRenderVersion(options.renderVersion);
