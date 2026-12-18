@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+Faster first page after signing in again through an external access provider. Access decisions are unchanged, and published Sites render byte for byte as before:
+
+- Signing in again shortly after signing out (or after an expired session was removed) keeps the access answer the sign-in brings. Before, a sign-in within 5 seconds of the drop discarded it, so the first page asked the provider's `access` again. A drop now records why it happened: a session that ended does not change the person's access, so it gives way to any sign-in that asked the provider after it. A drop that may change access (`forget`, or an Organization a sign-in created) still refuses a sign-in that asked within 5 seconds of it, for other instances' clocks, also when a later sign-out replaced its marker. An answer asked for before any drop is still never kept after it.
+
 ## 0.3.136
 
 Faster sign-in through an external access provider, and signing out in one browser no longer signs the person out of their other devices. Published Sites render byte for byte as before:

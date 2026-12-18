@@ -120,7 +120,7 @@ export async function handOverProviderSignIn(oidcProviderId: string | undefined,
     console.warn(JSON.stringify({ event: 'access_answer_not_kept', error: error instanceof Error ? error.message.slice(0, 300) : 'unknown' }));
   }
   if (kept || !created) return;
-  await forgetCachedAccess(userId).catch(error => {
+  await forgetCachedAccess(userId, 'organization_created').catch(error => {
     console.error(JSON.stringify({ event: 'access_answer_not_dropped', error: error instanceof Error ? error.message.slice(0, 300) : 'unknown' }));
   });
 }
@@ -146,13 +146,15 @@ export async function forgetProviderPerson(oidcProviderId: string | undefined, r
 }
 
 /**
- * The person's session ended (sign-out, revocation, expiry): drop their kept access answer, so their next sign-in
- * and its first pages ask the deciding provider. Nothing happens without one. A store that cannot record it
- * does not stop the sign-out; the answer then expires on its own (ACCESS_CACHE_MS).
+ * The person's session ended (sign-out, revocation, expiry): drop their kept access answer, so
+ * their next sign-in and its first pages ask the deciding provider. The drop is marked `session_ended`: it does not
+ * change the person's access, so a sign-in that asks the provider after it keeps its answer, however soon
+ * (keepSignedInAccess). Nothing happens without a provider. A store that cannot record it does not stop the sign-out;
+ * the answer then expires on its own (ACCESS_CACHE_MS).
  */
 export async function forgetProviderAccess(userId: unknown): Promise<void> {
   if (typeof userId !== 'string' || !boundAccessProvider()) return;
-  await forgetCachedAccess(userId).catch(error => {
+  await forgetCachedAccess(userId, 'session_ended').catch(error => {
     console.error(JSON.stringify({ event: 'access_answer_not_dropped', error: error instanceof Error ? error.message.slice(0, 300) : 'unknown' }));
   });
 }

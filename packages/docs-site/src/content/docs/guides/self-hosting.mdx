@@ -683,9 +683,14 @@ hold at the time of a change, such as
 The `signedIn` answer may include `access`: the person's access in the same
 shape `access` answers, as of the sign-in. Typeroll keeps it like an answer to
 `access` (after creating the Organizations the sign-in names), so the first
-page after the sign-in does not ask the provider again. A provider that leaves
-it out is asked `access` as before, and an answer Typeroll cannot read counts
-as left out; the contract version stays `1`.
+page after the sign-in does not ask the provider again. That holds also right
+after the person signed out: a session that ended does not change their
+access, so its drop gives way to a sign-in that asked the provider after it.
+A drop that may change access (`forget`, an Organization created) is not
+replaced by a sign-in that asked within a few seconds of it, to allow for
+clock differences between instances. A provider that leaves `access` out is
+asked `access` as before, and an answer Typeroll cannot read counts as left
+out; the contract version stays `1`.
 
 `members` answers who to notify and who to show; it never decides access.
 Without `group_id` it lists the people with a `role` in the Organization; with

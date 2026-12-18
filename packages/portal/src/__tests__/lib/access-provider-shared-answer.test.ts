@@ -240,6 +240,75 @@ describe('the answer a sign-in brings', () => {
     expect(calls).toBe(1);
   });
 
+  it('is kept after a sign-out moments before the sign-in asked: a session that ended does not change access', async () => {
+    await roleNow();
+    vi.setSystemTime(T0 + 1_000);
+    await forgetCachedAccess('u1', 'session_ended');
+    expect(await shared()).toMatchObject({ dropped: expect.any(String), dropped_at: T0 + 1_000, reason: 'session_ended' });
+    // The sign-in asks the provider 2 s after the sign-out, well within the room left for another isolate's clock.
+    vi.setSystemTime(T0 + 3_000);
+    const before = await keptAccessBefore('u1');
+    vi.setSystemTime(T0 + 3_400);
+    expect(await keepSignedInAccess('u1', { organizations: [acme('admin')] }, T0 + 3_000, before)).toBe(true);
+    _newIsolateForTests();
+    expect(await roleNow()).toBe('admin');
+    expect(calls).toBe(1);
+  });
+
+  it('is still not kept over a sign-out written after the sign-in asked', async () => {
+    vi.setSystemTime(T0 + 1_000);
+    await forgetCachedAccess('u1', 'session_ended');
+    const before = await keptAccessBefore('u1');
+    expect(await keepSignedInAccess('u1', { organizations: [acme('admin')] }, T0 + 500, before)).toBe(false);
+    expect(await shared()).toMatchObject({ reason: 'session_ended' });
+  });
+
+  it('is still not kept over a drop that may change access within the room for another isolate\'s clock', async () => {
+    for (const reason of ['forget', 'organization_created'] as const) {
+      _resetExternalAccessForTests();
+      vi.setSystemTime(T0 + 1_000);
+      await forgetCachedAccess('u1', reason);
+      vi.setSystemTime(T0 + 3_000);
+      const before = await keptAccessBefore('u1');
+      expect(await keepSignedInAccess('u1', { organizations: [acme('admin')] }, T0 + 3_000, before)).toBe(false);
+      expect(await shared()).toMatchObject({ reason });
+    }
+    // An older Core's marker names no reason: it may change access too.
+    _resetExternalAccessForTests();
+    await getStore().setDoc(_sharedAccessPathForTests('u1'), { dropped: 'older', dropped_at: T0 + 1_000, delete_at: T0 + 600_000 });
+    expect(await keepSignedInAccess('u1', { organizations: [acme('admin')] }, T0 + 3_000, await keptAccessBefore('u1'))).toBe(false);
+  });
+
+  it('is not kept when a sign-out replaced a recent drop that may change access', async () => {
+    vi.setSystemTime(T0 + 1_000);
+    await forgetCachedAccess('u1', 'forget');
+    vi.setSystemTime(T0 + 1_500);
+    await forgetCachedAccess('u1', 'session_ended');
+    expect(await shared()).toMatchObject({ reason: 'session_ended', dropped_at: T0 + 1_500, access_dropped_at: T0 + 1_000 });
+    vi.setSystemTime(T0 + 3_000);
+    expect(await keepSignedInAccess('u1', { organizations: [acme('admin')] }, T0 + 3_000, await keptAccessBefore('u1'))).toBe(false);
+    // Once that drop is older than the room for another isolate's clock, a sign-in keeps its answer again.
+    vi.setSystemTime(T0 + 9_000);
+    expect(await keepSignedInAccess('u1', { organizations: [acme('admin')] }, T0 + 9_000, await keptAccessBefore('u1'))).toBe(true);
+  });
+
+  it('never lets an answer asked for before a sign-out be kept, also once a later sign-in replaced the marker', async () => {
+    let release!: () => void;
+    answer = () => new Promise(resolve => { release = () => resolve(answerOf(acme('owner'))); });
+    const asking = roleNow();
+    await vi.waitFor(() => expect(calls).toBe(1));
+    // Another isolate: the person signs out, then signs in again, and that sign-in keeps its answer.
+    vi.setSystemTime(T0 + 1_000);
+    await getStore().setDoc(_sharedAccessPathForTests('u1'), { dropped: 'elsewhere', dropped_at: T0 + 1_000, reason: 'session_ended', delete_at: T0 + 600_000 });
+    vi.setSystemTime(T0 + 2_000);
+    expect(await keepSignedInAccess('u1', { organizations: [acme('admin')] }, T0 + 2_000, await keptAccessBefore('u1'))).toBe(true);
+    release();
+    expect(await asking).toBe('owner');
+    expect(await shared()).toMatchObject({ value: { organizations: [{ role: 'admin' }] } });
+    _newIsolateForTests();
+    expect(await roleNow()).toBe('admin');
+  });
+
   it('keeps only Organizations that exist here', async () => {
     const before = await keptAccessBefore('u1');
     expect(await keepSignedInAccess('u1', { organizations: [acme('admin'), { ...acme('owner'), id: 'elsewhere' }] }, T0, before)).toBe(true);
