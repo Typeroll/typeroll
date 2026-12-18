@@ -3,8 +3,11 @@
 // organization invited the person and lets them accept after signing in
 // (or creating an account) with the invited email address. Accepting gives
 // access to that one site only; the person does not join the organization.
+// While an external access provider decides access, invitations come from it.
 import MarketingLayout from '../../layouts/MarketingLayout.astro';
+import ManagedInvitation from '../../components/ManagedInvitation.astro';
 import SiteInviteAccept from '../../components/SiteInviteAccept.tsx';
+import { externalAccessActive } from '../../lib/access-provider';
 import { getSessionIdentity } from '../../lib/auth';
 import { describeSiteInvite, siteInviteTokenFromInput } from '../../lib/site-members';
 import { SITE_CAPABILITY_LABELS, SITE_ROLE_DESCRIPTIONS, SITE_ROLE_LABELS } from '@typeroll/shared';
@@ -12,14 +15,15 @@ import { SITE_CAPABILITY_LABELS, SITE_ROLE_DESCRIPTIONS, SITE_ROLE_LABELS } from
 Astro.response.headers.set('Cache-Control', 'no-store');
 Astro.response.headers.set('Referrer-Policy', 'no-referrer');
 const token = siteInviteTokenFromInput(Astro.url.searchParams.get('invite') ?? '');
-const invite = token ? await describeSiteInvite(token) : null;
+const managed = externalAccessActive();
+const invite = token && !managed ? await describeSiteInvite(token) : null;
 const here = `/join/site?invite=${encodeURIComponent(token)}`;
 const identity = await getSessionIdentity(Astro.cookies);
-if (identity && !identity.emailVerified) return Astro.redirect(`/verify-email?next=${encodeURIComponent(here)}`);
+if (!managed && identity && !identity.emailVerified) return Astro.redirect(`/verify-email?next=${encodeURIComponent(here)}`);
 const emailMatches = identity && invite ? identity.email.trim().toLowerCase() === invite.email : false;
 ---
 <MarketingLayout title="Site invitation — Typeroll">
-  <section class="container--narrow" style="padding: 4rem 1.5rem;">
+  {managed ? <ManagedInvitation signedIn={!!identity?.emailVerified} /> : <section class="container--narrow" style="padding: 4rem 1.5rem;">
     <div class="card stack" data-site-invite>
       {!invite ? (
         <>
@@ -62,7 +66,7 @@ const emailMatches = identity && invite ? identity.email.trim().toLowerCase() ==
         </>
       )}
     </div>
-  </section>
+  </section>}
 </MarketingLayout>
 <style>
   .site-invite__terms { display: grid; grid-template-columns: max-content 1fr; gap: 0.5rem 1rem; margin: 0; }

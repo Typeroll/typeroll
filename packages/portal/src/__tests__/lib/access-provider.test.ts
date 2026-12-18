@@ -332,7 +332,7 @@ describe('Core\'s own people management with a provider', () => {
     await bind(service);
   }
 
-  it('answers its API routes and pages with where people are managed', async () => {
+  it('answers its API routes with where people are managed, and leaves its pages to say so themselves', async () => {
     await withProvider();
     const { membershipManagedResponse } = await import('../../lib/access-provider/managed');
     for (const path of [
@@ -347,10 +347,10 @@ describe('Core\'s own people management with a provider', () => {
         code: 'access_managed_externally', manage_url: 'https://accounts.example.test/people',
       });
     }
-    const page = await membershipManagedResponse(new URL('https://portal.example.test/app/settings/members'));
-    expect(page?.status).toBe(409);
-    expect(await page!.text()).toContain('https://accounts.example.test/people');
-    for (const path of ['/api/sites/main-site/pages', '/api/v1/sites', '/app/settings', '/app/sites/main-site']) {
+    for (const path of [
+      '/api/sites/main-site/pages', '/api/v1/sites', '/app/settings', '/app/sites/main-site',
+      '/onboarding', '/join/organization', '/join/site', '/app/settings/members', '/app/settings/people', '/app/sites/main-site/settings/people',
+    ]) {
       expect(await membershipManagedResponse(new URL(`https://portal.example.test${path}`)), path).toBeNull();
     }
   });
@@ -504,6 +504,7 @@ describe('failure responses', () => {
     expect(signIn.headers.get('Location')).toBe('/login?error=access_sign_in_required&next=%2Fapp%2Fsites%2Fx%3Ftab%3D1');
     const page = accessProviderFailureResponse(AccessProviderFailure.unavailable(), new URL('https://portal.example.test/app'));
     expect(page.status).toBe(503);
+    expect(page.headers.get('Cache-Control')).toBe('no-store');
     expect(await page.text()).toContain('Try again in a moment');
   });
 });

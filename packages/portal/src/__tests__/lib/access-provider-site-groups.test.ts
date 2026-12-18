@@ -20,7 +20,7 @@ import { createApiKey, createPersonalConnection } from '../../lib/api-keys';
 import { setAccessProviderRuntime } from '../../lib/access-provider';
 import { _resetExternalAccessForTests } from '../../lib/access-provider/external';
 import { authorizeSiteCreation, chooseSiteCreationGroup } from '../../lib/access-provider/site-creation';
-import { moveSiteAccessGroup, organizationAccessGroups, siteAccessGroupView } from '../../lib/access-provider/site-groups';
+import { canMoveSite, moveSiteAccessGroup, organizationAccessGroups, siteAccessGroupView } from '../../lib/access-provider/site-groups';
 import { siteMemberSurface } from '../../lib/site-member-surface';
 import { POST as apiCreateSite } from '../../pages/api/v1/sites/index';
 import { GET as apiGroups } from '../../pages/api/v1/organization/access-groups';
@@ -345,5 +345,27 @@ describe('with a provider bound only to link people (link)', () => {
     expect(await moved.json()).toMatchObject({ moved: true, from_group: null, to_group: 'client-acme' });
     await expect(moveSiteAccessGroup({ orgId: 'acme', siteId: 'main-site', target: 'client-other', actor: person, via: 'portal' }))
       .rejects.toMatchObject({ code: 'access_group_move_not_allowed', details: { group: 'target' } });
+  });
+});
+
+describe('canMoveSite', () => {
+  it('answers what the setting offers: rights in the Site’s group and in another one', async () => {
+    const may = async (siteId: string, siteAdmin = true) => {
+      const site = { ...(await siteDoc(siteId))!, id: siteId };
+      const answer = await canMoveSite({ orgId: 'acme', site, userId: 'u1', siteAdmin });
+      expect((await siteAccessGroupView({ orgId: 'acme', site, userId: 'u1', siteAdmin })).can_move).toBe(answer);
+      return answer;
+    };
+    bind('builder', AGENCY());
+    expect(await may('client-site')).toBe(true);
+    expect(await may('client-site', false)).toBe(false);
+    // Admin in one group only: nowhere to move it.
+    bind('builder', [group('typeroll', ALL, { default: true }), group('client-other', WRITE_CREATE)]);
+    expect(await may('main-site')).toBe(false);
+    // An owner with the default group alone.
+    bind('owner', [group('typeroll', ALL, { default: true })]);
+    expect(await may('main-site')).toBe(false);
+    bind('editor', [group('typeroll', WRITE_CREATE, { default: true }), group('client-acme', WRITE_CREATE)]);
+    expect(await may('client-site')).toBe(false);
   });
 });

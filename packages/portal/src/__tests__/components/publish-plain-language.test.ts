@@ -6,6 +6,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import DeployHistory, { DEPLOY_JOB_EVENT } from '../../components/DeployHistory';
 import PublishMenu, { PAGE_STATUS_OPTIONS, changeSummary, scheduleInputs, scheduleIso, scheduleText } from '../../components/PublishMenu';
 import { changeLabel } from '../../components/ReviewChanges';
+import { LINK_ISSUE_SEVERITY } from '@typeroll/shared';
+import { publicationGate } from '../../lib/publishing/publication-link-gate';
 import { customerDeployWarning, customerDeployWarnings, customerJobStatus, customerJobTarget, customerTriggeredBy } from '../../lib/publishing/customer-messages';
 
 let root: Root | undefined;
@@ -34,6 +36,25 @@ describe('publication warnings in plain words', () => {
     const cache = 'The new deployment was verified. Removed /retired/ still served cached content; immediate removal is not confirmed.';
     expect(customerDeployWarning(cache)).toEqual({ text: cache });
     expect(customerDeployWarning('Media 0b5e0c2e-1111-4222-8333-944455556666 (a.pdf) needs a look.')).toEqual({ text: '“a.pdf” needs a look.', technical: 'Media 0b5e0c2e-1111-4222-8333-944455556666 (a.pdf) needs a look.' });
+  });
+
+  it('words every kind of link warning, one sentence each, and keeps the summary for Technical details', () => {
+    const summary = (issues: Array<{ code: string }>) => publicationGate({ frozenPages: [], links: { issues: issues.map(issue => ({ severity: 'warning', message: 'x', href: '/x', ...issue })), checked_links: 1, unique_internal_links: 1, routes: 1 } as never }).warnings;
+    const redirects = summary(Array.from({ length: 28 }, () => ({ code: 'link_redirected' })));
+    expect(redirects).toEqual(['Links the build tolerates but visitors may not: 28 through a redirect (link_redirected). job.link_warnings lists where they are; check_internal_links reports the same.']);
+    expect(customerDeployWarnings(redirects)).toEqual({ notes: ['28 links go through a redirect. They work, but linking straight to the new address is faster.'], technical: redirects });
+    expect(customerDeployWarning(redirects[0]).technical).toBe(redirects[0]);
+
+    const codes = Object.keys(LINK_ISSUE_SEVERITY).filter(code => code !== 'link_target_planned');
+    for (const several of [false, true]) {
+      const all = summary(codes.flatMap(code => several ? [{ code }, { code }] : [{ code }]));
+      const { notes } = customerDeployWarnings(all);
+      expect(notes).toHaveLength(codes.length);
+      for (const note of notes) {
+        expect(note).toMatch(several ? /^2 (?:links|addresses) / : /^1 (?:link|address) /);
+        expect(note).not.toMatch(/link_|job\.|check_internal|may not work for visitors/);
+      }
+    }
   });
 
   it('says duplicate uploads once for all of them', () => {

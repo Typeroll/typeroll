@@ -1,8 +1,13 @@
 ---
 // Everyone with access to one of the organization's sites as a site member,
 // and the invitations waiting for an answer. Owners and administrators only,
-// like GET /api/orgs/{orgId}/site-members. People are managed per site.
+// like GET /api/orgs/{orgId}/site-members. People are managed per site, or,
+// while an external access provider decides access, there.
 import AppLayout from '../../../layouts/AppLayout.astro';
+import ManagedPeople from '../../../components/ManagedPeople.astro';
+import { accessProviderDescription, externalAccessActive } from '../../../lib/access-provider';
+import { invitationRoles } from '../../../lib/access-provider/invitations';
+import { managedSiteAccess } from '../../../lib/access-provider/managed-people';
 import { getSession } from '../../../lib/auth';
 import { organizationMembership } from '../../../lib/organization-session';
 import { listOrganizationSiteAccess } from '../../../lib/site-members';
@@ -15,7 +20,10 @@ const orgId = session.orgId;
 if (!orgId) return Astro.redirect('/onboarding');
 const membership = await organizationMembership(session.userId, orgId);
 if (!roleCanManageOrganization(membership?.role)) return Astro.redirect('/app/settings/members');
-const { people, invites } = await listOrganizationSiteAccess(orgId);
+const managed = externalAccessActive();
+const [provider, managedPeople] = managed ? await Promise.all([accessProviderDescription(), managedSiteAccess(orgId, session.userId)]) : [null, null];
+const invitations = managed && !!await invitationRoles();
+const { people, invites } = managed ? { people: [], invites: [] } : await listOrganizationSiteAccess(orgId);
 const date = (value: string | null) => value ? new Date(value).toLocaleDateString('en-GB', { dateStyle: 'medium' }) : '';
 const grant = (role: keyof typeof SITE_ROLE_LABELS, capabilities: Array<keyof typeof SITE_CAPABILITY_LABELS>) =>
   [SITE_ROLE_LABELS[role], ...capabilities.map(capability => SITE_CAPABILITY_LABELS[capability])].join(' · ');
@@ -25,11 +33,12 @@ const grant = (role: keyof typeof SITE_ROLE_LABELS, capabilities: Array<keyof ty
     <div>
       <h1>Site access</h1>
       <p class="muted" style="max-width: 720px;">
-        People invited to individual sites of <strong>{membership?.name ?? 'your organization'}</strong>. They are not members of the organization and see only the sites listed here. Invite, change and remove them under each site’s People.
+        People invited to individual sites of <strong>{membership?.name ?? 'your organization'}</strong>. They are not members of the organization and see only the sites listed here.{!managed && ' Invite, change and remove them under each site’s People.'}
       </p>
     </div>
   </div>
 
+  {managedPeople ? <ManagedPeople provider={provider} people={managedPeople} title="People" empty="Nobody has been given access to a single site yet." invitations={invitations} inviting="Invite people to a site on its People page, under Site settings." /> : <>
   <section class="card stack" style="max-width: 860px;" aria-labelledby="org-site-people" data-org-site-people>
     <h2 id="org-site-people" style="font-size: 1.125rem; margin: 0;">People</h2>
     {people.length === 0 ? <p class="muted text-sm" style="margin: 0;">Nobody has been invited to a single site yet.</p> : (
@@ -62,6 +71,7 @@ const grant = (role: keyof typeof SITE_ROLE_LABELS, capabilities: Array<keyof ty
       </ul>
     )}
   </section>
+  </>}
 </AppLayout>
 <style>
   .org-site-access { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }

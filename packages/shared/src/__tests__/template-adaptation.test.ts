@@ -1,6 +1,8 @@
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
-  bracketPlaceholders, getPageBodyStarter, handoverProgress, localizedTemplate, planPackageImport, resolveAuthoredVariables,
+  BLOCK_TYPE_STARTERS, PAGE_BODY_STARTER_KINDS, bracketPlaceholders, getArchiveCompositionStarter, getPageBodyStarter, getPageTemplateStarter, getPartialCompositionStarter, handoverProgress, localizedTemplate, planPackageImport, resolveAuthoredVariables,
   siteHandoverErrors, sitePackageErrors, structureLocked, type SitePackage, type SiteStyle,
 } from '../index.js';
 
@@ -70,10 +72,41 @@ describe('handover', () => {
 });
 
 describe('bracketPlaceholders', () => {
-  it('finds the starters’ placeholders but not links, ids or lower-case brackets', () => {
-    const found = bracketPlaceholders(getPageBodyStarter('feature_page'));
-    expect(found).toContain('[Feature name]');
-    expect(bracketPlaceholders([{ id: '[X]', type: 'core/prose', data: { html: '<p>See [the docs](https://x) and [a note] and <a href="/[Y]">x</a></p>' } }])).toEqual([]);
-    expect(bracketPlaceholders({ html: '<p>[Your product] vs [Other product]</p>' })).toEqual(['[Your product]', '[Other product]']);
+  const texts = (value: unknown): string[] => typeof value === 'string' ? [value]
+    : value && typeof value === 'object' ? Object.entries(value).flatMap(([key, child]) => /href|url|^id$/.test(key) ? [] : texts(child)) : [];
+
+  it('finds every bracketed text of every built-in starter', () => {
+    const starters: Record<string, unknown> = {
+      ...Object.fromEntries(PAGE_BODY_STARTER_KINDS.map(kind => [kind, getPageBodyStarter(kind)])),
+      ...Object.fromEntries((['blog', 'article', 'checklist', 'team', 'events', 'products', 'profile', 'landing'] as const).map(kind => [`template ${kind}`, getPageTemplateStarter(kind)])),
+      ...Object.fromEntries(BLOCK_TYPE_STARTERS.map(starter => [`block type ${starter.id}`, starter.definition])),
+      header: getPartialCompositionStarter('header', { links: [] }), footer: getPartialCompositionStarter('footer', { links: [] }),
+      archive: getArchiveCompositionStarter({ content_type: 'post', title: 'News' }),
+    };
+    let total = 0;
+    for (const [name, starter] of Object.entries(starters)) {
+      const written = new Set(texts(starter).flatMap(text => text.match(/\[[^[\]]+\]/g) ?? []));
+      total += written.size;
+      expect(bracketPlaceholders(starter, 1000).sort(), name).toEqual([...written].sort());
+    }
+    expect(total).toBeGreaterThan(50);
+  });
+
+  it('covers every starter module: add a new one to knownPlaceholders and to the test above', () => {
+    const files = fs.readdirSync(fileURLToPath(new URL('..', import.meta.url))).filter(file => /starters?\.ts$/.test(file));
+    expect(files.sort()).toEqual(['block-type-starters.ts', 'page-body-starters.ts', 'page-template-starters.ts']);
+  });
+
+  it('leaves the brackets people write alone', () => {
+    for (const html of [
+      '<p>jag jobbar mer med Nisse [Test Testsson] eftersom han har de defensiva</p>',
+      '<p>[Dataskyddsombud: Test Testsson]</p>',
+      '<p>See [the docs](https://x), [Feature name](https://x) and [a note] and <a href="/[guide]/">x</a></p>',
+    ]) expect(bracketPlaceholders([{ id: '[Feature name]', type: 'core/prose', data: { html } }]), html).toEqual([]);
+  });
+
+  it('finds a placeholder the editor has reformatted', () => {
+    expect(bracketPlaceholders({ html: '<p>[<strong>Your product</strong>] vs [Other&nbsp;product]</p>' })).toEqual(['[Your product]', '[Other product]']);
+    expect(bracketPlaceholders({ html: '<p>[links to the other product’s own documentation]</p>' })).toHaveLength(1);
   });
 });

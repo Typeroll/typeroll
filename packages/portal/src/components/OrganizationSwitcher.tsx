@@ -10,7 +10,9 @@ const SWITCHED_KEY = 'typeroll:organization-switched';
  * nothing changes until a person picks an organization in the open menu:
  * arrow keys on a closed control, or a stray scroll, cannot switch it.
  */
-export default function OrganizationSwitcher({ organizations, currentOrgId }: {
+export default function OrganizationSwitcher({ organizations, currentOrgId, managed = false }: {
+  /** An external access provider decides access: Organizations are not created here. */
+  managed?: boolean;
   organizations: OrganizationChoice[]; currentOrgId?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -127,7 +129,7 @@ export default function OrganizationSwitcher({ organizations, currentOrgId }: {
       </div>
       <a href="/onboarding?add=1" className="organization-switcher__add">
         <span className="organization-switcher__add-icon" aria-hidden="true">+</span>
-        Create or join organization
+        {managed ? 'Join an organization' : 'Create or join organization'}
       </a>
     </div>}
     {switched && <p role="status" className="organization-switcher__notice">Switched to {switched}.</p>}

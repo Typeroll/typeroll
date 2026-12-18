@@ -1,0 +1,100 @@
+---
+// The body of a people page while an external access provider decides access:
+// where people are managed, and who has access when the viewer may see it.
+// Read-only; see lib/access-provider/managed-people.ts. Where the provider
+// takes invitations from Core, an owner's page puts them in the slot
+// (AccessInvitations.tsx) and only roles and removals are left to the provider.
+import type { AccessProviderDescription } from '../lib/access-provider/contract';
+import type { ManagedPeople } from '../lib/access-provider/managed-people';
+import { OWN_GROUP_TEXT, type OwnGroup } from './access-invitations-model';
+
+interface Props {
+  provider: AccessProviderDescription | null;
+  people: ManagedPeople;
+  /** Heading of the list. */
+  title: string;
+  /** Shown when nobody is listed. */
+  empty: string;
+  /** The viewer's own access, for someone who may not see the list. */
+  own?: { label: string; detail?: string };
+  /** The provider takes invitations from Core, so only roles and removals are managed there. */
+  invitations?: boolean;
+  /** Who invites, or where, for a page without the invitation form. */
+  inviting?: string;
+  /** For a Site that shares its group with others, when the invitation form does not say it. */
+  ownGroup?: OwnGroup | null;
+}
+const { provider, people, title, empty, own, invitations = false, inviting, ownGroup } = Astro.props;
+const name = provider?.name ?? 'your identity provider';
+const manager = people.state !== 'not_allowed';
+---
+<div class="stack managed-people" data-managed-people={people.state}>
+  {own && (
+    <section class="card stack-sm">
+      <h2>Your access</h2>
+      <p><strong>{own.label}</strong>{own.detail && <span class="muted"> {own.detail}</span>}</p>
+    </section>
+  )}
+  {!invitations && (
+    <section class="card stack">
+      <p>
+        People are invited and given roles in {name}.
+        {!manager && ' Ask an owner or administrator to change your access.'}
+      </p>
+      {provider?.manage_url && (
+        <p><a class:list={['btn', !manager && 'btn--secondary']} href={provider.manage_url} rel="noopener">{manager ? `Manage members in ${name}` : `Open ${name}`}</a></p>
+      )}
+    </section>
+  )}
+  {manager && (
+    <section class="card stack" aria-labelledby="managed-people-title">
+      <h2 id="managed-people-title">{title}{people.state === 'listed' && people.people.length > 0 && <span class="muted"> ({people.people.length})</span>}</h2>
+      {people.state !== 'listed' ? <p class="muted" role="status">The list cannot be shown right now.</p>
+        : people.people.length === 0 ? <p class="muted">{empty}</p> : (
+        <ul class="managed-people__list">
+          {people.people.map(person => (
+            <li>
+              <div class="managed-people__who">
+                <strong>{person.name}</strong>
+                {person.email && <span class="muted text-sm">{person.email}</span>}
+              </div>
+              {person.sites ? (
+                <ul class="managed-people__sites">
+                  {person.sites.map(site => <li><a href={`/app/sites/${encodeURIComponent(site.id)}/settings/people`}>{site.name}</a> <span class="muted text-sm">{site.access}</span></li>)}
+                </ul>
+              ) : (
+                <div class="managed-people__access">
+                  <span>{person.access}</span>
+                  {person.detail && <span class="muted text-sm">{person.detail}</span>}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {people.state === 'listed' && <p class="muted text-sm">People who have not signed in to Typeroll yet are not listed.</p>}
+      {ownGroup && <p class="text-sm managed-people__own">{OWN_GROUP_TEXT[0]}{ownGroup.href ? <a href={ownGroup.href}>{OWN_GROUP_TEXT[1]}</a> : OWN_GROUP_TEXT[1]}{OWN_GROUP_TEXT[2]}{!ownGroup.href && ` Groups are managed in ${name}.`}</p>}
+    </section>
+  )}
+  <slot />
+  {invitations && (
+    <section class="card stack">
+      {inviting && <p>{inviting}</p>}
+      {!manager && <p>Ask an owner or administrator to change your access.</p>}
+      {manager && (provider?.manage_url
+        ? <p><a class="btn btn--secondary" href={provider.manage_url} rel="noopener">Change roles or remove people in {name}</a></p>
+        : <p>Roles are changed and people removed in {name}.</p>)}
+    </section>
+  )}
+</div>
+<style>
+  .managed-people { max-width: 860px; }
+  .managed-people h2 { font-size: 1.125rem; margin: 0; }
+  .managed-people .managed-people__list { list-style: none; margin: 1rem 0 0; padding: 0; }
+  .managed-people__list > li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.25rem 1.5rem; padding: 0.75rem 0; border-top: 1px solid var(--color-border); }
+  .managed-people__list > li:first-child { border-top: 0; padding-top: 0; }
+  .managed-people__who, .managed-people__access { display: grid; align-content: start; min-width: 0; overflow-wrap: anywhere; }
+  .managed-people__sites { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.25rem; min-width: 0; overflow-wrap: anywhere; }
+  .managed-people__own a { text-decoration: underline; }
+  @media (max-width: 640px) { .managed-people__list > li { grid-template-columns: minmax(0, 1fr); } }
+</style>

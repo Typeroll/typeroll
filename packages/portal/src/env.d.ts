@@ -4,6 +4,8 @@ declare namespace App {
   interface Locals {
     /** Active site version. Set by middleware from the `typeroll_version` cookie. */
     versionId: string;
+    /** Set by the middleware only to render pages/access-unavailable.astro (lib/access-provider/errors.ts). */
+    accessUnavailable?: { status: number; message: string; retry: string };
   }
 }
 

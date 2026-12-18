@@ -3,8 +3,11 @@
 // links to /onboarding?invite= redirect here). Shows which organization the
 // invite is for and the role it gives, and lets the person join after signing
 // in (or creating an account). Nothing is redeemed until they choose Join.
+// While an external access provider decides access, invitations come from it.
 import MarketingLayout from '../../layouts/MarketingLayout.astro';
+import ManagedInvitation from '../../components/ManagedInvitation.astro';
 import OrganizationInviteAccept from '../../components/OrganizationInviteAccept.tsx';
+import { externalAccessActive } from '../../lib/access-provider';
 import { getSessionIdentity } from '../../lib/auth';
 import { describeInvite, ORGANIZATION_INVITE_PATH } from '../../lib/invite';
 import { safeReturnPath } from '../../lib/return-path';
@@ -17,15 +20,16 @@ const token = (Astro.url.searchParams.get('invite') ?? '').trim().slice(0, 512);
 const next = safeReturnPath(Astro.url.searchParams.get('next'));
 const here = `${ORGANIZATION_INVITE_PATH}?invite=${encodeURIComponent(token)}${next ? `&next=${encodeURIComponent(next)}` : ''}`;
 const identity = await getSessionIdentity(Astro.cookies);
-if (identity && !identity.emailVerified) return Astro.redirect(`/verify-email?next=${encodeURIComponent(here)}`);
-const invite = token ? await describeInvite(token, identity) : null;
+const managed = externalAccessActive();
+if (!managed && identity && !identity.emailVerified) return Astro.redirect(`/verify-email?next=${encodeURIComponent(here)}`);
+const invite = token && !managed ? await describeInvite(token, identity) : null;
 const emailMatches = !invite?.email || (identity ? identity.email.trim().toLowerCase() === invite.email : false);
 // People who already work somewhere in Typeroll can leave without joining.
-const canGoBack = !!identity && (!!identity.orgId || await hasSiteMemberships(identity.userId));
+const canGoBack = !managed && !!identity && (!!identity.orgId || await hasSiteMemberships(identity.userId));
 const askForNew = invite ? `Ask ${invite.organization_name} for a new invitation.` : '';
 ---
 <MarketingLayout title="Organization invitation — Typeroll">
-  <section class="container--narrow" style="padding: 4rem 1.5rem;">
+  {managed ? <ManagedInvitation signedIn={!!identity?.emailVerified} /> : <section class="container--narrow" style="padding: 4rem 1.5rem;">
     <div class="card stack" data-organization-invite={invite?.state ?? 'invalid'}>
       {!invite ? (
         <>
@@ -73,7 +77,7 @@ const askForNew = invite ? `Ask ${invite.organization_name} for a new invitation
       )}
       {canGoBack && <a class="text-sm muted" href="/app" data-invite-back>Not now, back to Typeroll</a>}
     </div>
-  </section>
+  </section>}
 </MarketingLayout>
 <style>
   .organization-invite__terms { display: grid; grid-template-columns: max-content 1fr; gap: 0.5rem 1rem; margin: 0; }

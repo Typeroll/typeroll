@@ -1,0 +1,195 @@
+// Invitations while an external access provider decides access: an owner
+// invites people to a group's Sites and revokes pending invitations, without
+// leaving Typeroll. The provider keeps the invitations and sends their mail
+// (lib/access-provider/invitations.ts). Roles and removals stay with it, so
+// the page links there.
+
+import { useEffect, useId, useRef, useState } from 'react';
+import type { AccessInvitation, AccessInvitationRole } from '../lib/access-provider/contract';
+import {
+  OWN_GROUP_TEXT, accessInvitationsApi, administersOrganization, invitationApiError, invitationDetail, nextRequest, orderRoles, pendingInvitations, revokedOutcome, type InvitationForm, type OwnGroup,
+} from './access-invitations-model';
+
+interface Props {
+  orgId: string;
+  organizationName: string;
+  /** On a Site's People page: that Site. */
+  site?: { id: string; name: string };
+  /** The group people are invited to, as Core names it; null for the Organization's default group. */
+  group: string | null;
+  /** Every Site in the group. */
+  reach: { sites: Array<{ id: string; name: string }>; others: number };
+  roles: AccessInvitationRole[];
+  /** On the People page of a Site that shares its group with others. */
+  ownGroup?: OwnGroup | null;
+  providerName: string;
+  /** Tests start from loaded invitations. */
+  initial?: AccessInvitation[];
+}
+
+const NAMED_SITES = 8;
+const readJson = async (response: Response) => response.json().catch(() => null) as Promise<Record<string, unknown> | null>;
+
+export default function AccessInvitations({ orgId, organizationName, site, group, reach, roles, ownGroup, providerName, initial }: Props) {
+  const id = useId();
+  const api = accessInvitationsApi(orgId);
+  const offered = orderRoles(roles, Boolean(site));
+  const [form, setForm] = useState<InvitationForm>({ email: '', roleId: offered[0]?.id ?? '' });
+  const [invitations, setInvitations] = useState<AccessInvitation[] | null>(initial ?? null);
+  const [truncated, setTruncated] = useState(false);
+  const [listError, setListError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const request = useRef<{ form: InvitationForm; requestId: string } | null>(null);
+  const role = offered.find(entry => entry.id === form.roleId);
+
+  /** The list as the provider has it now, or null when it cannot be read. */
+  async function load(): Promise<AccessInvitation[] | null> {
+    try {
+      const response = await fetch(`${api}${site ? `?site_id=${encodeURIComponent(site.id)}` : ''}`, { headers: { accept: 'application/json' } });
+      const body = await readJson(response);
+      if (!response.ok || !Array.isArray(body?.invitations)) {
+        setListError(invitationApiError(body, 'The invitations cannot be shown right now.'));
+        return null;
+      }
+      const list = body.invitations as AccessInvitation[];
+      setInvitations(list); setTruncated(body.truncated === true); setListError(null);
+      return list;
+    } catch {
+      setListError('The invitations cannot be shown right now.');
+      return null;
+    }
+  }
+  useEffect(() => { if (!initial) void load(); }, []);
+
+  async function invite() {
+    const submitted = { email: form.email.trim().toLowerCase(), roleId: form.roleId };
+    request.current = nextRequest(request.current, submitted, () => crypto.randomUUID());
+    setBusy('invite'); setError(null); setNotice(null);
+    try {
+      const response = await fetch(api, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: submitted.email, role_id: submitted.roleId, request_id: request.current.requestId, group_id: group, ...(site ? { site_id: site.id } : {}) }),
+      });
+      const body = await readJson(response);
+      const invitation = body?.invitation as AccessInvitation | undefined;
+      if (!response.ok || !invitation) { setError(invitationApiError(body, 'It is not certain that the invitation was sent. Try again: the same invitation is never sent twice.')); return; }
+      request.current = null;
+      setForm(current => ({ ...current, email: '' }));
+      setInvitations(list => [invitation, ...(list ?? []).filter(entry => entry.id !== invitation.id)]);
+      setNotice(invitation.email_status === 'failed' ? null : `${invitation.email} is invited.`);
+      if (invitation.email_status === 'failed') setError(`The email to ${invitation.email} could not be sent. Revoke the invitation and invite the person again.`);
+    } catch {
+      setError('It is not certain that the invitation was sent. Try again: the same invitation is never sent twice.');
+    } finally { setBusy(null); }
+  }
+
+  async function revoke(invitation: AccessInvitation) {
+    if (!confirm(`Revoke the invitation to ${invitation.email}?`)) return;
+    setBusy(invitation.id); setError(null); setNotice(null);
+    let refusal = 'It is not certain that the invitation was revoked. Try again in a moment.';
+    try {
+      const response = await fetch(`${api}/revoke`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ invitation_id: invitation.id, revision: invitation.revision }),
+      });
+      const body = await readJson(response);
+      const revoked = body?.invitation as AccessInvitation | undefined;
+      if (response.ok && revoked) {
+        setInvitations(list => (list ?? []).map(entry => entry.id === revoked.id ? revoked : entry));
+        setNotice(`The invitation to ${invitation.email} is revoked.`);
+        return;
+      }
+      refusal = invitationApiError(body, refusal);
+    } catch { /* The answer was lost: the list says what happened. */ }
+    finally { setBusy(null); }
+    // Refused, or not known: an earlier try may have revoked it, or the person may have accepted meanwhile.
+    const list = await load();
+    const outcome = list ? revokedOutcome(list.find(entry => entry.id === invitation.id)) : null;
+    if (outcome) setNotice(outcome); else setError(refusal);
+  }
+
+  const pending = pendingInvitations(invitations ?? []);
+  const named = reach.sites.slice(0, NAMED_SITES);
+  const more = reach.sites.length - named.length + reach.others;
+  const total = reach.sites.length + reach.others;
+  const onlyThisSite = Boolean(site) && total === 1;
+
+  return (
+    <section className="card stack access-invitations" aria-labelledby={`${id}-title`}>
+      <h2 id={`${id}-title`}>Invite people</h2>
+      <form className="stack" onSubmit={event => { event.preventDefault(); if (!busy) void invite(); }}>
+        <div className="field access-invitations__field">
+          <label htmlFor={`${id}-email`}>Email</label>
+          <input id={`${id}-email`} type="email" required maxLength={254} autoComplete="off" value={form.email} onChange={event => setForm(current => ({ ...current, email: event.target.value }))} placeholder="name@example.com" />
+        </div>
+        <fieldset className="access-invitations__roles">
+          <legend>Role</legend>
+          {offered.map(entry => (
+            <label key={entry.id}>
+              <input type="radio" name={`${id}-role`} value={entry.id} checked={form.roleId === entry.id} onChange={() => setForm(current => ({ ...current, roleId: entry.id }))} />
+              <span>
+                <strong>{entry.name}</strong>{!entry.internal && <span className="access-invitations__tag">Outside the organization</span>}
+                {entry.description && <span className="muted text-sm access-invitations__line">{entry.description}</span>}
+                {administersOrganization(entry, group) && <span className="text-sm access-invitations__line">Makes the person an administrator of all of {organizationName}.</span>}
+              </span>
+            </label>
+          ))}
+        </fieldset>
+        <div className="access-invitations__reach text-sm" data-invitation-reach>
+          {role && administersOrganization(role, group) ? <p>The person gets access to all of {organizationName} and its Sites.</p>
+            : onlyThisSite ? <p>The person gets access to <strong>{site!.name}</strong> and no other Site.</p>
+            : total === 0 ? <p>There are no Sites here yet. The person gets access to the ones you add.</p>
+            : <>
+              <p>{site ? <><strong>{site.name}</strong> shares its access group with other Sites. The person gets access to all of them, and to Sites added to the group later:</>
+                : 'The person gets access to these Sites, and to Sites added later:'}</p>
+              <ul>{named.map(entry => <li key={entry.id}>{entry.name}</li>)}{more > 0 && <li>and {more} more</li>}</ul>
+              {ownGroup && <p className="access-invitations__own">{OWN_GROUP_TEXT[0]}{ownGroup.href ? <a href={ownGroup.href}>{OWN_GROUP_TEXT[1]}</a> : OWN_GROUP_TEXT[1]}{OWN_GROUP_TEXT[2]}{!ownGroup.href && ` Groups are managed in ${providerName}.`}</p>}
+            </>}
+        </div>
+        <div><button type="submit" className="btn" disabled={busy !== null}>{busy === 'invite' ? 'Sending…' : 'Send invitation'}</button></div>
+      </form>
+      {error && <p className="access-invitations__error" role="alert">{error}</p>}
+      {notice && <p className="access-invitations__notice" role="status">{notice}</p>}
+      <h3>Pending invitations {pending.length > 0 && <span className="muted">({pending.length})</span>}</h3>
+      {listError ? <p className="muted" role="status">{listError}</p>
+        : !invitations ? <p className="muted" role="status">Loading the invitations…</p>
+        : pending.length === 0 ? <p className="muted">No pending invitations.</p>
+        : <ul className="access-invitations__list">{pending.map(invitation => (
+          <li key={invitation.id}>
+            <div>
+              <strong>{invitation.email}</strong>
+              <span className="text-sm">{roles.find(entry => entry.id === invitation.role_id)?.name ?? 'Role not known'}</span>
+              <span className="muted text-sm">{invitationDetail(invitation)}</span>
+            </div>
+            <button type="button" className="btn btn--secondary" disabled={busy !== null} onClick={() => void revoke(invitation)} aria-label={`Revoke the invitation to ${invitation.email}`}>{busy === invitation.id ? 'Revoking…' : 'Revoke'}</button>
+          </li>
+        ))}</ul>}
+      {truncated && <p className="muted text-sm">There are more invitations. See all of them in {providerName}.</p>}
+      <style dangerouslySetInnerHTML={{ __html: CSS }} />
+    </section>
+  );
+}
+
+const CSS = `
+.managed-people .access-invitations { margin-top: 1rem; }
+.access-invitations h2 { font-size: 1.125rem; margin: 0; }
+.access-invitations h3 { font-size: 1rem; margin: 1.5rem 0 0; }
+.access-invitations__field { max-width: 26rem; }
+.access-invitations__reach p { margin: 0; }
+.access-invitations__roles { display: grid; gap: .6rem; margin-inline: 0; padding: .75rem 1rem; min-width: 0; border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.access-invitations__roles legend { font-weight: 600; padding: 0 .35rem; }
+.access-invitations__roles label { display: flex; align-items: flex-start; gap: .5rem; cursor: pointer; font-weight: 400; }
+.access-invitations__roles input { width: auto; margin-top: 4px; flex-shrink: 0; }
+.access-invitations__line { display: block; }
+.access-invitations__tag { display: inline-block; margin-left: .4rem; padding: 0 .45rem; border: 1px solid var(--color-border); border-radius: 999px; font-size: .72rem; font-weight: 600; line-height: 1.6; color: var(--color-text-muted); }
+.access-invitations__reach ul { margin: .25rem 0 0; padding-inline-start: 1.1rem; overflow-wrap: anywhere; }
+.access-invitations__reach .access-invitations__own { margin-top: .5rem; }
+.access-invitations__own a { text-decoration: underline; }
+.access-invitations__error { color: var(--color-danger); }
+.access-invitations__notice { padding: .6rem .85rem; border: 1px solid var(--color-success); border-radius: var(--radius-md); overflow-wrap: anywhere; }
+.access-invitations .access-invitations__list { list-style: none; margin: .75rem 0 0; padding: 0; }
+.access-invitations__list > li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1rem; padding: .75rem 0; border-top: 1px solid var(--color-border); }
+.access-invitations__list > li:first-child { border-top: 0; padding-top: 0; }
+.access-invitations__list > li > div { display: grid; min-width: 0; flex: 1 1 14rem; overflow-wrap: anywhere; }
+`;

@@ -19,7 +19,7 @@ import { lifecycleNotice } from '../../../../lib/site-lifecycle-form';
 import { siteLanguageChoices } from '../../../../lib/site-language-choices';
 import { COLOR_ROLES, COLOR_ROLE_LABELS, DESIGN_CARDS, renderVersionNote } from '../../../../lib/design-settings-copy';
 import SiteAccessGroup from '../../../../components/SiteAccessGroup';
-import { accessProviderDescription, linkedAccessProvider } from '../../../../lib/access-provider';
+import { accessProviderDescription, externalAccessActive, linkedAccessProvider } from '../../../../lib/access-provider';
 import { siteAccessGroupView, type SiteAccessGroupView } from '../../../../lib/access-provider/site-groups';
 
 const ctx = await loadSiteContext(Astro);
@@ -627,15 +627,16 @@ const siteImageFields = [
     <div class="card stack" data-site-people-card>
       <h2 style="font-size: 1.125rem; margin: 0;">People</h2>
       <p class="muted text-sm" style="margin: 0;">
-        {siteMember ? 'Your access to this site, and leaving it.' : 'Invite people to this site only. They do not join the organization and see none of its other sites or settings.'}
+        {externalAccessActive() ? siteMember ? 'Your access to this site.' : 'See who has access to this site and where people are managed.'
+          : siteMember ? 'Your access to this site, and leaving it.' : 'Invite people to this site only. They do not join the organization and see none of its other sites or settings.'}
       </p>
       <div>
-        <a href={`/app/sites/${siteId}/settings/people`} class="btn">{siteMember ? 'Your access →' : 'Manage people →'}</a>
+        <a href={`/app/sites/${siteId}/settings/people`} class="btn">{siteMember ? 'Your access →' : externalAccessActive() ? 'See people →' : 'Manage people →'}</a>
       </div>
     </div>
   </div>
 
-  {showAccessGroup && <div data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 1rem;">
+  {showAccessGroup && <div id="access-group" data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 1rem;">
     <SiteAccessGroup client:load siteId={siteId} siteName={site.name} view={accessGroupView} providerName={accessProviderName} />
   </div>}
 
@@ -689,7 +690,8 @@ const siteImageFields = [
     </div>
   </div>
 
-  {!siteMember && <div data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 1rem;">
+  {/* Shares give no access while an external access provider decides it. */}
+  {!siteMember && !externalAccessActive() && <div data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 1rem;">
     <div class="card stack">
       <h2 style="font-size: 1.125rem; margin: 0;">Sharing</h2>
       <p class="muted text-sm" style="margin: 0;">
@@ -883,7 +885,7 @@ const siteImageFields = [
   .settings-save { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding: .75rem 1rem calc(.75rem + env(safe-area-inset-bottom, 0px)); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); box-shadow: 0 -6px 18px rgb(0 0 0 / 6%); }
   .settings-jump { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .9rem; max-width: 720px; margin-bottom: 1rem; }
   .settings-jump a { padding: .35rem 0; }
-  [id^="design-"] { scroll-margin-top: 1rem; }
+  [id^="design-"], #access-group { scroll-margin-top: 1rem; }
   .settings-color { display: flex; align-items: center; gap: .5rem; }
   .settings-color input[type="color"] { flex: 0 0 3.5rem; }
   .settings-color__value { font-size: .85rem; color: var(--color-text-muted); }
@@ -910,7 +912,7 @@ const siteImageFields = [
   }
   @media (max-width: 960px) {
     /* Below the phone and tablet title bar, which stays at the top. */
-    [id^="design-"], .settings-image-field { scroll-margin-top: 4.5rem; }
+    [id^="design-"], #access-group, .settings-image-field { scroll-margin-top: 4.5rem; }
   }
 </style>
 <script>

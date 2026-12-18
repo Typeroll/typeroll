@@ -1,7 +1,7 @@
 // The site transfers settings page with an external access provider: a person
 // who is not an owner or administrator is told who can act and where roles are
-// managed, instead of being sent to the members page, which then only says
-// "Managed elsewhere". Built in, the redirect stays as it was.
+// managed, instead of being sent to the members page, which lists nobody
+// for them. Built in, the redirect stays as it was.
 
 import fs from 'node:fs';
 import path from 'node:path';

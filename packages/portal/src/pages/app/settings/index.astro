@@ -2,6 +2,7 @@
 import AppLayout from '../../../layouts/AppLayout.astro';
 import { getSession } from '../../../lib/auth';
 import { releaseManifest } from '../../../lib/release';
+import { externalAccessActive } from '../../../lib/access-provider';
 import { organizationMembership } from '../../../lib/organization-session';
 
 const session = await getSession(Astro.cookies);
@@ -27,7 +28,7 @@ const canManagePublishing = membership?.role === 'owner' || membership?.role ===
 
   <section class="card stack" style="max-width: 720px; margin-top: 1rem;">
     <h2>Members</h2>
-    <p>{canManagePublishing ? 'Invite people to the organization, change their roles or remove them.' : 'See your role in the organization.'}</p>
+    <p>{canManagePublishing ? externalAccessActive() ? 'See the people in the organization and where they are managed.' : 'Invite people to the organization, change their roles or remove them.' : 'See your role in the organization.'}</p>
     <div><a class="btn" href="/app/settings/members">Open Members</a></div>
   </section>
 

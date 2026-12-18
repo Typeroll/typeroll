@@ -1,0 +1,29 @@
+---
+// "Try again in a moment": an external access provider could not say what the
+// person may do, so the page they asked for was refused (lib/access-provider).
+// The middleware renders this in its place, at the same address. It must never
+// fail the same way: it reads no session, Organization or provider, and it
+// does not retry by itself. Signing out does not ask the provider either.
+import MarketingLayout from '../layouts/MarketingLayout.astro';
+import { ACCESS_UNAVAILABLE_HEADERS } from '../lib/access-provider/errors';
+
+const failure = Astro.locals.accessUnavailable;
+// Opened by its own address: nothing has failed.
+if (!failure) return Astro.redirect('/app');
+Astro.response.status = failure.status;
+for (const [name, value] of Object.entries(ACCESS_UNAVAILABLE_HEADERS)) Astro.response.headers.set(name, value);
+---
+<MarketingLayout title="Try again in a moment — Typeroll">
+  <section class="container--narrow" style="padding: 4rem 1.5rem;">
+    <div class="card stack" data-access-unavailable>
+      <h1 style="font-size: 1.5rem;">Try again in a moment</h1>
+      <p role="alert">{failure.message}</p>
+      <div class="row" style="flex-wrap: wrap;">
+        <a class="btn" href={failure.retry}>Try again</a>
+        <form method="POST" action="/api/auth/logout">
+          <button type="submit" class="btn btn--ghost">Sign out</button>
+        </form>
+      </div>
+    </div>
+  </section>
+</MarketingLayout>
