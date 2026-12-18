@@ -33,7 +33,7 @@ import { genericOAuth, type GenericOAuthConfig } from 'better-auth/plugins/gener
 import { createRemoteJWKSet, decodeJwt } from 'jose';
 import { getStore, type ReadWriteStore } from '../datastore';
 import { sendAccountMail, verificationMail, passwordResetMail, existingAccountSignUpMail } from './account-mail';
-import { forgetProviderPerson, handOverProviderSignIn } from '../access-provider/sign-in';
+import { forgetProviderAccess, forgetProviderPerson, handOverProviderSignIn } from '../access-provider/sign-in';
 import { boundAccessProvider } from '../access-provider';
 import { closedAuthRoute, signInModeFor, type SignInMode } from './provider-only';
 import { idTokenSessionId, rememberOidcLogoutEndpoints, sealIdToken } from './oidc-logout';
@@ -361,6 +361,8 @@ export function portalAuthOptions(config: PortalAuthConfig) {
         },
       },
       session: {
+        // A person who signs out (or whose session ends otherwise) is asked about again at their next sign-in.
+        delete: { after: async (session) => { await forgetProviderAccess(session.userId); } },
         create: {
           before: async (session, ctx) => {
             const user = await ctx?.context.internalAdapter.findUserById(session.userId) as { disabled?: boolean } | null;

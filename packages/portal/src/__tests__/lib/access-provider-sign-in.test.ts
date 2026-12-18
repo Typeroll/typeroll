@@ -9,7 +9,8 @@ import { Browser, ORIGIN, memoryStore } from '../helpers/identity';
 import { OIDC_CLIENT, OIDC_ISSUER, fakeOidcProvider, type FakeOidcProvider, type OidcPerson } from '../helpers/oidc-provider';
 import { createPortalAuth, oidcSignInConfig, type PortalAuth, type PortalAuthConfig } from '../../lib/identity/portal-auth';
 import { startProviderSignUp } from '../../lib/identity/provider-sign-up';
-import { setAccessProviderRuntime } from '../../lib/access-provider';
+import { accessDecisions, setAccessProviderRuntime } from '../../lib/access-provider';
+import { _newIsolateForTests, _resetExternalAccessForTests, _sharedAccessPathForTests } from '../../lib/access-provider/external';
 import { ACCESS_PROVIDER_API, ACCESS_PROVIDER_VERSION, type AccessProviderMethods, type AccessSignIn, type AccessSignedIn } from '../../lib/access-provider/contract';
 
 const SECRET = 'test-auth-secret-0123456789abcdef-0123456789';
@@ -347,5 +348,88 @@ describe('Organizations named by the provider at sign-in', () => {
     answer = { stored: true, organizations: [{ id: 'never', name: 'Never' }] };
     await providerSignIn(new Browser(portalAuth().handler), { sub: 'person-25', email: 'none@example.test', email_verified: true });
     expect(await organization('never')).toBeNull();
+  });
+});
+
+describe('the access answer a sign-in brings', () => {
+  const acme = { id: 'acme', name: 'Acme', role: 'owner' as const, groups: [{ id: 'default', name: 'Default', default: true, internal: true, capabilities: ['typeroll.site.read' as const] }] };
+  let asked: number;
+  beforeEach(async () => {
+    _resetExternalAccessForTests();
+    await store.setDoc(paths.org('acme'), { id: 'acme', name: 'Acme', slug: 'acme', plan: 'free' });
+    asked = 0;
+    vi.spyOn(service, 'access').mockImplementation(async () => { asked++; return { ok: true, value: { organizations: [{ ...acme, role: 'editor' }] } }; });
+  });
+  afterEach(() => _resetExternalAccessForTests());
+
+  /** The signed-in person's role in Acme, asked as a page in a new isolate would. */
+  const roleInNewIsolate = async (browser: Browser) => {
+    _newIsolateForTests();
+    return accessDecisions().organizationRole((await sessionUser(browser))!.id, 'acme');
+  };
+
+  it('answers the first page without asking the provider again', async () => {
+    answer = { stored: true, access: { organizations: [acme] } };
+    const browser = new Browser(portalAuth().handler);
+    await providerSignIn(browser, { sub: 'person-30', email: 'fast@example.test', email_verified: true });
+    expect(await roleInNewIsolate(browser)).toBe('owner');
+    expect(asked).toBe(0);
+  });
+
+  it('asks the provider as before when it brings no answer (an older provider) or one that cannot be read', async () => {
+    const browser = new Browser(portalAuth().handler);
+    await providerSignIn(browser, { sub: 'person-31', email: 'older@example.test', email_verified: true });
+    expect(await roleInNewIsolate(browser)).toBe('editor');
+    expect(asked).toBe(1);
+
+    answer = { stored: true, access: { organizations: 'all' } as never };
+    const other = new Browser(portalAuth().handler, '198.51.100.31');
+    await providerSignIn(other, { sub: 'person-32', email: 'unreadable@example.test', email_verified: true });
+    expect(await sessionUser(other)).not.toBeNull();
+    expect(await roleInNewIsolate(other)).toBe('editor');
+    expect(asked).toBe(2);
+  });
+
+  it('includes an Organization the sign-in created, and an older provider\'s sign-in that created one drops what was kept', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    const studio = { ...acme, id: 'acme-studio', name: 'Acme Studio' };
+    answer = { stored: true, organizations: [{ id: 'acme-studio', name: 'Acme Studio' }], access: { organizations: [acme, studio] } };
+    const browser = new Browser(portalAuth().handler);
+    await providerSignIn(browser, { sub: 'person-33', email: 'studio@example.test', email_verified: true });
+    _newIsolateForTests();
+    const userId = (await sessionUser(browser))!.id;
+    expect((await accessDecisions().organizations({ userId })).map(organization => organization.id)).toEqual(['acme', 'acme-studio']);
+    expect(asked).toBe(0);
+
+    // Without an answer: an earlier kept one is dropped, so the new Organization shows at the next question.
+    await store.setDoc(_sharedAccessPathForTests(userId), { value: { organizations: [] }, expires_at: Date.now() + 20_000, delete_at: Date.now() + 20_000 });
+    answer = { stored: true, organizations: [{ id: 'acme-later', name: 'Acme Later' }] };
+    await providerSignIn(new Browser(portalAuth().handler, '198.51.100.33'), { sub: 'person-33', email: 'studio@example.test', email_verified: true });
+    expect(await store.getDoc(_sharedAccessPathForTests(userId))).toMatchObject({ dropped: expect.any(String) });
+  });
+
+  it('is dropped when the person signs out', async () => {
+    answer = { stored: true, access: { organizations: [acme] } };
+    const browser = new Browser(portalAuth().handler);
+    await providerSignIn(browser, { sub: 'person-34', email: 'out@example.test', email_verified: true });
+    const userId = (await sessionUser(browser))!.id;
+    expect(await store.getDoc(_sharedAccessPathForTests(userId))).toMatchObject({ value: { organizations: [{ id: 'acme' }] } });
+    expect((await browser.post('/api/auth/sign-out', {})).status).toBe(200);
+    expect(await store.getDoc(_sharedAccessPathForTests(userId))).toMatchObject({ dropped: expect.any(String) });
+    _newIsolateForTests();
+    expect(await accessDecisions().organizationRole(userId, 'acme')).toBe('editor');
+    expect(asked).toBe(1);
+  });
+
+  it('keeps nothing in the mode link, where the provider does not decide', async () => {
+    vi.stubEnv('ACCESS_PROVIDER_MODE', 'link');
+    try {
+      answer = { stored: true, access: { organizations: [acme] } };
+      const browser = new Browser(portalAuth().handler);
+      await providerSignIn(browser, { sub: 'person-35', email: 'linkonly@example.test', email_verified: true });
+      expect(await store.getDoc(_sharedAccessPathForTests((await sessionUser(browser))!.id))).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
