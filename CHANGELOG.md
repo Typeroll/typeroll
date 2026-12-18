@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.134
+
+Much larger Sites can be published with build engines from this release, plus fixes for Tabs, compression and published file counts. Sites on render version 36 or earlier render byte for byte as before:
 
 - A Tabs and links block (`core/tabs`) shows more than six choices on render version 37: link choices (with `href`) after the sixth are shown too, up to 24 in all, and wrap like the others. Each tab with its own panel still uses one of the six panels, so a choice after the sixth without `href` is not shown. Before, every choice after the sixth was dropped without a warning; a write that leaves a choice out now warns with `tabs_choices_not_shown`, naming the choices on both sides of render version 37. Sites on render version 36 or earlier render byte for byte as before.
 - Compressed HTML for Sites whose Configuration Rule Core 0.3.79 wrote: the publication no longer PATCHes that rule to the current ref, which Cloudflare refuses, so such Sites stayed uncompressed with `provider_error`. It writes the rule under the current ref first and then deletes the old one, which it may only do for the Site's own hosts; an old rule left behind is deleted by the next publication.
