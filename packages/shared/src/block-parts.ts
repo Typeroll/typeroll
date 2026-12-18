@@ -331,6 +331,34 @@ const PART_SCOPE_ROOTS: Readonly<Record<string, string>> = {
   'template/page_featured_image': '[data-template-block="page_featured_image"]',
 };
 
+/**
+ * Whether part styles of `typeId` match nothing at `renderVersion`: a type
+ * in PART_SCOPE_ROOTS below PART_SCOPE_ROOTS_RENDER_VERSION. Its output is
+ * kept as it is (byte-stable); writes report it as the warning
+ * `part_style_needs_render_version` instead.
+ */
+export function partStylesNeedRenderVersion(typeId: string, renderVersion: number | undefined): boolean {
+  return Object.hasOwn(PART_SCOPE_ROOTS, typeId) && resolveRenderVersion(renderVersion) < PART_SCOPE_ROOTS_RENDER_VERSION;
+}
+
+/** How to get there: preview the upgrade, then apply it. */
+const PART_SCOPE_UPGRADE = `Preview the upgrade first (get_preview_link render_version: ${PART_SCOPE_ROOTS_RENDER_VERSION}), then set render version ${PART_SCOPE_ROOTS_RENDER_VERSION} under Site settings › Advanced or with update_site_settings render_version: ${PART_SCOPE_ROOTS_RENDER_VERSION}.`;
+
+/**
+ * The `part_style_needs_render_version` notes for a style whose `parts` list
+ * a part of such a type: one per part, naming the style and the part.
+ */
+export function stylePartRenderVersionWarnings(style: Pick<SiteStyle, 'name' | 'parts'>, renderVersion: number | undefined, registry?: Registry): string[] {
+  const version = resolveRenderVersion(renderVersion);
+  return (style.parts ?? []).flatMap(ref => {
+    const parsed = parseBlockPartRef(ref);
+    if (!parsed || !partStylesNeedRenderVersion(parsed.type, version)) return [];
+    const type = registry ? lookup(registry, parsed.type) : undefined;
+    const block = type?.label ? `${type.label} (${parsed.type})` : parsed.type;
+    return [`part_style_needs_render_version: ${style.name}: parts: ${ref} matches nothing on this site. The ${parsed.part} part of ${block} blocks takes part styles from render version ${PART_SCOPE_ROOTS_RENDER_VERSION}; the site renders at render version ${version}, so its pages look as if the style were not chosen. ${PART_SCOPE_UPGRADE}`];
+  });
+}
+
 /** The selector of a type's root element that part styles are scoped by. */
 export function blockPartScope(type: Pick<BlockType, 'name'> & Partial<Pick<BlockType, 'id'>>, renderVersion?: number): string {
   const root = type.id !== undefined && resolveRenderVersion(renderVersion) >= PART_SCOPE_ROOTS_RENDER_VERSION ? PART_SCOPE_ROOTS[type.id] : undefined;
@@ -587,7 +615,7 @@ export function stylePartErrors(style: Pick<SiteStyle, 'name' | 'targets' | 'par
 }
 
 export interface PartStyleIssue {
-  code: 'unknown_style' | 'style_target_mismatch' | 'part_style_contrast';
+  code: 'unknown_style' | 'style_target_mismatch' | 'part_style_contrast' | 'part_style_needs_render_version';
   block_id?: string;
   block_type: string;
   /** e.g. `data.part_styles.link` */
@@ -607,6 +635,13 @@ export interface PartStyleCheckOptions {
   includeGlobal?: boolean;
   /** Contrast: the site palette and render version. Without it, contrast is not checked. */
   contrast?: { colors: SiteColors; renderVersion?: number };
+  /**
+   * The site's render version. With it, a block's own part style choice on a
+   * type whose part styles match nothing at that version is a
+   * `part_style_needs_render_version` warning (partStylesNeedRenderVersion).
+   * Site-wide bindings are reported when the style is saved instead.
+   */
+  renderVersion?: number;
 }
 
 /**
@@ -635,10 +670,17 @@ export function partStyleIssues(
   for (const style of options.includeGlobal ? styles : []) for (const part of type.parts ?? []) {
     if (style.parts?.includes(blockPartRef(type.id, part.name)) && styleFitsPart(style, part)) choices.set(part.name, [part,style.id]);
   }
-  for (const choice of instancePartStyles(type, data, LATEST_RENDER_VERSION)) choices.set(choice[0].name, choice);
+  const own = instancePartStyles(type, data, LATEST_RENDER_VERSION);
+  for (const choice of own) choices.set(choice[0].name, choice);
+  const unscoped = options.renderVersion !== undefined && partStylesNeedRenderVersion(type.id, options.renderVersion);
   for (const [part, id] of choices.values()) {
     const path = `${base}.${PART_STYLES_FIELD}.${part.name}`;
     const issue = { ...(blockId ? { block_id: blockId } : {}), block_type: type.id, path, part: part.name, style_id: id };
+    if (unscoped && own.some(([ownPart]) => ownPart === part)) {
+      const version = resolveRenderVersion(options.renderVersion);
+      const block = `${type.label ? `${type.label} block` : 'Block'}${blockId ? ` "${blockId}"` : ''} (${type.id})`;
+      warnings.push({ ...issue, code: 'part_style_needs_render_version', message: `${path}: ${block} chooses style "${id}" for its ${part.name} part, but that matches nothing on this site: part styles of ${type.id} need render version ${PART_SCOPE_ROOTS_RENDER_VERSION}, and the site renders at render version ${version}, so the page looks as if no style were chosen. ${PART_SCOPE_UPGRADE}` });
+    }
     const fitting = styles.filter(style => styleFitsPart(style, part)).map(style => style.id);
     const style = byId.get(id);
     if (!style) {

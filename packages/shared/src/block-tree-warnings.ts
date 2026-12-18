@@ -32,11 +32,15 @@ export interface BlockTreeWarning {
    * `unknown_style`, `style_target_mismatch` and `part_style_contrast` concern a
    * block's `part_styles` and need the site's styles (block-parts.ts
    * `partStyleIssues`); the portal adds them to tree writes.
+   * `part_style_needs_render_version` is a block's `part_styles` on a type
+   * whose part styles match nothing below render version 37 (Breadcrumbs,
+   * Page author, Site logo, Page featured image); it needs the site's render
+   * version, and the portal adds it to tree and single-block writes.
    * `consent_embed_without_banner` and `embed_iframe_host_blocked` need the
    * site's settings (consent-embed.ts); the portal adds them to tree and
    * single-block writes.
    */
-  code: 'ineffective_whole_card_link' | 'unknown_icon' | 'flow_container_background' | 'children_in_slot_block' | 'unknown_style_override' | 'heading_part_as_text' | 'field_type_mismatch' | 'unknown_field' | 'unknown_style' | 'style_target_mismatch' | 'part_style_contrast' | 'consent_embed_without_banner' | 'embed_iframe_host_blocked' | 'custom_css_outside_rule' | 'tabs_choices_not_shown';
+  code: 'ineffective_whole_card_link' | 'unknown_icon' | 'flow_container_background' | 'children_in_slot_block' | 'unknown_style_override' | 'heading_part_as_text' | 'field_type_mismatch' | 'unknown_field' | 'unknown_style' | 'style_target_mismatch' | 'part_style_contrast' | 'part_style_needs_render_version' | 'consent_embed_without_banner' | 'embed_iframe_host_blocked' | 'custom_css_outside_rule' | 'tabs_choices_not_shown';
   /** The block's id where it has one; a tree may be written before ids exist. */
   block_id?: string;
   /** Path to the offending key, e.g. `blocks[0].style_overrides.class`. */

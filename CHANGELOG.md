@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A part style that cannot render is no longer accepted silently. On render version 36 or earlier, part styles of Breadcrumbs, Page author, Site logo and Page featured image match nothing, because their root element is named differently from the type; the output of those versions stays byte for byte as before. Block writes (add_block, update_block, page, partial, batch and working-copy writes) that choose such a part style now return a `part_style_needs_render_version` warning naming the block, the part and render version 37, with how to upgrade (preview with `get_preview_link` render_version 37, then Site settings › Advanced or `update_site_settings` render_version). A style whose `parts` lists one of their parts gets the same warning when it is saved and in `list_styles`, and the editor's part style picker shows a note.
+
 ## 0.3.134
 
 Much larger Sites can be published with build engines from this release, plus fixes for Tabs, compression and published file counts. Sites on render version 36 or earlier render byte for byte as before:

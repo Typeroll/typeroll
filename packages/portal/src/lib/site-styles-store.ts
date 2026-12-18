@@ -17,6 +17,7 @@ import {
   siteStyleLibraryErrors,
   styleContrastReport,
   stylePartErrors,
+  stylePartRenderVersionWarnings,
   styleDefaultRoleSurfaces,
   styleFontWeightWarnings,
   stylePartSurfaces,
@@ -89,13 +90,17 @@ export function libraryProblems(styles: SiteStyle[], colors: SiteColors, renderV
 
 /**
  * Notes that do not block saving: text below its APCA level that meets WCAG
- * 2 AA, and with the site's fonts a weight the style's font does not have.
+ * 2 AA, with the site's fonts a weight the style's font does not have, and
+ * block parts listed in `parts` that match nothing at the site's render
+ * version (`part_style_needs_render_version`).
  */
 export function libraryWarnings(styles: SiteStyle[], colors: SiteColors, renderVersion = 1, registry?: Registry, fonts?: SiteSettings['fonts']): string[] {
   return [
     ...styles.flatMap(style => contrastOf(style, colors, renderVersion, registry, styles).warnings),
     ...styles.flatMap(style => buttonSurfaceWarnings(style, colors, renderVersion)),
     ...(fonts ? styles.flatMap(style => styleFontWeightWarnings(style, fonts)) : []),
+    // Site-wide part styles of Breadcrumbs and the like match nothing below render version 37.
+    ...styles.flatMap(style => stylePartRenderVersionWarnings(style, renderVersion, registry)),
   ];
 }
 
@@ -104,6 +109,7 @@ const warningsFor = (style: SiteStyle, site: StyleSite, library: readonly SiteSt
   // A button style's own dark-surface colours below 4.5:1; derived ones always reach it.
   ...buttonSurfaceWarnings(style, site.colors, site.renderVersion),
   ...styleFontWeightWarnings(style, site.fonts),
+  ...stylePartRenderVersionWarnings(style, site.renderVersion, site.registry),
 ];
 
 /**

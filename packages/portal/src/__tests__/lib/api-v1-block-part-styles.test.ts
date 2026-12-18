@@ -141,4 +141,62 @@ describe('block part styles over the v1 API', () => {
     expect(html).toContain(':where([data-block="rich_heading"]:not([data-part-link]) a):not([class^="s-"],[class*=" s-"]):not(#\\#):not(#\\#){text-decoration:none}');
     expect(html).toContain(':where([data-block="rich_heading"][data-part-link="loud-link"] a)');
   });
+
+  describe('part styles that need render version 37', () => {
+    const boldText = { id: 'bold-text', name: 'Bold text', targets: ['text'], base: { weight: 700 } };
+    const crumbs = (data: Record<string, unknown> = {}): Block => ({ id: 'crumbs', type: 'template/page_breadcrumbs', data: { home_label: 'Home', ...data } });
+    const pageRoute = () => import('../../pages/api/v1/sites/[siteId]/pages/[pageId]');
+    const pageUrl = `http://localhost/api/v1/sites/${SITE}/pages/home`;
+    type Warning = { code: string; path: string; block_id?: string; message: string };
+    const needs = (warnings: Warning[] | undefined) => (warnings ?? []).filter(warning => warning.code === 'part_style_needs_render_version');
+
+    for (const version of [35, 36]) {
+      it(`warns on a single-block write at render version ${version} and still saves`, async () => {
+        const token = await setup({ render_version: version, styles: [quietLink, boldText] as SiteSettings['styles'] }, [crumbs()]);
+        const res = await call(blocksRoute(), 'PATCH', blocksUrl, blocksParams, token, { block_id: 'crumbs', data: { part_styles: { link: 'quiet-link', current: 'bold-text' } } });
+        expect(res.status).toBe(200);
+        const found = needs(((await res.json()) as { warnings?: Warning[] }).warnings);
+        expect(found.map(warning => warning.path)).toEqual(['data.part_styles.link', 'data.part_styles.current']);
+        expect(found[0]).toMatchObject({ block_id: 'crumbs' });
+        expect(found[0].message).toContain(`render version ${version}`);
+        expect(found[0].message).toContain('render version 37');
+        expect((await draftBlocks(token))[0]!.data.part_styles).toEqual({ link: 'quiet-link', current: 'bold-text' });
+      });
+    }
+
+    it('says nothing at render version 37 or for other block types', async () => {
+      const token = await setup({ render_version: 37, styles: [quietLink, boldText] as SiteSettings['styles'] }, [crumbs(), heading()]);
+      const res = await call(blocksRoute(), 'PATCH', blocksUrl, blocksParams, token, { block_id: 'crumbs', data: { part_styles: { link: 'quiet-link' } } });
+      expect(res.status).toBe(200);
+      expect(needs(((await res.json()) as { warnings?: Warning[] }).warnings)).toEqual([]);
+
+      const old = await setup({ render_version: 35, styles: [quietLink] as SiteSettings['styles'] }, [heading()]);
+      const other = await call(blocksRoute(), 'PATCH', blocksUrl, blocksParams, old, { block_id: 'rh', data: { part_styles: { link: 'quiet-link' } } });
+      expect(other.status).toBe(200);
+      expect(needs(((await other.json()) as { warnings?: Warning[] }).warnings)).toEqual([]);
+    });
+
+    it('warns on a page tree write below render version 37', async () => {
+      const token = await setup({ render_version: 35, styles: [quietLink] as SiteSettings['styles'] }, []);
+      const res = await call(pageRoute(), 'PATCH', pageUrl, blocksParams, token, { blocks: [crumbs({ part_styles: { link: 'quiet-link' } })] });
+      expect(res.status).toBe(200);
+      const found = needs(((await res.json()) as { warnings?: Warning[] }).warnings);
+      expect(found).toEqual([expect.objectContaining({ path: 'blocks[0].data.part_styles.link', block_id: 'crumbs' })]);
+    });
+
+    it('warns when a style lists such a part below render version 37, and lists it with the library', async () => {
+      const token = await setup({ render_version: 35 });
+      const created = await call(stylesRoute(), 'POST', stylesUrl, { siteId: SITE }, token, { ...quietLink, parts: ['template/page_breadcrumbs.link'] });
+      expect(created.status).toBe(201);
+      const warnings = ((await created.json()) as { warnings?: string[] }).warnings ?? [];
+      expect(warnings.filter(note => note.startsWith('part_style_needs_render_version: Quiet link: parts: template/page_breadcrumbs.link'))).toHaveLength(1);
+      const listed = await call(stylesRoute(), 'GET', stylesUrl, { siteId: SITE }, token);
+      expect(((await listed.json()) as { warnings: string[] }).warnings.some(note => note.startsWith('part_style_needs_render_version:'))).toBe(true);
+
+      const current = await setup({ render_version: 37 });
+      const fine = await call(stylesRoute(), 'POST', stylesUrl, { siteId: SITE }, current, { ...quietLink, parts: ['template/page_breadcrumbs.link'] });
+      expect(fine.status).toBe(201);
+      expect((((await fine.json()) as { warnings?: string[] }).warnings ?? []).some(note => note.startsWith('part_style_needs_render_version:'))).toBe(false);
+    });
+  });
 });
