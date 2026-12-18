@@ -221,7 +221,7 @@ export const NOTEBOOK_RECORD_TYPES: readonly SiteRecordTypeDefinition[] = [
       text: text('Rule', 'The rule, as confirmed.'),
       area: { type: 'string', enum: ['writing', 'design', 'operations'], title: 'Area', description: 'writing, design or operations.' },
       approved_by: shortText('Approved by', 'The person who confirmed the rule.'),
-      approved_at: { type: 'string', format: 'date-time', server_default: 'now', title: 'Approved at', description: 'When it was confirmed. Defaults to the time it is added.' },
+      approved_at: { type: 'string', format: 'date-time', server_default: 'now', title: 'Approved at', description: 'When it was confirmed: an ISO 8601 date and time, or a date (YYYY-MM-DD, read as the start of that day in UTC). Defaults to the time it is added.' },
     },
   }, { supersede: true, filterable: ['area'], title_field: 'text' }),
   notebookEntry('decision', 'Decision', 'A decision with its reason, scope and the alternatives considered. Never deleted: a changed decision is superseded by a new one.', {
@@ -370,6 +370,23 @@ export function siteRecordSchemaProperties(definition: SiteRecordTypeDefinition)
  * Validate a record's data against its type. `readOnly` fields the caller
  * set are refused unless `allowReadOnly` (the server's own values).
  */
+/**
+ * A date alone (YYYY-MM-DD) given for a top-level date-time field means the
+ * start of that day in UTC, so a rule confirmed "on 2026-12-12" can be
+ * recorded without inventing a time. Other values are returned unchanged and
+ * validated as before.
+ */
+export function normalizeSiteRecordDates(definition: SiteRecordTypeDefinition, data: Record<string, unknown>): Record<string, unknown> {
+  let out: Record<string, unknown> | null = null;
+  for (const [key, field] of Object.entries(definition.schema.properties)) {
+    const value = data[key];
+    if (field.format !== 'date-time' || field.readOnly || typeof value !== 'string' || !validDate(value)) continue;
+    out ??= { ...data };
+    out[key] = `${value}T00:00:00.000Z`;
+  }
+  return out ?? data;
+}
+
 export function validateSiteRecordData(definition: SiteRecordTypeDefinition, data: unknown, options: { allowReadOnly?: boolean } = {}): SiteRecordError[] {
   const errors: SiteRecordError[] = [];
   if (!isPlainObject(data)) return [{ path: 'data', message: 'must be an object' }];

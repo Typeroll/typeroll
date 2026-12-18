@@ -127,6 +127,18 @@ describe('notebook entries', () => {
     expect((await call('POST', 'records/notebook/nonsense', rule('x'))).status).toBe(404);
   });
 
+  it('reads a date alone in a date and time field as the start of that day in UTC', async () => {
+    const added = await call('POST', 'records/notebook/rule', { data: { ...rule('Use the crest only as approved').data, approved_at: '2026-12-12' } });
+    expect(added.status).toBe(201);
+    expect(added.json.record.data.approved_at).toBe('2026-12-12T00:00:00.000Z');
+    const changed = await call('PATCH', `records/notebook/rule/${added.json.record.id}`, { data: { approved_at: '2026-12-13' } });
+    expect(changed.json.record.data.approved_at).toBe('2026-12-13T00:00:00.000Z');
+    expect((await call('POST', 'records/notebook/rule', { data: { ...rule('x').data, approved_at: '2026-12-12T09:30:00+01:00' } })).json.record.data.approved_at).toBe('2026-12-12T09:30:00+01:00');
+    for (const approved_at of ['2026-02-30', '12/12/2026', 'yesterday']) {
+      expect((await call('POST', 'records/notebook/rule', { data: { ...rule('x').data, approved_at } })).status).toBe(400);
+    }
+  });
+
   it('supersedes rules and decisions instead of deleting them', async () => {
     const first = (await call('POST', 'records/notebook/rule', rule('Use "du"'))).json.record;
     const second = await call('POST', 'records/notebook/rule', { ...rule('Use "ni" in offers'), supersedes: first.id });

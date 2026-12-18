@@ -26,7 +26,7 @@
 
 import {
   NOTEBOOK_NAMESPACE, NOTEBOOK_RECORD_TYPES, SITE_RECORD_DOCUMENT_ID, SITE_RECORD_ID_PATTERN, SITE_RECORD_LIMITS,
-  emptyNotebookDocument, readMarkdownSection, replaceMarkdownSection, siteRecordChars, siteRecordPermits, siteRecordSchemaProperties, validateSiteRecordData,
+  emptyNotebookDocument, readMarkdownSection, replaceMarkdownSection, siteRecordChars, siteRecordPermits, siteRecordSchemaProperties, validateSiteRecordData, normalizeSiteRecordDates,
   paths,
   type SharePermission, type SiteRecordError, type SiteRecordTypeDefinition,
 } from '@typeroll/shared';
@@ -402,7 +402,7 @@ export async function addSiteRecord(scope: SiteRecordScope, definition: SiteReco
   if ((input.data as Record<string, unknown>).superseded_by !== undefined && (input.data as Record<string, unknown>).superseded_by !== null) throw invalid([{ path: 'superseded_by', message: 'is set on the record that is replaced, not on a new one' }]);
   const pageId = checkPageId(definition, input.page_id, true);
   const at = now();
-  const provided = compact(input.data as Record<string, unknown>);
+  const provided = normalizeSiteRecordDates(definition, compact(input.data as Record<string, unknown>));
   const errors = validateSiteRecordData(definition, provided);
   if (errors.length) throw invalid(errors);
   const data = applyDefaults(definition, provided, caller.actor, at);
@@ -483,7 +483,7 @@ export async function updateSiteRecord(scope: SiteRecordScope, definition: SiteR
   requireWritable(definition);
   if (definition.history === 'append_only') throw new SiteRecordWriteError(`${definition.label} records are append-only: add a new one instead.`, 409, 'record_append_only');
   if (input.data !== undefined && !isRecord(input.data)) throw invalid([{ path: 'data', message: 'must be an object of the fields to change' }]);
-  const patch = (input.data ?? {}) as Record<string, unknown>;
+  const patch = normalizeSiteRecordDates(definition, (input.data ?? {}) as Record<string, unknown>);
   if (Object.hasOwn(patch, 'superseded_by')) await checkSupersededBy(scope, definition, id, patch.superseded_by);
   const pageChange = input.page_id !== undefined;
   const pageId = pageChange ? checkPageId(definition, input.page_id, true) : undefined;
