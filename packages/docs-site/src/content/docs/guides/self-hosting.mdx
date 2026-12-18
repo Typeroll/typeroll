@@ -633,7 +633,7 @@ names the contract's version as `access_provider_version` (now `1`).
 | Method                | Input and answer                                                                                                                                                                                                                                                                                                                                                        |
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `describe()`          | `{ api: "typeroll-access-provider", version: 1, name, manage_url }`. `name` and `manage_url` (HTTPS or `null`) appear where Typeroll points people to manage members. A refusal, or another `api` or `version`, counts as no description.                                                                                                                               |
-| `signedIn(input)`     | Called once for every OpenID Connect sign-in, before the sign-in completes: `{ user_id, provider_id, subject, email, tokens: { access_token, refresh_token, access_token_expires_at, scope } }`. Answer `{ stored: boolean, organizations? }` (see [Organizations named at sign-in](#organizations-named-at-sign-in-optional)). A refusal or failure fails the sign-in. |
+| `signedIn(input)`     | Called once for every OpenID Connect sign-in, before the sign-in completes: `{ user_id, provider_id, subject, email, tokens: { access_token, refresh_token, access_token_expires_at, scope } }`. Answer `{ stored: boolean, organizations?, access? }` (see [Organizations named at sign-in](#organizations-named-at-sign-in-optional)); `access`, optional, is the person's access as `access` would answer it now. A refusal or failure fails the sign-in. |
 | `access({ user_id })` | The person's access: `{ organizations: [{ id, name, role, groups: [{ id, name, default, internal, capabilities }] }] }`. Answer `sign_in_required` when the person has to sign in again; any other refusal means the provider cannot answer.                                                                                                                            |
 | `members(query)`      | An Organization's people for display and email: `{ organization_id, group_id?, default_group?, acting_user_id? }`, answer `{ members: [{ user_id, subject, name, role, group? }] }`. See below.                                                                                                                                                                         |
 | `forget({ user_id })` | Typeroll is about to remove the person's link to the identity provider (that sign-in account, or the whole Typeroll account). Drop what `signedIn` recorded; answer `{ forgotten: boolean }`. Idempotent. A refusal stops the removal.                                                                                                                                  |
@@ -665,9 +665,24 @@ In `access`:
 - `capabilities` are what the person may do on the group's Sites. Unknown
   values are ignored.
 
-Typeroll keeps an answer for 30 seconds per person in each Worker instance, so
-a change at the provider takes effect within about half a minute. Failures
-are not kept.
+Typeroll keeps a person's answer for at most 30 seconds from when it asked
+for it, in its store where every Worker instance reads it, so a change at the
+provider takes effect within about half a minute. An instance that read the
+answer keeps its own copy until the same moment, not longer. Failures and
+refusals are not kept. Typeroll drops the kept answer for every instance when
+the person signs out (or their session ends otherwise), when it calls
+`forget`, and when it creates an Organization named at sign-in; an answer it
+asked for before such a drop is used once and not kept. Decisions that must
+hold at the time of a change, such as
+[moving a Site to another access group](#moving-a-site-to-another-group), ask
+`access` again whatever is kept, and keep the new answer.
+
+The `signedIn` answer may include `access`: the person's access in the same
+shape `access` answers, as of the sign-in. Typeroll keeps it like an answer to
+`access` (after creating the Organizations the sign-in names), so the first
+page after the sign-in does not ask the provider again. A provider that leaves
+it out is asked `access` as before, and an answer Typeroll cannot read counts
+as left out; the contract version stays `1`.
 
 `members` answers who to notify and who to show; it never decides access.
 Without `group_id` it lists the people with a `role` in the Organization; with
