@@ -250,19 +250,43 @@ export function storeRateLimitStorage(store: () => ReadWriteStore, prefix: strin
 
 export interface RateLimitResult { allowed: boolean; retryAfterSeconds: number }
 
+/** Counters this isolate found in an open window, by path: only a hint for which write to try first. */
+const activeWindows = new Map<string, number>();
+const ACTIVE_WINDOW_LIMIT = 1_000;
+function rememberWindow(path: string, resetAt: number): void {
+  activeWindows.delete(path);
+  if (activeWindows.size >= ACTIVE_WINDOW_LIMIT) activeWindows.delete(activeWindows.keys().next().value!);
+  activeWindows.set(path, resetAt);
+}
+
 /** Atomic fixed-window counter. Throws when storage keeps failing; callers fail closed. */
 export async function consumeRateLimit(store: ReadWriteStore, collectionPath: string, key: string, max: number, windowMs: number, now = Date.now()): Promise<RateLimitResult> {
   const path = `${collectionPath}/${createHash('sha256').update(key).digest('hex')}`;
+  // Most counters start a new window: create it outright, conditional on there being none (one round trip
+  // on the SQL store). An existing counter refuses that and is read and counted as before. A window this
+  // isolate saw recently goes straight to the read.
+  const seen = activeWindows.get(path);
+  if (!(seen !== undefined && seen > now)) {
+    const resetAt = now + windowMs;
+    if (await store.compareAndReplaceDoc(path, null, { count: 1, reset_at: resetAt, delete_at: resetAt })) {
+      rememberWindow(path, resetAt);
+      return { allowed: true, retryAfterSeconds: 0 };
+    }
+  }
   for (let attempt = 0; attempt < 8; attempt++) {
     const current = await store.getDoc<{ count: number; reset_at: number }>(path);
     const active = !!current && current.reset_at > now;
+    if (active) rememberWindow(path, current!.reset_at);
     if (active && current!.count >= max) {
       return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil((current!.reset_at - now) / 1000)) };
     }
     const resetAt = active ? current!.reset_at : now + windowMs;
     // `delete_at`: the store object removes the counter once its window is over.
     const next = { count: active ? current!.count + 1 : 1, reset_at: resetAt, delete_at: resetAt };
-    if (await store.compareAndReplaceDoc(path, current, next)) return { allowed: true, retryAfterSeconds: 0 };
+    if (await store.compareAndReplaceDoc(path, current, next)) {
+      rememberWindow(path, resetAt);
+      return { allowed: true, retryAfterSeconds: 0 };
+    }
   }
   throw new Error('Rate limit storage is contended');
 }
