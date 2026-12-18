@@ -1,13 +1,24 @@
 // Access decisions from an external access provider (./contract.ts).
 //
 // One provider call answers everything about a person: their Organizations,
-// the groups they belong to and the capabilities they hold in each. Answers
-// are cached in the isolate for ACCESS_CACHE_MS (successful answers only, so
-// a refusal or a failure is asked again next time). A failure is never
+// the groups they belong to and the capabilities they hold in each. A
+// successful answer is kept for at most ACCESS_CACHE_MS from when it was
+// asked for: in a store document every isolate reads (sharedPath), and in the
+// isolate that read or asked it, until the same moment. A refusal or a
+// failure is never kept, so it is asked again next time. A failure is never
 // answered from Core's own members and roles: the request is refused with
 // AccessProviderFailure (./errors.ts), which the middleware turns into a
 // clear response.
+//
+// The kept answer is dropped everywhere it is shared (a marker replaces it)
+// when the person signs out, when Core forgets them, and when Core creates an
+// Organization of theirs from a sign-in; an answer asked for before the drop
+// is never kept after it. A sign-in whose provider answer includes the
+// person's access keeps that answer. Decisions that must hold at the time of
+// a change (`fresh`, e.g. moving a Site to another access group) ask the
+// provider again whatever is kept, and keep the new answer.
 
+import { randomUUID } from 'node:crypto';
 import { isOrganizationRole, paths, type MemberRole, type Organization, type Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { PORTAL_AUTH_PREFIX } from '../identity/constants';
@@ -23,6 +34,11 @@ import type { AccessDecisions, OrganizationPerson, OrganizationSiteGrant, SiteCr
 
 /** How long a person's access is reused. Providers may ask for at most a minute. */
 export const ACCESS_CACHE_MS = 30_000;
+/**
+ * How long the marker of a dropped answer stays. An answer asked for before the drop is only kept when it arrived
+ * within ACCESS_CACHE_MS and finds the store document as it was before it asked, so the marker must outlive that.
+ */
+const DROPPED_MS = 10 * 60_000;
 const CACHE_LIMIT = 1_000;
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
@@ -37,23 +53,180 @@ interface Known { organizations: KnownOrganization[] }
 
 type SiteDoc = Site & { id: string };
 
+/** The kept answer every isolate reads, or the marker of a dropped one. Expiry is checked here; `delete_at` only cleans up. */
+interface SharedAccess { value?: Known; expires_at?: number; dropped?: string; delete_at: number }
+
 const implementations = new WeakMap<AccessProviderMethods, AccessDecisions>();
 const cache = new Map<string, { expires: number; value: Known }>();
 const pending = new Map<string, Promise<Known>>();
+/** Per person, how often their answer was dropped in this isolate: an answer asked for before a drop is not kept. */
+const drops = new Map<string, number>();
 const peopleCache = new Map<string, { expires: number; value: OrganizationPerson[] }>();
 let description: { service: AccessProviderMethods; value: Promise<AccessProviderDescription | null> } | null = null;
 
-/** Tests: forget every cached answer. */
-export function _resetExternalAccessForTests(): void {
+/** Tests: a new collection after each reset, so answers kept by an earlier test are not seen. */
+let testCollection = '';
+const sharedPath = (userId: string) => `${PORTAL_AUTH_PREFIX}_access_answers${testCollection}/${userId}`;
+
+/** Tests: this isolate starts over, as a new isolate would; answers kept for every isolate stay. */
+export function _newIsolateForTests(): void {
   cache.clear();
   pending.clear();
+  drops.clear();
+}
+
+/** Tests: where a person's answer is kept for every isolate. */
+export function _sharedAccessPathForTests(userId: string): string {
+  return sharedPath(userId);
+}
+
+/** Tests: forget every kept answer, in this isolate and shared. */
+export function _resetExternalAccessForTests(): void {
+  testCollection = `_test${Math.random().toString(36).slice(2, 10)}`;
+  cache.clear();
+  pending.clear();
+  drops.clear();
   peopleCache.clear();
   description = null;
 }
 
-/** Ask the provider again for this person's access next time, e.g. after an Organization of theirs was created here. */
-export function forgetCachedAccess(userId: string): void {
+/**
+ * Drop this person's kept access answer, here and for every isolate, so the provider is asked again: after an
+ * Organization of theirs was created here, when they sign out, and when Core forgets them. Throws when the store
+ * cannot record it.
+ */
+export async function forgetCachedAccess(userId: string): Promise<void> {
+  dropLocal(userId);
+  if (!ID.test(userId)) return;
+  await replaceShared(userId, { dropped: randomUUID(), delete_at: Date.now() + DROPPED_MS });
+}
+
+/** What is kept for a person before a sign-in asks the provider (keptAccessBefore), so its answer replaces only that. */
+export interface KeptAccess { generation: number; doc: (SharedAccess & { id: string }) | null; readable: boolean }
+
+/** Read what is kept for the person, before their sign-in asks the provider. Never throws. */
+export async function keptAccessBefore(userId: string): Promise<KeptAccess> {
+  const generation = drops.get(userId) ?? 0;
+  if (!ID.test(userId)) return { generation, doc: null, readable: false };
+  try {
+    return { generation, doc: (await readShared(userId)).doc, readable: true };
+  } catch {
+    return { generation, doc: null, readable: false };
+  }
+}
+
+/**
+ * Keep the person's access as the provider answered it at their sign-in (AccessSignedIn.access), like an answer
+ * to `access` asked for at `askedAt`, in place of what `before` found. Returns false, keeping nothing, when the
+ * answer cannot be read or what is kept changed since `before` (a drop or a newer answer wins); the next question
+ * then asks the provider. Throws when the store fails.
+ */
+export async function keepSignedInAccess(userId: string, access: unknown, askedAt: number, before: KeptAccess): Promise<boolean> {
+  if (!ID.test(userId) || !before.readable) return false;
+  let value: Known;
+  try {
+    value = { organizations: await knownOrganizations(access as PersonAccess) };
+  } catch {
+    return false;
+  }
+  const expires = askedAt + ACCESS_CACHE_MS;
+  if ((drops.get(userId) ?? 0) !== before.generation || expires <= Date.now()) return false;
+  if (!await getStore().compareAndReplaceDoc(sharedPath(userId), before.doc, { value, expires_at: expires, delete_at: expires } satisfies SharedAccess)) return false;
+  if ((drops.get(userId) ?? 0) === before.generation) rememberLocal(userId, value, expires);
+  return true;
+}
+
+function dropLocal(userId: string): void {
   cache.delete(userId);
+  pending.delete(userId);
+  drops.set(userId, (drops.get(userId) ?? 0) + 1);
+  if (drops.size > CACHE_LIMIT) drops.delete(drops.keys().next().value!);
+}
+
+function rememberLocal(userId: string, value: Known, expires: number): void {
+  cache.delete(userId);
+  if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+  cache.set(userId, { expires, value });
+}
+
+/** The shared document as stored (for a later conditional write) and its answer while it is current. */
+async function readShared(userId: string): Promise<{ doc: (SharedAccess & { id: string }) | null; answer: { value: Known; expires: number } | null }> {
+  const doc = await getStore().getDoc<SharedAccess>(sharedPath(userId));
+  const now = Date.now();
+  const expires = doc?.expires_at;
+  // An expiry further away than one answer's lifetime (and some clock difference between isolates) was not
+  // written by this code: ignore it.
+  const current = typeof expires === 'number' && expires > now && expires <= now + ACCESS_CACHE_MS + 5_000 && isKnown(doc?.value);
+  return { doc, answer: current ? { value: doc!.value!, expires: expires! } : null };
+}
+
+/** Replace the shared document whatever it holds: a drop, a sign-in's answer or a `fresh` one. */
+async function replaceShared(userId: string, next: SharedAccess): Promise<void> {
+  const store = getStore(), path = sharedPath(userId);
+  if (await store.compareAndReplaceDoc(path, null, next)) return;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const current = await store.getDoc(path);
+    if (await store.compareAndReplaceDoc(path, current, next)) return;
+  }
+  throw new Error('The access answer could not be stored; try again');
+}
+
+/** A kept answer still has the shape knownOrganizations gives. */
+function isKnown(value: unknown): value is Known {
+  const organizations = (value as Known | undefined)?.organizations;
+  return Array.isArray(organizations) && organizations.every(organization =>
+    !!organization && typeof organization.id === 'string' && ID.test(organization.id) && typeof organization.name === 'string'
+    && (organization.role === null || isOrganizationRole(organization.role)) && Array.isArray(organization.groups)
+    && organization.groups.every(group => !!group && typeof group.id === 'string' && typeof group.default === 'boolean'
+      && typeof group.internal === 'boolean' && Array.isArray(group.capabilities)));
+}
+
+/**
+ * The person's access: kept here, kept for every isolate, or asked of the provider (and then kept). Concurrent
+ * questions in one isolate share one answer.
+ */
+function knownAccess(service: AccessProviderMethods, userId: string): Promise<Known> {
+  const hit = cache.get(userId);
+  if (hit && hit.expires > Date.now()) return Promise.resolve(hit.value);
+  let inflight = pending.get(userId);
+  if (!inflight) {
+    const asked = Promise.resolve().then(() => askAndKeep(service, userId));
+    inflight = asked.finally(() => { if (pending.get(userId) === inflight) pending.delete(userId); });
+    pending.set(userId, inflight);
+  }
+  return inflight;
+}
+
+async function askAndKeep(service: AccessProviderMethods, userId: string, options: { fresh?: boolean } = {}): Promise<Known> {
+  if (!ID.test(userId)) throw AccessProviderFailure.signInRequired();
+  const generation = drops.get(userId) ?? 0;
+  let shared: Awaited<ReturnType<typeof readShared>> | null = null;
+  try {
+    shared = await readShared(userId);
+  } catch (error) {
+    // Only a missed shortcut: ask the provider, and keep its answer in this isolate only.
+    console.warn(JSON.stringify({ event: 'access_answer_unreadable', error: error instanceof Error ? error.message.slice(0, 200) : 'unknown' }));
+  }
+  // `fresh` asks the provider whatever is kept, and keeps the new answer like any other.
+  if (!options.fresh && shared?.answer) {
+    if ((drops.get(userId) ?? 0) === generation) rememberLocal(userId, shared.answer.value, shared.answer.expires);
+    return shared.answer.value;
+  }
+  const askedAt = Date.now();
+  const value = await load(service, userId);
+  const expires = askedAt + ACCESS_CACHE_MS;
+  // Dropped while the provider answered: this answer may predate the drop, so it is used once and not kept.
+  if ((drops.get(userId) ?? 0) !== generation || expires <= Date.now()) return value;
+  rememberLocal(userId, value, expires);
+  if (!shared) return value;
+  // Kept for every isolate only where nothing changed since it was asked for, so it never replaces a drop or a
+  // newer answer. Failing to keep it only costs a question later.
+  try {
+    await getStore().compareAndReplaceDoc(sharedPath(userId), shared.doc, { value, expires_at: expires, delete_at: expires } satisfies SharedAccess);
+  } catch (error) {
+    console.warn(JSON.stringify({ event: 'access_answer_not_kept', error: error instanceof Error ? error.message.slice(0, 200) : 'unknown' }));
+  }
+  return value;
 }
 
 /**
@@ -63,16 +236,8 @@ export function forgetCachedAccess(userId: string): void {
  * another access group) use it. A failure throws AccessProviderFailure, like every access question.
  */
 export async function providerOrganization(service: AccessProviderMethods, userId: string, orgId: string, options: { fresh?: boolean } = {}): Promise<KnownOrganization | null> {
-  const pick = (value: Known) => value.organizations.find(organization => organization.id === orgId) ?? null;
-  if (!options.fresh) {
-    const hit = cache.get(userId);
-    if (hit && hit.expires > Date.now()) return pick(hit.value);
-  }
-  const value = await load(service, userId);
-  cache.delete(userId);
-  if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!);
-  cache.set(userId, { expires: Date.now() + ACCESS_CACHE_MS, value });
-  return pick(value);
+  const value = options.fresh ? await askAndKeep(service, userId, { fresh: true }) : await knownAccess(service, userId);
+  return value.organizations.find(organization => organization.id === orgId) ?? null;
 }
 
 /** A management address Typeroll links to: `https:` only, so a provider's answer never becomes a `javascript:` or other non-web link. */
@@ -114,20 +279,7 @@ export function externalAccess(service: AccessProviderMethods): AccessDecisions 
 }
 
 function createExternalAccess(service: AccessProviderMethods): AccessDecisions {
-  const known = (userId: string): Promise<Known> => {
-    const hit = cache.get(userId);
-    if (hit && hit.expires > Date.now()) return Promise.resolve(hit.value);
-    let inflight = pending.get(userId);
-    if (!inflight) {
-      inflight = load(service, userId).then(value => {
-        if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!);
-        cache.set(userId, { expires: Date.now() + ACCESS_CACHE_MS, value });
-        return value;
-      }).finally(() => pending.delete(userId));
-      pending.set(userId, inflight);
-    }
-    return inflight;
-  };
+  const known = (userId: string): Promise<Known> => knownAccess(service, userId);
   const organizationOf = async (userId: string, orgId: string) =>
     (await known(userId)).organizations.find(organization => organization.id === orgId) ?? null;
 
@@ -234,8 +386,8 @@ function createExternalAccess(service: AccessProviderMethods): AccessDecisions {
         console.error(JSON.stringify({ event: 'access_provider_refused', code: result?.ok === false ? String(result.error?.code).slice(0, 80) : 'invalid_response' }));
         throw AccessProviderFailure.unavailable();
       }
-      cache.delete(userId);
       peopleCache.clear();
+      await forgetCachedAccess(userId);
     },
   };
 }
