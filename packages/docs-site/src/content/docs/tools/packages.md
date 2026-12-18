@@ -287,7 +287,8 @@ with the package.
 The built-in starters mark text to replace with brackets, such as
 `[Feature name]`. Live pages that still show such placeholders are listed in
 the [launch checklist](../../guides/launch-checklist/#placeholders) and the
-publication's warnings. Prefer real sample text in your own templates.
+publication's warnings. Bracketed text of your own templates is not recognized,
+so use real sample text there.
 
 ## Design modes
 

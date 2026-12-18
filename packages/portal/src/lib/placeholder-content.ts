@@ -1,5 +1,5 @@
-// Placeholders left in content: bracketed text such as "[Feature name]" that
-// the built-in starters and many templates use to mark what to replace
+// Placeholders left in content: the bracketed texts, such as "[Feature name]",
+// with which the built-in starters mark what to replace
 // (shared/src/site-handover.ts → bracketPlaceholders). Reported as a site
 // readiness item and as a publication warning; nothing blocks.
 

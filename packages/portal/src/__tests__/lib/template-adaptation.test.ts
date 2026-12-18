@@ -153,11 +153,11 @@ describe('placeholders left in content', () => {
 
   it('is a readiness warning listing live pages and global blocks, with editor links', () => {
     const report = buildSiteReadiness(input(
-      [page('features', '<p>[Feature name] makes [Benefit] easy.</p>'), page('draft', '<p>[Draft only]</p>', 'draft'), page('done', '<p>See [the docs](https://x).</p>')],
-      [{ id: 'footer', name: 'Footer', kind: 'footer', status: 'published', content_mode: 'blocks', blocks: [{ id: 'f', type: 'core/prose', data: { html: '<p>[Company name]</p>' } }] }],
+      [page('features', '<p>[Feature name] makes [Benefit one] easy.</p>'), page('quote', '<p>Nisse [Test Testsson] and [Dataskyddsombud: Test Testsson]</p>'), page('draft', '<p>[Feature name]</p>', 'draft'), page('done', '<p>See [the docs](https://x).</p>')],
+      [{ id: 'footer', name: 'Footer', kind: 'footer', status: 'published', content_mode: 'blocks', blocks: [{ id: 'f', type: 'core/prose', data: { html: '<p>[Contact us]</p>' } }] }],
     ));
     const item = report.items.find(entry => entry.id === 'placeholders')!;
-    expect(item).toMatchObject({ status: 'warning', details: ['features (/features): [Feature name], [Benefit]', 'Global block Footer: [Company name]'] });
+    expect(item).toMatchObject({ status: 'warning', details: ['features (/features): [Feature name], [Benefit one]', 'Global block Footer: [Contact us]'] });
     expect(item.links).toEqual([{ label: 'features', href: `/app/sites/${SITE}/pages/features` }, { label: 'Footer', href: `/app/sites/${SITE}/partials/footer` }]);
     expect(item.guide).toMatch(/#placeholders$/);
     expect(buildSiteReadiness(input([page('done', '<p>Real text</p>')])).items.find(entry => entry.id === 'placeholders')!.status).toBe('ok');
@@ -167,6 +167,6 @@ describe('placeholders left in content', () => {
     const [warning] = publicationPlaceholderWarnings({ pages: [page('features', '<p>[Feature name]</p>')] });
     expect(warning).toContain('"[Feature name]" is still on 1 page');
     expect(warning).toContain('features (/features): [Feature name]');
-    expect(publicationPlaceholderWarnings({ pages: [page('done', '<p>Done</p>')] })).toEqual([]);
+    expect(publicationPlaceholderWarnings({ pages: [page('done', '<p>Done</p>'), page('quote', '<p>Nisse [Test Testsson] and [Dataskyddsombud: Test Testsson]</p>')] })).toEqual([]);
   });
 });

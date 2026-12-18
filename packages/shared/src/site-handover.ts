@@ -8,6 +8,10 @@
  * create or delete pages. Builders and administrators are never locked.
  */
 
+import { BLOCK_TYPE_STARTERS } from './block-type-starters.js';
+import { PAGE_BODY_STARTER_KINDS, getPageBodyStarter } from './page-body-starters.js';
+import { decodeHtmlEntities } from './page-markdown.js';
+
 export interface HandoverChecklistItem {
   id: string;
   label: string;
@@ -80,23 +84,44 @@ export function handoverProgress(handover: SiteHandover | null | undefined): { d
 
 // ── Placeholders left in content ─────────────────────────────────────────
 
-const PLACEHOLDER = /\[([A-Z][^\]\n<>]{1,118})\](?!\()/g;
+const BRACKETED = /\[([^[\]\n<>]{1,200})\](?!\()/g;
+/** Values no visitor reads as text: ids, types, addresses, classes. */
+const NOT_TEXT = /(?:^|_)(?:id|type|href|url|src|class|style_id|css)$/;
 
-/**
- * Bracketed placeholders such as "[Feature name]" left in a block tree's
- * text — the built-in starters mark what to replace that way. Markdown links
- * and lower-case brackets are not placeholders.
- */
-export function bracketPlaceholders(value: unknown, limit = 20): string[] {
+/** Every bracketed text in a block tree's visible values, as the starters write it; `accept` chooses which to keep. */
+function bracketedTexts(value: unknown, accept: (text: string) => boolean, limit: number): string[] {
   const found = new Set<string>();
   const scan = (input: unknown, key = '', depth = 0) => {
     if (found.size >= limit || depth > 40) return;
     if (typeof input === 'string') {
-      if (/(?:^|_)(?:id|type|href|url|src|class|style_id|css)$/.test(key)) return;
-      for (const match of input.replace(/<[^>]*>/g, ' ').matchAll(PLACEHOLDER)) { found.add(`[${match[1].trim()}]`); if (found.size >= limit) return; }
+      if (NOT_TEXT.test(key) || !input.includes('[')) return;
+      // Tags inside the brackets (bold, a span), entities and curly apostrophes do not make it another text.
+      for (const match of decodeHtmlEntities(input.replace(/<[^>]*>/g, ' ')).matchAll(BRACKETED)) {
+        const text = `[${match[1].replace(/\s+/g, ' ').replace(/’/g, "'").trim()}]`;
+        if (accept(text)) found.add(text);
+        if (found.size >= limit) return;
+      }
     } else if (Array.isArray(input)) input.forEach(item => scan(item, key, depth + 1));
     else if (input && typeof input === 'object') for (const [inner, child] of Object.entries(input)) scan(child, inner, depth + 1);
   };
   scan(value);
   return [...found];
+}
+
+let starterPlaceholders: ReadonlySet<string> | null = null;
+
+/** The placeholders the built-in starters contain, read from the starters themselves, so a new one needs no list here. */
+function knownPlaceholders(): ReadonlySet<string> {
+  return starterPlaceholders ??= new Set(bracketedTexts(
+    [PAGE_BODY_STARTER_KINDS.map(getPageBodyStarter), BLOCK_TYPE_STARTERS.map(starter => starter.definition)], () => true, Infinity));
+}
+
+/**
+ * Placeholders of the built-in starters, such as "[Feature name]", left in a
+ * block tree's text. Only the starters' own texts count: people write
+ * brackets too, as in a quote ("Nisse [Test Testsson]"), and nothing about
+ * those tells them from a placeholder.
+ */
+export function bracketPlaceholders(value: unknown, limit = 20): string[] {
+  return bracketedTexts(value, text => knownPlaceholders().has(text), limit);
 }
