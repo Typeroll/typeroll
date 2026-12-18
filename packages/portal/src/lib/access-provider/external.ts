@@ -26,7 +26,7 @@ export const ACCESS_CACHE_MS = 30_000;
 const CACHE_LIMIT = 1_000;
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
-interface KnownOrganization {
+export interface KnownOrganization {
   id: string;
   name: string;
   role: MemberRole | null;
@@ -54,6 +54,25 @@ export function _resetExternalAccessForTests(): void {
 /** Ask the provider again for this person's access next time, e.g. after an Organization of theirs was created here. */
 export function forgetCachedAccess(userId: string): void {
   cache.delete(userId);
+}
+
+/**
+ * The person's role and groups in one Organization as the provider answers them, or null when it names no such
+ * Organization (or the Organization does not exist here). `fresh` asks the provider again instead of reusing a
+ * cached answer, and keeps the new one: decisions that must hold at the time of the change (moving a Site to
+ * another access group) use it. A failure throws AccessProviderFailure, like every access question.
+ */
+export async function providerOrganization(service: AccessProviderMethods, userId: string, orgId: string, options: { fresh?: boolean } = {}): Promise<KnownOrganization | null> {
+  const pick = (value: Known) => value.organizations.find(organization => organization.id === orgId) ?? null;
+  if (!options.fresh) {
+    const hit = cache.get(userId);
+    if (hit && hit.expires > Date.now()) return pick(hit.value);
+  }
+  const value = await load(service, userId);
+  cache.delete(userId);
+  if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+  cache.set(userId, { expires: Date.now() + ACCESS_CACHE_MS, value });
+  return pick(value);
 }
 
 /** A management address Typeroll links to: `https:` only, so a provider's answer never becomes a `javascript:` or other non-web link. */

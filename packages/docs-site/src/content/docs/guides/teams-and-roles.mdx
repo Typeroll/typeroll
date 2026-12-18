@@ -13,6 +13,8 @@ Some installations let another account system decide who may do what. There,
 members, roles and invitations are managed in that system, and Typeroll's own
 member, invitation and sharing pages say **Managed elsewhere** with a link to
 it. See [External access provider](../self-hosting/#external-access-provider).
+There, a site belongs to an [access group](#access-groups), and putting it in a
+group of its own is how people get access to that one site.
 
 ## Roles
 
@@ -188,7 +190,8 @@ like an Organization editor; a Builder is not.
 Every invitation, resend, withdrawal, acceptance, change, removal and departure
 is recorded on the site: who did it, through what (`portal`, `api` or
 `operator`), the person concerned and, for a change, the role and capabilities
-before and after. Owners and administrators see it under
+before and after. So is every move to another [access group](#access-groups),
+with the groups before and after. Owners and administrators see it under
 **People → Access history**; agents read it with `read_site_member_audit`.
 Records are kept for two years and then deleted.
 
@@ -233,6 +236,34 @@ its Organization with `Typeroll-Organization`.
 | Form submissions  | Every member                         | With `forms`                                      | Every permission                                  |
 | Organization area | Yes, by role                         | No                                                | No, only their own Organization                   |
 | Set up under      | **Account → Members**                | **Site settings → Access & AI → People**          | **Site settings → Access & AI → Manage sharing**  |
+
+## Access groups
+
+On installations with an
+[external access provider](../self-hosting/#external-access-provider), such as
+Typeroll Cloud with Pulsello, the provider manages people in groups (for
+example a workspace per client), and each site belongs to one group of its
+Organization. The people of a site's group work on it with what the provider
+gives them there; Typeroll's own site members and sharing are switched off. To
+give someone access to one site only, put the site in a group of its own and
+add them to that group at the provider.
+
+- **When creating a site**, choose the group under **Access group** on the
+  **New site** page. The field appears when you may create sites in more than
+  one group; otherwise the site joins your default group.
+- **To move a site**, open **Site settings → Access & AI → Access group**,
+  choose the group and select **Move Site**. You need administrator rights in
+  both the site's current group and the new one (or to be an owner or
+  administrator of the Organization), and Typeroll checks them with the
+  provider at that moment. The people of the new group reach the site at once;
+  people who reached it only through the old group lose it. Site API keys keep
+  what they were created with, and the published site does not change.
+
+Agents use `list_access_groups`, `get_site_access_group`,
+`move_site_access_group` and `access_group` in `create_site`; see
+[Access groups](../../tools/organization/#access-groups). Without an access
+provider every site is in the Organization's default group and there is
+nothing to choose.
 
 ## Give another company access to one site
 

@@ -233,7 +233,7 @@ describe('creating a site with its first workflow', () => {
 
     const unknown = await call('migrate', 'POST', token, {}, { name: 'Old Blog', wp_url: 'https://wp.test', locale: 'nl' });
     expect(unknown.status).toBe(400);
-    expect(unknown.json).toMatchObject({ code: 'unknown_field', error: 'Unknown field: locale. Accepted fields: name, id, language, wp_url, helper_api_key.' });
+    expect(unknown.json).toMatchObject({ code: 'unknown_field', error: 'Unknown field: locale. Accepted fields: name, id, language, wp_url, helper_api_key, access_group.' });
     expect((await call('plan', 'POST', token, {}, { name: 'X', business_description: 'x', language: 'Dutch' })).json.error).toContain('language must be a BCP-47 tag');
     const taken = await call('plan', 'POST', token, {}, { name: 'Again', id: 'moveria-be', business_description: 'x' });
     expect(taken.status).toBe(409);

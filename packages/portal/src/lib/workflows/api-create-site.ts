@@ -7,7 +7,7 @@
 
 import type { APIContext, APIRoute } from 'astro';
 import { apiError, apiResponse, requireAnyApiKey } from '../api-auth';
-import { authorizeSiteCreation } from '../access-provider/site-creation';
+import { authorizeSiteCreation, chooseSiteCreationGroup } from '../access-provider/site-creation';
 import { ConnectionError } from '../publishing/connections';
 import { connectionFailure } from '../publishing/http';
 import { publicUrlsFor } from '../site-public-urls';
@@ -34,16 +34,18 @@ export function createSiteWithWorkflowRoute(kind: 'migration' | 'site_planning')
     }
     const unknown = unknownFieldsError(body as Record<string, unknown>, SITE_WORKFLOW_FIELDS[kind]);
     if (unknown) return apiError(unknown, 400, ctx, { code: 'unknown_field' });
+    const group = await chooseSiteCreationGroup(ctx.personalUserId ?? null, ctx.tokenOrgId, (body as Record<string, unknown>).access_group, creation.value);
+    if (!group.ok) return group.response;
     try {
       const parsed = parseSiteWorkflowRequest(kind, body as Record<string, unknown>);
       const { site, workflowId } = await createSiteWithWorkflow({
         orgId: ctx.tokenOrgId,
         request: parsed,
         createdBy: `api-key:${ctx.keyPrefix}`,
-        accessGroup: creation.value,
+        accessGroup: group.value,
       });
       return apiResponse(ctx, {
-        site: { id: site.id, organization_id: ctx.tokenOrgId, name: site.name, language: site.language ?? 'en', urls: publicUrlsFor(site) },
+        site: { id: site.id, organization_id: ctx.tokenOrgId, name: site.name, language: site.language ?? 'en', access_group: site.access_group ?? null, urls: publicUrlsFor(site) },
         workflow: { id: workflowId, type: kind, status: 'running' },
       }, 201, kind === 'migration'
         ? { name: parsed.name, wp_url: (parsed as { wp_url: string }).wp_url }

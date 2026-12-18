@@ -4,7 +4,7 @@ import AppLayout from '../../../../layouts/AppLayout.astro';
 import { vstore } from '../../../../lib/version-store';
 import { loadSiteContext } from '../../../../lib/access';
 import { canPublishSite } from '../../../../lib/site-authority';
-import { BREAKPOINT_ORDER, CONTENT_WIDTH_DEFAULTS, CONTENT_WIDTH_LIMITS, TOKEN_SCALES, TYPOGRAPHY_DEFAULTS, defaultSiteSettings, usesCustomerPublishing, resolveBreakpointWidths, BREAKPOINTS_ABOVE_MOBILE, isArchivedSite, renderVersionStatus, resolveRenderVersion, RENDER_VERSIONS, siteTimeZone, COOKIE_FOOTER_LINK_RENDER_VERSION } from '@typeroll/shared';
+import { siteTransferFrozen, BREAKPOINT_ORDER, CONTENT_WIDTH_DEFAULTS, CONTENT_WIDTH_LIMITS, TOKEN_SCALES, TYPOGRAPHY_DEFAULTS, defaultSiteSettings, usesCustomerPublishing, resolveBreakpointWidths, BREAKPOINTS_ABOVE_MOBILE, isArchivedSite, renderVersionStatus, resolveRenderVersion, RENDER_VERSIONS, siteTimeZone, COOKIE_FOOTER_LINK_RENDER_VERSION } from '@typeroll/shared';
 import RenderVersionSettings from '../../../../components/RenderVersionSettings';
 import TypographyPreview from '../../../../components/TypographyPreview';
 import SiteFontSettings from '../../../../components/SiteFontSettings';
@@ -18,6 +18,9 @@ import { organizationMembership } from '../../../../lib/organization-session';
 import { lifecycleNotice } from '../../../../lib/site-lifecycle-form';
 import { siteLanguageChoices } from '../../../../lib/site-language-choices';
 import { COLOR_ROLES, COLOR_ROLE_LABELS, DESIGN_CARDS, renderVersionNote } from '../../../../lib/design-settings-copy';
+import SiteAccessGroup from '../../../../components/SiteAccessGroup';
+import { accessProviderDescription, linkedAccessProvider } from '../../../../lib/access-provider';
+import { siteAccessGroupView, type SiteAccessGroupView } from '../../../../lib/access-provider/site-groups';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -59,6 +62,18 @@ const domainBlocksArchiving =
   Boolean(site.domain) && (site.domain_status === 'live' || site.domain_status === 'verified');
 // The address the site answers on before it has its own, as the Overview shows it.
 const siteHost = siteDisplayHost(site);
+// Access group (lib/access-provider/site-groups.ts): shown to the owning Organization while an access provider is
+// bound, or for a Site that still names a group of an earlier one. A provider that cannot answer leaves the rest
+// of the page working.
+// Read here only when the page opens on Access & AI; otherwise the card reads it when it is first shown.
+const showAccessGroup = ctx.is_owner && !siteMember
+  && (linkedAccessProvider() !== null || (typeof site.access_group === 'string' && site.access_group !== ''));
+let accessGroupView: SiteAccessGroupView | null | undefined;
+let accessProviderName: string | null = null;
+if (showAccessGroup) {
+  if (section === 'access') accessGroupView = await siteAccessGroupView({ orgId, site, userId: session.userId, siteAdmin: ctx.permission === 'admin' && !archived && !siteTransferFrozen(site) }).catch(() => null);
+  accessProviderName = (await accessProviderDescription().catch(() => null))?.name ?? null;
+}
 const siteImageFields = [
   { name: 'logo', label: 'Logo', help: 'Your logo as an image file, for example an SVG or PNG.' },
   { name: 'favicon', label: 'Favicon', help: 'The small icon in browser tabs and bookmarks. A square PNG, SVG or ICO.' },
@@ -619,6 +634,10 @@ const siteImageFields = [
       </div>
     </div>
   </div>
+
+  {showAccessGroup && <div data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 1rem;">
+    <SiteAccessGroup client:load siteId={siteId} siteName={site.name} view={accessGroupView} providerName={accessProviderName} />
+  </div>}
 
   {!siteMember && <div data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 1rem;">
     <div class="card stack">

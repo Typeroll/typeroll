@@ -543,7 +543,8 @@ sign-in and `forget` before it removes a person's link, so the provider can
 record which of its accounts each person is. Every decision, every member,
 invitation and role screen, and Organization creation stay Typeroll's own;
 `access`, `members`, `describe` and `navigation` are not asked (no shared
-navigation is drawn), and Organizations that a
+navigation is drawn), except `access` when someone chooses or moves a Site's
+[access group](#moving-a-site-to-another-group), and Organizations that a
 `signedIn` answer names are not created. Switch to `enforce` (or remove the
 variable) once the provider holds everyone's access. Any other value fails
 every request while the binding exists, rather than guessing which of the two
@@ -720,9 +721,45 @@ create `builder`, anything else `editor`.
 
 A new Site is created in the creator's default group when it grants
 `typeroll.site.create`, otherwise in the first group that does; without one,
-creation is refused with `site_create_not_allowed`. A Site created with an
-Organization API key goes to the default group. A Site transferred to another
+creation is refused with `site_create_not_allowed`. The creator may choose
+another group that grants them `typeroll.site.create` (`access_group` when
+creating, the **Access group** field on the **New site** page). A Site created
+with an Organization API key goes to the default group; such a key cannot
+choose one (`access_group_requires_person`). A Site transferred to another
 Organization joins the receiver's default group.
+
+#### Moving a Site to another group
+
+A Site moves to another group of its Organization from **Site settings → Access
+& AI → Access group**, with `move_site_access_group` or with
+`POST /api/v1/sites/{site}/access-group` (see
+[Access groups](../../tools/organization/#access-groups)). It needs admin
+permission on the Site, and `typeroll.site.admin` (or the Organization role
+`owner` or `admin`) in both the current and the new group. Typeroll calls
+`access` again for the move instead of using the answer it keeps for 30
+seconds, so a right removed at the provider a moment ago is not used; when the
+provider cannot answer, nothing moves (`access_provider_unavailable`). An
+Organization or Site API key carries no person and cannot move a Site. Each move
+is written with an entry in the Site's access history (`access_group_moved`,
+with `from_group` and `to_group`).
+
+A move changes only `access_group`: a group's id is stored as the provider
+names it, and moving to the default group clears the field. Typeroll keeps
+each person's groups, never which group a Site is in, so everyone's next
+request reads the Site in its new group, and the shared navigation and
+`members` answers are asked for the new group. Stored site members, shares and
+invitations are not touched, and a Site API key keeps the site capabilities its
+creator held when creating it; review the Site's keys after moving it to a
+group with other people. Nothing changes for the provider: `access` already
+answers per group. Published Sites do not ask the provider and do not change.
+
+In the mode `link` Typeroll asks the provider's `access` for these two
+decisions only (choosing a group at creation and moving a Site), so a
+deployment can put Sites in their groups before the provider takes over;
+every other decision stays Typeroll's own. Without a provider there is only
+the default group: `access_group` cannot name another one
+(`access_group_unknown`), and a Site that still names a group of an earlier
+provider can be moved back to the default.
 
 [Site transfers](#site-transfers) ask the provider too. Proposing needs the
 role `owner` in the sending Organization; accepting, declining, cancelling and

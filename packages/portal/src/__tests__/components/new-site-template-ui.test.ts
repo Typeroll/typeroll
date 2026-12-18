@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import NewSiteFromTemplate from '../../components/NewSiteFromTemplate';
-import { createBlockers, createRequest, startOptions, type StartPreview } from '../../components/new-site-template-model';
+import { chosenAccessGroup, createBlockers, createRequest, startOptions, type StartPreview } from '../../components/new-site-template-model';
 
 let root: Root | undefined;
 let container: HTMLDivElement;
@@ -223,5 +223,18 @@ describe('NewSiteFromTemplate', () => {
     expect(demo.get('kind')).toBe('demo');
     const ordinary = createRequest({ kind: 'package', file }, 'Real', { design: 'full' }).init.body as FormData;
     expect(ordinary.has('kind')).toBe(false);
+  });
+
+  it('model: sends the access group chosen on the page, and nothing without one', () => {
+    const file = new File([new Uint8Array(4)], 'site.typeroll');
+    const form = createRequest({ kind: 'package', file }, 'Client', { design: 'full' }, { accessGroup: 'client-acme' }).init.body as FormData;
+    expect(form.get('access_group')).toBe('client-acme');
+    const json = JSON.parse(createRequest({ kind: 'site', siteId: 'a' }, 'Client', {}, { accessGroup: 'client-acme' }).init.body as string);
+    expect(json).toMatchObject({ access_group: 'client-acme' });
+    expect(JSON.parse(createRequest({ kind: 'site', siteId: 'a' }, 'Plain', {}, { accessGroup: null }).init.body as string)).not.toHaveProperty('access_group');
+    const page = document.createElement('div');
+    expect(chosenAccessGroup(page)).toBeNull();
+    page.innerHTML = '<select data-access-group-choice><option value="client-acme" selected>Acme</option></select>';
+    expect(chosenAccessGroup(page)).toBe('client-acme');
   });
 });

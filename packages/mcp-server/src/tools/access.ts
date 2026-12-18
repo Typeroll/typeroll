@@ -19,7 +19,33 @@ const SITE_ROLES =
 const ROLES =
   'Roles: owner (everything, including the organization itself), admin (members, publishing, domains, keys and design on every site), builder (structure, design, templates and the organization collection on every site; no members, billing or publishing connections) and editor (pages and content).';
 
+const accessGroupId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/).describe('Access group id from list_access_groups or get_site_access_group (targets).');
+const ACCESS_GROUPS =
+  'Access groups come from an external access provider (for example a client\'s workspace): a Site belongs to one group of its Organization, and the group decides who reaches the Site. Without a provider (managed_by "core") there is only the default group (id null) and nothing to choose.';
+
 export const accessTools: ToolDef[] = [
+  {
+    name: 'list_access_groups',
+    noSite: true,
+    description: 'List the access groups of the Organization you may create Sites in and move Sites between: { managed_by: "core" | "provider", groups: [{ id, name, default, internal, can_create_sites, can_move_sites }] }, the default first. ' + ACCESS_GROUPS + ' An Organization API key sees only the default group (it carries no person to ask). Requires an organization API key or a personal connection of an owner or administrator, like create_site. Pass a group with can_create_sites as access_group to create_site.',
+    inputSchema: {},
+    handler: withErrorBoundary(async (_args, { client }) => ok(await client.rootGet('organization/access-groups'))),
+  },
+  {
+    name: 'get_site_access_group',
+    description: 'Read which access group this Site is in and where you may move it: { managed_by, access_group: { id (null: the default group), name, default }, can_move, targets: [{ id, name, default, internal, can_create_sites, can_move_sites }], moves: [{ from_group, to_group, actor, via, reason, at }] } (the latest moves; read_site_member_audit has all). ' + ACCESS_GROUPS + ' The Organization that owns the Site only; shares and site members get 403 owner_organization_required.',
+    inputSchema: {},
+    handler: withErrorBoundary(async (_args, { client, siteId }) => ok(await client.get(siteId, 'access-group'))),
+  },
+  {
+    name: 'move_site_access_group',
+    description: 'Move this Site to another access group of its Organization (access_group null: the default group), as in Site settings › Access & AI › Access group. The people of the new group reach the Site and those who reached it only through the old group lose it on their next request; stored site members, shares, invitations and API keys stay as they are (a Site API key keeps the capabilities it was created with), and the published site does not change. Needs admin on the Site and, with a provider, administrator rights (or the Organization role owner or admin) in both the current and the new group, asked from the provider again at the time of the move. Organization and Site API keys get 403 access_group_requires_person. Refusals: 403 access_group_move_not_allowed (details.group "current" or "target"), 404 access_group_unknown, 409 access_group_changed (moved meanwhile: read again), 503 access_provider_unavailable (nothing moved; retry). Answers { moved, from_group, to_group, access_group, audit_id }; moving to the group it is in answers moved false. Recorded in the Site\'s access history (read_site_member_audit, action access_group_moved). Confirm the group with the user first.',
+    inputSchema: {
+      access_group: accessGroupId.nullable().describe('The group to move the Site to (a target from get_site_access_group), or null for the Organization\'s default group.'),
+      reason: z.string().max(500).optional().describe('Why the Site moves; kept in the access history.'),
+    },
+    handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.post(siteId, 'access-group', args))),
+  },
   {
     name: 'list_api_keys',
     description: 'List this Site\'s site-scoped API keys: id (prefix), name, created_at/created_by, last_used_at/last_used_ip and revoked_at. Never returns secrets or hashes. Requires admin on the Site, as in Site settings → API keys. A caller that reaches the Site through a share gets the list without created_by and last_used_ip.',
@@ -109,7 +135,7 @@ export const accessTools: ToolDef[] = [
   },
   {
     name: 'read_site_member_audit',
-    description: 'Who invited, changed and removed whom on this Site, newest first (kept two years). Owners and administrators of the owning organization.',
+    description: 'Who invited, changed and removed whom on this Site, and its moves between access groups (action access_group_moved with from_group and to_group), newest first (kept two years). Owners and administrators of the owning organization.',
     inputSchema: { limit: z.number().int().min(1).max(500).optional() },
     handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.get(siteId, `members/audit${args.limit ? `?limit=${args.limit}` : ''}`))),
   },

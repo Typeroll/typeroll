@@ -11,6 +11,8 @@ import { resolveOwnerOrgAccess, siteDesignAccess } from '../../../lib/member-rol
 import { listCollection } from '../../../lib/collections/collections';
 import { isArchivedSite, isDemoSite, paths, type Site, type SiteSettings } from '@typeroll/shared';
 import { siteLanguageChoices, suggestedSiteLanguage } from '../../../lib/site-language-choices';
+import { linkedAccessProvider } from '../../../lib/access-provider';
+import { organizationAccessGroups, type AccessGroupOption } from '../../../lib/access-provider/site-groups';
 
 const session = await getSession(Astro.cookies);
 if (!session) return Astro.redirect('/login');
@@ -37,6 +39,14 @@ const siteLanguages = await Promise.all(activeSites.slice(0, 50).map(async site 
 const suggestedLanguage = suggestedSiteLanguage({ siteLanguages, acceptLanguage: Astro.request.headers.get('accept-language') });
 const languageChoices = siteLanguageChoices(suggestedLanguage);
 const languageHelp = 'The language of the cookie banner, the 404 page, form messages and other texts Typeroll writes on the site. You can change it later in Site settings › General.';
+// The access group a new site joins (lib/access-provider/site-groups.ts): a choice only when an access provider is
+// bound and the person may create Sites in more than one group. Preselected as the server decides without one:
+// the default group, else the first. A provider that cannot answer leaves the choice out; creating asks again.
+let creationGroups: AccessGroupOption[] = [];
+if (linkedAccessProvider()) {
+  creationGroups = (await organizationAccessGroups(session.userId, orgId).catch(() => null))?.groups.filter(group => group.can_create_sites && group.id) ?? [];
+}
+const chosenGroup = creationGroups.find(group => group.default)?.id ?? creationGroups[0]?.id ?? '';
 const access = await resolveOwnerOrgAccess(session.orgId, session.userId);
 const sourcePackages = siteDesignAccess(access.permission, access.role)
   ? (await listCollection(session.orgId, { previewBase: '' })).filter(entry => entry.kind === 'package').map(entry => ({
@@ -53,9 +63,20 @@ const sourcePackages = siteDesignAccess(access.permission, access.role)
     <h1>Create a new site</h1>
   </div>
 
+  {creationGroups.length > 1 && <div class="card stack ns-access-group" style="margin-bottom: 1rem;">
+    <div class="field">
+      <label for="access-group">Access group</label>
+      <select id="access-group" data-access-group-choice aria-describedby="access-group-help">
+        {creationGroups.map(group => <option value={group.id} selected={group.id === chosenGroup}>{group.name}{group.default ? ' (default)' : ''}</option>)}
+      </select>
+      <p id="access-group-help" class="muted text-sm">The people of this group work on the new site. You can move it to another group later in Site settings › Access &amp; AI.</p>
+    </div>
+  </div>}
+
   <div class="ns-grid">
     <form method="POST" action="/api/sites/create" class="card stack" data-busy-label="Creating your site…"
       data-busy-message="Creating your site. This takes a few seconds; it opens when it is ready.">
+      {creationGroups.length > 1 && <input type="hidden" name="access_group" value={chosenGroup} data-access-group-input />}
       <h2 style="font-size: 1.125rem;">Start from scratch</h2>
       <p class="muted text-sm">Create a blank site you can populate yourself or with AI.</p>
       <div class="field">
@@ -79,6 +100,7 @@ const sourcePackages = siteDesignAccess(access.permission, access.role)
 
     <form id="demo" method="POST" action="/api/sites/create" class="card stack" data-busy-label="Creating your demo site…"
       data-busy-message="Creating the demo site. This takes a few seconds; it opens when it is ready.">
+      {creationGroups.length > 1 && <input type="hidden" name="access_group" value={chosenGroup} data-access-group-input />}
       <h2 style="font-size: 1.125rem;">Demo site</h2>
       <p class="muted text-sm">A site to show a prospective customer. It starts with a home page you can publish at once and is listed under Demo sites until you make it a website.</p>
       <input type="hidden" name="kind" value="demo" />
@@ -99,6 +121,7 @@ const sourcePackages = siteDesignAccess(access.permission, access.role)
 
     <form method="POST" action="/api/sites/create-and-migrate" class="card stack" data-busy-label="Starting the migration…"
       data-busy-message="Creating the site and starting the migration. This takes a few seconds; its progress opens when it is ready.">
+      {creationGroups.length > 1 && <input type="hidden" name="access_group" value={chosenGroup} data-access-group-input />}
       <h2 style="font-size: 1.125rem;">Migrate from WordPress</h2>
       <p class="muted text-sm">Point us at your WordPress site. We render every page as clean semantic HTML and bring over images, menus, and SEO data.</p>
       <div class="field">
@@ -116,6 +139,7 @@ const sourcePackages = siteDesignAccess(access.permission, access.role)
 
     <form method="POST" action="/api/sites/create-and-plan" class="card stack" data-busy-label="Creating your site…"
       data-busy-message="Creating the site and starting the plan. This takes a few seconds; the plan opens when it is ready.">
+      {creationGroups.length > 1 && <input type="hidden" name="access_group" value={chosenGroup} data-access-group-input />}
       <h2 style="font-size: 1.125rem;">Plan a new site with AI</h2>
       <p class="muted text-sm">Describe your business; AI proposes a site structure and writes every page.</p>
       <div class="field">
@@ -160,6 +184,15 @@ const sourcePackages = siteDesignAccess(access.permission, access.role)
       form.removeAttribute('aria-busy');
       if (status) status.textContent = '';
     };
+    // One access group choice for every form on the page (and the template start, which reads it itself).
+    const groupChoice = document.querySelector<HTMLSelectElement>('[data-access-group-choice]');
+    const syncGroup = () => {
+      if (!groupChoice) return;
+      for (const input of document.querySelectorAll<HTMLInputElement>('[data-access-group-input]')) input.value = groupChoice.value;
+    };
+    // Also at once: a browser restoring the page after Back may keep the choice and not the hidden fields.
+    syncGroup();
+    groupChoice?.addEventListener('change', syncGroup);
     const forms = [...document.querySelectorAll<HTMLFormElement>('form[data-busy-label]')];
     for (const form of forms) {
       form.addEventListener('submit', (event) => {

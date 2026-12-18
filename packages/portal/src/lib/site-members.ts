@@ -248,6 +248,8 @@ function auditEffect(ref: SiteRef, entry: Omit<SiteMemberAuditEntry, 'at' | 'del
   };
   return { path: `${paths.siteMemberAudit(ref.orgId, ref.siteId)}/${auditId(now)}`, data: record as unknown as Record<string, unknown>, expected: null, replace: true };
 }
+/** An access history entry written by another part of site access in the same commit (lib/access-provider/site-groups.ts). */
+export const siteAccessAuditEffect = auditEffect;
 /** Time-ordered, unique audit ids so a page lists newest first by id. */
 const auditId = (now: number) => `${String(now).padStart(15, '0')}-${crypto.randomBytes(6).toString('hex')}`;
 
