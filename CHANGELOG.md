@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Signing out in one browser no longer signs the person out of their other devices when sign-in goes through an OpenID Connect provider (such as Pulsello). Typeroll deletes the browser's own session first and then sends the person to the provider, whose back-channel logout token names that session's `sid`; finding no session with it, Typeroll ended every session of the person. A token whose `sid` matches no session now ends only the person's sessions that recorded no provider session; one without `sid` still ends them all.
+
 ## 0.3.135
 
 A Site logo with both image and text, access groups for Sites, faster sign-in and dashboard, date-only notebook dates and a warning for part styles that cannot render. Sites on render version 36 or earlier render byte for byte as before:
