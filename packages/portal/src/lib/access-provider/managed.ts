@@ -7,6 +7,8 @@
 // Members, Site access and a Site's People) render in the portal and show
 // where people are managed instead. The functions that write them refuse as
 // well, whoever calls them; a page that still calls one gets managedResponse.
+// Where the provider takes invitations from Core, an owner invites people on
+// those pages through other routes (./invitations.ts), which keep no records.
 
 import { ACCESS_MANAGED_EXTERNALLY } from './errors';
 import { accessDecisions, accessProviderDescription } from './index';

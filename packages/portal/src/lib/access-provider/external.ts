@@ -31,7 +31,7 @@ import type { OrganizationChoice } from '../organization-session';
 import type { ResolvedSiteMembership } from '../site-member-access';
 import {
   ACCESS_PROVIDER_API, ACCESS_PROVIDER_VERSION,
-  type AccessGroup, type AccessMember, type AccessProviderDescription, type AccessProviderMethods, type AccessResult, type PersonAccess,
+  type AccessGroup, type AccessInvitationRole, type AccessMember, type AccessProviderDescription, type AccessProviderMethods, type AccessResult, type PersonAccess,
 } from './contract';
 import { CREATE_GRANT, externalSiteGrant, internalSiteGrant, knownCapabilities } from './capabilities';
 import { AccessProviderFailure } from './errors';
@@ -333,10 +333,32 @@ function safeManageUrl(value: unknown): string | null {
   try { return new URL(value).protocol === 'https:' ? value : null; } catch { return null; }
 }
 
+/** The roles of `describe().invitations`, with only the known fields; null (not supported) when none can be read. */
+function invitationRoles(value: unknown): AccessInvitationRole[] | null {
+  const given = (value as { roles?: unknown } | null | undefined)?.roles;
+  if (!Array.isArray(given)) return null;
+  const roles: AccessInvitationRole[] = [];
+  for (const role of given as Array<Partial<AccessInvitationRole> | null>) {
+    if (!role || typeof role.id !== 'string' || !ID.test(role.id) || roles.some(known => known.id === role.id)
+      || typeof role.name !== 'string' || !role.name.trim() || typeof role.internal !== 'boolean') continue;
+    roles.push({
+      id: role.id, name: role.name.trim().slice(0, 80), internal: role.internal,
+      ...(typeof role.description === 'string' && role.description.trim() ? { description: role.description.trim().slice(0, 300) } : {}),
+    });
+  }
+  return roles.length ? roles : null;
+}
+
+function checkedDescription({ invitations, ...value }: AccessProviderDescription): AccessProviderDescription {
+  const roles = invitationRoles(invitations);
+  return { ...value, manage_url: safeManageUrl(value.manage_url), ...(roles ? { invitations: { roles } } : {}) };
+}
+
 /**
  * The provider's name and management address for notices, or null when it does not say. A successful answer
  * is kept for the isolate; a failure is asked again next time. `manage_url` is checked here, once, for every
- * page and response that links to it: anything but an `https:` address reads as null.
+ * page and response that links to it: anything but an `https:` address reads as null. So are the roles people
+ * can be invited with.
  */
 export function externalAccessDescription(service: AccessProviderMethods): Promise<AccessProviderDescription | null> {
   if (description?.service !== service) {
@@ -344,7 +366,7 @@ export function externalAccessDescription(service: AccessProviderMethods): Promi
       service,
       value: Promise.resolve().then(() => service.describe()).then(result =>
         result?.ok === true && result.value?.api === ACCESS_PROVIDER_API && result.value.version === ACCESS_PROVIDER_VERSION
-          ? { ...result.value, manage_url: safeManageUrl(result.value.manage_url) } : null)
+          ? checkedDescription(result.value) : null)
         .catch(() => null)
         .then(value => {
           if (value === null && description === entry) description = null;
