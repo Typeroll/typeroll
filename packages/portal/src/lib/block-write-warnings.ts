@@ -260,7 +260,7 @@ export async function treeWriteWarnings(
   // From render version 23 a colour field may name a colour of the site's own palette.
   const warnings = blockTreeWarnings(blocks, 'blocks', types, ownColorNames(site.colors, site.renderVersion));
   // Global part styles also need the actual containing surface checked.
-  warnings.push(...treePartStyleIssues(blocks, types, site.styles, { contrast: site }).map(partStyleWarning));
+  warnings.push(...treePartStyleIssues(blocks, types, site.styles, { contrast: site, renderVersion: site.renderVersion }).map(partStyleWarning));
   warnings.push(...consentEmbedTreeWarnings(blocks, site.cookieBanner));
   if (site.iframeHosts !== null) warnings.push(...embedIframeTreeWarnings(blocks, site.iframeHosts));
   // A Site logo's image and text mode renders as the Image mode below render version 37.
@@ -294,7 +294,9 @@ function partStyleWarning(issue: PartStyleIssue): BlockTreeWarning {
  * Part style checks for a single-block write (add_block, update_block) that
  * set `part_styles` or the background field of a part: `errors` refuse the
  * write (a style the site lacks, one of another kind, text unreadable on the
- * part's background by both APCA and WCAG 2 AA), `warnings` travel with it.
+ * part's background by both APCA and WCAG 2 AA), `warnings` travel with it
+ * (among them a part style that matches nothing at the site's render
+ * version, `part_style_needs_render_version`).
  * `data` is the block's data after the write.
  */
 export async function singleBlockPartStyleCheck(
@@ -310,7 +312,7 @@ export async function singleBlockPartStyleCheck(
   const touched = Object.hasOwn(written, PART_STYLES_FIELD) || type.parts.some(part => part.background_field && Object.hasOwn(written, part.background_field));
   if (!touched) return { errors: [], warnings: [] };
   const site = await partStyleSite(ctx);
-  const issues = partStyleIssues(block, type, site.styles, { path, contrast: site });
+  const issues = partStyleIssues(block, type, site.styles, { path, contrast: site, renderVersion: site.renderVersion });
   return { errors: issues.errors, warnings: issues.warnings.map(partStyleWarning) };
 }
 
