@@ -193,6 +193,46 @@ Set it with `update_block` (`null` removes it). Do not duplicate the block
 behind visibility branches or write site CSS against `body[data-route]` for a
 setting the block has.
 
+## Logo with a name beside it
+
+For a crest or symbol with the name beside it, use one `template/site_logo`
+with `mode: "image_and_text"` (render version 37), never two Site logo blocks
+in a container: that makes two home links, and screen readers hear the name
+twice. The image and the text share one home link; the text (`text`, else the
+site name) names the link, so the image gets `alt=""`.
+
+```json
+{
+  "type": "template/site_logo",
+  "data": {
+    "mode": "image_and_text",
+    "text": "GIF Sundsvall",
+    "text_style_id": "logo-name",
+    "height_px": { "mobile": 40, "laptop": 56 },
+    "text_position": "end",
+    "text_gap_px": { "mobile": 8, "laptop": 12 },
+    "text_hidden_below": "tablet"
+  }
+}
+```
+
+- `height` or `height_px` sets the image height, per breakpoint.
+- `text_style_id` takes a style with the `text` target; its own breakpoint
+  sizes apply. Create or reuse a named style instead of styling the text with
+  site CSS. Without one the text takes the logo link's look.
+- `text_position`: `end` (beside the image, after it in the reading direction)
+  or `below`, per breakpoint, for example `{ "mobile": "below", "laptop": "end" }`.
+- `text_gap_px`: the space between image and text (default 8 px), per breakpoint.
+- `text_hidden_below`: `tablet`, `laptop`, `desktop` or `wide` shows only the
+  image below that width; `never` (default) always shows the text. Hidden text
+  is visually hidden, so screen readers still read the link's name.
+
+Read `read_site_settings` → `render.version` first. Below 37 the mode renders
+as `image` (the image alone, with the text as its alt text) and writes warn
+with `site_logo_mode_unavailable`; raise it with `tr-upgrade-rendering`. Check
+the header at 375 px and 1440 px and with a screen reader: one link, the name
+read once.
+
 ## Footer tree and consent
 
 Use an accessible footer navigation landmark and `core/navigation_links` with
@@ -264,7 +304,8 @@ report, not a reason to let the block silently disappear.
 ## Final checks
 
 - Header and footer landmarks exist exactly once around their content.
-- Logo is fully visible, keeps its aspect ratio, has useful alt text, and links home.
+- Logo is fully visible, keeps its aspect ratio, has useful alt text (or, in
+  `image_and_text` mode, empty alt text and the name as its text), and links home.
 - Current-page state and localized navigation labels are correct.
 - Navigation links come from menus (`source: "menu"`); every Page item uses
   `page_id`, and the publication reports no menu warnings.

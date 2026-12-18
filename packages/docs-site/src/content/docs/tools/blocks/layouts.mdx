@@ -721,6 +721,11 @@ and `wide` keys.
   vertical changes; CSS `padding` shorthand always affects horizontal sides too.
 - `template/site_logo.mode: "text"` renders a styled text wordmark. `text`
   overrides the site name; `image` can override the image for one header/footer.
+  `mode: "image_and_text"` (render version 37) puts the image and the text in
+  one home link, with the text beside or below the image (`text_position`), a
+  text style (`text_style_id`), a gap (`text_gap_px`) and optionally only the
+  image on small screens (`text_hidden_below`); see
+  [Site logo](../library/#site-logo).
 - `core/image.never_upscale: true` keeps small images within their intrinsic width.
   Contain/crop and responsive framing remain separate choices.
 - `core/hero` supports `focal_x`, `focal_y`, `image_fit`, `aspect_ratio`,
