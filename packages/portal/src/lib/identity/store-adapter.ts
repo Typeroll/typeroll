@@ -24,6 +24,8 @@ import { TTL_FIELD, type ConditionalEffect, type Filter, type ReadWriteStore } f
 const CONSUMED = '__consumed';
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const MAX_ATTEMPTS = 16;
+/** Rows deleteMany removes at once. */
+const DELETE_CONCURRENCY = 8;
 /** Models whose rows carry `expiresAt` and are removed by the store's TTL. */
 const EXPIRING_MODELS = new Set(['session', 'verification']);
 /** A record is removed one day after it expired, so one still being exchanged at its expiry is never touched. */
@@ -115,6 +117,18 @@ export function storeAdapter({ store, prefix, adapterId = 'typeroll-store' }: St
         return effects;
       }
 
+      /**
+       * Effects that claim each unique value of a new row `id`, assuming no index document exists yet. A
+       * condition on an absent index is exactly what uniqueEffects would read and decide for a value nobody
+       * claimed, so a commit that succeeds with these is the one it would have made; any other state fails
+       * the commit and the caller decides again from what uniqueEffects reads.
+       */
+      function unclaimedEffects(model: string, id: string, next: Record<string, unknown>): ConditionalEffect[] {
+        const ttl = next[TTL_FIELD] === undefined ? {} : { [TTL_FIELD]: next[TTL_FIELD] };
+        return uniqueFields(model).filter(field => next[field] !== undefined && next[field] !== null)
+          .map(field => ({ path: indexPath(model, field, next[field]), data: { model, field, owner: id, ...ttl }, expected: null, replace: true }));
+      }
+
       /** Replace one row with `compute(current)` under compare-and-set. */
       async function replaceRow(model: string, where: CleanedWhere[], compute: (current: Row) => Record<string, unknown>): Promise<Row | null> {
         const s = store();
@@ -135,6 +149,12 @@ export function storeAdapter({ store, prefix, adapterId = 'typeroll-store' }: St
           const row = data as Record<string, unknown>;
           const id = String(row.id ?? '');
           const next = stored(model, row);
+          // A new row's unique values are almost always unclaimed: commit on that condition first, one
+          // round trip fewer than reading every index beforehand. Otherwise read and decide as before.
+          const unclaimed = unclaimedEffects(model, id, next);
+          if (unclaimed.length && await store().compareAndReplaceDoc(docPath(model, id), null, next, unclaimed)) {
+            return { ...next, id } as unknown as typeof data;
+          }
           const effects = await uniqueEffects(model, id, next, null);
           if (!await store().compareAndReplaceDoc(docPath(model, id), null, next, effects)) {
             // A concurrent claim of a unique value (thrown here), or an existing id.
@@ -184,7 +204,10 @@ export function storeAdapter({ store, prefix, adapterId = 'typeroll-store' }: St
 
         async deleteMany({ model, where }) {
           const found = await rows(model, where);
-          for (const row of found) await store().deleteDoc(docPath(model, row.id));
+          // Independent rows: delete a few at a time instead of one round trip after another.
+          for (let offset = 0; offset < found.length; offset += DELETE_CONCURRENCY) {
+            await Promise.all(found.slice(offset, offset + DELETE_CONCURRENCY).map(row => store().deleteDoc(docPath(model, row.id))));
+          }
           return found.length;
         },
 

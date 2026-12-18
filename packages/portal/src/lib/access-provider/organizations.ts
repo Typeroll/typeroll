@@ -77,9 +77,19 @@ export async function ensureProviderOrganizations(providerId: string, userId: st
   const { valid, invalid } = checkProviderOrganizations(value);
   const outcome: ProviderOrganizationsOutcome = { created: [], existing: [], refused: [], invalid };
   if (invalid) log('access_provider_organization_invalid', { skipped: invalid });
-  const store = getStore();
   const policy = organizationAccessPolicy();
-  for (const { id, name } of valid) {
+  // Each Organization lives in its own store object and is decided on its own: all at once, in order of the answer.
+  const results = await Promise.all(valid.map(({ id, name }) => ensureOrganization(providerId, userId, id, name, policy)));
+  valid.forEach(({ id }, index) => outcome[results[index]!].push(id));
+  return outcome;
+}
+
+async function ensureOrganization(providerId: string, userId: string, id: string, name: string,
+  policy: ReturnType<typeof organizationAccessPolicy>): Promise<'created' | 'existing' | 'refused'> {
+  const store = getStore();
+  // Most sign-ins find their Organizations: read first, and create only one that is missing.
+  let existing = await store.getDoc<Organization>(paths.org(id));
+  if (!existing) {
     const now = new Date();
     const serviceAccess = initialOrganizationAccess(policy, now);
     const created = await store.compareAndReplaceDoc(paths.org(id), null, {
@@ -94,22 +104,20 @@ export async function ensureProviderOrganizations(providerId: string, userId: st
     } satisfies Omit<Organization, 'id'>);
     if (created) {
       await getHostingGroup(id);
-      outcome.created.push(id);
       log('access_provider_organization_created', { organization_id: id, user_id: userId });
-      continue;
+      return 'created';
     }
-    const existing = await store.getDoc<Organization>(paths.org(id));
+    // Created meanwhile by someone else: decide on what is there now.
+    existing = await store.getDoc<Organization>(paths.org(id));
     if (!existing) throw new Error('The Organization could not be created');
-    if (existing.created_by_access_provider === true && existing.access_provider_id === providerId) {
-      // Finishes a creation that stopped before its hosting group.
-      await getHostingGroup(id);
-      outcome.existing.push(id);
-      continue;
-    }
-    outcome.refused.push(id);
-    log('access_provider_organization_refused', { organization_id: id, user_id: userId, reason: 'exists' });
   }
-  return outcome;
+  if (existing.created_by_access_provider === true && existing.access_provider_id === providerId) {
+    // Finishes a creation that stopped before its hosting group.
+    await getHostingGroup(id);
+    return 'existing';
+  }
+  log('access_provider_organization_refused', { organization_id: id, user_id: userId, reason: 'exists' });
+  return 'refused';
 }
 
 function log(event: string, fields: Record<string, unknown>): void {

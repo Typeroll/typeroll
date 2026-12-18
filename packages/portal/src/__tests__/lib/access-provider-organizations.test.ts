@@ -58,6 +58,44 @@ describe('ensureProviderOrganizations', () => {
     expect(await store.getDoc(`${paths.org('half')}/hosting_groups/default`)).not.toBeNull();
   });
 
+  it('reads an Organization that exists once and writes nothing to it', async () => {
+    await ensureProviderOrganizations('example-id', 'user-1', [{ id: 'known', name: 'Known' }]);
+    const replace = vi.spyOn(store, 'compareAndReplaceDoc');
+    const read = vi.spyOn(store, 'getDoc');
+    expect((await ensureProviderOrganizations('example-id', 'user-1', [{ id: 'known', name: 'Known' }])).existing).toEqual(['known']);
+    expect(replace).not.toHaveBeenCalled();
+    expect(read.mock.calls.filter(([path]) => path === paths.org('known'))).toHaveLength(1);
+  });
+
+  it('decides several Organizations at once and reports them in the order of the answer', async () => {
+    await store.setDoc(paths.org('taken'), { name: 'Taken', slug: 'taken', plan: 'free', created_at: '2026-01-01T00:00:00.000Z' });
+    await ensureProviderOrganizations('example-id', 'user-1', [{ id: 'mine', name: 'Mine' }]);
+    const getDoc = store.getDoc.bind(store);
+    let active = 0, most = 0;
+    vi.spyOn(store, 'getDoc').mockImplementation(async path => {
+      most = Math.max(most, ++active);
+      try { await new Promise(resolve => setTimeout(resolve, 1)); return await getDoc(path); } finally { active--; }
+    });
+    expect(await ensureProviderOrganizations('example-id', 'user-1', [
+      { id: 'new-b', name: 'New B' }, { id: 'taken', name: 'Taken' }, { id: 'mine', name: 'Mine' }, { id: 'new-a', name: 'New A' },
+    ])).toEqual({ created: ['new-b', 'new-a'], existing: ['mine'], refused: ['taken'], invalid: 0 });
+    expect(most).toBeGreaterThan(1);
+    expect(await store.getDoc(paths.org('taken'))).not.toHaveProperty('created_by_access_provider');
+    expect(await store.getDoc(`${paths.org('new-a')}/hosting_groups/default`)).not.toBeNull();
+  });
+
+  it('decides on the Organization someone else created meanwhile', async () => {
+    const original = store.compareAndReplaceDoc.bind(store);
+    vi.spyOn(store, 'compareAndReplaceDoc').mockImplementationOnce(async (path, expected, data, effects) => {
+      // Another sign-in for another provider wins the race between the read and the creation.
+      await original(path, null, { name: 'Raced', slug: 'raced', plan: 'free', created_at: '2026-01-01T00:00:00.000Z', created_by_access_provider: true, access_provider_id: 'other-id' });
+      return original(path, expected, data, effects);
+    });
+    expect(await ensureProviderOrganizations('example-id', 'user-1', [{ id: 'raced', name: 'Raced' }]))
+      .toEqual({ created: [], existing: [], refused: ['raced'], invalid: 0 });
+    expect(await store.getDoc(paths.org('raced'))).toMatchObject({ access_provider_id: 'other-id' });
+  });
+
   it('throws when the store fails', async () => {
     vi.spyOn(store, 'compareAndReplaceDoc').mockRejectedValue(new Error('store down'));
     await expect(ensureProviderOrganizations('example-id', 'user-1', [{ id: 'later', name: 'Later' }])).rejects.toThrow('store down');

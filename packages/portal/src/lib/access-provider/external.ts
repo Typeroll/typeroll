@@ -147,13 +147,19 @@ function createExternalAccess(service: AccessProviderMethods): AccessDecisions {
     },
     memberSites: async userId => {
       const out: ResolvedSiteMembership[] = [];
-      for (const organization of (await known(userId)).organizations) {
-        if (!organization.groups.some(group => !group.internal && externalSiteGrant(group.capabilities))) continue;
-        for (const site of await getStore().listDocs<Site>(paths.sites(organization.id))) {
+      const organizations = (await known(userId)).organizations
+        .filter(organization => organization.groups.some(group => !group.internal && externalSiteGrant(group.capabilities)));
+      // Each Organization's Sites live in its own store object: list a few at a time, not one after another.
+      const sites: Array<Array<Site & { id: string }>> = [];
+      for (let offset = 0; offset < organizations.length; offset += 8) {
+        sites.push(...await Promise.all(organizations.slice(offset, offset + 8).map(organization => getStore().listDocs<Site>(paths.sites(organization.id)))));
+      }
+      organizations.forEach((organization, index) => {
+        for (const site of sites[index]!) {
           const membership = externalMembership(userId, organization, site);
           if (membership) out.push(membership);
         }
-      }
+      });
       return out.sort((a, b) => (a.site.name ?? a.siteId).localeCompare(b.site.name ?? b.siteId) || a.ownerOrgId.localeCompare(b.ownerOrgId));
     },
     memberSite: async (userId, siteId, ownerOrgId) => {

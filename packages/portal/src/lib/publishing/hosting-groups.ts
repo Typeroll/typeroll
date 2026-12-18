@@ -26,8 +26,11 @@ const groupPath = (orgId: string, id: string) => {
 export async function getHostingGroup(orgId: string, id = 'default'): Promise<HostingGroup> {
   const path = groupPath(orgId, id);
   if (id === 'default') {
-    await getStore().createDocIfMissing(path, { name: 'Default', revision: randomUUID(), sites_domain: null, dns_mode: 'automatic' });
-    const domains = await getOrganizationDomains(orgId);
+    // Independent documents of the Organization's object: ensured and read together.
+    const [, domains] = await Promise.all([
+      getStore().createDocIfMissing(path, { name: 'Default', revision: randomUUID(), sites_domain: null, dns_mode: 'automatic' }),
+      getOrganizationDomains(orgId),
+    ]);
     return { id, name: 'Default', revision: domains.revision, sites_domain: domains.sites_domain, dns_mode: domains.dns_mode };
   }
   const group = await getStore().getDoc<HostingGroup>(path);

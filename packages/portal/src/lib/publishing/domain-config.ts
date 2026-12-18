@@ -168,21 +168,31 @@ export function organizationDomainConfigPath(orgId: string): string {
   return `${paths.org(orgId)}/publishing/domains`;
 }
 
+/**
+ * The document at `path`, created with `initial()` first when it does not exist. Read first: a configuration
+ * exists after its first use, so this is one store round trip instead of a create check and a read.
+ */
+async function readOrCreate<T>(path: string, initial: () => Record<string, unknown>): Promise<T & { id: string }> {
+  const store = getStore();
+  const found = await store.getDoc<T>(path);
+  if (found) return found;
+  await store.createDocIfMissing(path, initial());
+  return (await store.getDoc<T>(path))!;
+}
+
 export async function getSiteDomains(orgId: string, siteId: string): Promise<DomainConfiguration> {
   const path = siteDomainConfigPath(orgId, siteId);
-  await getStore().createDocIfMissing(path, {
+  return readOrCreate<DomainConfiguration>(path, () => ({
     revision: randomUUID(), desired: { website_host: null, media_host: null, media_path_prefix: '' },
     active: null, media_aliases: [], dns_mode: 'automatic', state: 'unconfigured',
-  } satisfies DomainConfiguration);
-  return (await getStore().getDoc<DomainConfiguration>(path))!;
+  } satisfies DomainConfiguration));
 }
 
 export async function getOrganizationDomains(orgId: string): Promise<OrganizationDomains> {
   const path = organizationDomainConfigPath(orgId);
-  await getStore().createDocIfMissing(path, {
+  const saved = await readOrCreate<OrganizationDomains>(path, () => ({
     revision: randomUUID(), default_domain: null, sites_domain: null, media_host: null, dns_mode: 'automatic', verified_at: null,
-  } satisfies OrganizationDomains);
-  const saved = (await getStore().getDoc<OrganizationDomains>(path))!;
+  } satisfies OrganizationDomains));
   return { ...saved, sites_domain: Object.hasOwn(saved, 'sites_domain') ? saved.sites_domain : saved.default_domain,
     media_host: Object.hasOwn(saved, 'media_host') ? saved.media_host : saved.default_domain };
 }

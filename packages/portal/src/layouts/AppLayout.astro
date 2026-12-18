@@ -11,7 +11,8 @@ import { canPublishSite, canUseSiteAi, canUseSiteApps } from '../lib/site-author
 import { getStore } from '../lib/datastore';
 import { listSiteVersions } from '../lib/version-store';
 import { hydrateSharedSites } from '../lib/shares';
-import type { SharePermission } from '@typeroll/shared';
+import type { SharePermission, SiteShare } from '@typeroll/shared';
+import type { ResolvedSiteMembership } from '../lib/site-member-access';
 import { paths, MAIN_VERSION_ID, isDemoSite } from '@typeroll/shared';
 import type { ExtensionInstallation, ExtensionAdminPage, Site, SiteVersion } from '@typeroll/shared';
 import { resolveExtensionVersion } from '../lib/extensions/resolution';
@@ -32,8 +33,19 @@ interface Props {
    *  viewport. Used by the page/template editors so the editing surface owns
    *  the screen (they provide their own "Exit editor" control). */
   bare?: boolean;
+  /**
+   * What a page without an open Site (the dashboard) has already read for this request, with the same
+   * arguments this layout uses: reused instead of read again. Ignored while a Site is open.
+   */
+  preloaded?: {
+    siteMemberships: ResolvedSiteMembership[];
+    ownedSites: Array<Site & { id: string }>;
+    sharedSites: Array<{ share: SiteShare; site: Site & { id: string } }>;
+    /** pageNavigation for the person's Organization and no Site, already started. */
+    navigation?: Promise<string | null>;
+  };
 }
-const { title = 'Typeroll', siteId, accessSiteId, bare = false } = Astro.props;
+const { title = 'Typeroll', siteId, accessSiteId, bare = false, preloaded } = Astro.props;
 
 const session = await getSession(Astro.cookies);
 if (!session) return Astro.redirect('/login');
@@ -42,11 +54,12 @@ if (!session) return Astro.redirect('/login');
 // owning organization's navigation, members, keys or settings.
 const siteOnly = !session.orgId;
 const activeSiteId = siteId ?? accessSiteId;
+const reused = activeSiteId ? undefined : preloaded;
 // The one site resolver (lib/access.ts): owned site first, then a share, then
 // a site membership. Its permission is the caller's real permission.
 const activeContext = activeSiteId ? await resolveSiteContext(session, activeSiteId, Astro.locals.versionId) : null;
 const siteMemberships = siteOnly || !activeContext || activeContext.access === 'site_member' || !siteId
-  ? await listSiteMemberships(session.userId)
+  ? reused?.siteMemberships ?? await listSiteMemberships(session.userId)
   : [];
 if (siteOnly && !siteMemberships.length) return Astro.redirect('/onboarding');
 if (siteOnly && activeSiteId && !activeContext) return Astro.redirect('/app');
@@ -57,8 +70,8 @@ const organizationRole = organizations.find(org => org.id === session.orgId)?.ro
 const canManagePublishing = organizationRole === 'owner' || organizationRole === 'admin';
 const canManageOrganizationPeople = canManagePublishing;
 // The organization's Sites the person may open (all of them with built-in access; lib/access-provider).
-const ownedSites = session.orgId ? await accessDecisions().visibleOrganizationSites(session.userId, session.orgId, await store.listDocs<Site>(paths.sites(session.orgId))) : [];
-const sharedSites = session.orgId ? await hydrateSharedSites(session.orgId) : [];
+const ownedSites = session.orgId ? reused?.ownedSites ?? await accessDecisions().visibleOrganizationSites(session.userId, session.orgId, await store.listDocs<Site>(paths.sites(session.orgId))) : [];
+const sharedSites = session.orgId ? reused?.sharedSites ?? await hydrateSharedSites(session.orgId) : [];
 // SiteSwitcher gets the union — owned first, then shared-in, then the sites
 // the person was invited to. Demo sites (an organization may have hundreds)
 // stay on the dashboard's Demo sites list; the switcher keeps only the one
@@ -182,7 +195,7 @@ const siteNavigation: SidebarGroup[] = siteId ? [
 
 // A shared top navigation from an external access provider that draws one
 // (lib/access-provider/navigation.ts); null shows only the portal's own.
-const sharedNavigation = bare ? null : await pageNavigation(session.userId, { orgId: activeOwnerOrgId, site: activeContext?.site ?? null });
+const sharedNavigation = bare ? null : await (reused?.navigation ?? pageNavigation(session.userId, { orgId: activeOwnerOrgId, site: activeContext?.site ?? null }));
 
 const initials = (session.displayName ?? session.email ?? 'U')
   .split(/[\s@.]+/)

@@ -136,6 +136,29 @@ describe('portal sign-in', () => {
     expect((await new Browser(auth.handler).post('/api/auth/sign-in/email', { email: 'd@example.test', password: 'a whole new password' })).status).toBe(200);
   });
 
+  it('leaves expired verification rows to the store expiry, and still refuses an expired reset link', async () => {
+    await new Browser(auth.handler).post('/api/auth/sign-up/email', { email: 'e@example.test', password: 'correct horse battery', name: 'E' });
+    mail = [];
+    expect((await new Browser(auth.handler).post('/api/auth/request-password-reset', { email: 'e@example.test', redirectTo: '/reset-password' })).status).toBe(200);
+    const link = new URL(linkFrom(mail[0]!), ORIGIN);
+    const token = link.pathname.split('/').pop()!;
+    const [row] = await store.listDocs<{ identifier: string; expiresAt: string }>('auth_verification', { filters: [{ field: 'identifier', op: '==', value: `reset-password:${token}` }] });
+    const expired = new Date(Date.now() - 60_000);
+    await store.updateDoc(`auth_verification/${row!.id}`, { expiresAt: expired.toISOString() });
+
+    // A lookup (any verification, here a sign-in's state) no longer lists and deletes the expired rows one by one.
+    const context = await auth.$context;
+    expect(await context.internalAdapter.findVerificationValue('unrelated')).toBeNull();
+    expect(await store.getDoc(`auth_verification/${row!.id}`)).not.toBeNull();
+
+    // The expired link is refused all the same.
+    const redirect = await new Browser(auth.handler).request(`${link.pathname}${link.search}`);
+    expect(redirect.headers.get('location')).toContain('INVALID_TOKEN');
+    const reset = await new Browser(auth.handler).post('/api/auth/reset-password', { token, newPassword: 'a whole new password' });
+    expect(reset.status).toBe(400);
+    expect((await new Browser(auth.handler).post('/api/auth/sign-in/email', { email: 'e@example.test', password: 'correct horse battery' })).status).toBe(200);
+  });
+
   it('limits sign-in attempts per client address', async () => {
     const browser = new Browser(auth.handler, '192.0.2.99');
     const statuses: number[] = [];
