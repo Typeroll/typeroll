@@ -14,6 +14,8 @@ import {
   NAVIGATION_CACHE_MS, NAVIGATION_FAILURE_MS, _resetNavigationForTests, allowNavigationScript, checkNavigationAnswer, checkNavigationScript,
   escapeJsonForHtml, navigationContext, navigationScript, pageNavigation, renderNavigation, sharedNavigation, withScriptSource,
 } from '../../lib/access-provider/navigation';
+import { _newNavigationIsolateForTests, _sharedNavigationPathForTests } from '../../lib/access-provider/navigation-store';
+import { forgetCachedAccess } from '../../lib/access-provider/external';
 
 const INTEGRITY = 'sha384-U8w+1KN8RhkwStF79LLjAnLsdfOksPRqlH65do5uXBnya/jOnJOjJic7Hz7pQgOw';
 const SCRIPT = { script_url: 'https://accounts.example.test/tools/nav/1.js', integrity: INTEGRITY, element: 'acme-nav' };
@@ -230,6 +232,158 @@ describe('asking the provider', () => {
     await bind(service);
     expect(await sharedNavigation({ user_id: 'u1' })).toBeNull();
     expect(service.navigation).not.toHaveBeenCalled();
+  });
+});
+
+describe('the navigation kept for every isolate', () => {
+  const query = { user_id: 'u1', organization_id: 'acme', group_id: 'everyone' };
+  const sharedDoc = async (userId = 'u1') => (await import('../../lib/datastore')).getStore().getDoc<Record<string, unknown>>(_sharedNavigationPathForTests(userId));
+
+  it('answers a new isolate\'s first page without asking the provider, at most a minute from when it was asked for', async () => {
+    const service = provider();
+    await bind(service);
+    let clock = Date.now();
+    const now = () => clock;
+    const html = await sharedNavigation(query, { now });
+    expect(html).toContain('<acme-nav');
+    expect(await sharedDoc()).toMatchObject({ user_id: 'u1', entries: [{ organization_id: 'acme', group_id: 'everyone', script_url: SCRIPT.script_url, expires_at: clock + NAVIGATION_CACHE_MS }] });
+    clock += 40_000;
+    _newNavigationIsolateForTests();
+    expect(await sharedNavigation(query, { now })).toBe(html);
+    expect(service.navigation).toHaveBeenCalledTimes(1);
+    // That isolate read it at 40 s; it may not keep it until 100 s.
+    clock += 20_001;
+    expect(await sharedNavigation(query, { now })).toBe(html);
+    expect(service.navigation).toHaveBeenCalledTimes(2);
+  });
+
+  it('never answers another person, another Organization or group, or another script', async () => {
+    const service = provider();
+    await bind(service);
+    await sharedNavigation(query);
+    _newNavigationIsolateForTests();
+    await sharedNavigation({ ...query, user_id: 'u2' });
+    await sharedNavigation({ ...query, group_id: 'clients' });
+    await sharedNavigation({ user_id: 'u1' });
+    expect(service.navigation).toHaveBeenCalledTimes(4);
+    // A document that names someone else is not theirs, wherever it is stored.
+    const { getStore } = await import('../../lib/datastore');
+    await getStore().setDoc(_sharedNavigationPathForTests('u3'), { ...(await sharedDoc('u2')) });
+    _newNavigationIsolateForTests();
+    await sharedNavigation({ ...query, user_id: 'u3' });
+    expect(service.navigation).toHaveBeenCalledTimes(5);
+    // Every context of a person is kept in their one document.
+    expect((await sharedDoc())?.entries).toHaveLength(3);
+    // Another script version is another navigation.
+    description = { ...description, navigation: { ...SCRIPT, script_url: 'https://accounts.example.test/tools/nav/2.js' } };
+    await bind(service);
+    _newNavigationIsolateForTests();
+    await sharedNavigation(query);
+    expect(service.navigation).toHaveBeenCalledTimes(6);
+  });
+
+  it('keeps no failure for other isolates, and checks a kept answer again before it renders it', async () => {
+    const service = provider();
+    await bind(service);
+    answer = () => ({ ok: false, error: { code: 'provider_unavailable', status: 503, message: 'down' } });
+    expect(await sharedNavigation(query)).toBeNull();
+    expect(await sharedDoc()).toBeNull();
+    answer = () => ({ ok: true, value: ANSWER });
+    _newNavigationIsolateForTests();
+    expect(await sharedNavigation(query)).toContain('<acme-nav');
+    const { getStore } = await import('../../lib/datastore');
+    const doc = (await sharedDoc())!;
+    const entries = doc.entries as Array<Record<string, unknown>>;
+    await getStore().setDoc(_sharedNavigationPathForTests('u1'), { ...doc, entries: [{ ...entries[0], answer: { ...ANSWER, attributes: { onclick: 'alert(1)' } } }] });
+    _newNavigationIsolateForTests();
+    expect(await sharedNavigation(query)).not.toContain('onclick');
+    expect(service.navigation).toHaveBeenCalledTimes(3);
+  });
+
+  it('is dropped with the person\'s access answer, for every isolate', async () => {
+    const service = provider();
+    await bind(service);
+    await sharedNavigation(query);
+    await forgetCachedAccess('u1', 'session_ended');
+    expect(await sharedDoc()).toMatchObject({ epoch: expect.any(String), dropped_at: expect.any(Number) });
+    await sharedNavigation(query);
+    _newNavigationIsolateForTests();
+    expect(await sharedNavigation(query)).toContain('<acme-nav');
+    expect(service.navigation).toHaveBeenCalledTimes(2);
+  });
+
+  it('never keeps an answer asked for before a drop, in this isolate or for others', async () => {
+    const service = provider();
+    await bind(service);
+    let release!: () => void;
+    answer = () => new Promise(resolve => { release = () => resolve({ ok: true, value: ANSWER }); });
+    const asking = sharedNavigation(query, { timeoutMs: 5_000 });
+    await vi.waitFor(() => expect(service.navigation).toHaveBeenCalledTimes(1));
+    await forgetCachedAccess('u1', 'session_ended');
+    release();
+    expect(await asking).toContain('<acme-nav');
+    expect(await sharedDoc()).not.toHaveProperty('entries');
+    answer = () => ({ ok: true, value: ANSWER });
+    await sharedNavigation(query);
+    expect(service.navigation).toHaveBeenCalledTimes(2);
+
+    // Dropped in another isolate (only the store records it): not kept for anyone, nor here.
+    _newNavigationIsolateForTests();
+    await forgetCachedAccess('u1', 'forget');
+    _newNavigationIsolateForTests();
+    answer = () => new Promise(resolve => { release = () => resolve({ ok: true, value: ANSWER }); });
+    const again = sharedNavigation(query, { timeoutMs: 5_000 });
+    await vi.waitFor(() => expect(service.navigation).toHaveBeenCalledTimes(3));
+    const { getStore } = await import('../../lib/datastore');
+    await getStore().setDoc(_sharedNavigationPathForTests('u1'), { epoch: 'elsewhere', dropped_at: Date.now(), delete_at: Date.now() + 600_000 });
+    release();
+    expect(await again).toContain('<acme-nav');
+    expect(await sharedDoc()).toMatchObject({ epoch: 'elsewhere' });
+    expect(await sharedDoc()).not.toHaveProperty('entries');
+    answer = () => ({ ok: true, value: ANSWER });
+    await sharedNavigation(query);
+    expect(service.navigation).toHaveBeenCalledTimes(4);
+  });
+
+  it('does not let a page right after a drop join a question asked before it', async () => {
+    const service = provider();
+    await bind(service);
+    let release!: () => void;
+    const before = { ...ANSWER, data: { ...ANSWER.data as object, person: { name: 'Before the drop' } } };
+    answer = () => new Promise(resolve => { release = () => resolve({ ok: true, value: before }); });
+    const asking = sharedNavigation(query, { timeoutMs: 5_000 });
+    await vi.waitFor(() => expect(service.navigation).toHaveBeenCalledTimes(1));
+    const releaseFirst = release;
+    await forgetCachedAccess('u1', 'session_ended');
+    answer = () => ({ ok: true, value: ANSWER });
+    const after = await sharedNavigation(query, { timeoutMs: 5_000 });
+    expect(service.navigation).toHaveBeenCalledTimes(2);
+    expect(after).not.toContain('Before the drop');
+    releaseFirst();
+    expect(await asking).toContain('Before the drop');
+    // The answer asked for before the drop is kept nowhere; the one after it is.
+    expect(await sharedNavigation(query)).toBe(after);
+    _newNavigationIsolateForTests();
+    expect(await sharedNavigation(query)).toBe(after);
+    expect(service.navigation).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps answers for two contexts asked at once, and still answers when the store cannot be read', async () => {
+    const service = provider();
+    await bind(service);
+    await Promise.all([sharedNavigation(query), sharedNavigation({ user_id: 'u1', organization_id: 'acme' })]);
+    expect((await sharedDoc())?.entries).toHaveLength(2);
+    const { getStore } = await import('../../lib/datastore');
+    const store = getStore();
+    const getDoc = store.getDoc.bind(store);
+    vi.spyOn(store, 'getDoc').mockImplementation(async (path: string) => {
+      if (path === _sharedNavigationPathForTests('u2')) throw new Error('store down');
+      return getDoc(path) as never;
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(await sharedNavigation({ ...query, user_id: 'u2' })).toContain('<acme-nav');
+    expect(await sharedNavigation({ ...query, user_id: 'u2' })).toContain('<acme-nav');
+    expect(service.navigation).toHaveBeenCalledTimes(3);
   });
 });
 
