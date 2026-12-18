@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.135
+
+Faster sign-in and dashboard: fewer store round trips one after another. Access checks and their answers are unchanged:
+
+- The sign-in callback reads the OAuth state with 5 store round trips instead of 7 plus 2 per expired verification row: Better Auth's clean-up of expired verification rows on every lookup is off (`verification.disableCleanup`). The store removes those rows through their expiry, and every reader still checks the expiry, so an expired link is still refused.
+- A new identity row (a session, for example) is written in one compare-and-set that expects its unique values to be free. Only when one is taken does it read and decide as before, so a taken value is still refused. `deleteMany` deletes up to eight rows at a time.
+- Organizations an access provider names at sign-in are handled in parallel. Each one is read first and created only when missing.
+- The dashboard reads site memberships, the Organization's Sites and the Sites shared with it together, and starts the shared navigation while it reads them. The layout reuses these reads instead of making them again.
+- The publication targets of a Site without a host take 2 round trips instead of 7: its hosting group and domain configuration are read together, and the Site document once. A Site's storage id is read once on a cold isolate.
+- External site memberships list the Sites of up to eight Organizations at a time, and only of Organizations where the person has an external group.
+
 ## 0.3.134
 
 Much larger Sites can be published with build engines from this release, plus fixes for Tabs, compression and published file counts. Sites on render version 36 or earlier render byte for byte as before:
