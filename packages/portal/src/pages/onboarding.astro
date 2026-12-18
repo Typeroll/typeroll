@@ -37,13 +37,13 @@ const add = Astro.url.searchParams.has('add');
 // A site member without an organization works on their sites; creating an organization is optional (?add).
 const siteMember = !session.orgId && await hasSiteMemberships(session.userId);
 // Only to pages a site member may open; any other page needs an organization, so this page stays.
-const destination = portalDestination(session.orgId, siteMember, next, add);
+const managed = externalAccessActive();
+const destination = portalDestination(session.orgId, siteMember, next, add, managed);
 if (destination) return Astro.redirect(destination);
 const accessPolicy = organizationAccessPolicy();
 // Without an active organization (e.g. removed from it), offer the others the person still belongs to.
 const otherOrganizations = session.orgId ? [] : (await listOrganizations(session)).map(({ id, name }) => ({ id, name }));
 
-const managed = externalAccessActive();
 if (managed) Astro.response.headers.set('Cache-Control', 'no-store');
 const provider = managed ? await accessProviderDescription() : null;
 const providerName = provider?.name ?? 'your identity provider';

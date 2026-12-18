@@ -115,6 +115,8 @@ describe('/onboarding with an access provider', () => {
     expect(portalDestination(undefined, true, null, false)).toBe('/app');
     expect(portalDestination(undefined, true, '/app/sites/x', false)).toBe('/app/sites/x');
     expect(portalDestination(undefined, true, '/app/settings/members', false)).toBeNull();
+    expect(portalDestination(undefined, true, '/app/settings/members', false, true)).toBe('/app');
+    expect(portalDestination(undefined, false, '/app/settings/members', false, true)).toBeNull();
     expect(portalDestination(undefined, true, null, true)).toBeNull();
   });
 });
