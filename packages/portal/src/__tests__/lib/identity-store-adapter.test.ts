@@ -72,7 +72,7 @@ describe('identity store adapter', () => {
     expect(await store.getDoc(`auth_user/${user.id}`)).not.toHaveProperty('delete_at');
   });
 
-  it('claims an unclaimed unique value in the same commit, without reading its index first', async () => {
+  it('creates a row and claims its unclaimed unique value in one commit, without reading first', async () => {
     const calls: string[] = [];
     const engine = new SqlDocumentEngine(nodeSqliteDriver());
     const transport = localTransport(engine);
@@ -85,7 +85,7 @@ describe('identity store adapter', () => {
     const db = adapter();
     const expires = new Date(Date.now() + 60_000);
     const session = await db.create<Record<string, unknown>, { id: string }>({ model: 'session', data: { token: 'tok1', userId: 'u1', expiresAt: expires, createdAt: now(), updatedAt: now() } });
-    expect(calls).toEqual(['getMany', 'commit']);
+    expect(calls).toEqual(['commit']);
     expect(await db.findOne({ model: 'session', where: [{ field: 'token', value: 'tok1' }] })).toMatchObject({ id: session.id, userId: 'u1' });
 
     // A value someone holds is still refused, and nothing of the refused row is kept.
