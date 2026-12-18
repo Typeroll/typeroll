@@ -421,6 +421,21 @@ describe('the access answer a sign-in brings', () => {
     expect(asked).toBe(1);
   });
 
+  it('is kept by a sign-in right after a sign-out, so its first page does not ask the provider', async () => {
+    answer = { stored: true, access: { organizations: [acme] } };
+    const browser = new Browser(portalAuth().handler);
+    const person = { sub: 'person-36', email: 'again@example.test', email_verified: true };
+    await providerSignIn(browser, person);
+    const userId = (await sessionUser(browser))!.id;
+    expect((await browser.post('/api/auth/sign-out', {})).status).toBe(200);
+    expect(await store.getDoc(_sharedAccessPathForTests(userId))).toMatchObject({ dropped: expect.any(String), reason: 'session_ended' });
+    // Within a second, far inside the room left for another isolate's clock.
+    await providerSignIn(browser, person);
+    expect(await store.getDoc(_sharedAccessPathForTests(userId))).toMatchObject({ value: { organizations: [{ id: 'acme', role: 'owner' }] } });
+    expect(await roleInNewIsolate(browser)).toBe('owner');
+    expect(asked).toBe(0);
+  });
+
   it('keeps nothing in the mode link, where the provider does not decide', async () => {
     vi.stubEnv('ACCESS_PROVIDER_MODE', 'link');
     try {

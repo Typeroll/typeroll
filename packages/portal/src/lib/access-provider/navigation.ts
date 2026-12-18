@@ -12,19 +12,23 @@
 // The navigation is decoration: a provider without it, a refusal, a failure,
 // a slow answer or anything invalid renders the portal's own navigation and
 // nothing else. It never fails or holds up the page.
+//
+// A successful answer is kept for every isolate, at most a minute from when it
+// was asked for, and dropped with the person's access answer
+// (./navigation-store.ts), so a new isolate's first page does not ask again.
 
 import type { Site } from '@typeroll/shared';
 import { isLoopbackPortal, isLoopbackUrl } from '../local-e2e';
 import type { AccessNavigation, AccessNavigationLink, AccessNavigationQuery, AccessNavigationScript, AccessProviderMethods, AccessResult } from './contract';
 import { accessDecisions, accessProviderDescription, boundAccessProvider } from './index';
+import {
+  NAVIGATION_CACHE_MS, NAVIGATION_FAILURE_MS, _resetNavigationStoreForTests, keepSharedNavigation, localNavigation, localNavigationKey,
+  navigationDropMark, navigationDroppedSince, readSharedNavigation, rememberLocalNavigation, type NavigationContext, type SharedNavigationRead,
+} from './navigation-store';
 
-/** How long an answer is reused, per person, Organization and group. */
-export const NAVIGATION_CACHE_MS = 60_000;
-/** How long a failed or invalid answer is not asked again. */
-export const NAVIGATION_FAILURE_MS = 15_000;
+export { NAVIGATION_CACHE_MS, NAVIGATION_FAILURE_MS };
 /** How long a page waits for an answer before it shows the portal's own navigation. */
 export const NAVIGATION_TIMEOUT_MS = 1_500;
-const CACHE_LIMIT = 1_000;
 const DATA_LIMIT = 64 * 1024;
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const DIGEST_LENGTH: Record<string, number> = { sha256: 44, sha384: 64, sha512: 88 };
@@ -130,13 +134,12 @@ export function renderNavigation(script: AccessNavigationScript, answer: { json:
     + `<nav aria-label="${escapeHtml(label)}">${links}</nav></${script.element}>`;
 }
 
-type Entry = { expires: number; html: string | null };
-const cache = new Map<string, Entry>();
-const pending = new Map<string, Promise<string | null>>();
+/** Questions being asked in this isolate, with the drop mark each was started at: a drop since then leaves it unjoined. */
+const pending = new Map<string, { inflight: Promise<string | null>; mark: number }>();
 
-/** Tests: forget every kept answer. */
+/** Tests: forget every kept answer, in this isolate and shared. */
 export function _resetNavigationForTests(): void {
-  cache.clear();
+  _resetNavigationStoreForTests();
   pending.clear();
 }
 
@@ -167,8 +170,8 @@ export async function navigationContext(userId: string, page: { orgId?: string |
 
 /**
  * The shared navigation's markup for a person on a page, or null for the portal's own navigation. Never throws
- * and never waits longer than NAVIGATION_TIMEOUT_MS; answers are kept NAVIGATION_CACHE_MS, failures
- * NAVIGATION_FAILURE_MS.
+ * and never waits longer than NAVIGATION_TIMEOUT_MS; answers are kept NAVIGATION_CACHE_MS from when they were
+ * asked for, for every isolate, and failures NAVIGATION_FAILURE_MS in this isolate.
  */
 export async function sharedNavigation(query: AccessNavigationQuery, options: { now?: () => number; timeoutMs?: number } = {}): Promise<string | null> {
   const now = options.now ?? Date.now;
@@ -177,17 +180,20 @@ export async function sharedNavigation(query: AccessNavigationQuery, options: { 
     if (!service || typeof service.navigation !== 'function' || !ID.test(query.user_id)) return null;
     const described = await navigationScript();
     if (!described) return null;
-    const key = JSON.stringify([query.user_id, query.organization_id ?? null, query.group_id ?? null, described.script.script_url]);
-    const hit = cache.get(key);
-    if (hit && hit.expires > now()) return hit.html;
-    let inflight = pending.get(key);
+    const context: NavigationContext = { organization_id: query.organization_id ?? null, group_id: query.group_id ?? null, script_url: described.script.script_url };
+    const key = localNavigationKey(query.user_id, context);
+    const hit = localNavigation(key, now());
+    if (hit) return hit.html;
+    // A question started before the person's navigation was dropped here (sign-out, forget) is not joined: its answer
+    // may predate the drop, so this page asks again.
+    const joined = pending.get(key);
+    let inflight = joined && !navigationDroppedSince(query.user_id, joined.mark) ? joined.inflight : undefined;
     if (!inflight) {
-      inflight = ask(service, query, described).then(html => {
-        if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!);
-        cache.set(key, { expires: now() + (html === null ? NAVIGATION_FAILURE_MS : NAVIGATION_CACHE_MS), html });
-        return html;
-      }).finally(() => pending.delete(key));
-      pending.set(key, inflight);
+      const mark = navigationDropMark();
+      const asked = Promise.resolve().then(() => readOrAsk(service, query, described, context, key, now, mark));
+      const entry = { inflight: asked.finally(() => { if (pending.get(key) === entry) pending.delete(key); }), mark };
+      pending.set(key, entry);
+      inflight = entry.inflight;
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), options.timeoutMs ?? NAVIGATION_TIMEOUT_MS); });
@@ -201,7 +207,55 @@ export async function sharedNavigation(query: AccessNavigationQuery, options: { 
   }
 }
 
-async function ask(service: AccessProviderMethods, query: AccessNavigationQuery, described: { script: AccessNavigationScript; name: string }): Promise<string | null> {
+/**
+ * The navigation kept for every isolate, or the provider's answer (then kept). Kept here and for every isolate only
+ * where nothing dropped it since it was asked for; an answer that cannot be kept still answers this page.
+ */
+async function readOrAsk(service: AccessProviderMethods, query: AccessNavigationQuery, described: { script: AccessNavigationScript; name: string },
+  context: NavigationContext, key: string, now: () => number, mark: number): Promise<string | null> {
+  const userId = query.user_id;
+  let shared: SharedNavigationRead | null = null;
+  try {
+    shared = await readSharedNavigation(userId, context, now());
+  } catch (error) {
+    // Only a missed shortcut: ask the provider, and keep its answer in this isolate only.
+    console.warn(JSON.stringify({ event: 'navigation_answer_unreadable', error: error instanceof Error ? error.message.slice(0, 200) : 'unknown' }));
+  }
+  if (shared?.answer) {
+    // Checked again, like an answer from the provider: the store holds the answer, never markup.
+    const checked = checkNavigationAnswer(shared.answer.value);
+    if (checked) {
+      const html = renderNavigation(described.script, checked, described.name);
+      if (!navigationDroppedSince(userId, mark)) rememberLocalNavigation(key, html, shared.answer.expires);
+      return html;
+    }
+  }
+  const askedAt = now();
+  const answer = await ask(service, query);
+  if (navigationDroppedSince(userId, mark)) return answer ? renderNavigation(described.script, answer, described.name) : null;
+  if (!answer) {
+    rememberLocalNavigation(key, null, now() + NAVIGATION_FAILURE_MS);
+    return null;
+  }
+  const html = renderNavigation(described.script, answer, described.name);
+  const expires = askedAt + NAVIGATION_CACHE_MS;
+  if (expires <= now()) return html;
+  if (!shared) {
+    rememberLocalNavigation(key, html, expires);
+    return html;
+  }
+  let kept = false;
+  try {
+    kept = await keepSharedNavigation(userId, context, { data: answer.data, attributes: answer.attributes, fallback: answer.fallback }, expires, shared.doc, now());
+  } catch (error) {
+    console.warn(JSON.stringify({ event: 'navigation_answer_not_kept', error: error instanceof Error ? error.message.slice(0, 200) : 'unknown' }));
+  }
+  if (kept && !navigationDroppedSince(userId, mark)) rememberLocalNavigation(key, html, expires);
+  return html;
+}
+
+/** The provider's checked answer, or null for a refusal, a failure or anything invalid (logged). */
+async function ask(service: AccessProviderMethods, query: AccessNavigationQuery): Promise<ReturnType<typeof checkNavigationAnswer>> {
   let result: AccessResult<AccessNavigation>;
   try {
     result = await service.navigation!({
@@ -222,7 +276,7 @@ async function ask(service: AccessProviderMethods, query: AccessNavigationQuery,
     console.error(JSON.stringify({ event: 'access_provider_navigation_invalid' }));
     return null;
   }
-  return renderNavigation(described.script, answer, described.name);
+  return answer;
 }
 
 /** The shared navigation for a page of the portal's app layout, or null; never throws. */

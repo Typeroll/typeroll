@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+Faster first pages after a sign-in through an external access provider. Access decisions are unchanged, and published Sites render byte for byte as before:
+
+- Signing in again shortly after signing out (or after an expired session was removed) keeps the access answer the sign-in brings. Before, a sign-in within 5 seconds of the drop discarded it, so the first page asked the provider's `access` again. A drop now records why it happened: a session that ended does not change the person's access, so it gives way to any sign-in that asked the provider after it. A drop that may change access (`forget`, or an Organization a sign-in created) still refuses a sign-in that asked within 5 seconds of it, for other instances' clocks, also when a later sign-out replaced its marker. A kept access answer now also carries the time of such a drop it replaced, so a later sign-out marker cannot hide it. An answer asked for before any drop is still never kept after it.
+- The shared navigation of an external access provider is kept in the store, where every Worker instance reads it, instead of only in the instance that asked: one document per person with an entry per Organization, group and script, at most a minute from when it was asked for (as before), so a new instance's first page does not ask `navigation` again. A kept answer is checked again before it is rendered and never answers another person. It is dropped with the person's access answer (sign-out, `forget`, an Organization created at sign-in), and an answer asked for before the drop is not kept or joined by a page after it. Refusals and failures are still kept only in the instance that met them, for 15 seconds. During a rollout, instances still on 0.3.136 do not drop the kept navigation, so a navigation kept by a new instance can outlive a sign-out or `forget` handled by an old one by up to a minute. The access provider contract is unchanged (version 1).
+
 ## 0.3.136
 
 Faster sign-in through an external access provider, and signing out in one browser no longer signs the person out of their other devices. Published Sites render byte for byte as before:
