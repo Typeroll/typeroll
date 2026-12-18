@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A Site record field for a date and time, such as a notebook rule's `approved_at`, accepts a date alone (`2026-12-12`) and stores it as the start of that day in UTC. It was refused with "must be an ISO 8601 date and time", although the rule only needs the day it was confirmed.
+
 ## 0.3.134
 
 Much larger Sites can be published with build engines from this release, plus fixes for Tabs, compression and published file counts. Sites on render version 36 or earlier render byte for byte as before:
