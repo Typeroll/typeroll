@@ -109,6 +109,12 @@ export interface AccessSignedIn {
    * Organization that already exists. At most 20; an entry with an invalid id or name is skipped.
    */
   organizations?: AccessNewOrganization[];
+  /**
+   * Optional: the person's access as `access` would answer it at the end of this sign-in. Core uses it as that
+   * answer, so the first page after the sign-in does not ask again, and keeps it like one (at most 30 seconds).
+   * A provider that leaves it out is asked `access` as before. An answer Core cannot read counts as left out.
+   */
+  access?: PersonAccess;
 }
 
 export interface AccessNewOrganization {

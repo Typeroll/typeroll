@@ -320,8 +320,9 @@ What a move changes:
 
 - The people of the new group reach the Site from their next request, in the
   portal, the API and MCP; those who reached it only through the old group lose
-  it. Typeroll keeps each person's groups for at most 30 seconds, never which
-  group a Site is in, so there is nothing else to wait for.
+  it. Typeroll keeps each person's groups for at most 30 seconds from when it
+  asked the provider, never which group a Site is in, so there is nothing else
+  to wait for.
 - Stored site members, site invitations, shares and API keys stay as they are.
   With a provider they decide nothing; without one the group decides nothing.
   A Site API key keeps the capabilities it was created with: revoke and

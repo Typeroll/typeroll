@@ -30,15 +30,15 @@ import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
 import { hashPassword, verifyPassword } from 'better-auth/crypto';
 import { genericOAuth, type GenericOAuthConfig } from 'better-auth/plugins/generic-oauth';
-import { createRemoteJWKSet } from 'jose';
+import { createRemoteJWKSet, decodeJwt } from 'jose';
 import { getStore, type ReadWriteStore } from '../datastore';
 import { sendAccountMail, verificationMail, passwordResetMail, existingAccountSignUpMail } from './account-mail';
-import { forgetProviderPerson, handOverProviderSignIn } from '../access-provider/sign-in';
+import { forgetProviderAccess, forgetProviderPerson, handOverProviderSignIn } from '../access-provider/sign-in';
 import { boundAccessProvider } from '../access-provider';
 import { closedAuthRoute, signInModeFor, type SignInMode } from './provider-only';
 import { idTokenSessionId, rememberOidcLogoutEndpoints, sealIdToken } from './oidc-logout';
 import { firebaseScryptParamsFromEnv, isFirebaseScryptHash, verifyFirebaseScrypt } from './firebase-scrypt';
-import { consumeRateLimit, storeAdapter, storeRateLimitStorage } from './store-adapter';
+import { consumeRateLimit, storeAdapter, storeRateLimitStorage, withRequestReads } from './store-adapter';
 import { reservePasswordAttempt, returnPasswordAttempt } from './password-attempts';
 import { isProductionRuntime } from '../local-e2e';
 
@@ -361,6 +361,8 @@ export function portalAuthOptions(config: PortalAuthConfig) {
         },
       },
       session: {
+        // A person who signs out (or whose session ends otherwise) is asked about again at their next sign-in.
+        delete: { after: async (session) => { await forgetProviderAccess(session.userId); } },
         create: {
           before: async (session, ctx) => {
             const user = await ctx?.context.internalAdapter.findUserById(session.userId) as { disabled?: boolean } | null;
@@ -554,19 +556,29 @@ export function checkOidcDiscovery(oidc: Pick<OidcSignInConfig, 'issuer'>, docum
  * providers without that.
  *
  * Discovery is done here rather than by the plugin, so that every use of the
- * provider, at startup or at a later retry, passes checkOidcDiscovery.
+ * provider, at startup or at a later retry, passes checkOidcDiscovery, and
+ * so that a new isolate fetches the document once, not once here and again
+ * in the plugin: the plugin is given the checked endpoints, and the ID token
+ * settings it would have derived from discovery are set from the checked
+ * document below.
  */
 function externalOidc(oidc: OidcSignInConfig, discoveryTimeoutMs: number) {
   const config: GenericOAuthConfig = {
     providerId: oidc.providerId,
     name: oidc.name,
-    discoveryUrl: oidc.discoveryUrl,
-    requireIdTokenVerification: true,
+    // Endpoints come from discover(); without a discoveryUrl the plugin fetches nothing itself.
+    authorizationUrl: '',
     clientId: oidc.clientId,
     clientSecret: oidc.clientSecret,
     tokenEndpointAuth: { method: 'client_secret_basic' },
     scopes: [...BASE_OIDC_SCOPES, ...(oidc.extraScopes ?? [])],
     pkce: true,
+    // The ID token's subject names the account, as the plugin decides for a discovered OpenID provider.
+    accountSubject: ({ tokens, profile }) => {
+      if (tokens.idToken) return safeSubject(tokens.idToken);
+      const sub = (profile as { sub?: unknown }).sub;
+      return typeof sub === 'string' ? sub : '';
+    },
     // RFC 8707: the provider issues the access token for this resource.
     ...(oidc.resource ? { authorizationUrlParams: { resource: oidc.resource }, tokenUrlParams: { resource: oidc.resource } } : {}),
   };
@@ -597,11 +609,14 @@ function externalOidc(oidc: OidcSignInConfig, discoveryTimeoutMs: number) {
         config.authorizationUrl = checked.authorizationUrl;
         config.tokenUrl = checked.tokenUrl;
         config.userInfoUrl = checked.userInfoUrl;
+        config.endSessionEndpoint = checked.endSessionUrl ?? undefined;
         const built = (await init(ctx)).context.socialProviders.find(candidate => candidate.id === oidc.providerId);
-        if (!built?.idToken || built.issuer !== oidc.issuer) throw new Error('the provider could not be set up from its discovery document');
-        // Verify ID tokens against what was checked, whatever the plugin read; logout tokens too.
+        if (!built) throw new Error('the provider could not be set up from its discovery document');
+        // Verify ID tokens, bound to the sign-in's nonce, against what was checked; logout tokens too.
         const jwks = createRemoteJWKSet(new URL(checked.jwksUrl));
-        built.idToken = { ...built.idToken, issuer: oidc.issuer, jwks, algorithms: checked.algorithms } as typeof built.idToken;
+        built.issuer = oidc.issuer;
+        built.idToken = { jwks, issuer: oidc.issuer, audience: oidc.clientId, algorithms: checked.algorithms } as NonNullable<typeof built.idToken>;
+        built.requiresIdTokenNonce = true;
         rememberOidcLogoutEndpoints(oidc.discoveryUrl, { endSessionUrl: checked.endSessionUrl, jwks, algorithms: checked.algorithms });
         return built;
       });
@@ -631,6 +646,16 @@ function externalOidc(oidc: OidcSignInConfig, discoveryTimeoutMs: number) {
     }),
   });
   return plugin;
+}
+
+/** The `sub` of an ID token whose signature the callback verifies; '' when it has none. */
+function safeSubject(idToken: string): string {
+  try {
+    const sub = decodeJwt(idToken).sub;
+    return typeof sub === 'string' ? sub : '';
+  } catch {
+    return '';
+  }
 }
 
 type AccountAdapter = {
@@ -697,7 +722,11 @@ async function revokeDelegatedCredentials(store: () => ReadWriteStore, userId: s
 }
 
 export function createPortalAuth(config: PortalAuthConfig) {
-  return betterAuth(portalAuthOptions(config));
+  const auth = betterAuth(portalAuthOptions(config));
+  const handler = auth.handler;
+  // Each request may reuse the rows it read itself (withRequestReads, store-adapter.ts).
+  auth.handler = (request: Request) => withRequestReads(() => handler(request));
+  return auth;
 }
 
 export type PortalAuth = ReturnType<typeof createPortalAuth>;

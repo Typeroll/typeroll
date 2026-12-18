@@ -58,20 +58,32 @@ const reused = activeSiteId ? undefined : preloaded;
 // The one site resolver (lib/access.ts): owned site first, then a share, then
 // a site membership. Its permission is the caller's real permission.
 const activeContext = activeSiteId ? await resolveSiteContext(session, activeSiteId, Astro.locals.versionId) : null;
-const siteMemberships = siteOnly || !activeContext || activeContext.access === 'site_member' || !siteId
-  ? reused?.siteMemberships ?? await listSiteMemberships(session.userId)
-  : [];
+const activeOwnerOrgId = activeContext?.owner_org_id ?? session.orgId;
+// A shared top navigation from an external access provider that draws one
+// (lib/access-provider/navigation.ts); null shows only the portal's own.
+// Started now, so the provider answers while the reads below run.
+const navigation = bare ? null : reused?.navigation ?? pageNavigation(session.userId, { orgId: activeOwnerOrgId, site: activeContext?.site ?? null });
+navigation?.catch(() => {});
+
+const store = getStore();
+// Independent reads, done together: the person's site memberships, Organizations, the organization's Sites
+// they may open (all of them with built-in access; lib/access-provider), Sites shared in, and the open
+// Organization's service access.
+const [siteMemberships, organizations, ownedSites, sharedSites, serviceAccess] = await Promise.all([
+  siteOnly || !activeContext || activeContext.access === 'site_member' || !siteId
+    ? reused?.siteMemberships ?? listSiteMemberships(session.userId)
+    : [],
+  siteOnly ? [] : listOrganizations(session),
+  session.orgId ? reused?.ownedSites ?? store.listDocs<Site>(paths.sites(session.orgId)).then(list => accessDecisions().visibleOrganizationSites(session.userId, session.orgId!, list)) : [],
+  session.orgId ? reused?.sharedSites ?? hydrateSharedSites(session.orgId) : [],
+  activeOwnerOrgId ? readOrganizationAccess(activeOwnerOrgId) : null,
+]);
 if (siteOnly && !siteMemberships.length) return Astro.redirect('/onboarding');
 if (siteOnly && activeSiteId && !activeContext) return Astro.redirect('/app');
 
-const store = getStore();
-const organizations = siteOnly ? [] : await listOrganizations(session);
 const organizationRole = organizations.find(org => org.id === session.orgId)?.role;
 const canManagePublishing = organizationRole === 'owner' || organizationRole === 'admin';
 const canManageOrganizationPeople = canManagePublishing;
-// The organization's Sites the person may open (all of them with built-in access; lib/access-provider).
-const ownedSites = session.orgId ? reused?.ownedSites ?? await accessDecisions().visibleOrganizationSites(session.userId, session.orgId, await store.listDocs<Site>(paths.sites(session.orgId))) : [];
-const sharedSites = session.orgId ? reused?.sharedSites ?? await hydrateSharedSites(session.orgId) : [];
 // SiteSwitcher gets the union — owned first, then shared-in, then the sites
 // the person was invited to. Demo sites (an organization may have hundreds)
 // stay on the dashboard's Demo sites list; the switcher keeps only the one
@@ -81,12 +93,10 @@ const memberSites = siteMemberships.map(entry => entry.site).filter(site => !rea
 const sites = [...ownedSites, ...sharedSites.map((s) => s.site), ...memberSites].filter((site) => !isDemoSite(site) || site.id === siteId);
 const pathname = Astro.url.pathname;
 
-const activeOwnerOrgId = activeContext?.owner_org_id ?? session.orgId;
 const activePermission: SharePermission = activeContext?.permission ?? 'admin';
 const activeAccess = activeContext?.access ?? 'organization';
 const activeSiteMember = activeAccess === 'site_member';
 
-const serviceAccess = activeOwnerOrgId ? await readOrganizationAccess(activeOwnerOrgId) : null;
 if (serviceAccess && !serviceAccess.can_read && siteId) {
   return Astro.redirect(activeSiteMember ? '/app' : `/app/settings/access?site=${encodeURIComponent(siteId)}`);
 }
@@ -193,9 +203,7 @@ const siteNavigation: SidebarGroup[] = siteId ? [
   ] },
 ] : [];
 
-// A shared top navigation from an external access provider that draws one
-// (lib/access-provider/navigation.ts); null shows only the portal's own.
-const sharedNavigation = bare ? null : await (reused?.navigation ?? pageNavigation(session.userId, { orgId: activeOwnerOrgId, site: activeContext?.site ?? null }));
+const sharedNavigation = navigation ? await navigation : null;
 
 const initials = (session.displayName ?? session.email ?? 'U')
   .split(/[\s@.]+/)
