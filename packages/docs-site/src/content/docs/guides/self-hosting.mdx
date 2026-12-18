@@ -411,8 +411,10 @@ For a link from elsewhere, for example **Get started** on your marketing site,
 use `https://<portal host>/signup/provider`. It goes straight to the
 provider's sign-up page. `?next=/app/…` chooses the portal page to open
 afterwards (only portal pages are accepted). Someone already signed in goes to
-the portal; with `OIDC_SIGNIN_SIGNUP` off the link opens account creation on
-the sign-in page.
+the portal, unless an [external access provider](#external-access-provider)
+decides access and they have no Organization or Site yet: they get the
+provider's sign-up page, so they can create one. With `OIDC_SIGNIN_SIGNUP` off
+the link opens account creation on the sign-in page.
 
 Typeroll sends no other extra authorization parameters to this provider. A
 request to `/api/auth/sign-in/social` or `/api/auth/link-social` for it with
@@ -990,6 +992,9 @@ The pages stay, without anything to change in Typeroll:
   administrators only, and link to `manage_url`. People who have not signed in
   to Typeroll yet are not listed. If the provider cannot answer, the page says
   so and keeps the link.
+- The onboarding page tells a signed-in person without an Organization to ask
+  an administrator for access in the provider. With `OIDC_SIGNIN_SIGNUP` on it
+  also offers **Create a Typeroll account**, the provider's sign-up page.
 - The join pages of earlier invitations say that invitations are now sent from
   the provider.
 

@@ -349,7 +349,7 @@ describe('Core\'s own people management with a provider', () => {
     }
     for (const path of [
       '/api/sites/main-site/pages', '/api/v1/sites', '/app/settings', '/app/sites/main-site',
-      '/join/organization', '/join/site', '/app/settings/members', '/app/settings/people', '/app/sites/main-site/settings/people',
+      '/onboarding', '/join/organization', '/join/site', '/app/settings/members', '/app/settings/people', '/app/sites/main-site/settings/people',
     ]) {
       expect(await membershipManagedResponse(new URL(`https://portal.example.test${path}`)), path).toBeNull();
     }

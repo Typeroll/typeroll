@@ -3,16 +3,22 @@
 // Redirect to /login if there's no session at all.
 // Existing members can add another organization or paste an invite code.
 // Invite links (?invite=) open the invitation page instead.
+// While an external access provider decides access, organizations are not
+// created here: the page says so and offers the ways on (access from a team's
+// administrator, an account of one's own at the provider, signing out).
 import { organizationAccessPolicy } from '../lib/organization-access';
 import MarketingLayout from '../layouts/MarketingLayout.astro';
 import OnboardingForm from '../components/OnboardingForm.tsx';
 import OrganizationContinue from '../components/OrganizationContinue.tsx';
 import { listOrganizations } from '../lib/organization-session';
 import { safeReturnPath } from '../lib/return-path';
-import { getSession } from '../lib/auth';
+import { getSession, isAccountSignInConfigured } from '../lib/auth';
+import { accessProviderDescription, externalAccessActive } from '../lib/access-provider';
+import { oauthErrorMessage } from '../lib/auth-errors';
+import { oidcSignInConfig } from '../lib/identity/portal-auth';
 import { ORGANIZATION_INVITE_PATH } from '../lib/invite';
+import { portalDestination } from '../lib/onboarding';
 import { hasSiteMemberships } from '../lib/site-member-access';
-import { isSiteMemberAppPath } from '../lib/site-member-surface';
 
 const next = safeReturnPath(Astro.url.searchParams.get('next'));
 // Invite links created before /join/organization pointed here.
@@ -27,17 +33,60 @@ const session = await getSession(Astro.cookies);
 // No session at all → send to login.
 if (!session) return Astro.redirect(`/login?next=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`);
 
-if (session.orgId && !Astro.url.searchParams.has('add')) return Astro.redirect(next ?? '/app');
+const add = Astro.url.searchParams.has('add');
 // A site member without an organization works on their sites; creating an organization is optional (?add).
 const siteMember = !session.orgId && await hasSiteMemberships(session.userId);
 // Only to pages a site member may open; any other page needs an organization, so this page stays.
-if (siteMember && !Astro.url.searchParams.has('add') && (!next || isSiteMemberAppPath(new URL(next, Astro.url).pathname))) return Astro.redirect(next ?? '/app');
+const destination = portalDestination(session.orgId, siteMember, next, add);
+if (destination) return Astro.redirect(destination);
 const accessPolicy = organizationAccessPolicy();
 // Without an active organization (e.g. removed from it), offer the others the person still belongs to.
 const otherOrganizations = session.orgId ? [] : (await listOrganizations(session)).map(({ id, name }) => ({ id, name }));
+
+const managed = externalAccessActive();
+if (managed) Astro.response.headers.set('Cache-Control', 'no-store');
+const provider = managed ? await accessProviderDescription() : null;
+const providerName = provider?.name ?? 'your identity provider';
+const oidc = managed && isAccountSignInConfigured() ? oidcSignInConfig() : null;
+// Someone who has an organization already has an account; a site member asks for one with `add`.
+const signUpPath = oidc?.signUp && !session.orgId
+  ? `/signup/provider?${new URLSearchParams({ ...siteMember ? { add: '1' } : {}, ...next ? { next } : {} })}`.replace(/\?$/, '')
+  : null;
+const signUpError = oidc ? oauthErrorMessage(Astro.url.searchParams.get('error'), { provider: oidc.name, passwordSignIn: false }) : null;
+const heading = session.orgId ? 'Join an organization' : otherOrganizations.length ? 'Choose an organization' : 'No Typeroll organization yet';
 ---
-<MarketingLayout title="Set up your organization — Typeroll">
+<MarketingLayout title={managed ? `${heading} — Typeroll` : 'Set up your organization — Typeroll'}>
   <section class="container--narrow" style="padding: 4rem 1.5rem;">
+    {managed ? (
+    <div class="card stack" data-managed-onboarding>
+      <div>
+        <h1 style="font-size: 1.5rem; margin-bottom: 0.25rem;">{heading}</h1>
+        <p class="muted" style="overflow-wrap: anywhere;">
+          You are signed in as <strong>{session.email}</strong>{!session.orgId && !otherOrganizations.length && ', but no Typeroll organization is shared with you'}.
+        </p>
+      </div>
+      {signUpError && <p role="alert">{signUpError}</p>}
+      {otherOrganizations.length > 0 && <OrganizationContinue client:load organizations={otherOrganizations} />}
+      <div class="stack-sm">
+        <h2 style="font-size: 1rem;">Joining a team?</h2>
+        <p>Ask an administrator to give you access in {providerName}, then sign in again.</p>
+        {provider?.manage_url && <p><a class="btn btn--secondary" href={provider.manage_url} rel="noopener">Open {providerName}</a></p>}
+      </div>
+      {signUpPath && (
+        <div class="stack-sm">
+          <h2 style="font-size: 1rem;">Starting your own?</h2>
+          <p>If your {providerName} account already belongs to a team, choose to use another account there.</p>
+          <p><a class="btn" href={signUpPath} data-provider-sign-up>Create a Typeroll account</a></p>
+        </div>
+      )}
+      <div class="row" style="gap: 1rem; flex-wrap: wrap; border-top: 1px solid var(--color-border); padding-top: 1rem;">
+        {(session.orgId || siteMember) && <a href="/app">Back to dashboard</a>}
+        <form method="POST" action="/api/auth/logout">
+          <button type="submit" class="btn btn--ghost">Sign out</button>
+        </form>
+      </div>
+    </div>
+    ) : (
     <div class="card stack">
       <div>
         <h1 style="font-size: 1.5rem; margin-bottom: 0.25rem;">Welcome to Typeroll</h1>
@@ -50,5 +99,6 @@ const otherOrganizations = session.orgId ? [] : (await listOrganizations(session
       <OnboardingForm client:load next={next} />
       {otherOrganizations.length > 0 && <OrganizationContinue client:load organizations={otherOrganizations} />}
     </div>
+    )}
   </section>
 </MarketingLayout>

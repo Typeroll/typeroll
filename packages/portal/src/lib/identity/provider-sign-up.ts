@@ -21,15 +21,17 @@ export function signUpPagePath(next: string | null, extra: Record<string, string
  * Start account creation at the provider for the browser of `request`: Better Auth's own `/sign-in/social`
  * request with `prompt=create`, answered with a redirect to the provider that sets the flow's cookies. Without
  * provider sign-up the login page opens account creation instead; a refusal returns there with its error.
+ * `page` names another page for both: /login sends a person who is signed in on, without the error.
  */
 export async function startProviderSignUp(
   auth: PortalAuth | null,
   oidc: OidcSignInConfig | null,
   request: Request,
   next: string | null,
+  page: (next: string | null, extra?: Record<string, string>) => string = signUpPagePath,
 ): Promise<Response> {
-  if (!auth || !oidc?.signUp) return redirect(signUpPagePath(next));
-  return startProviderFlow(auth, oidc, request, next, PROVIDER_SIGN_UP_PARAMS, signUpPagePath(next, { provider: oidc.providerId }), signUpPagePath(next, { provider: oidc.providerId, error: 'provider_sign_up_unavailable' }));
+  if (!auth || !oidc?.signUp) return redirect(page(next));
+  return startProviderFlow(auth, oidc, request, next, PROVIDER_SIGN_UP_PARAMS, page(next, { provider: oidc.providerId }), page(next, { provider: oidc.providerId, error: 'provider_sign_up_unavailable' }));
 }
 
 /** Where the sign-in page shows a provider's error, with `next` kept (provider-only sign-in's fallback). */

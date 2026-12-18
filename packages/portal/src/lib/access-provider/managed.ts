@@ -3,7 +3,7 @@
 // creating Organizations, Site shares, site members and site invitations.
 // Those records no longer decide anything, so reading or changing them here
 // would mislead. Their API routes (and MCP, which calls them) answer 409
-// `access_managed_externally`; their pages (the invitation pages,
+// `access_managed_externally`; their pages (onboarding, the invitation pages,
 // Members, Site access and a Site's People) render in the portal and show
 // where people are managed instead. The functions that write them refuse as
 // well, whoever calls them; a page that still calls one gets managedResponse.
@@ -21,9 +21,6 @@ const MEMBERSHIP_API_PATHS: RegExp[] = [
   /^\/api\/v1\/organization\/(?:invites|members|site-members)(?:\/.*)?$/,
   /^\/api\/v1\/sites\/[^/]+\/(?:members|shares)(?:\/.*)?$/,
 ];
-
-/** Creating an Organization belongs to the provider. */
-const ONBOARDING_PATH = /^\/onboarding\/?$/;
 
 export const ACCESS_MANAGED_MESSAGE = 'Members, invitations and roles are managed outside Typeroll on this deployment.';
 
@@ -44,7 +41,6 @@ export function assertCoreManagesMembership(): void {
 /** The refusal for an API request to Core's own people management, or null when Core manages people or the path is not one. */
 export async function membershipManagedResponse(url: URL): Promise<Response | null> {
   if (accessDecisions().managesMembership) return null;
-  if (ONBOARDING_PATH.test(url.pathname)) return managedResponse(url, false);
   return MEMBERSHIP_API_PATHS.some(path => path.test(url.pathname)) ? managedResponse(url, true) : null;
 }
 
