@@ -1,11 +1,11 @@
 import { isPreviewHost, previewHostAllows, previewOriginConfig } from './lib/preview-origin';
 import { withAccessRequest, OrganizationAccessError } from './lib/organization-access';
-import { AccessProviderFailure, accessProviderFailureResponse } from './lib/access-provider/errors';
+import { ACCESS_UNAVAILABLE_PAGE, AccessProviderFailure, accessProviderFailureResponse, accessUnavailablePage } from './lib/access-provider/errors';
 import { AccessManagedExternally, managedResponse, membershipManagedResponse } from './lib/access-provider/managed';
 import { allowNavigationScript } from './lib/access-provider/navigation';
 import { requireCurrentDataSchema } from './lib/data-schema';
 import { defineMiddleware } from 'astro:middleware';
-import type { MiddlewareHandler } from 'astro';
+import type { APIContext, MiddlewareHandler, MiddlewareNext } from 'astro';
 import { MAIN_VERSION_ID } from '@typeroll/shared';
 import { enforceCsrf } from './lib/csrf';
 import { getSessionIdentity } from './lib/auth';
@@ -208,16 +208,36 @@ const handleRequest = (async (context, next) => {
  * An external access provider that cannot answer refuses the request (lib/access-provider):
  * the session lookup, a guard or a page may be where it was first asked.
  */
-async function refuseWhenAccessUnavailable(work: () => Promise<Response>, url: URL): Promise<Response> {
+async function refuseWhenAccessUnavailable(work: () => Promise<Response>, context: APIContext, next: MiddlewareNext): Promise<Response> {
+  // Read now: showing another page in place of this one changes the context's address.
+  const { url, request } = context;
   try {
     // Core's own people management is off while an external provider decides access.
     return await membershipManagedResponse(url) ?? await work();
   } catch (error) {
-    if (error instanceof AccessProviderFailure) return accessProviderFailureResponse(error, url);
+    if (error instanceof AccessProviderFailure) return await accessUnavailable(error, url, request, context, next) ?? accessProviderFailureResponse(error, url);
     if (error instanceof AccessManagedExternally) return managedResponse(url);
     throw error;
   }
 }
 
+/**
+ * The page for a provider that cannot answer, in place of the one asked for. It runs without this middleware,
+ * so nothing asks the provider again. Null where it does not belong (an API route, a preview host, the forms
+ * service) or cannot be rendered.
+ */
+async function accessUnavailable(error: AccessProviderFailure, url: URL, request: Request, context: APIContext, next: MiddlewareNext): Promise<Response | null> {
+  const page = accessUnavailablePage(error, request, url);
+  if (!page || isPreviewHost(url) || serviceRole() !== 'portal') return null;
+  context.locals.accessUnavailable = page;
+  try {
+    // A request of its own: the one that failed may have had its body read.
+    return applyFramingPolicy(url.pathname, await next(new Request(new URL(ACCESS_UNAVAILABLE_PAGE, url))));
+  } catch (cause) {
+    console.error('[access] the page for an unavailable access provider failed:', cause instanceof Error ? cause.message : 'unknown error');
+    return null;
+  }
+}
+
 export const onRequest = defineMiddleware((context, next) => withApiRequestTiming(context.request, async () =>
-  applyNoSniff(await refuseWhenAccessUnavailable(() => handleRequest(context, next), context.url))));
+  applyNoSniff(await refuseWhenAccessUnavailable(() => handleRequest(context, next), context, next))));

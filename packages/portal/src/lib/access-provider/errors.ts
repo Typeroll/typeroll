@@ -26,13 +26,29 @@ export class AccessProviderFailure extends Error {
   }
 }
 
+/** The page that says access cannot be checked right now. Rendered by the middleware, never a place to go. */
+export const ACCESS_UNAVAILABLE_PAGE = '/access-unavailable';
+
+/** Never cached; a client may ask again soon. */
+export const ACCESS_UNAVAILABLE_HEADERS = { 'Cache-Control': 'no-store', 'Retry-After': '5' };
+
 /**
- * The response for a failure: JSON on API routes, a redirect to sign in again
- * or a plain page elsewhere. Never cached.
+ * What pages/access-unavailable.astro shows, for a failure the person can only wait out; null for the others.
+ * "Try again" opens the same address, always on this origin. After a change (a POST) it opens the portal.
+ */
+export function accessUnavailablePage(error: AccessProviderFailure, request: Request, url: URL): App.Locals['accessUnavailable'] | null {
+  if (error.code !== ACCESS_PROVIDER_UNAVAILABLE || url.pathname.startsWith('/api/')) return null;
+  const again = ['GET', 'HEAD'].includes(request.method);
+  // One leading slash: "//host" would be another site.
+  return { status: error.status, message: error.message, retry: again ? `${url.pathname.replace(/^\/+/, '/')}${url.search}` : '/app' };
+}
+
+/**
+ * The response for a failure: JSON on API routes, a redirect to sign in again,
+ * or plain text where the page above cannot be shown. Never cached.
  */
 export function accessProviderFailureResponse(error: AccessProviderFailure, url: URL): Response {
-  const headers: Record<string, string> = { 'Cache-Control': 'no-store' };
-  if (error.code === ACCESS_PROVIDER_UNAVAILABLE) headers['Retry-After'] = '5';
+  const headers: Record<string, string> = error.code === ACCESS_PROVIDER_UNAVAILABLE ? { ...ACCESS_UNAVAILABLE_HEADERS } : { 'Cache-Control': 'no-store' };
   if (url.pathname.startsWith('/api/')) {
     return new Response(JSON.stringify({ error: error.message, code: error.code }), { status: error.status, headers: { ...headers, 'Content-Type': 'application/json' } });
   }
@@ -40,11 +56,5 @@ export function accessProviderFailureResponse(error: AccessProviderFailure, url:
     const next = `${url.pathname}${url.search}`;
     return new Response(null, { status: 303, headers: { ...headers, Location: `/login?error=${ACCESS_SIGN_IN_REQUIRED}&next=${encodeURIComponent(next)}` } });
   }
-  const body = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Try again in a moment</title>`
-    + `<main style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem"><h1>Try again in a moment</h1><p>${error.message}</p><p><a href="${escapeAttribute(url.pathname + url.search)}">Try again</a></p></main></html>`;
-  return new Response(body, { status: error.status, headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8' } });
-}
-
-function escapeAttribute(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return new Response(error.message, { status: error.status, headers: { ...headers, 'Content-Type': 'text/plain; charset=utf-8' } });
 }
