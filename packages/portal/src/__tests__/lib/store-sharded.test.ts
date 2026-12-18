@@ -64,6 +64,21 @@ it('keeps site data in a uid-named object and lists sites from the organization'
   expect(await store.listDocs('organizations/o/sites')).toEqual([]);
 });
 
+it("reads an existing site's uid once, and assigns one on a site's first use", async () => {
+  const reads: string[] = [];
+  const { store } = make((shard, transport) => ({ ...transport, get: async path => { reads.push(`${shard} ${path}`); return transport.get(path); } }));
+  await store.setDoc(ownerPath('o', 'known'), { uid: 'uid-known', org: 'o', site: 'known' });
+  reads.length = 0;
+  expect(await store.siteUid('o', 'known')).toBe('uid-known');
+  expect(reads).toEqual([`global ${ownerPath('o', 'known')}`]);
+  // Cached for the isolate afterwards.
+  expect(await store.siteUid('o', 'known')).toBe('uid-known');
+  expect(reads).toHaveLength(1);
+  const fresh = await store.siteUid('o', 'fresh');
+  expect(fresh).toMatch(/^[0-9a-f-]{36}$/);
+  expect(await store.getDoc(ownerPath('o', 'fresh'))).toMatchObject({ uid: fresh, org: 'o', site: 'fresh' });
+});
+
 it('moves a site to another organization by its ownership row, without copying its data', async () => {
   const { store } = make();
   await store.setDoc('organizations/a/sites/s/versions/main/pages/p', { title: 'Home' });

@@ -7,6 +7,7 @@ import { getStore } from '../../lib/datastore';
 import { hydrateSharedSites } from '../../lib/shares';
 import { paths, isArchivedSite, isDemoSite, SITE_ROLE_LABELS, SITE_CAPABILITY_LABELS } from '@typeroll/shared';
 import { listSiteMemberships } from '../../lib/site-member-access';
+import { pageNavigation } from '../../lib/access-provider/navigation';
 import { domainState, DOMAIN_STATE_LABEL } from '../../lib/site-public-urls';
 import type { Site } from '@typeroll/shared';
 import { siteDisplayHost } from '../../lib/site-urls';
@@ -16,19 +17,29 @@ import { dashboardDemoEntries, dashboardView, demoSitesPage, demoSitesUrl, split
 const session = await getSession(Astro.cookies);
 if (!session) return Astro.redirect('/login');
 const orgId = session.orgId ?? '';
-// Sites the person was invited to as a site member. A person without an
-// organization sees only these (middleware lets them through).
-const memberships = await listSiteMemberships(session.userId);
+// The layout's shared navigation (lib/access-provider/navigation.ts) for this page, started now so the
+// provider answers while the Sites below are read. Only with an organization: without one the page may
+// still redirect, and the layout asks itself.
+const navigation = orgId ? pageNavigation(session.userId, { orgId, site: null }) : undefined;
+navigation?.catch(() => {});
+// Independent reads, done together:
+// - Sites the person was invited to as a site member. A person without an
+//   organization sees only these (middleware lets them through).
+// - The organization's Sites the person may open (all of them with built-in access; lib/access-provider).
+// - Sites shared in from other organizations.
+const [memberships, allSites, sharedWithOrganization] = await Promise.all([
+  listSiteMemberships(session.userId),
+  orgId ? getStore().listDocs<Site>(paths.sites(orgId)).then(sites => accessDecisions().visibleOrganizationSites(session.userId, orgId, sites)) : [],
+  orgId ? hydrateSharedSites(orgId) : [],
+]);
 if (!orgId && memberships.length === 0) return Astro.redirect('/onboarding');
-// The organization's Sites the person may open (all of them with built-in access; lib/access-provider).
-const allSites = orgId ? await accessDecisions().visibleOrganizationSites(session.userId, orgId, await getStore().listDocs<Site>(paths.sites(orgId))) : [];
 // Demo sites (Site.kind) have their own list behind ?view=demos, so a few
 // hundred of them never crowd out the sites people work on. Promoting a demo
 // moves it to the main list.
 const view = dashboardView(Astro.url.searchParams.get('view'));
 const { sites: ordinarySites } = splitSitesByKind(allSites);
 // Sites shared in from other organizations; archived ones stay off the dashboard.
-const sharedIn = orgId ? (await hydrateSharedSites(orgId)).filter(({ site }) => !isArchivedSite(site)) : [];
+const sharedIn = sharedWithOrganization.filter(({ site }) => !isArchivedSite(site));
 // A site id the person already reaches through their organization opens that site, so it is not listed twice.
 const reachableIds = new Set([...allSites.map(site => site.id), ...sharedIn.map(({ site }) => site.id)]);
 const invitedSites = memberships.filter(entry => !isArchivedSite(entry.site) && !reachableIds.has(entry.siteId));
@@ -67,7 +78,7 @@ const addresses = new Map(await Promise.all([
 ]));
 const createdOn = (site: Site) => (site.created_at ?? '').slice(0, 10);
 ---
-<AppLayout title="Dashboard">
+<AppLayout title="Dashboard" preloaded={{ siteMemberships: memberships, ownedSites: allSites, sharedSites: sharedWithOrganization, navigation }}>
   <div class="app-header">
     <div>
       <h1>Dashboard</h1>
