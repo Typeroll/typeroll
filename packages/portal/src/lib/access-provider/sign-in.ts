@@ -146,7 +146,7 @@ export async function forgetProviderPerson(oidcProviderId: string | undefined, r
 }
 
 /**
- * The person's session ended (sign-out, revocation, expiry): drop their kept access answer, so
+ * The person's session ended (sign-out, revocation, expiry): drop their kept access answer and shared navigation, so
  * their next sign-in and its first pages ask the deciding provider. The drop is marked `session_ended`: it does not
  * change the person's access, so a sign-in that asks the provider after it keeps its answer, however soon
  * (keepSignedInAccess). Nothing happens without a provider. A store that cannot record it does not stop the sign-out;

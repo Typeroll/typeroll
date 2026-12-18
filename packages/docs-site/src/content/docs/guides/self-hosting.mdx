@@ -669,11 +669,12 @@ Typeroll keeps a person's answer for at most 30 seconds from when it asked
 for it, in its store where every Worker instance reads it, so a change at the
 provider takes effect within about half a minute. An instance that read the
 answer keeps its own copy until the same moment, not longer. Failures and
-refusals are not kept. Typeroll drops the kept answer from its store, and
-from the instance that drops it, when the person signs out (or their session
-ends otherwise), when it calls `forget`, and when it creates an Organization
-named at sign-in; an answer it asked for before such a drop is used once and
-not kept anywhere. Other instances go by the store from then on, but a copy
+refusals are not kept. Typeroll drops the kept answer (and the person's kept
+[shared navigation](#shared-navigation-optional)) from its store, and from the
+instance that drops it, when the person signs out (or their session ends
+otherwise), when it calls `forget`, and when it creates an Organization named
+at sign-in; an answer it asked for before such a drop is used once and not
+kept anywhere. Other instances go by the store from then on, but a copy
 one of them already holds may still answer there until it expires, at most 30
 seconds after it was asked for. Decisions that must
 hold at the time of a change, such as
@@ -900,11 +901,15 @@ their own domain, first shows a page asking the person to confirm, so another
 site cannot change the selection unnoticed; links in the navigation drawn
 inside Typeroll, and from the same site, switch at once.
 
-The navigation never holds up or fails a page. Typeroll keeps an answer for a
-minute per person, Organization and group. A refusal, a failure or an answer
-that is invalid in any part shows Typeroll's own navigation only and is asked
-again after 15 seconds; a page does not wait longer than 1.5 seconds for an
-answer, which is kept once it arrives.
+The navigation never holds up or fails a page. Typeroll keeps an answer for at
+most a minute from when it asked for it, per person, Organization, group and
+script, in its store where every Worker instance reads it, so a new instance's
+first page does not ask again; it checks a kept answer again before rendering
+it, and drops a person's kept answers with their access answer (below). A
+refusal, a failure or an answer that is invalid in any part shows Typeroll's
+own navigation only, is not kept for other instances, and is asked again after
+15 seconds; a page does not wait longer than 1.5 seconds for an answer, which
+is kept once it arrives.
 
 ### Organizations named at sign-in (optional)
 

@@ -35,6 +35,7 @@ import {
 } from './contract';
 import { CREATE_GRANT, externalSiteGrant, internalSiteGrant, knownCapabilities } from './capabilities';
 import { AccessProviderFailure } from './errors';
+import { forgetLocalNavigation, forgetNavigation } from './navigation-store';
 import type { AccessDecisions, OrganizationPerson, OrganizationSiteGrant, SiteCreationDecision } from './index';
 
 /** How long a person's access is reused. Providers may ask for at most a minute. */
@@ -126,19 +127,26 @@ export function _resetExternalAccessForTests(): void {
 /**
  * Drop this person's kept access answer, here and for every isolate, so the provider is asked again: after an
  * Organization of theirs was created here (`organization_created`), when a session of theirs ends (`session_ended`),
- * and when Core forgets them (`forget`). Throws when the store cannot record it.
+ * and when Core forgets them (`forget`). Their kept shared navigation is dropped with it (./navigation-store.ts).
+ * Throws when the store cannot record either.
  */
 export async function forgetCachedAccess(userId: string, reason: AccessDropReason = 'forget'): Promise<void> {
   dropLocal(userId);
-  if (!ID.test(userId)) return;
+  if (!ID.test(userId)) {
+    forgetLocalNavigation(userId);
+    return;
+  }
   const now = Date.now();
   const dropped = randomUUID();
-  await replaceShared(userId, current => {
-    if (reason !== 'session_ended') return { dropped, dropped_at: now, reason, delete_at: now + DROPPED_MS };
-    // Keep the time of a drop that may have changed access, so this marker does not hide it.
-    const accessDroppedAt = accessDropTime(current);
-    return { dropped, dropped_at: now, reason, ...(accessDroppedAt !== null ? { access_dropped_at: accessDroppedAt } : {}), delete_at: now + DROPPED_MS };
-  });
+  await Promise.all([
+    replaceShared(userId, current => {
+      if (reason !== 'session_ended') return { dropped, dropped_at: now, reason, delete_at: now + DROPPED_MS };
+      // Keep the time of a drop that may have changed access, so this marker does not hide it.
+      const accessDroppedAt = accessDropTime(current);
+      return { dropped, dropped_at: now, reason, ...(accessDroppedAt !== null ? { access_dropped_at: accessDroppedAt } : {}), delete_at: now + DROPPED_MS };
+    }),
+    forgetNavigation(userId),
+  ]);
 }
 
 /** When the drop a document records may have changed access: its own time, or for a `session_ended` marker what it carries. */
