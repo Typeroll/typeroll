@@ -625,21 +625,22 @@ Typeroll sessions: see
 
 ### The contract
 
-The entrypoint implements five methods, and optionally a sixth. Every answer is an envelope,
+The entrypoint implements five methods, and optionally four more. Every answer is an envelope,
 `{ ok: true, value }` or `{ ok: false, error: { code, status, message,
 retryable? } }`; return refusals rather than throwing them, since an error
 crossing a service binding keeps only its message. The types are in
 `packages/portal/src/lib/access-provider/contract.ts`; the release manifest
 names the contract's version as `access_provider_version` (now `1`).
 
-| Method                | Input and answer                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `describe()`          | `{ api: "typeroll-access-provider", version: 1, name, manage_url }`. `name` and `manage_url` (HTTPS or `null`) appear where Typeroll points people to manage members. A refusal, or another `api` or `version`, counts as no description.                                                                                                                                                                                                                    |
-| `signedIn(input)`     | Called once for every OpenID Connect sign-in, before the sign-in completes: `{ user_id, provider_id, subject, email, tokens: { access_token, refresh_token, access_token_expires_at, scope } }`. Answer `{ stored: boolean, organizations?, access? }` (see [Organizations named at sign-in](#organizations-named-at-sign-in-optional)); `access`, optional, is the person's access as `access` would answer it now. A refusal or failure fails the sign-in. |
-| `access({ user_id })` | The person's access: `{ organizations: [{ id, name, role, groups: [{ id, name, default, internal, capabilities }] }] }`. Answer `sign_in_required` when the person has to sign in again; any other refusal means the provider cannot answer.                                                                                                                                                                                                                 |
-| `members(query)`      | An Organization's people for display and email: `{ organization_id, group_id?, default_group?, acting_user_id? }`, answer `{ members: [{ user_id, subject, name, role, group? }] }`. See below.                                                                                                                                                                                                                                                              |
-| `forget({ user_id })` | Typeroll is about to remove the person's link to the identity provider (that sign-in account, or the whole Typeroll account). Drop what `signedIn` recorded; answer `{ forgotten: boolean }`. Idempotent. A refusal stops the removal.                                                                                                                                                                                                                       |
-| `navigation(query)`   | Optional. The shared navigation for a person on a page: `{ user_id, organization_id?, group_id? }`, answer `{ data, attributes?, fallback }`. See [Shared navigation](#shared-navigation-optional).                                                                                                                                                                                                                                                          |
+| Method                                                           | Input and answer                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `describe()`                                                     | `{ api: "typeroll-access-provider", version: 1, name, manage_url }`. `name` and `manage_url` (HTTPS or `null`) appear where Typeroll points people to manage members. A refusal, or another `api` or `version`, counts as no description.                                                                                                                                                                                                                    |
+| `signedIn(input)`                                                | Called once for every OpenID Connect sign-in, before the sign-in completes: `{ user_id, provider_id, subject, email, tokens: { access_token, refresh_token, access_token_expires_at, scope } }`. Answer `{ stored: boolean, organizations?, access? }` (see [Organizations named at sign-in](#organizations-named-at-sign-in-optional)); `access`, optional, is the person's access as `access` would answer it now. A refusal or failure fails the sign-in. |
+| `access({ user_id })`                                            | The person's access: `{ organizations: [{ id, name, role, groups: [{ id, name, default, internal, capabilities }] }] }`. Answer `sign_in_required` when the person has to sign in again; any other refusal means the provider cannot answer.                                                                                                                                                                                                                 |
+| `members(query)`                                                 | An Organization's people for display and email: `{ organization_id, group_id?, default_group?, acting_user_id? }`, answer `{ members: [{ user_id, subject, name, role, group? }] }`. See below.                                                                                                                                                                                                                                                              |
+| `forget({ user_id })`                                            | Typeroll is about to remove the person's link to the identity provider (that sign-in account, or the whole Typeroll account). Drop what `signedIn` recorded; answer `{ forgotten: boolean }`. Idempotent. A refusal stops the removal.                                                                                                                                                                                                                       |
+| `navigation(query)`                                              | Optional. The shared navigation for a person on a page: `{ user_id, organization_id?, group_id? }`, answer `{ data, attributes?, fallback }`. See [Shared navigation](#shared-navigation-optional).                                                                                                                                                                                                                                                          |
+| `invitations(query)`, `invite(input)`, `revokeInvitation(input)` | Optional, together. An owner invites people from Typeroll. See [Invitations from Typeroll](#invitations-from-typeroll-optional).                                                                                                                                                                                                                                                                                                                             |
 
 `user_id` is Typeroll's account id. `subject` is the identity provider's
 `sub`, and `scope` is space-separated. Typeroll keeps none of the tokens it
@@ -957,6 +958,45 @@ stay with the provider, and `access` decides who may open it.
 Only with a provider bound and only for OpenID Connect sign-ins. Leave
 `organizations` out when Typeroll has every Organization already.
 
+### Invitations from Typeroll (optional)
+
+Without this, people are invited at the provider and Typeroll links to
+`manage_url`. A provider that also takes invitations from Typeroll says so in
+`describe()` with the roles people can be invited with:
+`invitations: { roles: [{ id, name, description?, internal }] }`. `internal:
+false` is a role for someone outside the Organization, such as a client, who
+reaches only the Sites of the group they are invited to. Owners of the
+Organization then get an invitation form, and the pending invitations, on
+**Settings → Members** (the default access group) and on a Site's **People**
+page (the Site's group). Typeroll names the Sites the person will reach.
+
+- `invitations({ organization_id, group_id?, acting_user_id })` answers
+  `{ invitations, truncated? }`. Without `group_id` it is about the
+  Organization's default group.
+- `invite({ organization_id, group_id?, acting_user_id, email, role_id,
+request_id })` answers the invitation. The provider sends the mail.
+  `request_id` is a UUID for the submitted form and the same on every retry:
+  the same `request_id` with the same input answers the same invitation and
+  never mails twice.
+- `revokeInvitation({ organization_id, invitation_id, revision,
+acting_user_id })` answers the revoked invitation. `revision` is the one the
+  owner saw; refuse a changed invitation with `conflict`.
+
+An invitation is `{ id, email, role_id, group_id, state, created_at,
+expires_at, revision, email_status }` with `state` `pending`, `accepted`,
+`revoked` or `expired`, `email_status` `sent`, `failed`, `unknown` or
+`pending`, and ISO 8601 times. Refuse with `forbidden`, `invalid_request`,
+`conflict`, `limit_reached`, `not_found`, `sign_in_required` or
+`provider_unavailable`; Typeroll shows its own text for each and never the
+refusal's message.
+
+Typeroll asks `access` again before every invitation and revocation and
+refuses anyone who is not an `owner`; the provider must check the acting
+person again, since it is the authority. Typeroll stores no invitation and
+logs no address. Only the portal's signed-in pages invite: API keys, the REST
+API and MCP keep answering `access_managed_externally`. Changing a role and
+removing a person stay at the provider.
+
 ### When the provider cannot answer
 
 Typeroll fails closed: it never falls back to its own members and roles.
@@ -985,7 +1025,9 @@ switched off entirely, reading included, and answer 409
 - Site shares between Organizations: the `shares` routes of a Site. Existing
   shares no longer give access.
 
-The pages stay, without anything to change in Typeroll:
+The pages stay, with nothing to change in Typeroll except
+[invitations](#invitations-from-typeroll-optional) where the provider takes
+them:
 
 - **Settings → Members**, **Settings → Site access** and a Site's **People**
   page list the people the provider's `members` answers, for owners and
