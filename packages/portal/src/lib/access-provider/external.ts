@@ -10,10 +10,13 @@
 // AccessProviderFailure (./errors.ts), which the middleware turns into a
 // clear response.
 //
-// The kept answer is dropped everywhere it is shared (a marker replaces it)
-// when the person signs out, when Core forgets them, and when Core creates an
-// Organization of theirs from a sign-in; an answer asked for before the drop
-// is never kept after it. A sign-in whose provider answer includes the
+// The kept answer is dropped from the store (a marker replaces it) and from
+// the isolate that drops it when the person signs out, when Core forgets
+// them, and when Core creates an Organization of theirs from a sign-in; an
+// answer asked for before the drop is never kept after it, in the store or in
+// any isolate. The store document is what other isolates go by: a copy another
+// isolate already holds is not reached and may still answer there until it
+// expires, at most ACCESS_CACHE_MS after it was asked for. A sign-in whose provider answer includes the
 // person's access keeps that answer. Decisions that must hold at the time of
 // a change (`fresh`, e.g. moving a Site to another access group) ask the
 // provider again whatever is kept, and keep the new answer.
@@ -54,13 +57,24 @@ interface Known { organizations: KnownOrganization[] }
 type SiteDoc = Site & { id: string };
 
 /** The kept answer every isolate reads, or the marker of a dropped one. Expiry is checked here; `delete_at` only cleans up. */
-interface SharedAccess { value?: Known; expires_at?: number; dropped?: string; delete_at: number }
+interface SharedAccess { value?: Known; expires_at?: number; dropped?: string; dropped_at?: number; delete_at: number }
 
 const implementations = new WeakMap<AccessProviderMethods, AccessDecisions>();
 const cache = new Map<string, { expires: number; value: Known }>();
 const pending = new Map<string, Promise<Known>>();
-/** Per person, how often their answer was dropped in this isolate: an answer asked for before a drop is not kept. */
+/**
+ * Drops in this isolate, to tell whether a person's answer was dropped while it was being asked for (droppedSince):
+ * a counter that only grows, the count at each person's latest drop, and for people evicted from that map (at
+ * CACHE_LIMIT) the highest count evicted, which stands in for theirs. Nothing goes backwards, so an eviction can only
+ * make an answer look dropped, never kept.
+ */
+let dropCount = 0;
+let evictedDrop = 0;
 const drops = new Map<string, number>();
+const dropMark = (): number => dropCount;
+const droppedSince = (userId: string, mark: number): boolean => (drops.get(userId) ?? evictedDrop) > mark;
+/** A drop marker another isolate may have written within this much of an answer's start, by its clock, wins. */
+const CLOCK_SKEW_MS = 5_000;
 const peopleCache = new Map<string, { expires: number; value: OrganizationPerson[] }>();
 let description: { service: AccessProviderMethods; value: Promise<AccessProviderDescription | null> } | null = null;
 
@@ -73,6 +87,7 @@ export function _newIsolateForTests(): void {
   cache.clear();
   pending.clear();
   drops.clear();
+  evictedDrop = dropCount;
 }
 
 /** Tests: where a person's answer is kept for every isolate. */
@@ -86,6 +101,7 @@ export function _resetExternalAccessForTests(): void {
   cache.clear();
   pending.clear();
   drops.clear();
+  evictedDrop = dropCount;
   peopleCache.clear();
   description = null;
 }
@@ -98,20 +114,21 @@ export function _resetExternalAccessForTests(): void {
 export async function forgetCachedAccess(userId: string): Promise<void> {
   dropLocal(userId);
   if (!ID.test(userId)) return;
-  await replaceShared(userId, { dropped: randomUUID(), delete_at: Date.now() + DROPPED_MS });
+  const now = Date.now();
+  await replaceShared(userId, { dropped: randomUUID(), dropped_at: now, delete_at: now + DROPPED_MS });
 }
 
 /** What is kept for a person before a sign-in asks the provider (keptAccessBefore), so its answer replaces only that. */
-export interface KeptAccess { generation: number; doc: (SharedAccess & { id: string }) | null; readable: boolean }
+export interface KeptAccess { mark: number; doc: (SharedAccess & { id: string }) | null; readable: boolean }
 
 /** Read what is kept for the person, before their sign-in asks the provider. Never throws. */
 export async function keptAccessBefore(userId: string): Promise<KeptAccess> {
-  const generation = drops.get(userId) ?? 0;
-  if (!ID.test(userId)) return { generation, doc: null, readable: false };
+  const mark = dropMark();
+  if (!ID.test(userId)) return { mark, doc: null, readable: false };
   try {
-    return { generation, doc: (await readShared(userId)).doc, readable: true };
+    return { mark, doc: (await readShared(userId)).doc, readable: true };
   } catch {
-    return { generation, doc: null, readable: false };
+    return { mark, doc: null, readable: false };
   }
 }
 
@@ -130,17 +147,27 @@ export async function keepSignedInAccess(userId: string, access: unknown, askedA
     return false;
   }
   const expires = askedAt + ACCESS_CACHE_MS;
-  if ((drops.get(userId) ?? 0) !== before.generation || expires <= Date.now()) return false;
+  if (droppedSince(userId, before.mark) || expires <= Date.now()) return false;
+  // `before` is read while the provider answers, so it may already be a drop written after the sign-in asked: that
+  // drop wins (with some room for another isolate's clock).
+  const droppedAt = before.doc?.dropped_at;
+  if (typeof droppedAt === 'number' && droppedAt >= askedAt - CLOCK_SKEW_MS) return false;
   if (!await getStore().compareAndReplaceDoc(sharedPath(userId), before.doc, { value, expires_at: expires, delete_at: expires } satisfies SharedAccess)) return false;
-  if ((drops.get(userId) ?? 0) === before.generation) rememberLocal(userId, value, expires);
+  if (!droppedSince(userId, before.mark)) rememberLocal(userId, value, expires);
   return true;
 }
 
 function dropLocal(userId: string): void {
   cache.delete(userId);
   pending.delete(userId);
-  drops.set(userId, (drops.get(userId) ?? 0) + 1);
-  if (drops.size > CACHE_LIMIT) drops.delete(drops.keys().next().value!);
+  dropCount += 1;
+  drops.delete(userId);
+  drops.set(userId, dropCount);
+  if (drops.size > CACHE_LIMIT) {
+    const [oldest, count] = drops.entries().next().value!;
+    drops.delete(oldest);
+    evictedDrop = Math.max(evictedDrop, count);
+  }
 }
 
 function rememberLocal(userId: string, value: Known, expires: number): void {
@@ -199,7 +226,7 @@ function knownAccess(service: AccessProviderMethods, userId: string): Promise<Kn
 
 async function askAndKeep(service: AccessProviderMethods, userId: string, options: { fresh?: boolean } = {}): Promise<Known> {
   if (!ID.test(userId)) throw AccessProviderFailure.signInRequired();
-  const generation = drops.get(userId) ?? 0;
+  const mark = dropMark();
   let shared: Awaited<ReturnType<typeof readShared>> | null = null;
   try {
     shared = await readShared(userId);
@@ -209,23 +236,29 @@ async function askAndKeep(service: AccessProviderMethods, userId: string, option
   }
   // `fresh` asks the provider whatever is kept, and keeps the new answer like any other.
   if (!options.fresh && shared?.answer) {
-    if ((drops.get(userId) ?? 0) === generation) rememberLocal(userId, shared.answer.value, shared.answer.expires);
+    if (!droppedSince(userId, mark)) rememberLocal(userId, shared.answer.value, shared.answer.expires);
     return shared.answer.value;
   }
   const askedAt = Date.now();
   const value = await load(service, userId);
   const expires = askedAt + ACCESS_CACHE_MS;
-  // Dropped while the provider answered: this answer may predate the drop, so it is used once and not kept.
-  if ((drops.get(userId) ?? 0) !== generation || expires <= Date.now()) return value;
-  rememberLocal(userId, value, expires);
-  if (!shared) return value;
-  // Kept for every isolate only where nothing changed since it was asked for, so it never replaces a drop or a
-  // newer answer. Failing to keep it only costs a question later.
+  // Dropped here while the provider answered: this answer may predate the drop, so it is used once and not kept.
+  if (droppedSince(userId, mark) || expires <= Date.now()) return value;
+  if (!shared) {
+    // The store could not be read: keep it in this isolate only, as before the shared answer existed.
+    rememberLocal(userId, value, expires);
+    return value;
+  }
+  // Kept, for every isolate and then here, only where nothing changed since it was asked for, so it never
+  // replaces a drop or a newer answer, also one written by another isolate meanwhile. Otherwise it answers this
+  // question only. Failing to keep it only costs a question later.
+  let kept = false;
   try {
-    await getStore().compareAndReplaceDoc(sharedPath(userId), shared.doc, { value, expires_at: expires, delete_at: expires } satisfies SharedAccess);
+    kept = await getStore().compareAndReplaceDoc(sharedPath(userId), shared.doc, { value, expires_at: expires, delete_at: expires } satisfies SharedAccess);
   } catch (error) {
     console.warn(JSON.stringify({ event: 'access_answer_not_kept', error: error instanceof Error ? error.message.slice(0, 200) : 'unknown' }));
   }
+  if (kept && !droppedSince(userId, mark)) rememberLocal(userId, value, expires);
   return value;
 }
 

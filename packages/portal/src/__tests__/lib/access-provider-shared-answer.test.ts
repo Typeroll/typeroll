@@ -119,9 +119,39 @@ describe('the access answer kept for every isolate', () => {
     release();
     expect(await asking).toBe('owner');
     expect(await shared()).toEqual({ id: 'u1', dropped: 'elsewhere', delete_at: T0 + 600_000 });
-    _newIsolateForTests();
+    // Not kept in this isolate either: the next question here asks the provider again.
     answer = () => answerOf(acme('builder'));
     expect(await roleNow()).toBe('builder');
+    expect(calls).toBe(2);
+    // That answer was asked for after the drop, so it is kept, here and for every isolate.
+    expect(await roleNow()).toBe('builder');
+    _newIsolateForTests();
+    expect(await roleNow()).toBe('builder');
+    expect(calls).toBe(2);
+  });
+
+  it('never mistakes an evicted person\'s drop for no drop', async () => {
+    // With the store unreadable, this isolate's own record of drops is all that keeps the answer out.
+    const store = getStore();
+    const getDoc = store.getDoc.bind(store);
+    vi.spyOn(store, 'getDoc').mockImplementation(async (path: string) => {
+      if (path === _sharedAccessPathForTests('u1')) throw new Error('store down');
+      return getDoc(path) as never;
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let release!: () => void;
+    answer = () => new Promise(resolve => { release = () => resolve(answerOf(acme('owner'))); });
+    const asking = roleNow();
+    await vi.waitFor(() => expect(calls).toBe(1));
+    // Dropped in this isolate (the store cannot record it either).
+    await expect(forgetCachedAccess('u1')).rejects.toThrow('store down');
+    // A thousand other people's drops push u1's out of this isolate's memory of drops.
+    for (let i = 0; i < 1_001; i++) await forgetCachedAccess(`other-${i}`);
+    release();
+    expect(await asking).toBe('owner');
+    answer = () => answerOf(acme('builder'));
+    expect(await roleNow()).toBe('builder');
+    expect(calls).toBe(2);
   });
 
   it('never keeps an answer asked for before a drop in the same isolate', async () => {
@@ -184,6 +214,20 @@ describe('the answer a sign-in brings', () => {
     vi.setSystemTime(T0 + 30_001);
     expect(await roleNow()).toBe('owner');
     expect(calls).toBe(1);
+  });
+
+  it('is not kept over a drop written after the sign-in asked, even when that drop is what was read before keeping', async () => {
+    vi.setSystemTime(T0 + 2_000);
+    // Another isolate drops the answer (e.g. a sign-out) after the sign-in asked the provider at T0, before the
+    // snapshot is read.
+    await getStore().setDoc(_sharedAccessPathForTests('u1'), { dropped: 'elsewhere', dropped_at: T0 + 1_000, delete_at: T0 + 600_000 });
+    const before = await keptAccessBefore('u1');
+    expect(await keepSignedInAccess('u1', { organizations: [acme('admin')] }, T0, before)).toBe(false);
+    expect(await shared()).toMatchObject({ dropped: 'elsewhere' });
+    // A drop well before the sign-in asked is replaced.
+    vi.setSystemTime(T0 + 60_000);
+    expect(await keepSignedInAccess('u1', { organizations: [acme('admin')] }, T0 + 59_000, await keptAccessBefore('u1'))).toBe(true);
+    expect(await roleNow()).toBe('admin');
   });
 
   it('is not kept when what was kept changed meanwhile, or when it cannot be read', async () => {
