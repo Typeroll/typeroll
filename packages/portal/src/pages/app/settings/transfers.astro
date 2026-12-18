@@ -21,8 +21,8 @@ const orgId = session.orgId;
 if (!orgId) return Astro.redirect('/onboarding');
 const membership = await organizationMembership(session.userId, orgId);
 const manager = roleCanManageOrganization(membership?.role);
-// Built in, others go to the members page as before. With an external access provider that page only says
-// "Managed elsewhere", so say who can act here and where roles are managed instead.
+// Built in, others go to the members page as before. With an external access provider that page lists nobody for them,
+// so say who can act here and where roles are managed instead.
 if (!manager && !externalAccessActive()) return Astro.redirect('/app/settings/members');
 const provider = manager ? null : await accessProviderDescription();
 

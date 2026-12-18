@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+Pages that work for people whose access an external access provider decides, and two clearer publication warnings. Without a provider nothing changes, and published Sites render byte for byte as before:
+
+- **Settings → Members**, **Settings → Site access** and a Site's **People** page open in the portal with an external access provider, instead of an unstyled page. They list who has access from the provider's `members` answer, to owners and administrators only, and link to the provider for inviting people and changing roles; if the list cannot be read, the link is still there. Old invitation links (`/join/organization`, `/join/site`) explain that invitations are now sent from the provider, with a way on. The API routes answer 409 `access_managed_externally` as before, and the access provider contract is unchanged (version 1).
+
 ## 0.3.137
 
 Faster first pages after a sign-in through an external access provider. Access decisions are unchanged, and published Sites render byte for byte as before:

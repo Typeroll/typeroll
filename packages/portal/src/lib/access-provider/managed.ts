@@ -3,8 +3,10 @@
 // creating Organizations, Site shares, site members and site invitations.
 // Those records no longer decide anything, so reading or changing them here
 // would mislead. Their API routes (and MCP, which calls them) answer 409
-// `access_managed_externally`; their pages show where people are managed
-// instead. The functions that write them refuse as well, whoever calls them.
+// `access_managed_externally`; their pages (the invitation pages,
+// Members, Site access and a Site's People) render in the portal and show
+// where people are managed instead. The functions that write them refuse as
+// well, whoever calls them; a page that still calls one gets managedResponse.
 
 import { ACCESS_MANAGED_EXTERNALLY } from './errors';
 import { accessDecisions, accessProviderDescription } from './index';
@@ -20,13 +22,8 @@ const MEMBERSHIP_API_PATHS: RegExp[] = [
   /^\/api\/v1\/sites\/[^/]+\/(?:members|shares)(?:\/.*)?$/,
 ];
 
-/** Pages of Core's own people management. */
-const MEMBERSHIP_PAGE_PATHS: RegExp[] = [
-  /^\/onboarding\/?$/,
-  /^\/join\/(?:organization|site)\/?$/,
-  /^\/app\/settings\/(?:members|people)\/?$/,
-  /^\/app\/sites\/[^/]+\/settings\/people\/?$/,
-];
+/** Creating an Organization belongs to the provider. */
+const ONBOARDING_PATH = /^\/onboarding\/?$/;
 
 export const ACCESS_MANAGED_MESSAGE = 'Members, invitations and roles are managed outside Typeroll on this deployment.';
 
@@ -44,13 +41,11 @@ export function assertCoreManagesMembership(): void {
   if (!accessDecisions().managesMembership) throw new AccessManagedExternally();
 }
 
-/** The refusal for a request to Core's own people management, or null when Core manages people or the path is not one. */
+/** The refusal for an API request to Core's own people management, or null when Core manages people or the path is not one. */
 export async function membershipManagedResponse(url: URL): Promise<Response | null> {
   if (accessDecisions().managesMembership) return null;
-  const api = MEMBERSHIP_API_PATHS.some(path => path.test(url.pathname));
-  const page = !api && MEMBERSHIP_PAGE_PATHS.some(path => path.test(url.pathname));
-  if (!api && !page) return null;
-  return managedResponse(url, api);
+  if (ONBOARDING_PATH.test(url.pathname)) return managedResponse(url, false);
+  return MEMBERSHIP_API_PATHS.some(path => path.test(url.pathname)) ? managedResponse(url, true) : null;
 }
 
 export async function managedResponse(url: URL, api = url.pathname.startsWith('/api/')): Promise<Response> {
@@ -64,11 +59,19 @@ export async function managedResponse(url: URL, api = url.pathname.startsWith('/
       status: 409, headers: { ...headers, 'Content-Type': 'application/json' },
     });
   }
-  const link = manageUrl ? `<p><a href="${escapeHtml(manageUrl)}">Open ${escapeHtml(provider?.name ?? 'account management')}</a></p>` : '';
-  const body = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Managed elsewhere</title>`
-    + `<main style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem"><h1>Managed elsewhere</h1><p>${escapeHtml(message)}</p>${link}<p><a href="/app">Back to Typeroll</a></p></main></html>`;
+  const link = manageUrl ? `<a class="primary" href="${escapeHtml(manageUrl)}">Open ${escapeHtml(provider?.name ?? 'account management')}</a>` : '';
+  const body = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Managed elsewhere — Typeroll</title><style>${PAGE_CSS}</style>`
+    + `<header><a href="/" aria-label="Typeroll"><img src="/brand/typeroll-main.svg" alt="Typeroll" height="26"></a></header>`
+    + `<main><h1>Managed elsewhere</h1><p>${escapeHtml(message)}</p><p class="actions">${link}<a href="/app">Back to Typeroll</a></p></main></html>`;
   return new Response(body, { status: 409, headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8' } });
 }
+
+/** The look of the portal's public pages (MarketingLayout) for a response made outside Astro. */
+const PAGE_CSS = '*{box-sizing:border-box;margin:0}body{font:16px/1.5 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",Roboto,sans-serif;color:#1c1917;background:#fafaf9}'
+  + 'header{max-width:1280px;margin:0 auto;padding:1rem 1.5rem}header img{display:block;height:26px}'
+  + 'main{max-width:672px;margin:4rem auto;padding:1.5rem;background:#fff;border:1px solid #e7e5e4;border-radius:.75rem}@media(max-width:720px){main{margin:2rem 1.5rem}}'
+  + 'h1{font-size:1.5rem;line-height:1.2;margin-bottom:1rem}a{color:#0f172a}.actions{display:flex;flex-wrap:wrap;gap:1rem;align-items:center;margin-top:1rem}'
+  + '.primary{padding:.5rem 1rem;border-radius:.5rem;background:#0f172a;color:#fff;text-decoration:none}';
 
 function escapeHtml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

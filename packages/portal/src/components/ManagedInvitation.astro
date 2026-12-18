@@ -1,0 +1,22 @@
+---
+// An invitation link opened while an external access provider decides access.
+// Core's invitations give no access then, so the page says who sends them now
+// and offers a way on. /app sends a person without an Organization to
+// /onboarding, which has ways on of its own, so nothing leads back here.
+import { accessProviderDescription } from '../lib/access-provider';
+
+interface Props { signedIn: boolean }
+const { signedIn } = Astro.props;
+const provider = await accessProviderDescription();
+const name = provider?.name ?? 'your identity provider';
+---
+<section class="container--narrow" style="padding: 4rem 1.5rem;">
+  <div class="card stack" data-managed-invitation>
+    <h1 style="font-size: 1.5rem;">This invitation can no longer be used</h1>
+    <p>Invitations are now sent from {name}. Ask the person who invited you to give you access there.</p>
+    <div class="row" style="flex-wrap: wrap;">
+      <a class="btn" href={signedIn ? '/app' : '/login'}>{signedIn ? 'Continue to Typeroll' : 'Sign in'}</a>
+      {provider?.manage_url && <a class="btn btn--secondary" href={provider.manage_url} rel="noopener">Open {name}</a>}
+    </div>
+  </div>
+</section>

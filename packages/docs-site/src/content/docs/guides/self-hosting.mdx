@@ -970,19 +970,28 @@ Typeroll fails closed: it never falls back to its own members and roles.
 ### What Typeroll switches off
 
 With a provider bound, Typeroll's own records of people no longer decide
-anything, so showing or changing them would mislead. These are switched off
-entirely, reading included, and point to the provider's `manage_url`:
+anything, so showing or changing them would mislead. Their API routes are
+switched off entirely, reading included, and answer 409
+`access_managed_externally` with the provider's `manage_url`:
 
 - Organization members and roles, Organization invitations and creating
   Organizations: `/api/orgs/create`, `/api/orgs/invite…`,
-  `/api/orgs/<id>/members…` and `/api/v1/organization/{invites,members}…`
-  answer 409 `access_managed_externally`; the onboarding page, the join pages
-  and **Settings → Members** show **Managed elsewhere**.
+  `/api/orgs/<id>/members…` and `/api/v1/organization/{invites,members}…`.
 - Site members and site invitations: `/api/orgs/<id>/site-members…`,
   `/api/v1/organization/site-members…`, `/api/site-invites…` and the
-  `members` routes of a Site, and the Site's **People** page.
+  `members` routes of a Site.
 - Site shares between Organizations: the `shares` routes of a Site. Existing
   shares no longer give access.
+
+The pages stay, without anything to change in Typeroll:
+
+- **Settings → Members**, **Settings → Site access** and a Site's **People**
+  page list the people the provider's `members` answers, for owners and
+  administrators only, and link to `manage_url`. People who have not signed in
+  to Typeroll yet are not listed. If the provider cannot answer, the page says
+  so and keeps the link.
+- The join pages of earlier invitations say that invitations are now sent from
+  the provider.
 
 The functions that write these records refuse as well, whoever calls them.
 Records already stored are kept unchanged and decide access again if the

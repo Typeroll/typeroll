@@ -1,39 +1,55 @@
 ---
 // People of one site: site members and invitations for owners and
 // administrators of the owning organization; a site member sees their own
-// access and can leave. Same rules as /api/sites/{siteId}/members.
+// access and can leave. Same rules as /api/sites/{siteId}/members. While an
+// external access provider decides access, the same people see who has access
+// read-only, from the provider, with a link to where people are managed.
 import AppLayout from '../../../../../layouts/AppLayout.astro';
+import ManagedPeople from '../../../../../components/ManagedPeople.astro';
 import { loadSiteContext } from '../../../../../lib/access';
+import { accessProviderDescription, externalAccessActive } from '../../../../../lib/access-provider';
+import { managedSitePeople } from '../../../../../lib/access-provider/managed-people';
 import { listSiteAccess, listSiteMemberAudit } from '../../../../../lib/site-members';
 import { isSiteMemberManager, sessionSiteMemberActor } from '../../../../../lib/site-member-routes';
 import SiteMembersManager from '../../../../../components/SiteMembersManager.tsx';
+import { SITE_CAPABILITY_LABELS, SITE_ROLE_DESCRIPTIONS, SITE_ROLE_LABELS } from '@typeroll/shared';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
 const { site, owner_org_id: orgId } = ctx;
 const siteId = site.id;
-const actor = await sessionSiteMemberActor(ctx);
-const manager = actor.ok && isSiteMemberManager(actor.value);
-if (!manager && ctx.access !== 'site_member') return Astro.redirect(`/app/sites/${siteId}/settings?section=access`);
+const managed = externalAccessActive();
+const [provider, people] = managed ? await Promise.all([
+  accessProviderDescription(),
+  ctx.access === 'organization' ? managedSitePeople(orgId, site, ctx.session.userId) : { state: 'not_allowed' as const },
+]) : [null, null];
+const actor = managed ? null : await sessionSiteMemberActor(ctx);
+const manager = people ? people.state !== 'not_allowed' : !!actor?.ok && isSiteMemberManager(actor.value);
+if (!managed && !manager && ctx.access !== 'site_member') return Astro.redirect(`/app/sites/${siteId}/settings?section=access`);
 const ref = { orgId, siteId };
-const [access, audit] = manager ? await Promise.all([listSiteAccess(ref), listSiteMemberAudit(ref, { limit: 100 })]) : [null, []];
+const [access, audit] = manager && !managed ? await Promise.all([listSiteAccess(ref), listSiteMemberAudit(ref, { limit: 100 })]) : [null, []];
 ---
 <AppLayout title={`People — ${site.name}`} siteId={siteId}>
   <div class="app-header">
     <h1>People</h1>
     <p class="muted text-sm" style="max-width: 720px;">
-      {manager
+      {managed && ctx.access !== 'site_member'
+        ? <>The people who can work on <strong>{site.name}</strong>.</>
+        : manager
         ? <>Invite people to work on <strong>{site.name}</strong> without adding them to your organization. Members of the organization reach the site already.</>
         : <>You were invited to <strong>{site.name}</strong>.</>}
     </p>
   </div>
 
-  <div style="max-width: 760px;">
+  {people ? (
+    <ManagedPeople provider={provider} people={people} title="People" empty="Nobody is listed yet."
+      own={ctx.site_member ? { label: [SITE_ROLE_LABELS[ctx.site_member.role], ...ctx.site_member.capabilities.map(capability => SITE_CAPABILITY_LABELS[capability])].join(' · '), detail: SITE_ROLE_DESCRIPTIONS[ctx.site_member.role] } : undefined} />
+  ) : <div style="max-width: 760px;">
     {manager && access
       ? <SiteMembersManager client:load mode="manager" siteId={siteId} siteName={site.name} members={access.members} invites={access.invites} audit={audit} />
       : ctx.site_member && <SiteMembersManager client:load mode="member" siteId={siteId} siteName={site.name} self={{ userId: ctx.session.userId, role: ctx.site_member.role, capabilities: ctx.site_member.capabilities }} />}
-  </div>
+  </div>}
 
   <p class="text-sm muted" style="margin-top: 1.5rem;">
     <a href={`/app/sites/${siteId}/settings?section=access`}>← Back to site settings</a>
