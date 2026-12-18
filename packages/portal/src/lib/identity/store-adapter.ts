@@ -15,7 +15,15 @@
 //
 // Filters are evaluated here in full. Plain equality filters are also passed to
 // the store so it can narrow the scan; the store never decides the result alone.
+//
+// Within one auth request (withRequestReads), verification and account rows
+// already read are reused instead of read again: Better Auth looks up the same
+// sign-in state and the same account several times in one callback. The first
+// read of each lookup goes to the store, every write to the model forgets what
+// was read, and every write still commits on the stored value, so a reused row
+// can only lead to a retry, never to a write over a newer one.
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { createAdapterFactory, type CleanedWhere } from 'better-auth/adapters';
 import type { BetterAuthRateLimitStorage } from 'better-auth';
@@ -32,6 +40,15 @@ const EXPIRING_MODELS = new Set(['session', 'verification']);
 export const EXPIRED_RECORD_GRACE_MS = 24 * 60 * 60 * 1000;
 
 type Row = Record<string, unknown> & { id: string };
+
+/** Models whose lookups are reused within one request: their identifying fields never change. */
+const REUSED_MODELS = new Set(['verification', 'account']);
+const requestReads = new AsyncLocalStorage<WeakMap<ReadWriteStore, Map<string, Row[]>>>();
+
+/** Run one auth request with its own memory of the rows it read (see the header). */
+export function withRequestReads<T>(work: () => T): T {
+  return requestReads.run(new WeakMap(), work);
+}
 
 export interface StoreAdapterOptions {
   /** Resolved per operation so tests and request-scoped stores are honored. */
@@ -85,7 +102,40 @@ export function storeAdapter({ store, prefix, adapterId = 'typeroll-store' }: St
         return Number.isFinite(expires) ? { ...rest, [TTL_FIELD]: expires + EXPIRED_RECORD_GRACE_MS } : rest;
       };
 
+      /** This request's rows of `model` already read, by lookup; null outside a request or for other models. */
+      function reads(model: string): Map<string, Row[]> | null {
+        const scope = requestReads.getStore();
+        if (!scope || !REUSED_MODELS.has(getDefaultModelName(model))) return null;
+        const s = store();
+        let memory = scope.get(s);
+        if (!memory) { memory = new Map(); scope.set(s, memory); }
+        return memory;
+      }
+      const lookupKey = (model: string, where: CleanedWhere[]) => `${collection(model)}\u0000${JSON.stringify(where.map(clause =>
+        [clause.field, clause.operator ?? 'eq', clause.value, clause.connector ?? 'AND', clause.mode ?? 'sensitive']))}`;
+      const idKey = (model: string, id: string) => lookupKey(model, [idClause(id)]);
+      /** A write to `model` happened (or was refused): read it again from now on. */
+      function forget(model: string): void {
+        const memory = reads(model);
+        if (!memory) return;
+        for (const key of memory.keys()) if (key.startsWith(`${collection(model)}\u0000`)) memory.delete(key);
+      }
+
       async function rows(model: string, where: CleanedWhere[] = []): Promise<Row[]> {
+        const memory = reads(model);
+        const key = memory ? lookupKey(model, where) : '';
+        const known = memory?.get(key);
+        if (known) return known.map(row => structuredClone(row));
+        const found = await readRows(model, where);
+        if (memory) {
+          memory.set(key, found.map(row => structuredClone(row)));
+          // A row found by any lookup answers a later lookup by its id.
+          for (const row of found) memory.set(idKey(model, row.id), [structuredClone(row)]);
+        }
+        return found;
+      }
+
+      async function readRows(model: string, where: CleanedWhere[]): Promise<Row[]> {
         const s = store();
         const byId = singleIdLookup(where);
         if (byId !== undefined) {
@@ -137,9 +187,9 @@ export function storeAdapter({ store, prefix, adapterId = 'typeroll-store' }: St
           if (!current) return null;
           const next = stored(model, { ...current, ...compute(current) });
           const effects = await uniqueEffects(model, current.id, next, current);
-          if (await s.compareAndReplaceDoc(docPath(model, current.id), current, next, effects)) {
-            return { ...next, id: current.id };
-          }
+          const replaced = await s.compareAndReplaceDoc(docPath(model, current.id), current, next, effects);
+          forget(model);
+          if (replaced) return { ...next, id: current.id };
         }
         throw new Error('Identity record is changing too often; try again');
       }
@@ -151,6 +201,7 @@ export function storeAdapter({ store, prefix, adapterId = 'typeroll-store' }: St
           const next = stored(model, row);
           // A new row's unique values are almost always unclaimed: commit on that condition first, one
           // round trip fewer than reading every index beforehand. Otherwise read and decide as before.
+          forget(model);
           const unclaimed = unclaimedEffects(model, id, next);
           if (unclaimed.length && await store().compareAndReplaceDoc(docPath(model, id), null, next, unclaimed)) {
             return { ...next, id } as unknown as typeof data;
@@ -199,11 +250,13 @@ export function storeAdapter({ store, prefix, adapterId = 'typeroll-store' }: St
         async delete({ model, where }) {
           if (!where.length) return;
           const [row] = await rows(model, where);
+          forget(model);
           if (row) await store().deleteDoc(docPath(model, row.id));
         },
 
         async deleteMany({ model, where }) {
           const found = await rows(model, where);
+          forget(model);
           // Independent rows: delete a few at a time instead of one round trip after another.
           for (let offset = 0; offset < found.length; offset += DELETE_CONCURRENCY) {
             await Promise.all(found.slice(offset, offset + DELETE_CONCURRENCY).map(row => store().deleteDoc(docPath(model, row.id))));
@@ -213,7 +266,9 @@ export function storeAdapter({ store, prefix, adapterId = 'typeroll-store' }: St
 
         async consumeOne({ model, where }) {
           const s = store();
-          for (const candidate of await rows(model, where)) {
+          const candidates = await rows(model, where);
+          forget(model);
+          for (const candidate of candidates) {
             const won = await s.compareAndUpdateDoc<Row>(docPath(model, candidate.id),
               current => visible(current) && matches(current, where), { [CONSUMED]: true });
             if (!won) continue;

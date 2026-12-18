@@ -38,7 +38,7 @@ import { boundAccessProvider } from '../access-provider';
 import { closedAuthRoute, signInModeFor, type SignInMode } from './provider-only';
 import { idTokenSessionId, rememberOidcLogoutEndpoints, sealIdToken } from './oidc-logout';
 import { firebaseScryptParamsFromEnv, isFirebaseScryptHash, verifyFirebaseScrypt } from './firebase-scrypt';
-import { consumeRateLimit, storeAdapter, storeRateLimitStorage } from './store-adapter';
+import { consumeRateLimit, storeAdapter, storeRateLimitStorage, withRequestReads } from './store-adapter';
 import { reservePasswordAttempt, returnPasswordAttempt } from './password-attempts';
 import { isProductionRuntime } from '../local-e2e';
 
@@ -697,7 +697,11 @@ async function revokeDelegatedCredentials(store: () => ReadWriteStore, userId: s
 }
 
 export function createPortalAuth(config: PortalAuthConfig) {
-  return betterAuth(portalAuthOptions(config));
+  const auth = betterAuth(portalAuthOptions(config));
+  const handler = auth.handler;
+  // Each request may reuse the rows it read itself (withRequestReads, store-adapter.ts).
+  auth.handler = (request: Request) => withRequestReads(() => handler(request));
+  return auth;
 }
 
 export type PortalAuth = ReturnType<typeof createPortalAuth>;
