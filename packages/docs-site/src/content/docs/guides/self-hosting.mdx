@@ -1005,7 +1005,8 @@ Typeroll fails closed: it never falls back to its own members and roles.
   `access_sign_in_required`; pages send the person to sign in again.
 - Anything else, including a thrown error or a malformed answer: API requests
   answer 503 `access_provider_unavailable` with `Retry-After: 5`; pages show
-  **Try again in a moment**. Nothing was done.
+  **Try again in a moment**, with **Try again** and **Sign out**. Nothing was
+  done, and the page does not retry by itself.
 - A failed `signedIn` sends the person back to the sign-in page with
   `access_provider_unavailable`, without a session.
 
@@ -1037,6 +1038,8 @@ them:
 - The onboarding page tells a signed-in person without an Organization to ask
   an administrator for access in the provider. With `OIDC_SIGNIN_SIGNUP` on it
   also offers **Create a Typeroll account**, the provider's sign-up page.
+- A Site's **Sharing** page links to its **People** page, and **Site
+  settings → Access & AI** no longer offers sharing.
 - The join pages of earlier invitations say that invitations are now sent from
   the provider.
 

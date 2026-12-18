@@ -1,6 +1,11 @@
 ---
+// Sharing a site with other organizations. While an external access provider
+// decides access, shares give none and their API answers 409
+// (lib/access-provider/managed.ts): the page shows no controls and reads no
+// shares, and points to the Site's People page.
 import AppLayout from '../../../../../layouts/AppLayout.astro';
 import { loadSiteContext } from '../../../../../lib/access';
+import { accessProviderDescription, externalAccessActive } from '../../../../../lib/access-provider';
 import { listSharesForSite, sharesVisibleTo } from '../../../../../lib/shares';
 import SharingManager from '../../../../../components/SharingManager.tsx';
 
@@ -12,19 +17,27 @@ const siteId = site.id;
 // Only admins (owner-org users or admin-shared users) can manage shares.
 if (permission !== 'admin') return Astro.redirect(`/app/sites/${siteId}/settings`);
 
+const managed = externalAccessActive();
+if (managed) Astro.response.headers.set('Cache-Control', 'no-store');
+const providerName = managed ? (await accessProviderDescription())?.name ?? 'your identity provider' : '';
 // An admin share sees its own share, never the owner's other shares.
-const shares = sharesVisibleTo(ctx, await listSharesForSite(orgId, siteId));
+const shares = managed ? [] : sharesVisibleTo(ctx, await listSharesForSite(orgId, siteId));
 ---
 <AppLayout title={`Sharing — ${site.name}`} siteId={siteId}>
   <div class="app-header">
     <h1>Sharing</h1>
-    <p class="muted text-sm" style="max-width: 720px;">
+    {!managed && <p class="muted text-sm" style="max-width: 720px;">
       Grant other organizations read, write, or admin access to <strong>{site.name}</strong> without adding their users to your organization.
-    </p>
+    </p>}
   </div>
 
   <div style="max-width: 760px;">
-    <SharingManager client:load siteId={siteId} initialShares={shares} />
+    {managed ? (
+      <section class="card stack" data-managed-sharing>
+        <p>Sites are not shared between organizations here. Who can work on <strong>{site.name}</strong> is decided in {providerName}.</p>
+        <p><a class="btn" href={`/app/sites/${siteId}/settings/people`}>See people</a></p>
+      </section>
+    ) : <SharingManager client:load siteId={siteId} initialShares={shares} />}
   </div>
 
   <p class="text-sm muted" style="margin-top: 1.5rem;">

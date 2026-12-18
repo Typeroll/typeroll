@@ -118,4 +118,34 @@ describe('the pages', () => {
     expect(component).toContain('Invitations are now sent from {name}.');
     expect(component).toContain("signedIn ? '/app' : '/login'");
   });
+
+  it('offer no sharing between Organizations: the page points to the Site’s people, and nothing links to it', () => {
+    const sharing = read('pages/app/sites/[siteId]/settings/sharing.astro');
+    expect(sharing).toContain('const shares = managed ? [] :');
+    const [managed, core] = sharing.slice(sharing.indexOf('{managed ? (')).split(') : <SharingManager');
+    expect(core).toBeDefined();
+    expect(managed).toContain('/settings/people`}>See people</a>');
+    expect(managed).not.toMatch(/<(?:form|button|select|input)|client:/);
+    const settings = read('pages/app/sites/[siteId]/settings.astro');
+    const link = settings.indexOf('/settings/sharing`}');
+    expect(settings.slice(settings.lastIndexOf('{!siteMember', link), link)).toContain('{!siteMember && !externalAccessActive() && ');
+  });
+
+  // Every control that calls a switched-off route (MEMBERSHIP_API_PATHS) and the pages that show it.
+  it('show no control of Core’s own people management', () => {
+    for (const [file, control] of [
+      ['pages/app/settings/members.astro', /people \? \([\s\S]*\) : <OrganizationMembers/],
+      ['pages/app/sites/[siteId]/settings/people.astro', /people \? \([\s\S]*\) : <div[\s\S]*<SiteMembersManager/],
+      ['pages/app/sites/[siteId]/settings/sharing.astro', /managed \? \([\s\S]*\) : <SharingManager/],
+      ['pages/onboarding.astro', /managed \? \([\s\S]*\) : \([\s\S]*<OnboardingForm/],
+      ['pages/join/organization.astro', /managed \? <ManagedInvitation[\s\S]*<OrganizationInviteAccept/],
+      ['pages/join/site.astro', /managed \? <ManagedInvitation[\s\S]*<SiteInviteAccept/],
+    ] as const) expect(read(file), file).toMatch(control);
+    const pages = Object.keys(import.meta.glob('../../{pages,layouts,components}/**/*.{astro,tsx}'));
+    const using = pages.filter(file => /<(?:OrganizationMembers|SiteMembersManager|SharingManager|OnboardingForm|OrganizationInviteAccept|SiteInviteAccept)\b/.test(read(file.replace('../../', ''))));
+    expect(using.map(file => file.replace('../../', '')).sort()).toEqual([
+      'pages/app/settings/members.astro', 'pages/app/sites/[siteId]/settings/people.astro', 'pages/app/sites/[siteId]/settings/sharing.astro',
+      'pages/join/organization.astro', 'pages/join/site.astro', 'pages/onboarding.astro',
+    ]);
+  });
 });

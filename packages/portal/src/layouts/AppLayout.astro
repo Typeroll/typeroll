@@ -1,5 +1,5 @@
 ---
-import { accessDecisions } from '../lib/access-provider';
+import { accessDecisions, externalAccessActive } from '../lib/access-provider';
 import { pageNavigation } from '../lib/access-provider/navigation';
 import '../styles/global.css';
 import { readOrganizationAccess } from '../lib/organization-access';
@@ -259,7 +259,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
             </button>
           </div>
 
-          {!siteOnly && <OrganizationSwitcher client:load organizations={organizations} currentOrgId={session.orgId!} />}
+          {!siteOnly && <OrganizationSwitcher client:load organizations={organizations} currentOrgId={session.orgId!} managed={externalAccessActive()} />}
           <SiteSwitcher client:load sites={sites} currentSiteId={siteId} />
           {siteId && activeSiteMember && activeContext?.site_member && (
             <div class={`shared-badge shared-badge--${activePermission}`} title="You were invited to this site. The organization that owns it decides who has access.">
@@ -360,7 +360,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
             </a>}
             {siteOnly && <a href="/onboarding?add=1" class="app-sidebar__link">
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="Plus" /></span>
-              <span>Create an organization</span>
+              <span>{externalAccessActive() ? 'Join an organization' : 'Create an organization'}</span>
             </a>}
 
           </div>

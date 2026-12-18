@@ -504,6 +504,7 @@ describe('failure responses', () => {
     expect(signIn.headers.get('Location')).toBe('/login?error=access_sign_in_required&next=%2Fapp%2Fsites%2Fx%3Ftab%3D1');
     const page = accessProviderFailureResponse(AccessProviderFailure.unavailable(), new URL('https://portal.example.test/app'));
     expect(page.status).toBe(503);
+    expect(page.headers.get('Cache-Control')).toBe('no-store');
     expect(await page.text()).toContain('Try again in a moment');
   });
 });

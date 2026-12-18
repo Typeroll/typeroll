@@ -33,6 +33,7 @@ import { listOrganizations } from '../../lib/organization-session';
 import { hasSiteMemberships, listSiteMemberships } from '../../lib/site-member-access';
 import { signClientId } from '../../lib/mcp-tokens';
 import { onRequest } from '../../middleware';
+import { POST as logout } from '../../pages/api/auth/logout';
 import { GET as authorize } from '../../pages/api/mcp/oauth/authorize';
 import { POST as approve } from '../../pages/api/mcp/oauth/complete';
 import { POST as exchange } from '../../pages/api/mcp/oauth/token';
@@ -325,5 +326,15 @@ describe('an external member (read and write) of a group with one Site', () => {
     expect(await visit(client, `/app/sites/${SITE}`)).toBeNull();
     expect(await load(client, SITE)).toMatchObject({ access: 'site_member', permission: 'write' });
     expect(accessDecisions().managesMembership).toBe(false);
+  });
+
+  it('can sign out while the provider cannot answer', async () => {
+    const client = await signIn(CLIENT_EMAIL, asClient);
+    _resetExternalAccessForTests();
+    vi.mocked(service.access).mockClear().mockRejectedValue(new Error('down'));
+    const signedOut = await call(client, logout as Handler, '/api/auth/logout', {}, { method: 'POST' });
+    expect([302, 303]).toContain(signedOut.status);
+    expect(service.access).not.toHaveBeenCalled();
+    expect(await getSession(client.cookies)).toBeNull();
   });
 });
