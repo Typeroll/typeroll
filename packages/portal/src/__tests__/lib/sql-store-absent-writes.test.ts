@@ -18,10 +18,8 @@ describe('SqlStore writes that expect absent documents', () => {
   it('creates an absent document in one commit, without reading it first', async () => {
     const { store, calls } = countingStore();
     expect(await store.compareAndReplaceDoc('things/a', null, { n: 1 })).toBe(true);
-    expect(await store.createDocIfMissing('things/b', { n: 2 })).toBe(true);
-    expect(calls).toEqual(['commit', 'commit']);
+    expect(calls).toEqual(['commit']);
     expect(await store.getDoc('things/a')).toEqual({ id: 'a', n: 1 });
-    expect(await store.getDoc('things/b')).toEqual({ id: 'b', n: 2 });
   });
 
   it('answers false for an existing document from the failed condition, and changes nothing', async () => {
@@ -29,9 +27,18 @@ describe('SqlStore writes that expect absent documents', () => {
     await store.setDoc('things/a', { n: 1 });
     calls.length = 0;
     expect(await store.compareAndReplaceDoc('things/a', null, { n: 2 })).toBe(false);
-    expect(await store.createDocIfMissing('things/a', { n: 3 })).toBe(false);
-    expect(calls).toEqual(['commit', 'commit']);
+    expect(calls).toEqual(['commit']);
     expect(await store.getDoc('things/a')).toEqual({ id: 'a', n: 1 });
+  });
+
+  it('still reads first to ensure a document exists, which it usually does', async () => {
+    const { store, calls } = countingStore();
+    await store.setDoc('things/a', { n: 1 });
+    calls.length = 0;
+    expect(await store.createDocIfMissing('things/a', { n: 3 })).toBe(false);
+    expect(calls).toEqual(['getMany']);
+    expect(await store.createDocIfMissing('things/b', { n: 2 })).toBe(true);
+    expect(await store.getDoc('things/b')).toEqual({ id: 'b', n: 2 });
   });
 
   it('decides from what is stored when another document of the write exists', async () => {

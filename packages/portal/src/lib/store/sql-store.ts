@@ -199,7 +199,8 @@ export class SqlStore implements ReadWriteStore {
       const { writes, index } = this.indexFor(path, null, after);
       return { writes: [{ path, op: 'set', data: after }, ...writes], index, result: true };
     };
-    return await this.whenAbsent([path], decide, false) ?? this.optimistic([path], decide);
+    // Usually an "ensure it exists" of a document that does: read first, as before.
+    return this.optimistic([path], decide);
   }
 
   async updateDoc(path: string, data: Record<string, any>): Promise<void> {
