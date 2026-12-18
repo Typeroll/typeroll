@@ -10,13 +10,16 @@
 // person works in that this deployment does not have yet; Core creates them
 // (./organizations.ts) before the sign-in completes, but only when the
 // provider decides access (mode `enforce`): in the mode `link` Core's own
-// Organizations and members still decide, so they are left alone.
+// Organizations and members still decide, so they are left alone. The answer
+// may also carry the person's access (AccessSignedIn.access), which Core
+// keeps as if it had asked `access` (./external.ts), so the first page after
+// the sign-in does not ask the provider again.
 
 import { APIError } from 'better-auth/api';
 import { decryptOAuthToken } from 'better-auth/oauth2';
 import { decodeJwt } from 'jose';
-import { accessProviderMode, linkedAccessProvider } from './index';
-import { externalAccess, forgetCachedAccess, logSlowAccessProviderCall } from './external';
+import { accessProviderMode, boundAccessProvider, linkedAccessProvider } from './index';
+import { externalAccess, forgetCachedAccess, keepSignedInAccess, keptAccessBefore, logSlowAccessProviderCall } from './external';
 import { ensureProviderOrganizations } from './organizations';
 
 export const ACCESS_PROVIDER_SIGN_IN_FAILED = 'access_provider_unavailable';
@@ -66,6 +69,8 @@ export async function handOverProviderSignIn(oidcProviderId: string | undefined,
     : typeof account.accessTokenExpiresAt === 'string' ? account.accessTokenExpiresAt : null;
   let result: Awaited<ReturnType<typeof service.signedIn>>;
   const started = Date.now();
+  // What is kept of the person's access now, read while the provider answers: its answer may replace only that.
+  const keptBefore = accessProviderMode() === 'enforce' ? keptAccessBefore(userId) : null;
   try {
     result = await service.signedIn({
       user_id: userId,
@@ -89,20 +94,35 @@ export async function handOverProviderSignIn(oidcProviderId: string | undefined,
     console.error(JSON.stringify({ event: 'access_provider_sign_in_refused', code: result?.ok === false ? String(result.error?.code).slice(0, 80) : 'invalid_response' }));
     throw failed('Your access cannot be set up right now. Try signing in again in a moment.');
   }
-  const organizations = (result.value as { organizations?: unknown } | undefined)?.organizations;
-  if (organizations === undefined) return;
-  if (accessProviderMode() !== 'enforce') {
+  const { organizations, access } = (result.value ?? {}) as { organizations?: unknown; access?: unknown };
+  if (!keptBefore) {
     // Linking only: Core's own records decide, and an Organization created here now would have no members.
-    console.warn(JSON.stringify({ event: 'access_provider_organizations_ignored', reason: 'link_mode', user_id: userId }));
+    if (organizations !== undefined) console.warn(JSON.stringify({ event: 'access_provider_organizations_ignored', reason: 'link_mode', user_id: userId }));
     return;
   }
-  try {
-    const outcome = await ensureProviderOrganizations(oidcProviderId, userId, organizations);
-    if (outcome.created.length) forgetCachedAccess(userId);
-  } catch (error) {
-    console.error(JSON.stringify({ event: 'access_provider_organization_failed', error: error instanceof Error ? error.message.slice(0, 300) : 'unknown' }));
-    throw failed('Your access cannot be set up right now. Try signing in again in a moment.');
+  let created = false;
+  if (organizations !== undefined) {
+    try {
+      created = (await ensureProviderOrganizations(oidcProviderId, userId, organizations)).created.length > 0;
+    } catch (error) {
+      console.error(JSON.stringify({ event: 'access_provider_organization_failed', error: error instanceof Error ? error.message.slice(0, 300) : 'unknown' }));
+      throw failed('Your access cannot be set up right now. Try signing in again in a moment.');
+    }
   }
+  // The provider's answer to `access` as of this sign-in, taken after the Organizations it names exist here, so
+  // the first page does not ask again. Without one (an older provider), or when it cannot be kept, an
+  // Organization created now drops what was kept, so the next question asks the provider. Keeping is a shortcut:
+  // a store that fails it does not fail the sign-in.
+  let kept = false;
+  try {
+    kept = access !== undefined && await keepSignedInAccess(userId, access, started, await keptBefore);
+  } catch (error) {
+    console.warn(JSON.stringify({ event: 'access_answer_not_kept', error: error instanceof Error ? error.message.slice(0, 300) : 'unknown' }));
+  }
+  if (kept || !created) return;
+  await forgetCachedAccess(userId).catch(error => {
+    console.error(JSON.stringify({ event: 'access_answer_not_dropped', error: error instanceof Error ? error.message.slice(0, 300) : 'unknown' }));
+  });
 }
 
 /**
@@ -123,6 +143,18 @@ export async function forgetProviderPerson(oidcProviderId: string | undefined, r
   } catch {
     throw failed('This account cannot be changed right now. Try again in a moment.');
   }
+}
+
+/**
+ * The person's session ended (sign-out, revocation, expiry): drop their kept access answer, so their next sign-in
+ * and its first pages ask the deciding provider. Nothing happens without one. A store that cannot record it
+ * does not stop the sign-out; the answer then expires on its own (ACCESS_CACHE_MS).
+ */
+export async function forgetProviderAccess(userId: unknown): Promise<void> {
+  if (typeof userId !== 'string' || !boundAccessProvider()) return;
+  await forgetCachedAccess(userId).catch(error => {
+    console.error(JSON.stringify({ event: 'access_answer_not_dropped', error: error instanceof Error ? error.message.slice(0, 300) : 'unknown' }));
+  });
 }
 
 function safeClaims(idToken: string): Record<string, unknown> | null {

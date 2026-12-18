@@ -32,6 +32,17 @@ const SNAPSHOT_ATTEMPTS = 5;
 const asValue = (doc: StoredDoc | null) => doc ? { id: doc.id, ...doc.data } : null;
 const condition = (path: string, doc: StoredDoc | null): Precondition => ({ path, revision: doc?.revision ?? null });
 
+type Decide<T> = (docs: Array<StoredDoc | null>) => { writes: Write[]; index: IndexWrite[]; result: T } | { result: T; writes?: undefined };
+
+function decideChecked<T>(paths: string[], docs: Array<StoredDoc | null>, decide: Decide<T>): ReturnType<Decide<T>> {
+  try { return decide(docs); }
+  catch (error) {
+    // Circular input overflows the recursive clean-up before validation can name it.
+    if (error instanceof RangeError) throw new StorageDocumentError('storage_document_invalid', 'The document contains circular or invalid data. No content was saved.', paths[0]);
+    throw error;
+  }
+}
+
 class ConflictError extends Error {
   constructor(path: string) { super(`Too many concurrent updates to ${path}; retry this operation`); this.name = 'StoreConflictError'; }
 }
@@ -110,16 +121,10 @@ export class SqlStore implements ReadWriteStore {
   }
 
   /** Read, decide, commit; repeat on conflict. `decide` returns null to commit nothing. */
-  private async optimistic<T>(paths: string[], decide: (docs: Array<StoredDoc | null>) => { writes: Write[]; index: IndexWrite[]; result: T } | { result: T; writes?: undefined }): Promise<T> {
+  private async optimistic<T>(paths: string[], decide: Decide<T>): Promise<T> {
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       const docs = await this.transport.getMany(paths);
-      let decision: ReturnType<typeof decide>;
-      try { decision = decide(docs); }
-      catch (error) {
-        // Circular input overflows the recursive clean-up before validation can name it.
-        if (error instanceof RangeError) throw new StorageDocumentError('storage_document_invalid', 'The document contains circular or invalid data. No content was saved.', paths[0]);
-        throw error;
-      }
+      const decision = decideChecked(paths, docs, decide);
       if (!decision.writes) return decision.result;
       for (const write of decision.writes) if (write.op !== 'delete') assertStorableDocument(write.path, write.data);
       const committed = await this.transport.commit(paths.map((path, i) => condition(path, docs[i])), decision.writes);
@@ -129,6 +134,25 @@ export class SqlStore implements ReadWriteStore {
       }
     }
     throw new ConflictError(paths[0]!);
+  }
+
+  /**
+   * One round trip for a write that expects every document in `paths` to be absent (a new session, a new
+   * rate-limit window, an unclaimed unique value): decide as if none existed and commit on exactly that
+   * condition. A successful commit is the decision a read would have led to, because the condition held. When
+   * `paths[0]` exists, `existing` is the answer if given; any other failed condition, or a guess that commits
+   * nothing, returns undefined and the caller reads and decides as usual.
+   */
+  private async whenAbsent<T>(paths: string[], decide: Decide<T>, existing?: T): Promise<T | undefined> {
+    const decision = decideChecked(paths, paths.map(() => null), decide);
+    if (!decision.writes) return undefined;
+    for (const write of decision.writes) if (write.op !== 'delete') assertStorableDocument(write.path, write.data);
+    const committed = await this.transport.commit(paths.map(path => condition(path, null)), decision.writes);
+    if (committed.ok) {
+      if (decision.index.length) await notifyScheduledWrites(decision.index);
+      return decision.result;
+    }
+    return committed.conflict === paths[0] ? existing : undefined;
   }
 
   /**
@@ -169,12 +193,14 @@ export class SqlStore implements ReadWriteStore {
   }
 
   async createDocIfMissing(path: string, data: Record<string, any>): Promise<boolean> {
-    return this.optimistic([path], ([before]) => {
+    const decide: Decide<boolean> = ([before]) => {
       if (before) return { result: false };
       const after = clean(data);
       const { writes, index } = this.indexFor(path, null, after);
       return { writes: [{ path, op: 'set', data: after }, ...writes], index, result: true };
-    });
+    };
+    // Usually an "ensure it exists" of a document that does: read first, as before.
+    return this.optimistic([path], decide);
   }
 
   async updateDoc(path: string, data: Record<string, any>): Promise<void> {
@@ -225,7 +251,7 @@ export class SqlStore implements ReadWriteStore {
 
   async compareAndReplaceDoc(path: string, expected: Record<string, any> | null, data: Record<string, any>, effects: ConditionalEffect[] = []): Promise<boolean> {
     const paths = [...new Set([path, ...effects.map(effect => effect.path)])];
-    return this.optimistic(paths, docs => {
+    const decide: Decide<boolean> = docs => {
       const byPath = new Map(paths.map((item, i) => [item, docs[i]!]));
       if (!deepEqual(asValue(byPath.get(path) ?? null), clean(expected))) return { result: false };
       if (effects.some(effect => Object.hasOwn(effect, 'expected') && !deepEqual(asValue(byPath.get(effect.path) ?? null), clean(effect.expected)))) return { result: false };
@@ -247,7 +273,13 @@ export class SqlStore implements ReadWriteStore {
       const indexWrites = new Map(index.map(item => [item.path, item]));
       writes.push(...[...indexWrites.values()].map(item => item.data ? { path: item.path, op: 'set' as const, data: item.data } : { path: item.path, op: 'delete' as const }));
       return { writes, index: [...indexWrites.values()], result: true };
-    });
+    };
+    // Expecting no document: an existing one is the answer (false) without reading it.
+    if (expected === null) {
+      const created = await this.whenAbsent(paths, decide, false);
+      if (created !== undefined) return created;
+    }
+    return this.optimistic(paths, decide);
   }
 
   async compareAndUpdateDoc<T = unknown>(path: string, check: (current: T & { id: string }) => boolean, data: Record<string, any>): Promise<(T & { id: string }) | null> {
