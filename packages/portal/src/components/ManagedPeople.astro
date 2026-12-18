@@ -1,7 +1,9 @@
 ---
 // The body of a people page while an external access provider decides access:
 // where people are managed, and who has access when the viewer may see it.
-// Read-only; see lib/access-provider/managed-people.ts.
+// Read-only; see lib/access-provider/managed-people.ts. Where the provider
+// takes invitations from Core, an owner's page puts them in the slot
+// (AccessInvitations.tsx) and only roles and removals are left to the provider.
 import type { AccessProviderDescription } from '../lib/access-provider/contract';
 import type { ManagedPeople } from '../lib/access-provider/managed-people';
 
@@ -14,8 +16,12 @@ interface Props {
   empty: string;
   /** The viewer's own access, for someone who may not see the list. */
   own?: { label: string; detail?: string };
+  /** The provider takes invitations from Core, so only roles and removals are managed there. */
+  invitations?: boolean;
+  /** Who invites, or where, for a page without the invitation form. */
+  inviting?: string;
 }
-const { provider, people, title, empty, own } = Astro.props;
+const { provider, people, title, empty, own, invitations = false, inviting } = Astro.props;
 const name = provider?.name ?? 'your identity provider';
 const manager = people.state !== 'not_allowed';
 ---
@@ -26,15 +32,17 @@ const manager = people.state !== 'not_allowed';
       <p><strong>{own.label}</strong>{own.detail && <span class="muted"> {own.detail}</span>}</p>
     </section>
   )}
-  <section class="card stack">
-    <p>
-      People are invited and given roles in {name}.
-      {!manager && ' Ask an owner or administrator to change your access.'}
-    </p>
-    {provider?.manage_url && (
-      <p><a class:list={['btn', !manager && 'btn--secondary']} href={provider.manage_url} rel="noopener">{manager ? `Manage members in ${name}` : `Open ${name}`}</a></p>
-    )}
-  </section>
+  {!invitations && (
+    <section class="card stack">
+      <p>
+        People are invited and given roles in {name}.
+        {!manager && ' Ask an owner or administrator to change your access.'}
+      </p>
+      {provider?.manage_url && (
+        <p><a class:list={['btn', !manager && 'btn--secondary']} href={provider.manage_url} rel="noopener">{manager ? `Manage members in ${name}` : `Open ${name}`}</a></p>
+      )}
+    </section>
+  )}
   {manager && (
     <section class="card stack" aria-labelledby="managed-people-title">
       <h2 id="managed-people-title">{title}{people.state === 'listed' && people.people.length > 0 && <span class="muted"> ({people.people.length})</span>}</h2>
@@ -62,6 +70,16 @@ const manager = people.state !== 'not_allowed';
         </ul>
       )}
       {people.state === 'listed' && <p class="muted text-sm">People who have not signed in to Typeroll yet are not listed.</p>}
+    </section>
+  )}
+  <slot />
+  {invitations && (
+    <section class="card stack">
+      {inviting && <p>{inviting}</p>}
+      {!manager && <p>Ask an owner or administrator to change your access.</p>}
+      {manager && (provider?.manage_url
+        ? <p><a class="btn btn--secondary" href={provider.manage_url} rel="noopener">Change roles or remove people in {name}</a></p>
+        : <p>Roles are changed and people removed in {name}.</p>)}
     </section>
   )}
 </div>

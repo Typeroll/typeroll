@@ -1,8 +1,10 @@
 ---
 import AppLayout from '../../../layouts/AppLayout.astro';
 import OrganizationMembers from '../../../components/OrganizationMembers.tsx';
+import AccessInvitations from '../../../components/AccessInvitations.tsx';
 import ManagedPeople from '../../../components/ManagedPeople.astro';
 import { accessProviderDescription, externalAccessActive } from '../../../lib/access-provider';
+import { invitationReach, invitationRoles } from '../../../lib/access-provider/invitations';
 import { managedOrganizationMembers } from '../../../lib/access-provider/managed-people';
 import { getSession } from '../../../lib/auth';
 import { organizationMembership } from '../../../lib/organization-session';
@@ -12,7 +14,8 @@ import { roleCanManageOrganization, ROLE_DESCRIPTIONS, ROLE_LABELS } from '@type
 // roles, remove members and invite people with a role; everyone else sees
 // their own role. The members and invite APIs enforce the same rule. While an
 // external access provider decides access, the same people see the same list
-// read-only, from the provider, with a link to where people are managed.
+// read-only, from the provider, with a link to where people are managed; an
+// owner also invites people here when the provider takes invitations.
 const session = await getSession(Astro.cookies);
 if (!session) return Astro.redirect('/login');
 const orgId = session.orgId;
@@ -22,6 +25,8 @@ const canManage = roleCanManageOrganization(membership?.role);
 const managed = externalAccessActive();
 if (managed) Astro.response.headers.set('Cache-Control', 'no-store');
 const [provider, people] = managed ? await Promise.all([accessProviderDescription(), managedOrganizationMembers(orgId, session.userId)]) : [null, null];
+const roles = managed ? await invitationRoles() : null;
+const invite = roles && membership?.role === 'owner' ? await invitationReach(session.userId, orgId, null) : null;
 ---
 <AppLayout title="Members">
   <div class="app-header">
@@ -34,6 +39,9 @@ const [provider, people] = managed ? await Promise.all([accessProviderDescriptio
   </div>
   {people ? (
     <ManagedPeople provider={provider} people={people} title="People" empty="Nobody is listed yet."
-      own={!canManage && membership ? { label: ROLE_LABELS[membership.role], detail: ROLE_DESCRIPTIONS[membership.role] } : undefined} />
+      invitations={!!roles} inviting={roles && !invite ? 'An owner of the organization invites people here.' : undefined}
+      own={!canManage && membership ? { label: ROLE_LABELS[membership.role], detail: ROLE_DESCRIPTIONS[membership.role] } : undefined}>
+      {roles && invite && <AccessInvitations client:load orgId={orgId} organizationName={membership?.name ?? 'the organization'} group={invite.target.group} reach={invite.reach} roles={roles} providerName={provider?.name ?? 'your identity provider'} />}
+    </ManagedPeople>
   ) : <OrganizationMembers client:load orgId={orgId} organizationName={membership?.name} currentUserId={session.userId} currentRole={membership?.role} canManage={canManage} />}
 </AppLayout>
