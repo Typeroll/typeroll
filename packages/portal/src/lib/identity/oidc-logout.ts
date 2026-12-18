@@ -262,12 +262,15 @@ async function claimLogoutToken(store: () => ReadWriteStore, issuer: string, jti
 }
 
 type AuthContext = Awaited<PortalAuth['$context']>;
-type SessionRow = { token: string; userId: string; signInProvider?: string | null };
+type SessionRow = { token: string; userId: string; signInProvider?: string | null; oidcSid?: string | null };
 
 /**
  * End the sessions a logout token names. With `sid`: the sessions that began in that provider session (and
- * belong to `sub`'s person, when it names one). With `sub` alone, or a `sid` no session recorded: every
- * session of the person whose provider account is `sub`.
+ * belong to `sub`'s person, when it names one). With `sub` alone: every session of the person whose provider
+ * account is `sub`. With a `sid` no session recorded and `sub`: only that person's sessions that recorded no
+ * provider session, since any of them may have begun in it. A session that recorded another provider session
+ * stays: signing out in one browser starts at Typeroll, which deletes that browser's session before the
+ * provider's logout token names it, so the person's other devices are not signed out.
  */
 export async function endProviderSessions(context: AuthContext, providerId: string, { sub, sid }: Pick<LogoutClaims, 'sub' | 'sid'>): Promise<void> {
   const userId = sub ? (await context.internalAdapter.findAccountByKey({ providerId, accountId: sub }))?.userId ?? null : null;
@@ -275,6 +278,11 @@ export async function endProviderSessions(context: AuthContext, providerId: stri
     const rows = await context.adapter.findMany<SessionRow>({ model: 'session', where: [{ field: 'oidcSid', value: sid }] });
     const tokens = rows.filter(row => row.signInProvider === providerId && (!sub || row.userId === userId)).map(row => row.token);
     if (tokens.length) return context.internalAdapter.deleteSessions(tokens);
+    if (!userId) return;
+    const unrecorded = (await context.adapter.findMany<SessionRow>({ model: 'session', where: [{ field: 'userId', value: userId }] }))
+      .filter(row => !row.oidcSid && (!row.signInProvider || row.signInProvider === providerId)).map(row => row.token);
+    if (unrecorded.length) await context.internalAdapter.deleteSessions(unrecorded);
+    return;
   }
   if (userId) await context.internalAdapter.deleteUserSessions(userId);
 }

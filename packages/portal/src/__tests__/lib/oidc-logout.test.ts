@@ -178,6 +178,18 @@ describe('back-channel logout', () => {
     expect(await sessionUser(browser)).toBeNull();
   });
 
+  it('keeps the person\'s other provider sessions when the session a sid names already signed out here', async () => {
+    const auth = portalAuth();
+    const leaving = await providerSignIn(auth, ADA, 'op-leaving');
+    const staying = await providerSignIn(auth, ADA, 'op-staying');
+    // Signing out at Typeroll deletes this browser's session first; the provider then names its sid.
+    const ended = (await sessions()).find(session => session.oidcSid === 'op-leaving')!;
+    await store.deleteDoc(`auth_session/${ended.id}`);
+    expect(await sessionUser(leaving)).toBeNull();
+    expect((await receive(auth, form(provider.logoutToken({ sub: ADA.sub, sid: 'op-leaving' })))).status).toBe(200);
+    expect(await sessionUser(staying)).toMatchObject({ email: ADA.email });
+  });
+
   it('refuses a token that is not a valid logout token from the provider, and ends nothing', async () => {
     const auth = portalAuth();
     const browser = await providerSignIn(auth, ADA, 'op-1');
