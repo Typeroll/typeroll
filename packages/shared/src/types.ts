@@ -203,8 +203,10 @@ export interface Site {
   /**
    * The access group of an external access provider that this Site belongs
    * to (portal lib/access-provider). Unset means the Organization's default
-   * group. Written when a Site is created while a provider is in effect;
-   * Core's built-in access ignores it.
+   * group. Written when a Site is created while a provider is in effect (or
+   * in a group the creator chose) and when it is moved to another group
+   * (portal lib/access-provider/site-groups.ts); Core's built-in access
+   * ignores it.
    */
   access_group?: string;
   /** GitHub repository with the generated source, chosen at the first Git publication; older sites keep their hash name. */

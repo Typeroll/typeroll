@@ -30,8 +30,8 @@ export type SiteWorkflowRequest =
 
 /** Every field each public create-with-workflow route accepts. */
 export const SITE_WORKFLOW_FIELDS = {
-  migration: ['name', 'id', 'language', 'wp_url', 'helper_api_key'],
-  site_planning: ['name', 'id', 'language', 'business_description'],
+  migration: ['name', 'id', 'language', 'wp_url', 'helper_api_key', 'access_group'],
+  site_planning: ['name', 'id', 'language', 'business_description', 'access_group'],
 } as const;
 
 /** Validate the fields the "New site" forms ask for. */

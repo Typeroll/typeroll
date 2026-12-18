@@ -3,7 +3,7 @@
 
 import type { APIRoute } from 'astro';
 import { requireFullSession } from '../../../lib/access';
-import { authorizeSiteCreation } from '../../../lib/access-provider/site-creation';
+import { authorizeSiteCreation, chooseSiteCreationGroup } from '../../../lib/access-provider/site-creation';
 import { createSiteWithWorkflow, parseSiteWorkflowRequest, SiteWorkflowInputError } from '../../../lib/workflows/create-site';
 import { AI_SETTINGS_PATH, AiNotEnabledError } from '../../../lib/ai/organization-ai';
 import { privateJson } from '../../../lib/ai/http';
@@ -16,6 +16,8 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
   if (!creation.ok) return creation.response;
 
   const form = await request.formData();
+  const group = await chooseSiteCreationGroup(session.userId, session.orgId, form.get('access_group') ?? undefined, creation.value, { form: true });
+  if (!group.ok) return group.response;
   let parsed;
   try {
     parsed = parseSiteWorkflowRequest('site_planning', {
@@ -29,7 +31,7 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
   }
 
   try {
-    const { siteId, workflowId } = await createSiteWithWorkflow({ orgId: session.orgId, request: parsed, createdBy: session.userId, accessGroup: creation.value });
+    const { siteId, workflowId } = await createSiteWithWorkflow({ orgId: session.orgId, request: parsed, createdBy: session.userId, accessGroup: group.value });
     return redirect(`/app/sites/${siteId}/workflows/${workflowId}`);
   } catch (error) {
     // Refused before anything was created; the New site page explains it too.

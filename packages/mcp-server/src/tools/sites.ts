@@ -10,6 +10,7 @@ import { fail, ok, withErrorBoundary, type ToolDef } from './helpers.js';
 export const newSiteFields = {
   id: z.string().optional().describe('Optional site id: 3-48 lowercase letters, digits and "-" (e.g. "acme-studio"). Used exactly; 409 site_id_taken when the organization has it. Default: the kebab-case name.'),
   language: z.string().optional().describe('Optional site content language as a BCP 47 tag (e.g. "en", "sv", "nl-BE"). Default "en". Drives <html lang>; change it later with update_site_settings.'),
+  access_group: z.string().nullable().optional().describe('Optional access group the new Site joins, from list_access_groups (a group with can_create_sites; null: the default group). Only with an external access provider and your own connection: an Organization API key gets 403 access_group_requires_person, a group you may not create Sites in 403 site_create_not_allowed, one you are not in 404 access_group_unknown. Default: your default group, else the first you may create Sites in. Move it later with move_site_access_group.'),
 };
 
 /** The arguments that were given: an omitted optional field is not sent. */

@@ -230,6 +230,14 @@ Organization owners and administrators: the default protection rules for every s
 | `rules` | body | object[] | no |  |
 | `apply_preset` | body | "email" | no |  |
 
+### `list_access_groups`
+
+`GET /api/v1/organization/access-groups`
+
+Permission: `read`
+
+List the access groups of the Organization you may create Sites in and move Sites between: { managed_by: "core" | "provider", groups: [{ id, name, default, internal, can_create_sites, can_move_sites }] }, the default first. Access groups come from an external access provider (for example a client's workspace): a Site belongs to one group of its Organization, and the group decides who reaches the Site. Without a provider (managed_by "core") there is only the default group (id null) and nothing to choose. An Organization API key sees only the default group (it carries no person to ask). Requires an organization API key or a personal connection of an owner or administrator, like create_site. Pass a group with can_create_sites as access_group to create_site.
+
 ### `list_organization_site_members`
 
 `GET /api/v1/organization/site-members`
@@ -837,6 +845,29 @@ List organizations you belong to and your current role. Site work begins with li
 Permission: `read`
 
 Read the selected site's owning organization service access, trial and read/export deadlines, and recovery URL. Self-hosted installations are unrestricted by default. A trial expiry does not remove customer-hosted static sites. Use this on an organization_access error; do not retry a locked write.
+
+## Site: Access group
+
+### `get_site_access_group`
+
+`GET /api/v1/sites/{siteId}/access-group`
+
+Permission: `read`
+
+Read which access group this Site is in and where you may move it: { managed_by, access_group: { id (null: the default group), name, default }, can_move, targets: [{ id, name, default, internal, can_create_sites, can_move_sites }], moves: [{ from_group, to_group, actor, via, reason, at }] } (the latest moves; read_site_member_audit has all). Access groups come from an external access provider (for example a client's workspace): a Site belongs to one group of its Organization, and the group decides who reaches the Site. Without a provider (managed_by "core") there is only the default group (id null) and nothing to choose. The Organization that owns the Site only; shares and site members get 403 owner_organization_required.
+
+### `move_site_access_group`
+
+`POST /api/v1/sites/{siteId}/access-group`
+
+Permission: `admin`
+
+Move this Site to another access group of its Organization (access_group null: the default group), as in Site settings › Access &amp; AI › Access group. The people of the new group reach the Site and those who reached it only through the old group lose it on their next request; stored site members, shares, invitations and API keys stay as they are (a Site API key keeps the capabilities it was created with), and the published site does not change. Needs admin on the Site and, with a provider, administrator rights (or the Organization role owner or admin) in both the current and the new group, asked from the provider again at the time of the move. Organization and Site API keys get 403 access_group_requires_person. Refusals: 403 access_group_move_not_allowed (details.group "current" or "target"), 404 access_group_unknown, 409 access_group_changed (moved meanwhile: read again), 503 access_provider_unavailable (nothing moved; retry). Answers { moved, from_group, to_group, access_group, audit_id }; moving to the group it is in answers moved false. Recorded in the Site's access history (read_site_member_audit, action access_group_moved). Confirm the group with the user first.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `access_group` | body | string \| null | yes | The group to move the Site to (a target from get_site_access_group), or null for the Organization's default group. |
+| `reason` | body | string | no | Why the Site moves; kept in the access history. |
 
 ## Site: Api keys
 
@@ -2747,7 +2778,7 @@ Remove a site member from this Site; their access ends at once, in the portal, t
 
 Permission: `admin`
 
-Who invited, changed and removed whom on this Site, newest first (kept two years). Owners and administrators of the owning organization.
+Who invited, changed and removed whom on this Site, and its moves between access groups (action access_group_moved with from_group and to_group), newest first (kept two years). Owners and administrators of the owning organization.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -5507,6 +5538,7 @@ Create + bootstrap a NEW site in your org. Blank (default): seeds default settin
 | `name` | body | string | yes | Display name. Slugified into the site id unless `id` is given. |
 | `id` | body | string | no | Optional site id: 3-48 lowercase letters, digits and "-" (e.g. "acme-studio"). Used exactly; 409 site_id_taken when the organization has it. Default: the kebab-case name. |
 | `language` | body | string | no | Optional site content language as a BCP 47 tag (e.g. "en", "sv", "nl-BE"). Default "en". Drives &lt;html lang&gt;; change it later with update_site_settings. |
+| `access_group` | body | string \| null | no | Optional access group the new Site joins, from list_access_groups (a group with can_create_sites; null: the default group). Only with an external access provider and your own connection: an Organization API key gets 403 access_group_requires_person, a group you may not create Sites in 403 site_create_not_allowed, one you are not in 404 access_group_unknown. Default: your default group, else the first you may create Sites in. Move it later with move_site_access_group. |
 | `kind` | body | "site" \| "demo" | no | "demo" creates a demo site, listed apart until promoted with promote_demo_site. Default "site" (an ordinary site). |
 | `domain` | body | string | no | Optional real hostname e.g. "example.com". Starts DNS setup; not set live until DNS verifies. |
 | `from_site_id` | body | string | no | Start as a copy of this site of your organization. REST body: `from: { site_id }`. |
@@ -5533,6 +5565,7 @@ Create a new Site in the Organization and start a WordPress migration into it, l
 | `name` | body | string | yes | Site display name; slugified into the Site id unless `id` is given. |
 | `id` | body | string | no | Optional site id: 3-48 lowercase letters, digits and "-" (e.g. "acme-studio"). Used exactly; 409 site_id_taken when the organization has it. Default: the kebab-case name. |
 | `language` | body | string | no | Optional site content language as a BCP 47 tag (e.g. "en", "sv", "nl-BE"). Default "en". Drives &lt;html lang&gt;; change it later with update_site_settings. |
+| `access_group` | body | string \| null | no | Optional access group the new Site joins, from list_access_groups (a group with can_create_sites; null: the default group). Only with an external access provider and your own connection: an Organization API key gets 403 access_group_requires_person, a group you may not create Sites in 403 site_create_not_allowed, one you are not in 404 access_group_unknown. Default: your default group, else the first you may create Sites in. Move it later with move_site_access_group. |
 | `wp_url` | body | string | yes | Public WordPress address, e.g. https://oldsite.example. |
 | `helper_api_key` | body | string | no | Typeroll Helper plugin key from the WordPress admin, if installed. Stored for the run and never returned. |
 
@@ -5549,4 +5582,5 @@ Create a new Site in the Organization and start AI site planning from a business
 | `name` | body | string | yes | Site display name; slugified into the Site id unless `id` is given. |
 | `id` | body | string | no | Optional site id: 3-48 lowercase letters, digits and "-" (e.g. "acme-studio"). Used exactly; 409 site_id_taken when the organization has it. Default: the kebab-case name. |
 | `language` | body | string | no | Optional site content language as a BCP 47 tag (e.g. "en", "sv", "nl-BE"). Default "en". Drives &lt;html lang&gt;; change it later with update_site_settings. |
+| `access_group` | body | string \| null | no | Optional access group the new Site joins, from list_access_groups (a group with can_create_sites; null: the default group). Only with an external access provider and your own connection: an Organization API key gets 403 access_group_requires_person, a group you may not create Sites in 403 site_create_not_allowed, one you are not in 404 access_group_unknown. Default: your default group, else the first you may create Sites in. Move it later with move_site_access_group. |
 | `business_description` | body | string | yes | What the business does, for whom, and what sets it apart. |

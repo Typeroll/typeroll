@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Access groups: with an external access provider (`ACCESS_PROVIDER`, in the mode `enforce` or `link`), a new Site can be created in a chosen access group where the creator holds `typeroll.site.create` (`access_group` on `POST /api/v1/sites`, the `create-and-*` routes and `create_site`, and **Access group** on the New site page), and an existing Site can be moved to another group (`GET`/`POST /api/v1/sites/{site}/access-group`, MCP `get_site_access_group` and `move_site_access_group`, **Site settings › Access & AI › Access group**). A move needs admin on the Site and `typeroll.site.admin` (or the Organization role `owner` or `admin`) in both groups, asked from the provider again at the time of the move; it fails closed (`access_group_move_not_allowed`, `access_group_unknown`, `access_group_requires_person` for API keys, `access_provider_unavailable`) and is recorded in the Site's access history (`access_group_moved`, with `from_group` and `to_group`). `GET /api/v1/organization/access-groups` (MCP `list_access_groups`) lists the groups. Without a provider only the default group exists. Stored site members, shares and API keys are unchanged by a move, published Sites are unaffected, and the access provider contract is unchanged (version 1).
+
 ## 0.3.134
 
 Much larger Sites can be published with build engines from this release, plus fixes for Tabs, compression and published file counts. Sites on render version 36 or earlier render byte for byte as before:

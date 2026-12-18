@@ -87,7 +87,9 @@ export interface SiteMemberInvite {
 
 export type SiteMemberAuditAction =
   | 'invite_created' | 'invite_resent' | 'invite_revoked' | 'invite_accepted'
-  | 'member_updated' | 'member_removed' | 'member_left';
+  | 'member_updated' | 'member_removed' | 'member_left'
+  /** The Site moved to another access group of an external access provider (`Site.access_group`). */
+  | 'access_group_moved';
 
 /** Who changed site access: an organization member, an organization API key or a platform administrator. */
 export interface SiteMemberAuditActor {
@@ -106,6 +108,12 @@ export interface SiteMemberAuditEntry {
   before?: { role: SiteRole; capabilities: SiteCapability[] } | null;
   after?: { role: SiteRole; capabilities: SiteCapability[] } | null;
   reason?: string | null;
+  /**
+   * With `access_group_moved`: the Site's access group before and after (`Site.access_group`); null is the
+   * Organization's default group (the Site named none).
+   */
+  from_group?: string | null;
+  to_group?: string | null;
   at: string;
   /** Deleted after SITE_MEMBER_AUDIT_RETENTION_DAYS (store TTL policy and reads). */
   delete_at: string;

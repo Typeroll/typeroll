@@ -85,14 +85,15 @@ export function previewRequest(choice: StartChoice, options: Record<string, unkn
 }
 
 /** The create request for a choice. */
-export function createRequest(choice: StartChoice, name: string, options: Record<string, unknown>, site: { demo?: boolean } = {}): { url: string; init: RequestInit } {
+export function createRequest(choice: StartChoice, name: string, options: Record<string, unknown>, site: { demo?: boolean; accessGroup?: string | null } = {}): { url: string; init: RequestInit } {
   const url = '/api/sites/create';
-  // Only a demo names its kind: an ordinary site sends what it always sent.
-  const kind = site.demo ? { kind: 'demo' } : {};
+  // Only a demo names its kind, and only a chosen access group is sent: otherwise what it always sent.
+  const kind = { ...(site.demo ? { kind: 'demo' } : {}), ...(site.accessGroup ? { access_group: site.accessGroup } : {}) };
   if (choice.kind === 'package') {
     const body = new FormData();
     body.append('name', name.trim());
     if (site.demo) body.append('kind', 'demo');
+    if (site.accessGroup) body.append('access_group', site.accessGroup);
     body.append('package', choice.file!, choice.file!.name || 'site.typeroll');
     body.append('options', JSON.stringify(options));
     return { url, init: { method: 'POST', headers: { Accept: 'application/json' }, body } };
@@ -146,3 +147,9 @@ export function createdNotes(created: CreatedSite, preview: StartPreview | null)
 }
 
 export { packageApiError, type PackageApiError };
+
+/** The access group chosen on the New site page (its "Access group" field), or null when the page offers none. */
+export function chosenAccessGroup(root: Pick<Document, 'querySelector'> | null = typeof document === 'undefined' ? null : document): string | null {
+  const value = root?.querySelector<HTMLSelectElement>('[data-access-group-choice]')?.value;
+  return value ? value : null;
+}
