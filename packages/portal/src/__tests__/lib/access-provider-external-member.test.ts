@@ -22,7 +22,8 @@ import { accessDecisions, setAccessProviderRuntime } from '../../lib/access-prov
 import { _resetExternalAccessForTests } from '../../lib/access-provider/external';
 import { managedOrganizationMembers, managedSiteAccess, managedSitePeople } from '../../lib/access-provider/managed-people';
 import {
-  ACCESS_PROVIDER_API, ACCESS_PROVIDER_VERSION, type AccessGroup, type AccessMember, type AccessOrganization, type AccessProviderMethods,
+  ACCESS_PROVIDER_API, ACCESS_PROVIDER_VERSION, type AccessGroup, type AccessMember, type AccessOrganization,
+  type AccessProviderDescription, type AccessProviderMethods, type AccessResult,
 } from '../../lib/access-provider/contract';
 import { loadSiteContext } from '../../lib/access';
 import { portalDestination } from '../../lib/onboarding';
@@ -201,7 +202,7 @@ beforeEach(async () => {
   oidc = fakeOidcProvider();
   access = new Map();
   service = {
-    describe: vi.fn(async () => ({ ok: true as const, value: { api: ACCESS_PROVIDER_API, version: ACCESS_PROVIDER_VERSION, name: 'Example Accounts', manage_url: 'https://accounts.example.test/people' } })),
+    describe: vi.fn(async (): Promise<AccessResult<AccessProviderDescription>> => ({ ok: true, value: { api: ACCESS_PROVIDER_API, version: ACCESS_PROVIDER_VERSION, name: 'Example Accounts', manage_url: 'https://accounts.example.test/people' } })),
     signedIn: vi.fn(),
     access: vi.fn(async ({ user_id }) => ({ ok: true as const, value: { organizations: access.get(user_id) ?? [] } })),
     members: vi.fn(async () => ({ ok: true as const, value: { members: [] as AccessMember[] } })),
@@ -270,7 +271,7 @@ describe('an external member (read and write) of a group with one Site', () => {
       expect(JSON.stringify(await refused.json())).not.toContain(OWNER_EMAIL);
     }
     const site = (await getStore().getDoc<Site>(paths.site('agency', SITE)))!;
-    expect(await managedSitePeople('agency', { ...site, id: SITE }, client.session.userId)).toEqual({ state: 'not_allowed' });
+    expect(await managedSitePeople('agency', site, client.session.userId)).toEqual({ state: 'not_allowed' });
     expect(await managedOrganizationMembers('agency', client.session.userId)).toEqual({ state: 'not_allowed' });
     expect(await managedSiteAccess('agency', client.session.userId)).toEqual({ state: 'not_allowed' });
     expect(service.members).not.toHaveBeenCalled();
