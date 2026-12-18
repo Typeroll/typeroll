@@ -690,7 +690,8 @@ const siteImageFields = [
     </div>
   </div>
 
-  {!siteMember && <div data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 1rem;">
+  {/* Shares give no access while an external access provider decides it. */}
+  {!siteMember && !externalAccessActive() && <div data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 1rem;">
     <div class="card stack">
       <h2 style="font-size: 1.125rem; margin: 0;">Sharing</h2>
       <p class="muted text-sm" style="margin: 0;">
