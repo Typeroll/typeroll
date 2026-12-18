@@ -27,7 +27,8 @@ import { isValidHostname } from '../domain-pair';
 import { ConnectionError } from './connections';
 import { ProviderError } from './providers.mjs';
 
-type Provider = (route: string, options?: { method?: string; body?: unknown; missing?: boolean }) => Promise<any>;
+/** `rule` names the rule a DELETE removes, for the journal and its scope check; it is never sent. */
+type Provider = (route: string, options?: { method?: string; body?: unknown; missing?: boolean; rule?: unknown }) => Promise<any>;
 
 export const TRANSPORT_PHASE = 'http_config_settings';
 export const TRANSPORT_RULE_DESCRIPTION = 'Typeroll: stream static HTML of this site without body rewriting';
@@ -62,6 +63,8 @@ export interface TransportCompressionReport {
   next_step?: string | null;
   /** `approve_update`: one Approve update on the connection's Cloudflare card adds the permission. */
   action?: 'approve_update' | null;
+  /** With code provider_error: what Cloudflare answered (HTTP status, numeric error codes, operation), when it answered. */
+  provider_error?: TransportProviderFailure;
   checked_at: string;
   /** What the home page answered once, right after the publication went live (observeTransportCompression). */
   observed?: TransportCompressionObservation;
@@ -74,8 +77,17 @@ export interface TransportCompressionReport {
 export interface TransportCompressionObservation {
   checked_at: string;
   url: string;
-  /** The response's Content-Encoding (br, gzip, zstd …), or null when it came uncompressed. */
+  /**
+   * The response's Content-Encoding (br, gzip, zstd …) as the check saw it, or null. Null alone does not mean the
+   * address is sent uncompressed: Cloudflare answers a request from a Worker, where the check runs, without
+   * compression, so only no_transform tells.
+   */
   content_encoding: string | null;
+  /**
+   * Whether the response's Cache-Control carried no-transform, which stops Cloudflare from compressing it for
+   * visitors. Absent in observations recorded before Core 0.3.134.
+   */
+  no_transform?: boolean;
   /** False when the address could not be read; content_encoding is then null and says nothing. */
   answered: boolean;
   /** Its size in the build output in bytes, when the build recorded it (pages and assets only). */
@@ -105,7 +117,11 @@ export function compressionTargets(files: BuiltFile[]): CompressionTargets {
   return { page: target(heaviest(pages)), asset: target(heaviest(sheets) ?? heaviest(scripts)) };
 }
 
-export type TransportRuleResult = { proof: TransportCompressionProof; reason: null } | { proof: null; reason: Exclude<TransportCompressionCode, 'rule_verified' | 'version_address' | 'fallback_host' | 'domain_not_active' | 'external_dns' | 'zone_unavailable' | 'dry_run' | 'rule_changed'> };
+/** What Cloudflare answered to a failed rule read or write: HTTP status, its numeric error codes and the operation. */
+export interface TransportProviderFailure { status: number; codes: number[]; operation: string | null }
+
+export type TransportRuleResult = { proof: TransportCompressionProof; reason: null } |
+  { proof: null; reason: Exclude<TransportCompressionCode, 'rule_verified' | 'version_address' | 'fallback_host' | 'domain_not_active' | 'external_dns' | 'zone_unavailable' | 'dry_run' | 'rule_changed'>; provider?: TransportProviderFailure };
 
 /**
  * The deterministic `ref` of a Site's rule. Site ids are unique only within an Organization, and one Cloudflare zone
@@ -154,20 +170,34 @@ const exact = (rule: any, ref: string, expression: string) => rule?.ref === ref 
  * apply in order, so such a rule before or after Typeroll's could change the result for the host; Typeroll refuses
  * instead of reasoning about it. A rule that also sets `none` agrees with Typeroll's and is left alone.
  */
-const conflicting = (rules: any[], ref: string, except?: unknown) => rules.some(rule => rule?.ref !== ref && rule?.enabled !== false &&
-  (except === undefined || rule?.id !== except) &&
+const conflicting = (rules: any[], ref: string, except: ReadonlySet<unknown> = new Set()) => rules.some(rule => rule?.ref !== ref && rule?.enabled !== false &&
+  !except.has(rule?.id) &&
   rule?.action_parameters && typeof rule.action_parameters === 'object' && Object.hasOwn(rule.action_parameters, 'response_body_buffering') &&
   rule.action_parameters.response_body_buffering !== 'none');
 
 const denied = (error: unknown) => error instanceof ProviderError && (error.status === 401 || error.status === 403);
+
+/** Cloudflare's own answer to a failed call, without its body (which can reflect the request). */
+export function transportProviderFailure(error: unknown): TransportProviderFailure | undefined {
+  if (!(error instanceof ProviderError)) return undefined;
+  return { status: error.status, codes: error.codes.slice(0, 5), operation: error.operation };
+}
+
+/** "HTTP 400, Cloudflare error 20021" for a message; empty without a provider answer. */
+export function describeProviderFailure(failure: TransportProviderFailure | undefined): string {
+  if (!failure) return '';
+  const codes = failure.codes.length ? `, Cloudflare error ${failure.codes.join(', ')}` : '';
+  return `HTTP ${failure.status}${codes}${failure.operation ? ` (${failure.operation})` : ''}`;
+}
 
 /**
  * Create or update only the Site's own Configuration Rule for `hosts`, then read it back. Returns the proof, or a
  * reason code and no proof. Never touches another rule. Throws only a lost lease and a write outside the Site's rule.
  *
  * `previousHosts` is the host set the Site's last publication froze. A rule with the Site-only ref of Core 0.3.79
- * whose expression is exactly `hosts` or `previousHosts` is the Site's own and is moved to the current ref with one
- * PATCH; any other rule with that ref belongs to someone else.
+ * whose expression is exactly `hosts` or `previousHosts` is the Site's own: the rule under the current ref is written
+ * first, then that one is deleted. Cloudflare refuses a PATCH that changes a rule's ref, so it is never moved in
+ * place. Any other rule with the Site-only ref belongs to someone else.
  */
 export async function ensureTransportCompressionRule(client: Provider, input: { zoneId: string; orgId: string; siteId: string; hosts: string[]; previousHosts?: string[] | null }): Promise<TransportRuleResult> {
   const hosts = transportCompressionHosts(input.hosts);
@@ -181,21 +211,23 @@ export async function ensureTransportCompressionRule(client: Provider, input: { 
     const rules: any[] = Array.isArray(current?.rules) ? current.rules : [];
     const owned = rules.filter(rule => rule?.ref === ref);
     if (owned.length > 1) return { proof: null, reason: 'duplicate_rule' };
-    const legacy = owned.length ? [] : rules.filter(rule => rule?.ref === legacyRef && typeof rule.expression === 'string' && ownedExpressions.has(rule.expression));
-    if (legacy.length > 1) return { proof: null, reason: 'duplicate_rule' };
-    if (conflicting(rules, ref, legacy[0]?.id)) return { proof: null, reason: 'conflicting_rule' };
+    // The Site's own rules under its Core 0.3.79 ref, also when an earlier move wrote the current one but did not
+    // get to delete them.
+    const legacy = rules.filter(rule => rule?.ref === legacyRef && typeof rule.id === 'string' && typeof rule.expression === 'string' && ownedExpressions.has(rule.expression));
+    const legacyIds = new Set(legacy.map(rule => rule.id));
+    if (conflicting(rules, ref, legacyIds)) return { proof: null, reason: 'conflicting_rule' };
     const body = ruleBody(ref, expression);
     if (!current) {
       // Creating a ruleset fails if the phase entrypoint already exists, so a rule created meanwhile is never replaced.
       await client(`/zones/${input.zoneId}/rulesets`, { method: 'POST', body: { name: 'Typeroll configuration', kind: 'zone', phase: TRANSPORT_PHASE, rules: [body] } });
-    } else if (legacy.length) {
-      // The Site's own rule under its Core 0.3.79 ref: one write moves it to the current ref and hosts, in place.
-      await client(`/zones/${input.zoneId}/rulesets/${current.id}/rules/${legacy[0].id}`, { method: 'PATCH', body });
     } else if (!owned.length) {
       await client(`/zones/${input.zoneId}/rulesets/${current.id}/rules`, { method: 'POST', body });
     } else if (!exact(owned[0], ref, expression)) {
       await client(`/zones/${input.zoneId}/rulesets/${current.id}/rules/${owned[0].id}`, { method: 'PATCH', body });
     }
+    // Only after the current rule exists, so the host is never without one. The legacy rule sets the same
+    // buffering, so a delete that fails leaves the result unchanged and the next publication deletes it.
+    for (const rule of legacy) await client(`/zones/${input.zoneId}/rulesets/${current.id}/rules/${rule.id}`, { method: 'DELETE', rule });
     const after = await client(entrypoint, { missing: true });
     const confirmed: any[] = Array.isArray(after?.rules) ? after.rules : [];
     const mine = confirmed.filter(rule => rule?.ref === ref);
@@ -205,7 +237,9 @@ export async function ensureTransportCompressionRule(client: Provider, input: { 
     return { proof: { zone_id: input.zoneId, ruleset_id: String(after.id), rule_id: String(mine[0].id), ref, expression, hosts, verified_at: new Date().toISOString() }, reason: null };
   } catch (error) {
     if (isFatal(error)) throw error;
-    return { proof: null, reason: denied(error) ? 'permission_required' : 'provider_error' };
+    if (denied(error)) return { proof: null, reason: 'permission_required' };
+    const provider = transportProviderFailure(error);
+    return { proof: null, reason: 'provider_error', ...(provider ? { provider } : {}) };
   }
 }
 
@@ -213,13 +247,19 @@ export async function ensureTransportCompressionRule(client: Provider, input: { 
  * Only writes of the Site's own rule in this zone pass, each journaled under the job before it is submitted, after
  * the caller confirmed it still owns the publication.
  */
-export function journaledTransportProvider(provider: Provider, input: { jobPath: string; zoneId: string; orgId: string; siteId: string; publicationHost: string; beforeWrite?: () => Promise<void> }): Provider {
-  const base = `/zones/${input.zoneId}/rulesets`, ref = transportRuleRef(input.orgId, input.siteId);
+export function journaledTransportProvider(provider: Provider, input: { jobPath: string; zoneId: string; orgId: string; siteId: string; publicationHost: string; previousHosts?: string[] | null; beforeWrite?: () => Promise<void> }): Provider {
+  const base = `/zones/${input.zoneId}/rulesets`, ref = transportRuleRef(input.orgId, input.siteId), legacyRef = legacyTransportRuleRef(input.siteId);
+  const previous = transportCompressionHosts(input.previousHosts);
+  const ownedExpressions = new Set([transportRuleExpression([input.publicationHost]), ...(previous ? [transportRuleExpression(previous)] : [])]);
+  const ruleRoute = new RegExp(`^${base}/[a-zA-Z0-9_-]+/rules/([a-zA-Z0-9_-]+)$`);
   return async (route, options) => {
     if (!options?.method) return provider(route, options);
-    const body = options.body as any, rule = body?.rules?.length === 1 ? body.rules[0] : body;
-    const allowed = ((options.method === 'POST' && (route === base || new RegExp(`^${base}/[a-zA-Z0-9_-]+/rules$`).test(route))) ||
-      (options.method === 'PATCH' && new RegExp(`^${base}/[a-zA-Z0-9_-]+/rules/[a-zA-Z0-9_-]+$`).test(route))) && rule?.ref === ref;
+    const body = options.method === 'DELETE' ? options.rule as any : options.body as any, rule = body?.rules?.length === 1 ? body.rules[0] : body;
+    // A delete names the rule it removes: only the Site's Core 0.3.79 rule for its own hosts, by its id.
+    const deletes = options.method === 'DELETE' && options.body === undefined && rule?.ref === legacyRef && typeof rule.expression === 'string' && ownedExpressions.has(rule.expression) &&
+      ruleRoute.exec(route)?.[1] === rule.id;
+    const allowed = deletes || (((options.method === 'POST' && (route === base || new RegExp(`^${base}/[a-zA-Z0-9_-]+/rules$`).test(route))) ||
+      (options.method === 'PATCH' && ruleRoute.test(route))) && rule?.ref === ref);
     if (!allowed) throw new ConnectionError('The configuration rule write is outside this publication.', 409, 'transport_rule_write_mismatch');
     try { await input.beforeWrite?.(); }
     catch (error) { if (typeof error === 'object' && error !== null) fatalErrors.add(error); throw error; }
@@ -228,7 +268,7 @@ export function journaledTransportProvider(provider: Provider, input: { jobPath:
     const intent = { hostname: input.publicationHost, zone_id: input.zoneId, ...operation, state: 'prepared' };
     const store = getStore();
     await store.createDocIfMissing(key, intent);
-    const result = await provider(route, options);
+    const result = await provider(route, deletes ? { method: 'DELETE' } : options);
     await store.updateDoc(key, { ...intent, state: 'submitted' });
     return result;
   };
@@ -303,7 +343,7 @@ export async function prepareTransportCompression(ctx: TransportCompressionConte
     if (await cloudflareCapabilityAccess(ctx.orgId, dns.groupId, 'transport_compression') === 'missing') {
       return report('permission_required', 'permission_required', permissionMessage, { hosts, zone_id: zone.id, rule_ref: ref, ...await nextStep(dns.groupId) });
     }
-    const writer = journaledTransportProvider(dns.provider, { jobPath: ctx.jobPath, zoneId: zone.id, orgId: ctx.orgId, siteId: ctx.siteId, publicationHost: ctx.host, beforeWrite: ctx.beforeWrite });
+    const writer = journaledTransportProvider(dns.provider, { jobPath: ctx.jobPath, zoneId: zone.id, orgId: ctx.orgId, siteId: ctx.siteId, publicationHost: ctx.host, previousHosts: ctx.previousHosts, beforeWrite: ctx.beforeWrite });
     const result = await ensureTransportCompressionRule(writer, { zoneId: zone.id, orgId: ctx.orgId, siteId: ctx.siteId, hosts, previousHosts: ctx.previousHosts });
     if (result.proof) {
       return { frozen: { hosts: result.proof.hosts, zone_id: zone.id, rule_ref: ref },
@@ -316,13 +356,23 @@ export async function prepareTransportCompression(ctx: TransportCompressionConte
       conflicting_rule: `Another Configuration Rule in ${zone.name} sets response body buffering. Typeroll does not override it.`,
       read_back_mismatch: `Cloudflare did not return Typeroll's Configuration Rule ${ref} exactly as written.`,
       invalid_hosts: `${ctx.host} cannot be used in a Configuration Rule.`,
-      provider_error: `Cloudflare did not answer while Typeroll checked its Configuration Rule in ${zone.name}.`,
+      provider_error: result.provider
+        ? `Cloudflare refused Typeroll's change to its Configuration Rule ${ref} in ${zone.name} (${describeProviderFailure(result.provider)}).`
+        : `Cloudflare did not answer while Typeroll checked its Configuration Rule in ${zone.name}.`,
     };
-    return report('unavailable', result.reason, `${messages[result.reason] ?? messages.provider_error} ${keeps}`, { hosts, zone_id: zone.id, rule_ref: ref });
+    if (result.reason === 'provider_error') {
+      console.warn(JSON.stringify({ event: 'transport_compression_rule_failed', org_id: ctx.orgId, site_id: ctx.siteId, zone_id: zone.id, rule_ref: ref,
+        ...(result.provider ? { status: result.provider.status, codes: result.provider.codes, operation: result.provider.operation } : {}) }));
+    }
+    return report('unavailable', result.reason, `${messages[result.reason] ?? messages.provider_error} ${keeps}`,
+      { hosts, zone_id: zone.id, rule_ref: ref, ...(result.provider ? { provider_error: result.provider } : {}) });
   } catch (error) {
     if (isFatal(error)) throw error;
-    console.warn(JSON.stringify({ event: 'transport_compression_unavailable', org_id: ctx.orgId, site_id: ctx.siteId, code: error instanceof ConnectionError ? error.code : 'provider_error' }));
-    return report('unavailable', 'provider_error', `Typeroll could not check its Configuration Rule for ${ctx.host}. ${keeps}`, { hosts });
+    const provider = transportProviderFailure(error);
+    console.warn(JSON.stringify({ event: 'transport_compression_unavailable', org_id: ctx.orgId, site_id: ctx.siteId, code: error instanceof ConnectionError ? error.code : 'provider_error',
+      ...(provider ? { status: provider.status, codes: provider.codes, operation: provider.operation } : {}) }));
+    return report('unavailable', 'provider_error', `Typeroll could not check its Configuration Rule for ${ctx.host}${provider ? ` (${describeProviderFailure(provider)})` : ''}. ${keeps}`,
+      { hosts, ...(provider ? { provider_error: provider } : {}) });
   }
 }
 
@@ -374,7 +424,9 @@ export async function observeTransportCompression(host: string, options: { fetch
       ...(options.validate ? { validate: options.validate } : {}) } as Parameters<typeof publicationResponse>[2]);
     try {
       const encoding = handle.response.headers.get('content-encoding')?.trim().toLowerCase() || null;
-      return { checked_at: now(), url, content_encoding: encoding && encoding !== 'identity' ? encoding.slice(0, 32) : null, answered: handle.response.status === 200, ...size };
+      const noTransform = /(?:^|,)\s*no-transform\s*(?:,|$)/i.test(handle.response.headers.get('cache-control') ?? '');
+      return { checked_at: now(), url, content_encoding: encoding && encoding !== 'identity' ? encoding.slice(0, 32) : null, no_transform: noTransform,
+        answered: handle.response.status === 200, ...size };
     } finally { await handle.close(); }
   } catch { return { checked_at: now(), url, content_encoding: null, answered: false, ...size }; }
 }
@@ -405,10 +457,14 @@ export async function observePublicationCompression(host: string, targets: Compr
   return { observed, ...(page ? { observed_pages: [page] } : {}), ...(asset ? { observed_assets: [asset] } : {}) };
 }
 
-/** Every answered observation of a report that came without Content-Encoding, home page first. */
+/**
+ * Every answered observation of a report that Cloudflare is kept from compressing for visitors, home page first:
+ * it came with no-transform and without Content-Encoding. An observation without no_transform (recorded before
+ * Core 0.3.134, when the check judged by Content-Encoding alone, which a Worker never sees) proves nothing.
+ */
 export function uncompressedObservations(report: Pick<TransportCompressionReport, 'observed' | 'observed_pages' | 'observed_assets'>): Array<{ kind: 'home' | 'page' | 'stylesheet' | 'script' | 'file'; url: string }> {
   const kind = (url: string, asset: boolean) => !asset ? 'page' as const : /\.css(?:$|\?)/i.test(url) ? 'stylesheet' as const : /\.m?js(?:$|\?)/i.test(url) ? 'script' as const : 'file' as const;
-  const plain = (entry: TransportCompressionObservation | undefined) => entry?.answered === true && !entry.content_encoding;
+  const plain = (entry: TransportCompressionObservation | undefined) => entry?.answered === true && !entry.content_encoding && entry.no_transform === true;
   return [
     ...(plain(report.observed) ? [{ kind: 'home' as const, url: report.observed!.url }] : []),
     ...(report.observed_pages ?? []).filter(plain).map(entry => ({ kind: kind(entry.url, false), url: entry.url })),
@@ -434,6 +490,6 @@ export function withCompressionObservation(report: TransportCompressionReport,
   const plain = report.state === 'enabled' ? uncompressedObservations(next) : [];
   if (!plain.length) return next;
   const which = describeObservations(plain);
-  return { ...next, message: `${report.message} ${which[0]!.toUpperCase()}${which.slice(1)} still came uncompressed when ${plain.length > 1 ? 'they were' : 'it was'} read after publishing (no Content-Encoding). ` +
+  return { ...next, message: `${report.message} ${which[0]!.toUpperCase()}${which.slice(1)} still came with no-transform when ${plain.length > 1 ? 'they were' : 'it was'} read after publishing, so Cloudflare does not compress ${plain.length > 1 ? 'them' : 'it'}. ` +
     'Check Cloudflare → Speed → Optimization → Content Optimization (compression) and any Compression Rule for this host.' };
 }

@@ -51,6 +51,8 @@ const STAGES: Record<string, string> = {
 type Reason = { text: string; action?: string };
 const HEAP_EXHAUSTED = /JavaScript heap out of memory|Reached heap limit|Publication validation ran out of memory/;
 const REASONS: Array<[RegExp, (match: RegExpMatchArray) => Reason]> = [
+  // Core refused the claim of an engine from before Core 0.3.134 for a source over 32 MiB or 10,000 files (source-size.ts); the cause says what to do.
+  [/^build_engine_update_required$/, () => ({ text: 'this build engine is older than this source requires.', action: 'Update the build engine, then publish again.' })],
   [/^build_process_timeout$/, () => ({ text: 'the step did not finish within its time limit.' })],
   // The frozen renderer reports how Astro and the publication validation ended (TYPEROLL_BUILD_FAILURE).
   // A build engine with render checkpoints (Core 0.3.130 and later) retries such a render in portions automatically; this is what is left when it could not.

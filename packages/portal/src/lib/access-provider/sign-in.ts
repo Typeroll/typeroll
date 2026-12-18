@@ -16,7 +16,7 @@ import { APIError } from 'better-auth/api';
 import { decryptOAuthToken } from 'better-auth/oauth2';
 import { decodeJwt } from 'jose';
 import { accessProviderMode, linkedAccessProvider } from './index';
-import { externalAccess, forgetCachedAccess } from './external';
+import { externalAccess, forgetCachedAccess, logSlowAccessProviderCall } from './external';
 import { ensureProviderOrganizations } from './organizations';
 
 export const ACCESS_PROVIDER_SIGN_IN_FAILED = 'access_provider_unavailable';
@@ -65,6 +65,7 @@ export async function handOverProviderSignIn(oidcProviderId: string | undefined,
   const expires = account.accessTokenExpiresAt instanceof Date ? account.accessTokenExpiresAt.toISOString()
     : typeof account.accessTokenExpiresAt === 'string' ? account.accessTokenExpiresAt : null;
   let result: Awaited<ReturnType<typeof service.signedIn>>;
+  const started = Date.now();
   try {
     result = await service.signedIn({
       user_id: userId,
@@ -79,8 +80,9 @@ export async function handOverProviderSignIn(oidcProviderId: string | undefined,
         scope: typeof account.scope === 'string' ? account.scope.split(/[\s,]+/).filter(Boolean).join(' ') || null : null,
       },
     });
+    logSlowAccessProviderCall('signed_in', started);
   } catch (error) {
-    console.error(JSON.stringify({ event: 'access_provider_sign_in_unreachable', error: error instanceof Error ? error.message.slice(0, 300) : 'unknown' }));
+    console.error(JSON.stringify({ event: 'access_provider_sign_in_unreachable', ms: Date.now() - started, error: error instanceof Error ? error.message.slice(0, 300) : 'unknown' }));
     throw failed('Your access cannot be set up right now. Try signing in again in a moment.');
   }
   if (result?.ok !== true) {

@@ -20,6 +20,8 @@ import { blockFieldTypeWarnings } from './block-field-types.js';
 import { unknownItemFields, unknownTreeFields } from './block-unknown-fields.js';
 import { closestFieldNames } from './closest-names.js';
 import { buildCoreBlockRegistry } from './core-blocks.js';
+import { tabChoiceLimits, TABS_MAX_CHOICES, TABS_PANEL_COUNT } from './tabs.js';
+import { TABS_LINK_CHOICES_RENDER_VERSION } from './render-version.js';
 import { CORE_ICON_NAMES, isUnknownIconName } from './icons.js';
 import { cssOutsideRules } from './custom-css.js';
 
@@ -34,7 +36,7 @@ export interface BlockTreeWarning {
    * site's settings (consent-embed.ts); the portal adds them to tree and
    * single-block writes.
    */
-  code: 'ineffective_whole_card_link' | 'unknown_icon' | 'flow_container_background' | 'children_in_slot_block' | 'unknown_style_override' | 'heading_part_as_text' | 'field_type_mismatch' | 'unknown_field' | 'unknown_style' | 'style_target_mismatch' | 'part_style_contrast' | 'consent_embed_without_banner' | 'embed_iframe_host_blocked' | 'custom_css_outside_rule';
+  code: 'ineffective_whole_card_link' | 'unknown_icon' | 'flow_container_background' | 'children_in_slot_block' | 'unknown_style_override' | 'heading_part_as_text' | 'field_type_mismatch' | 'unknown_field' | 'unknown_style' | 'style_target_mismatch' | 'part_style_contrast' | 'consent_embed_without_banner' | 'embed_iframe_host_blocked' | 'custom_css_outside_rule' | 'tabs_choices_not_shown';
   /** The block's id where it has one; a tree may be written before ids exist. */
   block_id?: string;
   /** Path to the offending key, e.g. `blocks[0].style_overrides.class`. */
@@ -223,6 +225,19 @@ export function blockBehaviorWarnings(block: { id?: string; type?: string; data?
   if (block.type === 'core/container' && data.layout === 'flow' && typeof data.background === 'string' && data.background.trim()) {
     return [{ code: 'flow_container_background', block_id: block.id, block_type: block.type, path: `${path}.data.background`, field: 'background',
       message: 'A container with layout "flow" does not show its background colour. Use layout "flex", a container style (style_id), or leave the background out.' }];
+  }
+  if (block.type === 'core/tabs' && Array.isArray(data.labels) && data.labels.length > TABS_PANEL_COUNT) {
+    // Written without a render version: name what each side of TABS_LINK_CHOICES_RENDER_VERSION leaves out.
+    const omitted = tabChoiceLimits(data.labels, TABS_LINK_CHOICES_RENDER_VERSION).omitted;
+    const names = (indexes: number[]) => indexes.map(index => {
+      const label = (data.labels as Array<{ label?: unknown }>)[index]?.label;
+      return typeof label === 'string' && label.trim() ? `"${label.trim()}"` : `choice ${index + 1}`;
+    }).join(', ');
+    const later = data.labels.slice(TABS_PANEL_COUNT).map((_, index) => index + TABS_PANEL_COUNT);
+    return [{ code: 'tabs_choices_not_shown', block_id: block.id, block_type: block.type, path: `${path}.data.labels`, field: 'labels',
+      message: `This block has ${data.labels.length} choices. On render version ${TABS_LINK_CHOICES_RENDER_VERSION - 1} or earlier only the first ${TABS_PANEL_COUNT} are shown, so ${names(later)} ${later.length === 1 ? 'is' : 'are'} left out. `
+        + `From render version ${TABS_LINK_CHOICES_RENDER_VERSION} link choices (href) after the ${TABS_PANEL_COUNT}th are shown too, up to ${TABS_MAX_CHOICES} in all; `
+        + (omitted.length ? `${names(omitted)} ${omitted.length === 1 ? 'is' : 'are'} still left out: a choice after the ${TABS_PANEL_COUNT}th needs a direct link (href), since a tab with a panel uses one of the ${TABS_PANEL_COUNT} panels.` : 'all of them are shown there.') }];
   }
   if (block.type === 'core/post_card') return check(data, `${path}.data`);
   if ((block.type === 'core/page_list' || block.type === 'core/repeater') && (!data.item_block || data.item_block === 'core/post_card')) {

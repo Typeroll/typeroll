@@ -34,8 +34,7 @@ import { getStore } from '../datastore';
 import { probePublication } from '../deploy/availability';
 import type { DeployRunOutcome, EnqueueArgs } from '../deploy/queue';
 import { prepareEngineForBuild, type EngineUpdateRecord } from '../builds/auto-update';
-import { completedBuild, enqueueBuild } from '../builds/jobs';
-import { encodeBuildSource } from '../builds/source-size';
+import { completedBuild, enqueueBuild, frozenPublicationSource } from '../builds/jobs';
 import { OrganizationBuildQueue, buildTasksPath, type BuildTask } from '../builds/queue';
 import { selectedBuildProvider } from '../builds/selection';
 import { readEngineConfiguration, type BuildProvider } from '../builds/state';
@@ -56,6 +55,7 @@ import { collapseMediaHostChains, moveWebsiteMediaToMediaHost, publicationMediaM
 import { digest } from './providers.mjs';
 import { recordPublishedMedia } from './published-media';
 import { readSnapshot, saveSnapshot, type SnapshotReference } from './publication-snapshot';
+import { jsonDigest, priorPublicationView } from './publication-identity';
 import { publicationExtensionVersions } from '../extensions/published-version';
 import { resolvePublicationVersion } from './publication-version';
 import { publicationCookieReopenWarnings, publicationSiteFieldWarnings, publicationSnippetWarnings, publicationGlobalBlockWarnings, publicationLiveListWarnings } from './content-preflight';
@@ -66,7 +66,7 @@ import { assertPublishingReady } from './readiness';
 import { publicationRuntime } from './runtime-projection';
 import { prepareExtensionMarkup } from '../extensions/contract-markup';
 import { recordPublishingOrigin } from './runtime-origins';
-import { publicationSourceTree, freezePublicationRenderer } from './source-tree';
+import { freezePublicationRenderer, assertPublicationSourceSize } from './source-tree';
 import { freezeSiteFonts } from './theme-font-freeze';
 import { artifactFiles, ensureHostedPlatformHost, hostedDomains, hostedServingHost, hostedWebsiteHost, hostingSiteRef, HOSTED_MODE, isHostedSite,
   isTemporaryHostingFailure, siteHosting, siteHostingAvailable, SITE_HOSTING_UNAVAILABLE, type ArtifactFiles } from './site-hosting';
@@ -191,9 +191,10 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       const host = hostedWebsiteHost(await hostedDomains(args.orgId, args.siteId), site) ?? platformHost;
       const contentCutoff = new Date().toISOString();
       const priorPublication = acquired.last_publication as HostedPublication | undefined;
-      const prior = priorPublication?.snapshot_job_id
-        ? await readSnapshot({ ...args, jobId: priorPublication.snapshot_job_id }, priorPublication).catch(() => null) : null;
-      const resolved = await resolvePublicationVersion(args.orgId, args.siteId, args.versionId);
+      // Only the fields freezing reads are kept: a large site's previous pages are released before its new ones are projected.
+      const prior = priorPublicationView(priorPublication?.snapshot_job_id
+        ? await readSnapshot({ ...args, jobId: priorPublication.snapshot_job_id }, priorPublication).catch(() => null) : null);
+      let resolved: Awaited<ReturnType<typeof resolvePublicationVersion>> | null = await resolvePublicationVersion(args.orgId, args.siteId, args.versionId);
       const publicRuntime = await publicationRuntime(args.orgId, args.siteId, args.versionId);
       // Indexing before launch is prevented by the hosting service (noindex on
       // every hostname that is not indexable), so launching needs no rebuild.
@@ -213,6 +214,8 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       // The receipt goes on the job, dry runs included, so a derivation can be verified without publishing.
       await store.updateDoc(jobPath, { derivation_receipt: derivationReceipt(contentDigest, configDigest, derivationApps(providers, publicRuntime.extensions), derivation) });
       frozen.authored_noindex = resolved.settings?.sitewide_noindex === true;
+      // The saved version is a second copy of the site's content; only its projection travels on.
+      resolved = null;
       if (derivation.sources.length > 0) frozen.derived = Object.fromEntries(derivation.sources.map(source => [source.id, source.records]));
       if (derivation.receipts.length > 0 || derivation.skipped.length > 0) {
         frozen.derivation = { receipts: derivation.receipts, cache_keys: derivation.cache_keys, ...(derivation.skipped.length > 0 ? { skipped: derivation.skipped } : {}) };
@@ -242,6 +245,9 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       await store.updateDoc(jobPath, { build_impact: compareImpact(prior?.source_impact_snapshot, impactSnapshot, false, null, legacyBaseline(prior, frozen)) });
       const previousMedia = [...(prior?.retained_media_manifests ?? []), ...((prior?.media_manifest?.delivery === 'static' || prior?.media_manifest?.media_host === prior?.media_manifest?.website_host) && prior?.media_manifest ? [prior.media_manifest] : [])];
       const selection = selectRetainedMedia(previousMedia, frozen.media_manifest, frozen, mapped.libraryIds, mapped.forwardedMediaIds);
+      // Not read past this point: the library's media records, and the content `frozen` was built from (a whole copy when its
+      // links were retargeted). Released before the publication identity and the snapshot are written.
+      Object.assign(mapped, { sourceMedia: [], content: null });
       const retained = selection.manifests;
       if (selection.warnings.length) { warnings.push(...selection.warnings); await store.updateDoc(jobPath, { warnings }); }
       frozen.media_replacement_redirects = replacedMediaRedirects(retained, frozen.media_manifest, frozen.redirects, prior?.media_replacement_redirects);
@@ -268,9 +274,10 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       frozen.settings = { ...frozen.settings, font_plan: siteFonts.plan };
       if (siteFonts.theme_fonts) frozen.theme_fonts = siteFonts.theme_fonts; else delete frozen.theme_fonts;
       frozen.media_preparation_scope = freezeMediaPreparation(frozen, prior, Boolean(priorPublication?.deployed));
-      frozen.publication_id = digest(JSON.stringify({ ...frozen, media_preparation_scope: { ...frozen.media_preparation_scope, reused: undefined, cursor: undefined }, published_at: undefined, publication_id: undefined }));
+      // Hashed piece by piece: the same digest as `digest(JSON.stringify(...))` of this value, without the whole text.
+      frozen.publication_id = jsonDigest({ ...frozen, media_preparation_scope: { ...frozen.media_preparation_scope, reused: undefined, cursor: undefined }, published_at: undefined, publication_id: undefined });
       if (args.dryRun) {
-        encodeBuildSource(await publicationSourceTree(frozen));
+        await assertPublicationSourceSize(frozen);
         await finishDryRun(store, jobPath, args, 'source verified (dry-run, nothing deployed)', contentCutoff, frozen.pages?.length);
         terminal = true; return 'ran';
       }
@@ -313,7 +320,7 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       const engine = await readEngineConfiguration(args.orgId, publication.build_provider ?? 'cloudflare');
       if (!engine || engine.status !== 'ready' || engine.revision !== publication.build_engine_revision) throw new ConnectionError('The shared build engine changed. Retry this publication.', 409, 'build_engine_changed');
       if (!engine.static_verification) throw new ConnectionError('Update the build engine in Publishing → Builds before publishing.', 409, 'build_engine_update_required');
-      const source = await publicationSourceTree(await readSnapshot(args, publication));
+      const source = frozenPublicationSource(await readSnapshot(args, publication));
       const queued = await enqueueBuild(engine, { org_id: args.orgId, site_id: args.siteId, version_id: args.versionId, job_id: args.jobId,
         publication_id: publication.publication_id, commit: publication.commit, branch: 'main' }, source, 'publication',
         { requeueFailed: current?.engine_update?.reason === 'known_failure', directUpload: false });

@@ -2,6 +2,10 @@ export const BUILD_PROTOCOL: 1;
 export const BUILD_RUNTIME: string;
 export const LEGACY_BUILD_RUNTIME: string;
 export const MAX_SOURCE_BYTES: number;
+export const MAX_SOURCE_FILES: number;
+export const MAX_LARGE_SOURCE_BYTES: number;
+export const MAX_LARGE_SOURCE_FILES: number;
+export function legacySource(bytes: number, fileCount: number): boolean;
 export const MAX_ARTIFACT_BYTES: number;
 export const MAX_RENDER_CACHE_BYTES: number;
 export const CLAIM_WAIT_MS: number;
@@ -14,8 +18,18 @@ export interface BuildIdentity { protocol: 1; org_id: string; site_id: string; v
 export function sha256(bytes: string | Uint8Array): string;
 export function assertFilePath(name: string, options?: { artifact?: boolean }): void;
 export function assertBuildIdentity(value: unknown): BuildIdentity;
-export function encodeSource(files: Record<string, string>): Buffer;
-export function decodeSource(bytes: Buffer, expectedHash: string): Record<string, string>;
+export function encodeSource(files: Record<string, string>, limits?: { maxBytes?: number; maxFiles?: number }): Buffer;
+export function decodeSource(bytes: Buffer, expectedHash: string, options?: { maxBytes?: number }): Record<string, string>;
+export const SOURCE_PARTS_FORMAT: string;
+export const MAX_SOURCE_PART_BYTES: number;
+export const MAX_SOURCE_PARTS: number;
+export const MAX_SOURCE_INDEX_BYTES: number;
+export interface SourcePart { sha256: string; bytes: number; files: string[] }
+export interface SourceIndex { format: string; protocol: 1; files: number; bytes: number; parts: SourcePart[] }
+export function encodeSourcePart(entries: Array<[string, string]>): Buffer;
+export function decodeSourcePart(bytes: Buffer, part: SourcePart): Array<[string, string]>;
+export function encodeSourceIndex(parts: SourcePart[]): Buffer;
+export function decodeSourceIndex(bytes: Buffer, expectedHash: string): SourceIndex;
 export function encodeArtifact(identity: BuildIdentity, files: Record<string, Uint8Array>): Buffer;
 export function decodeArtifact(bytes: Buffer, identity: BuildIdentity, expectedHash: string, options?: { marker?: boolean }): Record<string, Buffer>;
 

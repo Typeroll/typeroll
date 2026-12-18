@@ -37,11 +37,14 @@ export interface PublishedFile {
   change?: PublishedFileChange;
 }
 
-/** A path the build wrote as HTML: `index.html` becomes `/dir/`, `page.html` becomes `/page`. */
+/**
+ * A path the build wrote as HTML: `index.html` becomes `/dir/`, `page.html` becomes `/page`. Any other name with an
+ * extension is a file, also one with `_` or `-` in it such as Pagefind's `.pf_fragment` and `.pf_index`.
+ */
 export function isPagePath(route: string): boolean {
   if (route === MARKER) return false;
   const last = route.slice(route.lastIndexOf('/') + 1);
-  return last === '' || !/\.[A-Za-z0-9]{1,8}$/.test(last);
+  return last === '' || !/\.[A-Za-z0-9][A-Za-z0-9_-]{0,15}$/.test(last);
 }
 
 function kindOf(check: StaticCheck): PublishedFileKind {

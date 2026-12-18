@@ -40,6 +40,18 @@ export interface BuildSelection { provider: BuildProvider; revision: string; aut
 export interface EngineConfiguration { publication_validation?: number; media_preparation?: boolean; static_verification?: boolean;
   /** Its runner keeps claiming while the coordinator prepares a step, so the coordinator may start it early (prewarmBuildRunner). Optional: older runners exit idle at once. */
   claim_wait?: boolean;
+  /**
+   * The largest build source its executor reads (its `source_bytes` claim capability,
+   * MAX_LARGE_SOURCE_BYTES). Absent: an engine from before Core 0.3.134, which reads
+   * MAX_SOURCE_BYTES and MAX_SOURCE_FILES. See source-size.ts.
+   */
+  source_bytes?: number;
+  /**
+   * Its executor reads a build source in content-addressed parts (its `source_parts`
+   * claim capability, Core 0.3.134). A source over the limits every engine reads is
+   * then written as parts; without it, such a source is refused. See source-size.ts.
+   */
+  source_parts?: boolean;
   /** Digest of the generated engine source installed by the last setup; see engine-source.ts. */
   engine_source_sha256?: string;
   /** The Node.js version the engine runs (BUILD_RUNTIME at its last setup); absent means LEGACY_BUILD_RUNTIME. */
@@ -67,7 +79,12 @@ export interface BuildInput {
   /** The media scope this step prepares (publication and media preparation): a step that finishes its media stage proves it. */
   media_scope?: { scope: string; recipe: string; total: number };
   validation_source_sha256?: string;
-  validation_configuration_sha256?: string; provider?: BuildProvider; dispatch_nonce?: string; source_key: string; kind: 'qualification' | 'publication' | 'media_preparation' | 'static_verification';
+  validation_configuration_sha256?: string;
+  /** The encoded source's size and file count: a claim checks that the runner reads it (claimReadsSource). Absent on steps queued before Core 0.3.134. */
+  source_bytes?: number; source_files?: number;
+  /** `parts`: `source_key` is the index of a parts source (contract.mjs); only a runner that claims with `source_parts` reads it. Absent: one encoded file. */
+  source_format?: 'parts';
+  provider?: BuildProvider; dispatch_nonce?: string; source_key: string; kind: 'qualification' | 'publication' | 'media_preparation' | 'static_verification';
   /** False when the publication is not hosted on Pages (hosted sites): the engine returns the whole site. */
   direct_upload?: boolean; dispatch_id?: string; dispatch_uncertain?: boolean; dispatch_started_at?: number; dispatch_attempt?: number; dispatch_lease_until?: number; storage_account_id: string;
   /** The provider's status of the current dispatch, as the coordinator last read it (Cloudflare: queued, initializing, running, stopped; GitHub: queued, in_progress, completed…). */

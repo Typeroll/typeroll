@@ -484,6 +484,16 @@ publishes a complete static site, with unchanged HTML reused when the
 renderer, content, address mappings and integrity manifest, so independent builds
 do not fetch mutable content from the CMS.
 
+From Core 0.3.134, a build engine receives the source of a Site over 32 MiB or
+10,000 files in content-addressed parts, each verified before the build starts,
+and the media lists of such a source as pages of 500 entries under
+`content/media/` instead of inside `publication.json`. The frozen renderer reads
+both forms to the same publication, so the built site does not change. An engine
+installed before Core 0.3.134 keeps receiving the single source file; a Site that
+only fits in parts stops before building with `build_engine_update_required`
+until the engine is updated in **Publishing → Builds**. Generated Git
+repositories keep media in `publication.json`.
+
 The CMS still reads and validates the public source before handing it off. Large
 sites and provider latency can take longer; this is not a fixed publication-time
 guarantee. API/MCP status can include `job.coordinator` with the last completed CMS

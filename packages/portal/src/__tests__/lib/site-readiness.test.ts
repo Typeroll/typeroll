@@ -273,20 +273,25 @@ describe('Cloudflare zone AI policy', () => {
 
 describe('compressed_pages', () => {
   const report = (extra: Record<string, unknown>) => ({ state: 'enabled', code: 'rule_verified', message: 'Rule verified.', hosts: ['www.example.com'], checked_at: '2026-12-15T00:00:00.000Z', ...extra }) as any;
-  it('is ok only when the verified rule really compressed the home page', () => {
+  it('is ok unless the verified rule still left no-transform on the home page', () => {
     expect(byId(buildSiteReadiness(input({ transportCompression: null }))).compressed_pages).toMatchObject({ status: 'suggestion' });
     expect(byId(buildSiteReadiness(input({ transportCompression: report({ observed: { checked_at: 'x', url: 'https://www.example.com/', content_encoding: 'br', answered: true } }) }))).compressed_pages)
       .toMatchObject({ status: 'ok', message: 'HTML is sent compressed on www.example.com (br).' });
-    expect(byId(buildSiteReadiness(input({ transportCompression: report({ observed: { checked_at: 'x', url: 'https://www.example.com/', content_encoding: null, answered: true } }) }))).compressed_pages)
+    expect(byId(buildSiteReadiness(input({ transportCompression: report({ observed: { checked_at: 'x', url: 'https://www.example.com/', content_encoding: null, no_transform: true, answered: true } }) }))).compressed_pages)
       .toMatchObject({ status: 'warning', code: 'rule_verified' });
+    // What the check's Worker sees from a host whose visitors get compressed pages, and older observations without no_transform.
+    for (const observed of [{ content_encoding: null, no_transform: false }, { content_encoding: null }]) {
+      expect(byId(buildSiteReadiness(input({ transportCompression: report({ observed: { checked_at: 'x', url: 'https://www.example.com/', answered: true, ...observed } }) }))).compressed_pages)
+        .toMatchObject({ status: 'ok', message: 'HTML is sent compressed on www.example.com.' });
+    }
   });
   it('names the other page and the asset that were checked, and warns when one of them came uncompressed', () => {
     const home = { checked_at: 'x', url: 'https://www.example.com/', content_encoding: 'br', answered: true };
     const page = { checked_at: 'x', url: 'https://www.example.com/guide/', content_encoding: 'br', answered: true, size: 60_000 };
     const sheet = { checked_at: 'x', url: 'https://www.example.com/_astro/site.css', content_encoding: 'br', answered: true, size: 9_000 };
     expect(byId(buildSiteReadiness(input({ transportCompression: report({ observed: home, observed_pages: [page], observed_assets: [sheet] }) }))).compressed_pages)
-      .toMatchObject({ status: 'ok', message: 'HTML is sent compressed on www.example.com (br). /guide/ and /_astro/site.css came compressed too.' });
-    expect(byId(buildSiteReadiness(input({ transportCompression: report({ observed: home, observed_pages: [page], observed_assets: [{ ...sheet, content_encoding: null }] }) }))).compressed_pages)
+      .toMatchObject({ status: 'ok', message: 'HTML is sent compressed on www.example.com (br). /guide/ and /_astro/site.css are sent compressed too.' });
+    expect(byId(buildSiteReadiness(input({ transportCompression: report({ observed: home, observed_pages: [page], observed_assets: [{ ...sheet, content_encoding: null, no_transform: true }] }) }))).compressed_pages)
       .toMatchObject({ status: 'warning', code: 'rule_verified', message: expect.stringMatching(/^The stylesheet \/_astro\/site\.css is sent uncompressed/) });
     // An asset that did not answer says nothing either way.
     expect(byId(buildSiteReadiness(input({ transportCompression: report({ observed: home, observed_assets: [{ ...sheet, content_encoding: null, answered: false }] }) }))).compressed_pages)
@@ -297,6 +302,13 @@ describe('compressed_pages', () => {
       .toMatchObject({ status: 'warning', code: 'permission_required', fix: expect.stringMatching(/Config Settings permission/) });
     expect(byId(buildSiteReadiness(input({ transportCompression: report({ state: 'not_applicable', code: 'domain_not_active', message: 'Not live.' }) }))).compressed_pages)
       .toMatchObject({ status: 'suggestion', code: 'domain_not_active' });
+  });
+  it('keeps a refused rule change on the checklist with what Cloudflare answered and what to do', () => {
+    const refused = report({ state: 'unavailable', code: 'provider_error', message: 'Cloudflare refused.', provider_error: { status: 400, codes: [20021], operation: 'PATCH /zones/:id/rulesets/:id/rules/:id' } });
+    expect(byId(buildSiteReadiness(input({ transportCompression: refused }))).compressed_pages)
+      .toMatchObject({ status: 'warning', code: 'provider_error', fix: expect.stringMatching(/^Cloudflare refused the change \(HTTP 400, Cloudflare error 20021\)\. Publishing again repeats/) });
+    expect(byId(buildSiteReadiness(input({ transportCompression: report({ state: 'unavailable', code: 'provider_error', message: 'No answer.' }) }))).compressed_pages)
+      .toMatchObject({ status: 'warning', fix: expect.stringMatching(/^Cloudflare did not complete the change\. Publish again/) });
   });
 });
 

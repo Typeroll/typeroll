@@ -509,7 +509,12 @@ async function copySources(source, destination) {
   }
 }
 
-export async function createStaticPublicationProject(publication, destination) {
+/**
+ * Write the source tree of a frozen publication. `splitMedia` writes media in pages
+ * outside publication.json, as a parts build source does (content.mjs); the frozen
+ * renderer reads both forms to the same publication.
+ */
+export async function createStaticPublicationProject(publication, destination, { splitMedia = false } = {}) {
   const root = repositoryRoot();
   if (publication.format !== 'typeroll-static-publication' || publication.format_version !== 2) throw new Error('Unsupported publication format');
   await fs.mkdir(destination, { recursive: false });
@@ -547,7 +552,7 @@ export async function createStaticPublicationProject(publication, destination) {
   }
   await fs.mkdir(path.join(destination, 'scripts/source/extensions'), { recursive: true });
   for (const module of ['assets', 'public-http', 'theme-fonts']) await fs.copyFile(path.join(root, `packages/portal/src/lib/extensions/${module}.ts`), path.join(destination, `scripts/source/extensions/${module}.ts`));
-  for (const [name, content] of Object.entries(publicationContentFiles(publication))) {
+  for (const [name, content] of Object.entries(publicationContentFiles(publication, { splitMedia }))) {
     await fs.mkdir(path.dirname(path.join(destination, name)), { recursive: true });
     await fs.writeFile(path.join(destination, name), content);
   }

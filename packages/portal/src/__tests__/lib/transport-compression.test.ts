@@ -32,7 +32,7 @@ function zone(rules: any[] | null, options: { deny?: boolean; failWrites?: numbe
   let ruleset = rules ? { id: 'rs1', phase: 'http_config_settings', rules: structuredClone(rules) } : null;
   let written = false, next = 1;
   const writes: Array<{ method: string; route: string; body: any }> = [];
-  const client = vi.fn(async (route: string, request: { method?: string; body?: any; missing?: boolean } = {}) => {
+  const client = vi.fn(async (route: string, request: { method?: string; body?: any; missing?: boolean; rule?: any } = {}) => {
     if (options.deny) throw new ProviderError('Cloudflare', 403, [10000]);
     if (!request.method) {
       if (route !== ENTRYPOINT) throw new Error(`unexpected ${route}`);
@@ -48,7 +48,13 @@ function zone(rules: any[] | null, options: { deny?: boolean; failWrites?: numbe
       ruleset!.rules.push({ ...request.body, id: `r${next++}` });
     } else if (request.method === 'PATCH') {
       const id = route.split('/').pop();
+      // Cloudflare refuses a PATCH that changes the rule's ref.
+      if (ruleset!.rules.some(rule => rule.id === id && rule.ref && rule.ref !== request.body?.ref)) throw new ProviderError('Cloudflare', 400, [20021], { operation: 'PATCH /zones/:id/rulesets/:id/rules/:id' });
       ruleset!.rules = ruleset!.rules.map(rule => rule.id === id ? { ...request.body, id } : rule);
+    } else if (request.method === 'DELETE') {
+      if (request.body !== undefined) throw new Error('a DELETE sends no body');
+      const id = route.split('/').pop();
+      ruleset!.rules = ruleset!.rules.filter(rule => rule.id !== id);
     } else throw new Error(`unexpected write ${route}`);
     return ruleset;
   });
@@ -103,7 +109,8 @@ describe('ensureTransportCompressionRule', () => {
   it('reports permission_required on 401/403 and unavailable on other provider errors', async () => {
     expect(await ensureTransportCompressionRule(zone(null, { deny: true }).client, input)).toEqual({ proof: null, reason: 'permission_required' });
     expect(await ensureTransportCompressionRule(zone(null, { failWrites: 403 }).client, input)).toEqual({ proof: null, reason: 'permission_required' });
-    expect(await ensureTransportCompressionRule(zone(null, { failWrites: 500 }).client, input)).toEqual({ proof: null, reason: 'provider_error' });
+    expect(await ensureTransportCompressionRule(zone(null, { failWrites: 500 }).client, input)).toEqual({ proof: null, reason: 'provider_error', provider: { status: 500, codes: [], operation: null } });
+    expect(await ensureTransportCompressionRule(async () => { throw new Error('offline'); }, input)).toEqual({ proof: null, reason: 'provider_error' });
   });
 
   it('refuses a read-back that does not match exactly', async () => {
@@ -136,8 +143,8 @@ describe('rule ownership across Organizations', () => {
   beforeEach(async () => { makeTmpFixtures(); await resetDatastore(); });
   const LEGACY = legacyTransportRuleRef('site');
   const JOB = 'organizations/org/sites/site/deploys/job';
-  const journaled = (client: any, beforeWrite?: () => Promise<void>, siteId = 'site') =>
-    journaledTransportProvider(client, { jobPath: JOB, zoneId: ZONE, orgId: 'org', siteId, publicationHost: 'www.example.com', beforeWrite });
+  const journaled = (client: any, beforeWrite?: () => Promise<void>, siteId = 'site', previousHosts?: string[]) =>
+    journaledTransportProvider(client, { jobPath: JOB, zoneId: ZONE, orgId: 'org', siteId, publicationHost: 'www.example.com', previousHosts, beforeWrite });
 
   it('derives the ref from the Organization and the Site', () => {
     expect(REF).toBe(`typeroll_compression_${createHash('sha256').update('org\0site').digest('hex').slice(0, 16)}`);
@@ -147,21 +154,54 @@ describe('rule ownership across Organizations', () => {
     expect(LEGACY).not.toBe(REF);
   });
 
-  it('moves its own Site-only ref rule to the current ref in one journaled write', async () => {
-    const cf = zone([FOREIGN[0], { ...OWN, id: 'legacy', ref: LEGACY }, FOREIGN[1]]);
+  it('replaces its own Site-only ref rule: writes the current rule, then deletes the old one, both journaled', async () => {
+    const legacy = { ...OWN, id: 'legacy', ref: LEGACY };
+    const cf = zone([FOREIGN[0], legacy, FOREIGN[1]]);
     const result = await ensureTransportCompressionRule(journaled(cf.client), input);
-    expect(cf.writes).toEqual([{ method: 'PATCH', route: `/zones/${ZONE}/rulesets/rs1/rules/legacy`, body: OWN }]);
-    expect(cf.current()!.rules.map(rule => [rule.id, rule.ref])).toEqual([['f1', 'customer_rocket'], ['legacy', REF], ['f2', 'customer_ssl']]);
-    expect(result.proof).toMatchObject({ rule_id: 'legacy', ref: REF });
+    expect(cf.writes).toEqual([{ method: 'POST', route: `/zones/${ZONE}/rulesets/rs1/rules`, body: OWN }, { method: 'DELETE', route: `/zones/${ZONE}/rulesets/rs1/rules/legacy`, body: undefined }]);
+    expect(cf.current()!.rules.map(rule => [rule.id, rule.ref])).toEqual([['f1', 'customer_rocket'], ['f2', 'customer_ssl'], ['r1', REF]]);
+    expect(result.proof).toMatchObject({ rule_id: 'r1', ref: REF });
     const journal = await getStore().listDocs<any>(`${JOB}/transport_compression_writes`);
-    expect(journal).toEqual([expect.objectContaining({ state: 'submitted', method: 'PATCH', route: `/zones/${ZONE}/rulesets/rs1/rules/legacy`, rule: OWN })]);
+    expect(journal).toHaveLength(2);
+    expect(journal).toEqual(expect.arrayContaining([expect.objectContaining({ state: 'submitted', method: 'POST', rule: OWN }),
+      expect.objectContaining({ state: 'submitted', method: 'DELETE', route: `/zones/${ZONE}/rulesets/rs1/rules/legacy`, rule: legacy })]));
   });
 
-  it('moves a Site-only ref rule that still names the previously frozen hosts', async () => {
+  it('never PATCHes a Site-only ref rule to the current ref, which Cloudflare refuses', async () => {
+    const cf = zone([{ ...OWN, id: 'legacy', ref: LEGACY }]);
+    await expect(cf.client(`/zones/${ZONE}/rulesets/rs1/rules/legacy`, { method: 'PATCH', body: OWN })).rejects.toMatchObject({ status: 400, codes: [20021] });
+    cf.writes.length = 0;
+    const result = await ensureTransportCompressionRule(cf.client, input);
+    expect(cf.writes.map(write => write.method)).toEqual(['POST', 'DELETE']);
+    expect(result.proof).toMatchObject({ ref: REF });
+  });
+
+  it('replaces a Site-only ref rule that still names the previously frozen hosts', async () => {
     const cf = zone([{ ...OWN, id: 'legacy', ref: LEGACY, expression: '(http.host in {"old.example.com"})' }]);
-    const result = await ensureTransportCompressionRule(cf.client, { ...input, previousHosts: ['old.example.com'] });
-    expect(cf.writes).toEqual([{ method: 'PATCH', route: `/zones/${ZONE}/rulesets/rs1/rules/legacy`, body: OWN }]);
-    expect(result.proof).toMatchObject({ rule_id: 'legacy', ref: REF, hosts: ['www.example.com'] });
+    const result = await ensureTransportCompressionRule(journaled(cf.client, undefined, 'site', ['old.example.com']), { ...input, previousHosts: ['old.example.com'] });
+    expect(cf.writes).toEqual([{ method: 'POST', route: `/zones/${ZONE}/rulesets/rs1/rules`, body: OWN }, { method: 'DELETE', route: `/zones/${ZONE}/rulesets/rs1/rules/legacy`, body: undefined }]);
+    expect(result.proof).toMatchObject({ rule_id: 'r1', ref: REF, hosts: ['www.example.com'] });
+    expect(cf.current()!.rules.map(rule => rule.id)).toEqual(['r1']);
+  });
+
+  it('deletes an old rule left behind by an earlier move that did not finish', async () => {
+    const cf = zone([{ ...OWN, id: 'legacy', ref: LEGACY }, { ...OWN, id: 'own' }]);
+    const result = await ensureTransportCompressionRule(journaled(cf.client), input);
+    expect(cf.writes).toEqual([{ method: 'DELETE', route: `/zones/${ZONE}/rulesets/rs1/rules/legacy`, body: undefined }]);
+    expect(result.proof).toMatchObject({ rule_id: 'own' });
+  });
+
+  it('still verifies the current rule when deleting the old one fails, and reports what Cloudflare answered', async () => {
+    const cf = zone([{ ...OWN, id: 'legacy', ref: LEGACY }]);
+    const client = vi.fn(async (route: string, request: any = {}) => {
+      if (request.method === 'DELETE') throw new ProviderError('Cloudflare', 400, [20022], { operation: 'DELETE /zones/:id/rulesets/:id/rules/:id' });
+      return cf.client(route, request);
+    });
+    expect(await ensureTransportCompressionRule(client, input)).toEqual({ proof: null, reason: 'provider_error',
+      provider: { status: 400, codes: [20022], operation: 'DELETE /zones/:id/rulesets/:id/rules/:id' } });
+    // The current rule was written; the next publication deletes the old one and verifies.
+    expect((await ensureTransportCompressionRule(cf.client, input)).proof).toMatchObject({ ref: REF });
+    expect(cf.current()!.rules.map(rule => rule.ref)).toEqual([REF]);
   });
 
   it('never modifies a Site-only ref rule for other hosts: another Organization’s Site may have the same id', async () => {
@@ -223,6 +263,13 @@ describe('journaledTransportProvider', () => {
     expect(journal).toEqual([expect.objectContaining({ state: 'submitted', method: 'POST', zone_id: ZONE, hostname: 'www.example.com', rule: OWN })]);
     await expect(writer(`/zones/${ZONE}/rulesets/rs1/rules/f1`, { method: 'PATCH', body: FOREIGN[0] })).rejects.toMatchObject({ code: 'transport_rule_write_mismatch' });
     await expect(writer(`/zones/${ZONE}/rulesets/rs1/rules/f1`, { method: 'DELETE' })).rejects.toMatchObject({ code: 'transport_rule_write_mismatch' });
+    // A delete passes only for the Site's Core 0.3.79 rule for its own hosts, named by its id.
+    const legacy = { ...OWN, id: 'old', ref: legacyTransportRuleRef('site') };
+    await expect(writer(`/zones/${ZONE}/rulesets/rs1/rules/f1`, { method: 'DELETE', rule: legacy })).rejects.toMatchObject({ code: 'transport_rule_write_mismatch' });
+    await expect(writer(`/zones/${ZONE}/rulesets/rs1/rules/old`, { method: 'DELETE', rule: { ...legacy, expression: '(http.host in {"shop.other-org.com"})' } })).rejects.toMatchObject({ code: 'transport_rule_write_mismatch' });
+    await expect(writer(`/zones/${ZONE}/rulesets/rs1/rules/old`, { method: 'DELETE', rule: { ...legacy, ref: transportRuleRef('other-org', 'site') } })).rejects.toMatchObject({ code: 'transport_rule_write_mismatch' });
+    await expect(writer(`/zones/${ZONE}/rulesets/rs1/rules/old`, { method: 'DELETE', rule: { ...OWN, id: 'old' } })).rejects.toMatchObject({ code: 'transport_rule_write_mismatch' });
+    await expect(writer(`/zones/${ZONE}/rulesets/rs1/rules/old`, { method: 'DELETE', body: legacy })).rejects.toMatchObject({ code: 'transport_rule_write_mismatch' });
     await expect(writer(`/zones/other/rulesets`, { method: 'POST', body: { rules: [OWN] } })).rejects.toMatchObject({ code: 'transport_rule_write_mismatch' });
   });
 });
@@ -414,16 +461,26 @@ describe('observeTransportCompression', () => {
     expect(withCompressionObservation(report, observed)).toEqual({ ...report, observed });
   });
 
-  it('says when a verified rule still sent the home page uncompressed, and never throws', async () => {
-    const plain = await observeTransportCompression('www.example.com', { fetchImpl: respond({ 'content-type': 'text/html' }) as unknown as typeof fetch, validate });
-    expect(plain).toMatchObject({ content_encoding: null, answered: true });
-    expect(withCompressionObservation(report, plain).message).toMatch(/still came uncompressed/);
+  it('says when a verified rule still sent the home page with no-transform, and never throws', async () => {
+    const plain = await observeTransportCompression('www.example.com', { fetchImpl: respond({ 'content-type': 'text/html', 'cache-control': 'public, max-age=0, no-transform' }) as unknown as typeof fetch, validate });
+    expect(plain).toMatchObject({ content_encoding: null, no_transform: true, answered: true });
+    expect(withCompressionObservation(report, plain).message).toMatch(/still came with no-transform/);
     // A report that already expected no compression only records the observation.
     const expected = { ...report, state: 'not_applicable' as const, code: 'external_dns' as const };
     expect(withCompressionObservation(expected, plain)).toEqual({ ...expected, observed: plain });
     const failed = await observeTransportCompression('www.example.com', { fetchImpl: vi.fn(async () => { throw new Error('offline'); }) as unknown as typeof fetch, validate });
     expect(failed).toMatchObject({ content_encoding: null, answered: false });
     expect(withCompressionObservation(report, failed).message).toBe(report.message);
+  });
+
+  it('does not report an answer without Content-Encoding as uncompressed: Cloudflare answers a Worker uncompressed', async () => {
+    // What a Worker sees from a host whose visitors get br: no Content-Encoding, and no no-transform.
+    const fromWorker = await observeTransportCompression('www.example.com', { fetchImpl: respond({ 'content-type': 'text/html', 'cache-control': 'public, no-cache, max-age=0, must-revalidate' }) as unknown as typeof fetch, validate });
+    expect(fromWorker).toMatchObject({ content_encoding: null, no_transform: false, answered: true });
+    expect(withCompressionObservation(report, fromWorker)).toEqual({ ...report, observed: fromWorker });
+    // Observations recorded before no_transform existed prove nothing either.
+    const recorded = { checked_at: report.checked_at, url: 'https://www.example.com/', content_encoding: null, answered: true };
+    expect(withCompressionObservation(report, recorded).message).toBe(report.message);
   });
 
   it('picks the heaviest other page and one own stylesheet, else script, from the build output', () => {
@@ -441,20 +498,20 @@ describe('observeTransportCompression', () => {
   });
 
   it('reads the home page, the other page and the asset once each, and flags whichever came uncompressed', async () => {
-    const fetchImpl = vi.fn(async (url: URL) => new Response('x', { status: 200, headers: url.pathname.endsWith('.css') ? { 'content-type': 'text/css' } : { 'content-encoding': 'gzip', 'content-type': 'text/html' } }));
+    const fetchImpl = vi.fn(async (url: URL) => new Response('x', { status: 200, headers: url.pathname.endsWith('.css') ? { 'content-type': 'text/css', 'cache-control': 'no-transform' } : { 'content-encoding': 'gzip', 'content-type': 'text/html' } }));
     const observation = await observePublicationCompression('www.example.com', { page: { path: '/guide/', size: 60_000 }, asset: { path: '/_astro/site.css', size: 9_000 } },
       { fetchImpl: fetchImpl as unknown as typeof fetch, validate });
     expect(fetchImpl.mock.calls.map(([url]) => String(url)).sort()).toEqual(['https://www.example.com/', 'https://www.example.com/_astro/site.css', 'https://www.example.com/guide/']);
     expect(observation).toMatchObject({ observed: { url: 'https://www.example.com/', content_encoding: 'gzip', answered: true },
       observed_pages: [{ url: 'https://www.example.com/guide/', content_encoding: 'gzip', answered: true, size: 60_000 }],
-      observed_assets: [{ url: 'https://www.example.com/_astro/site.css', content_encoding: null, answered: true, size: 9_000 }] });
+      observed_assets: [{ url: 'https://www.example.com/_astro/site.css', content_encoding: null, no_transform: true, answered: true, size: 9_000 }] });
     const recorded = withCompressionObservation(report, observation);
     expect(recorded).toMatchObject({ observed: observation.observed, observed_pages: observation.observed_pages, observed_assets: observation.observed_assets });
-    expect(recorded.message).toBe('Rule verified. The stylesheet /_astro/site.css still came uncompressed when it was read after publishing (no Content-Encoding). ' +
+    expect(recorded.message).toBe('Rule verified. The stylesheet /_astro/site.css still came with no-transform when it was read after publishing, so Cloudflare does not compress it. ' +
       'Check Cloudflare → Speed → Optimization → Content Optimization (compression) and any Compression Rule for this host.');
     // A build output without other pages or assets reads the home page alone, as before.
-    const home = await observePublicationCompression('www.example.com', null, { fetchImpl: respond({}) as unknown as typeof fetch, validate });
+    const home = await observePublicationCompression('www.example.com', null, { fetchImpl: respond({ 'cache-control': 'no-transform' }) as unknown as typeof fetch, validate });
     expect(Object.keys(home)).toEqual(['observed']);
-    expect(withCompressionObservation(report, home).message).toMatch(/^Rule verified\. The home page still came uncompressed when it was read/);
+    expect(withCompressionObservation(report, home).message).toMatch(/^Rule verified\. The home page still came with no-transform when it was read/);
   });
 });

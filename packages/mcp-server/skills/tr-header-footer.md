@@ -162,6 +162,11 @@ Each entry in `links` (`core/navigation_links` and `core/navigation`) may set
 `link_rel`, for example `nofollow sponsored` on an affiliate or partner link.
 A `core/tabs` choice with a direct `href` accepts `link_rel` and `new_tab` too,
 so a partner banner built from tabs can mark its links the same way.
+A `core/tabs` block has six panels, so at most six choices are tabs with their
+own panel. From render version 37, choices with a direct `href` after the sixth
+are shown too, up to 24 choices in all; a choice after the sixth without `href`
+is never shown. On render version 36 or earlier only the first six choices are
+shown. Writes that leave a choice out warn with `tabs_choices_not_shown`.
 
 A header or footer block that must look different on some routes (a banner
 that is `primary` over the home page's hero and `secondary` elsewhere) keeps

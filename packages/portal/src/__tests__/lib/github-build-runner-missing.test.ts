@@ -9,6 +9,7 @@ import { dispatchGithubBuild, githubBuildClient, readGithubEngine } from '../../
 import { GITHUB_ENGINE_SOURCE } from '../../lib/builds/github-source';
 import { BUILD_RUNTIME } from '../../lib/builds/contract.mjs';
 import { digest } from '../../lib/publishing/providers.mjs';
+import { fakeGitTrees } from '../helpers/fake-git-trees';
 import { requireAnyApiKey } from '../../lib/api-auth';
 import { GET, POST } from '../../pages/api/v1/publishing/builds';
 
@@ -38,6 +39,7 @@ function syntheticGithub() {
   const root = `/repos/Example/${runnerRepo}`;
   const json = (body: unknown, status = 200) => Response.json(body, { status });
   const notFound = () => json({ message: 'Not Found' }, 404);
+  const createTree = fakeGitTrees();
   const fetch = vi.fn(async (url: string | URL, init: RequestInit = {}) => {
     const target = new URL(String(url)), route = target.pathname + target.search, method = init.method ?? 'GET';
     if (route === '/app') return json({ id: 12, slug: 'synthetic-publisher', permissions });
@@ -61,7 +63,7 @@ function syntheticGithub() {
     if (rest === '/contents/.github/workflows/build.yml?ref=main') return state.workflow ? json({ path: '.github/workflows/build.yml' }) : notFound();
     if (rest === '/branches/main') return json({ name: 'main', commit: { sha: state.head, commit: { tree: { sha: 'b'.repeat(40) } } } });
     if (rest === `/git/trees/${'b'.repeat(40)}?recursive=1`) return json({ tree: [], truncated: false });
-    if (rest === '/git/trees' && method === 'POST') return json({ sha: 'c'.repeat(40) });
+    if (rest === '/git/trees' && method === 'POST') return json({ sha: createTree(JSON.parse(String(init.body))) });
     if (rest === '/git/commits' && method === 'POST') { state.commits++; return json({ sha: 'd'.repeat(40) }); }
     if (rest === '/git/refs/heads/main' && method === 'PATCH') {
       // Publishing the generated tree adds .github/workflows/build.yml; GitHub registers it as a new workflow.

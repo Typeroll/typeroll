@@ -28,7 +28,7 @@ const mocks = vi.hoisted(() => ({ github: vi.fn(), cloudflare: vi.fn(), push: vi
 vi.mock('../../lib/publishing/github-connection', () => ({ githubConfiguration: () => ({ appId: '12', privateKey: 'synthetic-only' }) }));
 vi.mock('../../lib/publishing/cloudflare-oauth', () => ({ cloudflareClient: async () => mocks.cloudflare }));
 vi.mock('../../lib/publishing/providers.mjs', async importOriginal => ({ ...await importOriginal<object>(), githubInstallationClient: async () => mocks.github, publishTree: mocks.push }));
-vi.mock('../../lib/publishing/source-tree', () => ({ publicationSourceTree: mocks.source, freezePublicationRenderer: mocks.freezeRenderer, publicationRendererDigest: async () => undefined }));
+vi.mock('../../lib/publishing/source-tree', () => ({ publicationSourceTree: mocks.source, assertPublicationSourceSize: async (frozen: any) => { await mocks.source(frozen); }, freezePublicationRenderer: mocks.freezeRenderer, publicationRendererDigest: async () => undefined }));
 const fonts = vi.hoisted(() => ({ freeze: vi.fn() }));
 const fontPlan = { render_version: 1, families: [], google_css_url: null, service_stylesheets: [] };
 // Publications freeze theme fonts from Google; tests never reach the network.
@@ -36,7 +36,9 @@ vi.mock('../../lib/publishing/theme-font-freeze', () => ({ freezeSiteFonts: font
 vi.mock('../../lib/publishing/runtime-projection', () => ({ publicationRuntime: async () => { if (mocks.runtime instanceof Error) throw mocks.runtime; return mocks.runtime; } }));
 vi.mock('../../lib/extensions/auth', async original => ({ ...await original<object>(), signInstallationAssertion: () => 'synthetic-proof' }));
 vi.mock('../../lib/extensions/admin-request', async original => ({ ...await original<object>(), requestApprovedAdmin: mocks.derive }));
-vi.mock('../../lib/builds/jobs', () => ({ enqueueBuild: mocks.enqueue, completedBuild: mocks.built, prewarmBuildRunner: mocks.prewarm }));
+// The real enqueueBuild makes the build source from the frozen value; the mock does the same with the mocked source tree.
+vi.mock('../../lib/builds/jobs', () => ({ completedBuild: mocks.built, prewarmBuildRunner: mocks.prewarm, frozenPublicationSource: (frozen: any) => ({ frozen_publication: frozen }),
+  enqueueBuild: async (...args: any[]) => { if (args[2]?.frozen_publication) await mocks.source(args[2].frozen_publication); return mocks.enqueue(...args); } }));
 // Engine updates replace provider resources; the runner tests drive their outcome through the engine state.
 const engineSetup = vi.hoisted(() => vi.fn());
 vi.mock('../../lib/builds/setup', async original => ({ ...await original<object>(), configureBuildEngine: engineSetup }));
@@ -608,7 +610,8 @@ it.each(['cloudflare', 'github'] as const)('uses the %s engine and blocks the li
       github_auth: { count: 1 }, repository_prepare: { count: expect.any(Number) }, project_prepare: { count: 1 },
       checkpoint_save: { count: 1 }, continuation_schedule: { count: 1 } } });
   expect(timings.find(report => report.steps.build_enqueue)).toMatchObject({ total_ms: 62, measured_ms: 62, unattributed_ms: 0,
-    steps: { source_tree: { count: 1, ms: 19 }, snapshot_read: { count: 1 }, build_enqueue: { count: 1, ms: 43, errors: 0 },
+    // The build source is made while it is queued, so its time counts towards build_enqueue.
+    steps: { snapshot_read: { count: 1 }, build_enqueue: { count: 1, ms: 62, errors: 0 },
       media_status: { count: 1 }, checkpoint_save: { count: 1 }, build_wait: { count: 1 } } });
   expect(mocks.push.mock.calls[0][1].files['publication.json']).not.toMatch(/invocation_id|publication_coordinator_timing|checkpoint_save/);
   await getStore().updateDoc(jobPath, { started_at: new Date(Date.now() - 2 * 60 * 60_000).toISOString() });

@@ -30,7 +30,7 @@ const current: StaticCheck[] = [
 describe('page paths', () => {
   it('treats HTML addresses as pages and everything with an extension or the marker as files', () => {
     expect(['/', '/about/', '/about', '/blog/2026/post'].every(isPagePath)).toBe(true);
-    expect(['/media/a.webp', '/robots.txt', '/sitemap.xml', '/_assets/site.css', '/.well-known/typeroll/publication.json'].some(isPagePath)).toBe(false);
+    expect(['/media/a.webp', '/robots.txt', '/sitemap.xml', '/_assets/site.css', '/.well-known/typeroll/publication.json', '/pagefind/fragment/sv_01ea5ea.pf_fragment', '/pagefind/index/sv_0a1b.pf_index', '/pagefind/pagefind.sv_1234.pf_meta'].some(isPagePath)).toBe(false);
   });
 
   it('counts the rules of a _redirects file and leaves comments, overflow markers and blank lines out', () => {

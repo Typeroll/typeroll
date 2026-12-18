@@ -5,7 +5,22 @@ export const BUILD_PROTOCOL = 1;
 export const BUILD_RUNTIME = '22.23.5';
 /** The runtime of engines installed before their configuration recorded one (Core 0.3.33 and earlier). */
 export const LEGACY_BUILD_RUNTIME = '22.23.1';
+/**
+ * The build source every engine decodes: engines installed before Core 0.3.134
+ * enforce these limits themselves (their decodeSource re-encodes the files).
+ */
 export const MAX_SOURCE_BYTES = 32 * 1024 * 1024;
+export const MAX_SOURCE_FILES = 10000;
+/**
+ * A current engine advertises `source_bytes` (CLAIM_CAPABILITIES) and decodes a
+ * source up to that size and up to MAX_LARGE_SOURCE_FILES files. Core enqueues a
+ * source over the limits above only for an engine that advertises enough; this is
+ * the hard cap for every engine.
+ */
+export const MAX_LARGE_SOURCE_BYTES = 512 * 1024 * 1024;
+export const MAX_LARGE_SOURCE_FILES = 200000;
+/** Whether every engine, also one installed before Core 0.3.134, decodes a source of this size. */
+export const legacySource = (bytes, fileCount) => bytes <= MAX_SOURCE_BYTES && fileCount <= MAX_SOURCE_FILES;
 export const MAX_ARTIFACT_BYTES = 128 * 1024 * 1024;
 export const MAX_RENDER_CACHE_BYTES = 32 * 1024 * 1024;
 /**
@@ -87,20 +102,156 @@ export function assertBuildIdentity(value) {
   return value;
 }
 
-export function encodeSource(files) {
-  if (!files || typeof files !== 'object' || Array.isArray(files) || !Object.keys(files).length || Object.keys(files).length > 10000) throw Error('Invalid build source');
-  for (const [name, text] of Object.entries(files)) { assertFilePath(name); if (typeof text !== 'string') throw Error('Build source must contain text files'); }
-  const bytes = Buffer.from(JSON.stringify({ protocol: BUILD_PROTOCOL, files }));
-  if (bytes.length > MAX_SOURCE_BYTES) throw Object.assign(Error('Build source exceeds the size limit'), { code: 'build_source_too_large', bytes: bytes.length, limit: MAX_SOURCE_BYTES });
+function assertSourceFiles(files, maxFiles) {
+  if (!files || typeof files !== 'object' || Array.isArray(files)) throw Error('Invalid build source');
+  const entries = Object.entries(files);
+  if (!entries.length) throw Error('Invalid build source');
+  if (entries.length > maxFiles) throw Object.assign(Error('Build source has too many files'), { code: 'build_source_too_large', files: entries.length, file_limit: maxFiles });
+  for (const [name, text] of entries) { assertFilePath(name); if (typeof text !== 'string') throw Error('Build source must contain text files'); }
+  return entries;
+}
+
+const SOURCE_HEAD = `{"protocol":${BUILD_PROTOCOL},"files":{`;
+/**
+ * The bytes of JSON.stringify({ protocol, files }), byte for byte, so a source's
+ * source_sha256 does not change, but written into one Buffer piece by piece: a
+ * source near MAX_LARGE_SOURCE_BYTES does not fit one JavaScript string. The
+ * first pass only measures, so a source over the limit allocates nothing.
+ */
+export function encodeSource(files, { maxBytes = MAX_LARGE_SOURCE_BYTES, maxFiles = MAX_LARGE_SOURCE_FILES } = {}) {
+  const entries = assertSourceFiles(files, maxFiles);
+  const piece = (index, [name, text]) => `${index ? ',' : ''}${JSON.stringify(name)}:${JSON.stringify(text)}`;
+  let size = Buffer.byteLength(SOURCE_HEAD) + 2;
+  for (const [index, entry] of entries.entries()) size += Buffer.byteLength(piece(index, entry));
+  if (size > maxBytes) throw Object.assign(Error('Build source exceeds the size limit'), { code: 'build_source_too_large', bytes: size, limit: maxBytes, files: entries.length });
+  const bytes = Buffer.allocUnsafe(size);
+  let offset = bytes.write(SOURCE_HEAD, 0);
+  for (const [index, entry] of entries.entries()) offset += bytes.write(piece(index, entry), offset);
+  offset += bytes.write('}}', offset);
+  if (offset !== size) throw Error('Invalid build source');
   return bytes;
 }
 
-export function decodeSource(bytes, expectedHash) {
-  if (bytes.length > MAX_SOURCE_BYTES || !hash(expectedHash) || sha256(bytes) !== expectedHash) throw Error('Build source integrity mismatch');
+/** The end of the JSON string that starts at `start`: the next quote not escaped by an odd run of backslashes. */
+function stringEnd(bytes, start) {
+  if (bytes[start] !== 0x22) throw Error('Invalid build source');
+  for (let quote = bytes.indexOf(0x22, start + 1); quote !== -1; quote = bytes.indexOf(0x22, quote + 1)) {
+    let slashes = 0;
+    while (bytes[quote - 1 - slashes] === 0x5c) slashes++;
+    if (slashes % 2 === 0) return quote + 1;
+  }
+  throw Error('Invalid build source');
+}
+const jsonString = (bytes, start, end) => {
+  const value = JSON.parse(bytes.toString('utf8', start, end));
+  if (typeof value !== 'string') throw Error('Invalid build source');
+  return value;
+};
+/**
+ * Read the exact form encodeSource writes, one file at a time, without the whole
+ * source as one string. Each string is parsed by JSON.parse, so escapes and
+ * control characters are checked as before. Duplicate names are refused.
+ */
+function decodeLargeSource(bytes, maxFiles) {
+  const head = Buffer.from(SOURCE_HEAD);
+  if (!bytes.subarray(0, head.length).equals(head)) throw Error('Unsupported build source protocol');
+  const files = {};
+  let offset = head.length, count = 0;
+  if (bytes[offset] === 0x7d) throw Error('Invalid build source');
+  for (;;) {
+    const nameEnd = stringEnd(bytes, offset);
+    const name = jsonString(bytes, offset, nameEnd);
+    if (bytes[nameEnd] !== 0x3a) throw Error('Invalid build source');
+    const textEnd = stringEnd(bytes, nameEnd + 1);
+    if (Object.hasOwn(files, name) || ++count > maxFiles) throw Error('Invalid build source');
+    // As JSON.parse: an own property, also for a name such as __proto__.
+    Object.defineProperty(files, name, { value: jsonString(bytes, nameEnd + 1, textEnd), enumerable: true, writable: true, configurable: true });
+    offset = textEnd;
+    if (bytes[offset] === 0x2c) { offset++; continue; }
+    if (bytes[offset] === 0x7d && bytes[offset + 1] === 0x7d && offset + 2 === bytes.length) break;
+    throw Error('Invalid build source');
+  }
+  assertSourceFiles(files, maxFiles);
+  return files;
+}
+
+/**
+ * `maxBytes` is what this engine advertises as `source_bytes`; the default is the
+ * limit of engines from before Core 0.3.134. A source within that limit is read
+ * as those engines read it; a larger one must have the exact form encodeSource writes.
+ */
+export function decodeSource(bytes, expectedHash, { maxBytes = MAX_SOURCE_BYTES } = {}) {
+  const limit = Math.min(maxBytes, MAX_LARGE_SOURCE_BYTES);
+  if (bytes.length > limit || !hash(expectedHash) || sha256(bytes) !== expectedHash) throw Error('Build source integrity mismatch');
+  const maxFiles = limit > MAX_SOURCE_BYTES ? MAX_LARGE_SOURCE_FILES : MAX_SOURCE_FILES;
+  if (bytes.length > MAX_SOURCE_BYTES) return decodeLargeSource(bytes, maxFiles);
   const value = JSON.parse(bytes.toString('utf8'));
   if (value.protocol !== BUILD_PROTOCOL) throw Error('Unsupported build source protocol');
-  encodeSource(value.files);
+  encodeSource(value.files, { maxBytes: limit, maxFiles });
   return value.files;
+}
+
+/**
+ * A build source in content-addressed parts (claim capability `source_parts`,
+ * Core 0.3.134): the coordinator writes each group of files as its own object
+ * and a small index that lists, for every part, its SHA-256, size and file
+ * names. The SHA-256 of the index bytes is the source's `source_sha256`. Parts
+ * an earlier publication wrote are reused, so neither side holds the whole
+ * source as one value. Engines without the capability get the single-file
+ * source (encodeSource) instead.
+ */
+export const SOURCE_PARTS_FORMAT = 'typeroll-source-parts';
+/** One part: a group of files, or one larger file alone. */
+export const MAX_SOURCE_PART_BYTES = 96 * 1024 * 1024;
+export const MAX_SOURCE_PARTS = 20000;
+export const MAX_SOURCE_INDEX_BYTES = 32 * 1024 * 1024;
+
+/** The bytes of one part: its files in order, as [name, text] pairs. */
+export function encodeSourcePart(entries) {
+  if (!Array.isArray(entries) || !entries.length) throw Error('Invalid build source part');
+  for (const [name, text] of entries) { assertFilePath(name); if (typeof text !== 'string') throw Error('Build source must contain text files'); }
+  const bytes = Buffer.from(JSON.stringify({ protocol: BUILD_PROTOCOL, files: entries }));
+  if (bytes.length > MAX_SOURCE_PART_BYTES) throw Object.assign(Error('Build source part exceeds the size limit'), { code: 'build_source_too_large', bytes: bytes.length, limit: MAX_SOURCE_PART_BYTES, files: entries.length, file: entries[0][0] });
+  return bytes;
+}
+
+/** The files of a part, checked against its index record: exact size, SHA-256 and file names in order. */
+export function decodeSourcePart(bytes, part) {
+  if (bytes.length !== part.bytes || sha256(bytes) !== part.sha256) throw Error('Build source part integrity mismatch');
+  const value = JSON.parse(bytes.toString('utf8'));
+  if (value?.protocol !== BUILD_PROTOCOL || !Array.isArray(value.files) || value.files.length !== part.files.length) throw Error('Invalid build source part');
+  for (const [index, entry] of value.files.entries()) {
+    if (!Array.isArray(entry) || entry.length !== 2 || entry[0] !== part.files[index] || typeof entry[1] !== 'string') throw Error('Invalid build source part');
+  }
+  return value.files;
+}
+
+/** The index of a parts source. `parts`: { sha256, bytes, files } in source order. */
+export function encodeSourceIndex(parts) {
+  const files = parts.reduce((sum, part) => sum + part.files.length, 0), bytes = parts.reduce((sum, part) => sum + part.bytes, 0);
+  return Buffer.from(JSON.stringify({ format: SOURCE_PARTS_FORMAT, protocol: BUILD_PROTOCOL, files, bytes,
+    parts: parts.map(part => ({ sha256: part.sha256, bytes: part.bytes, files: part.files })) }));
+}
+
+/**
+ * The index of a parts source, verified against `source_sha256` and checked
+ * completely before any part is read: every part's digest and size, every file
+ * path, no name twice, and the totals within MAX_LARGE_SOURCE_BYTES and
+ * MAX_LARGE_SOURCE_FILES.
+ */
+export function decodeSourceIndex(bytes, expectedHash) {
+  if (bytes.length > MAX_SOURCE_INDEX_BYTES || !hash(expectedHash) || sha256(bytes) !== expectedHash) throw Error('Build source integrity mismatch');
+  const value = JSON.parse(bytes.toString('utf8'));
+  if (value?.format !== SOURCE_PARTS_FORMAT || value.protocol !== BUILD_PROTOCOL || !Array.isArray(value.parts) || !value.parts.length || value.parts.length > MAX_SOURCE_PARTS) throw Error('Invalid build source index');
+  const names = new Set();
+  let total = 0;
+  for (const part of value.parts) {
+    if (!hash(part?.sha256) || !Number.isSafeInteger(part.bytes) || part.bytes < 1 || part.bytes > MAX_SOURCE_PART_BYTES || !Array.isArray(part.files) || !part.files.length) throw Error('Invalid build source index');
+    for (const name of part.files) { assertFilePath(name); if (names.has(name)) throw Error('Invalid build source index'); names.add(name); }
+    total += part.bytes;
+  }
+  if (names.size !== value.files || total !== value.bytes || names.size > MAX_LARGE_SOURCE_FILES || total > MAX_LARGE_SOURCE_BYTES) throw Error('Invalid build source index');
+  return value;
 }
 
 export function encodeArtifact(identity, files) {

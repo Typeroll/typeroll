@@ -196,13 +196,13 @@ export async function canReplaceOrganizationMediaHost(orgId: string, current: Or
     if ((await store.listDocs(paths.media(orgId, site.id), { limit: 1 })).length) return false;
     // Older releases did not record host use. Include every version's frozen
     // deployments: deleting a CMS media record does not unpublish its URLs.
-    for (const job of await store.listDocs<{ git_publication?: { snapshot_chunks: number; snapshot_digest: string; snapshot_format?: 1 } }>(paths.deploys(orgId, site.id))) {
+    for (const job of await store.listDocs<{ git_publication?: { snapshot_chunks: number; snapshot_digest: string; snapshot_format?: 1 | 2 } }>(paths.deploys(orgId, site.id))) {
       if (!job.git_publication) continue;
       const publication = job.git_publication;
-      if (!Number.isInteger(publication.snapshot_chunks) || publication.snapshot_chunks < 1 || publication.snapshot_chunks > 250) return false;
+      const { readSnapshot, snapshotChunkLimit } = await import('./publication-snapshot');
+      if (!Number.isInteger(publication.snapshot_chunks) || publication.snapshot_chunks < 1 || publication.snapshot_chunks > snapshotChunkLimit(publication)) return false;
       let snapshot: string;
       try {
-        const { readSnapshot } = await import('./publication-snapshot');
         snapshot = JSON.stringify(await readSnapshot({ orgId, siteId: site.id, jobId: job.id }, publication));
       } catch { return false; }
       if (snapshot.includes(`https://${current.media_host}/`) || snapshot.includes(`http://${current.media_host}/`)) return false;

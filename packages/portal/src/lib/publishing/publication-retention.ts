@@ -1,5 +1,6 @@
 import { paths, usesCustomerPublishing, type Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
+import { snapshotChunkLimit, snapshotChunkPath } from './publication-snapshot';
 
 /**
  * Retention of frozen publication snapshots, run once at the end of each
@@ -30,11 +31,11 @@ export interface RetentionJob {
   version_id?: string;
   environment?: string;
   finished_at?: string | null;
-  git_publication?: { snapshot_digest?: string; snapshot_chunks?: number; snapshot_format?: 1; snapshot_pruned_at?: string } | null;
+  git_publication?: { snapshot_digest?: string; snapshot_chunks?: number; snapshot_format?: 1 | 2; snapshot_pruned_at?: string } | null;
   [key: string]: unknown;
 }
 
-export interface RetentionCandidate { job_id: string; snapshot_digest: string; snapshot_chunks: number; snapshot_format: 0 | 1 }
+export interface RetentionCandidate { job_id: string; snapshot_digest: string; snapshot_chunks: number; snapshot_format: 0 | 1 | 2 }
 
 export function publicationRetentionPlan({ jobs, references = [], now = Date.now() }: { jobs: RetentionJob[]; references?: unknown[]; now?: number }) {
   const byId = new Map(jobs.map(job => [job.id, job]));
@@ -79,15 +80,13 @@ export function publicationRetentionPlan({ jobs, references = [], now = Date.now
   const candidates: RetentionCandidate[] = jobs
     .filter(job => !keep.has(job.id) && job.git_publication?.snapshot_digest && !job.git_publication.snapshot_pruned_at)
     .map(job => ({ job_id: job.id, snapshot_digest: job.git_publication!.snapshot_digest!, snapshot_chunks: job.git_publication!.snapshot_chunks ?? 0,
-      snapshot_format: job.git_publication!.snapshot_format === 1 ? 1 as const : 0 as const }))
+      snapshot_format: job.git_publication!.snapshot_format === 1 || job.git_publication!.snapshot_format === 2 ? job.git_publication!.snapshot_format : 0 as const }))
     .sort((a, b) => a.job_id.localeCompare(b.job_id));
   return { candidates, retained: [...keep].map(([job_id, reasons]) => ({ job_id, reasons: [...reasons].sort() })).sort((a, b) => a.job_id.localeCompare(b.job_id)) };
 }
 
-const chunkPath = (orgId: string, siteId: string, candidate: RetentionCandidate, index: number) => {
-  const deploy = paths.deploy(orgId, siteId, candidate.job_id), part = String(index).padStart(4, '0');
-  return candidate.snapshot_format === 1 ? `${deploy}/snapshot_versions/${candidate.snapshot_digest}/chunks/${part}` : `${deploy}/snapshot_chunks/${part}`;
-};
+const chunkPath = (orgId: string, siteId: string, candidate: RetentionCandidate, index: number) =>
+  snapshotChunkPath({ orgId, siteId, jobId: candidate.job_id }, { snapshot_digest: candidate.snapshot_digest, snapshot_format: candidate.snapshot_format || undefined }, index);
 
 /** Prune the site's expired publication snapshots. Never throws: retention must not fail a publication. */
 export async function pruneSitePublicationSnapshots(orgId: string, siteId: string, { now = Date.now(), limit = PRUNE_LIMIT_PER_RUN } = {}) {
@@ -105,7 +104,7 @@ export async function pruneSitePublicationSnapshots(orgId: string, siteId: strin
     const { candidates } = publicationRetentionPlan({ jobs, references: [targets, publishing, cutovers, siteDoc], now });
     const pruned: string[] = [];
     for (const candidate of candidates.slice(0, limit)) {
-      if (!Number.isSafeInteger(candidate.snapshot_chunks) || candidate.snapshot_chunks < 1 || candidate.snapshot_chunks > 250) continue;
+      if (!Number.isSafeInteger(candidate.snapshot_chunks) || candidate.snapshot_chunks < 1 || candidate.snapshot_chunks > snapshotChunkLimit({ snapshot_format: candidate.snapshot_format || undefined })) continue;
       for (let index = 0; index < candidate.snapshot_chunks; index++) await store.deleteDoc(chunkPath(orgId, siteId, candidate, index));
       // Replace the whole record so every store keeps the other publication fields.
       const path = paths.deploy(orgId, siteId, candidate.job_id);

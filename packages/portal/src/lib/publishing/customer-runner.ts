@@ -21,6 +21,7 @@ import { verifyManagedProject } from './migrated-project';
 import { capturePublicationImpact, domainChangeImpact } from './impact-preview';
 import { compareImpact, legacyBaseline } from './impact';
 import { readSnapshot, saveSnapshot } from './publication-snapshot';
+import { jsonDigest, priorPublicationView, republicationCopy } from './publication-identity';
 import { publicationExtensionVersions } from '../extensions/published-version';
 import { siteHostingGroup, lockSiteHostingGroup } from './hosting-groups';
 import { hostingDns } from './hosting-dns';
@@ -33,13 +34,13 @@ import { getStore } from '../datastore';
 import { getConnection, ConnectionError } from './connections';
 import { githubConfiguration } from './github-connection';
 import { cloudflareClient } from './cloudflare-oauth';
-import { githubInstallationClient, publishTree, pagesProjectBody, matchingDeployment, findPublicationDeployment, setPagesBuildMediaAccess, clearPagesBuildMediaAccess, setPagesNodeVersion, setPagesBuildCommand, isPagesBuildCommand, LEGACY_PAGES_BUILD_COMMAND, assertSuccessfulStaticDeployment, digest, ProviderError, githubFailureHint, ProviderTransportError, type ProviderClient } from './providers.mjs';
+import { githubInstallationClient, publishTree, pagesProjectBody, matchingDeployment, findPublicationDeployment, setPagesBuildMediaAccess, clearPagesBuildMediaAccess, setPagesNodeVersion, setPagesBuildCommand, isPagesBuildCommand, LEGACY_PAGES_BUILD_COMMAND, assertSuccessfulStaticDeployment, ProviderError, githubFailureHint, ProviderTransportError, PublicationFileTooLargeError, type ProviderClient } from './providers.mjs';
 import { getSiteDomains, activePublicationDomains, hasPendingPublishedDomains, samePublicationHosts, sameRedirectHosts, getOrganizationDomains, siteDomainConfigPath, type DomainConfiguration } from './domain-config';
 import { prepareRedirectHosts, redirectApprovalBlocker, ensureApprovedRedirectRule, applyRedirectTraffic, verifyRedirectHost, type RedirectPreparation } from './redirect-hosts';
 import { maintainImplicitRedirects, implicitRedirectsPending } from './www-redirect';
 import { resolvePublicationVersion } from './publication-version';
 import { assertPublishingReady } from './readiness';
-import { publicationSourceTree, freezePublicationRenderer } from './source-tree';
+import { publicationSourceTree, freezePublicationRenderer, assertPublicationSourceSize } from './source-tree';
 import { liveFormProtection, publicationFormProtection, type PublicationFormProtection } from '../forms/live-protection';
 import { projectStaticPublication, withSiteKind } from '../../../../../scripts/lib/static-publication.mjs';
 import { probePublication } from '../deploy/availability';
@@ -75,9 +76,8 @@ import { refreshLiveListsAfterPublication } from '../live-lists';
 import { recordCustomerCompute } from './compute-cost';
 import { readEngineConfiguration, engineRunsCurrentRuntime, engineRuntime, type BuildProvider } from '../builds/state';
 import { selectedBuildProvider, readBuildSelection, engineRuntimeMessage } from '../builds/selection';
-import { BUILD_RUNTIME } from '../builds/contract.mjs';
-import { enqueueBuild, completedBuild, prewarmBuildRunner } from '../builds/jobs';
-import { encodeBuildSource } from '../builds/source-size';
+import { BUILD_RUNTIME, MAX_SOURCE_FILES } from '../builds/contract.mjs';
+import { enqueueBuild, completedBuild, prewarmBuildRunner, frozenPublicationSource } from '../builds/jobs';
 import { redactFailureText } from './http';
 import { prepareEngineForBuild, engineUpdateRetryAllowed, engineOutdated, type EngineUpdateRecord } from '../builds/auto-update';
 import type { BuildDiagnostic } from '../builds/diagnostics.mjs';
@@ -104,7 +104,7 @@ interface GitPublication extends CustomerVerification, PublicationFormProtection
   build_provider?: BuildProvider; build_engine_revision?: string; build_task_key?: string | null; static_checks_key?: string | null;
   hosting_group_id?: string; hosting_group_revision?: string;
   owner: string; repo: string; project: string; account_id: string; branch: string;
-  publication_id: string; snapshot_chunks: number; snapshot_digest: string; snapshot_format?: 1; snapshot_pruned_at?: string; content_cutoff: string;
+  publication_id: string; snapshot_chunks: number; snapshot_digest: string; snapshot_format?: 1 | 2; snapshot_pruned_at?: string; content_cutoff: string;
   destination?: { hosts: import('./domain-config').PublicationHosts; dns_mode: 'automatic' | 'external' };
   source_publication_id?: string;
   domain_revision: string; website_host: string; commit?: string | null; deployment_id?: string | null;
@@ -549,7 +549,14 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       await store.updateDoc(jobPath, { status: 'running', phase: 'freezing source', execution_backend: 'customer_git' });
       if (job.publication_intent === 'domain_prepare' && job.domain_revision !== domainPublicationRevision(domains)) throw new ConnectionError('Domain settings changed. Prepare a new candidate.', 409);
       const priorPublication = job.source_publication ?? (sharedPreview && acquired.preview_version_id !== args.versionId ? null : acquired.last_publication);
-      const prior = priorPublication?.snapshot_job_id ? await measurePublicationStep('snapshot_read', () => readSnapshot({ ...args, jobId: priorPublication.snapshot_job_id! }, priorPublication)) : null;
+      // Only the previous publication's fields that freezing reads are kept (publication-identity.ts):
+      // a large site's previous pages are released before its new ones are projected.
+      let previousSnapshot: Record<string, any> | null = priorPublication?.snapshot_job_id
+        ? await measurePublicationStep('snapshot_read', () => readSnapshot({ ...args, jobId: priorPublication.snapshot_job_id! }, priorPublication)) : null;
+      const prior = priorPublicationView(previousSnapshot);
+      // A domain change republishes the previous content: it starts from that snapshot, copying only what is also read from `prior`.
+      let republished = job.publication_intent === 'domain_prepare' && previousSnapshot ? republicationCopy(previousSnapshot) : null;
+      previousSnapshot = null;
       const contentCutoff = job.publication_intent === 'domain_prepare' ? priorPublication!.content_cutoff : new Date().toISOString();
       const generated = generatedCloudflareNames(args.orgId, args.siteId);
       const fallbackHost = fallback;
@@ -561,8 +568,9 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       // A domain change republishes the last publication's content, which already passed validation.
       let gate: PublicationGate | null = null;
       if (job.publication_intent === 'domain_prepare') {
-        if (!prior) throw new ConnectionError('The last public snapshot is missing. Publish the site before preparing domains.', 409);
-        frozen = structuredClone(prior);
+        if (!prior || !republished) throw new ConnectionError('The last public snapshot is missing. Publish the site before preparing domains.', 409);
+        frozen = republished;
+        republished = null;
         // The site's kind as it is now: a demo promoted since that snapshot is checked like any site.
         frozen.site = withSiteKind(frozen.site, site);
         // Start a new immutable attempt with the installed renderer, while keeping
@@ -628,7 +636,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       }
       // Media originals and metadata for a domain-only build come from the public snapshot too.
       const deferReferences = job.publication_intent !== 'domain_prepare' || Boolean(prior?.reference_mapping);
-      const mapped = await measurePublicationStep('media_manifest', () => publicationMediaManifest(args.orgId, args.siteId, frozen, host, job.publication_intent === 'domain_prepare' ? prior : undefined, { deferReferences, domains, dryRun: args.dryRun === true,
+      const mapped = await measurePublicationStep('media_manifest', () => publicationMediaManifest(args.orgId, args.siteId, frozen, host, job.publication_intent === 'domain_prepare' ? prior ?? undefined : undefined, { deferReferences, domains, dryRun: args.dryRun === true,
         // A domain change rebuilds the last publication and never drops a file.
         acceptMissingMedia: job.publication_intent !== 'domain_prepare' && job.accept_missing_media === true }));
       // Non-blocking findings (for example media left out of this publication) stay on the job for users and agents.
@@ -661,6 +669,9 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       }
       const previousMedia = [...(prior?.retained_media_manifests ?? []), ...((prior?.media_manifest?.delivery === 'static' || prior?.media_manifest?.media_host === prior?.media_manifest?.website_host) && prior?.media_manifest ? [prior.media_manifest] : [])];
       const selection = selectRetainedMedia(previousMedia, frozen.media_manifest, frozen, mapped.libraryIds, mapped.forwardedMediaIds);
+      // Not read past this point: the library's media records, and the content `frozen` was built from (a whole copy when its
+      // links were retargeted). Released before the publication identity and the snapshot are written.
+      Object.assign(mapped, { sourceMedia: [], content: null });
       const retained = selection.manifests;
       if (selection.warnings.length) { warnings.push(...selection.warnings); await store.updateDoc(jobPath, { warnings }); }
       frozen.media_replacement_redirects = replacedMediaRedirects(retained, frozen.media_manifest, frozen.redirects, prior?.media_replacement_redirects);
@@ -726,9 +737,10 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         // An explicit domain republication gets a fresh approval/journal identity,
         // including after rollback. Retries of this same job remain deterministic.
         ...(job.publication_intent === 'domain_prepare' ? { domain_transition_id: args.jobId } : {}) };
-      frozen.publication_id = digest(JSON.stringify(stable));
+      // Hashed piece by piece: the same digest as `digest(JSON.stringify(stable))` without the whole text.
+      frozen.publication_id = jsonDigest(stable);
       if (args.dryRun) {
-        encodeBuildSource(await measurePublicationStep('source_tree', () => publicationSourceTree(frozen)));
+        await measurePublicationStep('source_tree', () => assertPublicationSourceSize(frozen));
         await finishDryRun(store, jobPath, args, 'source verified (dry-run, no Git push)', contentCutoff, frozen.pages?.length);
         terminal = true; return 'ran';
       }
@@ -917,7 +929,14 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       // A Pages Git build deploys this push to the live site without another step.
       if (!publication.build_engine_revision) await recheckCompression(group.id);
       await assertLease();
-      const pushed = await measurePublicationStep('git_publish', () => publishTree(github, { owner: publication!.owner, repo: publication!.repo, branch: publication!.branch, files, message: `Publish ${args.versionId} ${publication!.publication_id.slice(0, 12)}` }));
+      // A Pages Git build (no organization build engine) reads the repository itself and has never been tried above
+      // the old source limit, so it keeps it; an engine reads the source from build storage.
+      const pushed = await measurePublicationStep('git_publish', () => publishTree(github, { owner: publication!.owner, repo: publication!.repo, branch: publication!.branch, files,
+        message: `Publish ${args.versionId} ${publication!.publication_id.slice(0, 12)}`, ...(publication!.build_engine_revision ? {} : { maxFiles: MAX_SOURCE_FILES }) })
+        .catch(error => {
+          if (error instanceof PublicationFileTooLargeError) throw new ConnectionError(error.message, 409, 'build_source_file_too_large', { file: error.file, bytes: error.bytes });
+          throw error;
+        }));
       publication = { ...publication, commit: pushed.commit, project_prepared: true };
       // Record the Git commit before Pages setup: recovery must never capture newer CMS edits.
       await assertLease();
@@ -996,7 +1015,8 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
           throw new ConnectionError(`${engineRuntimeMessage(engineRuntime(engine), false)}${update?.state === 'kept' && update.message ? ` ${update.message}` : ''} The live site is unchanged.`, 409, 'build_engine_update_required',
             { node_version: engineRuntime(engine), required_node_version: BUILD_RUNTIME, auto_update: autoUpdate });
         }
-        const source = await measurePublicationStep('source_tree', async () => publicationSourceTree(await measurePublicationStep('snapshot_read', () => readSnapshot(args, publication!))));
+        // The build source is made from the frozen value while it is queued (enqueueBuild): one file, or parts for an engine that reads them.
+        const source = frozenPublicationSource(await measurePublicationStep('snapshot_read', () => readSnapshot(args, publication!)));
         const retry = (await store.getDoc<GitJob>(jobPath))?.engine_update?.reason === 'known_failure';
         const queued = await measurePublicationStep('build_enqueue', () => enqueueBuild(engine, { org_id: args.orgId, site_id: args.siteId, version_id: args.versionId, job_id: args.jobId,
           publication_id: publication!.publication_id, commit: publication!.commit!, branch: publication!.branch }, source, 'publication', { requeueFailed: retry }));

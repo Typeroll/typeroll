@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { SHARE_REDIRECT_LIMIT, staticShareRedirects, shareFallbackPlan } from './share-fallback.mjs';
-import { SHARE_WIDTH, SHARE_MAX_BYTES, RASTER_SHARE, isShareImageEntry, matchesShareEntry as matchesEntry } from './media-roles.mjs';
+import { SHARE_WIDTH, SHARE_MAX_BYTES, RASTER_SHARE, isShareImageEntry, matchesShareEntry as matchesEntry, mappedMediaUrl } from './media-roles.mjs';
 
 // Facebook, LinkedIn, X and Slack do not show SVG (or AVIF/TIFF) share images.
 // When a page's og:image is such a file from the site's verified publication
@@ -75,8 +75,11 @@ export function shareVariantWidth(widths) {
 
 /** The prepared variant a large raster share image is copied from, or null when the image is fine as it is. */
 export function shareDerivativeSource(publication, url) {
-  const resolved = publication.reference_mapping?.media?.find(([from]) => from === url)?.[1] ?? url;
-  const item = (publication.media ?? []).find(candidate => candidate.cdn_url === resolved);
+  const resolved = mappedMediaUrl(publication, url);
+  return derivativeSourceOf((publication.media ?? []).find(candidate => candidate.cdn_url === resolved));
+}
+
+function derivativeSourceOf(item) {
   if (!item || !RASTER_SHARE.has(essence(item.mime_type))) return null;
   if (!(Number(item.size_bytes) > SHARE_MAX_BYTES || Number(item.width) > SHARE_WIDTH)) return null;
   const variants = (item.variants ?? []).filter(variant => variant.format === 'webp' && typeof variant.cdn_url === 'string'
@@ -103,11 +106,61 @@ const decodeAttr = value => value.replace(/&quot;/g, '"').replace(/&#39;/g, "'")
 const encodeAttr = value => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 const OG_IMAGE = /<meta\s+property="og:image"\s+content="([^"]*)"\s*\/?>/;
 
+/**
+ * Lookups of one publication's media by URL, built on first use and read for
+ * every page: the same first matches as searching the media list and manifest
+ * in order (matchesShareEntry), without searching them again for each page.
+ * The publication must not change while they are in use.
+ */
+function mediaLookups(publication) {
+  let entries, items, shareEntries;
+  const entryByUrl = () => {
+    if (entries) return entries;
+    entries = new Map();
+    const add = (key, entry) => { if (!entries.has(key)) entries.set(key, entry); };
+    for (const entry of publication.media_manifest.entries) {
+      add(entry.cdn_url, entry); add(entry.public_path, entry);
+      for (const alias of entry.aliases ?? []) add(alias.url, entry);
+      try { if (publication.site_url) add(new URL(entry.public_path, publication.site_url).href, entry); } catch { /* No website address for this entry. */ }
+    }
+    return entries;
+  };
+  const media = () => {
+    if (items) return items;
+    items = { byId: new Map(), byCdn: new Map(), withoutId: -1 };
+    for (const [index, item] of (publication.media ?? []).entries()) {
+      if (!items.byId.has(item.id)) items.byId.set(item.id, index);
+      if (!items.byCdn.has(item.cdn_url)) items.byCdn.set(item.cdn_url, index);
+      if (item.id === undefined && items.withoutId < 0) items.withoutId = index;
+    }
+    return items;
+  };
+  return {
+    /** The first entry matching `url` (matchesShareEntry) or with it as its CDN URL, and the first media item for that entry. */
+    item(url) {
+      const resolved = mappedMediaUrl(publication, url);
+      const entry = publication.media_manifest ? entryByUrl().get(resolved) : undefined;
+      const { byId, byCdn, withoutId } = media();
+      // As `id === entry?.id || (!entry && cdn_url === resolved)`: without an entry, an item without an id matches too.
+      const index = entry ? byId.get(entry.id) : [byCdn.get(resolved), withoutId >= 0 ? withoutId : undefined].filter(value => value !== undefined).sort((a, b) => a - b)[0];
+      return index === undefined ? undefined : publication.media[index];
+    },
+    derivativeSource(url) {
+      const index = media().byCdn.get(mappedMediaUrl(publication, url));
+      return derivativeSourceOf(index === undefined ? undefined : publication.media[index]);
+    },
+    /** Whether a selected non-raster share image matches `url`; undefined without a manifest. */
+    sharesEntry(url) {
+      if (!publication.media_manifest) return undefined;
+      shareEntries ??= publication.media_manifest.entries.filter(candidate => isShareImageEntry(publication, candidate));
+      return shareEntries.some(candidate => matchesEntry(publication, candidate, url));
+    },
+  };
+}
+
 /** The copy the media stage stored on the media host for this image, if any. */
-function storedShareCopy(publication, url, kind) {
-  const resolved = publication.reference_mapping?.media?.find(([from]) => from === url)?.[1] ?? url;
-  const entry = publication.media_manifest?.entries.find(candidate => matchesEntry(publication, candidate, url) || candidate.cdn_url === resolved);
-  const item = (publication.media ?? []).find(candidate => candidate.id === entry?.id || (!entry && candidate.cdn_url === resolved));
+function storedShareCopy(lookups, url, kind) {
+  const item = lookups.item(url);
   const copy = item?.share_copy;
   if (copy?.kind !== kind || typeof copy.url !== 'string' || !/^[a-f0-9]{64}$/.test(copy.sha256 ?? '') ||
       !Number.isSafeInteger(copy.width) || !Number.isSafeInteger(copy.height)) return null;
@@ -129,10 +182,10 @@ export async function writeShareImages(dist, publication, readImage, readVariant
   const fixedRedirects = staticShareRedirects(existingRedirects), fallbackPlan = shareFallbackPlan(publication);
   if (fallbackPlan && fixedRedirects > fallbackPlan.static_redirects) throw new Error('share_fallback_plan_changed');
   let redirectRoom = Math.max(0, SHARE_REDIRECT_LIMIT - fixedRedirects);
-  const legacy = new Map();
+  const legacy = new Map(), lookups = mediaLookups(publication);
   /** Use a stored media-host copy; its earlier website address redirects there. Null when none or no redirect room is left. */
   function stored(url, kind, extension) {
-    const copy = storedShareCopy(publication, url, kind);
+    const copy = storedShareCopy(lookups, url, kind);
     if (!copy) return null;
     const from = `/_assets/share/share-${copy.sha256.slice(0, 20)}.${extension}`;
     if (!legacy.has(from)) {
@@ -146,7 +199,7 @@ export async function writeShareImages(dist, publication, readImage, readVariant
   }
   const rendered = new Map();
   async function localStoredCopy(url, kind, extension) {
-    const copy = storedShareCopy(publication, url, kind);
+    const copy = storedShareCopy(lookups, url, kind);
     if (!copy) return null;
     const bytes = await readCopy(copy);
     if (!bytes || bytes.length !== copy.size_bytes || createHash('sha256').update(bytes).digest('hex') !== copy.sha256) return null;
@@ -182,7 +235,7 @@ export async function writeShareImages(dist, publication, readImage, readVariant
     if (derived.has(url)) return derived.get(url);
     let result = stored(url, 'photo', 'jpg');
     if (!result && derived.size < MAX_DERIVATIVES) result = await localStoredCopy(url, 'photo', 'jpg');
-    const source = result ? null : shareDerivativeSource(publication, url);
+    const source = result ? null : lookups.derivativeSource(url);
     if (!result) try {
       if (source && derived.size < MAX_DERIVATIVES) {
         const bytes = await readVariant(source);
@@ -217,7 +270,7 @@ export async function writeShareImages(dist, publication, readImage, readVariant
       const match = html.match(OG_IMAGE);
       if (!match) continue;
       const original = decodeAttr(match[1]);
-      const entryMatch = publication.media_manifest?.entries.some(candidate => isShareImageEntry(publication, candidate) && matchesEntry(publication, candidate, original));
+      const entryMatch = lookups.sharesEntry(original);
       let next = html;
       if (entryMatch) {
         const replacement = await shareUrl(original);

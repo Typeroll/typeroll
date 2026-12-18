@@ -507,3 +507,15 @@ describe('failure responses', () => {
     expect(await page.text()).toContain('Try again in a moment');
   });
 });
+
+describe('logSlowAccessProviderCall', () => {
+  it('logs a provider call of a second or more, with its duration only', async () => {
+    const { logSlowAccessProviderCall } = await import('../../lib/access-provider/external');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    logSlowAccessProviderCall('access', 1_000, 1_999);
+    expect(warn).not.toHaveBeenCalled();
+    logSlowAccessProviderCall('signed_in', 1_000, 21_000);
+    expect(warn).toHaveBeenCalledWith(JSON.stringify({ event: 'access_provider_slow', method: 'signed_in', ms: 20_000 }));
+    warn.mockRestore();
+  });
+});
