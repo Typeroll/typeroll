@@ -123,7 +123,9 @@ before the build and after it:
 
 From Core 0.3.131, the Publish menu lists the warnings of `job.link_warnings`
 under **Link warnings**, collapsed, with the message, the link, the page (opened
-in the editor), the block and the field.
+in the editor), the block and the field. The portal also sums them up in plain
+words, one sentence per kind; `job.warnings` keeps the codes, which the portal
+shows under **Technical details**.
 
 Only what the build already refuses blocks, so a site that published before is
 not newly blocked. A link in a value that may not render as a link (a `url`

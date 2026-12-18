@@ -11,6 +11,7 @@
  * Browser-safe: no Node imports.
  */
 import type { DeployJob } from '@typeroll/shared';
+import type { LinkIssueCode } from '@typeroll/shared';
 import type { PublicationValidationIssue } from './validation-issues';
 
 type SeoIssue = NonNullable<DeployJob['seo_report']>['errors'][number];
@@ -284,6 +285,39 @@ const IMAGE_PREPARATION = /^Background image preparation (?:stopped|is waiting t
 /** "Media <id> (file.jpg)" in any other message: the file name is what a person knows. */
 const MEDIA_REFERENCE = new RegExp(String.raw`\bMedia ${MEDIA_ID} \(([^)]+)\)`, 'g');
 
+/** The publication gate's link summary (publication-link-gate.ts): "… may not: 28 through a redirect (link_redirected), …". */
+const LINK_WARNINGS = /^Links the build tolerates but visitors may not: (.+?)\. job\.link_warnings /;
+const LINK_WARNING_COUNT = /(\d+) [^()]*\((link_[a-z_]+)\)/g;
+
+/** Each kind of link warning, for one link and for several. The first word follows the count. */
+const LINK_WARNING_TEXT: Record<Exclude<LinkIssueCode, 'link_target_planned'>, [one: string, many: string]> = {
+  link_redirected: ['link goes through a redirect. It works, but linking straight to the new address is faster.', 'links go through a redirect. They work, but linking straight to the new address is faster.'],
+  link_empty: ['link has no address, so it leads nowhere. Add an address or remove the link.', 'links have no address, so they lead nowhere. Add an address or remove the links.'],
+  link_whitespace: ['link has a space in its address and may not work. Remove the space.', 'links have a space in their address and may not work. Remove the space.'],
+  link_scheme_doubled: ['link has http:// or https:// twice and does not work. Remove one of them.', 'links have http:// or https:// twice and do not work. Remove one of them.'],
+  link_scheme_slashes: ['link has too few or too many slashes after https: and may not work. Write it as https://example.com.', 'links have too few or too many slashes after https: and may not work. Write them as https://example.com.'],
+  link_scheme_unknown: ['link has a kind of address that is left out of the published page, so it leads nowhere. Use a web, email or phone address.', 'links have a kind of address that is left out of the published page, so they lead nowhere. Use web, email or phone addresses.'],
+  link_host_invalid: ['link leads to a web address without an ending such as .com and does not work. Correct the address.', 'links lead to web addresses without an ending such as .com and do not work. Correct the addresses.'],
+  link_relative: ['link does not start with / or https://, so it can lead to different places from different pages. Start it with / for a page on this site, or https:// for another site.', 'links do not start with / or https://, so they can lead to different places from different pages. Start them with / for pages on this site, or https:// for other sites.'],
+  link_target_owned_elsewhere: ['link leads to a part of the website that is not published from here, so it was not checked. Open it to see that it works.', 'links lead to parts of the website that are not published from here, so they were not checked. Open them to see that they work.'],
+  link_target_unverified: ['link leads to a file that is checked while the site is built. There is nothing you need to do.', 'links lead to files that are checked while the site is built. There is nothing you need to do.'],
+  link_target_missing: ['address in a field leads to a page that does not exist. If it is shown as a link, the link is broken.', 'addresses in fields lead to pages that do not exist. Where they are shown as links, the links are broken.'],
+  link_invalid: ['address in a field is not a valid web address. If it is shown as a link, the link does not work.', 'addresses in fields are not valid web addresses. Where they are shown as links, the links do not work.'],
+  link_redirect_loop: ['address in a field leads to redirects that never end. If it is shown as a link, the link does not work.', 'addresses in fields lead to redirects that never end. Where they are shown as links, the links do not work.'],
+  link_fragment_missing: ['link points to a place on a page that does not exist, so it opens the top of the page.', 'links point to a place on a page that does not exist, so they open the top of the page.'],
+};
+
+/** One sentence per kind of link warning, or null when the warning is not the link summary. */
+function linkWarningTexts(warning: string): string[] | null {
+  const list = warning.match(LINK_WARNINGS)?.[1];
+  if (!list) return null;
+  const texts = [...list.matchAll(LINK_WARNING_COUNT)].map(([, count, code]) => {
+    const [one, many] = LINK_WARNING_TEXT[code as keyof typeof LINK_WARNING_TEXT] ?? ['link may not work for visitors. Check it.', 'links may not work for visitors. Check them.'];
+    return `${count} ${count === '1' ? one : many}`;
+  });
+  return texts.length ? texts : null;
+}
+
 /** One publication warning in plain language. Unknown warnings keep their text, without internal ids or tool calls. */
 export function customerDeployWarning(warning: string): CustomerWarning {
   const technical = { technical: warning };
@@ -295,6 +329,8 @@ export function customerDeployWarning(warning: string): CustomerWarning {
   if ((match = warning.match(UNSAFE_SVG))) return { text: `“${match[1]}” was not published: the SVG image could not be made safe for the website. Export it again as a plain SVG, upload it and select the new file.`, ...technical };
   if (OBSOLETE_MEDIA.test(warning)) return { text: 'Files that were deleted, or that no page uses any more, were left out. There is nothing you need to do.', ...technical };
   if (IMAGE_PREPARATION.test(warning)) return { text: 'Image preparation in the background stopped, so this publication prepared the remaining images itself. That took longer; there is nothing you need to do.', ...technical };
+  const links = linkWarningTexts(warning);
+  if (links) return { text: links.join(' '), ...technical };
   const text = withoutToolReferences(warning.replace(MEDIA_REFERENCE, (_match, file: string) => `“${file}”`));
   return text === warning ? { text } : { text, ...technical };
 }
@@ -308,7 +344,7 @@ export function customerDeployWarnings(warnings: readonly string[] | null | unde
     const customer = customerDeployWarning(warning);
     if (customer.technical) technical.push(customer.technical);
     if (DUPLICATE_MEDIA.test(warning)) { duplicates++; continue; }
-    if (!notes.includes(customer.text)) notes.push(customer.text);
+    for (const text of linkWarningTexts(warning) ?? [customer.text]) if (!notes.includes(text)) notes.push(text);
   }
   // Duplicate uploads are common after an import and need nothing from the person: one line for all of them.
   if (duplicates === 1) notes.unshift(customerDeployWarning((warnings ?? []).find(warning => DUPLICATE_MEDIA.test(warning))!).text);

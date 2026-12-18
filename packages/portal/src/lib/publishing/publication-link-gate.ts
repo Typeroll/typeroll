@@ -36,6 +36,7 @@ export function linkValidationIssue(issue: LinkIssue): PublicationValidationIssu
     block_id: issue.block_id, block_type: issue.block_type, field: issue.field };
 }
 
+// The API and MCP show this wording; the portal translates each code (customer-messages.ts → LINK_WARNING_TEXT).
 const WARNING_LABELS: Partial<Record<LinkIssue['code'], string>> = {
   link_empty: 'empty', link_whitespace: 'with a space', link_scheme_doubled: 'with a doubled scheme', link_scheme_slashes: 'with missing or extra slashes',
   link_scheme_unknown: 'with a scheme the page drops', link_host_invalid: 'to a host without a domain', link_relative: 'relative without a leading slash',
