@@ -40,6 +40,13 @@
 // page; Core renders it at the top of its signed-in pages. Without them Core
 // shows only its own navigation.
 //
+// Optional within version 1: a provider that lets an Organization's owners
+// invite people from Core describes the roles they choose between
+// (`describe().invitations`) and answers `invitations`, `invite` and
+// `revokeInvitation`. The provider stays the only record of invitations and
+// decides every request again for the acting person; Core is a second surface.
+// Without them Core shows only where people are managed (`manage_url`).
+//
 // Every value crossing the binding is plain data. Every method answers with
 // an envelope instead of throwing, because Workers RPC keeps only an error's
 // message: `{ ok: true, value }` or `{ ok: false, error }`.
@@ -203,6 +210,68 @@ export interface AccessProviderDescription {
    * answers. Absent or null: Core shows only its own navigation.
    */
   navigation?: AccessNavigationScript | null;
+  /**
+   * Optional: owners can list, create and revoke invitations from Core (`invitations`, `invite`,
+   * `revokeInvitation`), with these roles. Absent or null: not supported, and Core links to `manage_url`.
+   */
+  invitations?: { roles: AccessInvitationRole[] } | null;
+}
+
+/** A role a person can be invited with. */
+export interface AccessInvitationRole {
+  /** The provider's id of the role, sent back as `role_id`. */
+  id: string;
+  name: string;
+  description?: string;
+  /** False: an external member (a client), limited to the Sites of the group. */
+  internal: boolean;
+}
+
+/** Which invitations to list, for an owner of the Organization. */
+export interface AccessInvitationsQuery {
+  /** Core's Organization id. */
+  organization_id: string;
+  /** One access group. Absent: the Organization's default group. */
+  group_id?: string;
+  /** The person asking. The provider decides with that person's authority, never with another's. */
+  acting_user_id: string;
+}
+
+/** One person to invite to one access group. */
+export interface AccessInvite extends AccessInvitationsQuery {
+  email: string;
+  /** One of `describe().invitations.roles`. */
+  role_id: string;
+  /**
+   * A UUID for the submitted form, reused on every retry: the same `request_id` with the same input answers the same
+   * invitation and never mails twice.
+   */
+  request_id: string;
+}
+
+export interface AccessInvitationRevocation {
+  /** Core's Organization id. */
+  organization_id: string;
+  invitation_id: string;
+  /** The `revision` the person saw; an invitation that changed since is refused (`conflict`). */
+  revision: number;
+  acting_user_id: string;
+}
+
+/** An invitation as the provider records it. Its address is for the acting owner only: never log it. */
+export interface AccessInvitation {
+  id: string;
+  email: string;
+  role_id: string;
+  group_id: string;
+  state: 'pending' | 'accepted' | 'revoked' | 'expired';
+  /** ISO 8601. */
+  created_at: string;
+  /** ISO 8601. */
+  expires_at: string;
+  revision: number;
+  /** Whether the invitation mail went out. `unknown`: sending was not confirmed. */
+  email_status: 'sent' | 'failed' | 'unknown' | 'pending';
 }
 
 /**
@@ -250,7 +319,8 @@ export interface AccessProviderError {
    * `sign_in_required`: the provider holds no usable credential for the
    * person (never signed in through it, or the provider refused the stored
    * one); the person must sign in again. Anything else means the provider
-   * could not answer, and Core refuses (fails closed).
+   * could not answer, and Core refuses (fails closed). The invitation methods
+   * also refuse with `forbidden`, `not_found`, `conflict` and `limit_reached`.
    */
   code: 'sign_in_required' | 'provider_unavailable' | 'invalid_request' | (string & {});
   status: number;
@@ -279,8 +349,14 @@ export interface AccessProviderMethods {
    * of a refusal, a failure, a slow or an invalid answer.
    */
   navigation?(query: AccessNavigationQuery): Promise<AccessResult<AccessNavigation>>;
+  /** Optional: a group's invitations, for an owner. `truncated`: there are more than these. */
+  invitations?(query: AccessInvitationsQuery): Promise<AccessResult<{ invitations: AccessInvitation[]; truncated?: boolean }>>;
+  /** Optional: invite a person to a group; the provider sends the mail. Idempotent per `request_id`. */
+  invite?(input: AccessInvite): Promise<AccessResult<AccessInvitation>>;
+  /** Optional: revoke a pending invitation. */
+  revokeInvitation?(input: AccessInvitationRevocation): Promise<AccessResult<AccessInvitation>>;
 }
 
 export const ACCESS_PROVIDER_METHOD_NAMES = ['describe', 'signedIn', 'access', 'members', 'forget'] as const satisfies ReadonlyArray<keyof AccessProviderMethods>;
 /** Methods a version 1 provider may leave out. */
-export const ACCESS_PROVIDER_OPTIONAL_METHOD_NAMES = ['navigation'] as const satisfies ReadonlyArray<keyof AccessProviderMethods>;
+export const ACCESS_PROVIDER_OPTIONAL_METHOD_NAMES = ['navigation', 'invitations', 'invite', 'revokeInvitation'] as const satisfies ReadonlyArray<keyof AccessProviderMethods>;
