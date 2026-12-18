@@ -9,13 +9,15 @@ import { isSiteMemberAppPath } from './site-member-surface';
 /**
  * The portal page this person already has, or null when they have none and
  * stay: without an active Organization, a site member goes to pages a site
- * member may open, unless they ask for an Organization (`add`).
+ * member may open, unless they ask for an Organization (`add`). Another page
+ * needs an Organization, so they stay; with an external access provider
+ * (`managed`) they cannot create one here and go to their Sites instead.
  */
-export function portalDestination(orgId: string | undefined, siteMember: boolean, next: string | null, add: boolean): string | null {
+export function portalDestination(orgId: string | undefined, siteMember: boolean, next: string | null, add: boolean, managed = false): string | null {
   if (add) return null;
   if (orgId) return next ?? '/app';
   if (!siteMember) return null;
-  return !next || isSiteMemberAppPath(new URL(next, 'https://portal.invalid').pathname) ? next ?? '/app' : null;
+  return !next || isSiteMemberAppPath(new URL(next, 'https://portal.invalid').pathname) ? next ?? '/app' : managed ? '/app' : null;
 }
 
 /** /onboarding with `next` and further parameters, for example an error to show. */
