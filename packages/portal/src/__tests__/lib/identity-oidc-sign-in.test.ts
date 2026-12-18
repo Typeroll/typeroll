@@ -87,6 +87,13 @@ describe('external OIDC sign-in', () => {
     expect(await accounts()).toEqual([{ providerId: PROVIDER_ID, accountId: 'person-1', userId: user.id }]);
   });
 
+  it('fetches the discovery document once per instance, for setup and every sign-in after it', async () => {
+    const auth = portalAuth();
+    await providerSignIn(new Browser(auth.handler), { sub: 'person-once', email: 'once@example.test', email_verified: true });
+    await providerSignIn(new Browser(auth.handler, '198.51.100.9'), { sub: 'person-once', email: 'once@example.test', email_verified: true });
+    expect(provider.state.discoveryRequests).toBe(1);
+  });
+
   it('keeps the account on the provider subject when the address changes', async () => {
     const auth = portalAuth();
     await providerSignIn(new Browser(auth.handler), { sub: 'person-2', email: 'before@example.test', email_verified: true });
