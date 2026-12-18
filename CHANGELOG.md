@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.136
+
+Faster sign-in through an external access provider, and signing out in one browser no longer signs the person out of their other devices. Published Sites render byte for byte as before:
 
 - Faster sign-in through an external access provider. A person's access answer is now kept for at most 30 seconds in the store, where every Worker instance reads it, instead of only in the instance that asked; an instance keeps its own copy only until the same moment. Failures and refusals are still never kept. The kept answer is dropped from the store, and from the instance that drops it, when the person signs out (or their session ends otherwise), when Typeroll asks the provider to `forget` them, and when a sign-in creates one of their Organizations; an answer asked for before such a drop is used once and not kept anywhere. A copy another instance already holds may still answer there until it expires, at most 30 seconds after it was asked for. Decisions that must hold at the time of a change (moving a Site to another access group) still ask the provider again, and keep the new answer.
 - Access provider contract, compatible addition (version stays 1): the `signedIn` answer may include `access`, the person's access in the shape `access` answers. Typeroll keeps it like an answer to `access`, after creating the Organizations the sign-in names, so the first page after the sign-in does not ask the provider again. A provider that leaves it out is asked `access` as before, and an answer Typeroll cannot read counts as left out.
