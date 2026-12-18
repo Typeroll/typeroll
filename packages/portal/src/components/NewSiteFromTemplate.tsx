@@ -9,7 +9,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { packageLinkUrl, type PackageDesignMode } from '@typeroll/shared';
 import {
-  NEW_SITE_DESIGN_MODES, START_KINDS, choiceReady, createBlockers, createRequest, createdNotes, packageApiError, previewRequest,
+  NEW_SITE_DESIGN_MODES, START_KINDS, choiceReady, chosenAccessGroup, createBlockers, createRequest, createdNotes, packageApiError, previewRequest,
   startContents, startOptions, startPublisher, startScriptLines, startSignature,
   type CreatedSite, type PackageApiError, type SourcePackage, type SourceSite, type StartChoice, type StartKind, type StartPreview,
 } from './new-site-template-model';
@@ -76,7 +76,7 @@ export default function NewSiteFromTemplate({ sites, packages, navigate }: Props
     setPhase('creating');
     setError(null);
     try {
-      const { url, init } = createRequest(choice, name, options, { demo });
+      const { url, init } = createRequest(choice, name, options, { demo, accessGroup: chosenAccessGroup() });
       const response = await fetch(url, init);
       const body = await response.json().catch(() => null) as CreatedSite | null;
       if (!response.ok || !body?.id) { setError(packageApiError(body, response.status, 'Creating the site')); setPhase('ready'); return; }

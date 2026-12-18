@@ -254,6 +254,13 @@ export function portalAuthOptions(config: PortalAuthConfig) {
       expiresIn: 60 * 60,
       sendVerificationEmail: async ({ user, url }) => { await sendAccountMail(verificationMail(user.email, url)); },
     },
+    verification: {
+      // Better Auth would otherwise list every verification row and delete the expired ones one by one
+      // on each lookup (a sign-in's state among them), a run of sequential store round trips. The store
+      // removes expired rows itself (store-adapter.ts gives them a TTL), and every reader checks the expiry
+      // (a sign-in's state carries its own). The cleanup ran after the lookup, so it never hid the row found.
+      disableCleanup: true,
+    },
     socialProviders: config.github ? {
       // Sign-in reads the person's email addresses and nothing else. GitHub
       // reports whether the address is verified; Better Auth links to an

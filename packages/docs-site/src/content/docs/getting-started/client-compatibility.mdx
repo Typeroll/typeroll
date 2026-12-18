@@ -27,8 +27,8 @@ features and workspace permissions also differ between clients.
 
 Provider documentation reviewed on **September 11, 2026**. The connection options
 below are based on those providers' documentation. **A version-specific Typeroll
-end-to-end test has not yet been recorded for these named clients.** They are
-connection candidates, not a list of certified integrations.
+end-to-end test has been recorded for ChatGPT only (below).** The other clients
+are connection candidates, not a list of certified integrations.
 
 | Client                            | Connection to configure                            | Typeroll client test |
 | --------------------------------- | -------------------------------------------------- | -------------------- |
@@ -36,7 +36,7 @@ connection candidates, not a list of certified integrations.
 | [Claude Code](#claude-code)       | Remote HTTP or local stdio                         | Not yet recorded     |
 | [Cursor](#cursor)                 | Remote HTTP or local stdio                         | Not yet recorded     |
 | [VS Code](#vs-code)               | Remote HTTP or local stdio in its agent tools      | Not yet recorded     |
-| [ChatGPT](#chatgpt)               | Remote custom MCP app, subject to workspace access | Not yet recorded     |
+| [ChatGPT](#chatgpt)               | Remote custom MCP app, subject to workspace access | December 18, 2026    |
 | [Cline](#cline)                   | Remote Streamable HTTP or local stdio              | Not yet recorded     |
 | [Zed](#zed)                       | Remote or local context server                     | Not yet recorded     |
 
@@ -85,6 +85,11 @@ may add a custom MCP server varies. Follow
 [ChatGPT's instructions for custom MCP servers](https://help.openai.com/en/articles/12584461)
 or [Connect your agent](../connect-your-agent/#chatgpt).
 The stdio npm command is not a remote app URL.
+
+**Typeroll client test, December 18, 2026:** ChatGPT on the web with a
+personal **Plus** plan, Typeroll Cloud with Core 0.3.134. **Add custom MCP
+server** was offered, OAuth sign-in and consent completed, and a Site was
+selected and a change saved through the plugin. Publishing was not tested.
 
 ### Cline
 

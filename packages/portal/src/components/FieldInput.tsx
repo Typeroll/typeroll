@@ -1,7 +1,7 @@
 import { useContext, useEffect, useId, useState } from 'react';
 import type { BlockPart, BlockType, Breakpoint, FieldDefinition, ResponsiveBreakpoints, SiteStyle } from '@typeroll/shared';
 import {
-  COLOR_TOKENS, TOKEN_SCALES, tokenScale, scaleValue, validColor, ownColorNames, BREAKPOINTS, BREAKPOINTS_ABOVE_MOBILE, blockPartRef, instanceStyleParts, resolveBreakpointWidths, responsiveBreakpointsError, styleFitsPart, stylesForTarget,
+  COLOR_TOKENS, TOKEN_SCALES, tokenScale, scaleValue, validColor, ownColorNames, BREAKPOINTS, BREAKPOINTS_ABOVE_MOBILE, blockPartRef, instanceStyleParts, partStylesNeedRenderVersion, PART_SCOPE_ROOTS_RENDER_VERSION, resolveBreakpointWidths, responsiveBreakpointsError, styleFitsPart, stylesForTarget,
 } from '@typeroll/shared';
 import { Monitor } from 'lucide-react';
 import RichTextInput from './RichTextInput';
@@ -74,7 +74,7 @@ export default function FieldInput({
     case 'part_styles':
       // Generated for block types with parts; never a free-text value.
       return <PartStylesInput id={fieldId} siteId={siteId} field={field} value={value} onChange={onChange} help={help} describedBy={describedBy}
-        type={editedType} styles={siteStyles ?? []} parts={editedType ? stylableParts(editedType, renderVersion) : []} />;
+        type={editedType} styles={siteStyles ?? []} parts={editedType ? stylableParts(editedType, renderVersion) : []} renderVersion={renderVersion} />;
     case 'global_block': {
       const options = globalBlocks?.blocks ?? [];
       const current = options.find(block => block.id === v);
@@ -310,7 +310,7 @@ export function setPartStyle(current: unknown, part: string, styleId: string, pa
 }
 
 /** One style picker per part of the block that an instance may style (`part_styles`). */
-function PartStylesInput({ id, siteId, field, value, onChange, help, describedBy, type, styles, parts }: {
+function PartStylesInput({ id, siteId, field, value, onChange, help, describedBy, type, styles, parts, renderVersion }: {
   id: string;
   siteId?: string;
   field: FieldDefinition;
@@ -321,14 +321,21 @@ function PartStylesInput({ id, siteId, field, value, onChange, help, describedBy
   type: Pick<BlockType, 'id' | 'parts'> | null;
   styles: readonly SiteStyle[];
   parts: readonly BlockPart[];
+  renderVersion?: number | null;
 }) {
   if (!type || !parts.length) return null;
   const current = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
   const names = parts.map(part => part.name);
+  // Part styles of Breadcrumbs, Page author, Site logo and Page featured image match nothing below render version 37.
+  const unscoped = typeof renderVersion === 'number' && partStylesNeedRenderVersion(type.id, renderVersion);
   return (
     <fieldset style={{ ...fieldGroup, border: 0, padding: 0, margin: '0 0 0.75rem' }} aria-describedby={describedBy}>
       <legend style={{ ...fieldLabel, padding: 0 }}>{field.label}</legend>
       {help}
+      {unscoped && <p role="note" style={{ fontSize: '.75rem', color: '#fbbf24', margin: '0 0 6px' }}>
+        Part styles of this block take effect from render version {PART_SCOPE_ROOTS_RENDER_VERSION}. This site renders at version {renderVersion}, so a style chosen here does not change the page.
+        {siteId ? <> Preview the upgrade, then change it under <a href={`/app/sites/${encodeURIComponent(siteId)}/settings?section=advanced`} target="_blank" rel="noopener" style={{ color: '#a5b4fc' }}>Site settings › Advanced</a>.</> : ' Preview the upgrade, then change it under Site settings › Advanced.'}
+      </p>}
       {parts.map(part => {
         const controlId = `${id}-${part.name}`;
         const options = stylesForTarget(styles, part.target);

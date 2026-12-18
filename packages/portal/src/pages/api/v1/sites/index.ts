@@ -13,7 +13,7 @@
 import type { APIRoute } from 'astro';
 import type { SiteMemberGrant } from '../../../../lib/site-authority';
 import { requireAnyApiKey, listAllowedSites, apiResponse, apiError } from '../../../../lib/api-auth';
-import { authorizeSiteCreation } from '../../../../lib/access-provider/site-creation';
+import { authorizeSiteCreation, chooseSiteCreationGroup } from '../../../../lib/access-provider/site-creation';
 import { parseSiteKind, siteKind, SITE_KINDS } from '@typeroll/shared';
 import { publicUrlsFor } from '../../../../lib/site-public-urls';
 import { personalSites } from '../../../../lib/personal-site-access';
@@ -31,7 +31,7 @@ const siteMemberOf = (entry: object): SiteMemberGrant | null =>
   'siteMember' in entry && entry.siteMember ? entry.siteMember as SiteMemberGrant : null;
 
 /** Every field POST /api/v1/sites accepts; any other is refused with 400. */
-const CREATE_SITE_FIELDS = ['name', 'id', 'domain', 'language', 'kind', 'from', 'options'] as const;
+const CREATE_SITE_FIELDS = ['name', 'id', 'domain', 'language', 'kind', 'from', 'options', 'access_group'] as const;
 
 export const GET: APIRoute = async ({ request }) => {
   const guard = await requireAnyApiKey(request);
@@ -68,7 +68,7 @@ export const GET: APIRoute = async ({ request }) => {
 };
 
 // POST /api/v1/sites — create + bootstrap a new site in the token's org.
-// Body: { name, id?, domain?, language?, kind?, from?, options? }. `id` defaults
+// Body: { name, id?, domain?, language?, kind?, from?, options?, access_group? }. `id` defaults
 // to the slugified name; `language` (BCP 47, as in PATCH) defaults to the
 // source's language, else "en". `kind: "demo"` creates a demo site (listed
 // apart until promoted with POST /api/v1/sites/{siteId}/promote); the default
@@ -83,6 +83,12 @@ export const GET: APIRoute = async ({ request }) => {
 // `started_from` { kind, source, report, defaults, warnings }. A failed
 // import removes the half-created site again (code site_create_failed or
 // the import's own code, details.site_removed).
+//
+// `access_group` puts the site in that access group of an external access
+// provider (null: the default group); the person must hold
+// typeroll.site.create there (GET /api/v1/organization/access-groups lists
+// them). Without it the site joins the group authorizeSiteCreation decides.
+// An Organization API key cannot choose a group while a provider is bound.
 //
 // Org-scoped keys only: a site-scoped key is bound to one existing site and
 // has no authority to mint new ones (its reach is a single siteId, never the
@@ -115,6 +121,8 @@ export const POST: APIRoute = async ({ request }) => {
   if (options.error !== undefined) return apiError(options.error, 400);
   const kind = parseNewSiteKind(body.kind);
   if (kind.error !== undefined) return apiError(kind.error, 400, undefined, { code: 'invalid_kind' });
+  const group = await chooseSiteCreationGroup(ctx.personalUserId ?? null, ctx.tokenOrgId, body.access_group, creation.value);
+  if (!group.ok) return group.response;
 
   let site: Awaited<ReturnType<typeof createSite>>['site'];
   let startedFrom: Awaited<ReturnType<typeof createSite>>['started_from'];
@@ -137,7 +145,7 @@ export const POST: APIRoute = async ({ request }) => {
     }
     ({ site, started_from: startedFrom } = await createSite({
       orgId: ctx.tokenOrgId, name, domain, id: options.id, language: options.language, ...(kind.kind ? { kind: kind.kind } : {}), ...(start ? { from: start } : {}), actor: apiUpdatedBy(ctx.keyPrefix),
-      accessGroup: creation.value,
+      accessGroup: group.value,
     }));
   } catch (error) {
     if (error instanceof SiteIdTakenError) return apiError(error.message, 409, undefined, { code: error.code });
@@ -157,11 +165,12 @@ export const POST: APIRoute = async ({ request }) => {
         domain: (site as { domain?: string }).domain,
         language: site.language ?? 'en',
         kind: siteKind(site),
+        access_group: site.access_group ?? null,
         urls: publicUrlsFor(site),
       },
       ...(startedFrom ? { started_from: startedFrom } : {}),
     },
     201,
-    { name, domain, ...(options.id ? { id: options.id } : {}), ...(options.language ? { language: options.language } : {}), ...(kind.kind ? { kind: kind.kind } : {}), ...(fromAudit ? { from: fromAudit } : {}) },
+    { name, domain, ...(options.id ? { id: options.id } : {}), ...(options.language ? { language: options.language } : {}), ...(kind.kind ? { kind: kind.kind } : {}), ...(group.value ? { access_group: group.value } : {}), ...(fromAudit ? { from: fromAudit } : {}) },
   );
 };

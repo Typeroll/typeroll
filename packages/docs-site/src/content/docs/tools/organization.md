@@ -195,7 +195,8 @@ take effect on the person's next request, in the portal, the API and MCP.
 **Access history.** `read_site_member_audit` answers `{ entries: [...] }`,
 newest first, 100 by default (`?limit=` 1–500). Each entry has `id`, `action`
 (`invite_created`, `invite_resent`, `invite_revoked`, `invite_accepted`,
-`member_updated`, `member_removed` or `member_left`), `actor`
+`member_updated`, `member_removed`, `member_left` or `access_group_moved`, with
+`from_group` and `to_group`, see [Access groups](#access-groups)), `actor`
 `{ kind, id, email }` (`kind`: `org_member`, `org_key`, `platform_admin` or
 `site_member`), `via` (`portal`, `api` or `operator`), `target_user_id`,
 `target_email`, `invite_id`, `before` and `after` (`{ role, capabilities }`),
@@ -262,6 +263,85 @@ capability it needs), and the API answers `403 capability_required`, naming the
 capability. Parts of a Site a site member never reaches, such as
 API keys, sharing, apps and Extensions, the built-in AI assistant and
 workflows, answer `403 site_member_not_allowed`.
+
+## Access groups
+
+With an [external access provider](../../guides/self-hosting/#external-access-provider)
+(Typeroll Cloud with Pulsello, for example), a Site belongs to one **access
+group** of its Organization, such as a client's workspace, and the group decides
+who reaches the Site and what they may do there. To give people access to one
+Site only, put the Site in a group of its own and add them to that group at the
+provider. Without a provider there is one group, the Organization's default, and
+nothing to choose.
+
+| Task                                    | MCP tool                                        | API route below `/api/v1`         |
+| --------------------------------------- | ----------------------------------------------- | --------------------------------- |
+| List the groups you can create Sites in | `list_access_groups`                            | `GET /organization/access-groups` |
+| Read a Site's group and where it can go | `get_site_access_group`                         | `GET /sites/{site}/access-group`  |
+| Move a Site to another group            | `move_site_access_group`                        | `POST /sites/{site}/access-group` |
+| Create a Site in a group                | `create_site` and the `create_site_and_*` tools | `access_group` in the body        |
+
+In the portal: the **Access group** field on the **New site** page (shown when
+you may create Sites in more than one group) and **Site settings › Access & AI ›
+Access group**.
+
+**List.** `list_access_groups` answers
+`{ managed_by, groups: [{ id, name, default, internal, can_create_sites, can_move_sites }] }`,
+the default first. `managed_by` is `core` without a provider (one group, the
+default, with `id: null`) and `provider` with one: your groups as the provider
+answers them. Like the other Organization routes it needs an Organization API
+key or a personal connection of an owner or administrator. An Organization API
+key carries no person to ask and sees only the default group.
+
+**Create in a group.** Pass a group with `can_create_sites` as `access_group`
+(`null` is the default group). You must hold the provider's
+`typeroll.site.create` there as an internal member. Without `access_group` the
+Site joins your default group, else the first you may create Sites in, as
+before.
+
+**Read.** `get_site_access_group` answers
+`{ managed_by, access_group: { id, name, default }, can_move, targets, moves }`:
+`access_group.id` is what the Site stores (`null`: it names none, so it is in
+the default group), `targets` the groups you may move it to, and `moves` its
+latest moves (`from_group`, `to_group`, `actor`, `via`, `reason`, `at`).
+
+**Move.** `move_site_access_group` sends `{ access_group, reason? }`
+(`access_group: null` moves the Site back to the default group). It needs admin
+permission on the Site and, with a provider, administrator rights
+(`typeroll.site.admin`, or the Organization role `owner` or `admin`) in both the
+current and the new group. Typeroll asks the provider again at the time of the
+move rather than using the answer it keeps for 30 seconds. The answer is
+`{ moved, from_group, to_group, access_group, audit_id }`; moving a Site to the
+group it is in answers `moved: false`. Each move is recorded in the Site's
+access history (`read_site_member_audit`, action `access_group_moved` with
+`from_group` and `to_group`).
+
+What a move changes:
+
+- The people of the new group reach the Site from their next request, in the
+  portal, the API and MCP; those who reached it only through the old group lose
+  it. Typeroll keeps each person's groups for at most 30 seconds, never which
+  group a Site is in, so there is nothing else to wait for.
+- Stored site members, site invitations, shares and API keys stay as they are.
+  With a provider they decide nothing; without one the group decides nothing.
+  A Site API key keeps the capabilities it was created with: revoke and
+  recreate it if the people of the new group should not have them.
+- The published site does not change.
+
+Without a provider the only move is back to the default group, for a Site that
+still names a group of a provider that is no longer bound.
+
+**Refusals.** Errors carry `error` and `code`:
+
+| Status | `code`                                                                                                                                                                                                                                                                               |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `400`  | `invalid_access_group`, `unknown_field`                                                                                                                                                                                                                                              |
+| `403`  | `access_group_move_not_allowed` (`details.group`: `current` or `target`), `site_create_not_allowed`, `access_group_requires_person` (an Organization or Site API key while a provider is bound), `owner_organization_required` (a share or a site member), `insufficient_permission` |
+| `404`  | `access_group_unknown` (not one of your groups, or no groups without a provider)                                                                                                                                                                                                     |
+| `409`  | `access_group_changed` (the Site moved meanwhile: read it again), `site_transfer_in_progress`; an archived Site answers `409` without a code                                                                                                                                         |
+| `503`  | `access_provider_unavailable`: the provider did not answer and nothing moved; try again                                                                                                                                                                                              |
+
+In the portal the same rules apply to `GET` and `POST /api/sites/{site}/access-group`.
 
 ## Transfer a Site to another Organization
 
@@ -432,12 +512,12 @@ a finished run returns `409`.
 The portal's **New site** page offers four starts. All four are available
 with an organization key:
 
-| Start                   | MCP tool                  | API route below `/api/v1`        | Body                                                           |
-| ----------------------- | ------------------------- | -------------------------------- | -------------------------------------------------------------- |
-| Blank Site              | `create_site`             | `POST /sites`                    | `name`, optional `id`, `domain`, `language`                    |
-| From a template or Site | `create_site`             | `POST /sites`                    | `name`, `from`, optional `options`, `id`, `domain`, `language` |
-| Migrate from WordPress  | `create_site_and_migrate` | `POST /sites/create-and-migrate` | `name`, `wp_url`, optional `helper_api_key`, `id`, `language`  |
-| Plan a new site with AI | `create_site_and_plan`    | `POST /sites/create-and-plan`    | `name`, `business_description`, optional `id`, `language`      |
+| Start                   | MCP tool                  | API route below `/api/v1`        | Body                                                                           |
+| ----------------------- | ------------------------- | -------------------------------- | ------------------------------------------------------------------------------ |
+| Blank Site              | `create_site`             | `POST /sites`                    | `name`, optional `id`, `domain`, `language`, `access_group`                    |
+| From a template or Site | `create_site`             | `POST /sites`                    | `name`, `from`, optional `options`, `id`, `domain`, `language`, `access_group` |
+| Migrate from WordPress  | `create_site_and_migrate` | `POST /sites/create-and-migrate` | `name`, `wp_url`, optional `helper_api_key`, `id`, `language`, `access_group`  |
+| Plan a new site with AI | `create_site_and_plan`    | `POST /sites/create-and-plan`    | `name`, `business_description`, optional `id`, `language`, `access_group`      |
 
 These are the only accepted fields: any other field is refused with `400` and
 code `unknown_field`, naming it. What a start from a template or another Site
@@ -445,7 +525,8 @@ copies is described in
 [Start a site from a template or another site](../settings/#start-a-site-from-a-template-or-another-site). `id` and `language` work as in
 [`create_site`](../settings/#create_site): without `id` the Site id is the
 kebab-case name, and a taken `id` answers `409` `site_id_taken`; `language` is a
-BCP 47 tag that sets `<html lang>`, by default `en`.
+BCP 47 tag that sets `<html lang>`, by default `en`. `access_group` chooses the
+[access group](#access-groups) the new Site joins.
 
 The two workflow starts return `201` with `site` and `workflow`; follow the run
 with `get_workflow` on the new Site. A migration start checks import storage

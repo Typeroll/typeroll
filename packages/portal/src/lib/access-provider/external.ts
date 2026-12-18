@@ -26,7 +26,7 @@ export const ACCESS_CACHE_MS = 30_000;
 const CACHE_LIMIT = 1_000;
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
-interface KnownOrganization {
+export interface KnownOrganization {
   id: string;
   name: string;
   role: MemberRole | null;
@@ -54,6 +54,25 @@ export function _resetExternalAccessForTests(): void {
 /** Ask the provider again for this person's access next time, e.g. after an Organization of theirs was created here. */
 export function forgetCachedAccess(userId: string): void {
   cache.delete(userId);
+}
+
+/**
+ * The person's role and groups in one Organization as the provider answers them, or null when it names no such
+ * Organization (or the Organization does not exist here). `fresh` asks the provider again instead of reusing a
+ * cached answer, and keeps the new one: decisions that must hold at the time of the change (moving a Site to
+ * another access group) use it. A failure throws AccessProviderFailure, like every access question.
+ */
+export async function providerOrganization(service: AccessProviderMethods, userId: string, orgId: string, options: { fresh?: boolean } = {}): Promise<KnownOrganization | null> {
+  const pick = (value: Known) => value.organizations.find(organization => organization.id === orgId) ?? null;
+  if (!options.fresh) {
+    const hit = cache.get(userId);
+    if (hit && hit.expires > Date.now()) return pick(hit.value);
+  }
+  const value = await load(service, userId);
+  cache.delete(userId);
+  if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+  cache.set(userId, { expires: Date.now() + ACCESS_CACHE_MS, value });
+  return pick(value);
 }
 
 /** A management address Typeroll links to: `https:` only, so a provider's answer never becomes a `javascript:` or other non-web link. */
@@ -147,13 +166,19 @@ function createExternalAccess(service: AccessProviderMethods): AccessDecisions {
     },
     memberSites: async userId => {
       const out: ResolvedSiteMembership[] = [];
-      for (const organization of (await known(userId)).organizations) {
-        if (!organization.groups.some(group => !group.internal && externalSiteGrant(group.capabilities))) continue;
-        for (const site of await getStore().listDocs<Site>(paths.sites(organization.id))) {
+      const organizations = (await known(userId)).organizations
+        .filter(organization => organization.groups.some(group => !group.internal && externalSiteGrant(group.capabilities)));
+      // Each Organization's Sites live in its own store object: list a few at a time, not one after another.
+      const sites: Array<Array<Site & { id: string }>> = [];
+      for (let offset = 0; offset < organizations.length; offset += 8) {
+        sites.push(...await Promise.all(organizations.slice(offset, offset + 8).map(organization => getStore().listDocs<Site>(paths.sites(organization.id)))));
+      }
+      organizations.forEach((organization, index) => {
+        for (const site of sites[index]!) {
           const membership = externalMembership(userId, organization, site);
           if (membership) out.push(membership);
         }
-      }
+      });
       return out.sort((a, b) => (a.site.name ?? a.siteId).localeCompare(b.site.name ?? b.siteId) || a.ownerOrgId.localeCompare(b.ownerOrgId));
     },
     memberSite: async (userId, siteId, ownerOrgId) => {

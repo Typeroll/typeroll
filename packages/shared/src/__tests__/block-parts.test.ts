@@ -11,11 +11,13 @@ import {
   collectBlockAssets,
   defaultSiteSettings,
   partStyleIssues,
+  partStylesNeedRenderVersion,
   renderBlocks,
   resolveBreakpointWidths,
   siteStyleLibraryErrors,
   styleContrastReport,
   stylePartErrors,
+  stylePartRenderVersionWarnings,
   stylePartSurfaces,
   treePartStyleIssues,
   unknownBlockDataFields,
@@ -330,4 +332,78 @@ describe('part styles of template types with their own root name', () => {
       expect(own).toContain(`${blockPartScope(type, 37)}[data-part-${partName}="part-style"] ${part.selector}`);
     });
   }
+});
+
+describe('part styles that need render version 37', () => {
+  const styles: SiteStyle[] = [quietLink, { id: 'bold-text', name: 'Bold text', targets: ['text'], base: { weight: 700 } }];
+  const breadcrumbs: Block = { id: 'crumbs', type: 'template/page_breadcrumbs', data: { part_styles: { link: 'quiet-link', current: 'bold-text' } } };
+  const issues = (block: Block, renderVersion?: number) => {
+    const type = registry.get(block.type)!;
+    return partStyleIssues(block, type, styles, { renderVersion }).warnings.filter(issue => issue.code === 'part_style_needs_render_version');
+  };
+
+  it('knows the four template types whose part styles match nothing below 37', () => {
+    for (const type of ['template/page_author', 'template/page_breadcrumbs', 'template/site_logo', 'template/page_featured_image']) {
+      expect(partStylesNeedRenderVersion(type, 36)).toBe(true);
+      expect(partStylesNeedRenderVersion(type, 37)).toBe(false);
+    }
+    expect(partStylesNeedRenderVersion('core/rich_heading', 1)).toBe(false);
+  });
+
+  for (const version of [35, 36]) {
+    it(`warns about a block's own part styles at render version ${version}, naming the block, the part and render version 37`, () => {
+      const warnings = issues(breadcrumbs, version);
+      expect(warnings.map(warning => warning.part)).toEqual(['link', 'current']);
+      expect(warnings[0]).toMatchObject({ block_id: 'crumbs', block_type: 'template/page_breadcrumbs', path: 'data.part_styles.link', style_id: 'quiet-link' });
+      expect(warnings[0].message).toContain('Breadcrumbs block "crumbs" (template/page_breadcrumbs)');
+      expect(warnings[0].message).toContain('link part');
+      expect(warnings[0].message).toContain('render version 37');
+      expect(warnings[0].message).toContain(`render version ${version}`);
+      expect(warnings[0].message).toContain('Site settings › Advanced');
+      expect(warnings[0].message).toContain('update_site_settings render_version: 37');
+      expect(warnings[0].message).toContain('get_preview_link render_version: 37');
+    });
+  }
+
+  it('says nothing from render version 37, without a render version, or for other block types', () => {
+    expect(issues(breadcrumbs, 37)).toEqual([]);
+    expect(issues(breadcrumbs, LATEST_RENDER_VERSION)).toEqual([]);
+    expect(issues(breadcrumbs)).toEqual([]);
+    expect(issues(heading('h', { part_styles: { link: 'quiet-link' } }), 35)).toEqual([]);
+    // No own choice: nothing to warn about.
+    expect(issues({ id: 'plain', type: 'template/page_breadcrumbs', data: {} }, 35)).toEqual([]);
+  });
+
+  it('reports the warning in tree checks, but not for site-wide bindings', () => {
+    const siteWide: SiteStyle[] = [{ ...quietLink, parts: ['template/page_breadcrumbs.link'] }, styles[1]];
+    const tree = [{ id: 'wrap', type: 'core/section', data: {}, children: [breadcrumbs, { id: 'other', type: 'template/page_breadcrumbs', data: {} }] }];
+    const found = treePartStyleIssues(tree, registry, siteWide, { renderVersion: 35 }).filter(issue => issue.code === 'part_style_needs_render_version');
+    expect(found.map(issue => issue.path)).toEqual(['blocks[0].children[0].data.part_styles.link', 'blocks[0].children[0].data.part_styles.current']);
+    expect(treePartStyleIssues(tree, registry, siteWide, { renderVersion: 37 }).filter(issue => issue.code === 'part_style_needs_render_version')).toEqual([]);
+  });
+
+  it('warns about a style whose parts list such a part below render version 37', () => {
+    const style = { ...quietLink, parts: ['template/page_breadcrumbs.link', 'core/rich_heading.link'] };
+    const notes = stylePartRenderVersionWarnings(style, 35, registry);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatch(/^part_style_needs_render_version: Quiet link: parts: template\/page_breadcrumbs\.link /);
+    expect(notes[0]).toContain('Breadcrumbs (template/page_breadcrumbs)');
+    expect(notes[0]).toContain('render version 37');
+    expect(stylePartRenderVersionWarnings(style, 36, registry)).toHaveLength(1);
+    expect(stylePartRenderVersionWarnings(style, 37, registry)).toEqual([]);
+    expect(stylePartRenderVersionWarnings(quietLink, 35, registry)).toEqual([]);
+  });
+
+  it('leaves the rendered output byte-identical', () => {
+    // The warning is a write-time note only: render version 35 output still uses the earlier scope.
+    const siteWide: SiteStyle[] = [{ ...quietLink, parts: ['template/page_breadcrumbs.link'] }, styles[1]];
+    const css = blockPartStylesCss([breadcrumbs], registry, ['template/page_breadcrumbs'], { styles: siteWide, breakpoints, renderVersion: 35 });
+    expect(css).toContain('[data-block="page_breadcrumbs"]:not([data-part-link])');
+    expect(css).toContain('[data-block="page_breadcrumbs"][data-part-link="quiet-link"]');
+    expect(css).not.toContain('[data-block="breadcrumbs"]');
+    const page = { title: 'Sample page', breadcrumbs: [{ label: 'News', href: '/news/' }, { label: 'Sample page', href: '/news/sample/' }] };
+    const html = renderBlocks([breadcrumbs], { registry, renderVersion: 35, context: { page } });
+    expect(html).toContain('<nav data-block="breadcrumbs"');
+    expect(html).toContain('data-part-link="quiet-link"');
+  });
 });

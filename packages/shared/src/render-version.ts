@@ -433,6 +433,7 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A list of Pages can list several content types (content_types): their Pages are merged, sorted and paginated together, newest first by publication date unless the types share a default order or the list sets one. Lists of one content type are unchanged.',
       'A Tabs and links block (core/tabs) shows more than six choices: link choices (with a direct link, href) after the sixth are shown too, up to 24 choices in all, and wrap like the others. A tab with its own panel still has one of the six panels, so a seventh choice without a link is not shown; writes warn about it. Before, every choice after the sixth was left out without a warning.',
       'Numbered list and archive pages (/page/2/ and on) get a title of their own, such as "Sport – Page 2" in the site\'s language, and no meta description copied from the first page. A term archive page names itself as canonical address, and one with no Pages is noindex and left out of the sitemap.',
+      'A Site logo can show its image and a text, such as a club crest with the club\'s name, in one link to the home page (mode "Image and text"): the text sits beside or below the image, with its own text style and space, and can be hidden on small screens while screen readers still read it. The image has empty alt text there, so the name is read once. Logos in the Image or Text mode are unchanged.',
     ],
   },
 ];
@@ -469,6 +470,9 @@ export const TAXONOMY_RENDER_VERSION = 37;
 
 /** Render version from which core/tabs shows link choices (`href`) after the sixth, up to TABS_MAX_CHOICES (tabs.ts). */
 export const TABS_LINK_CHOICES_RENDER_VERSION = 37;
+
+/** Render version from which template/site_logo can show its image and a text in one home link (mode image_and_text; site-logo.ts, render-blocks.ts). */
+export const SITE_LOGO_IMAGE_AND_TEXT_RENDER_VERSION = 37;
 
 /** Render version from which a site logo image lists its logo variants, 80, 160 and 240 px wide, in its srcset (render-blocks.ts, seo-transform.ts). */
 export const LOGO_VARIANTS_RENDER_VERSION = 37;

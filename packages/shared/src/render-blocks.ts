@@ -2,6 +2,7 @@ import { footerSpacingAttributes } from './footer-spacing.js';
 import { HEADING_SPACE_RENDER_VERSION, headingSpaceCss } from './content-well.js';
 import { EMPTY_STATE_ALIGN_RENDER_VERSION } from './repeater-blocks.js';
 import { IMAGE_SHAPE_CSS, imageShapeOf, usesImageShape } from './image-shape.js';
+import { SITE_LOGO_TEXT_FIELDS, SITE_LOGO_TYPE_ID, siteLogoAttributes, siteLogoImageAndTextCss, siteLogoImageAndTextHtml, siteLogoRenderBlock, siteLogoShowsImageAndText, usesSiteLogoImageAndText } from './site-logo.js';
 import type { SiteStyle } from './site-styles.js';
 import { colorCss, tokenScale, scaleValue } from './design-tokens.js';
 import { linkTargetAttributes } from './link-attributes.js';
@@ -564,7 +565,8 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
     const blockId = block.id;
     template = stampEditableTextTokens(template, blockType, effectiveBlock, (name) => `${blockId}:${name}`);
   }
-  const compiled = compileResponsiveData(effectiveBlock, blockType, options.renderVersion);
+  // A Site logo outside the image and text mode renders none of that mode's fields (site-logo.ts).
+  const compiled = compileResponsiveData(effectiveBlock.type === SITE_LOGO_TYPE_ID ? siteLogoRenderBlock(effectiveBlock, options.renderVersion) : effectiveBlock, blockType, options.renderVersion);
 
   resolveFieldBindings(blockType, compiled.flatData, options);
   localizeDefaultLabels(blockType, compiled.flatData, options);
@@ -595,12 +597,22 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
     const name = compiled.flatData.text || site?.name || 'Home';
     // From render version 36 the image carries its displayed height, so the
     // SEO transform can ask for a file of the logo's own width (seo-transform.ts).
+    // In the image and text mode the tallest per-breakpoint height_px counts
+    // too; the Image mode keeps the height it published with.
+    const breakpointHeights = siteLogoShowsImageAndText(compiled.flatData, options.renderVersion) && isResponsiveValue(effectiveBlock.data?.height_px)
+      ? Object.values(effectiveBlock.data.height_px as Record<string, unknown>).map(height_px => ({ height_px })) : [];
     const logoHeight = resolveRenderVersion(options.renderVersion) >= SITE_LOGO_SIZES_RENDER_VERSION
-      ? siteLogoHeight(compiled.flatData, Object.values(effectiveBlock.responsive ?? {}).map(override => override?.data_overrides ?? {})) : 0;
+      ? siteLogoHeight(compiled.flatData, [...Object.values(effectiveBlock.responsive ?? {}).map(override => override?.data_overrides ?? {}), ...breakpointHeights]) : 0;
     // From render version 37 it may also list its small logo variants.
     const logoVariants = logoHeight && resolveRenderVersion(options.renderVersion) >= LOGO_VARIANTS_RENDER_VERSION;
-    compiled.flatData.site_logo_html = compiled.flatData.mode !== 'text' && logo
-      ? `<img src="${escapeHtml(logo)}" alt="${escapeHtml(name)}"${logoHeight ? ` ${SITE_LOGO_HEIGHT_ATTRIBUTE}="${logoHeight}"` : ''}${logoVariants ? ` ${SITE_LOGO_VARIANTS_ATTRIBUTE}="1"` : ''} />` : escapeHtml(name);
+    const imageAttributes = `${logoHeight ? ` ${SITE_LOGO_HEIGHT_ATTRIBUTE}="${logoHeight}"` : ''}${logoVariants ? ` ${SITE_LOGO_VARIANTS_ATTRIBUTE}="1"` : ''}`;
+    // From render version 37 the image and the text share the link; the text
+    // names it, so the image's alt text is empty (site-logo.ts). Below 37 the
+    // mode renders as the Image mode.
+    compiled.flatData.site_logo_html = siteLogoShowsImageAndText(compiled.flatData, options.renderVersion)
+      ? siteLogoImageAndTextHtml({ image: logo ? String(logo) : '', text: String(name), textStyleId: compiled.flatData.text_style_id, imageAttributes }, value => escapeHtml(value))
+      : compiled.flatData.mode !== 'text' && logo
+        ? `<img src="${escapeHtml(logo)}" alt="${escapeHtml(name)}"${imageAttributes} />` : escapeHtml(name);
     // The logo links to the home page of the page's language section.
     compiled.flatData.site_logo_href = sectionHomeHref(site, options.context?.page?.language);
   }
@@ -946,6 +958,8 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
     hasFieldValue(effectiveBlock.data?.font_size_px)) rootAttrs['data-own-size'] = 'true';
   if (blockType.schema.some(field => field.css_unit && fieldRendersAt(field, options.renderVersion))) rootAttrs['data-presentation'] = encodeURIComponent(blockType.id);
   Object.assign(rootAttrs, versionSettingAttributes(blockType, compiled.flatData, options.renderVersion));
+  // Render version 37: the layout of a Site logo in the image and text mode (site-logo.ts).
+  if (effectiveBlock.type === SITE_LOGO_TYPE_ID) Object.assign(rootAttrs, siteLogoAttributes(compiled.flatData, Boolean(compiled.flatData.image || options.context?.site?.logo), options.renderVersion));
   // data-bid is normally only needed when responsive overrides target it —
   // but an instance script's IIFE resolves its own element by this selector,
   // so a block carrying code in a declared script_field needs it too or its
@@ -3388,7 +3402,9 @@ export function collectBlockAssets(
     const bt = getRegistryEntry(registry, id);
     if (!bt) continue;
     used.push(id);
-    const numericFields = bt.schema.filter(field => field.css_unit && /^[a-z][a-z0-9_]*$/.test(field.name) && fieldRendersAt(field, opts?.renderVersion));
+    // A Site logo's image and text fields are reset by that mode's own CSS, which ships only with it (site-logo.ts).
+    const numericFields = bt.schema.filter(field => field.css_unit && /^[a-z][a-z0-9_]*$/.test(field.name) && fieldRendersAt(field, opts?.renderVersion)
+      && !(bt.id === SITE_LOGO_TYPE_ID && (SITE_LOGO_TEXT_FIELDS as readonly string[]).includes(field.name)));
     if (numericFields.length) css.push(`[data-presentation="${encodeURIComponent(bt.id)}"]{${numericFields.map(field => `--${field.name}:${/^(?:h[1-6]_size_px|heading_(?:before|after)_px)$/.test(field.name) ? 'inherit' : 'initial'}`).join(';')}}`);
     const output = blockOutputForVersion(bt, opts?.renderVersion);
     const rawStyles = output.styles;
@@ -3431,6 +3447,8 @@ export function collectBlockAssets(
   if (used.includes('core/embed') && resolveRenderVersion(opts?.renderVersion) >= EMBED_FALLBACK_RENDER_VERSION && usesEmbedFallback(blocks)) js.push(`/* core/embed fallback */\n${EMBED_FALLBACK_RUNTIME}`);
   // Lists whose pictures share one shape (render version 31); a list left at Original adds no CSS.
   if (usesImageShape(blocks, type => getRegistryEntry(registry, type)?.container === 'repeater', opts?.renderVersion)) css.push(`/* image shape */\n${IMAGE_SHAPE_CSS}`);
+  // Render version 37: a Site logo with its image and text in one link; other logos add no CSS.
+  if (used.includes(SITE_LOGO_TYPE_ID) && usesSiteLogoImageAndText(styledBlocks, opts?.renderVersion)) css.push(`/* template/site_logo image and text */\n${siteLogoImageAndTextCss(opts?.siteStyles?.breakpoints)}`);
   // Today's opening hours and the like refresh in the browser; other site fields need no script.
   if (used.includes('core/site_field') && usesSiteFieldClock(blocks, opts?.siteFieldValues)) {
     js.push(`/* core/site_field opening hours */\n${SITE_FIELD_CLOCK_SCRIPT}`);

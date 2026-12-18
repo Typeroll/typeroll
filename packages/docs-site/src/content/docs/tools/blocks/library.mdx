@@ -865,6 +865,58 @@ A full-width featured image that stays low on a computer and 16:9 on a phone:
 `"max_height_px": 300` with `"aspect_ratio": "16:9"` gives the same on wide
 screens and keeps 16:9 where that is lower than 300 px.
 
+### Site logo
+
+`template/site_logo` links to the home page of the page's language. `mode`
+chooses what the link shows:
+
+- `image` (the default): the logo image (`image`, else the site's `logo`) with
+  the text as its alt text. Without an image it shows the text.
+- `text`: the text as a wordmark.
+- `image_and_text` (render version 37): the image and the text in the same
+  link, such as a club crest with the club's name. The text names the link, so
+  the image has empty alt text (`alt=""`) and screen readers read the name
+  once. Without an image it shows the text alone.
+
+The text is `text`, else the site name. `height` (`sm`, `md`, `lg`) or
+`height_px` (16–240, per screen width) sets the image height in every mode.
+These settings apply to `image_and_text` only; the other modes render none of
+them:
+
+| Field               | Values                                                                                                       | Per screen width               |
+| ------------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------ |
+| `text_style_id`     | A style with the `text` target; its own breakpoint sizes apply. Without one, the text takes the link's look. | No (the style's own sizes are) |
+| `text_position`     | `end` (default: beside the image, after it in the reading direction) or `below`                              | Yes                            |
+| `text_gap_px`       | 0–96; empty: 8 px                                                                                            | Yes                            |
+| `text_hidden_below` | `never` (default), `tablet`, `laptop`, `desktop` or `wide`                                                   | No                             |
+
+`text_hidden_below` shows only the image below that breakpoint's width (the
+site's responsive widths). The text stays in the link, visually hidden rather
+than removed, so the link keeps its name for screen readers.
+
+```json
+{
+  "type": "template/site_logo",
+  "data": {
+    "mode": "image_and_text",
+    "text": "GIF Sundsvall",
+    "text_style_id": "logo-name",
+    "height_px": { "mobile": 40, "laptop": 56 },
+    "text_position": { "mobile": "below", "tablet": "end" },
+    "text_gap_px": 12,
+    "text_hidden_below": "never"
+  }
+}
+```
+
+The link carries `data-mode="image_and_text"`, `data-text-position` and, when
+set, `data-text-hidden-below`; the text is `<span class="block-site-logo-text">`.
+The mode's CSS is added only to pages that show such a logo. Below render
+version 37 the mode renders as `image`, and writes return the warning
+`site_logo_mode_unavailable`. Use one Site logo in this mode instead of two
+Site logo blocks side by side, which make two home links and read the name
+twice.
+
 ### Site fields on pages
 
 [Site fields](../../site-fields/) are values the client keeps on settings

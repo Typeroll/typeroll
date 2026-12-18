@@ -7,6 +7,9 @@ import { createPortalAuth, type PortalAuth } from '../../lib/identity/portal-aut
 import { importFirebaseUsers } from '../../lib/identity/firebase-import';
 import { _setAccountMailSenderForTests } from '../../lib/identity/account-mail';
 import { Browser, ORIGIN, memoryStore } from '../helpers/identity';
+import { SqlDocumentEngine } from '../../lib/store/sql-engine';
+import { SqlStore, localTransport } from '../../lib/store/sql-store';
+import { nodeSqliteDriver } from '../../lib/store/node-sqlite';
 
 let store: ReadWriteStore;
 const adapter = () => storeAdapter({ store: () => store, prefix: 'auth' })({} as never);
@@ -67,6 +70,43 @@ describe('identity store adapter', () => {
     // Users are never given a TTL.
     const user = await db.create<Record<string, unknown>, { id: string }>({ model: 'user', data: { email: 'ttl@x.test', name: 't', emailVerified: false, createdAt: now(), updatedAt: now() } });
     expect(await store.getDoc(`auth_user/${user.id}`)).not.toHaveProperty('delete_at');
+  });
+
+  it('claims an unclaimed unique value in the same commit, without reading its index first', async () => {
+    const calls: string[] = [];
+    const engine = new SqlDocumentEngine(nodeSqliteDriver());
+    const transport = localTransport(engine);
+    store = new SqlStore({ ...transport,
+      get: path => { calls.push('get'); return transport.get(path); },
+      getMany: paths => { calls.push('getMany'); return transport.getMany(paths); },
+      list: (collection, opts) => { calls.push('list'); return transport.list(collection, opts); },
+      commit: (preconditions, writes) => { calls.push('commit'); return transport.commit(preconditions, writes); },
+    }, () => 'generated');
+    const db = adapter();
+    const expires = new Date(Date.now() + 60_000);
+    const session = await db.create<Record<string, unknown>, { id: string }>({ model: 'session', data: { token: 'tok1', userId: 'u1', expiresAt: expires, createdAt: now(), updatedAt: now() } });
+    expect(calls).toEqual(['getMany', 'commit']);
+    expect(await db.findOne({ model: 'session', where: [{ field: 'token', value: 'tok1' }] })).toMatchObject({ id: session.id, userId: 'u1' });
+
+    // A value someone holds is still refused, and nothing of the refused row is kept.
+    await expect(db.create({ model: 'session', data: { token: 'tok1', userId: 'u2', expiresAt: expires, createdAt: now(), updatedAt: now() } })).rejects.toThrow(/already exists/);
+    expect((await store.listDocs('auth_session')).map(row => row.id)).toEqual([session.id]);
+  });
+
+  it('deletes many rows a few at a time and reports how many', async () => {
+    const db = adapter();
+    for (let i = 0; i < 20; i++) await db.create({ model: 'verification', data: { identifier: `old:${i}`, value: 'x', expiresAt: new Date(Date.now() - 60_000), createdAt: now(), updatedAt: now() } });
+    await db.create({ model: 'verification', data: { identifier: 'kept', value: 'x', expiresAt: new Date(Date.now() + 60_000), createdAt: now(), updatedAt: now() } });
+    const deleteDoc = store.deleteDoc.bind(store);
+    let active = 0, most = 0;
+    store.deleteDoc = async path => {
+      most = Math.max(most, ++active);
+      try { await new Promise(resolve => setTimeout(resolve, 1)); return await deleteDoc(path); } finally { active--; }
+    };
+    expect(await db.deleteMany({ model: 'verification', where: [{ field: 'expiresAt', operator: 'lt', value: now() }] })).toBe(20);
+    expect(most).toBeGreaterThan(1);
+    expect(most).toBeLessThanOrEqual(8);
+    expect((await store.listDocs<{ identifier: string }>('auth_verification')).map(row => row.identifier)).toEqual(['kept']);
   });
 
   it('keeps instances with different prefixes apart', async () => {

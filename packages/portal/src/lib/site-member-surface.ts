@@ -10,7 +10,7 @@
 //   - closed: the built-in AI assistant and workflows (they spend the
 //     organization's AI key), apps and Extensions, integrations, email
 //     delivery, keys, sharing, the organization collection, packages,
-//     migration, export, deletion, lifecycle and promotion;
+//     migration, export, deletion, lifecycle, promotion and the access group;
 //   - `forms`: form submissions and intake responses (personal data);
 //   - `dns`: the DNS records of the site's zone.
 //
@@ -31,7 +31,7 @@ const CLOSED = (path: RegExp): Rule => ({ path });
 
 const API_RULES: Rule[] = [
   CLOSED(/^\/(?:workflows|chat|ai-scripts|apps|extensions|integrations|api-keys|shares|collection|packages|clipboard\/import|delivery)(?:\/|$)/i),
-  CLOSED(/^\/(?:export|deletion|lifecycle|promote|migration-urls|migration-report|migration-preflight|owner-review|embed-settings|form-spam-protection|form-submission-retention)(?:\/|$)/i),
+  CLOSED(/^\/(?:export|deletion|lifecycle|promote|access-group|migration-urls|migration-report|migration-preflight|owner-review|embed-settings|form-spam-protection|form-submission-retention)(?:\/|$)/i),
   CLOSED(/^\/members\/audit$/i),
   // Releasing a domain needs the owning organization, like the lifecycle.
   CLOSED(/^\/publishing\/domains\/release(?:\/|$)/i),

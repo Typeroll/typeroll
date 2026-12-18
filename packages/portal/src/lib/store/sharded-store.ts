@@ -89,8 +89,12 @@ export class ShardedStore implements ReadWriteStore {
     const cached = this.uids.get(key);
     if (cached) return cached;
     const global = this.store('global'), path = ownerPath(org, site);
-    if (!await global.getDoc(path)) await global.createDocIfMissing(path, { uid: randomUUID(), org, site });
-    const uid = (await global.getDoc<{ uid: string }>(path))!.uid;
+    // An existing site's uid is read once; only a site's first use writes it, then reads the winner.
+    let uid = (await global.getDoc<{ uid: string }>(path))?.uid;
+    if (!uid) {
+      await global.createDocIfMissing(path, { uid: randomUUID(), org, site });
+      uid = (await global.getDoc<{ uid: string }>(path))!.uid;
+    }
     this.uids.set(key, uid);
     return uid;
   }

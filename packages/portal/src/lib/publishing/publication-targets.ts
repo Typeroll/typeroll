@@ -11,7 +11,7 @@ import type { DeployEnvironment, Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { generatedCloudflareNames } from './cloudflare-account-claims';
 import { getSiteDomains } from './domain-config';
-import { siteHostingGroup } from './hosting-groups';
+import { getHostingGroup } from './hosting-groups';
 import { publicationAddressLabel } from './site-preview';
 import { hostedDomains, hostedServingHost, isHostedSite } from './site-hosting';
 
@@ -59,12 +59,16 @@ export async function publicationTargets(orgId: string, siteId: string, versionI
   }
 
   const label = generatedCloudflareNames(orgId, siteId).site_label!;
-  const group = await siteHostingGroup(orgId, siteId).catch(() => null);
+  // The site's Hosting Group (from the site document just read) and its domain configuration are
+  // independent: read them together. Only main publications need the domains.
+  const [group, domains] = await Promise.all([
+    getHostingGroup(orgId, site.hosting_group_id ?? 'default').catch(() => null),
+    main ? getSiteDomains(orgId, siteId).catch(() => null) : null,
+  ]);
   const temporaryHost = group?.sites_domain ? `${publicationAddressLabel(label, versionId)}.${group.sites_domain}` : null;
   const temporary = temporaryHost ? url(temporaryHost) : null;
   if (!main) return result([], [temporary], false);
 
-  const domains = await getSiteDomains(orgId, siteId).catch(() => null);
   const liveHost = domains?.active?.website_host
     ?? site.publishing_migration?.website_host
     ?? (site.domain_status === 'live' ? site.domain ?? null : null);

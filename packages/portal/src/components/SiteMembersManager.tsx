@@ -19,6 +19,7 @@ export interface SiteAuditRow {
   target_email: string | null; reason?: string | null;
   before?: { role: SiteRole; capabilities: SiteCapability[] } | null;
   after?: { role: SiteRole; capabilities: SiteCapability[] } | null;
+  from_group?: string | null; to_group?: string | null;
 }
 
 type Props =
@@ -31,7 +32,9 @@ const grantText = (role: SiteRole, capabilities: SiteCapability[]) =>
 const AUDIT_LABELS: Record<string, string> = {
   invite_created: 'Invited', invite_resent: 'Invite sent again', invite_revoked: 'Invite withdrawn', invite_accepted: 'Accepted the invite',
   member_updated: 'Access changed', member_removed: 'Removed', member_left: 'Left the site',
+  access_group_moved: 'Moved to another access group',
 };
+const groupText = (id: string | null | undefined) => id ? id : 'the default group';
 const actorText = (actor: SiteAuditRow['actor']) =>
   actor.kind === 'platform_admin' ? 'Typeroll support' : actor.kind === 'org_key' ? 'API key' : actor.email ?? actor.id;
 
@@ -222,6 +225,7 @@ function Manager({ siteId, siteName, members: initialMembers, invites: initialIn
                 <strong>{AUDIT_LABELS[entry.action] ?? entry.action}</strong>
                 {entry.target_email && <> · {entry.target_email}</>}
                 {entry.after && <> · {grantText(entry.after.role, entry.after.capabilities)}</>}
+                {entry.action === 'access_group_moved' && <> · from {groupText(entry.from_group)} to {groupText(entry.to_group)}</>}
                 <span className="muted text-sm"> by {actorText(entry.actor)}</span>
                 {entry.reason && <div className="muted text-sm">Reason: {entry.reason}</div>}
               </li>

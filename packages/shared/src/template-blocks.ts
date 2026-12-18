@@ -11,7 +11,8 @@
 // title") which is much clearer.
 
 import type { BlockType } from './types.js';
-import { PAGE_TITLE_STYLE_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION } from './render-version.js';
+import { PAGE_TITLE_STYLE_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SITE_LOGO_IMAGE_AND_TEXT_RENDER_VERSION } from './render-version.js';
+import { SITE_LOGO_IMAGE_AND_TEXT, SITE_LOGO_TEXT_HIDDEN_BELOW, SITE_LOGO_TEXT_POSITION_CSS, SITE_LOGO_TEXT_POSITIONS } from './site-logo.js';
 import { focalPointFields, pixels, typographyFields } from './presentation-fields.js';
 
 const ISO_EPOCH = '1970-01-01T00:00:00Z';
@@ -290,12 +291,26 @@ const siteLogo: BlockType = {
   schema: [
     // The root is the home link; without a logo image it shows the site name.
     { name: 'style_id', type: 'style', label: 'Logo link style', style_target: 'link', editor_group: 'content' },
-    { name: 'mode', type: 'select', label: 'Logo mode', options: ['image','text'], default: 'image' },
+    // Render version 37: image_and_text shows the image and the text in one home link (site-logo.ts).
+    { name: 'mode', type: 'select', label: 'Logo mode', options: ['image', 'text', SITE_LOGO_IMAGE_AND_TEXT], option_labels: ['Image', 'Text', 'Image and text'], default: 'image',
+      help: 'Image and text (render version 37) shows the image with the text beside or below it in one link to the home page; the text names the link, so the image has no alt text of its own.' },
     { name: 'text', type: 'text', label: 'Wordmark (defaults to site name)' },
     { name: 'image', type: 'image', label: 'Image override for this background' },
     pixels('height_px', 'Height (px)', 16, 240),
     { name: 'height', type: 'select', label: 'Height', options: ['sm', 'md', 'lg'], default: 'md' },
     { name: 'link_to_home', type: 'boolean', label: 'Link to home', default: true },
+    // The image and text mode only; the other modes render none of these.
+    { name: 'text_style_id', type: 'style', label: 'Text style', style_target: 'text', editor_group: 'appearance', min_render_version: SITE_LOGO_IMAGE_AND_TEXT_RENDER_VERSION,
+      help: 'Image and text mode: the style of the text. Its sizes per screen width apply. Without one the text takes the logo link\'s look.' },
+    { name: 'text_position', type: 'select', label: 'Text position', options: [...SITE_LOGO_TEXT_POSITIONS], option_labels: ['Beside the image (after it)', 'Below the image'], default: 'end',
+      responsive: true, responsive_css: SITE_LOGO_TEXT_POSITION_CSS, editor_group: 'appearance', min_render_version: SITE_LOGO_IMAGE_AND_TEXT_RENDER_VERSION,
+      help: 'Image and text mode: where the text sits. Can differ per screen width.' },
+    { ...pixels('text_gap_px', 'Space between image and text (px)', 0, 96), editor_group: 'appearance', min_render_version: SITE_LOGO_IMAGE_AND_TEXT_RENDER_VERSION,
+      help: 'Image and text mode. Empty: 8 px. Can differ per screen width.' },
+    { name: 'text_hidden_below', type: 'select', label: 'Hide the text below', options: [...SITE_LOGO_TEXT_HIDDEN_BELOW],
+      option_labels: ['Never', 'Tablet width (phones show the image only)', 'Laptop width', 'Desktop width', 'Wide width'], default: 'never',
+      editor_group: 'appearance', min_render_version: SITE_LOGO_IMAGE_AND_TEXT_RENDER_VERSION,
+      help: 'Image and text mode: below this width only the image shows. Screen readers still read the text as the link\'s name.' },
   ],
   template: `<a data-block="site-logo" data-size="{{height}}" href="{{site_logo_href}}">{{{site_logo_html}}}</a>`,
   styles: `
