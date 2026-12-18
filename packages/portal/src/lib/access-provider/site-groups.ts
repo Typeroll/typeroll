@@ -224,6 +224,20 @@ async function recentMoves(orgId: string, siteId: string): Promise<AccessGroupMo
   }));
 }
 
+/** The group a Site is in for the person, and the other groups they may move it to. */
+function moveOptions(organization: KnownOrganization | null, stored: string | null, siteAdmin: boolean): { current: AccessGroup | null; targets: AccessGroupOption[] } {
+  const current = organization ? siteGroup(organization, stored) : null;
+  if (!siteAdmin || !organization || !current || !canAdministerIn(organization, current)) return { current, targets: [] };
+  return { current, targets: sortGroups(organization.groups.filter(group => group.id !== current.id && canAdministerIn(organization, group)).map(group => option(organization, group))) };
+}
+
+/** `can_move` of siteAccessGroupView on its own, for a link to the setting. Only with a provider bound. */
+export async function canMoveSite(args: { orgId: string; site: Pick<Site, 'access_group'>; userId: string; siteAdmin: boolean }): Promise<boolean> {
+  const service = linkedAccessProvider();
+  if (!service || !args.siteAdmin) return false;
+  return moveOptions(await providerOrganization(service, args.userId, args.orgId), storedGroup(args.site), true).targets.length > 0;
+}
+
 /**
  * The Site's access group and where the person may move it. `siteAdmin` is the caller's authority on the Site
  * as its route established (admin permission of the owning Organization); moving needs it on top of the groups.
@@ -242,13 +256,11 @@ export async function siteAccessGroupView(args: { orgId: string; site: Site & { 
     };
   }
   const organization = args.userId ? await providerOrganization(service, args.userId, args.orgId) : null;
-  const current = organization ? siteGroup(organization, stored) : null;
-  const canMove = args.siteAdmin && organization !== null && current !== null && canAdministerIn(organization, current);
-  const targets = canMove ? sortGroups(organization!.groups.filter(group => group.id !== current!.id && canAdministerIn(organization!, group)).map(group => option(organization!, group))) : [];
+  const { current, targets } = moveOptions(organization, stored, args.siteAdmin);
   return {
     managed_by: 'provider',
     access_group: current ? { id: stored, name: current.name, default: current.default } : { id: stored, name: stored ?? DEFAULT_NAME, default: stored === null },
-    can_move: canMove && targets.length > 0, targets, moves,
+    can_move: targets.length > 0, targets, moves,
   };
 }
 

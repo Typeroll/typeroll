@@ -6,6 +6,7 @@
 // (AccessInvitations.tsx) and only roles and removals are left to the provider.
 import type { AccessProviderDescription } from '../lib/access-provider/contract';
 import type { ManagedPeople } from '../lib/access-provider/managed-people';
+import { OWN_GROUP_TEXT, type OwnGroup } from './access-invitations-model';
 
 interface Props {
   provider: AccessProviderDescription | null;
@@ -20,8 +21,10 @@ interface Props {
   invitations?: boolean;
   /** Who invites, or where, for a page without the invitation form. */
   inviting?: string;
+  /** For a Site that shares its group with others, when the invitation form does not say it. */
+  ownGroup?: OwnGroup | null;
 }
-const { provider, people, title, empty, own, invitations = false, inviting } = Astro.props;
+const { provider, people, title, empty, own, invitations = false, inviting, ownGroup } = Astro.props;
 const name = provider?.name ?? 'your identity provider';
 const manager = people.state !== 'not_allowed';
 ---
@@ -70,6 +73,7 @@ const manager = people.state !== 'not_allowed';
         </ul>
       )}
       {people.state === 'listed' && <p class="muted text-sm">People who have not signed in to Typeroll yet are not listed.</p>}
+      {ownGroup && <p class="text-sm managed-people__own">{OWN_GROUP_TEXT[0]}{ownGroup.href ? <a href={ownGroup.href}>{OWN_GROUP_TEXT[1]}</a> : OWN_GROUP_TEXT[1]}{OWN_GROUP_TEXT[2]}{!ownGroup.href && ` Groups are managed in ${name}.`}</p>}
     </section>
   )}
   <slot />
@@ -91,5 +95,6 @@ const manager = people.state !== 'not_allowed';
   .managed-people__list > li:first-child { border-top: 0; padding-top: 0; }
   .managed-people__who, .managed-people__access { display: grid; align-content: start; min-width: 0; overflow-wrap: anywhere; }
   .managed-people__sites { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.25rem; min-width: 0; overflow-wrap: anywhere; }
+  .managed-people__own a { text-decoration: underline; }
   @media (max-width: 640px) { .managed-people__list > li { grid-template-columns: minmax(0, 1fr); } }
 </style>

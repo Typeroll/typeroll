@@ -33,6 +33,16 @@ describe('the invitation form', () => {
     expect(html.indexOf('<li>Blog</li>')).toBeLessThan(html.indexOf('Send invitation'));
   });
 
+  it('says how to give access to only this Site, with a link for someone who may move it', () => {
+    const shared = { site: { id: 'shop', name: 'Shop' }, group: 'client', reach: { sites: [{ id: 'blog', name: 'Blog' }, { id: 'shop', name: 'Shop' }], others: 0 } };
+    const href = '/app/sites/shop/settings?section=access#access-group';
+    expect(render({ ...shared, ownGroup: { href } })).toContain(`To give access to only this Site, first <a href="${href}">move it to an access group of its own</a>.`);
+    const unlinked = render({ ...shared, ownGroup: { href: null } });
+    expect(unlinked).toContain('first move it to an access group of its own. Groups are managed in Example Accounts.');
+    expect(unlinked).not.toContain('<a ');
+    expect(render(shared)).not.toContain('group of its own');
+  });
+
   it('says when the Site is the only one', () => {
     expect(render({ site: { id: 'shop', name: 'Shop' }, group: 'client', reach: { sites: [{ id: 'shop', name: 'Shop' }], others: 0 } })).toContain('<strong>Shop</strong> and no other Site');
   });
@@ -87,7 +97,13 @@ describe('the pages', () => {
     expect(members).toContain("roles && membership?.role === 'owner'");
     expect(members).toContain('{roles && invite && <AccessInvitations client:load');
     const people = source('pages/app/sites/[siteId]/settings/people.astro');
-    expect(people).toContain("roles && ctx.access === 'organization' && !isArchivedSite(site) && await canInvite(ctx.session.userId, orgId)");
+    expect(people).toContain("people.state !== 'not_allowed' && !isArchivedSite(site) ? await invitationReach(");
+    expect(people).toContain('const invite = roles && await canInvite(ctx.session.userId, orgId) ? shared : null;');
+    // Only for a shared group; said once, by the form or by the list, and linked to a setting that exists.
+    expect(people).toContain('shared.reach.sites.length + shared.reach.others > 1 ? {');
+    expect(people).toContain('ownGroup={invite ? null : ownGroup}');
+    expect(people).toContain('settings?section=access#access-group` : null');
+    expect(source('pages/app/sites/[siteId]/settings.astro')).toContain('<div id="access-group" data-settings-section="access"');
     expect(people).toContain('{roles && invite && <AccessInvitations client:load');
     const managed = source('components/ManagedPeople.astro');
     expect(managed).toContain('Change roles or remove people in {name}');

@@ -14,6 +14,13 @@ export function orderRoles(roles: readonly AccessInvitationRole[], externalFirst
 /** Whether the role makes the person an administrator of the whole Organization, not only of the group's Sites. */
 export const administersOrganization = (role: AccessInvitationRole, group: string | null): boolean => group === null && role.internal && role.id === 'admin';
 
+/**
+ * How to give access to one Site of a shared group: the setting's address for a person who may move the Site,
+ * else null. The link's text is the middle part.
+ */
+export interface OwnGroup { href: string | null }
+export const OWN_GROUP_TEXT = ['To give access to only this Site, first ', 'move it to an access group of its own', '.'] as const;
+
 export interface InvitationForm { email: string; roleId: string }
 
 /**

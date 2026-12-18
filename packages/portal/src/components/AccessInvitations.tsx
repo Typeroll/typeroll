@@ -7,7 +7,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { AccessInvitation, AccessInvitationRole } from '../lib/access-provider/contract';
 import {
-  accessInvitationsApi, administersOrganization, invitationApiError, invitationDetail, nextRequest, orderRoles, pendingInvitations, revokedOutcome, type InvitationForm,
+  OWN_GROUP_TEXT, accessInvitationsApi, administersOrganization, invitationApiError, invitationDetail, nextRequest, orderRoles, pendingInvitations, revokedOutcome, type InvitationForm, type OwnGroup,
 } from './access-invitations-model';
 
 interface Props {
@@ -20,6 +20,8 @@ interface Props {
   /** Every Site in the group. */
   reach: { sites: Array<{ id: string; name: string }>; others: number };
   roles: AccessInvitationRole[];
+  /** On the People page of a Site that shares its group with others. */
+  ownGroup?: OwnGroup | null;
   providerName: string;
   /** Tests start from loaded invitations. */
   initial?: AccessInvitation[];
@@ -28,7 +30,7 @@ interface Props {
 const NAMED_SITES = 8;
 const readJson = async (response: Response) => response.json().catch(() => null) as Promise<Record<string, unknown> | null>;
 
-export default function AccessInvitations({ orgId, organizationName, site, group, reach, roles, providerName, initial }: Props) {
+export default function AccessInvitations({ orgId, organizationName, site, group, reach, roles, ownGroup, providerName, initial }: Props) {
   const id = useId();
   const api = accessInvitationsApi(orgId);
   const offered = orderRoles(roles, Boolean(site));
@@ -142,6 +144,7 @@ export default function AccessInvitations({ orgId, organizationName, site, group
               <p>{site ? <><strong>{site.name}</strong> shares its access group with other Sites. The person gets access to all of them, and to Sites added to the group later:</>
                 : 'The person gets access to these Sites, and to Sites added later:'}</p>
               <ul>{named.map(entry => <li key={entry.id}>{entry.name}</li>)}{more > 0 && <li>and {more} more</li>}</ul>
+              {ownGroup && <p className="access-invitations__own">{OWN_GROUP_TEXT[0]}{ownGroup.href ? <a href={ownGroup.href}>{OWN_GROUP_TEXT[1]}</a> : OWN_GROUP_TEXT[1]}{OWN_GROUP_TEXT[2]}{!ownGroup.href && ` Groups are managed in ${providerName}.`}</p>}
             </>}
         </div>
         <div><button type="submit" className="btn" disabled={busy !== null}>{busy === 'invite' ? 'Sending…' : 'Send invitation'}</button></div>
@@ -181,6 +184,8 @@ const CSS = `
 .access-invitations__line { display: block; }
 .access-invitations__tag { display: inline-block; margin-left: .4rem; padding: 0 .45rem; border: 1px solid var(--color-border); border-radius: 999px; font-size: .72rem; font-weight: 600; line-height: 1.6; color: var(--color-text-muted); }
 .access-invitations__reach ul { margin: .25rem 0 0; padding-inline-start: 1.1rem; overflow-wrap: anywhere; }
+.access-invitations__reach .access-invitations__own { margin-top: .5rem; }
+.access-invitations__own a { text-decoration: underline; }
 .access-invitations__error { color: var(--color-danger); }
 .access-invitations__notice { padding: .6rem .85rem; border: 1px solid var(--color-success); border-radius: var(--radius-md); overflow-wrap: anywhere; }
 .access-invitations .access-invitations__list { list-style: none; margin: .75rem 0 0; padding: 0; }
