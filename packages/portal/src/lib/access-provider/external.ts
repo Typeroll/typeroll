@@ -68,8 +68,9 @@ export type AccessDropReason = 'session_ended' | 'forget' | 'organization_create
 
 /**
  * The kept answer every isolate reads, or the marker of a dropped one. Expiry is checked here; `delete_at` only cleans
- * up. A `session_ended` marker carries, as `access_dropped_at`, the time of the latest drop it replaced that may have
- * changed access, so replacing that marker never hides such a drop from a sign-in (keepSignedInAccess).
+ * up. A `session_ended` marker and a kept answer carry, as `access_dropped_at`, the time of the latest drop that may
+ * have changed access among those they replaced (accessDropTime), so replacing that marker, however often, never
+ * hides such a drop from a sign-in (keepSignedInAccess).
  */
 interface SharedAccess {
   value?: Known; expires_at?: number;
@@ -149,11 +150,21 @@ export async function forgetCachedAccess(userId: string, reason: AccessDropReaso
   ]);
 }
 
-/** When the drop a document records may have changed access: its own time, or for a `session_ended` marker what it carries. */
-function accessDropTime(doc: SharedAccess | null | undefined): number | null {
+/**
+ * When the latest drop that may have changed access, recorded or carried by a document, happened: a marker of such a
+ * drop is its own time; a `session_ended` marker or a kept answer carries the time of one it replaced. Null when
+ * there is none, or it is older than any answer asked for before it can still be (DROPPED_MS).
+ */
+function accessDropTime(doc: SharedAccess | null | undefined, now = Date.now()): number | null {
   if (!doc) return null;
-  const at = doc.reason === 'session_ended' ? doc.access_dropped_at : doc.dropped_at;
-  return typeof at === 'number' && Number.isFinite(at) ? at : null;
+  const at = typeof doc.dropped_at === 'number' && doc.reason !== 'session_ended' ? doc.dropped_at : doc.access_dropped_at;
+  return typeof at === 'number' && Number.isFinite(at) && at > now - DROPPED_MS ? at : null;
+}
+
+/** A kept answer written over `before`, carrying the time of a drop that may have changed access, so it is not lost. */
+function answerDoc(value: Known, expires: number, before: SharedAccess | null | undefined): SharedAccess {
+  const accessDroppedAt = accessDropTime(before);
+  return { value, expires_at: expires, ...(accessDroppedAt !== null ? { access_dropped_at: accessDroppedAt } : {}), delete_at: expires };
 }
 
 /** What is kept for a person before a sign-in asks the provider (keptAccessBefore), so its answer replaces only that. */
@@ -190,13 +201,12 @@ export async function keepSignedInAccess(userId: string, access: unknown, askedA
   // drop wins. One that may have changed access wins with some room for another isolate's clock. A session that
   // ended does not change access, so a sign-out moments before this sign-in asked does not discard its answer; one
   // written after the sign-in asked still wins.
+  // `before` may also be a kept answer or a sign-out marker that replaced such a drop: it carries the drop's time.
+  const accessDroppedAt = accessDropTime(before.doc);
+  if (accessDroppedAt !== null && accessDroppedAt >= askedAt - CLOCK_SKEW_MS) return false;
   const droppedAt = before.doc?.dropped_at;
-  if (typeof droppedAt === 'number') {
-    const accessDroppedAt = accessDropTime(before.doc);
-    if (accessDroppedAt !== null && accessDroppedAt >= askedAt - CLOCK_SKEW_MS) return false;
-    if (droppedAt >= askedAt) return false;
-  }
-  if (!await getStore().compareAndReplaceDoc(sharedPath(userId), before.doc, { value, expires_at: expires, delete_at: expires } satisfies SharedAccess)) return false;
+  if (typeof droppedAt === 'number' && droppedAt >= askedAt) return false;
+  if (!await getStore().compareAndReplaceDoc(sharedPath(userId), before.doc, answerDoc(value, expires, before.doc))) return false;
   if (!droppedSince(userId, before.mark)) rememberLocal(userId, value, expires);
   return true;
 }
@@ -298,7 +308,7 @@ async function askAndKeep(service: AccessProviderMethods, userId: string, option
   // question only. Failing to keep it only costs a question later.
   let kept = false;
   try {
-    kept = await getStore().compareAndReplaceDoc(sharedPath(userId), shared.doc, { value, expires_at: expires, delete_at: expires } satisfies SharedAccess);
+    kept = await getStore().compareAndReplaceDoc(sharedPath(userId), shared.doc, answerDoc(value, expires, shared.doc));
   } catch (error) {
     console.warn(JSON.stringify({ event: 'access_answer_not_kept', error: error instanceof Error ? error.message.slice(0, 200) : 'unknown' }));
   }

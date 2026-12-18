@@ -345,6 +345,29 @@ describe('the navigation kept for every isolate', () => {
     expect(service.navigation).toHaveBeenCalledTimes(4);
   });
 
+  it('does not let a page right after a drop join a question asked before it', async () => {
+    const service = provider();
+    await bind(service);
+    let release!: () => void;
+    const before = { ...ANSWER, data: { ...ANSWER.data as object, person: { name: 'Before the drop' } } };
+    answer = () => new Promise(resolve => { release = () => resolve({ ok: true, value: before }); });
+    const asking = sharedNavigation(query, { timeoutMs: 5_000 });
+    await vi.waitFor(() => expect(service.navigation).toHaveBeenCalledTimes(1));
+    const releaseFirst = release;
+    await forgetCachedAccess('u1', 'session_ended');
+    answer = () => ({ ok: true, value: ANSWER });
+    const after = await sharedNavigation(query, { timeoutMs: 5_000 });
+    expect(service.navigation).toHaveBeenCalledTimes(2);
+    expect(after).not.toContain('Before the drop');
+    releaseFirst();
+    expect(await asking).toContain('Before the drop');
+    // The answer asked for before the drop is kept nowhere; the one after it is.
+    expect(await sharedNavigation(query)).toBe(after);
+    _newNavigationIsolateForTests();
+    expect(await sharedNavigation(query)).toBe(after);
+    expect(service.navigation).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps answers for two contexts asked at once, and still answers when the store cannot be read', async () => {
     const service = provider();
     await bind(service);

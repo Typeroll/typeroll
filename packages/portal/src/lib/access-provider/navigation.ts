@@ -134,7 +134,8 @@ export function renderNavigation(script: AccessNavigationScript, answer: { json:
     + `<nav aria-label="${escapeHtml(label)}">${links}</nav></${script.element}>`;
 }
 
-const pending = new Map<string, Promise<string | null>>();
+/** Questions being asked in this isolate, with the drop mark each was started at: a drop since then leaves it unjoined. */
+const pending = new Map<string, { inflight: Promise<string | null>; mark: number }>();
 
 /** Tests: forget every kept answer, in this isolate and shared. */
 export function _resetNavigationForTests(): void {
@@ -183,11 +184,16 @@ export async function sharedNavigation(query: AccessNavigationQuery, options: { 
     const key = localNavigationKey(query.user_id, context);
     const hit = localNavigation(key, now());
     if (hit) return hit.html;
-    let inflight = pending.get(key);
+    // A question started before the person's navigation was dropped here (sign-out, forget) is not joined: its answer
+    // may predate the drop, so this page asks again.
+    const joined = pending.get(key);
+    let inflight = joined && !navigationDroppedSince(query.user_id, joined.mark) ? joined.inflight : undefined;
     if (!inflight) {
-      const asked = Promise.resolve().then(() => readOrAsk(service, query, described, context, key, now));
-      inflight = asked.finally(() => { if (pending.get(key) === inflight) pending.delete(key); });
-      pending.set(key, inflight);
+      const mark = navigationDropMark();
+      const asked = Promise.resolve().then(() => readOrAsk(service, query, described, context, key, now, mark));
+      const entry = { inflight: asked.finally(() => { if (pending.get(key) === entry) pending.delete(key); }), mark };
+      pending.set(key, entry);
+      inflight = entry.inflight;
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), options.timeoutMs ?? NAVIGATION_TIMEOUT_MS); });
@@ -206,9 +212,8 @@ export async function sharedNavigation(query: AccessNavigationQuery, options: { 
  * where nothing dropped it since it was asked for; an answer that cannot be kept still answers this page.
  */
 async function readOrAsk(service: AccessProviderMethods, query: AccessNavigationQuery, described: { script: AccessNavigationScript; name: string },
-  context: NavigationContext, key: string, now: () => number): Promise<string | null> {
+  context: NavigationContext, key: string, now: () => number, mark: number): Promise<string | null> {
   const userId = query.user_id;
-  const mark = navigationDropMark();
   let shared: SharedNavigationRead | null = null;
   try {
     shared = await readSharedNavigation(userId, context, now());

@@ -292,6 +292,24 @@ describe('the answer a sign-in brings', () => {
     expect(await keepSignedInAccess('u1', { organizations: [acme('admin')] }, T0 + 9_000, await keptAccessBefore('u1'))).toBe(true);
   });
 
+  it('is not kept over a drop that may change access when a kept answer and then a sign-out replaced its marker', async () => {
+    // The sign-in asks the provider at T0. Another isolate forgets the person at T0 + 1 s.
+    vi.setSystemTime(T0 + 1_000);
+    await forgetCachedAccess('u1', 'forget');
+    // A third isolate asks `access` and keeps its answer over the forget marker: the answer carries the forget's time.
+    _newIsolateForTests();
+    vi.setSystemTime(T0 + 1_500);
+    expect(await roleNow()).toBe('owner');
+    expect(await shared()).toMatchObject({ value: { organizations: [{ role: 'owner' }] }, access_dropped_at: T0 + 1_000 });
+    // A sign-out from an isolate whose clock is behind: its own time is before the sign-in asked.
+    vi.setSystemTime(T0 - 1_000);
+    await forgetCachedAccess('u1', 'session_ended');
+    expect(await shared()).toMatchObject({ reason: 'session_ended', dropped_at: T0 - 1_000, access_dropped_at: T0 + 1_000 });
+    vi.setSystemTime(T0 + 2_000);
+    expect(await keepSignedInAccess('u1', { organizations: [acme('admin')] }, T0, await keptAccessBefore('u1'))).toBe(false);
+    expect(await shared()).toMatchObject({ reason: 'session_ended' });
+  });
+
   it('never lets an answer asked for before a sign-out be kept, also once a later sign-in replaced the marker', async () => {
     let release!: () => void;
     answer = () => new Promise(resolve => { release = () => resolve(answerOf(acme('owner'))); });
