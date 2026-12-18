@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A Site logo (`template/site_logo`) can show its image and a text in one link to the home page, such as a club crest with the club's name beside it, on render version 37: `mode: "image_and_text"` (**Image and text** in the editor). The text (`text`, else the site name) names the link, so the image has empty alt text and screen readers read the name once; before, such a header needed two Site logo blocks, two home links and the name read twice. New settings under **Appearance**, for this mode only: `text_style_id` (a text style, whose own breakpoint sizes apply), `text_position` (`end`, beside the image after it in the reading direction, or `below`) and `text_gap_px` (default 8 px), both per breakpoint like `height_px`, and `text_hidden_below` (`tablet`, `laptop`, `desktop` or `wide`), which shows only the image below that width while the text stays in the link, visually hidden, as its name for screen readers. The mode's CSS is added only to pages that show such a logo, so Site logos in the Image or Text mode, and every site that does not use the mode, render byte for byte as before on every render version. Below render version 37 the mode renders as the Image mode (the image with the text as its alt text), and writes warn with `site_logo_mode_unavailable`. The `tr-header-footer` skill and the [Site logo](https://typeroll.com/docs/tools/blocks/library/#site-logo) reference describe it.
+
 ## 0.3.134
 
 Much larger Sites can be published with build engines from this release, plus fixes for Tabs, compression and published file counts. Sites on render version 36 or earlier render byte for byte as before:

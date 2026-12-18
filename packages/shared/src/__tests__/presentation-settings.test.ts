@@ -172,6 +172,7 @@ describe('every presentation value a core block writes is read', () => {
   // listed with the reason; a new field cannot join them silently.
   const READ_ELSEWHERE: Record<string, string> = {
     'core/post_card.image_width_percent': 'render-blocks.ts builds card_media_width from it for the row layout',
+    'template/site_logo.text_gap_px': 'read by SITE_LOGO_IMAGE_AND_TEXT_CSS, which ships only with a logo in the image and text mode (site-logo.ts, site-logo-image-and-text.test.ts)',
   };
   const shared = [BLOCKS_RUNTIME_CSS, CONTENT_WELL_CSS, FORM_SHELL_CSS].join('\n');
 
@@ -264,6 +265,8 @@ describe('every core block field changes what renders', () => {
     'core/video.lazy_load': { poster: '/still.jpg' },
     'core/embed.consent_placeholder': { consent: 'optional' },
     'template/site_logo.mode': { image:'/logo.svg' },
+    // Render version 37: these apply only to a logo with an image in the image and text mode.
+    ...Object.fromEntries(['text_style_id', 'text_position', 'text_gap_px', 'text_hidden_below'].map(name => [`template/site_logo.${name}`, { image: '/logo.svg', mode: 'image_and_text' }])),
     ...Object.fromEntries(['limit', 'sort_by', 'sort_order', 'filter_field', 'filter_value', 'pinned_ids', 'exclude_current', 'paginate']
       .map(name => [`core/repeater.${name}`, { source_type: 'pages', item_block: 'core/post_card' }])),
     'core/repeater.content_types': { source_type: 'pages', item_block: 'core/post_card', content_type: 'news' },

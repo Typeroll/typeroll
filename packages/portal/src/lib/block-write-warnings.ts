@@ -25,6 +25,8 @@ import {
   resolveRenderVersion,
   routeOverrideTypeWarnings,
   routeOverridesError,
+  siteLogoBlockWarnings,
+  siteLogoTreeWarnings,
   treePartStyleIssues,
   validateSiteStyle,
   styleOverrideWarnings,
@@ -103,8 +105,23 @@ export async function singleBlockWriteWarnings(
       const hosts = await iframeAllowedHosts(ctx);
       if (hosts !== null) warnings.push(...embedIframeBlockWarnings(after, hosts, blockId));
     }
+    // A Site logo's image and text mode needs render version 37; only when this write chose it.
+    if (data && Object.hasOwn(data, 'mode') && after.type === 'template/site_logo') {
+      const version = await siteRenderVersion(ctx);
+      if (version !== null) warnings.push(...siteLogoBlockWarnings(after, version, blockId));
+    }
   }
   return warnings;
+}
+
+/** The site's render version, or null when the settings cannot be read. */
+async function siteRenderVersion(ctx: Ctx): Promise<number | null> {
+  try {
+    return resolveRenderVersion((await vstore.settings(ctx.orgId, ctx.siteId, ctx.versionId))?.render_version);
+  } catch {
+    // Unknown settings: no warning rather than a false one.
+    return null;
+  }
 }
 
 /** The site's own colours its colour fields may name (from render version 23), or none when the settings cannot be read. */
@@ -246,6 +263,8 @@ export async function treeWriteWarnings(
   warnings.push(...treePartStyleIssues(blocks, types, site.styles, { contrast: site }).map(partStyleWarning));
   warnings.push(...consentEmbedTreeWarnings(blocks, site.cookieBanner));
   if (site.iframeHosts !== null) warnings.push(...embedIframeTreeWarnings(blocks, site.iframeHosts));
+  // A Site logo's image and text mode renders as the Image mode below render version 37.
+  warnings.push(...siteLogoTreeWarnings(blocks, site.renderVersion));
   return warnings;
 }
 
