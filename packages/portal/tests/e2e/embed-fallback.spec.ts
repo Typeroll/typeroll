@@ -70,23 +70,25 @@ test('an embed shows its fallback when it does not load, and keeps its height', 
     await page.goto(`${STATIC}/embed-fallback/`, { waitUntil: 'domcontentloaded' });
     const block = (id: string) => page.locator(`[data-source-block-id="${id}"]`);
     const shown = (id: string) => block(id).locator('[data-tr-embed-fallback]');
+    // Whole pixels: Firefox lays a 500px block out as 499.9998.
+    const height = async (id: string) => Math.round((await block(id).boundingBox())!.height);
 
     // An iframe the published page drops (host not allowed) shows its fallback at once.
     await expect(shown('blocked')).toBeVisible({ timeout: 2_000 });
     await expect(block('blocked').locator('iframe')).toBeHidden();
     // The reserved height holds the space of a script widget that draws nothing.
-    expect((await block('script').boundingBox())!.height).toBeGreaterThanOrEqual(240);
-    expect((await block('plain').boundingBox())!.height).toBeGreaterThanOrEqual(180);
+    expect(await height('script')).toBeGreaterThanOrEqual(240);
+    expect(await height('plain')).toBeGreaterThanOrEqual(180);
     // An iframe waiting for consent is not on the page yet; its height is kept.
     await expect(block('waiting').locator('iframe')).toHaveCount(0);
-    expect((await block('waiting').boundingBox())!.height).toBeGreaterThanOrEqual(500);
+    expect(await height('waiting')).toBeGreaterThanOrEqual(500);
     // A vendor script that makes a loaded iframe lower leaves no empty space, except an authored height.
     for (const id of ['resized', 'resized-reserved', 'resized-fallback']) {
       await expect(page.frameLocator(`[data-source-block-id="${id}"] iframe`).getByText('resized frame')).toBeVisible();
       await block(id).locator('iframe').evaluate((frame: HTMLIFrameElement) => { frame.style.height = '200px'; });
     }
-    for (const id of ['resized', 'resized-fallback']) expect((await block(id).boundingBox())!.height, id).toBeLessThan(260);
-    const reserved = (await block('resized-reserved').boundingBox())!.height;
+    for (const id of ['resized', 'resized-fallback']) expect(await height(id), id).toBeLessThan(260);
+    const reserved = await height('resized-reserved');
     expect(reserved).toBeGreaterThanOrEqual(300);
     expect(reserved).toBeLessThan(360);
     await expect(block('plain')).not.toHaveAttribute('data-tr-embed-state', /.*/);
@@ -94,7 +96,7 @@ test('an embed shows its fallback when it does not load, and keeps its height', 
     await expect(shown('hangs')).toBeVisible({ timeout: 10_000 });
     await expect(block('hangs')).toHaveAttribute('data-tr-embed-state', 'fallback');
     await expect(block('hangs').locator('iframe')).toBeHidden();
-    expect((await block('hangs').boundingBox())!.height).toBeGreaterThanOrEqual(200);
+    expect(await height('hangs')).toBeGreaterThanOrEqual(200);
     await expect(shown('script')).toBeVisible();
     await expect(shown('late')).toBeVisible();
     await expect(shown('loads')).toBeHidden();
