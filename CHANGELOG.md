@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.139
+
+Invitations and other portal forms are no longer lost when they are sent before the page is ready. Published Sites render byte for byte as before:
+
+- A form in the portal was in the page before the script that handles it had started. Sent in that moment, typically on a slow connection, it became an ordinary browser submit: the page reloaded, nothing was sent and nothing said so. Portal pages now load a small script first (`/form-guard.js`) that stops such a submit, and the invitation form used with an external access provider takes no input until it can send.
+
 ## 0.3.138
 
 Pages that work for people whose access an external access provider decides, and two clearer publication warnings. Without a provider nothing changes, and published Sites render byte for byte as before:
