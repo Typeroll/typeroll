@@ -25,6 +25,13 @@ const render = (over: Partial<Props> = {}) => renderToStaticMarkup(createElement
 const source = (path: string) => fs.readFileSync(fileURLToPath(new URL(`../../${path}`, import.meta.url)), 'utf8');
 
 describe('the invitation form', () => {
+  it('takes no input and cannot be sent before its script has started', () => {
+    const html = render();
+    expect(html).toMatch(/<input[^>]*type="email"[^>]*disabled=""/);
+    expect(html).toContain('<fieldset class="access-invitations__roles" disabled="">');
+    expect(html).toContain('<button type="submit" class="btn" disabled="">Send invitation</button>');
+  });
+
   it('names every Site of a shared group before the button', () => {
     const html = render({ site: { id: 'shop', name: 'Shop' }, group: 'client', reach: { sites: [{ id: 'blog', name: 'Blog' }, { id: 'shop', name: 'Shop' }], others: 1 } });
     expect(html).toContain('<strong>Shop</strong> shares its access group with other Sites.');
@@ -92,6 +99,13 @@ describe('requests and outcomes', () => {
 });
 
 describe('the pages', () => {
+  it('load the guard for forms that are not ready before anything else can be sent', () => {
+    for (const layout of ['AppLayout', 'MarketingLayout']) {
+      const head = source(`layouts/${layout}.astro`).split('</head>')[0];
+      expect(head).toContain('<script is:inline src="/form-guard.js"></script>');
+    }
+  });
+
   it('show the form to an owner when the provider takes invitations, and the link to the provider always', () => {
     const members = source('pages/app/settings/members.astro');
     expect(members).toContain("roles && membership?.role === 'owner'");
