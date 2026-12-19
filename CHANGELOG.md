@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.143
+
+An embed no longer leaves empty space when its iframe gets lower after it has loaded:
+
+- From render version 37 an embed without a **Reserved height** kept its iframe's `height` as a lowest height for good, so a widget whose script makes the iframe lower (a quote form with `height="1400"` that becomes 556 px) had empty space below it. The iframe's height is now kept only until the iframe is shown: while the embed waits for cookie consent, when the published page dropped the iframe, and while the fallback content shows. A correction of version 37, so Sites on it get it with their next publication; an authored **Reserved height** is still never undercut, and Sites on version 36 and earlier render byte for byte as before.
+
 ## 0.3.142
 
 People can be limited to some content types, forms in the portal are pages instead of popups, and sign-in, invitations and removal are more reliable. Published Sites render byte for byte as before:

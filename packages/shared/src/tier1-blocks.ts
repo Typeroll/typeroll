@@ -2060,7 +2060,7 @@ const embed: BlockType = {
       label: 'Reserved height',
       default: '',
       placeholder: '480px',
-      help: 'Space kept for the embed while it loads, so the page does not jump when it appears: pixels (480 or 480px), rem or vh. Empty: the height its iframe sets, if any.',
+      help: 'Space kept for the embed, so the page does not jump when it appears: pixels (480 or 480px), rem or vh. The block is never lower than this, also after the embed has loaded. Empty: the height its iframe sets, if any, until the iframe is shown.',
       min_render_version: 37,
     },
     {

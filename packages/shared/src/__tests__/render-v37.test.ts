@@ -104,7 +104,9 @@ describe('embed reserved height and fallback (render version 37)', () => {
 
   it('keeps the space of the iframe on the block root', () => {
     const html = render({ html: iframe });
-    expect(html).toMatch(/<div data-block="embed"[^>]* data-embed-height[^>]*style="[^"]*--embed-height:315px/);
+    expect(html).toMatch(/<div data-block="embed"[^>]* data-embed-height="iframe"[^>]*style="[^"]*--embed-height:315px/);
+    // An authored height is kept for good; the iframe's only until the iframe is shown.
+    expect(render({ html: iframe, reserved_height: '480' })).toMatch(/ data-embed-height style="[^"]*--embed-height:480px/);
     expect(html).not.toContain('data-tr-embed-fallback');
     expect(js({ html: iframe })).not.toContain('core/embed fallback');
   });

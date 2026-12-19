@@ -99,9 +99,12 @@ From render version 37 (Core 0.3.131) an embed has two more settings:
 
 - **Reserved height** (`reserved_height`) keeps space for the widget while it
   loads, so the content below does not jump when it appears: pixels (`480` or
-  `"480px"`), `rem` or `vh`. Left empty, the embed keeps the tallest pixel
-  height its iframes set (`height="600"`). An embed waiting for cookie consent
-  keeps the same space, so the widget appears without moving the page.
+  `"480px"`), `rem` or `vh`. The block is never lower than this, also after
+  the widget has loaded, so set it to the widget's lowest height. Left empty,
+  the embed keeps the tallest pixel height its iframes set (`height="600"`)
+  until the iframe is shown; an iframe that a vendor script then makes lower
+  leaves no empty space (from Core 0.3.143). An embed waiting for cookie
+  consent keeps the same space, so the widget appears without moving the page.
 - **Fallback content** (`fallback`, rich text) is shown in the embed's place
   when it does not work in the visitor's browser: its iframe has not loaded
   four seconds after the block came into view, the published page dropped the

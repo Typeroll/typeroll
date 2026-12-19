@@ -8,7 +8,10 @@
 //
 //   - `reserved_height` keeps space for the widget while it loads, so the
 //     content below does not jump. Empty: the tallest pixel height an iframe
-//     in the HTML names (`height="600"`), when it names one.
+//     in the HTML names (`height="600"`), when it names one. That height is
+//     only kept while the iframe is missing (waiting for consent, or dropped)
+//     or replaced by the fallback: an iframe on the page takes its own space,
+//     and a vendor script may make it lower than its attribute once it loads.
 //   - `fallback` is shown in the block's place when its iframe has not
 //     loaded a few seconds after the block came into view, when the iframe
 //     has no address (the published page drops addresses on hosts the site
@@ -48,7 +51,7 @@ export function embedIframeHeight(html: unknown): string | null {
   return tallest > 0 ? `${tallest}px` : null;
 }
 
-/** The height an embed keeps while it loads: the authored setting, otherwise its iframe's height. */
+/** The height an embed keeps: the authored setting, otherwise its iframe's height, which applies only while the iframe is not shown. */
 export function embedReservedHeight(setting: unknown, html: unknown): string | null {
   return embedReservedHeightSetting(setting) ?? embedIframeHeight(html);
 }
@@ -61,7 +64,8 @@ export function hasEmbedFallback(value: unknown): value is string {
 /** Attributes the block root gets: the reserved height and, with a fallback, the hook for the runtime. */
 export function embedRootAttributes(data: { reserved_height?: unknown; html?: unknown; fallback?: unknown }): string {
   const height = embedReservedHeight(data.reserved_height, data.html);
-  return (height ? ` data-embed-height style="--embed-height:${height}"` : '')
+  const source = embedReservedHeightSetting(data.reserved_height) ? '' : '="iframe"';
+  return (height ? ` data-embed-height${source} style="--embed-height:${height}"` : '')
     + (hasEmbedFallback(data.fallback) ? ' data-tr-embed-state="loading"' : '');
 }
 
@@ -70,8 +74,15 @@ export function embedFallbackHtml(value: unknown): string {
   return hasEmbedFallback(value) ? `<div class="tr-embed-fallback" data-tr-embed-fallback hidden>${value}</div>` : '';
 }
 
-/** Block styles of core/embed from render version 37: layout only; the fallback looks like the page's own text. */
-export const EMBED_STYLES_V37 = `[data-block="embed"][data-embed-height] { min-height: var(--embed-height); }
+/**
+ * Block styles of core/embed from render version 37: layout only; the fallback
+ * looks like the page's own text. A height read from the iframe
+ * (data-embed-height="iframe") holds only while no iframe of the embed is
+ * shown, so an iframe that gets lower after it loaded leaves no empty space.
+ */
+export const EMBED_STYLES_V37 = `[data-block="embed"][data-embed-height]:not([data-embed-height="iframe"]) { min-height: var(--embed-height); }
+[data-block="embed"][data-embed-height="iframe"]:not(:has(iframe:not([data-tr-embed-fallback] iframe))) { min-height: var(--embed-height); }
+[data-block="embed"][data-embed-height="iframe"][data-tr-embed-state="fallback"] { min-height: var(--embed-height); }
 [data-block="embed"][data-tr-embed-state="fallback"] iframe:not([data-tr-embed-fallback] iframe) { display: none; }
 [data-block="embed"] > [data-tr-embed-fallback][hidden] { display: none; }`;
 
