@@ -44,7 +44,7 @@ const settingsHref = (pageId: string) => {
   <div class="app-header">
     <div>
       <h1>📄 Pages</h1>
-      <p class="muted">{limit ? (creatable.length ? `You can change: ${creatable.map(type => type.label_singular).join(', ')}` : 'No content types are chosen for you yet. Ask an administrator of the site.') : 'All pages, articles and other content types'}</p>
+      <p class="muted">{limit ? (creatable.length ? `You can change: ${creatable.map(type => type.label_plural).join(', ')}` : 'No content types are chosen for you yet. Ask an administrator of the site.') : 'All pages, articles and other content types'}</p>
     </div>
     {locked ? <p class="muted text-sm" data-structure-locked>The site's structure is locked; you can edit text and images.</p> : creatable.length > 0 && <form method="POST" action={`/api/sites/${siteId}/pages/create`} class="row app-header__create-form">
       <select name="content_type" aria-label="Content type for new page">{creatable.map(type => <option value={type.name} selected={selectedType === type.name}>{type.label_singular}</option>)}</select>

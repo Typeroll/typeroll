@@ -56,7 +56,7 @@ export function ContentTypeChoice({ options, value, onChange, idPrefix, disabled
 }
 
 const CSS = `
-.content-type-choice { display: grid; gap: .1rem; border: 0; margin: 0; padding: 0; min-width: 0; }
+.content-type-choice { display: grid; gap: .1rem; border: 0; margin-inline: 0; margin-bottom: 0; padding: 0; min-width: 0; }
 .content-type-choice legend { padding: 0; margin-bottom: .25rem; font-weight: 600; }
 .content-type-choice label { display: flex; gap: .5rem; align-items: center; min-height: 2rem; font-weight: 400; cursor: pointer; overflow-wrap: anywhere; }
 .content-type-choice input { width: auto; margin: 0; flex-shrink: 0; }

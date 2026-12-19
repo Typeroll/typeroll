@@ -136,7 +136,7 @@ export default function AccessInvitations({ orgId, organizationName, site, group
             <label key={entry.id}>
               <input type="radio" name={`${id}-role`} value={entry.id} checked={form.roleId === entry.id} onChange={() => setForm(current => ({ ...current, roleId: entry.id }))} />
               <span>
-                <strong>{entry.name}</strong>{!entry.internal && <span className="access-invitations__tag">Outside the organization</span>}
+                <span className="access-invitations__name"><strong>{entry.name}</strong>{!entry.internal && <span className="access-invitations__tag">Outside the organization</span>}</span>
                 {entry.description && <span className="muted text-sm access-invitations__line">{entry.description}</span>}
                 {administersOrganization(entry, group) && <span className="text-sm access-invitations__line">Makes the person an administrator of all of {organizationName}.</span>}
               </span>
@@ -192,7 +192,8 @@ const CSS = `
 .access-invitations__roles label { display: flex; align-items: flex-start; gap: .5rem; cursor: pointer; font-weight: 400; }
 .access-invitations__roles input { width: auto; margin-top: 4px; flex-shrink: 0; }
 .access-invitations__line { display: block; }
-.access-invitations__tag { display: inline-block; margin-left: .4rem; padding: 0 .45rem; border: 1px solid var(--color-border); border-radius: 999px; font-size: .72rem; font-weight: 600; line-height: 1.6; color: var(--color-text-muted); }
+.access-invitations__name { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .4rem; }
+.access-invitations__tag { display: inline-block; padding: 0 .45rem; border: 1px solid var(--color-border); border-radius: 999px; font-size: .72rem; font-weight: 600; line-height: 1.6; color: var(--color-text-muted); }
 .access-invitations__reach ul { margin: .25rem 0 0; padding-inline-start: 1.1rem; overflow-wrap: anywhere; }
 .access-invitations__reach .access-invitations__own { margin-top: .5rem; }
 .access-invitations__own a { text-decoration: underline; }

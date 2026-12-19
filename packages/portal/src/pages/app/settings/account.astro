@@ -24,7 +24,7 @@ const ownPassword = !managed && security.password && passwordSignInConfig().sign
     <h1>Your account</h1>
     <section class="card stack">
       <div class="field"><label for="account-email">Email</label><input id="account-email" value={session.email} readonly /></div>
-      {ownName ? <NameForm client:load initialName={session.displayName ?? ''} /> : session.displayName && <div class="field"><label for="account-name">Name</label><input id="account-name" value={session.displayName} readonly /></div>}
+      {ownName ? <div><NameForm client:load initialName={session.displayName ?? ''} /></div> : session.displayName && <div class="field"><label for="account-name">Name</label><input id="account-name" value={session.displayName} readonly /></div>}
       {managed && provider && <p>Your name, email address and password are managed in {provider.name}.</p>}
       {managed && provider?.manage_url && <div><a class="btn btn--secondary" href={provider.manage_url} rel="noopener">Open {provider.name}</a></div>}
     </section>
@@ -32,7 +32,7 @@ const ownPassword = !managed && security.password && passwordSignInConfig().sign
     {!managed && ways.length > 0 && <p class="muted">You can sign in with {ways.join(' and ')}.</p>}
     {security.sessions.length > 0 && <section class="card stack">
       <h2>Signed in on</h2>
-      <SessionList client:load initial={security.sessions} />
+      <div><SessionList client:load initial={security.sessions} /></div>
       <p class="muted text-sm" style="margin: 0;">AI tools are separate: see <a href="/app/settings/ai-connections">AI connections</a>.</p>
     </section>}
   </div>
