@@ -7,6 +7,8 @@ import { snapshotRevision } from '../../../../../lib/revisions';
 import { sanitizeBody } from '../../../../../lib/sanitize';
 import type { Partial as PartialDoc } from '@typeroll/shared';
 import { structureLockRefusal } from '../../../../../lib/structure-lock';
+import { siteBlockRegistry } from '../../../../../lib/block-write-warnings';
+import { resolveMediaBlocks } from '../../../../../lib/media/media-field-writes';
 
 const ALLOWED: Array<keyof PartialDoc> = ['name', 'kind', 'content_mode', 'blocks', 'html_content', 'status'];
 
@@ -42,7 +44,10 @@ export const PUT: APIRoute = async ({ request, cookies, params, locals }) => {
   if (update.blocks !== undefined) {
     const error = blockTreeInputError(update.blocks);
     if (error) return json({ error }, 400);
-    update.blocks = ensureBlockIds(update.blocks);
+    const scope = { orgId: owner_org_id, siteId: site.id, versionId };
+    const media = await resolveMediaBlocks(scope, update.blocks, await siteBlockRegistry(scope), existing);
+    if ('issue' in media) return json({ error: media.issue.message, code: media.issue.code, details: media.issue.details }, media.issue.status);
+    update.blocks = ensureBlockIds(media.value);
   }
   // A locked site's global blocks keep their structure too (lib/structure-lock).
   const locked = await structureLockRefusal({ orgId: owner_org_id, siteId: site.id, versionId, canDesign: guard.value.design },

@@ -134,14 +134,14 @@ export async function duplicatePage(ctx: WcCtx, sourceId: string, input: { title
   if (source.fields) body.fields = Object.fromEntries(Object.entries(structuredClone(source.fields)).filter(([name]) => !restricted.has(name)));
   if (source.content_mode === 'html') body.html_content = source.html_content ?? '';
   else body.blocks = structuredClone(source.blocks ?? []);
-  if (!source.path) return createPage(ctx, body as Partial<Page>, actor, actorId);
+  if (!source.path) return createPage(ctx, body as Partial<Page>, actor, actorId, source);
   // An explicit path keeps its directory and takes a numbered last segment when taken.
   const base = slugify(title) || 'page';
   const directory = source.path.replace(/^\/+|\/+$/g, '').split('/').slice(0, -1);
   for (let n = 1; n <= 50; n++) {
     const slug = n === 1 ? base : `${base}-${n}`;
     try {
-      return await createPage(ctx, { ...body, slug, path: `/${[...directory, slug].join('/')}` } as Partial<Page>, actor, actorId);
+      return await createPage(ctx, { ...body, slug, path: `/${[...directory, slug].join('/')}` } as Partial<Page>, actor, actorId, source);
     } catch (error) {
       if (!(error instanceof WorkingCopyError) || (error.code !== 'path_in_use' && error.code !== 'slug_in_use')) throw error;
     }

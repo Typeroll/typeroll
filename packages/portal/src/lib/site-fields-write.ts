@@ -21,6 +21,7 @@ import {
   type SharePermission, type SiteFieldError, type SiteFieldGroup, type SiteFields,
 } from '@typeroll/shared';
 import { snapshotRevision } from './revisions';
+import { resolveMediaFields } from './media/media-field-writes';
 import { publishLiveSiteFields } from './live-site-fields';
 import { SiteFieldsWriteConflict, vstore } from './version-store';
 
@@ -128,7 +129,12 @@ export async function updateSiteFieldValues(
     throw new SiteFieldsSaveError('values is an object of field names and values', 400, [{ path: 'values', message: 'values is an object' }]);
   const existing = await readSiteFields(ctx);
   checkExpected(existing, options.expectedUpdatedAt);
-  const changes = patch as Record<string, unknown>;
+  const media = await resolveMediaFields(ctx, existing.groups.flatMap((group) => group.fields), patch as Record<string, unknown>, existing.values);
+  if ('issue' in media) {
+    const path = String(media.issue.details.path ?? 'values');
+    throw new SiteFieldsSaveError(`The values are not valid: ${media.issue.message}`, media.issue.status, [{ path, message: media.issue.message }]);
+  }
+  const changes = media.value;
   const unknown: SiteFieldError[] = [];
   const adminOnly: string[] = [];
   for (const name of Object.keys(changes)) {

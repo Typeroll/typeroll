@@ -34,6 +34,7 @@ import { snapshotRevision, revisionEffect, pruneRevisions } from './revisions';
 import { assertStructureChange, structureLockApplies, StructureLockedError } from './structure-lock';
 import { sanitizeBody } from './sanitize';
 import { mediaReferenceIssue } from './media/write-readiness';
+import { resolveContentMedia } from './media/media-field-writes';
 import { privateMediaReferences } from './media/readiness';
 import { buildMediaLookup, transformBodyForSeo, lintBodyForSeo } from './seo-transform';
 import { PROVENANCE_KEY, applyFieldAuthority, conflictResponse, type WriteActor } from './field-authority';
@@ -251,6 +252,7 @@ export async function mergeWorkingCopy(
     fields = { ...fields, html_content: await sanitizeSiteHtml(ctx, fields.html_content) };
   }
   const existing = await readWorkingCopy(ctx, target);
+  fields = await withResolvedMedia(ctx, target, fields, async () => overlayWorkingCopy(await savedStructureBase(ctx, target) ?? {}, existing));
   if (privateMediaReferences(fields).length) {
     const saved = await savedStructureBase(ctx, target);
     const mediaIssue = await mediaReferenceIssue(ctx, fields, overlayWorkingCopy(saved ?? {}, existing));
@@ -278,6 +280,26 @@ export async function mergeWorkingCopy(
     body,
   );
   return next;
+}
+
+const CONTENT_WITH_MEDIA = ['fields', 'blocks', 'og_image'] as const;
+
+/**
+ * The write with media ids in its image and file fields replaced by the
+ * files' addresses. A new value that is neither is refused.
+ */
+async function withResolvedMedia(ctx: WcCtx, target: WcTarget, fields: Record<string, unknown>, previous: () => Promise<unknown>): Promise<Record<string, unknown>> {
+  if (!CONTENT_WITH_MEDIA.some(key => fields[key])) return fields;
+  const before = await previous();
+  const result = await resolveContentMedia(ctx, fields, before, {
+    fields: async () => {
+      const page = target.kind === 'page' ? await vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, target.id) : null;
+      return (page && await pageContentType(ctx, page))?.fields ?? [];
+    },
+    registry: () => siteBlockRegistry(ctx),
+  });
+  if ('issue' in result) throw new WorkingCopyError(result.issue.message, result.issue.status, result.issue.code, result.issue.details);
+  return result.value;
 }
 
 async function sanitizeSiteHtml(ctx: WcCtx, html: string): Promise<string> {
@@ -422,7 +444,10 @@ export async function commitWorkingCopy(
     await checkStructure(ctx, target, wc.fields, existing);
     if (wc.answer_base && !isDeepStrictEqual(wc.answer_base, { fields: existing.fields ?? {}, provenance: existing._provenance ?? {} }))
       throw new WorkingCopyError('Structured answers changed after this draft started. Reload and review the current answers before saving.', 409);
-    const update: Record<string, unknown> = { ...await measureRequestStep('content_validation', () => filterWcFields(ctx, target, wc.fields)), date_updated: now };
+    // A draft stored by an older release may still hold a media id. What it
+    // already holds is never a reason to refuse the save.
+    const drafted = await withResolvedMedia(ctx, target, wc.fields, async () => [existing, wc.fields]);
+    const update: Record<string, unknown> = { ...await measureRequestStep('content_validation', () => filterWcFields(ctx, target, drafted)), date_updated: now };
     const mediaIssue = await mediaReferenceIssue(ctx, update, existing);
     if (mediaIssue) throw new WorkingCopyError(mediaIssue.message, 409, mediaIssue.code, mediaIssue.details);
     const type = await pageContentType(ctx, existing);
@@ -494,7 +519,7 @@ export async function commitWorkingCopy(
   if (target.kind === 'partial') {
     const existing = await vstore.partial(ctx.orgId, ctx.siteId, ctx.versionId, target.id);
     await checkStructure(ctx, target, wc.fields, existing);
-    const update: Record<string, unknown> = { ...wc.fields, date_updated: now };
+    const update: Record<string, unknown> = { ...await withResolvedMedia(ctx, target, wc.fields, async () => [existing, wc.fields]), date_updated: now };
     const mediaIssue = await mediaReferenceIssue(ctx, update, existing);
     if (mediaIssue) throw new WorkingCopyError(mediaIssue.message, 409, mediaIssue.code, mediaIssue.details);
     if (typeof update.html_content === 'string') {

@@ -11,6 +11,7 @@ import { sanitizeBody } from '../../../../../../lib/sanitize';
 import { ensureBlockIds, invalidFieldValuesBody, invalidSelectValues, type Partial as PartialDoc } from '@typeroll/shared';
 import { siteBlockRegistry } from '../../../../../../lib/block-write-warnings';
 import { blockTreeInputError } from '../../../../../../lib/block-tree-input';
+import { resolveMediaBlocks } from '../../../../../../lib/media/media-field-writes';
 
 function project(p: PartialDoc, summary: boolean): Record<string, unknown> {
   const base = {
@@ -66,6 +67,9 @@ export const POST: APIRoute = async ({ request, params }) => {
     if (body.html_content !== undefined) return apiError('Send either blocks or html_content, not both', 400);
     const invalid = invalidSelectValues(body.blocks, await siteBlockRegistry(ctx));
     if (invalid.length) return apiResponse(ctx, invalidFieldValuesBody(invalid), 400, body);
+    const media = await resolveMediaBlocks(ctx, body.blocks, await siteBlockRegistry(ctx));
+    if ('issue' in media) return apiError(media.issue.message, media.issue.status, ctx, media.issue);
+    body.blocks = media.value;
   }
   if (body.status !== undefined && !['draft', 'published'].includes(String(body.status))) return apiError('status must be draft or published', 400);
   const settings = await vstore.settings(ctx.orgId, ctx.siteId, ctx.versionId);

@@ -827,7 +827,7 @@ export async function importSitePackageIntoVersion(ctx: ImportCtx, prepared: Pre
         ...(typeof page.order === 'number' ? { sort_order: page.order } : {}),
         ...(page.language ? { language: page.language } : {}),
         ...seo,
-      } as Partial<Page>, 'import', ctx.actor);
+      } as Partial<Page>, 'import', ctx.actor, page);
       done.add(entry.from);
       report.created.pages.push(entry.to);
     }

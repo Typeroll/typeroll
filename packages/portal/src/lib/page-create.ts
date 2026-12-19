@@ -18,6 +18,8 @@ import { markSiteDirty } from './auto-deploy';
 import { liveListRecordsChanged } from './live-lists';
 import { repeatedPageWarning, type RepeatedPageWarning } from './missing-template';
 import { mediaReferenceIssue } from './media/write-readiness';
+import { resolveContentMedia } from './media/media-field-writes';
+import { siteBlockRegistry } from './block-write-warnings';
 
 const CREATE_FIELDS = ['path', 'parent', 'sort_order', 'template', 'kind', 'author', 'language',
   'breadcrumb_label', 'excerpt', 'seo_title', 'seo_description', 'og_title', 'og_description', 'og_image', 'seo_image_alt', 'canonical_url', 'append_seo_suffix', 'footer_spacing',
@@ -83,8 +85,11 @@ function addressInUse(owner: Page, url: string | null, requested: { slug: string
  * (`slug_in_use` / `path_in_use`, details `{ page_id, path }`) — the requested
  * address is never silently changed. Only a slug derived from the title gets a
  * numeric suffix, and the result then carries a `slug_adjusted` warning.
+ *
+ * `copiedFrom` is existing content the page repeats (a duplicated page, a
+ * package): values it already held are not refused as new ones.
  */
-export async function createPage(ctx: WcCtx, input: Partial<Page>, actor: WriteActor, actorId: string): Promise<CreatePageResult> {
+export async function createPage(ctx: WcCtx, input: Partial<Page>, actor: WriteActor, actorId: string, copiedFrom?: unknown): Promise<CreatePageResult> {
   await refuseLockedStructure(ctx);
   const title = String(input.title ?? '').trim();
   if (!title) throw new WorkingCopyError('title required', 400);
@@ -96,13 +101,18 @@ export async function createPage(ctx: WcCtx, input: Partial<Page>, actor: WriteA
     const error = validatePageFields(type, input.fields);
     if (error) throw new WorkingCopyError(error, 400);
   }
+  const treeError = blockTreeInputError(input.blocks);
+  if (treeError) throw new WorkingCopyError(treeError, 400);
+  // A new page's values are new, except the content type's defaults and copied ones.
+  const media = await resolveContentMedia(ctx, input as Record<string, unknown>, [type.fields.map(field => field.default), copiedFrom],
+    { fields: async () => type.fields, registry: () => siteBlockRegistry(ctx) });
+  if ('issue' in media) throw new WorkingCopyError(media.issue.message, media.issue.status, media.issue.code, media.issue.details);
+  input = media.value as Partial<Page>;
   const fields = { ...Object.fromEntries(type.fields.filter(field => field.default !== undefined).map(field => [field.name, field.default])), ...input.fields };
   const fieldError = validatePageFields(type, fields);
   if (fieldError) throw new WorkingCopyError(fieldError, 400);
   const authority = applyFieldAuthority({ fields: pageAuthorityFields(type), incoming: { ...input, ...fields }, existing: undefined, actor, actorId });
   if (authority.rejected.length) throw new WorkingCopyError(conflictResponse(authority.rejected).error, 409);
-  const treeError = blockTreeInputError(input.blocks);
-  if (treeError) throw new WorkingCopyError(treeError, 400);
   const path = validatePathField(input.path);
   if (!path.ok) throw new WorkingCopyError(`Invalid path: ${path.error}`, 400);
   const alternate = checkAlternates(input);

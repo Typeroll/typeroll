@@ -24,6 +24,7 @@ import { assignRedirectDocId, loadRedirectWriteContext } from './redirect-write'
 import { listContentTypes, type ContentTypeContext } from './content-type-service';
 import { blockTreeInputError } from './block-tree-input';
 import { siteBlockRegistry } from './block-write-warnings';
+import { resolveMediaBlocks } from './media/media-field-writes';
 import { taxonomyArchiveHosts } from './taxonomy-archives';
 
 export class TaxonomyError extends Error {
@@ -478,7 +479,9 @@ async function termBlocksInput(ctx: ContentTypeContext, key: typeof TERM_BLOCK_F
   if (error) throw new TaxonomyError(error, 400, 'invalid_blocks');
   const invalid = invalidSelectValues(value, await siteBlockRegistry(ctx), { root: key, stored: stored ?? [] });
   if (invalid.length) { const body = invalidFieldValuesBody(invalid); throw new TaxonomyError(body.error, 400, body.code, body.details); }
-  return ensureBlockIds(structuredClone(value) as Block[]);
+  const media = await resolveMediaBlocks(ctx, value as Block[], await siteBlockRegistry(ctx), stored, key);
+  if ('issue' in media) throw new TaxonomyError(media.issue.message, media.issue.status, media.issue.code, media.issue.details);
+  return ensureBlockIds(structuredClone(media.value));
 }
 
 /** Add a term. Its id and slug follow its label unless given; `position` (0-based) places it, default last. */

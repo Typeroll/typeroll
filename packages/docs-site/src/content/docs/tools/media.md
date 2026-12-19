@@ -54,6 +54,17 @@ library item removes its explicit public copy as well. See the
 
 `readiness.selectable: true` permits use in content; it does not mean that the
 file is public. HTTP 202/pending and failed imports are not usable assets.
+
+An image or file field stores the file's address. From Core 0.3.143 it also
+accepts a `media_id` of the same Site and stores that file's `cdn_url` instead.
+This holds for a content type's fields, block data, a page's `og_image`, Site
+fields and the logo, icons and sharing image in Site settings. HTML needs the
+address itself. A new value that is neither an address nor a file in the
+library, such as a bare file name, is refused with 400 `invalid_field_value`
+and the field's path; so is a PDF, video or other file in an image field. A
+file that is not ready answers 409 `media_not_ready`. Values saved earlier do
+not stop a page from being saved.
+
 Finalization and private image preparation do not publish a file. The website
 publisher rewrites verified editor references, imported aliases and variant
 references to the frozen public addresses. Do not replace them with guessed
@@ -122,7 +133,8 @@ itself. Make the link when the file is about to come, not in advance.
 
 3. Read the link: call `get_upload_link`, or send
    `GET /api/v1/sites/{siteId}/media/upload-links/{link_id}`, until `status`
-   is `uploaded`. Then use its `media_id`.
+   is `uploaded`. Then write its `cdn_url` in the field, block or HTML that
+   shows the file.
 
 A link takes one file: an image, a PDF, an MP4 or WebM video, or MP3, M4A or
 OGG audio, up to 25 MB.

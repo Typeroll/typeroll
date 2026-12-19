@@ -17,6 +17,8 @@ import { pageAddress } from './page-fields';
 import { paths, ensureBlockIds, type Block, type Page, type Partial as PartialDoc, type PageTemplate } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { vstore } from './version-store';
+import { siteBlockRegistry } from './block-write-warnings';
+import { resolveMediaBlocks } from './media/media-field-writes';
 import { mergeWorkingCopy, readWorkingCopy, workingCopyDiffers, type WcTarget } from './working-copy';
 
 export type BlockContainerKind = 'page' | 'partial' | 'template';
@@ -180,9 +182,11 @@ export async function writeContainer(
 
   const store = getStore();
   if (target.kind === 'template') {
+    const media = await resolveMediaBlocks(ctx, blocks, await siteBlockRegistry(ctx), raw.blocks);
+    if ('issue' in media) throw new ContainerError(media.issue.message, media.issue.status);
     const next: PageTemplate = {
       ...(raw as PageTemplate),
-      blocks,
+      blocks: media.value,
       date_updated: new Date().toISOString(),
     };
     await store.setDoc(
