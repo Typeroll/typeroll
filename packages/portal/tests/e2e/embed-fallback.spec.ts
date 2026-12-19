@@ -33,6 +33,10 @@ test('an embed shows its fallback when it does not load, and keeps its height', 
       embed('hangs', { html: '<iframe src="https://frames.example.org/hangs" title="Hangs" width="300" height="200"></iframe>' }),
       embed('late', { html: '<iframe src="https://frames.example.org/late" title="Late" width="300" height="200"></iframe>' }),
       embed('blocked', { html: '<iframe src="https://not-allowed.example.org/x" title="Blocked" width="300" height="200"></iframe>' }),
+      embed('resized', { html: '<iframe src="https://frames.example.org/resized" title="Resized" width="300" height="900"></iframe>', fallback: '' }),
+      embed('resized-reserved', { html: '<iframe src="https://frames.example.org/resized" title="Resized reserved" width="300" height="900"></iframe>', reserved_height: '300px', fallback: '' }),
+      embed('resized-fallback', { html: '<iframe src="https://frames.example.org/resized" title="Resized with fallback" width="300" height="900"></iframe>' }),
+      embed('waiting', { html: '<iframe src="https://frames.example.org/waiting" title="Waiting" width="300" height="500"></iframe>', consent: 'optional', fallback: '' }),
       embed('script', { html: '<div class="widget"></div>', reserved_height: '240px' }),
       { id: 'plain', type: 'core/embed', data: { html: '<iframe src="https://frames.example.org/loads" title="Plain" width="300" height="180"></iframe>' } },
     ] }],
@@ -73,11 +77,24 @@ test('an embed shows its fallback when it does not load, and keeps its height', 
     // The reserved height holds the space of a script widget that draws nothing.
     expect((await block('script').boundingBox())!.height).toBeGreaterThanOrEqual(240);
     expect((await block('plain').boundingBox())!.height).toBeGreaterThanOrEqual(180);
+    // An iframe waiting for consent is not on the page yet; its height is kept.
+    await expect(block('waiting').locator('iframe')).toHaveCount(0);
+    expect((await block('waiting').boundingBox())!.height).toBeGreaterThanOrEqual(500);
+    // A vendor script that makes a loaded iframe lower leaves no empty space, except an authored height.
+    for (const id of ['resized', 'resized-reserved', 'resized-fallback']) {
+      await expect(page.frameLocator(`[data-source-block-id="${id}"] iframe`).getByText('resized frame')).toBeVisible();
+      await block(id).locator('iframe').evaluate((frame: HTMLIFrameElement) => { frame.style.height = '200px'; });
+    }
+    for (const id of ['resized', 'resized-fallback']) expect((await block(id).boundingBox())!.height, id).toBeLessThan(260);
+    const reserved = (await block('resized-reserved').boundingBox())!.height;
+    expect(reserved).toBeGreaterThanOrEqual(300);
+    expect(reserved).toBeLessThan(360);
     await expect(block('plain')).not.toHaveAttribute('data-tr-embed-state', /.*/);
     // After a few seconds without a load the fallback replaces the iframe; a loaded one stays.
     await expect(shown('hangs')).toBeVisible({ timeout: 10_000 });
     await expect(block('hangs')).toHaveAttribute('data-tr-embed-state', 'fallback');
     await expect(block('hangs').locator('iframe')).toBeHidden();
+    expect((await block('hangs').boundingBox())!.height).toBeGreaterThanOrEqual(200);
     await expect(shown('script')).toBeVisible();
     await expect(shown('late')).toBeVisible();
     await expect(shown('loads')).toBeHidden();
