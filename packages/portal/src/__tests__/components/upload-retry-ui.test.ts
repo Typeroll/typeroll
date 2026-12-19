@@ -36,8 +36,7 @@ function stubApi(api: Api) {
     if (url.includes('/deploys/')) return Response.json(api.poll?.() ?? api.latest);
     if (url.endsWith('/deploy') && init?.method === 'POST') { posts.push(JSON.parse(String(init.body))); return api.post?.() ?? Response.json({ job_id: 'job-1', upload_only: true }, { status: 202 }); }
     if (url.endsWith('/deploy')) return Response.json({ jobs: api.jobs ?? (api.latest ? [api.latest] : []), latest_job: api.latest ?? null, active_job: null, ...(api.canPublish === undefined ? {} : { can_publish: api.canPublish }) });
-    if (url.endsWith('/changes-since-deploy')) return Response.json({ total: 0, changes: [], never_deployed: false, last_deployed_at: '2026-12-06T10:00:00Z' });
-    if (url.endsWith('/publication-plan')) return Response.json({}, { status: 404 });
+    if (url.endsWith('/changes-since-deploy?plan=1')) return Response.json({ total: 0, changes: [], never_deployed: false, last_deployed_at: '2026-12-06T10:00:00Z' });
     return Response.json({ ready: true, required: [] });
   }));
   return posts;

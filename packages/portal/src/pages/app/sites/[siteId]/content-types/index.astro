@@ -7,7 +7,7 @@ const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
 const { site, versionId, owner_org_id: orgId } = ctx;
 const types = await listContentTypes({ orgId, siteId: site.id, versionId });
-const pages = await vstore.pages(orgId, site.id, versionId);
+const pages = await vstore.pageSummaries(orgId, site.id, versionId);
 ---
 <AppLayout title={`Content types — ${site.name}`} siteId={site.id}>
   <div class="app-header"><div><a href={`/app/sites/${site.id}/pages`}>← Pages</a><h1>Content types</h1><p class="muted">Set the fields, URL pattern and default template for your pages.</p></div><a class="btn" href={`/app/sites/${site.id}/content-types/new`}>New content type</a></div>

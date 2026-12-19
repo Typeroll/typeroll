@@ -43,9 +43,9 @@ export async function publicationBuildBudget(orgId: string, siteId: string, vers
   return { ...budget, page_count_source: Number.isSafeInteger(pageCount) ? 'publication' as const : pages === null ? null : 'last_publication' as const };
 }
 
-export async function publicationBuildOutlook(orgId: string, siteId: string, versionId: string, { pageCount }: { pageCount?: number | null } = {}): Promise<BuildOutlook> {
+export async function publicationBuildOutlook(orgId: string, siteId: string, versionId: string, { pageCount, contentRead }: { pageCount?: number | null; contentRead?: Promise<boolean> } = {}): Promise<BuildOutlook> {
   const [readiness, engine, media] = await Promise.all([
-    publishingReadiness(orgId, siteId, versionId),
+    publishingReadiness(orgId, siteId, versionId, { contentRead }),
     buildEngineRuntime(orgId).catch(() => null),
     mediaPreparationStatus(orgId, siteId).catch(() => null),
   ]);

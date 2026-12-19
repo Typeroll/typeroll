@@ -115,7 +115,7 @@ export async function loadRedirectWriteContext(orgId: string, siteId: string, ve
   // Resolve URLs exactly as the renderer does: the content type's route
   // template places a page, and types without a route have no public URL.
   const [pages, contentTypes, existing, site, domains] = await Promise.all([
-    vstore.pages(orgId, siteId, versionId),
+    vstore.pageSummaries(orgId, siteId, versionId),
     vstore.contentTypes(orgId, siteId, versionId),
     vstore.redirects(orgId, siteId, versionId),
     getStore().getDoc<{ domain?: string; domain_alias?: string }>(paths.site(orgId, siteId)),
@@ -128,8 +128,8 @@ export async function loadRedirectWriteContext(orgId: string, siteId: string, ve
     .filter((host): host is string => typeof host === 'string' && host.length > 0).map(host => host.toLowerCase());
   const types = new Map<string, ContentType>([[DEFAULT_CONTENT_TYPE.id, DEFAULT_CONTENT_TYPE], ...contentTypes.map((type) => [type.id, type] as [string, ContentType])]);
   const liveUrls = pages
-    .filter((p: Page) => isLivePageStatus(p.status))
-    .flatMap((p: Page) => {
+    .filter(p => isLivePageStatus(p.status))
+    .flatMap(p => {
       const type = types.get(p.content_type ?? 'page');
       const url = type ? contentPagePath(p, type) : null;
       return url ? [url] : [];

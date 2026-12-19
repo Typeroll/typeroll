@@ -12,7 +12,7 @@ export interface ContentPageRow {
   route_template: string; date_published: string | null;
 }
 export async function listContentPages(orgId: string, siteId: string, versionId: string, publication?: { site: Site; version: SiteVersion | null }): Promise<ContentPageRow[]> {
-  const [pages, types] = await Promise.all([vstore.pages(orgId, siteId, versionId), vstore.contentTypes(orgId, siteId, versionId)]);
+  const [pages, types] = await Promise.all([vstore.pageSummaries(orgId, siteId, versionId), vstore.contentTypes(orgId, siteId, versionId)]);
   const byId = new Map<string, ContentType>([[DEFAULT_CONTENT_TYPE.id, DEFAULT_CONTENT_TYPE], ...types.map(type => [type.id, type] as [string, ContentType])]);
   pages.sort((a, b) => {
     const aType = a.content_type ?? 'page', bType = b.content_type ?? 'page';

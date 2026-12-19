@@ -16,7 +16,7 @@ const siteId = site.id;
 if (!design) return Astro.redirect(`/app/sites/${siteId}`);
 
 const settings = await vstore.settings(orgId, siteId, versionId);
-const pages = (await vstore.pages(orgId, siteId, versionId))
+const pages = (await vstore.pageSummaries(orgId, siteId, versionId))
   .map(page => ({ id: page.id, title: page.title, path: page.path || (page.slug ? `/${page.slug}` : '/') }))
   .sort((a, b) => a.title.localeCompare(b.title));
 // The notebook's open questions, next to the checklist.

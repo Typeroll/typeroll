@@ -1,4 +1,4 @@
-import type { ContentType, FieldDefinition, Page } from '@typeroll/shared';
+import type { ContentType, FieldDefinition, Page, PageRecord } from '@typeroll/shared';
 import { DEFAULT_CONTENT_TYPE, PAGE_EXCERPT_MAX_LENGTH, contentPagePath, contentTypeAllowsTemplate, pageHeadingError } from '@typeroll/shared';
 import { vstore } from './version-store';
 
@@ -61,7 +61,7 @@ export function routePageExcerpt<T extends Record<string, unknown>>(type: Conten
   return { ...rest, fields: Object.hasOwn(own, 'excerpt') ? own : { ...own, excerpt } } as unknown as T;
 }
 
-export async function pageAddress(ctx: { orgId: string; siteId: string; versionId: string }, page: Page): Promise<string | null> {
+export async function pageAddress(ctx: { orgId: string; siteId: string; versionId: string }, page: PageRecord): Promise<string | null> {
   const type = await pageContentType(ctx, page);
   return type ? contentPagePath(page, type) : null;
 }

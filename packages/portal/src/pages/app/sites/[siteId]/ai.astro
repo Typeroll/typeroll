@@ -19,7 +19,7 @@ if (!canUseSiteAi(ctx) || !await canUseAiChat({ orgId, siteId }, permission)) re
 
 const store = getStore();
 
-const pages = await vstore.pages(orgId, siteId, versionId);
+const pages = await vstore.pageSummaries(orgId, siteId, versionId);
 const pageSummaries = pages.map((p) => ({
   id: p.id,
   title: p.title,

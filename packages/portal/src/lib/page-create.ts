@@ -2,7 +2,7 @@ import { CONTENT_LIMIT_CODE, contentLimitMessage, contentTypeAllowed } from './c
 import { pageFooterSpacingWarnings } from './footer-spacing-warnings';
 import type { FooterSpacingWarning } from '@typeroll/shared';
 import { customCssWriteError } from './custom-css-write';
-import { paths, slugify, escapeHtml, pageAuthorityFields, ensureBlockIds, contentPagePath, DEFAULT_CONTENT_TYPE, MAIN_VERSION_ID, type ContentType, type Page, type Media } from '@typeroll/shared';
+import { paths, slugify, escapeHtml, pageAuthorityFields, ensureBlockIds, contentPagePath, DEFAULT_CONTENT_TYPE, MAIN_VERSION_ID, type ContentType, type Page, type PageRecord, type Media } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { vstore } from './version-store';
 import { pageContentType, routePageExcerpt, validatePageFields, validatePagePresentation } from './page-fields';
@@ -52,9 +52,9 @@ export interface CreatePageResult {
  * when its unsaved draft (working copy) changes slug, path or fields, the
  * address that draft will claim on save. Drafts and unlisted pages count.
  */
-async function occupiedAddresses(ctx: WcCtx, pages: Page[], types: Map<string, ContentType>): Promise<Map<string, Page>> {
-  const owners = new Map<string, Page>();
-  const claim = (page: Page) => {
+async function occupiedAddresses(ctx: WcCtx, pages: PageRecord[], types: Map<string, ContentType>): Promise<Map<string, PageRecord>> {
+  const owners = new Map<string, PageRecord>();
+  const claim = (page: PageRecord) => {
     const definition = types.get(page.content_type ?? 'page');
     const url = definition ? contentPagePath(page, definition) : null;
     if (url !== null && !owners.has(url)) owners.set(url, page);
@@ -68,7 +68,7 @@ async function occupiedAddresses(ctx: WcCtx, pages: Page[], types: Map<string, C
   return owners;
 }
 
-function addressInUse(owner: Page, url: string | null, requested: { slug: string; path?: string; slugRoutes: boolean }): WorkingCopyError {
+function addressInUse(owner: PageRecord, url: string | null, requested: { slug: string; path?: string; slugRoutes: boolean }): WorkingCopyError {
   const details = { page_id: owner.id, path: url };
   const code = requested.path || !requested.slugRoutes ? 'path_in_use' : 'slug_in_use';
   if (url === '/') return new WorkingCopyError('A homepage already exists. Edit the existing page.', 409, code, details);
@@ -132,14 +132,16 @@ export async function createPage(ctx: WcCtx, input: Partial<Page>, actor: WriteA
   if (cssError) throw new WorkingCopyError(cssError, 400);
   const presentationError = await validatePagePresentation(ctx, type, page);
   if (presentationError) throw new WorkingCopyError(presentationError, 400);
-  const pages = await vstore.pages(ctx.orgId, ctx.siteId, ctx.versionId);
+  // Only the repeated-page warning compares content, and only for a page built without a template.
+  const comparable = mode === 'blocks' && !page.template && !type.template ? await vstore.pages(ctx.orgId, ctx.siteId, ctx.versionId) : null;
+  const pages: PageRecord[] = comparable ?? await vstore.pageSummaries(ctx.orgId, ctx.siteId, ctx.versionId);
   const types = new Map((await vstore.contentTypes(ctx.orgId, ctx.siteId, ctx.versionId)).map(type => [type.id, type]));
   if (!types.has('page')) types.set('page', DEFAULT_CONTENT_TYPE);
   const owners = await occupiedAddresses(ctx, pages, types);
   const usedIds = new Set(pages.map(existing => existing.id));
   const explicitSlug = input.slug !== undefined;
   const baseSlug = page.slug;
-  let conflict: Page | undefined;
+  let conflict: PageRecord | undefined;
   let suffix = 2;
   while (true) {
     const url = contentPagePath(page, type);
@@ -190,7 +192,7 @@ export async function createPage(ctx: WcCtx, input: Partial<Page>, actor: WriteA
   if (headingError) throw new WorkingCopyError(headingError, 400);
   const mediaIssue = await mediaReferenceIssue(ctx, page);
   if (mediaIssue) throw new WorkingCopyError(mediaIssue.message, 409, mediaIssue.code, mediaIssue.details);
-  const repeated = repeatedPageWarning(page, type, pages, other => {
+  const repeated = comparable && repeatedPageWarning(page, type, comparable, other => {
     const definition = types.get(other.content_type ?? 'page');
     return definition ? contentPagePath(other, definition) : null;
   });

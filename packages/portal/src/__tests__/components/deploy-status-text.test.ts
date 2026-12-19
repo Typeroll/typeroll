@@ -19,8 +19,7 @@ function stubApi(routes: Routes) {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (url.includes('/deploys/')) return Response.json(routes.poll ?? routes.active);
     if (url.endsWith('/deploy')) return Response.json({ latest_job: routes.latest ?? routes.active ?? null, active_job: routes.active ?? null });
-    if (url.endsWith('/changes-since-deploy')) return Response.json(routes.changes ?? { total: 0, changes: [], never_deployed: false, last_deployed_at: '2026-12-06T10:00:00Z' });
-    if (url.endsWith('/publication-plan')) return routes.plan ? Response.json(routes.plan) : Response.json({}, { status: 404 });
+    if (url.endsWith('/changes-since-deploy?plan=1')) return Response.json({ plan: routes.plan ?? null, ...(routes.changes ?? { total: 0, changes: [], never_deployed: false, last_deployed_at: '2026-12-06T10:00:00Z' }) });
     return Response.json({ ready: true, required: [] });
   }));
 }

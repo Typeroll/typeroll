@@ -88,7 +88,7 @@ export function publishedPageProjection(publication: Record<string, any>, pageId
 
 /** Reads only the last verified frozen source. Never overlays a working copy. */
 export async function readPublishedPage(orgId: string, siteId: string, versionId: string, pageId: string, bodyOptions: PublishedBodyOptions = {}) {
-  const baseline = await verifiedBaseline(orgId, siteId, versionId, await versionPublication(orgId, siteId, versionId));
+  const baseline = await verifiedBaseline(orgId, siteId, versionId, await versionPublication(orgId, siteId, versionId), true);
   if (!baseline.snapshot) return null;
   const page = publishedPageProjection(baseline.publication, pageId, bodyOptions);
   return page ? { ...page, publication_id: baseline.publication_id } : null;

@@ -836,6 +836,14 @@ export type PartialType = PartialKind;
 
 export type PageStatus = 'draft' | 'review' | 'unlisted' | 'published';
 
+/** The large content of a Page. A list that only names or addresses pages leaves it out. */
+export const PAGE_BODY_FIELDS = ['blocks', 'html_content', 'custom_css'] as const;
+export type PageBodyField = typeof PAGE_BODY_FIELDS[number];
+/** A Page read with or without its body. Code that takes this works on page lists too. */
+export type PageRecord = Omit<Page, PageBodyField>;
+/** A Page read without its body. Not assignable to Page, so code that needs the content cannot mistake it for an empty page. */
+export type PageSummary = PageRecord & { [Field in PageBodyField]?: { readonly body_not_read: never } };
+
 export interface Page {
   id: string;
   /** One content model: the type defines fields, routing and the default template. */

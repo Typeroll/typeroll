@@ -50,7 +50,7 @@ import { assertPublicationGate, publicationGate, publicationLinkReport } from '.
 import { demoPlannedLinkWarnings } from './demo-planned-links';
 import { redactFailureText } from './http';
 import { compareImpact, legacyBaseline } from './impact';
-import { capturePublicationImpact } from './impact-preview';
+import { capturePublicationImpact, COMPARISON_FIELDS } from './impact-preview';
 import { collapseMediaHostChains, moveWebsiteMediaToMediaHost, publicationMediaManifest, selectRetainedMedia, replacedMediaRedirects, retainDistinctMediaManifests } from './media-manifest';
 import { digest } from './providers.mjs';
 import { recordPublishedMedia } from './published-media';
@@ -296,7 +296,7 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       // Any Worker release may run the next step; store the renderer it will need first.
       await freezePublicationRenderer(frozen.core_commit);
       publication = { provider: HOSTED_MODE, publication_id: frozen.publication_id, content_cutoff: contentCutoff, website_host: host,
-        commit: hostedSourceCommit(frozen.publication_id), branch: 'main', snapshot_job_id: args.jobId, extension_versions: publicationExtensionVersions(frozen), ...publicationFormProtection(frozen), ...await saveSnapshot(args, frozen),
+        commit: hostedSourceCommit(frozen.publication_id), branch: 'main', snapshot_job_id: args.jobId, extension_versions: publicationExtensionVersions(frozen), ...publicationFormProtection(frozen), ...await saveSnapshot(args, frozen, { fields: COMPARISON_FIELDS }),
         build_provider: engine.provider ?? 'cloudflare', build_engine_revision: engine.revision };
       await assertLease();
       await store.updateDoc(jobPath, { git_publication: publication, execution_backend: publication.build_provider === 'github' ? 'organization_github' : 'organization_cloudflare' });

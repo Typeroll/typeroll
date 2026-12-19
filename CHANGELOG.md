@@ -12,6 +12,8 @@ Publishing one record on a large Site no longer rebuilds every page that lists i
 - Building pages with previous/next links, breadcrumbs or sorted lists takes far less time on Sites with many records.
 - The publication history, the estimate of how long a publication takes and the build's time budget read the latest publications. Earlier the estimate and the budget used the Site's oldest ones, and the history read every publication ever made each time it refreshed.
 - `list_pages` reads each content type once instead of once per page.
+- Lists of pages (the portal's page list, `list_pages`, menus, categories, templates and the checks when a page is created) no longer read every page's content to show titles and addresses. On a Site with 2,000 pages that is about a tenth of the data.
+- The Publish menu compares the Site with what is published once instead of three times, and shows blockers, notes and the time estimate from that comparison. From a Site's next publication it also reads only the parts of the published copy that it compares. The content is checked in full before a publication starts, as before.
 
 ## 0.3.143
 

@@ -16,7 +16,7 @@ if (!menuId) return Astro.redirect(`/app/sites/${siteId}/menus`);
 const [menu, menus, pages, settings, definitions] = await Promise.all([
   vstore.menu(orgId, siteId, versionId, menuId),
   vstore.menus(orgId, siteId, versionId),
-  vstore.pages(orgId, siteId, versionId),
+  vstore.pageSummaries(orgId, siteId, versionId),
   vstore.settings(orgId, siteId, versionId),
   vstore.contentTypes(orgId, siteId, versionId),
 ]);

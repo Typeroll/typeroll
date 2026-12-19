@@ -53,6 +53,21 @@ describe('vstore chain reads', () => {
     expect(page?.title).toBe('Main Home');
   });
 
+  it('lists pages without their bodies through the same chain', async () => {
+    const { store, vstore } = await setup();
+    await store.setDoc(paths.page(ORG, SITE, 'about', MAIN_VERSION_ID), { title: 'About', slug: 'about', content_mode: 'blocks', status: 'draft', blocks: [{ id: 'a', type: 'core/prose', data: {} }], custom_css: 'p{}' });
+    await store.setDoc(paths.page(ORG, SITE, 'gone', MAIN_VERSION_ID), { title: 'Gone', slug: 'gone', content_mode: 'html', status: 'draft' });
+    await vstore.deletePage(ORG, SITE, BRANCH, 'gone');
+    await store.setDoc(paths.page(ORG, SITE, 'home', BRANCH), { title: 'Branch Home', slug: 'home', content_mode: 'html', status: 'published', html_content: '<h1>Branch</h1>', fields: { blocks: 'kept' } });
+    const byId = <T extends { id: string }>(pages: T[]) => [...pages].sort((a, b) => a.id.localeCompare(b.id));
+    const summaries = byId(await vstore.pageSummaries(ORG, SITE, BRANCH));
+    expect(summaries).toEqual([
+      { id: 'about', title: 'About', slug: 'about', content_mode: 'blocks', status: 'draft' },
+      { id: 'home', title: 'Branch Home', slug: 'home', content_mode: 'html', status: 'published', fields: { blocks: 'kept' } },
+    ]);
+    expect(byId(await vstore.pages(ORG, SITE, BRANCH)).map(({ blocks: _b, html_content: _h, custom_css: _c, ...page }) => page)).toEqual(summaries);
+  });
+
   it('branch override shadows main', async () => {
     const { vstore } = await setup();
     await vstore.writePage(ORG, SITE, BRANCH, 'home', {

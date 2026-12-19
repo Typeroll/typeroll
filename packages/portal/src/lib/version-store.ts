@@ -16,12 +16,13 @@
  * use vstore.X(...) instead of store.getDoc(paths.X(...)).
  */
 
-import { pageAuthorityFields, pageContentValues, PAGE_BUILTIN_FIELDS, contentPagePath, DEFAULT_CONTENT_TYPE, paths, MAIN_VERSION_ID } from '@typeroll/shared';
+import { pageAuthorityFields, pageContentValues, PAGE_BUILTIN_FIELDS, contentPagePath, DEFAULT_CONTENT_TYPE, PAGE_BODY_FIELDS, paths, MAIN_VERSION_ID } from '@typeroll/shared';
 import type {
   BlockType,
   ContentType,
   Menu,
   Page,
+  PageSummary,
   PageTemplate,
   Partial as PartialDoc,
   Redirect,
@@ -30,6 +31,7 @@ import type {
   SiteVersion,
 } from '@typeroll/shared';
 import { getStore } from './datastore';
+import type { ListOptions } from './store/sql-engine';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { applyFieldAuthority, conflictResponse, readProvenance, type WriteActor } from './field-authority';
@@ -182,6 +184,7 @@ async function listChain<T extends WithMaybeId>(
   versionId: string,
   kind: string,
   pathFor: (v: string) => string,
+  options?: ListOptions,
 ): Promise<T[]> {
   const store = getStore();
   const chain = await versionChain(orgId, siteId, versionId);
@@ -192,7 +195,7 @@ async function listChain<T extends WithMaybeId>(
       tombstoneCollectionPath(orgId, siteId, v, kind),
     );
     for (const t of tombstones) if (t.id) hidden.add(t.id);
-    const docs = await store.listDocs<T>(pathFor(v));
+    const docs = await store.listDocs<T>(pathFor(v), options);
     for (const doc of docs) {
       const id = doc.id;
       if (!id) continue;
@@ -258,6 +261,9 @@ export const vstore = {
     readChain<Page>(orgId, siteId, versionId, 'pages', pageId, v => paths.page(orgId, siteId, pageId, v)),
   pages: (orgId: string, siteId: string, versionId: string) =>
     listChain<Page>(orgId, siteId, versionId, 'pages', v => paths.pages(orgId, siteId, v)),
+  /** Every page without its body (PAGE_BODY_FIELDS): for lists, counts and addresses. The body is most of what `pages` reads. */
+  pageSummaries: (orgId: string, siteId: string, versionId: string) =>
+    listChain<PageSummary>(orgId, siteId, versionId, 'pages', v => paths.pages(orgId, siteId, v), { omit: PAGE_BODY_FIELDS }),
   deletePage: async (orgId: string, siteId: string, versionId: string, pageId: string): Promise<void> => {
     const literal = paths.page(orgId, siteId, pageId, versionId);
     const page = versionId === MAIN_VERSION_ID ? await getStore().getDoc<Page>(literal) : null;

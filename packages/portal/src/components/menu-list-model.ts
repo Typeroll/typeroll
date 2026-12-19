@@ -5,7 +5,7 @@
 
 import {
   applyTrailingSlash, contentPagePath, DEFAULT_CONTENT_TYPE, formatDisplayDate, localDate, resolveMenu, siteTimeZone, siteTaxonomies, taxonomyIndex,
-  type ContentType, type Menu, type MenuPage, type Page, type ResolvedMenuItem, type SiteSettings, type SiteTaxonomy, type TaxonomyIndex, type TrailingSlashPolicy,
+  type ContentType, type Menu, type MenuPage, type PageRecord, type ResolvedMenuItem, type SiteSettings, type SiteTaxonomy, type TaxonomyIndex, type TrailingSlashPolicy,
 } from '@typeroll/shared';
 import { countItems } from './menu-tree';
 
@@ -30,7 +30,7 @@ export function menuLocationLabel(location: string): string {
 }
 
 /** Routed pages as a menu sees them: page items link by id and take the page's current title and address. */
-export function menuPages(pages: Page[], definitions: ContentType[], trailingSlash: TrailingSlashPolicy | undefined): MenuPage[] {
+export function menuPages(pages: PageRecord[], definitions: ContentType[], trailingSlash: TrailingSlashPolicy | undefined): MenuPage[] {
   const types = new Map([[DEFAULT_CONTENT_TYPE.id, DEFAULT_CONTENT_TYPE], ...definitions.map((type) => [type.id, type] as const)]);
   return pages.flatMap((page) => {
     const type = types.get(page.content_type ?? 'page');

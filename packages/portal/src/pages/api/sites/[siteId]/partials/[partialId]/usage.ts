@@ -19,7 +19,7 @@ export const GET: APIRoute = async ({ cookies, params, locals }) => {
   if (!partialId) return json({ error: 'Missing partialId' }, 400);
 
   if (partialId === 'header' || partialId === 'footer') {
-    const pages = await vstore.pages(owner_org_id, site.id, versionId);
+    const pages = await vstore.pageSummaries(owner_org_id, site.id, versionId);
     return json({
       partial_id: partialId,
       auto_injected: true,

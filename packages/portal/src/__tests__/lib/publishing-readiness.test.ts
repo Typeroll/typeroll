@@ -138,6 +138,21 @@ it('blocks queue admissions but allows an accepted publication continuation to u
   await expect(queue.enqueue({ ...args, dispatchKey: 'b'.repeat(16) })).rejects.toMatchObject({ code: 'publishing_setup_required' });
 });
 
+it('reads the saved content once when the caller already does, and only then trusts it', async () => {
+  const store = getStore();
+  const lists = vi.spyOn(store, 'listDocs');
+  const pageReads = () => lists.mock.calls.filter(([path]) => path === paths.pages('org', 'site', 'main')).length;
+  expect((await publishingReadiness('org', 'site', 'main', { contentRead: Promise.resolve(true) })).ready).toBe(true);
+  expect((await publishingReadiness('org', 'site', 'main', { checkContent: false })).ready).toBe(true);
+  expect(pageReads()).toBe(0);
+  await store.setDoc(`${paths.pages('org', 'site', 'main')}/broken`, { content_mode: 'blocks', status: 'published', blocks: [{ type: 'core/prose', data: {} }] });
+  for (const read of [async () => false, async () => { throw new Error('comparison failed'); }, undefined]) {
+    const contentRead = read?.();
+    expect((await publishingReadiness('org', 'site', 'main', { contentRead })).required).toEqual([expect.objectContaining({ code: 'content_export_invalid' })]);
+  }
+  lists.mockRestore();
+});
+
 it('blocks invalid IDs and unknown block exports before a job is created', async () => {
   const store = getStore();
   const pagePath = `${paths.pages('org', 'site', 'main')}/broken`;

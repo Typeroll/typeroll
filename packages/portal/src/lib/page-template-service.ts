@@ -65,7 +65,7 @@ export async function savePageTemplate(ctx: ContentTypeContext, id: string, inpu
   if ('issue' in media) throw new ContentTypeError(media.issue.message, media.issue.status);
   next.blocks = ensureBlockIds(media.value);
   if (existing && next.applies_to !== existing.applies_to) {
-    const [pages, types] = await Promise.all([vstore.pages(ctx.orgId, ctx.siteId, ctx.versionId), vstore.contentTypes(ctx.orgId, ctx.siteId, ctx.versionId)]);
+    const [pages, types] = await Promise.all([vstore.pageSummaries(ctx.orgId, ctx.siteId, ctx.versionId), vstore.contentTypes(ctx.orgId, ctx.siteId, ctx.versionId)]);
     const usedTypes = new Set([...pages.filter(page => page.template === id).map(page => page.content_type ?? 'page'), ...types.filter(type => type.template === id || type.allowed_templates?.includes(id)).map(type => type.id)]);
     if ([...usedTypes].some(type => !templateMatchesContentType(next, type))) throw new ContentTypeError('This template is still used by another content type. Reassign it first.', 409);
   }
@@ -91,7 +91,7 @@ async function templateRestriction(ctx: ContentTypeContext, value: unknown): Pro
 
 export async function removePageTemplate(ctx: ContentTypeContext, id: string): Promise<void> {
   await lockedTemplateCheck(ctx);
-  const [pages, types] = await Promise.all([vstore.pages(ctx.orgId, ctx.siteId, ctx.versionId), vstore.contentTypes(ctx.orgId, ctx.siteId, ctx.versionId)]);
+  const [pages, types] = await Promise.all([vstore.pageSummaries(ctx.orgId, ctx.siteId, ctx.versionId), vstore.contentTypes(ctx.orgId, ctx.siteId, ctx.versionId)]);
   if (pages.some(page => page.template === id) || types.some(type => type.template === id || type.allowed_templates?.includes(id))) throw new ContentTypeError('Choose another template for the pages and content types using this template first', 409);
   if (!await vstore.pageTemplate(ctx.orgId, ctx.siteId, ctx.versionId, id)) throw new ContentTypeError('Template not found', 404);
   await vstore.deletePageTemplate(ctx.orgId, ctx.siteId, ctx.versionId, id);

@@ -1,7 +1,7 @@
 // Where a page's address comes from and what a valid slug is. Pure, so the
 // portal's address form and the server check share one rule.
 
-import { contentPagePath, slugify, type ContentType, type Page } from '@typeroll/shared';
+import { contentPagePath, slugify, type ContentType, type Page, type PageRecord } from '@typeroll/shared';
 
 /** Where a page's public address comes from, which decides what the person can change. */
 export type PageAddressSource = 'home' | 'slug' | 'path' | 'fields' | 'none';
@@ -19,7 +19,7 @@ export const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const MARKER = 'typeroll-slug-marker';
 
-export function pageAddressInfo(page: Page, type: ContentType): PageAddressInfo {
+export function pageAddressInfo(page: PageRecord, type: ContentType): PageAddressInfo {
   const address = contentPagePath(page, type);
   if (address === null) return { address, source: 'none' };
   if (address === '/') return { address, source: 'home' };

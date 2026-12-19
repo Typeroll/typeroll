@@ -145,7 +145,7 @@ for (const height of [900, 640]) test(`the Publish menu keeps its deploy buttons
   await authenticatePersona(page, 'owner');
   await stubPublishingReady(page, SITE);
   await page.setViewportSize({ width: 1280, height });
-  const plan = page.waitForResponse(response => response.url().includes(`/api/sites/${SITE}/publication-plan`) && response.ok());
+  const plan = page.waitForResponse(response => response.url().includes(`/api/sites/${SITE}/changes-since-deploy?plan=1`) && response.ok());
   await gotoReady(page, `/app/sites/${SITE}/pages/home`);
   await page.getByRole('button', { name: 'Publish', exact: true }).click();
   await plan;

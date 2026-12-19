@@ -11,7 +11,7 @@ export const GET: APIRoute = async ({ request, cookies, params, locals }) => {
   if (!readCheck.ok) return readCheck.response;
   const { owner_org_id, site, versionId } = guard.value;
   const [pages, settings, definitions] = await Promise.all([
-    vstore.pages(owner_org_id, site.id, versionId),
+    vstore.pageSummaries(owner_org_id, site.id, versionId),
     vstore.settings(owner_org_id, site.id, versionId),
     vstore.contentTypes(owner_org_id, site.id, versionId),
   ]);

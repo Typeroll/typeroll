@@ -13,7 +13,7 @@ const canEdit = ctx.permission !== 'read';
 
 const [storedMenus, pages, settings, definitions] = await Promise.all([
   vstore.menus(orgId, siteId, versionId),
-  vstore.pages(orgId, siteId, versionId),
+  vstore.pageSummaries(orgId, siteId, versionId),
   vstore.settings(orgId, siteId, versionId),
   vstore.contentTypes(orgId, siteId, versionId),
 ]);

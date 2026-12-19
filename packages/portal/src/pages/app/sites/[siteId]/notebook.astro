@@ -33,7 +33,7 @@ const requestedNamespace = Astro.url.searchParams.get('namespace') ?? NOTEBOOK_N
 const active = readable.find(definition => definition.namespace === requestedNamespace && definition.type === requested) ?? definitions[0]!;
 const view = recordTypeView(active, permission);
 // Pages only for a kind that names one: to choose it in the form and to name it in the list.
-const pages = active.page_link === 'none' ? undefined : (await vstore.pages(orgId, siteId, versionId))
+const pages = active.page_link === 'none' ? undefined : (await vstore.pageSummaries(orgId, siteId, versionId))
   .map(page => ({ id: page.id, title: page.title, path: page.path || (page.slug ? `/${page.slug}` : '/') }))
   .sort((a, b) => a.title.localeCompare(b.title));
 

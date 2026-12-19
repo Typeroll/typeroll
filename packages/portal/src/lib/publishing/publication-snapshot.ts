@@ -50,7 +50,16 @@ import { ConnectionError } from './connections';
  */
 
 interface SnapshotContext { orgId: string; siteId: string; jobId: string }
-export interface SnapshotReference { snapshot_chunks: number; snapshot_digest: string; snapshot_format?: 1 | 2 }
+/**
+ * Where one root field lies in the stored text: `length` characters from `offset` in the first of its `chunks`
+ * chunks, with the digest of those chunks. Null when the value has no such field.
+ */
+export interface SnapshotFieldRange { chunk: number; chunks: number; offset: number; length: number; digest: string }
+export interface SnapshotReference {
+  snapshot_chunks: number; snapshot_digest: string; snapshot_format?: 1 | 2;
+  /** Fields that readSnapshotFields can read without the rest. Absent on snapshots from Core 0.3.143 and earlier. */
+  snapshot_fields?: Record<string, SnapshotFieldRange | null>;
+}
 
 const CHUNK_CHARACTERS = 120_000;
 /** Format 1 and older references never have more chunks than this. */
@@ -77,18 +86,18 @@ export function snapshotChunkPath(args: SnapshotContext, reference: Pick<Snapsho
  */
 export const FORMAT_1_UP_TO_CHUNKS = 100;
 
-export async function saveSnapshot(args: SnapshotContext, value: unknown, options: { format?: 1 | 2 } = {}): Promise<SnapshotReference> {
+export async function saveSnapshot(args: SnapshotContext, value: unknown, options: { format?: 1 | 2; fields?: readonly string[] } = {}): Promise<SnapshotReference> {
   const shared = sharedArrays(value);
   // First pass: hash every chunk to learn the content address and the size
   // before anything is written. Only the chunk digests are kept.
-  const chunkDigests: string[] = [];
-  for (const chunk of snapshotChunks(value, shared)) chunkDigests.push(chunkDigest(chunk));
-  if (options.format === 1 || (options.format === undefined && chunkDigests.length <= FORMAT_1_UP_TO_CHUNKS)) return saveSnapshotV1(args, value);
+  const chunkDigests: string[] = [], chunkLengths: number[] = [], fields = new FieldOffsets(options.fields);
+  for (const chunk of snapshotChunks(value, shared, fields)) { chunkDigests.push(chunkDigest(chunk)); chunkLengths.push(chunk.length); }
+  if (options.format === 1 || (options.format === undefined && chunkDigests.length <= FORMAT_1_UP_TO_CHUNKS)) return saveSnapshotV1(args, value, options.fields);
   if (chunkDigests.length > SNAPSHOT_CHUNK_LIMIT) {
     throw new ConnectionError('The publication is too large to freeze. Reduce generated content or media before publishing.', 413, 'publication_snapshot_too_large',
       { snapshot_chunks: chunkDigests.length, limit_chunks: SNAPSHOT_CHUNK_LIMIT, chunk_characters: CHUNK_CHARACTERS });
   }
-  const reference: SnapshotReference = { snapshot_chunks: chunkDigests.length, snapshot_digest: snapshotDigestOf(chunkDigests), snapshot_format: 2 };
+  const reference: SnapshotReference = { snapshot_chunks: chunkDigests.length, snapshot_digest: snapshotDigestOf(chunkDigests), snapshot_format: 2, ...fields.index(chunkDigests, chunkLengths) };
   // Second pass: serialize again and write a few chunks at a time. A chunk that
   // differs from the first pass means the value changed while it was saved.
   const write = async ({ index, data }: { index: number; data: string }) => {
@@ -110,11 +119,11 @@ export async function saveSnapshot(args: SnapshotContext, value: unknown, option
 }
 
 /** Format 1, exactly as Core 0.3.133 and earlier write it. */
-async function saveSnapshotV1(args: SnapshotContext, value: unknown): Promise<SnapshotReference> {
+async function saveSnapshotV1(args: SnapshotContext, value: unknown, names?: readonly string[]): Promise<SnapshotReference> {
   const serialized = JSON.stringify(value);
   const chunks = Math.ceil(serialized.length / CHUNK_CHARACTERS);
   if (chunks > LEGACY_SNAPSHOT_CHUNK_LIMIT) throw new ConnectionError('The publication is too large. Reduce generated content before publishing.', 413);
-  const reference: SnapshotReference = { snapshot_chunks: chunks, snapshot_digest: digest(serialized), snapshot_format: 1 };
+  const reference: SnapshotReference = { snapshot_chunks: chunks, snapshot_digest: digest(serialized), snapshot_format: 1, ...formatOneFields(value, serialized, names) };
   await mapPublicationParts(Array.from({ length: chunks }, (_, i) => i), async i => {
     const path = snapshotChunkPath(args, reference, i), data = serialized.slice(i * CHUNK_CHARACTERS, (i + 1) * CHUNK_CHARACTERS);
     if (!await getStore().createDocIfMissing(path, { data })) {
@@ -144,6 +153,91 @@ export async function readSnapshot(args: SnapshotContext, publication: SnapshotR
   const serialized = parts.join('');
   parts.length = 0;
   return JSON.parse(serialized);
+}
+
+/**
+ * Only the named root fields of a snapshot, verified against the digests recorded when it was saved. Null when the
+ * snapshot does not record where they are: read the whole snapshot then.
+ */
+export async function readSnapshotFields(args: SnapshotContext, publication: SnapshotReference, names: readonly string[]): Promise<Record<string, any> | null> {
+  const index = publication.snapshot_fields, format = publication.snapshot_format;
+  if (!index || (format !== 1 && format !== 2) || names.some(name => !Object.hasOwn(index, name))) return null;
+  const ranges = names.flatMap(name => index[name] ? [{ name, range: index[name] }] : []);
+  for (const { range } of ranges) {
+    if (![range.chunk, range.chunks, range.offset, range.length].every(Number.isSafeInteger) || range.chunk < 0 || range.chunks < 1 || range.offset < 0 || range.length < 1
+      || range.chunk + range.chunks > publication.snapshot_chunks || publication.snapshot_chunks > snapshotChunkLimit(publication)) throw integrityError();
+  }
+  const indexes = [...new Set(ranges.flatMap(({ range }) => Array.from({ length: range.chunks }, (_, i) => range.chunk + i)))];
+  const chunks = new Map(await mapPublicationParts(indexes, async i => {
+    const chunk = await getStore().getDoc<{ data: string }>(snapshotChunkPath(args, publication, i));
+    if (typeof chunk?.data !== 'string') throw new ConnectionError('Frozen publication is incomplete', 409, 'publication_snapshot_incomplete');
+    return [i, chunk.data] as const;
+  }));
+  const fields: Record<string, any> = {};
+  for (const { name, range } of ranges) {
+    const parts = Array.from({ length: range.chunks }, (_, i) => chunks.get(range.chunk + i)!);
+    if (snapshotDigestOf(parts.map(chunkDigest)) !== range.digest) throw integrityError();
+    const text = parts.join('').slice(range.offset, range.offset + range.length);
+    try { define(fields, name, format === 1 ? JSON.parse(text) : decodeField(name, text)); } catch { throw integrityError(); }
+  }
+  return fields;
+}
+
+/** Records where the wanted root fields start and end while a snapshot is written. */
+class FieldOffsets {
+  private readonly found = new Map<string, { start: number; end: number }>();
+  private open: string | null = null;
+  constructor(private readonly names: readonly string[] = []) {}
+  /** The next root field starts at `offset`, which also ends the one before it. */
+  begin(name: string | null, offset: number) {
+    const range = this.open === null ? undefined : this.found.get(this.open);
+    if (range) range.end = offset;
+    this.open = name !== null && this.names.includes(name) ? name : null;
+    if (this.open !== null) this.found.set(this.open, { start: offset, end: offset });
+  }
+  index(chunkDigests: string[], chunkLengths: number[]): Pick<SnapshotReference, 'snapshot_fields'> {
+    if (!this.names.length) return {};
+    const locate = ({ start, end }: { start: number; end: number }): SnapshotFieldRange => {
+      let first = 0, before = 0;
+      while (before + chunkLengths[first]! <= start) before += chunkLengths[first++]!;
+      let last = first, reach = before + chunkLengths[first]!;
+      while (reach < end) reach += chunkLengths[++last]!;
+      return { chunk: first, chunks: last - first + 1, offset: start - before, length: end - start, digest: snapshotDigestOf(chunkDigests.slice(first, last + 1)) };
+    };
+    return { snapshot_fields: Object.fromEntries(this.names.map(name => {
+      const range = this.found.get(name);
+      return [name, range && range.end > range.start ? locate(range) : null];
+    })) };
+  }
+}
+
+/** The same index for format 1, whose text is `JSON.stringify(value)` cut at a fixed length. */
+function formatOneFields(value: unknown, serialized: string, names?: readonly string[]): Pick<SnapshotReference, 'snapshot_fields'> {
+  if (!names?.length || !isPlainObject(value)) return {};
+  const fields = new FieldOffsets(names);
+  let offset = 1;
+  for (const name of Object.keys(value)) {
+    const text = JSON.stringify(value[name]);
+    if (text === undefined) continue;
+    const start = offset + (offset > 1 ? 1 : 0) + JSON.stringify(name).length + 1;
+    fields.begin(name, start);
+    offset = start + text.length;
+    fields.begin(null, offset);
+  }
+  if (offset + 1 !== serialized.length) return {};
+  const chunks = Array.from({ length: Math.ceil(serialized.length / CHUNK_CHARACTERS) }, (_, i) => serialized.slice(i * CHUNK_CHARACTERS, (i + 1) * CHUNK_CHARACTERS));
+  return fields.index(chunks.map(chunkDigest), chunks.map(chunk => chunk.length));
+}
+
+/** The value of one root field from its own format 2 records. */
+function decodeField(name: string, text: string) {
+  const decoder = new SnapshotDecoder();
+  decoder.push(`${HEADER}\n["o",null]\n`);
+  decoder.push(text);
+  decoder.push('["e"]\n');
+  const root = decoder.finish() as Record<string, unknown>;
+  if (Object.keys(root).length !== 1 || !Object.hasOwn(root, name)) throw new Error('Unexpected snapshot field');
+  return root[name];
 }
 
 async function readSnapshotV2(args: SnapshotContext, publication: SnapshotReference) {
@@ -224,19 +318,21 @@ function sharedArrays(value: unknown): Map<string, string[]> {
 }
 const pathKey = (path: string[]) => JSON.stringify(path);
 
-function* snapshotLines(value: unknown, shared: Map<string, string[]>): Generator<string> {
+/** `beginField` is called before the records of each root field, and with null after the last one. */
+function* snapshotLines(value: unknown, shared: Map<string, string[]>, beginField: (name: string | null) => void): Generator<string> {
   yield HEADER;
-  if (isPlainObject(value)) { yield* objectLines(value, 'null', [], shared); return; }
+  if (isPlainObject(value)) { yield* objectLines(value, 'null', [], shared, beginField); return; }
   const text = JSON.stringify(value);
   if (text === undefined) throw new TypeError('A frozen publication must be JSON');
   yield `["v",null,${text}]`;
 }
 
-function* objectLines(object: Record<string, unknown>, key: string, path: string[], shared: Map<string, string[]>): Generator<string> {
+function* objectLines(object: Record<string, unknown>, key: string, path: string[], shared: Map<string, string[]>, beginField?: (name: string | null) => void): Generator<string> {
   yield `["o",${key}]`;
   for (const name of Object.keys(object)) {
     const member = object[name], memberPath = [...path, name], memberKey = JSON.stringify(name);
     const target = shared.get(pathKey(memberPath));
+    beginField?.(name);
     if (target) yield `["r",${memberKey},${JSON.stringify(target)}]`;
     else if (memberPath.length <= 1 && isPlainObject(member)) yield* objectLines(member, memberKey, memberPath, shared);
     else if (memberPath.length <= 2 && isPlainArray(member)) {
@@ -248,14 +344,16 @@ function* objectLines(object: Record<string, unknown>, key: string, path: string
       if (text !== undefined) yield `["v",${memberKey},${text}]`;
     }
   }
+  beginField?.(null);
   yield '["e"]';
 }
 
 /** The record stream cut into chunks; a chunk never ends inside a surrogate pair. */
-function* snapshotChunks(value: unknown, shared: Map<string, string[]>): Generator<string> {
-  let parts: string[] = [], length = 0;
-  for (const line of snapshotLines(value, shared)) {
+function* snapshotChunks(value: unknown, shared: Map<string, string[]>, fields?: FieldOffsets): Generator<string> {
+  let parts: string[] = [], length = 0, written = 0;
+  for (const line of snapshotLines(value, shared, name => fields?.begin(name, written))) {
     parts.push(line, '\n');
+    written += line.length + 1;
     length += line.length + 1;
     if (length < CHUNK_CHARACTERS) continue;
     const text = parts.join('');

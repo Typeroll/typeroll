@@ -6,7 +6,7 @@ const READY = { ready: true, mode: 'hosted', required: [] };
 
 test('a saved page offers Publish now and Make more changes', async ({ page }, info) => {
   // The fixture site has no publishing setup; the publication itself is not under test.
-  await page.route('**/api/sites/default/publishing', route => route.fulfill({ json: READY }));
+  await page.route('**/api/sites/default/publishing*', route => route.fulfill({ json: READY }));
   const deploys: unknown[] = [];
   await page.route('**/api/sites/default/deploy', async route => {
     if (route.request().method() !== 'POST') return route.continue();
@@ -58,7 +58,7 @@ test('a saved page offers Publish now and Make more changes', async ({ page }, i
 });
 
 test('a status change saves the unsaved edits with it', async ({ page }) => {
-  await page.route('**/api/sites/default/publishing', route => route.fulfill({ json: READY }));
+  await page.route('**/api/sites/default/publishing*', route => route.fulfill({ json: READY }));
   await page.goto('/app/sites/default/pages/home');
   await expect(page.getByLabel('Page title', { exact: true })).toBeVisible();
   await waitForHydration(page);
@@ -81,7 +81,7 @@ test('a status change saves the unsaved edits with it', async ({ page }) => {
 
 test('the notice fits a phone', async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 800 });
-  await page.route('**/api/sites/default/publishing', route => route.fulfill({ json: READY }));
+  await page.route('**/api/sites/default/publishing*', route => route.fulfill({ json: READY }));
   await page.goto('/app/sites/default/redirects?saved=1');
   const notice = page.getByRole('region', { name: 'Saved changes' });
   await expect(notice.getByRole('button', { name: 'Publish now' })).toBeEnabled();

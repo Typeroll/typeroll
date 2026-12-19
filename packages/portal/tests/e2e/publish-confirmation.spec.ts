@@ -9,7 +9,7 @@ const queued = { id: 'queued', status: 'running', phase: 'waiting for 1 other bu
 
 for (const [width, height] of [[390, 844], [1024, 768], [1280, 900]]) test(`the Overview deploy names the test address and shows the queue at ${width}px`, async ({ page }, info) => {
   page.on('dialog', dialog => { throw new Error(`unexpected browser dialog: ${dialog.message()}`); });
-  await page.route('**/api/sites/default/publishing', route => route.fulfill({ json: { ready: true, mode: 'customer_git', required: [],
+  await page.route('**/api/sites/default/publishing*', route => route.fulfill({ json: { ready: true, mode: 'customer_git', required: [],
     publication: { production: false, live_domains: [], targets: [TEST_ADDRESS] } } }));
   const posts: unknown[] = [];
   await page.route('**/api/sites/default/deploy', route => {
@@ -53,7 +53,7 @@ for (const [width, height] of [[390, 844], [1024, 768], [1280, 900]]) test(`the 
 });
 
 test('Escape closes the question without publishing', async ({ page }) => {
-  await page.route('**/api/sites/default/publishing', route => route.fulfill({ json: { ready: true, mode: 'customer_git', required: [], publication: { production: false, live_domains: [], targets: [TEST_ADDRESS] } } }));
+  await page.route('**/api/sites/default/publishing*', route => route.fulfill({ json: { ready: true, mode: 'customer_git', required: [], publication: { production: false, live_domains: [], targets: [TEST_ADDRESS] } } }));
   const posts: unknown[] = [];
   await page.route('**/api/sites/default/deploy', route => {
     if (route.request().method() === 'POST') posts.push(route.request().postDataJSON());

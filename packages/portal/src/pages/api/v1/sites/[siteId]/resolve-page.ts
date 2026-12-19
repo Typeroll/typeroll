@@ -27,7 +27,7 @@ export const GET: APIRoute = async ({ request, params }) => {
     return apiError('This URL belongs to a different site. Confirm a site switch and use select_site before searching there.', 409, ctx);
   }
   const [pages, types] = await Promise.all([
-    vstore.pages(ctx.orgId, ctx.siteId, ctx.versionId), vstore.contentTypes(ctx.orgId, ctx.siteId, ctx.versionId),
+    vstore.pageSummaries(ctx.orgId, ctx.siteId, ctx.versionId), vstore.contentTypes(ctx.orgId, ctx.siteId, ctx.versionId),
   ]);
   const matches = pages.flatMap(page => {
     const type = types.find(type => type.id === (page.content_type || 'page')) || (page.content_type && page.content_type !== 'page' ? null : DEFAULT_CONTENT_TYPE);

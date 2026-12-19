@@ -69,7 +69,7 @@ interface ChangesResponse {
   }>;
 }
 
-/** What blocks or slows the next publication (GET /api/sites/{id}/publication-plan). */
+/** What blocks or slows the next publication (`plan` in GET /api/sites/{id}/changes-since-deploy?plan=1). */
 interface PlanResponse {
   verdict: 'ready' | 'ready_with_notes' | 'blocked';
   blockers: Array<{ code: string; message: string }>;
@@ -366,16 +366,18 @@ export default function PublishMenu({
     const controller = new AbortController();
     setChangesLoading(true);
     setChangesError(null);
-    fetch(`/api/sites/${siteId}/changes-since-deploy`, { cache: 'no-store', signal: controller.signal })
-      .then(async response => { const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Content comparison is unavailable.'); return data; })
+    // One request: the changes and the plan rest on the same comparison of the whole site.
+    fetch(`/api/sites/${siteId}/changes-since-deploy?plan=1`, { cache: 'no-store', signal: controller.signal })
+      .then(async response => {
+        const data = await response.json();
+        // Best effort: without the plan the menu works as before.
+        if (!controller.signal.aborted) setPlan(Array.isArray(data?.plan?.blockers) && Array.isArray(data.plan.notes) ? data.plan as PlanResponse : null);
+        if (!response.ok) throw new Error(data.error || 'Content comparison is unavailable.');
+        return data;
+      })
       .then(data => { if (!controller.signal.aborted) setChanges(data); })
       .catch(error => { if (!controller.signal.aborted) { setChanges(null); setChangesError(error instanceof Error ? error.message : 'Content comparison is unavailable.'); } })
       .finally(() => { if (!controller.signal.aborted) setChangesLoading(false); });
-    // Best effort: without the plan the menu works as before.
-    fetch(`/api/sites/${siteId}/publication-plan`, { cache: 'no-store', signal: controller.signal })
-      .then(async response => { const data = response.ok ? await response.json() : null; return Array.isArray(data?.blockers) && Array.isArray(data?.notes) ? data as PlanResponse : null; })
-      .then(data => { if (!controller.signal.aborted) setPlan(data); })
-      .catch(() => { if (!controller.signal.aborted) setPlan(null); });
     return () => controller.abort();
   }, [open, siteId, docUpdatedAt, hasUnsaved]);
 
@@ -401,6 +403,8 @@ export default function PublishMenu({
     }
   }
 
+  // The plan names what is wrong; setup is shown without reading the content.
+  const contentInvalid = plan?.blockers.some(item => item.code === 'content_export_invalid') === true;
   const deployState = deployButtonState({ job, changes, lastDeployedAt, ranHere: ranHere.current });
   // After a refused retry the one action left is a normal publication.
   const deployLabel = retrying.refusal ? 'Publish again' : deployState.label;
@@ -625,7 +629,7 @@ export default function PublishMenu({
               <button
                 type="button"
                 className="pmenu__btn pmenu__btn--primary"
-                disabled={busy || deployState.done || publishingSetup?.ready !== true}
+                disabled={busy || deployState.done || publishingSetup?.ready !== true || contentInvalid}
                 title={deployState.done ? 'The live site has your saved content' : undefined}
                 onClick={(event) => void deploy(event.currentTarget)}
               >

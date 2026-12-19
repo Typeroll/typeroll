@@ -22,6 +22,16 @@ export interface Filter {
   value: unknown;
 }
 
+export interface ListOptions {
+  filters?: Filter[];
+  limit?: number;
+  startAfterId?: string;
+  /** The last documents by ID, newest first. */
+  newest?: boolean;
+  /** Top-level fields left out of the result, so a list need not read and send large content. Filters may still use them. */
+  omit?: readonly string[];
+}
+
 export interface StoredDoc { path: string; id: string; data: Record<string, any>; revision: number }
 /** `revision: null` requires the document to be absent. */
 export interface Precondition { path: string; revision: number | null }
@@ -170,7 +180,7 @@ export class SqlDocumentEngine {
   }
 
   /** Documents of one collection in id order (`newest`: the reverse); filters use Firestore semantics. */
-  list(collection: string, options?: { filters?: Filter[]; limit?: number; startAfterId?: string; newest?: boolean } | null): StoredDoc[] {
+  list(collection: string, options?: ListOptions | null): StoredDoc[] {
     assertCollectionPath(collection);
     const opts = options ?? {};
     // Equality and `in` filters on plain top-level fields narrow the scan in
@@ -186,11 +196,19 @@ export class SqlDocumentEngine {
       params.push(...pushed.params);
     }
     const limit = exact && opts.limit ? ` LIMIT ${Math.max(1, Math.floor(opts.limit))}` : '';
-    const rows = this.sql.exec<Row>(`SELECT path, id, data, revision FROM documents WHERE ${where.join(' AND ')} ORDER BY id${opts.newest ? ' DESC' : ''}${limit}`, ...params);
+    const omit = opts.omit ?? [];
+    const unknown = omit.find(field => !SQL_FIELD.test(field));
+    if (unknown !== undefined) throw new Error(`Invalid field name: ${unknown}`);
+    // A field that a filter checks on the parsed document is removed after that check.
+    const removed = omit.filter(field => !opts.filters?.some(filter => filter.field === field));
+    const data = removed.length ? `json_remove(data, ${removed.map(field => `'$.${field}'`).join(', ')}) AS data` : 'data';
+    const rows = this.sql.exec<Row>(`SELECT path, id, ${data}, revision FROM documents WHERE ${where.join(' AND ')} ORDER BY id${opts.newest ? ' DESC' : ''}${limit}`, ...params);
     const result: StoredDoc[] = [];
     for (const row of rows) {
       const doc = toDoc(row);
-      if ((opts.filters ?? []).every(filter => matchesFilter(doc.data, filter))) result.push(doc);
+      if (!(opts.filters ?? []).every(filter => matchesFilter(doc.data, filter))) continue;
+      if (removed.length < omit.length) for (const field of omit) delete doc.data[field];
+      result.push(doc);
       if (opts.limit && result.length >= opts.limit) break;
     }
     return result;

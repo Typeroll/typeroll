@@ -6,7 +6,7 @@
 // completion without awaiting I/O, so the object's input gate keeps a commit's
 // preconditions and writes atomic with respect to other requests.
 
-import { SqlDocumentEngine, type CommitResult, type Filter, type Precondition, type StoredDoc, type SqlDriver, type Write } from './sql-engine';
+import { SqlDocumentEngine, type CommitResult, type ListOptions, type Precondition, type StoredDoc, type SqlDriver, type Write } from './sql-engine';
 import type { StoreTransport } from './sql-store';
 
 /** The parts of DurableObjectStorage the engine uses (declared here to keep this module runtime-neutral). */
@@ -26,7 +26,7 @@ export function durableObjectDriver(storage: DurableSqlStorage): SqlDriver {
 export interface DocumentStoreRpc {
   get(path: string): StoredDoc | null;
   getMany(paths: string[]): Array<StoredDoc | null>;
-  list(collection: string, opts?: { filters?: Filter[]; limit?: number; startAfterId?: string; newest?: boolean }): StoredDoc[];
+  list(collection: string, opts?: ListOptions): StoredDoc[];
   listVersioned(collection: string, opts: Parameters<DocumentStoreRpc['list']>[1], known?: string): ReturnType<SqlDocumentEngine['listVersioned']>;
   commit(preconditions: Precondition[], writes: Write[]): CommitResult;
   deleteTree(path: string): number;

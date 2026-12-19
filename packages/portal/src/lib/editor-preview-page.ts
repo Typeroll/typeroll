@@ -3,7 +3,7 @@
 // editor previews one real page that shows the edited tree, through the same
 // editor preview route the page editor uses.
 
-import type { Page } from '@typeroll/shared';
+import type { PageRecord } from '@typeroll/shared';
 import { getBlockUsage } from './partials-usage';
 import { pageAddress, pageContentType } from './page-fields';
 import { pagePreviewUrl } from './site-urls';
@@ -18,7 +18,7 @@ export interface EditorPreviewPage {
 }
 
 type Ctx = { orgId: string; siteId: string; versionId: string };
-type Candidate = { page: Pick<Page, 'id' | 'title' | 'status'>; path: string };
+type Candidate = { page: Pick<PageRecord, 'id' | 'title' | 'status'>; path: string };
 
 /**
  * The page to preview: the home page first, then published pages, then the
@@ -31,9 +31,9 @@ export function pickPreviewCandidate<T extends Candidate>(candidates: T[]): T | 
     || a.page.id.localeCompare(b.page.id))[0] ?? null;
 }
 
-async function previewPageWhere(ctx: Ctx, accepts: (page: Page) => boolean | Promise<boolean>): Promise<EditorPreviewPage | null> {
-  const candidates: Array<Candidate & { full: Page }> = [];
-  for (const page of await vstore.pages(ctx.orgId, ctx.siteId, ctx.versionId)) {
+async function previewPageWhere(ctx: Ctx, accepts: (page: PageRecord) => boolean | Promise<boolean>): Promise<EditorPreviewPage | null> {
+  const candidates: Array<Candidate & { full: PageRecord }> = [];
+  for (const page of await vstore.pageSummaries(ctx.orgId, ctx.siteId, ctx.versionId)) {
     if (!await accepts(page)) continue;
     // Records without their own page have no address to preview.
     const address = await pageAddress(ctx, page);
@@ -60,7 +60,7 @@ export async function templatePreviewPage(ctx: Ctx, templateId: string): Promise
   return previewPageWhere(ctx, async page => await effectiveTemplate(ctx, page) === templateId);
 }
 
-async function effectiveTemplate(ctx: Ctx, page: Page): Promise<string | null> {
+async function effectiveTemplate(ctx: Ctx, page: PageRecord): Promise<string | null> {
   if (page.template) return page.template;
   return (await pageContentType(ctx, page))?.template ?? null;
 }
