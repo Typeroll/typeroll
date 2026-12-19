@@ -96,6 +96,8 @@ const pathname = Astro.url.pathname;
 const activePermission: SharePermission = activeContext?.permission ?? 'admin';
 const activeAccess = activeContext?.access ?? 'organization';
 const activeSiteMember = activeAccess === 'site_member';
+// Who may see and invite the people of this Site: its own Organization's owners and administrators.
+const canManageSitePeople = activeAccess === 'organization' && canManageOrganizationPeople;
 
 if (serviceAccess && !serviceAccess.can_read && siteId) {
   return Astro.redirect(activeSiteMember ? '/app' : `/app/settings/access?site=${encodeURIComponent(siteId)}`);
@@ -189,10 +191,11 @@ const siteNavigation: SidebarGroup[] = siteId ? [
   ] },
   { id: 'website', label: 'Website', links: [
     siteLink('/settings', 'Site settings', 'Settings', {
-      active: !onPublishingSection && isActive(settingsPath) && !isActive(`${settingsPath}/extensions`),
+      active: !onPublishingSection && isActive(settingsPath) && !isActive(`${settingsPath}/extensions`) && !(canManageSitePeople && isActive(`${settingsPath}/people`)),
       settingsNav: 'settings',
     }),
     siteLink('/settings?section=publishing', 'Publishing', 'Globe', { active: onPublishingSection, settingsNav: 'publishing' }),
+    ...(canManageSitePeople ? [siteLink('/settings/people', 'People', 'Users')] : []),
     // Everyone with access to the Site reads the notebook, viewers too.
     siteLink('/notebook', 'Notebook', 'NotebookPen'),
     siteLink('/redirects', 'Redirects', 'ArrowRightLeft'),
