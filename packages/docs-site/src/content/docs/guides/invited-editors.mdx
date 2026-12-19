@@ -1,0 +1,241 @@
+---
+title: Guide for invited editors
+description: For people invited to edit a website in Typeroll. Edit in the browser or with your own AI assistant, review with a preview link, save, work on a branch and publish.
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+Someone invited you to work on a website in Typeroll. This guide covers what
+you need to change text and images, check the result and get it published. You
+do not need to install anything or know how to code.
+
+## The short version
+
+A change passes three stages. Visitors see only the last one.
+
+| Stage         | What it means                                                 | Who sees it                                            |
+| ------------- | ------------------------------------------------------------- | ------------------------------------------------------ |
+| **Unsaved**   | Your draft. Typeroll keeps it while you work                  | People who edit the site, or have a link that shows it |
+| **Saved**     | Part of the website's content, ready for the next publication | People who edit the site, or have a preview link       |
+| **Published** | On the live website                                           | Everyone                                               |
+
+You can work in two ways, and switch between them whenever you like:
+
+- **In the editor**, in your browser.
+- **With your AI assistant**, such as ChatGPT or Claude, by describing what you
+  want changed.
+
+Both work on the same content. A draft your assistant made is waiting in the
+editor, and the other way around.
+
+## Get started
+
+<Steps>
+
+1. Open the link in your invitation email. Create an account with the address
+   the invitation was sent to, or sign in if you already have one, and accept.
+
+2. Open your website in Typeroll. Next time, sign in at the portal's address;
+   on Typeroll Cloud that is [app.typeroll.com](https://app.typeroll.com).
+
+3. Select **Pages** in the menu to see what the website contains. On a phone,
+   open the menu first.
+
+</Steps>
+
+You see only the websites you were invited to.
+
+## Edit in the browser
+
+<Steps>
+
+1. Open **Pages** and select a page. The page is shown as visitors will see it.
+
+2. Select the part you want to change. Its fields appear beside the page. On a
+   phone, switch between **Blocks**, **Preview** and **Edit block**. You can
+   also double-click a heading or button text and write directly on the page.
+
+3. To replace an image, select it and choose another from the media library, or
+   upload a new one. Use the original photo: Typeroll makes the smaller sizes.
+
+4. To add something, open **Add** and select a block, such as a text, an image
+   or a button. Reorder blocks by dragging them under **Structure**.
+
+5. Select **Save changes** when you are satisfied.
+
+</Steps>
+
+Undo with `Ctrl+Z`, or `⌘Z` on a Mac. To throw away everything since the last
+save, open **Publish** and select **Discard**.
+
+<Aside type="caution" title="Some parts appear on many pages">
+  The header, footer, menus, global blocks and page templates are shared. A
+  change to one of them shows on every page that uses it.
+</Aside>
+
+Read more in [The Editor](../the-editor/) and
+[Images and media for editors](../media-for-editors/).
+
+## Edit with your AI assistant
+
+Your assistant connects to Typeroll through MCP, a standard that lets AI
+assistants use other services. It signs in as you, so it reaches the same
+websites as you and can do no more than you can.
+
+### Connect it once
+
+<Steps>
+
+1. In Typeroll, open **Account → AI connections** and choose your assistant.
+
+2. Follow its steps. [Setup by client](../../getting-started/connect-your-agent/)
+   shows them for each assistant. [ChatGPT](../../getting-started/connect-your-agent/#chatgpt)
+   must be connected in a web browser, not in its mobile app.
+
+3. Sign in to Typeroll when asked and select **Allow access**.
+
+</Steps>
+
+If your assistant has no option to add a custom connection, your plan or
+workplace may not allow it. You can still do everything in the editor.
+
+### Ask for a change
+
+In ChatGPT, start a new conversation, type `@` and choose Typeroll. Say which
+website you mean and what you want:
+
+> Show me the websites I can edit.
+
+> On Example Site, shorten the introduction on the contact page and change the
+> opening hours to 9–17.
+
+> Create a news article from this text. Keep it as a draft.
+
+Ask for one thing at a time when you are new to it. The assistant prepares a
+draft, and nothing changes on the live website.
+
+### Review it with a preview link
+
+Ask for the link in the same conversation, instead of looking for the change in
+the portal:
+
+> Give me a preview link that includes the unsaved changes.
+
+Open the link and look at the page, on your phone too. Ask for adjustments until
+it is right, and reload the link to see them. Then decide:
+
+- **Keep it:** "Save the changes."
+- **Throw it away:** "Discard the unsaved changes."
+- **Save it and put it on the live website:** "Save and publish."
+
+## Preview links
+
+A preview link shows pages before they are published. The person who opens it
+does not need an account.
+
+| Where you get it                                  | What it shows                                           | How long it works |
+| ------------------------------------------------- | ------------------------------------------------------- | ----------------- |
+| Your AI assistant                                 | Saved changes, and unsaved ones **if you ask for them** | Up to 24 hours    |
+| **Share a preview** on the website's **Overview** | Saved changes                                           | 4 hours           |
+
+- Links inside the preview work, so the whole website can be browsed.
+- Forms can be tried. Nothing is sent.
+- Anyone who has the link can open it. Send it only to people who should see
+  unpublished content.
+- When a link has expired, create a new one.
+
+**Preview site** on the Overview opens the same kind of preview for yourself,
+while you are signed in.
+
+## Save
+
+Saving keeps your change as part of the website's content. It does **not** put
+it on the live website.
+
+- **In the editor:** select **Save changes**, or press `Ctrl+S` (`⌘S` on a Mac).
+- **With your assistant:** say "Save the changes."
+
+If you leave without saving, your draft is kept. The next time you open the page
+you choose between **Continue autosaved draft** and **Discard draft and open
+saved version**. The draft belongs to the page and not to you, so a colleague
+who opens the page finds it too.
+
+Earlier saved versions of a page are kept as well. Ask your assistant to "show
+earlier versions of this page" and to bring one back.
+
+## Publish
+
+Publishing updates the live website with what has been saved. You need
+permission to publish. Without it, save your work and tell the person who
+invited you that it is ready.
+
+<Steps>
+
+1. Save your changes. Unsaved changes are never published.
+
+2. Check the page's status under **Publish**. Only **Published** and
+   **Unlisted** pages go live. **Draft** and **In review** do not. Choosing
+   **Published** decides what the next publication includes; it does not
+   publish by itself.
+
+3. Select **Publish now** in the message that appears after you save, or ask
+   your assistant to "publish the website."
+
+4. Wait for the confirmation. It can take a few minutes, and you can keep
+   working meanwhile. Then open the live page and check it.
+
+</Steps>
+
+<Aside type="caution" title="A publication covers the whole website">
+  It includes every saved change, also what colleagues have saved. If you are
+  not sure what is waiting, open **Publish** and read the list of changes, or
+  ask your assistant what would be published.
+</Aside>
+
+## Branches: prepare something bigger
+
+A **branch** is a separate copy of the website to work in. Use one for a new
+section, a campaign or a redesign that should go live all at once, while
+everyday changes continue on **Main**, the version visitors see.
+
+<Steps>
+
+1. Ask an administrator of the website to create the branch. Editors work on
+   branches but do not create or merge them.
+
+2. Choose the branch under **Version** at the top of the menu. With an
+   assistant, name it: "Work on the branch Spring campaign."
+
+3. Edit, save and share preview links as usual. The links show the branch.
+
+4. When it is ready, ask the administrator to merge it into Main. The changes
+   reach visitors when Main is published after that.
+
+</Steps>
+
+<Aside type="tip" title="Check the version before you start">
+  **Version** keeps your last choice. If a change seems to be missing, you may
+  be looking at another version than the one you edited.
+</Aside>
+
+For a small change you do not need a branch. An unsaved draft and a preview link
+are enough.
+
+## If something looks wrong
+
+| What you see                           | What to do                                                                                                                                   |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| The live website has not changed       | Check that the change is saved, that the page's status is **Published** and that a publication has finished                                  |
+| The preview does not show your change  | Save it, or ask your assistant for a link that includes the unsaved changes                                                                  |
+| A preview link no longer works         | It has expired. Create a new one                                                                                                             |
+| **Publish now** is missing             | You may not have permission to publish. Ask the person who invited you                                                                       |
+| You published a mistake                | Correct it, or bring back an earlier version of the page, then save and publish again                                                        |
+| Your assistant cannot find the website | Ask it to list the websites you can edit. If yours is missing, check that you approved the connection with the account you were invited with |
+
+## Read more
+
+- [The Editor](../the-editor/): everything in the visual editor
+- [Drafts and saving](../../tools/drafts-and-saving/): what is drafted and what applies at once
+- [Work with your usual AI assistant](../ai-connections/): access, privacy and disconnecting
+- [Versions and branches](../../tools/versions/): reviewing and merging, for administrators
+- [Teams and roles](../teams-and-roles/): what each role may do

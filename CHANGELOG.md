@@ -5,6 +5,7 @@
 A sign-in that was interrupted no longer ends in an error with an external access provider. Without a provider nothing changes, and published Sites render byte for byte as before:
 
 - Someone who opened Typeroll, left the provider's page and came back another way within a minute, typically from an invitation after creating their account there, was told that signing in did not complete and to check their cookies, although nothing had failed. The sign-in page now starts the sign-in again. It shows that error only after three attempts in a row without a session, so a provider that signs in silently still cannot loop the browser.
+- The documentation has a guide for invited editors: editing in the browser or with an AI assistant, preview links, saving, branches and publishing.
 
 ## 0.3.140
 

@@ -63,6 +63,7 @@ export default defineConfig({
         {
           label: 'Visual editor',
           items: [
+            { label: 'Guide for invited editors', slug: 'guides/invited-editors' },
             { label: 'Edit pages', slug: 'guides/the-editor' },
             { label: 'Drafts, saving and review', slug: 'tools/drafts-and-saving' },
             { label: 'Versions and branches', slug: 'tools/versions' },
