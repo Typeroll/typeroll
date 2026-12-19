@@ -20,6 +20,7 @@
 //
 // Imports nothing that imports lib/identity/portal-auth.ts, which uses this module.
 
+import { ACCESS_SIGN_IN_REQUIRED } from '../access-provider/errors';
 import { oauthErrorMessage } from '../auth-errors';
 import { safeReturnPath } from '../return-path';
 
@@ -123,8 +124,11 @@ export function signInAttemptCookie(secure: boolean): string {
 export type ProviderOnlyLogin =
   /** Continue straight to the provider (`signUp`: its sign-up page, with OIDC_SIGNIN_SIGNUP on). */
   | { kind: 'start'; signUp: boolean }
-  /** A provider sign-in that failed: the message and a "Try again" link, never a password field. */
-  | { kind: 'error'; message: string }
+  /**
+   * A provider sign-in that failed, or a session the provider cannot check: the message and a link that starts
+   * the sign-in, never a password field. `action` is the link's text: nothing has been tried yet for the latter.
+   */
+  | { kind: 'error'; message: string; action: string }
   /** Just signed out: continuing would sign the person in again at the provider at once. */
   | { kind: 'signed_out' }
   /** No sign-in at all (misconfigured). */
@@ -138,7 +142,10 @@ export function providerOnlyLogin(mode: SignInMode, params: URLSearchParams, { a
   if (mode.kind === 'standard') return null;
   if (mode.kind === 'misconfigured') return { kind: 'unavailable', message: mode.message };
   const error = params.get('error') ?? (attemptPending && params.get('signed_out') !== '1' ? SIGN_IN_NOT_COMPLETED : null);
-  if (error) return { kind: 'error', message: oauthErrorMessage(error, { provider: mode.name, passwordSignIn: false })! };
+  if (error === ACCESS_SIGN_IN_REQUIRED) {
+    return { kind: 'error', message: `You need to sign in with ${mode.name} to continue.`, action: `Continue with ${mode.name}` };
+  }
+  if (error) return { kind: 'error', message: oauthErrorMessage(error, { provider: mode.name, passwordSignIn: false })!, action: 'Try again' };
   if (params.get('signed_out') === '1') return { kind: 'signed_out' };
   return { kind: 'start', signUp: params.get('mode') === 'signup' };
 }
