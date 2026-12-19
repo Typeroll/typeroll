@@ -41,6 +41,8 @@ export default function AccessInvitations({ orgId, organizationName, site, group
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  // The form is in the page before it can send anything; until then it takes no input.
+  const [ready, setReady] = useState(false);
   const request = useRef<{ form: InvitationForm; requestId: string } | null>(null);
   const role = offered.find(entry => entry.id === form.roleId);
 
@@ -61,7 +63,7 @@ export default function AccessInvitations({ orgId, organizationName, site, group
       return null;
     }
   }
-  useEffect(() => { if (!initial) void load(); }, []);
+  useEffect(() => { setReady(true); if (!initial) void load(); }, []);
 
   async function invite() {
     const submitted = { email: form.email.trim().toLowerCase(), roleId: form.roleId };
@@ -121,9 +123,9 @@ export default function AccessInvitations({ orgId, organizationName, site, group
       <form className="stack" onSubmit={event => { event.preventDefault(); if (!busy) void invite(); }}>
         <div className="field access-invitations__field">
           <label htmlFor={`${id}-email`}>Email</label>
-          <input id={`${id}-email`} type="email" required maxLength={254} autoComplete="off" value={form.email} onChange={event => setForm(current => ({ ...current, email: event.target.value }))} placeholder="name@example.com" />
+          <input id={`${id}-email`} type="email" disabled={!ready} required maxLength={254} autoComplete="off" value={form.email} onChange={event => setForm(current => ({ ...current, email: event.target.value }))} placeholder="name@example.com" />
         </div>
-        <fieldset className="access-invitations__roles">
+        <fieldset className="access-invitations__roles" disabled={!ready}>
           <legend>Role</legend>
           {offered.map(entry => (
             <label key={entry.id}>
@@ -147,7 +149,7 @@ export default function AccessInvitations({ orgId, organizationName, site, group
               {ownGroup && <p className="access-invitations__own">{OWN_GROUP_TEXT[0]}{ownGroup.href ? <a href={ownGroup.href}>{OWN_GROUP_TEXT[1]}</a> : OWN_GROUP_TEXT[1]}{OWN_GROUP_TEXT[2]}{!ownGroup.href && ` Groups are managed in ${providerName}.`}</p>}
             </>}
         </div>
-        <div><button type="submit" className="btn" disabled={busy !== null}>{busy === 'invite' ? 'Sending…' : 'Send invitation'}</button></div>
+        <div><button type="submit" className="btn" disabled={!ready || busy !== null}>{busy === 'invite' ? 'Sending…' : 'Send invitation'}</button></div>
       </form>
       {error && <p className="access-invitations__error" role="alert">{error}</p>}
       {notice && <p className="access-invitations__notice" role="status">{notice}</p>}
