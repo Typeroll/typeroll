@@ -27,7 +27,7 @@ const { site, owner_org_id: orgId } = ctx;
 const siteId = site.id;
 const managed = externalAccessActive();
 const [provider, people] = managed ? await Promise.all([
-  accessProviderDescription(),
+  accessProviderDescription({ userId: ctx.session.userId, orgId, site }),
   ctx.access === 'organization' ? managedSitePeople(orgId, site, ctx.session.userId) : { state: 'not_allowed' as const },
 ]) : [null, null];
 const roles = managed ? await invitationRoles() : null;

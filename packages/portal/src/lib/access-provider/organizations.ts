@@ -12,7 +12,8 @@
 // - marked `created_by_access_provider: true` with the sign-in provider id;
 // - idempotently: a second sign-in finds it and changes nothing.
 //
-// An Organization that already exists is never changed, whoever created it.
+// An Organization that already exists is not changed here, whoever created it
+// (its name follows the provider's `access` answers, ./external.ts).
 // One that Core did not create for the provider is logged as refused, and the
 // sign-in continues: the provider already decides who may open every
 // Organization here, so creating a missing one is the only new power, and
@@ -59,14 +60,18 @@ export function checkProviderOrganizations(value: unknown): { valid: AccessNewOr
   return { valid, invalid };
 }
 
+/** An Organization name of the provider's as Core stores it, or null when it cannot be one. */
+export function providerOrganizationName(value: unknown): string | null {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  return trimmed && trimmed.length <= NAME_MAX && !CONTROL.test(trimmed) ? trimmed : null;
+}
+
 function checkEntry(entry: unknown): AccessNewOrganization | null {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
   const { id, name } = entry as { id?: unknown; name?: unknown };
   if (typeof id !== 'string' || !ID.test(id) || !isIdSegment(id) || RESERVED_ORGANIZATION_IDS.has(id.toLowerCase())) return null;
-  if (typeof name !== 'string') return null;
-  const trimmed = name.trim();
-  if (!trimmed || trimmed.length > NAME_MAX || CONTROL.test(trimmed)) return null;
-  return { id, name: trimmed };
+  const checked = providerOrganizationName(name);
+  return checked ? { id, name: checked } : null;
 }
 
 /**

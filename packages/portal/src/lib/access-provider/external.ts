@@ -36,6 +36,7 @@ import {
 import { CREATE_GRANT, externalSiteGrant, internalSiteGrant, knownCapabilities } from './capabilities';
 import { AccessProviderFailure } from './errors';
 import { forgetLocalNavigation, forgetNavigation } from './navigation-store';
+import { providerOrganizationName } from './organizations';
 import type { AccessDecisions, OrganizationPerson, OrganizationSiteGrant, SiteCreationDecision } from './index';
 
 /** How long a person's access is reused. Providers may ask for at most a minute. */
@@ -53,6 +54,8 @@ export interface KnownOrganization {
   name: string;
   role: MemberRole | null;
   groups: AccessGroup[];
+  /** Where its people are managed, when the provider says (checked: `https:`). A group may name its own. */
+  manage_url?: string | null;
 }
 
 interface Known { organizations: KnownOrganization[] }
@@ -331,6 +334,22 @@ export async function providerOrganization(service: AccessProviderMethods, userI
 function safeManageUrl(value: unknown): string | null {
   if (typeof value !== 'string' || !/^https:\/\//i.test(value)) return null;
   try { return new URL(value).protocol === 'https:' ? value : null; } catch { return null; }
+}
+
+/** `manage_url` of an Organization or group as it is kept: left out unless it is an address Core may link to. */
+function manageUrlField(value: unknown): { manage_url?: string } {
+  const url = safeManageUrl(value);
+  return url ? { manage_url: url } : {};
+}
+
+/**
+ * Where the people of an Organization, or of a Site's group in it, are managed: the group's address, else the
+ * Organization's; null when the provider names neither or cannot answer (the general address applies).
+ */
+export async function organizationManageUrl(service: AccessProviderMethods, userId: string, orgId: string, site?: Pick<Site, 'access_group'> | null): Promise<string | null> {
+  const organization = await providerOrganization(service, userId, orgId).catch(() => null);
+  if (!organization) return null;
+  return safeManageUrl(site ? groupOf(organization, site)?.manage_url : null) ?? safeManageUrl(organization.manage_url);
 }
 
 /** The roles of `describe().invitations`, with only the known fields; null (not supported) when none can be read. */
@@ -622,16 +641,34 @@ async function knownOrganizations(access: PersonAccess): Promise<KnownOrganizati
         .filter(capability => internal || (capability !== CREATE_GRANT && capability !== 'typeroll.site.admin'));
       const isDefault: boolean = group.default === true && !hasDefault;
       hasDefault ||= isDefault;
-      groups.push({ id: group.id, name: typeof group.name === 'string' ? group.name : group.id, default: isDefault, internal, capabilities });
+      groups.push({ id: group.id, name: typeof group.name === 'string' ? group.name : group.id, default: isDefault, internal, capabilities, ...manageUrlField(group.manage_url) });
     }
     candidates.push({
       id: entry.id,
       name: typeof entry.name === 'string' && entry.name ? entry.name : entry.id,
       role: isOrganizationRole(entry.role) ? entry.role : null,
       groups,
+      ...manageUrlField(entry.manage_url),
     });
   }
   // Only Organizations that exist here: the provider may know Organizations that never used this deployment.
   const existing = await Promise.all(candidates.map(candidate => getStore().getDoc<Organization>(paths.org(candidate.id))));
+  await Promise.all(candidates.map((candidate, index) => followName(candidate, existing[index] ?? null)));
   return candidates.filter((_, index) => existing[index] !== null);
+}
+
+/**
+ * The stored Organization takes the provider's name for it. Pages show the provider's; mail, the API and site
+ * transfers read the stored one. Nothing else of the Organization changes. A name Core cannot store is left, and
+ * a failure only costs the rename until the next answer.
+ */
+async function followName(candidate: KnownOrganization, stored: Organization | null): Promise<void> {
+  const name = providerOrganizationName(candidate.name);
+  if (!stored || !name || name === candidate.id || name === stored.name) return;
+  try {
+    await getStore().updateDoc(paths.org(candidate.id), { name });
+    console.info(JSON.stringify({ event: 'access_provider_organization_renamed', organization_id: candidate.id }));
+  } catch (error) {
+    console.warn(JSON.stringify({ event: 'access_provider_organization_rename_failed', organization_id: candidate.id, error: error instanceof Error ? error.message.slice(0, 200) : 'unknown' }));
+  }
 }

@@ -626,7 +626,7 @@ Typeroll sessions: see
 
 ### The contract
 
-The entrypoint implements five methods, and optionally four more. Every answer is an envelope,
+The entrypoint implements five methods, and optionally five more. Every answer is an envelope,
 `{ ok: true, value }` or `{ ok: false, error: { code, status, message,
 retryable? } }`; return refusals rather than throwing them, since an error
 crossing a service binding keeps only its message. The types are in
@@ -642,6 +642,7 @@ names the contract's version as `access_provider_version` (now `1`).
 | `forget({ user_id })`                                            | Typeroll is about to remove the person's link to the identity provider (that sign-in account, or the whole Typeroll account). Drop what `signedIn` recorded; answer `{ forgotten: boolean }`. Idempotent. A refusal stops the removal.                                                                                                                                                                                                                       |
 | `navigation(query)`                                              | Optional. The shared navigation for a person on a page: `{ user_id, organization_id?, group_id? }`, answer `{ data, attributes?, fallback }`. See [Shared navigation](#shared-navigation-optional).                                                                                                                                                                                                                                                          |
 | `invitations(query)`, `invite(input)`, `revokeInvitation(input)` | Optional, together. An owner invites people from Typeroll. See [Invitations from Typeroll](#invitations-from-typeroll-optional).                                                                                                                                                                                                                                                                                                                             |
+| `organizationFor(query)`                                         | Optional. Which Organization here one of the provider's is: `{ provider_organization_id }`, answer `{ organization: { id, default_group_id } }`, or `{ organization: null }` when it has none. See [Before the provider deletes an Organization](#before-the-provider-deletes-an-organization-optional).                                                                                                                                                     |
 
 `user_id` is Typeroll's account id. `subject` is the identity provider's
 `sub`, and `scope` is space-separated. Typeroll keeps none of the tokens it
@@ -654,6 +655,9 @@ could inherit the person's access.
 
 In `access`:
 
+- An organization and a group may each carry their own `manage_url` (HTTPS), the
+  provider's page for just that one. Typeroll's links to the provider then open
+  it, instead of the general `manage_url` of `describe()`.
 - `id` is the Typeroll Organization ID. Organizations that do not exist in
   this deployment are ignored; the provider maps its own ids.
 - `role` is the person's role in the Organization (`owner`, `admin`, `builder`
@@ -940,7 +944,9 @@ Organizations, and the default hosting group), marked
 stay with the provider, and `access` decides who may open it.
 
 - **Idempotent.** An Organization Typeroll already created for the provider is
-  left as it is, also under another name; each sign-in can name it again.
+  not created again; each sign-in can name it again.
+- **The name follows the provider.** When `access` later answers with another
+  name for an Organization, Typeroll stores that name. Its id and `slug` stay.
 - **Never a takeover.** An Organization that exists but was not created this
   way (for example by a person, or before the provider was bound) is not
   changed. Typeroll logs `access_provider_organization_refused` with its id,
@@ -997,6 +1003,45 @@ person again, since it is the authority. Typeroll stores no invitation and
 logs no address. Only the portal's signed-in pages invite: API keys, the REST
 API and MCP keep answering `access_managed_externally`. Changing a role and
 removing a person stay at the provider.
+
+### Before the provider deletes an Organization (optional)
+
+Typeroll keeps an Organization and its Sites when the provider deletes its side:
+published Sites stay online, but nobody can open them in the portal any more. A
+provider where people can delete an Organization or a group should therefore ask
+first, and refuse while Sites remain. Implement `organizationFor`, and ask with:
+
+```http
+POST /api/access-provider/sites
+Content-Type: application/x-www-form-urlencoded
+
+request_token=<JWT>
+```
+
+The token is signed by the OpenID Connect provider with the keys of its ID
+tokens. It has the header `typ` `provider-request+jwt`, the claims `iss`, `aud`
+(Typeroll's client id), `iat` and `jti`, and an event with the provider's own ids;
+leave `group_id` out to ask about the whole Organization:
+
+```json
+{
+  "events": {
+    "urn:typeroll:event:organization-sites": {
+      "organization_id": "org_123",
+      "group_id": "group_456"
+    }
+  }
+}
+```
+
+The answer is `{ "sites": 2, "names": ["Shop", "Blog"], "default_group": false }`.
+`sites` counts every Site, unpublished and archived ones too, and `names` has at
+most 20 of them. `default_group` says that the group is the one Sites without a
+group belong to, so it should stay while the Organization does. An Organization
+Typeroll does not have has no Sites. The request changes nothing. A token that is
+not valid answers 400, and 503 means that Typeroll cannot say right now: do not
+delete then. Without a provider that implements `organizationFor` the route
+answers 404.
 
 ### When the provider cannot answer
 

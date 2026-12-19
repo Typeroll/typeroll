@@ -155,17 +155,14 @@ export interface LogoutClaims {
 }
 
 /**
- * A verified logout token's claims, or why it is refused. Required: a signature by the provider's keys with
- * one of its ID token algorithms, `iss` (the configured issuer), `aud` (the client id), `iat` (at most
- * LOGOUT_TOKEN_MAX_AGE_S old), `jti`, `events` with the back-channel logout event, and `sub` or `sid` (or
- * both). `exp` is checked when present. A `nonce` is refused, so an ID token is never one.
+ * A token the provider signed for this client, with its type, or why it is refused: a signature by the provider's
+ * keys with one of its ID token algorithms, `iss`, `aud`, `iat` (at most LOGOUT_TOKEN_MAX_AGE_S old) and `jti`;
+ * `exp` when present. The caller checks the type and the event: an ID token passes this check too.
  */
-export async function verifyLogoutToken(
+export async function verifyProviderToken(
   token: string,
   { issuer, clientId, endpoints, now = Date.now() }: { issuer: string; clientId: string; endpoints: OidcLogoutEndpoints; now?: number },
-): Promise<LogoutClaims | string> {
-  let payload: Record<string, unknown>;
-  let typ: unknown;
+): Promise<{ payload: Record<string, unknown>; typ: unknown } | string> {
   try {
     const verified = await jwtVerify(token, endpoints.jwks, {
       issuer,
@@ -176,13 +173,42 @@ export async function verifyLogoutToken(
       requiredClaims: ['iat', 'jti'],
       currentDate: new Date(now),
     });
-    payload = verified.payload;
-    typ = verified.protectedHeader.typ;
+    return { payload: verified.payload, typ: verified.protectedHeader.typ };
   } catch (error) {
     if (error instanceof joseErrors.JWTExpired) return 'the token has expired';
     if (error instanceof joseErrors.JWTClaimValidationFailed) return `the ${error.claim} claim is not valid`;
     return 'the token is not signed by the provider';
   }
+}
+
+/** The one value of `field` in a small urlencoded POST, or why it cannot be read. */
+export async function signedFormField(request: Request, field: string): Promise<{ value: string } | { error: string }> {
+  if (!/^application\/x-www-form-urlencoded\b/i.test(request.headers.get('content-type') ?? '')) return { error: `Send ${field} as application/x-www-form-urlencoded.` };
+  if (Number(request.headers.get('content-length') ?? 0) > MAX_LOGOUT_REQUEST_BYTES) return { error: 'The request is too large.' };
+  let values: string[];
+  try {
+    const body = await request.text();
+    if (body.length > MAX_LOGOUT_REQUEST_BYTES) return { error: 'The request is too large.' };
+    values = new URLSearchParams(body).getAll(field);
+  } catch {
+    return { error: 'The request could not be read.' };
+  }
+  return values.length === 1 && values[0] ? { value: values[0] } : { error: `Send exactly one ${field}.` };
+}
+
+/**
+ * A verified logout token's claims, or why it is refused. Required: a signature by the provider's keys with
+ * one of its ID token algorithms, `iss` (the configured issuer), `aud` (the client id), `iat` (at most
+ * LOGOUT_TOKEN_MAX_AGE_S old), `jti`, `events` with the back-channel logout event, and `sub` or `sid` (or
+ * both). `exp` is checked when present. A `nonce` is refused, so an ID token is never one.
+ */
+export async function verifyLogoutToken(
+  token: string,
+  { issuer, clientId, endpoints, now = Date.now() }: { issuer: string; clientId: string; endpoints: OidcLogoutEndpoints; now?: number },
+): Promise<LogoutClaims | string> {
+  const verified = await verifyProviderToken(token, { issuer, clientId, endpoints, now });
+  if (typeof verified === 'string') return verified;
+  const { payload, typ } = verified;
   // Explicit typing (Back-Channel Logout 1.0, 2.4) when the provider sets one.
   if (typ !== undefined && !['jwt', 'logout+jwt', 'application/logout+jwt'].includes(String(typ).toLowerCase())) return 'the token type is not a logout token';
   const events = payload.events as Record<string, unknown> | undefined;
@@ -219,24 +245,13 @@ const invalid = (description: string) => answer(400, { error: 'invalid_request',
  * 400 otherwise; nothing but sessions ends.
  */
 export async function receiveBackchannelLogout(request: Request, { auth, oidc, store, now = Date.now }: BackchannelDeps): Promise<Response> {
-  if (!/^application\/x-www-form-urlencoded\b/i.test(request.headers.get('content-type') ?? '')) return invalid('Send logout_token as application/x-www-form-urlencoded.');
-  const declared = Number(request.headers.get('content-length') ?? 0);
-  if (declared > MAX_LOGOUT_REQUEST_BYTES) return invalid('The request is too large.');
-  let form: URLSearchParams;
-  try {
-    const body = await request.text();
-    if (body.length > MAX_LOGOUT_REQUEST_BYTES) return invalid('The request is too large.');
-    form = new URLSearchParams(body);
-  } catch {
-    return invalid('The request could not be read.');
-  }
-  const token = form.getAll('logout_token');
-  if (token.length !== 1 || !token[0]) return invalid('Send exactly one logout_token.');
+  const token = await signedFormField(request, 'logout_token');
+  if ('error' in token) return invalid(token.error);
   // Discovery runs when the instance starts (portal-auth.ts).
   const context = await auth.$context;
   const endpoints = oidcLogoutEndpoints(oidc.discoveryUrl);
   if (!endpoints) return invalid('The provider\'s keys are not available right now.');
-  const claims = await verifyLogoutToken(token[0], { issuer: oidc.issuer, clientId: oidc.clientId, endpoints, now: now() });
+  const claims = await verifyLogoutToken(token.value, { issuer: oidc.issuer, clientId: oidc.clientId, endpoints, now: now() });
   if (typeof claims === 'string') return invalid(`The logout token is not valid: ${claims}.`);
   const seen = await claimLogoutToken(store, oidc.issuer, claims.jti, now()).catch(() => null);
   if (seen === null) return invalid('The logout token cannot be recorded right now.');
