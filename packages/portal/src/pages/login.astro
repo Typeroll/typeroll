@@ -49,7 +49,7 @@ if (providerOnly?.kind === 'start' && mode.kind === 'provider_only') {
 }
 // A page of its own (an error, or signed out) ends the attempt: its link starts a new one.
 if (attemptPending) Astro.cookies.delete(SIGN_IN_ATTEMPT_COOKIE, { path: '/login' });
-// "Try again" keeps the sign-up choice.
+// The link of an error page keeps the sign-up choice.
 const retryPath = signInPagePath(next, initialMode === 'signup' ? { mode: 'signup' } : {});
 const providerName = mode.kind === 'provider_only' ? mode.name : '';
 
@@ -76,7 +76,7 @@ const initialError = oauthErrorMessage(errorCode, { provider: failedProvider, pa
         <>
           <h1 style="font-size: 1.5rem;">Sign in with {providerName}</h1>
           <p role="alert">{providerOnly.message}</p>
-          <a class="btn" href={retryPath} style="justify-content: center;" data-provider-sign-in>Try again</a>
+          <a class="btn" href={retryPath} style="justify-content: center;" data-provider-sign-in>{providerOnly.action}</a>
         </>
       ) : providerOnly?.kind === 'unavailable' ? (
         <>

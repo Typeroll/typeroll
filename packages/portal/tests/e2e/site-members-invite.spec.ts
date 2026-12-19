@@ -27,6 +27,11 @@ test('an owner invites a person to one site from Site settings, then withdraws t
   await expect(page).toHaveURL(`${origin}${people}`);
   await expect(page.getByRole('heading', { name: 'People', level: 1 })).toBeVisible();
 
+  // The Site's menu leads here too, and marks only this link.
+  const website = page.getByRole('navigation', { name: 'Main navigation' }).getByRole('group', { name: 'Website', exact: true });
+  await expect(website.getByRole('link', { name: 'People', exact: true })).toHaveAttribute('href', people);
+  await expect(website.locator('[aria-current="page"]')).toHaveText(['People']);
+
   // The seeded site members are listed with their role.
   await expect(page.locator('[data-site-member="site_editor@e2e.typeroll.local"]')).toBeVisible();
   await expect(page.getByLabel('Role for site_editor@e2e.typeroll.local')).toHaveValue('editor');

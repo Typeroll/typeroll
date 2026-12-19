@@ -302,7 +302,7 @@ describe('provider-only sign-in (enforce)', () => {
     expect(response.headers.get('location')).toBe(`/login?provider=${PROVIDER_ID}&error=provider_sign_in_unavailable&next=%2Fapp%2Fsites`);
     // The sign-in page then shows the error and "Try again" instead of starting again.
     const page = providerOnlyLogin(signInModeFor(true, OIDC), new URL(response.headers.get('location')!, ORIGIN).searchParams);
-    expect(page).toEqual({ kind: 'error', message: 'Sign-in with Example ID could not be started. Please try again in a moment.' });
+    expect(page).toEqual({ kind: 'error', message: 'Sign-in with Example ID could not be started. Please try again in a moment.', action: 'Try again' });
     expect(signInPagePath('/app/sites')).toBe('/login?next=%2Fapp%2Fsites');
     // Account creation that fails keeps its choice, for "Try again".
     const signUp = await startProviderSignIn(auth, OIDC, new Request(`${ORIGIN}/login?mode=signup`), '/app/sites', { signUp: true });
@@ -318,7 +318,8 @@ describe('the sign-in page', () => {
     expect(page(only, 'next=%2Fapp')).toEqual({ kind: 'start', signUp: false });
     expect(page(only, 'mode=signup')).toEqual({ kind: 'start', signUp: true });
     expect(page(only, 'signed_out=1')).toEqual({ kind: 'signed_out' });
-    expect(page(only, 'error=access_sign_in_required&next=%2Fapp')).toMatchObject({ kind: 'error', message: expect.stringContaining('Sign in again') });
+    // A session from before the provider: nothing has failed, so the link does not say "Try again".
+    expect(page(only, 'error=access_sign_in_required&next=%2Fapp')).toEqual({ kind: 'error', message: 'You need to sign in with Example ID to continue.', action: 'Continue with Example ID' });
     expect(page(only, 'error=email_not_verified')).toMatchObject({ kind: 'error', message: expect.not.stringContaining('password') });
     expect(page(only, `error=${SIGN_IN_MANAGED_EXTERNALLY}`)).toMatchObject({ kind: 'error', message: expect.stringContaining('Sign in with Example ID') });
     expect(page(signInModeFor(true, null), '')).toEqual({ kind: 'unavailable', message: SIGN_IN_NOT_CONFIGURED_MESSAGE });
@@ -327,7 +328,7 @@ describe('the sign-in page', () => {
 
   it('shows an error instead of starting again when a flow it started came back without a session', () => {
     const pending = (query: string) => providerOnlyLogin(only, new URLSearchParams(query), { attemptPending: true });
-    expect(pending('next=%2Fapp')).toEqual({ kind: 'error', message: expect.stringContaining('did not complete') });
+    expect(pending('next=%2Fapp')).toEqual({ kind: 'error', message: expect.stringContaining('did not complete'), action: 'Try again' });
     expect(pending('mode=signup')).toMatchObject({ kind: 'error' });
     // A provider error wins; signing out is no failed attempt.
     expect(pending('error=email_not_verified')).toMatchObject({ kind: 'error', message: expect.not.stringContaining('did not complete') });

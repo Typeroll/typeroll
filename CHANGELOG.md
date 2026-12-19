@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.140
+
+Inviting people to one Site is easier to find, and a clearer sign-in page with an external access provider. Published Sites render byte for byte as before:
+
+- A Site's menu has **People**, under **Website**, for owners and administrators of its Organization. It was only reachable through **Site settings → Access & AI**. With an external access provider that takes invitations, the card there now says **Manage people** to those who can invite, instead of **See people**.
+- Someone whose session is from before the provider, or can no longer be checked by it, was told that their access could not be checked and to **Try again**, although nothing had failed. The page now says that they need to sign in with the provider, and the button names it, such as **Continue with Pulsello**. A sign-in that did fail still offers **Try again**.
+
 ## 0.3.139
 
 Invitations and other portal forms are no longer lost when they are sent before the page is ready. Published Sites render byte for byte as before:

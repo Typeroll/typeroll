@@ -20,6 +20,7 @@ import { siteLanguageChoices } from '../../../../lib/site-language-choices';
 import { COLOR_ROLES, COLOR_ROLE_LABELS, DESIGN_CARDS, renderVersionNote } from '../../../../lib/design-settings-copy';
 import SiteAccessGroup from '../../../../components/SiteAccessGroup';
 import { accessProviderDescription, externalAccessActive, linkedAccessProvider } from '../../../../lib/access-provider';
+import { canInvite, invitationRoles } from '../../../../lib/access-provider/invitations';
 import { siteAccessGroupView, type SiteAccessGroupView } from '../../../../lib/access-provider/site-groups';
 
 const ctx = await loadSiteContext(Astro);
@@ -70,6 +71,8 @@ const showAccessGroup = ctx.is_owner && !siteMember
   && (linkedAccessProvider() !== null || (typeof site.access_group === 'string' && site.access_group !== ''));
 let accessGroupView: SiteAccessGroupView | null | undefined;
 let accessProviderName: string | null = null;
+// With an external access provider: whether this person invites people on the Site's People page.
+const invitesPeople = externalAccessActive() && ctx.access === 'organization' && !!await invitationRoles() && await canInvite(ctx.session.userId, ctx.owner_org_id);
 if (showAccessGroup) {
   if (section === 'access') accessGroupView = await siteAccessGroupView({ orgId, site, userId: session.userId, siteAdmin: ctx.permission === 'admin' && !archived && !siteTransferFrozen(site) }).catch(() => null);
   accessProviderName = (await accessProviderDescription().catch(() => null))?.name ?? null;
@@ -627,11 +630,11 @@ const siteImageFields = [
     <div class="card stack" data-site-people-card>
       <h2 style="font-size: 1.125rem; margin: 0;">People</h2>
       <p class="muted text-sm" style="margin: 0;">
-        {externalAccessActive() ? siteMember ? 'Your access to this site.' : 'See who has access to this site and where people are managed.'
+        {externalAccessActive() ? siteMember ? 'Your access to this site.' : invitesPeople ? 'Invite people to this site and see who has access.' : 'See who has access to this site and where people are managed.'
           : siteMember ? 'Your access to this site, and leaving it.' : 'Invite people to this site only. They do not join the organization and see none of its other sites or settings.'}
       </p>
       <div>
-        <a href={`/app/sites/${siteId}/settings/people`} class="btn">{siteMember ? 'Your access →' : externalAccessActive() ? 'See people →' : 'Manage people →'}</a>
+        <a href={`/app/sites/${siteId}/settings/people`} class="btn">{siteMember ? 'Your access →' : externalAccessActive() && !invitesPeople ? 'See people →' : 'Manage people →'}</a>
       </div>
     </div>
   </div>
