@@ -14,8 +14,9 @@ for (const width of [375, 768, 1280]) test(`MCP consent explains personal access
   const query = new URLSearchParams({ response_type: 'code', client_id, redirect_uri: 'https://client.example.test/callback', code_challenge: challenge, code_challenge_method: 'S256', state: 'test-state' });
   await page.goto(`/api/mcp/oauth/authorize?${query}`);
   await expect(page.getByRole('heading', { name: 'Connect your AI tool' })).toBeVisible();
-  await expect(page.getByText('Signed in as E2E owner.')).toBeVisible();
+  await expect(page.getByText('Signed in as E2E owner (')).toBeVisible();
   await expect(page.getByText('It never grants more permission than you have in Typeroll.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Use another account', exact: true })).toBeVisible();
   await expect(page.locator('input[type=password]')).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath(`mcp-consent-${width}.png`), fullPage: true });
