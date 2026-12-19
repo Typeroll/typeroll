@@ -28,6 +28,7 @@ import { DeployErrorView, VerificationNoticeView } from './DeployErrorView';
 import { NO_PUBLISH_TEXT, RETRY_LABEL, RETRY_TITLE, UPLOAD_MISMATCH_TEXT, UPLOAD_RETRY_TEXT, VERIFICATION_RETRY_TEXT, uploadMismatch, uploadRecoveryText, uploadedPartsText, usePublicationRetry } from './publicationRetry';
 import { PublicationLinkWarnings } from './PublicationLinkWarnings';
 import { PublicationReceiptView } from './PublicationReceiptView';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 export interface StatusOption {
   value: string;
@@ -407,7 +408,7 @@ export default function PublishMenu({
   const neverDeployed = changes ? changes.never_deployed : !lastDeployedAt;
 
   async function handleDiscard() {
-    if (!confirm('Discard your unsaved changes and go back to the last saved version?')) return;
+    if (!await confirmInPage(dangerConfirmation('Discard your unsaved changes?', 'The editor goes back to the last saved version.', 'Discard changes'))) return;
     await onDiscard();
   }
 

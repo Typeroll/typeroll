@@ -3,7 +3,6 @@ import { gotoReady } from './helpers/ready';
 import { DEFAULT_MAIN, e2eStore, PORTAL_ORIGIN } from './helpers/store';
 
 test('shared footer spacing persists and the editor explains a zero-space ending', async ({ page }, info) => {
-  page.on('dialog', dialog => dialog.accept());
   const settingsDoc = `${DEFAULT_MAIN}/settings/default`, id = 'footer-spacing-qa', pageDoc = `${DEFAULT_MAIN}/pages/${id}`;
   const wc = `/api/sites/default/working-copy/page/${id}`;
   const original = await e2eStore.read(settingsDoc);

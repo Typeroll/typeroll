@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Revision } from '@typeroll/shared';
+import { confirmInPage } from '../lib/confirm-dialog';
 
 interface Props {
   /** API endpoint that returns { revisions: Revision[] } on GET and accepts { revId } on POST. */
@@ -48,7 +49,7 @@ export default function HistoryPanel({ endpoint, reloadOnRestore = true, preview
   }, [endpoint]);
 
   async function restore(revId: string) {
-    if (!confirm('Restore this revision? The current state will be snapshotted to history first, so you can undo.')) return;
+    if (!await confirmInPage({ title: 'Restore this revision?', body: ['The current state is saved to the history first, so you can undo this.'], confirmLabel: 'Restore revision' })) return;
     setRestoring(revId);
     setError(null);
     try {

@@ -4,6 +4,7 @@ import { groupBlockTemplates, importedFromLabel, templateKindLabel } from './blo
 import { collectionApi, collectionPageHref, templateSaveKind } from './collection-model';
 import { packageApiError } from './package-import-model';
 import { TemplateDesignFindings, type TemplateDesignFindingView } from './TemplateDesignFindings';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 interface Props {
   siteId: string;
@@ -51,7 +52,7 @@ export default function BlockTemplateList({ siteId, initial, canEdit, canUseColl
   }
 
   async function remove(template: BlockTemplate) {
-    if (!confirm(`Delete the template "${template.name}"? Pages that already use a copy keep it.`)) return;
+    if (!await confirmInPage(dangerConfirmation(`Delete the template “${template.name}”?`, 'Pages that already use a copy keep it.', 'Delete template'))) return;
     const res = await fetch(`/api/sites/${siteId}/block-templates/${encodeURIComponent(template.id)}`, { method: 'DELETE' });
     if (!res.ok) { setMessage('Could not delete'); return; }
     setTemplates(list => list.filter(t => t.id !== template.id));

@@ -3,6 +3,7 @@ import {
   SITE_CAPABILITIES, SITE_CAPABILITY_DESCRIPTIONS, SITE_CAPABILITY_LABELS, SITE_ROLES, SITE_ROLE_DESCRIPTIONS, SITE_ROLE_LABELS,
   type SiteCapability, type SiteRole,
 } from '@typeroll/shared';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 export interface SiteMemberRow {
   user_id: string; email: string; display_name: string | null;
@@ -82,7 +83,7 @@ function MemberRow({ siteId, member, onChanged, onRemoved }: { siteId: string; m
     finally { setBusy(false); }
   }
   async function remove() {
-    if (!window.confirm(`Remove ${member.email} from this site? Their access ends at once.`)) return;
+    if (!await confirmInPage(dangerConfirmation(`Remove ${member.email} from this site?`, 'Their access ends at once.', 'Remove person'))) return;
     setBusy(true); setError(null);
     try { await call(url, 'DELETE'); onRemoved(); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); setBusy(false); }
@@ -241,7 +242,7 @@ function OwnAccess({ siteId, siteName, self }: Extract<Props, { mode: 'member' }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function leave() {
-    if (!window.confirm(`Leave ${siteName}? You need a new invitation to come back.`)) return;
+    if (!await confirmInPage(dangerConfirmation(`Leave ${siteName}?`, 'You need a new invitation to come back.', 'Leave site'))) return;
     setBusy(true); setError(null);
     try {
       await call(`/api/sites/${encodeURIComponent(siteId)}/members/${encodeURIComponent(self.userId)}`, 'DELETE');

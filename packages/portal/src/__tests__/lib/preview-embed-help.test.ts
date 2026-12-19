@@ -56,6 +56,25 @@ describe('preview embed note', () => {
     expect(previewEmbedHelpText(undefined)).toEqual(previewEmbedHelpText('en'));
   });
 
+  it('asks in the note before it reloads the embed', async () => {
+    const iframe = frame({});
+    await install('en', iframe);
+    const shadow = document.querySelector<HTMLElement>('[data-preview-embed-help]')!.shadowRoot!;
+    const reloads = vi.spyOn(iframe, 'src', 'set');
+    const [reload, cancel, accept] = shadow.querySelectorAll('button');
+    const question = shadow.querySelector<HTMLElement>('[role="group"]')!;
+    expect(question.hidden).toBe(true);
+    reload!.click();
+    expect(question.hidden).toBe(false);
+    expect(question.textContent).toContain('Any unsent form answers may be lost.');
+    cancel!.click();
+    expect(question.hidden).toBe(true);
+    expect(reloads).not.toHaveBeenCalled();
+    reload!.click();
+    accept!.click();
+    expect(reloads).toHaveBeenCalledOnce();
+  });
+
   it('names an embed without a visible area', async () => {
     await install('en', frame({ height: 0, bottom: 100 }));
     const shadow = document.querySelector<HTMLElement>('[data-preview-embed-help]')!.shadowRoot!;

@@ -10,6 +10,7 @@ import {
   roleDescription, roleLabel, roleOptions, shortDate, sortMembers,
   type CreatedInvite, type InviteDraft, type InviteSummary, type OrganizationMember,
 } from './members-model';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 interface Props {
   orgId: string;
@@ -79,7 +80,7 @@ function MemberList({ orgId, currentUserId, currentRole, initial }: { orgId: str
 
   async function changeRole(member: OrganizationMember, role: MemberRole) {
     if (role === member.role) return;
-    if (member.id === currentUserId && !confirm(`Change your own role to ${roleLabel(role)}? You may lose access to this page.`)) return;
+    if (member.id === currentUserId && !await confirmInPage(dangerConfirmation(`Change your own role to ${roleLabel(role)}?`, 'You may lose access to this page.', 'Change my role'))) return;
     setBusy(member.id); setError(null); setNotice(null);
     try {
       const response = await fetch(`${api}/${encodeURIComponent(member.id)}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role }) });
@@ -93,7 +94,7 @@ function MemberList({ orgId, currentUserId, currentRole, initial }: { orgId: str
   }
 
   async function remove(member: OrganizationMember) {
-    if (!confirm(`Remove ${memberName(member)} from the organization? They lose access to all its sites at once.`)) return;
+    if (!await confirmInPage(dangerConfirmation(`Remove ${memberName(member)} from the organization?`, 'They lose access to all its sites at once.', 'Remove member'))) return;
     setBusy(member.id); setError(null); setNotice(null);
     try {
       const response = await fetch(`${api}/${encodeURIComponent(member.id)}`, { method: 'DELETE' });
@@ -175,7 +176,7 @@ function Invites({ initial, skipLoad }: { initial?: InviteSummary[]; skipLoad: b
   }
 
   async function revoke(invite: InviteSummary) {
-    if (!confirm('Revoke this invite? Its link stops working at once; people who already joined stay members.')) return;
+    if (!await confirmInPage(dangerConfirmation('Revoke this invite?', 'Its link stops working at once. People who already joined stay members.', 'Revoke invite'))) return;
     setError(null);
     try {
       const response = await fetch(`${INVITES_API}/${encodeURIComponent(invite.id)}`, { method: 'DELETE' });

@@ -4,6 +4,7 @@ import { BUILD_SETTINGS_EVENT, type BuildSettingsEventDetail } from './Publishin
 import type { BuildAgentSummary } from '../lib/builds/agents';
 import type { LocalBuildSettings } from '../lib/builds/local-builds';
 import './BuildAgents.css';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 /** The parts of GET/POST /api/orgs/publishing/builds this card uses. */
 interface SettingsResponse { selection: { revision: string }; local_builds?: LocalBuildSettings }
@@ -175,7 +176,7 @@ export default function BuildAgents() {
   }
   async function setActive(agent: BuildAgentSummary, active: boolean) {
     if (inFlight.current) return;
-    if (!active && !window.confirm(`Deactivate the build agent “${agent.name}”? It stops building at once. Builds it is running start again elsewhere. You can activate it again here, without a new sign-in.`)) return;
+    if (!active && !await confirmInPage(dangerConfirmation(`Deactivate the build agent “${agent.name}”?`, 'It stops building at once. Builds it is running start again elsewhere. You can activate it again here, without a new sign-in.', 'Deactivate build agent'))) return;
     inFlight.current = true; setBusy(true); setError(''); setNotice('');
     try {
       const response = await fetch(`/api/orgs/publishing/build-agents/${encodeURIComponent(agent.id)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ active }) });
@@ -188,7 +189,7 @@ export default function BuildAgents() {
   }
   async function revoke(agent: BuildAgentSummary) {
     if (inFlight.current) return;
-    if (!window.confirm(`Revoke the build agent “${agent.name}”? It stops building for this Organization at once, and its sign-in is revoked. To build on this computer again, sign in from the Typeroll Build Agent app again.`)) return;
+    if (!await confirmInPage(dangerConfirmation(`Revoke the build agent “${agent.name}”?`, 'It stops building for this Organization at once, and its sign-in is revoked. To build on this computer again, sign in from the Typeroll Build Agent app again.', 'Revoke build agent'))) return;
     inFlight.current = true; setBusy(true); setError(''); setNotice('');
     try {
       const response = await fetch(`/api/orgs/publishing/build-agents/${encodeURIComponent(agent.id)}`, { method: 'DELETE' });

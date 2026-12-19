@@ -49,7 +49,7 @@ describe('asking before JavaScript is inserted or pasted', () => {
     const fetchImpl = server(), confirm = vi.fn(() => true);
     const sent = await postWithScriptConsent('/insert', { target: 'library' }, { fetchImpl: fetchImpl as never, confirm });
     expect(sent.response.status).toBe(200);
-    expect(confirm.mock.calls[0]).toEqual([expect.stringContaining('JavaScript of a core/embed block')]);
+    expect(confirm.mock.calls[0]).toEqual([expect.objectContaining({ title: 'Add JavaScript to the site?', items: [expect.stringContaining('JavaScript of a core/embed block')] })]);
     expect(bodies(fetchImpl)).toEqual([{ target: 'library' }, { target: 'library', allow_scripts: true }]);
   });
 

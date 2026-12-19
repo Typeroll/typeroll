@@ -35,6 +35,7 @@ import type { Breakpoint } from '@typeroll/shared';
 import { blockUsageCount, describeBlockUsage, type BlockUsage } from '../lib/block-usage-summary';
 import { defaultPlacementKey, placementOptions, type InsertTarget, type SlotTarget } from '../lib/editor-insert-placement';
 import { addBlockTo as addBlock, duplicateBlockIn, findBlockIn, moveBlockIn as moveBlockTo, removeBlockFrom as removeBlock, setBlockNameIn as setBlockName, setStyleOverridesIn as setStyleOverrides, updateBlockDataIn as updateBlockData } from '../lib/block-tree-ops';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 interface Props {
   responsiveBreakpoints?: import('@typeroll/shared').ResponsiveBreakpoints | null;
@@ -444,7 +445,7 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
       {isGlobal && draftPending && <div role="alert" style={{ flexShrink: 0, padding: '10px 16px', background: '#422006', color: '#fef3c7', borderBottom: '1px solid #92400e', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
         <span>This {noun} has a draft that isn't saved yet, for example from an agent. It is shown below. Save or discard it before editing here.</span>
         <button type="button" onClick={() => void resolveDraft('save')} style={{ padding: '4px 10px', background: '#fef3c7', color: '#422006', border: 0, borderRadius: 4, cursor: 'pointer', minHeight: 36 }}>Save draft</button>
-        <button type="button" onClick={() => { if (confirm(`Discard the draft? The saved ${noun} stays as it is.`)) void resolveDraft('discard'); }} style={{ padding: '4px 10px', background: 'transparent', color: '#fef3c7', border: '1px solid #fcd34d', borderRadius: 4, cursor: 'pointer', minHeight: 36 }}>Discard draft</button>
+        <button type="button" onClick={async () => { if (await confirmInPage(dangerConfirmation('Discard the draft?', `The saved ${noun} stays as it is.`, 'Discard draft'))) void resolveDraft('discard'); }} style={{ padding: '4px 10px', background: 'transparent', color: '#fef3c7', border: '1px solid #fcd34d', borderRadius: 4, cursor: 'pointer', minHeight: 36 }}>Discard draft</button>
       </div>}
 
       <nav className="block-editor__mobile-nav" aria-label="Editor panels">

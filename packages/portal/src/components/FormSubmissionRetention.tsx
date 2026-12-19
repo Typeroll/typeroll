@@ -2,6 +2,7 @@
 // Empty keeps submissions until someone deletes them, the default.
 
 import { useState } from 'react';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 interface Props {
   siteId: string;
@@ -18,7 +19,7 @@ export default function FormSubmissionRetention({ siteId, initialDays }: Props) 
     e.preventDefault();
     setMessage(null);
     const days = value.trim() === '' ? null : Number(value);
-    if (days !== null && !confirm(`Delete completed submissions ${days} days after they were sent? Older submissions are deleted now and cannot be restored.`)) return;
+    if (days !== null && !await confirmInPage(dangerConfirmation(`Delete completed submissions ${days} days after they were sent?`, 'Older submissions are deleted now and cannot be restored.', 'Delete older submissions'))) return;
     setBusy(true);
     try {
       const res = await fetch(`/api/sites/${siteId}/form-submission-retention`, {

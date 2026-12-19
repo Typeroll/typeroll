@@ -66,6 +66,8 @@ Status is recomputed on every read, so it's never stale: create a redirect and t
 
 > "Show me everything from the old site that still isn't handled."
 
+In the portal, **Add redirect** on an unhandled URL opens a field in its row for the address to redirect to, with any refusal shown there.
+
 ## `add_migration_urls`
 
 Populates the inventory in bulk — from the old sitemap, a Search Console export, or a crawl. Re-adding a known URL merges it rather than duplicating.

@@ -2,8 +2,6 @@ import { test, expect } from '@playwright/test';
 import { gotoReady, reloadReady, waitForHydration } from './helpers/ready';
 import { DEFAULT_MAIN, PORTAL_ORIGIN, e2eStore } from './helpers/store';
 
-test.beforeEach(async ({ page }) => { page.on('dialog', dialog => dialog.accept()); });
-
 const blocks = [
   { id: 'heading', type: 'core/heading', data: { text: 'Saved heading', level: 'h2' } },
   { id: 'image', name: 'Test image', type: 'core/image', data: { src: '/favicon.ico', alt: 'Test image' } },

@@ -89,9 +89,11 @@ describe('site member surface', () => {
     expect(siteMemberSurface(`${prefix}/pages/dns`, [])).toEqual({ allowed: true });
   });
 
-  it('opens the DNS settings page only with dns', () => {
-    expect(siteMemberSurface('/app/sites/x/settings/dns', [])).toEqual({ allowed: false, capability: 'dns' });
-    expect(siteMemberSurface('/app/sites/x/settings/dns', ['dns'])).toEqual({ allowed: true });
+  it('opens the DNS settings pages only with dns', () => {
+    for (const page of ['dns', 'dns/new', 'dns/0123456789abcdef0123456789abcdef']) {
+      expect(siteMemberSurface(`/app/sites/x/settings/${page}`, ['publish', 'forms']), page).toEqual({ allowed: false, capability: 'dns' });
+      expect(siteMemberSurface(`/app/sites/x/settings/${page}`, ['dns']), page).toEqual({ allowed: true });
+    }
   });
 
   it('leaves ordinary content routes open, and does not match customer words outside the anchor', () => {

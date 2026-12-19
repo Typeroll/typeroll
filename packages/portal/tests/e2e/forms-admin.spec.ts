@@ -9,6 +9,7 @@
  * instead), so this stays self-contained.
  */
 import { test, expect, type Page } from '@playwright/test';
+import { answerConfirmation, confirmation } from './helpers/confirm';
 
 async function expectMobileAdminLayout(page: Page, width: number) {
   await page.setViewportSize({ width, height: 844 });
@@ -143,7 +144,14 @@ test('create a form, attach an email action, and manage a submission on mobile',
 
   // Cleanup: delete the form so reruns don't accumulate.
   await page.goto('/app/sites/default/forms');
-  page.on('dialog', (d) => d.accept());
   const row = page.locator('.card', { hasText: formId });
   await row.getByRole('button', { name: /delete form/i }).click();
+  // One question: the submissions are a choice in it, off unless turned on.
+  const question = confirmation(page);
+  await expect(question.getByRole('checkbox', { name: 'Also delete its submissions' })).not.toBeChecked();
+  await question.getByRole('checkbox', { name: 'Also delete its submissions' }).check();
+  const deleted = page.waitForRequest(request => request.method() === 'DELETE' && request.url().includes('/forms/'));
+  await answerConfirmation(page, 'Delete form');
+  expect((await deleted).url()).toContain('delete_submissions=true');
+  await expect(row).toHaveCount(0);
 });

@@ -5,6 +5,7 @@
 
 import { useState } from 'react';
 import { handoverProgress, siteHandoverErrors, type HandoverChecklistItem, type SiteHandover } from '@typeroll/shared';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 export interface HandoverEditorProps {
   siteId: string;
@@ -113,7 +114,7 @@ export default function HandoverEditor({ siteId, initial, pages }: HandoverEdito
         <button type="button" className="btn btn--secondary" disabled={busy} onClick={() => void save(clean({ ...handover, handed_over_at: new Date().toISOString() }), 'Marked as handed over.')}>
           {handover.handed_over_at ? 'Mark as handed over again' : 'Mark as handed over'}
         </button>
-        {exists && <button type="button" className="btn btn--secondary" disabled={busy} onClick={() => { if (confirm('Remove the handover? The checklist is deleted and the structure is unlocked.')) void save(null, 'Handover removed.'); }}>Remove handover</button>}
+        {exists && <button type="button" className="btn btn--secondary" disabled={busy} onClick={async () => { if (await confirmInPage(dangerConfirmation('Remove the handover?', 'The checklist is deleted and the structure is unlocked.', 'Remove handover'))) void save(null, 'Handover removed.'); }}>Remove handover</button>}
         {handover.handed_over_at && <span className="muted text-sm">Handed over {new Date(handover.handed_over_at).toLocaleString()}</span>}
         {status && <span role="status" className="text-sm" style={status.error ? { color: 'var(--color-danger, #b91c1c)' } : undefined}>{status.text}</span>}
       </div>

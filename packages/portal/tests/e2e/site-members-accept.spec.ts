@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { authenticatePersona } from './helpers/auth';
 import { gotoReady } from './helpers/ready';
 import { PORTAL_ORIGIN as origin } from './helpers/store';
+import { answerConfirmation } from './helpers/confirm';
 
 // A person without an organization accepts an invitation to one site, works
 // there without seeing the organization, and leaves again.
@@ -52,8 +53,8 @@ test('a person without an organization accepts a site invitation, sees only that
 
   await gotoReady(page, `/app/sites/${site}/settings/people`);
   await expect(page.locator('[data-own-site-access]')).toContainText('Editor');
-  page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Leave this site' }).click();
+  await answerConfirmation(page, /Leave/);
   await expect(page).toHaveURL(/\/onboarding/);
   expect((await page.request.get(`/api/sites/${site}/pages`)).status()).toBe(403);
   await owner.close();

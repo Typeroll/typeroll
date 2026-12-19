@@ -58,7 +58,9 @@ for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
         expect(Math.round(sheet.height)).toBe(height);
       }
       await page.getByRole('button', { name: 'Review changes', exact: true }).click();
-      await fits(page, '[role="dialog"]');
+      await fits(page, 'dialog.review-changes');
+      // Modal: the editor behind it takes no focus.
+      await expect(page.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
       // Phones show one version at a time, with a switch; wider screens show both side by side.
       const versions = page.getByRole('group', { name: 'Version to show' });
       if (width <= 700) await versions.getByRole('button', { name: 'Saved', exact: true }).tap();
@@ -68,7 +70,7 @@ for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
       await expect(page.frameLocator('iframe[title="Version with unsaved changes"]').getByText('Added with touch', { exact: true })).toBeVisible();
       await expect(page.getByRole('dialog', { name: 'Review changes' })).not.toContainText(/Ny:|Utkast/);
       await page.screenshot({ path: testInfo.outputPath(`mobile-review-${width}.png`) });
-      await page.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
+      await page.getByRole('button', { name: 'Close', exact: true }).click();
       // Save sits in the top bar; a phone in portrait keeps it first under More actions.
       if (width < 600) await more.click();
       await page.getByRole('button', { name: 'Save changes', exact: true }).click();

@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Copy, Check, KeyRound, Trash2 } from 'lucide-react';
 import PasswordConfirmation from './PasswordConfirmation';
 import { asksForPassword } from '../lib/recent-sign-in';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 interface ApiKeySummary {
   id: string;
@@ -69,7 +70,7 @@ export default function OrgApiKeyManager({ initialKeys }: Props) {
   }
 
   async function revoke(prefix: string, label: string) {
-    if (!window.confirm(`Revoke "${label}"? Any client using this key stops working immediately.`)) return;
+    if (!await confirmInPage(dangerConfirmation(`Revoke “${label}”?`, 'Any client using this key stops working immediately.', 'Revoke key'))) return;
     try {
       const res = await fetch(`/api/orgs/api-keys/${prefix}`, { method: 'DELETE' });
       if (!res.ok) throw new Error(`Revoke failed (${res.status})`);

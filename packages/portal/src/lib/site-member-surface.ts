@@ -45,7 +45,7 @@ const API_RULES: Rule[] = [
 const PAGE_RULES: Rule[] = [
   CLOSED(/^\/(?:ai|workflows|extensions|collection|packages|migration)(?:\/|$|\.)/i),
   CLOSED(/^\/settings\/(?:apps|extensions|integrations|api-keys|sharing|email|owner-review|handover)$/i),
-  { path: /^\/settings\/dns$/i, capability: 'dns' },
+  { path: /^\/settings\/dns(?:\/|$)/i, capability: 'dns' },
 ];
 
 const SITE_PATH = /^\/(?:api\/(?:v1\/)?)?(?:app\/)?sites\/[^/]+(\/.*)?$/i;

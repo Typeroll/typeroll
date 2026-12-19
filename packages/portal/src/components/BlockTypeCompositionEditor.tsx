@@ -16,6 +16,7 @@ import {
   addBlockTo, duplicateBlockIn, findBlockIn, moveBlockIn, removeBlockFrom, setBlockNameIn, setStyleOverridesIn, updateBlockDataIn,
 } from '../lib/block-tree-ops';
 import { bindingOptions, describeBinding, isBindableField, itemScopeFor, parseBinding, propFieldFrom, suggestFieldName } from '../lib/block-type-builder';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 const NEW_FIELD = '__new_field__';
 
@@ -123,6 +124,12 @@ export default function BlockTypeCompositionEditor({ siteId, composition, schema
     );
   };
 
+  async function remove(id: string) {
+    if (!await confirmInPage(dangerConfirmation('Remove this block?', 'Everything inside it is removed too.', 'Remove block'))) return;
+    onChange(removeBlockFrom(latest.current, id));
+    setSelectedId(current => current === id ? null : current);
+  }
+
   return (
     <div className="bb-compose">
       <DndContext {...dnd.contextProps}>
@@ -135,7 +142,7 @@ export default function BlockTypeCompositionEditor({ siteId, composition, schema
             {tab === 'add'
               ? <BlockLibrary registry={registry} customTypes={customTypes} onAdd={addToSelection} />
               : <BlockTree blocks={composition} selectedId={selectedId} onSelect={setSelectedId}
-                onRemove={id => { if (confirm('Remove this block and everything inside it?')) { onChange(removeBlockFrom(composition, id)); if (selectedId === id) setSelectedId(null); } }}
+                onRemove={id => void remove(id)}
                 onDuplicate={id => { const { tree, copyId } = duplicateBlockIn(composition, id); onChange(tree); if (copyId) setSelectedId(copyId); }}
                 onRename={(id, name) => onChange(setBlockNameIn(composition, id, name))}
                 registry={registry} dropTarget={dnd.dropTarget} />}

@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { authenticatePersona } from './helpers/auth';
 import { CORE_SITE, e2eStore } from './helpers/store';
+import { answerConfirmation, confirmation } from './helpers/confirm';
 
 const org = 'e2e-core', site = 'e2e-domain-site';
 const endpoint = `**/api/sites/${site}/publishing/domains`;
@@ -95,8 +96,9 @@ test('cancelling a rebuild confirmation keeps the saved settings and candidate',
   await page.goto(`/app/sites/${site}/settings?section=publishing`);
   await page.getByText('Edit website and media addresses', { exact: true }).click();
   await page.getByLabel('Website host', { exact: true }).fill('new.example.com');
-  page.once('dialog', dialog => dialog.dismiss());
   await page.getByRole('button', { name: 'Save domain settings' }).click();
+  await expect(confirmation(page)).toContainText('These addresses require a new verified candidate.');
+  await answerConfirmation(page, 'Cancel');
   await expect(page.getByRole('button', { name: 'Save domain settings' })).toBeEnabled();
   expect(saves).toBe(0);
   await expect(page.getByLabel('Website host', { exact: true })).toHaveValue('new.example.com');
@@ -198,16 +200,14 @@ test('releases a domain that moved elsewhere only after a dry run and an explici
   await authenticatePersona(page, 'owner');
   await page.goto(`/app/sites/${site}/settings?section=publishing`);
   const release = page.getByRole('button', { name: 'Release this domain' });
-  // One handler answers the confirmations in order: cancel first, then accept.
-  const answers = [false, true], messages: string[] = [];
-  page.on('dialog', dialog => { messages.push(dialog.message()); void (answers.shift() ? dialog.accept() : dialog.dismiss()); });
   // Cancelling the confirmation releases nothing.
   await release.click();
-  await expect.poll(() => messages.length).toBe(1);
+  await expect(confirmation(page)).toContainText('Nothing is changed at Cloudflare');
+  await answerConfirmation(page, 'Cancel');
   await expect(release).toBeEnabled();
   expect(requests).toEqual([{ dry_run: true }]);
-  expect(messages[0]).toContain('Nothing is changed at Cloudflare');
   await release.click();
+  await answerConfirmation(page, 'Release domain');
   await expect(page.getByText('Released example.com, www.example.com.', { exact: false })).toBeVisible();
   expect(requests).toEqual([{ dry_run: true }, { dry_run: true }, { confirm_website_host: 'example.com' }]);
   await expect(page.getByRole('button', { name: 'Release this domain' })).toHaveCount(0);

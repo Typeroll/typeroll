@@ -6,6 +6,7 @@ import OrganizationDomainStatus from './OrganizationDomainStatus';
 import OrganizationDomainSetup from './OrganizationDomainSetup';
 import type { OrganizationDomainStatus as DomainStatus } from '../lib/publishing/organization-domain-status';
 import { withoutToolReferences as forPeople } from '../lib/publishing/customer-messages';
+import { confirmInPage } from '../lib/confirm-dialog';
 
 type Preparation = { hostname?: string; validation_blocker?: { code: string; message: string; resolution?: string } | null; certificate_ready: boolean; has_existing_traffic?: boolean; requirements: Array<{ phase: string; type: string; name: string; content: string; status: string }> };
 type RedirectPreparation = Preparation & { hostname: string; target_host: string; action: string; zone_id?: string; blocker?: { code: string; message: string } | null;
@@ -66,7 +67,7 @@ export default function PublishingDomains({ siteId, currentAddress, canPublish =
         const impact = await preview.json();
         if (!preview.ok) throw new Error(impact.error || 'Could not review the change.');
         if (impact.confirmation_required) {
-          if (!window.confirm(impact.message + ' Continue?')) return;
+          if (!await confirmInPage({ title: 'Save the new addresses?', body: [impact.message], confirmLabel: 'Save addresses', live: true })) return;
           body.confirm_rebuild = true;
         }
       }

@@ -13,7 +13,7 @@
 
 import { useRef, useState } from 'react';
 import { ArrowLeftRight, AlertTriangle } from 'lucide-react';
-import { confirmInPage, type ConfirmationText } from './publishConfirmation';
+import { confirmInPage, type ConfirmationText } from '../lib/confirm-dialog';
 
 interface Props {
   siteId: string;

@@ -18,6 +18,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { classifyHostname, pickCanonical } from '../lib/domain-pair';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 /** A DNS record to add, as the domain status reports it. */
 interface DnsRecord {
@@ -345,8 +346,8 @@ export default function DomainManager({ siteId, fallbackUrl, canPublish = true }
         {canPublish && <button
           className="btn btn-ghost"
           type="button"
-          onClick={() => {
-            if (confirm(`Detach ${state.hostname}? Your live URL will revert to the fallback.`)) {
+          onClick={async () => {
+            if (await confirmInPage(dangerConfirmation(`Remove ${state.hostname}?`, 'Your live URL will revert to the fallback.', 'Remove domain'))) {
               void callApi('', { method: 'DELETE' });
             }
           }}

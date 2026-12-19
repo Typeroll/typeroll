@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { MigrationUrl } from '@typeroll/shared';
 
 type UrlStatus = 'migrated' | 'redirected' | 'excluded' | 'unhandled' | 'matched_draft';
@@ -31,6 +31,10 @@ export default function MigrationUrls({ siteId, initial }: Props) {
   const [sourceOrigin, setSourceOrigin] = useState('');
   const [discoveryMessage, setDiscoveryMessage] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
+  // The URL whose redirect form is open, and the last redirect saved.
+  const [redirecting, setRedirecting] = useState<string | null>(null);
+  const [saved, setSaved] = useState('');
+  const notice = useRef<HTMLParagraphElement>(null);
 
   // Refresh from server (re-runs the classifier against current pages + redirects).
   async function refresh() {
@@ -69,9 +73,14 @@ export default function MigrationUrls({ siteId, initial }: Props) {
     }
   }
 
-  async function addRedirect(url: AnalyzedUrl) {
-    const to = window.prompt(`Redirect ${url.path} → ?\n\nEnter the new path (e.g. /services).`, '/');
-    if (!to) return;
+  function closeRedirect(url: AnalyzedUrl) {
+    setRedirecting(null);
+    // Back to the button that opened the form.
+    requestAnimationFrame(() => document.getElementById(redirectButtonId(url))?.focus());
+  }
+
+  /** Save the redirect. Returns what is wrong, or null when it is saved. */
+  async function addRedirect(url: AnalyzedUrl, to: string): Promise<string | null> {
     setBusy(url.id);
     try {
       // Use the existing redirects form endpoint so behavior matches the
@@ -80,8 +89,16 @@ export default function MigrationUrls({ siteId, initial }: Props) {
       fd.set('from_path', url.path);
       fd.set('to_path', to);
       fd.set('status_code', '301');
-      await fetch(`/api/sites/${siteId}/redirects`, { method: 'POST', body: fd });
+      const res = await fetch(`/api/sites/${siteId}/redirects`, { method: 'POST', body: fd });
+      if (!res.ok) return await refusal(res);
+      setRedirecting(null);
+      setSaved(`${url.path} now redirects to ${to}.`);
+      // The row may have left the list: the message says what happened to it.
+      requestAnimationFrame(() => notice.current?.focus());
       await refresh();
+      return null;
+    } catch {
+      return 'Could not save the redirect. Check your connection and try again.';
     } finally {
       setBusy(null);
     }
@@ -139,6 +156,7 @@ export default function MigrationUrls({ siteId, initial }: Props) {
         </div>
       </div>
 
+      {saved && <p ref={notice} role="status" tabIndex={-1} className="migration-saved">{saved}</p>}
       <div className="card migration-table" role="region" aria-label="Migration URL inventory" tabIndex={0}>
         <table className="urls-table">
           <thead>
@@ -160,7 +178,8 @@ export default function MigrationUrls({ siteId, initial }: Props) {
               </tr>
             ) : (
               filtered.map((u) => (
-                <tr key={u.id}>
+                <Fragment key={u.id}>
+                <tr>
                   <td className="urls-table__path">{u.path}</td>
                   <td><StatusBadge status={u.status} /></td>
                   <td className="urls-table__target">{u.target ?? '—'}</td>
@@ -175,7 +194,8 @@ export default function MigrationUrls({ siteId, initial }: Props) {
                   <td style={{ textAlign: 'right' }}>
                     {u.status === 'unhandled' && (
                       <>
-                        <button className="btn btn--sm" disabled={busy === u.id} onClick={() => addRedirect(u)}>
+                        <button id={redirectButtonId(u)} type="button" className="btn btn--sm" disabled={busy === u.id} aria-expanded={redirecting === u.id}
+                          onClick={() => { setSaved(''); setRedirecting(u.id); }}>
                           Add redirect
                         </button>{' '}
                         <button className="btn btn--ghost btn--sm" disabled={busy === u.id} onClick={() => toggleExcluded(u)}>
@@ -190,6 +210,12 @@ export default function MigrationUrls({ siteId, initial }: Props) {
                     )}
                   </td>
                 </tr>
+                {redirecting === u.id && u.status === 'unhandled' && (
+                  <tr className="redirect-row">
+                    <td colSpan={6}><RedirectForm url={u} onSave={(to) => addRedirect(u, to)} onCancel={() => closeRedirect(u)} /></td>
+                  </tr>
+                )}
+                </Fragment>
               ))
             )}
           </tbody>
@@ -198,6 +224,60 @@ export default function MigrationUrls({ siteId, initial }: Props) {
 
       <style>{styles}</style>
     </div>
+  );
+}
+
+const redirectButtonId = (url: AnalyzedUrl) => `redirect-${url.id}`;
+
+/** The redirects endpoint answers a refusal as text, the access check as JSON. */
+async function refusal(res: Response): Promise<string> {
+  const text = await res.text().catch(() => '');
+  try { return (JSON.parse(text) as { error?: string }).error ?? 'Could not save the redirect.'; } catch { /* Plain text. */ }
+  return text && text.length < 500 && !text.trimStart().startsWith('<') ? text : `Could not save the redirect (${res.status}).`;
+}
+
+/** What is wrong with a redirect target before it is sent, or null. */
+export function redirectTargetError(from: string, to: string): string | null {
+  const target = to.trim();
+  if (!target) return 'Enter the path to redirect to, such as /services.';
+  if (/^https?:\/\//i.test(target)) { try { new URL(target); return null; } catch { return 'Enter a complete address, such as https://example.com/services.'; } }
+  if (!target.startsWith('/') || target.startsWith('//') || /\s/.test(target)) return 'Enter a path that starts with /, or a full address that starts with https://.';
+  return target === from ? 'Choose another address than the one you redirect from.' : null;
+}
+
+/** The redirect of one row, opened under it. */
+function RedirectForm({ url, onSave, onCancel }: { url: AnalyzedUrl; onSave: (to: string) => Promise<string | null>; onCancel: () => void }) {
+  const id = useId();
+  const input = useRef<HTMLInputElement>(null);
+  const [to, setTo] = useState('');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    let problem = redirectTargetError(url.path, to);
+    if (!problem) {
+      setSaving(true);
+      problem = await onSave(to.trim());
+      if (!problem) return;
+      setSaving(false);
+    }
+    setError(problem);
+    input.current?.focus();
+  }
+  return (
+    <form className="redirect-form" onSubmit={(event) => void submit(event)} noValidate
+      onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); onCancel(); } }}>
+      <label htmlFor={id}>Redirect <code>{url.path}</code> to</label>
+      <input ref={input} id={id} name="to_path" value={to} placeholder="/services" autoFocus readOnly={saving}
+        autoComplete="off" autoCapitalize="none" spellCheck={false} inputMode="url"
+        aria-invalid={error ? true : undefined} aria-describedby={error ? `${id}-error` : undefined}
+        onChange={(event) => { setTo(event.target.value); setError(''); }} />
+      {error && <p id={`${id}-error`} role="alert" className="redirect-form__error">{error}</p>}
+      <div className="redirect-form__actions">
+        <button type="submit" className="btn" disabled={saving}>{saving ? 'Saving…' : 'Save redirect'}</button>
+        <button type="button" className="btn btn--secondary" disabled={saving} onClick={onCancel}>Cancel</button>
+      </div>
+    </form>
   );
 }
 
@@ -248,7 +328,19 @@ const styles = `
 .migration-filters { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.75rem; }
 .migration-search { display: flex; gap: 0.5rem; flex: 1 1 18rem; min-width: 0; }
 .migration-search input { flex: 1; width: 0; min-width: 0; }
-.migration-table { padding: 0; max-width: 100%; overflow-x: auto; }
+.migration-table { padding: 0; max-width: 100%; overflow-x: auto; container-type: inline-size; }
+.migration-saved { margin: 0; overflow-wrap: anywhere; }
+.migration-saved:focus { outline: none; }
+@media (pointer: coarse) { .urls-table .btn { min-height: 44px; } }
+.urls-table .redirect-row > td { border-top: 0; padding-top: 0; }
+/* The table scrolls sideways on a phone; the form stays as wide as what is shown of it. */
+.redirect-form { position: sticky; left: 1rem; display: grid; gap: 0.5rem; width: calc(100cqw - 2rem); max-width: 36rem; box-sizing: border-box; padding: 0.875rem; background: var(--color-bg); border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.redirect-form label { font-weight: 600; font-size: 0.875rem; overflow-wrap: anywhere; }
+.redirect-form input { width: 100%; min-width: 0; min-height: 44px; box-sizing: border-box; padding: 0.5rem 0.75rem; font: inherit; font-size: 1rem; color: var(--color-text); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.redirect-form input[aria-invalid="true"] { border-color: var(--color-danger); }
+.redirect-form__error { margin: 0; color: var(--color-danger); font-size: 0.875rem; overflow-wrap: anywhere; }
+.redirect-form__actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.redirect-form__actions .btn { min-height: 44px; }
 
 .cards-row {
   display: grid;
@@ -306,7 +398,7 @@ const styles = `
   font-family: var(--font-mono); font-size: 0.85rem; max-width: 360px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.urls-table__sources { display: flex; flex-wrap: wrap; gap: 4px; }
+.urls-table__sources .source-tag { margin: 2px 4px 2px 0; }
 .source-tag {
   font-size: 0.7rem;
   padding: 0.1rem 0.5rem;

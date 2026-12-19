@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 // The in-page question before a publication: what it says and how it answers.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { confirmInPage, publicationConfirmation, unsavedConfirmation } from '../../components/publishConfirmation';
+import { publicationConfirmation, unsavedConfirmation } from '../../components/publishConfirmation';
+import { confirmInPage } from '../../lib/confirm-dialog';
 import { startPublication } from '../../components/startPublication';
 
 const temporary = 'https://site-1d26113688340fae.sites.example.com';
-const open = () => document.querySelector<HTMLDialogElement>('dialog[data-publish-confirmation]');
+const open = () => document.querySelector<HTMLDialogElement>('dialog[data-confirmation]');
 const buttons = () => [...open()!.querySelectorAll('button')];
 
 afterEach(() => { document.body.innerHTML = ''; vi.unstubAllGlobals(); });

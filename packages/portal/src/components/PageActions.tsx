@@ -1,11 +1,11 @@
 // Page actions in the browser: change the address, set the publication date,
-// duplicate and delete. The Pages list opens them in a dialog
-// (PageListActions); the page editors can embed PageSettingsActions.
+// duplicate and delete. The Pages list links to a page with them
+// (PageSettingsForms); the page editors can embed PageSettingsActions.
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { slugError, type PageAddressSource } from '../lib/page-address';
-import { confirmInPage, type ConfirmationText } from './publishConfirmation';
-import { announceSavedOnNextPage } from './saved-notice';
+import { confirmInPage, type ConfirmationText } from '../lib/confirm-dialog';
+import { announceSaved, announceSavedOnNextPage } from './saved-notice';
 
 export interface PageActionTarget {
   id: string;
@@ -45,16 +45,18 @@ export function deleteConfirmation(page: Pick<PageActionTarget, 'title' | 'statu
     ],
     confirmLabel: 'Delete page',
     live,
+    danger: true,
   };
 }
 
-/** Delete after the in-page confirmation, then open the Pages list with a notice. */
-export async function deletePage(siteId: string, page: PageActionTarget): Promise<string | null> {
+/** Delete after the in-page confirmation, then open the Pages list (`listUrl`, with its filter) with a notice. */
+export async function deletePage(siteId: string, page: PageActionTarget, listUrl = `/app/sites/${encodeURIComponent(siteId)}/pages`): Promise<string | null> {
   if (!(await confirmInPage(deleteConfirmation(page)))) return null;
   const response = await fetch(api(siteId, page.id), { method: 'DELETE' });
   if (!response.ok) return errorOf(response, 'Could not delete the page.');
   announceSavedOnNextPage({ action: 'deleted', status: page.status });
-  window.location.assign(`/app/sites/${encodeURIComponent(siteId)}/pages`);
+  // Replaces this page: Back does not open the settings of a page that is gone.
+  window.location.replace(listUrl);
   return '';
 }
 
@@ -140,12 +142,10 @@ const CSS = `
 .page-actions__form > .btn, .page-actions__row .btn { justify-self:start; min-height:36px; }
 .page-actions__form p { margin:0; overflow-wrap:anywhere; }
 .page-actions__error { color:var(--color-danger); font-size:.875rem; }
+/* Present from the start, so a screen reader announces what is saved. */
+.page-actions__status { margin:0 0 1rem; overflow-wrap:anywhere; }
+.page-actions__status[data-empty] { margin:0; }
 .page-actions__row { display:flex; flex-wrap:wrap; gap:.5rem; }
-.page-actions__dialog { border:0; padding:0; margin:auto; border-radius:var(--radius-lg,12px); width:min(32rem,calc(100vw - 2rem)); max-height:calc(100dvh - 2rem); overflow:auto; background:var(--color-surface); color:var(--color-text); box-shadow:0 24px 64px rgb(0 0 0/.25); }
-.page-actions__dialog::backdrop { background:rgb(24 24 27/.45); }
-.page-actions__box { padding:1.25rem; }
-.page-actions__box h2 { font-size:1.125rem; margin:0 0 .25rem; overflow-wrap:anywhere; }
-.page-actions__box > p { margin:0 0 1rem; }
 .page-actions__footer { display:flex; flex-wrap:wrap; justify-content:space-between; gap:.5rem; border-top:1px solid var(--color-border); padding-top:1rem; }
 @media (pointer:coarse) { .page-actions__form .btn, .page-actions__footer .btn { min-height:44px; } }
 `;
@@ -163,8 +163,8 @@ export async function duplicatePageAndOpen(siteId: string, pageId: string, befor
   return null;
 }
 
-/** The settings dialog body: address, publication date, duplicate and delete. */
-function PageSettingsBody({ siteId, page, hasUnsaved, locked = false, beforeLeave, onChanged }: { siteId: string; page: PageActionTarget; hasUnsaved?: boolean; locked?: boolean; beforeLeave?: () => Promise<unknown>; onChanged: (message: string, change: Partial<PageActionTarget>) => void }) {
+/** The settings themselves: address, publication date, duplicate and delete. */
+function PageSettingsBody({ siteId, page, hasUnsaved, locked = false, listUrl, beforeLeave, onChanged }: { siteId: string; page: PageActionTarget; hasUnsaved?: boolean; locked?: boolean; listUrl?: string; beforeLeave?: () => Promise<unknown>; onChanged: (message: string, change: Partial<PageActionTarget>) => void }) {
   const [error, setError] = useState('');
   const [copying, setCopying] = useState(false);
   const canCopy = page.source !== 'fields';
@@ -179,81 +179,53 @@ function PageSettingsBody({ siteId, page, hasUnsaved, locked = false, beforeLeav
         const result = await duplicatePageAndOpen(siteId, page.id, beforeLeave);
         if (result) { setError(result); setCopying(false); }
       }}>{copying ? 'Duplicating…' : 'Duplicate page'}</button>}
-      <button type="button" className="btn btn--danger btn--sm" onClick={async () => { setError(''); const result = await deletePage(siteId, page); if (result) setError(result); }}>Delete page…</button>
+      <button type="button" className="btn btn--danger btn--sm" onClick={async () => { setError(''); const result = await deletePage(siteId, page, listUrl); if (result) setError(result); }}>Delete page…</button>
     </div>}
     {error && <p className="page-actions__error" role="alert">{error}</p>}
   </>;
 }
 
-/**
- * The Pages list's actions. Rows carry buttons with `data-page-settings` or
- * `data-page-delete` set to the page id; this island opens the matching
- * dialog or confirmation.
- */
-export default function PageListActions({ siteId, pages, locked = false }: { siteId: string; pages: PageActionTarget[]; locked?: boolean }) {
-  const [openId, setOpenId] = useState<string | null>(null);
-  // What changed while the dialog is open, until the list reloads.
-  const [changes, setChanges] = useState<Record<string, Partial<PageActionTarget>>>({});
+/** The settings page of one page (pages/[pageId]/settings): each form saves by itself and the page stays open. */
+export function PageSettingsForms({ siteId, page: initial, locked = false, listUrl }: { siteId: string; page: PageActionTarget; locked?: boolean; listUrl: string }) {
+  const [page, setPage] = useState(initial);
   const [message, setMessage] = useState('');
+  return <div className="card form-page">
+    <style dangerouslySetInnerHTML={{ __html: CSS }} />
+    <p className="page-actions__status" role="status" data-empty={message ? undefined : ''}>{message}</p>
+    <PageSettingsBody siteId={siteId} page={page} locked={locked} listUrl={listUrl} onChanged={(text, change) => {
+      setMessage(text);
+      setPage(current => ({ ...current, ...change }));
+      announceSaved({ status: page.status });
+    }} />
+  </div>;
+}
+
+/**
+ * The Pages list's actions. Rows carry buttons with `data-page-duplicate` or
+ * `data-page-delete` set to the page id; this island does what they say.
+ */
+export default function PageListActions({ siteId, pages }: { siteId: string; pages: PageActionTarget[] }) {
   // A refused duplicate or delete from a row.
   const [rowError, setRowError] = useState('');
-  const dialog = useRef<HTMLDialogElement>(null);
-  const opener = useRef<HTMLElement | null>(null);
-  const titleId = useId();
   useEffect(() => {
     const onClick = (event: MouseEvent) => {
-      const button = (event.target as HTMLElement | null)?.closest?.('[data-page-settings],[data-page-delete],[data-page-duplicate]') as HTMLElement | null;
-      if (!button) return;
-      const page = pages.find(entry => entry.id === (button.dataset.pageSettings ?? button.dataset.pageDelete ?? button.dataset.pageDuplicate));
-      if (!page) return;
+      const button = (event.target as HTMLElement | null)?.closest?.('[data-page-delete],[data-page-duplicate]') as HTMLElement | null;
+      const page = button && pages.find(entry => entry.id === (button.dataset.pageDelete ?? button.dataset.pageDuplicate));
+      if (!button || !page) return;
       event.preventDefault();
-      opener.current = button;
       if (button.dataset.pageDuplicate !== undefined) {
         if (button.getAttribute('aria-busy') === 'true') return;
         button.setAttribute('aria-busy', 'true');
         void duplicatePageAndOpen(siteId, page.id).then(error => { button.removeAttribute('aria-busy'); if (error) setRowError(error); });
-      } else if (button.dataset.pageDelete !== undefined) void deletePage(siteId, page).then(error => { if (error) setRowError(error); });
-      else { setMessage(''); setOpenId(page.id); }
+      } else void deletePage(siteId, page, `${window.location.pathname}${window.location.search}`).then(error => { if (error) setRowError(error); });
     };
     document.addEventListener('click', onClick);
     document.documentElement.dataset.pageActionsReady = '';
     return () => document.removeEventListener('click', onClick);
   }, [pages, siteId]);
-  useEffect(() => {
-    const element = dialog.current;
-    if (!element) return;
-    if (openId && !element.open) {
-      if (typeof element.showModal === 'function') element.showModal(); else element.setAttribute('open', '');
-    }
-  }, [openId]);
-  const close = (changed: boolean) => {
-    dialog.current?.close?.();
-    setOpenId(null);
-    if (changed) window.location.reload();
-    else opener.current?.focus?.();
-  };
-  const listed = pages.find(entry => entry.id === openId);
-  const page = listed && { ...listed, ...changes[listed.id] };
   return <>
     <style dangerouslySetInnerHTML={{ __html: CSS }} />
     {rowError && <p className="page-actions__error" role="alert">{rowError} <button type="button" className="btn btn--secondary btn--sm" onClick={() => setRowError('')}>Dismiss</button></p>}
-    {page && <dialog ref={dialog} className="page-actions__dialog" aria-labelledby={titleId}
-      onCancel={event => { event.preventDefault(); close(!!message); }}
-      onClick={event => { if (event.target === dialog.current) close(!!message); }}>
-      <div className="page-actions__box">
-        <h2 id={titleId}>Page settings: {page.title || '(untitled)'}</h2>
-        <p className="muted text-sm">{page.content_type_label}{page.address ? <> · <code>{page.address}</code></> : null}</p>
-        {message && <p role="status" className="page-actions__status">{message}</p>}
-        <PageSettingsBody siteId={siteId} page={page} locked={locked} onChanged={(text, change) => {
-          setMessage(text);
-          setChanges(current => ({ ...current, [page.id]: { ...current[page.id], ...change } }));
-          announceSavedOnNextPage({ settings: true });
-        }} />
-        <div className="page-actions__row" style={{ justifyContent: 'flex-end', marginTop: '1rem' }}>
-          <button type="button" className="btn btn--secondary" onClick={() => close(!!message)}>{message ? 'Done' : 'Close'}</button>
-        </div>
-      </div>
-    </dialog>}
   </>;
 }
 

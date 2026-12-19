@@ -5,7 +5,7 @@ import '../styles/global.css';
 import { readOrganizationAccess } from '../lib/organization-access';
 import OrganizationAccessNotice from '../components/OrganizationAccessNotice.astro';
 import { getSession } from '../lib/auth';
-import { resolveSiteContext } from '../lib/access';
+import { requirePermission, resolveSiteContext } from '../lib/access';
 import { listSiteMemberships } from '../lib/site-member-access';
 import { canPublishSite, canUseSiteAi, canUseSiteApps } from '../lib/site-authority';
 import { getStore } from '../lib/datastore';
@@ -275,7 +275,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
               <Icon name="Share2" /> Shared · {activePermission}
             </div>
           )}
-          {siteId && <VersionPicker client:load siteId={siteId} versions={siteVersions} currentVersionId={currentVersionId} />}
+          {siteId && <VersionPicker client:load siteId={siteId} versions={siteVersions} currentVersionId={currentVersionId} canManage={!!activeContext && requirePermission(activeContext, 'admin').ok} />}
         </div>
 
         <nav class="app-sidebar__nav" aria-label="Main navigation" data-scroll-fade>
@@ -801,7 +801,6 @@ const initials = (session.displayName ?? session.email ?? 'U')
         font-size: 10.5px;
         color: var(--sb-text-dim);
       }
-      /* The branch actions ship with the picker, not with the dialog they open. */
       .vp__new, .vp__action, .vp__delete {
         all: unset;
         cursor: pointer;
@@ -819,7 +818,10 @@ const initials = (session.displayName ?? session.email ?? 'U')
         box-sizing: border-box;
       }
       .vp__new:hover, .vp__action:hover, .vp__delete:hover { background: var(--sb-bg-hover); color: var(--sb-text); }
-      .vp__new[disabled] { opacity: 0.55; cursor: progress; }
+      .vp__new:hover { text-decoration: none; }
+      .vp__new:focus-visible, .vp__action:focus-visible, .vp__delete:focus-visible { outline: 2px solid var(--sb-accent); outline-offset: -2px; }
+      .vp__action[disabled], .vp__delete[disabled] { opacity: 0.55; cursor: progress; }
+      @media (pointer: coarse) { .vp__item, .vp__new, .vp__action, .vp__delete { min-height: 44px; } }
       .vp__new-icon {
         width: 16px; height: 16px;
         display: grid; place-items: center;
@@ -840,6 +842,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
       .vp__delete { color: #f87171; }
       .vp__delete:hover { background: rgba(248,113,113,0.08); color: #fca5a5; }
       .vp__delete-icon { font-size: 12px; }
+      .vp__busy { margin: 6px 9px 4px; color: var(--sb-text-dim); font-size: 0.78rem; }
       .vp__error {
         margin: 6px 9px 4px;
         padding: 7px 9px;

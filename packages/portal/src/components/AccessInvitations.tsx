@@ -9,6 +9,7 @@ import type { AccessInvitation, AccessInvitationRole } from '../lib/access-provi
 import {
   OWN_GROUP_TEXT, accessInvitationsApi, administersOrganization, invitationApiError, invitationDetail, nextRequest, orderRoles, pendingInvitations, revokedOutcome, type InvitationForm, type OwnGroup,
 } from './access-invitations-model';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 interface Props {
   orgId: string;
@@ -88,7 +89,7 @@ export default function AccessInvitations({ orgId, organizationName, site, group
   }
 
   async function revoke(invitation: AccessInvitation) {
-    if (!confirm(`Revoke the invitation to ${invitation.email}?`)) return;
+    if (!await confirmInPage(dangerConfirmation(`Revoke the invitation to ${invitation.email}?`, 'The person can no longer accept it.', 'Revoke invitation'))) return;
     setBusy(invitation.id); setError(null); setNotice(null);
     let refusal = 'It is not certain that the invitation was revoked. Try again in a moment.';
     try {

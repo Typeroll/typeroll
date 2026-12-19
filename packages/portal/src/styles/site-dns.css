@@ -6,7 +6,7 @@
 .site-dns p { margin: 0; }
 .site-dns .dns-heading { font-size: 1.125rem; margin: 0; }
 .site-dns .dns-subheading { font-size: 1rem; margin: 0; }
-.site-dns .dns-mono, .dns-dialog .dns-mono { font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.8125rem; overflow-wrap: anywhere; word-break: break-word; }
+.site-dns .dns-mono { font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.8125rem; overflow-wrap: anywhere; word-break: break-word; }
 .dns-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 .site-dns .dns-header { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; justify-content: space-between; align-items: flex-start; }
@@ -40,7 +40,7 @@
 .site-dns .dns-record__reason svg { flex: none; margin-top: 0.15rem; }
 .site-dns .dns-record__meta { display: flex; flex-wrap: wrap; gap: 0.375rem 0.75rem; align-items: center; color: var(--color-text-muted); }
 .site-dns .dns-record__actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.site-dns .dns-badge, .dns-dialog .dns-badge { display: inline-block; padding: 0.0625rem 0.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; background: var(--color-bg); border: 1px solid var(--color-border); color: var(--color-text); white-space: nowrap; }
+.site-dns .dns-badge { display: inline-block; padding: 0.0625rem 0.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; background: var(--color-bg); border: 1px solid var(--color-border); color: var(--color-text); white-space: nowrap; }
 .site-dns .dns-badge--proxied { background: #fff7ed; border-color: #fdba74; color: #7c2d12; }
 .site-dns .dns-badge--applied { background: #f0fdf4; border-color: #86efac; color: #14532d; }
 .site-dns .dns-badge--refused, .site-dns .dns-badge--failed { background: #fef2f2; border-color: #fca5a5; color: #7f1d1d; white-space: normal; }
@@ -59,7 +59,7 @@
 .site-dns .dns-log__head { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; align-items: center; }
 .site-dns .dns-rule-form { padding: 0.75rem; border: 1px solid var(--color-border); border-radius: 0.5rem; }
 
-.dns-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 0.75rem; }
+.dns-fieldset { border: 0; margin-inline: 0; padding: 0; min-width: 0; display: grid; gap: 0.75rem; }
 .dns-fieldset legend { font-size: 0.875rem; font-weight: 500; padding: 0; margin-bottom: 0.375rem; }
 .dns-grid { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); }
 .dns-type-checks { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
@@ -70,13 +70,6 @@
 .dns-name-input input { flex: 1 1 6rem; min-width: 0; border-top-right-radius: 0 !important; border-bottom-right-radius: 0 !important; }
 .dns-name-input__suffix { display: flex; align-items: center; padding: 0 0.625rem; border: 1px solid var(--color-border); border-left: 0; border-radius: 0 var(--radius-md) var(--radius-md) 0; background: var(--color-bg); color: var(--color-text-muted); font-size: 0.875rem; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .field [aria-invalid="true"] { border-color: var(--color-danger); }
-
-.dns-dialog { width: min(32rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 1.5rem); overflow: auto; padding: 1.25rem; border: 1px solid var(--color-border); border-radius: var(--radius-lg, 0.75rem); background: var(--color-surface); color: var(--color-text); box-sizing: border-box; }
-.dns-dialog--wide { width: min(40rem, calc(100vw - 1.5rem)); }
-.dns-dialog::backdrop { background: rgba(15, 23, 42, 0.45); }
-.dns-dialog * { box-sizing: border-box; }
-.dns-dialog p { margin: 0; }
-.dns-dialog__title { font-size: 1.125rem; margin: 0; }
-.dns-summary { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.25rem 1rem; margin: 0; }
-.dns-summary dt { font-weight: 500; }
-.dns-summary dd { margin: 0; overflow-wrap: anywhere; }
+.site-dns .dns-banners:focus, .dns-alert:focus { outline: none; }
+.site-dns.form-page .dns-check { min-height: 44px; align-items: center; }
+@media (pointer: coarse) { .site-dns .btn { min-height: 44px; } .site-dns .dns-check { min-height: 44px; } }

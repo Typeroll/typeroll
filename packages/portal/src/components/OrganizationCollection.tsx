@@ -15,6 +15,7 @@ import {
 } from './collection-model';
 import { ACCEPTED_PACKAGE_FILES, packageApiError, packageFileProblem, postWithScriptConsent, reportCounts, reportSections, type PackageApiError } from './package-import-model';
 import type { Exportable } from './package-export-model';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 interface PageChoice { id: string; title: string; url?: string; content_type?: string }
 
@@ -127,7 +128,7 @@ export default function OrganizationCollection({ siteId, canEdit, available = tr
   }
 
   async function remove(entry: CollectionEntryView) {
-    if (!confirm(`Delete “${entry.name}” from the organization’s collection? Sites that already inserted it keep their copy.`)) return;
+    if (!await confirmInPage(dangerConfirmation(`Delete “${entry.name}” from the organization’s collection?`, 'Sites that already inserted it keep their copy.', 'Delete from collection'))) return;
     begin(`delete:${entry.id}`);
     try {
       const response = await fetch(`${api}/${encodeURIComponent(entry.id)}`, { method: 'DELETE' });

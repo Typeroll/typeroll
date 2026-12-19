@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AccessGroupMoveResult, SiteAccessGroupView } from '../lib/access-provider/site-groups';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 interface Props {
   siteId: string;
@@ -52,7 +53,7 @@ export default function SiteAccessGroup({ siteId, siteName, view: initial, provi
     if (!view) return;
     const chosen = view.targets.find(group => (group.id ?? '') === target);
     if (!chosen) return;
-    if (!window.confirm(`Move ${siteName} to ${label(chosen.id, names)}? The people of that group get access to it and the people who reach it only through “${view.access_group.name}” lose it.`)) return;
+    if (!await confirmInPage(dangerConfirmation(`Move ${siteName} to ${label(chosen.id, names)}?`, `The people of that group get access to it and the people who reach it only through “${view.access_group.name}” lose it.`, 'Move site'))) return;
     setBusy(true); setError(''); setNotice('');
     const response = await fetch(`/api/sites/${encodeURIComponent(siteId)}/access-group`, {
       method: 'POST',

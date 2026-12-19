@@ -11,6 +11,7 @@ import {
   archiveAddress, countText, fieldLinkUrl, linkName, linkText, redirectText, taxonomiesUrl, taxonomyRequest, TaxonomyRequestError,
   type TaxonomyTermView, type TaxonomyView,
 } from './taxonomy-ui';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 // The block editor loads only when someone edits a term's page content.
 const TermBlocksEditor = lazy(() => import('./TermBlocksEditor'));
@@ -86,8 +87,8 @@ export default function TaxonomyEditor({ siteId, taxonomyId, readOnly = false, o
       {fields.length === 0 ? <p className="muted text-sm">No field uses this taxonomy yet. Link a choice field to it in a content type, under Custom fields.</p>
         : <ul className="taxonomy-editor__fields">{fields.map(link => <li key={linkText(link)} className="taxonomy-editor__row">
           <span><a href={`/app/sites/${encodeURIComponent(siteId)}/content-types/${encodeURIComponent(link.content_type)}`}>{linkName(link)}</a> <span className="muted text-sm"><code>{linkText(link)}</code> · {link.multiple ? 'several per page' : 'one per page'}</span></span>
-          {!readOnly && <span className="taxonomy-editor__actions"><button type="button" className="btn btn--ghost btn--sm" disabled={busy} aria-label={`Unlink ${linkName(link)}`} onClick={() => {
-            if (window.confirm(`Unlink ${linkName(link)}? It becomes a plain choice field with these terms as its choices, and every page keeps its value. Archive pages, ${noun} links and menu items made through this field stop at the next publication.`))
+          {!readOnly && <span className="taxonomy-editor__actions"><button type="button" className="btn btn--ghost btn--sm" disabled={busy} aria-label={`Unlink ${linkName(link)}`} onClick={async () => {
+            if (await confirmInPage(dangerConfirmation(`Unlink ${linkName(link)}?`, `It becomes a plain choice field with these terms as its choices, and every page keeps its value. Archive pages, ${noun} links and menu items made through this field stop at the next publication.`, 'Unlink field')))
               act(() => taxonomyRequest(fieldLinkUrl(siteId, taxonomyId, link.content_type, link.field), 'DELETE'), () => `Unlinked ${linkName(link)}.`, 'fields');
           }}>Unlink</button></span>}
         </li>)}</ul>}
@@ -104,7 +105,7 @@ export default function TaxonomyEditor({ siteId, taxonomyId, readOnly = false, o
             <button type="button" className="btn btn--ghost btn--sm" disabled={busy || index === 0} onClick={() => move(index, -1)} aria-label={`Move ${term.label} up`}>↑</button>
             <button type="button" className="btn btn--ghost btn--sm" disabled={busy || index === terms.length - 1} onClick={() => move(index, 1)} aria-label={`Move ${term.label} down`}>↓</button>
             <button type="button" className="btn btn--ghost btn--sm content-type-editor__remove" disabled={busy} aria-describedby={term.usage ? `${id}-${index}-used` : undefined}
-              onClick={() => { if (window.confirm(`Delete the ${noun} “${term.label}”?`)) act(() => taxonomyRequest(termUrl(term), 'DELETE'), result => `Deleted “${term.label}”. ${redirectText(result.redirects)}`.trim(), term.id); }}>Delete</button>
+              onClick={async () => { if (await confirmInPage(dangerConfirmation(`Delete the ${noun} “${term.label}”?`, 'Its archive page stops at the next publication.', `Delete ${noun}`))) act(() => taxonomyRequest(termUrl(term), 'DELETE'), result => `Deleted “${term.label}”. ${redirectText(result.redirects)}`.trim(), term.id); }}>Delete</button>
           </span>}
           {term.usage > 0 && !readOnly && <span id={`${id}-${index}-used`} className="muted text-sm">Used by {countText(term.usage, 'page', 'pages')}. It can be deleted once no page has it.</span>}
         </div>
@@ -139,7 +140,7 @@ export default function TaxonomyEditor({ siteId, taxonomyId, readOnly = false, o
         <button type="submit" className="btn btn--secondary btn--sm" disabled={busy || !archivePath.trim() || archivePath.trim() === summary.archive_path}>Save address</button>
       </form>
       <button type="button" className="btn btn--ghost btn--sm content-type-editor__remove" disabled={busy || fields.length > 0} aria-describedby={fields.length ? `${id}-delete-help` : undefined} onClick={async () => {
-        if (!window.confirm(`Delete “${summary.label}” and its ${countText(terms.length, 'term', 'terms')}?`)) return;
+        if (!await confirmInPage(dangerConfirmation(`Delete “${summary.label}”?`, `Its ${countText(terms.length, 'term', 'terms')} ${terms.length === 1 ? 'is' : 'are'} deleted too.`, `Delete “${summary.label}”`))) return;
         setBusy(true); setError(''); setMessage(''); setInUse(null); setAt('end');
         try {
           await taxonomyRequest(base, 'DELETE');

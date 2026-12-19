@@ -11,6 +11,7 @@ import { CSS } from '@dnd-kit/utilities';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, GripVertical, Plus, Trash2 } from 'lucide-react';
 import { moveArrayItem } from '../lib/array-field-ops';
 import { suggestFieldName } from '../lib/block-type-builder';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 export const FIELD_TYPE_LABELS: Partial<Record<FieldType, string>> = {
   text: 'Text', textarea: 'Long text', richtext: 'Formatted text', image: 'Image', icon: 'Icon', link: 'Link',
@@ -52,9 +53,10 @@ export default function BlockTypeFieldsEditor({ fields, onChange, depth = 1, tit
     setKeys(moveArrayItem(keys, from, to));
     onChange(moveArrayItem(fields, from, to));
   };
-  const remove = (index: number) => {
-    if (!confirm(`Remove the field “${fields[index]!.label}”? Placed blocks keep its value until you save; saving asks what to do with it.`)) return;
-    setKeys(keys.filter((_, i) => i !== index));
+  const remove = async (index: number) => {
+    const key = keys[index];
+    if (!await confirmInPage(dangerConfirmation(`Remove the field “${fields[index]!.label}”?`, 'Placed blocks keep its value until you save; saving asks what to do with it.', 'Remove field'))) return;
+    setKeys(keys.filter(current => current !== key));
     onChange(fields.filter((_, i) => i !== index));
   };
   const add = () => {
@@ -82,7 +84,7 @@ export default function BlockTypeFieldsEditor({ fields, onChange, depth = 1, tit
                 problems={problemsAt?.(`/${index}`) ?? []}
                 childProblems={problemsAt ? (pointer: string) => problemsAt(`/${index}/fields${pointer}`) : undefined}
                 onToggle={() => setOpen(current => { const next = new Set(current); const key = keys[index]!; if (next.has(key)) next.delete(key); else next.add(key); return next; })}
-                onChange={next => update(index, next)} onUp={() => move(index, index - 1)} onDown={() => move(index, index + 1)} onRemove={() => remove(index)} />
+                onChange={next => update(index, next)} onUp={() => move(index, index - 1)} onDown={() => move(index, index + 1)} onRemove={() => void remove(index)} />
             ))}
           </ol>
         </SortableContext>

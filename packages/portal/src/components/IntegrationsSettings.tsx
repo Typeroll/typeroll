@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { FORM_CONVERSION_KEYS } from '@typeroll/shared';
 import ConversionStatus from './ConversionStatus';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 type Use = 'pages' | 'forms' | 'blocks';
 interface ToolField { key: string; label: string; secret: boolean; placeholder?: string; help?: string; used_for: Use[]; value?: string; set: boolean }
@@ -134,11 +135,11 @@ function ToolCard({ tool, siteId, off, open, canRemove, onToggle, onChanged, mes
           {tool.forms.length > 0 && <p className="text-sm muted" style={{ margin: 0 }}>Used by {tool.forms.map((form, i) => <span key={form.id}>{i ? ', ' : ''}<a href={`/app/sites/${siteId}/forms/${form.id}`}>{form.name}</a></span>)}.</p>}
           <div className="row" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
             <button type="submit" className="btn btn--primary" disabled={busy || !Object.keys(values).length}>{busy ? 'Saving…' : 'Save'}</button>
-            {tool.configured && <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => {
-              if (!tool.forms.length || window.confirm(`${tool.forms.length} form${tool.forms.length > 1 ? 's' : ''} will stop sending to ${tool.name}. Disconnect?`)) void run(() => call(url, 'DELETE'), publishes ? 'Disconnected. Publish the site to remove it from pages.' : 'Disconnected.');
+            {tool.configured && <button type="button" className="btn btn--ghost" disabled={busy} onClick={async () => {
+              if (!tool.forms.length || await confirmInPage(dangerConfirmation(`Disconnect ${tool.name}?`, `${tool.forms.length} form${tool.forms.length > 1 ? 's' : ''} will stop sending to ${tool.name}.`, 'Disconnect'))) void run(() => call(url, 'DELETE'), publishes ? 'Disconnected. Publish the site to remove it from pages.' : 'Disconnected.');
             }}>Disconnect</button>}
-            {canRemove && <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => {
-              if (window.confirm(`Remove ${tool.name} from every site in your organization?`)) void run(() => call(`/api/orgs/integrations/${tool.id}`, 'DELETE'), 'Removed.');
+            {canRemove && <button type="button" className="btn btn--ghost" disabled={busy} onClick={async () => {
+              if (await confirmInPage(dangerConfirmation(`Remove ${tool.name} from every site in your organization?`, 'It is no longer offered to any of them.', `Remove ${tool.name}`))) void run(() => call(`/api/orgs/integrations/${tool.id}`, 'DELETE'), 'Removed.');
             }}>Remove tool</button>}
           </div>
         </form>

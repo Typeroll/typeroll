@@ -1,5 +1,6 @@
 import { postDeploy } from './liveDomainConfirmation';
-import { confirmInPage, publicationConfirmation, unsavedConfirmation } from './publishConfirmation';
+import { publicationConfirmation, unsavedConfirmation } from './publishConfirmation';
+import { confirmInPage } from '../lib/confirm-dialog';
 import type { PublishingSetup } from './usePublishingReadiness';
 
 export type StartedPublication =

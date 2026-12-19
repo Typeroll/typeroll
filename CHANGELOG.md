@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.142
+
+Forms in the portal are pages instead of popups, and an external access provider can ask which Sites remain before it deletes an Organization. Published Sites render byte for byte as before:
+
+- The portal no longer uses the browser's own question, prompt and alert boxes. Creating a branch, a page's settings and adding or changing a DNS record are pages with their own address, so Back, reload and links work and a phone's keyboard does not cover the form. A migration redirect and the URL values for an app's preview are filled in where they belong on the page.
+- Questions before something is deleted, published or discarded look the same everywhere, say exactly what happens and name the action on the button. **Promote to main** and **Reset from main** list what will change. Deleting a form asks once, with a checkbox for also deleting its submissions, shown only to people who may delete them.
+- The version menu shows **New branch**, **Promote**, **Reset** and **Delete** only to administrators of the Site. The API refused others before, after they had filled in a name.
+- An external access provider can ask which Sites an Organization or an access group still has (`POST /api/access-provider/sites`, with a token signed by the sign-in provider), and refuse to delete it while Sites remain. The provider supports it with the new optional method `organizationFor`.
+- An Organization renamed at the provider gets its new name in Typeroll. Before, it kept the name it was created with.
+- The provider can name a page for each Organization and group (`manage_url` in its `access` answer). Typeroll's links for managing people then open the right one instead of the provider's general page.
+
 ## 0.3.141
 
 A sign-in that was interrupted no longer ends in an error with an external access provider. Without a provider nothing changes, and published Sites render byte for byte as before:

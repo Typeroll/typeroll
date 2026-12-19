@@ -15,6 +15,7 @@ vi.mock('../../lib/site-lifecycle', () => ({ changeSiteLifecycle: mocks.change }
 
 import { POST } from '../../pages/api/sites/[siteId]/lifecycle';
 import { initializeSiteLifecycleForms, lifecycleFailureMessage, lifecycleNotice, lifecycleReturnUrl } from '../../lib/site-lifecycle-form';
+import { answerQuestion, openQuestion } from '../helpers/confirm-dialog';
 
 const post = (init: RequestInit) => POST({
   request: new Request('https://portal.example/api/sites/cafe/lifecycle', { method: 'POST', ...init }),
@@ -75,7 +76,8 @@ describe('settings page script', () => {
     initializeSiteLifecycleForms();
     return form;
   }
-  const submit = async (form: HTMLFormElement) => { form.dispatchEvent(new Event('submit', { cancelable: true })); for (let i = 0; i < 5; i++) await new Promise(resolve => setTimeout(resolve, 0)); };
+  const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(resolve => setTimeout(resolve, 0)); };
+  const submit = async (form: HTMLFormElement) => { form.dispatchEvent(new Event('submit', { cancelable: true })); await settle(); };
 
   beforeEach(() => {
     fetchMock.mockReset(); assign.mockReset();
@@ -85,28 +87,27 @@ describe('settings page script', () => {
   afterEach(() => { vi.unstubAllGlobals(); document.body.innerHTML = ''; });
 
   it('asks before archiving and does nothing when cancelled', async () => {
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal('confirm', confirm);
     await submit(page('archive'));
-    expect(confirm).toHaveBeenCalledWith('Archive Café?');
+    expect(openQuestion()!.textContent).toContain('Archive Café?');
+    answerQuestion(false);
+    await settle();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('archives in place after confirmation and returns to the settings with the result', async () => {
-    vi.stubGlobal('confirm', vi.fn(() => true));
     fetchMock.mockResolvedValue(Response.json({ status: 'archived', site: 'cafe' }));
     await submit(page('archive'));
+    answerQuestion(true);
+    await settle();
     expect(fetchMock).toHaveBeenCalledWith('https://portal.example/api/sites/cafe/lifecycle', expect.objectContaining({ method: 'POST', body: JSON.stringify({ action: 'archive', reason: 'Superseded' }) }));
     expect(assign).toHaveBeenCalledWith('/app/sites/cafe/settings?section=advanced&lifecycle=archived');
   });
 
   it('restores without asking and shows a refusal in the page', async () => {
-    const confirm = vi.fn(() => true);
-    vi.stubGlobal('confirm', confirm);
     fetchMock.mockResolvedValue(Response.json({ error: 'This site is being permanently deleted and cannot be restored.' }, { status: 409 }));
     const form = page('restore');
     await submit(form);
-    expect(confirm).not.toHaveBeenCalled();
+    expect(openQuestion()).toBeNull();
     expect(assign).not.toHaveBeenCalled();
     const status = form.querySelector('[data-lifecycle-status]') as HTMLElement;
     expect(status.hidden).toBe(false);

@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import type { AiSettingsSummary } from '../lib/ai/organization-ai';
 import './OrganizationAiSettings.css';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 interface Props {
   organizationName: string;
@@ -73,7 +74,7 @@ export default function OrganizationAiSettings({ organizationName, initial }: Pr
   }
 
   async function removeKey() {
-    if (!window.confirm('Remove the Anthropic API key? The AI assistant turns off on every site of this organization.')) return;
+    if (!await confirmInPage(dangerConfirmation('Remove the Anthropic API key?', 'The AI assistant turns off on every site of this organization.', 'Remove key'))) return;
     setBusy('remove');
     try {
       adopt(await request('/key', 'DELETE'));

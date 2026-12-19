@@ -10,6 +10,7 @@ export interface PreviewEmbedHelpText {
   open: string;
   reload: string;
   confirm_reload: string;
+  cancel: string;
 }
 
 // Preview-only text: it never reaches a published page. Languages without a
@@ -22,6 +23,7 @@ const PREVIEW_EMBED_HELP_TEXT: Partial<Record<ReturnType<typeof uiLanguage>, Pre
     open: 'Open provider separately',
     reload: 'Reload embed',
     confirm_reload: 'Reload this embed? Any unsent form answers may be lost.',
+    cancel: 'Cancel',
   },
   sv: {
     external: 'Externt innehåll i förhandsvisningen',
@@ -30,6 +32,7 @@ const PREVIEW_EMBED_HELP_TEXT: Partial<Record<ReturnType<typeof uiLanguage>, Pre
     open: 'Öppna leverantören separat',
     reload: 'Ladda om inbäddningen',
     confirm_reload: 'Ladda om inbäddningen? Formulärsvar som inte har skickats kan gå förlorade.',
+    cancel: 'Avbryt',
   },
 };
 
@@ -85,7 +88,7 @@ function installPreviewEmbedHelp(text: PreviewEmbedHelpText) {
       + '.label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}'
       + '.panel{position:absolute;top:30px;right:0;box-sizing:border-box;width:20rem;max-width:calc(100vw - 16px);padding:.5rem .75rem;border:1px solid #c8c8d0;border-radius:6px;background:#f7f7fa;box-shadow:0 6px 20px rgba(0,0,0,.2)}'
       + ':host([data-align-start]) .panel{right:auto;left:0}strong{display:block}p{margin:.4rem 0}a,button{color:#67307b}'
-      + 'button{margin-left:1rem;font:inherit;background:white;border:1px solid #777;border-radius:4px;padding:.2rem .5rem}';
+      + 'button{margin-left:1rem;font:inherit;background:white;border:1px solid #777;border-radius:4px;padding:.2rem .5rem}[hidden]{display:none}[role=group] button{margin:0 .5rem 0 0}@media(pointer:coarse){button{min-height:44px}}';
     const details = document.createElement('details');
     const summary = document.createElement('summary');
     const icon = document.createElement('span');
@@ -103,8 +106,26 @@ function installPreviewEmbedHelp(text: PreviewEmbedHelpText) {
     link.href = target.href; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = text.open;
     const retry = document.createElement('button');
     retry.type = 'button'; retry.textContent = text.reload;
-    retry.addEventListener('click', () => { if (confirm(text.confirm_reload)) frame.src = frame.src; });
-    panel.append(heading, description, link, retry);
+    // The question is asked in the note itself: the preview's sandbox answers a browser dialog with no,
+    // and this function runs as a page script that cannot import the portal's confirmation.
+    const question = document.createElement('div');
+    question.hidden = true;
+    question.setAttribute('role', 'group');
+    const ask = document.createElement('p');
+    ask.id = 'reload-question';
+    ask.textContent = text.confirm_reload;
+    question.setAttribute('aria-labelledby', ask.id);
+    const accept = document.createElement('button');
+    accept.type = 'button'; accept.textContent = text.reload;
+    const cancel = document.createElement('button');
+    cancel.type = 'button'; cancel.textContent = text.cancel;
+    question.append(ask, cancel, accept);
+    const answer = () => { question.hidden = true; retry.hidden = false; retry.focus(); };
+    retry.addEventListener('click', () => { retry.hidden = true; question.hidden = false; cancel.focus(); });
+    cancel.addEventListener('click', answer);
+    accept.addEventListener('click', () => { answer(); frame.src = frame.src; });
+    question.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); answer(); } });
+    panel.append(heading, description, link, retry, question);
     details.append(summary, panel);
     shadow.append(css, details);
     document.body.append(host);

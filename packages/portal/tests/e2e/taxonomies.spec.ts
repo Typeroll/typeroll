@@ -28,6 +28,7 @@ import { promisify } from 'node:util';
 import { gotoReady } from './helpers/ready';
 import { DEFAULT_MAIN, PORTAL_ORIGIN, e2eStore } from './helpers/store';
 import { localFixtureDocuments, writeFixtureTree } from './seed-store.mjs';
+import { answerConfirmation } from './helpers/confirm';
 
 const SITE = 'default';
 const settingsFile = `${DEFAULT_MAIN}/settings/default`;
@@ -86,7 +87,6 @@ test('categories and tags shared by three content types, with archive pages in t
   page.on('pageerror', error => problems.push(`[pageerror] ${error.message}`));
   // Deleting a used term is refused with 409 on purpose; the browser logs that response.
   page.on('console', message => { if (message.type() === 'error' && !/status of 409/.test(message.text())) problems.push(`[console] ${message.text()}`); });
-  page.on('dialog', dialog => dialog.accept());
 
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'tr-taxonomies-'));
   const fixtures = fs.mkdtempSync(path.join(os.tmpdir(), 'tr-taxonomies-fixtures-'));
@@ -172,6 +172,7 @@ test('categories and tags shared by three content types, with archive pages in t
     await expect(page).toHaveURL(/\?taxonomy=series$/);
     await shot('07-new-empty-taxonomy', { fullPage: false });
     await editor.getByRole('button', { name: 'Delete taxonomy' }).click();
+    await answerConfirmation(page, /^Delete /);
     await expect(page.getByText('Deleted the taxonomy.')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Categories and tags (1)' })).toBeVisible();
 
@@ -199,6 +200,7 @@ test('categories and tags shared by three content types, with archive pages in t
 
     // A used term cannot be deleted; the pages that use it are listed.
     await terms.getByRole('listitem').filter({ hasText: 'Sport' }).getByRole('button', { name: 'Delete' }).click();
+    await answerConfirmation(page, /^Delete /);
     await expect(editor.getByRole('alert')).toBeVisible();
     await expect(editor.getByRole('list', { name: /Pages that use the/ }).getByRole('listitem')).toHaveCount(14);
     await shot('10-delete-used-term-refused', { element: editor });
@@ -208,6 +210,7 @@ test('categories and tags shared by three content types, with archive pages in t
     await editor.getByRole('button', { name: 'Add', exact: true }).click();
     await expect(editor.getByRole('status')).toHaveText('Added “Gardening” at /topics/gardening/.');
     await terms.getByRole('listitem').filter({ hasText: 'Gardening' }).getByRole('button', { name: 'Delete' }).click();
+    await answerConfirmation(page, /^Delete /);
     await expect(editor.getByRole('status')).toContainText('Deleted “Gardening”.');
     await expect(terms.getByRole('listitem').locator('strong')).toHaveText(['Sport', 'Science', 'Culture', 'Travel']);
 

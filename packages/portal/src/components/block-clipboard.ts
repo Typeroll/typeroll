@@ -14,6 +14,7 @@
 
 import { looksLikeBlockClipboard, type Block } from '@typeroll/shared';
 import { postWithScriptConsent } from './package-import-model';
+import { type ConfirmationText } from '../lib/confirm-dialog';
 
 export interface CopyResponse {
   clipboard_text: string;
@@ -78,7 +79,7 @@ export async function copyBlocksToClipboard(siteId: string, pageId: string, bloc
 
 /** Paste copied blocks after a block (or at the end of the page). */
 export async function pasteClipboardText(siteId: string, pageId: string, text: string, afterBlockId?: string | null,
-  options: { fetchImpl?: typeof fetch; confirm?: (text: string) => boolean } = {}): Promise<PasteResponse> {
+  options: { fetchImpl?: typeof fetch; confirm?: (question: ConfirmationText) => boolean | Promise<boolean> } = {}): Promise<PasteResponse> {
   // Blocks with JavaScript are pasted only once the person allows it (package_scripts_confirmation_required).
   const { response, body } = await postWithScriptConsent(`${clipboardApi(siteId)}/paste`,
     { clipboard: text, page_id: pageId, ...(afterBlockId ? { after_block_id: afterBlockId } : {}) }, options);
