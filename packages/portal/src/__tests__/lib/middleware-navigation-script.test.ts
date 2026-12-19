@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('astro:middleware', () => ({ defineMiddleware: (handler: unknown) => handler }));
 vi.mock('../../lib/data-schema', () => ({ requireCurrentDataSchema: vi.fn() }));
 vi.mock('../../lib/auth', () => ({
-  getSessionIdentity: vi.fn(async () => null),
+  // Signed in: a signed-out visit to an application page goes to /login instead.
+  getSessionIdentity: vi.fn(async () => ({ userId: 'u1', email: 'ada@example.test', orgId: 'o1', emailVerified: true })),
   sessionNeedsRefresh: vi.fn(() => false),
   refreshSessionForUser: vi.fn(),
 }));

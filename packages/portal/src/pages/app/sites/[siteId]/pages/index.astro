@@ -1,5 +1,5 @@
 ---
-import { paths, structureLocked, type SiteVersion } from '@typeroll/shared';
+import { isArchivedSite, paths, structureLocked, type SiteVersion } from '@typeroll/shared';
 import { getStore } from '../../../../../lib/datastore';
 import { listContentPages } from '../../../../../lib/content-pages';
 import DeploymentNotice from '../../../../../components/DeploymentNotice.tsx';
@@ -8,6 +8,7 @@ import { pageActionTarget } from '../../../../../lib/page-action-target';
 import { withReturn } from '../../../../../lib/site-return-path';
 import AppLayout from '../../../../../layouts/AppLayout.astro';
 import Icon from '../../../../../components/Icon.astro';
+import { contentTypeAllowed } from '../../../../../lib/content-limit';
 import { vstore } from '../../../../../lib/version-store';
 import { loadSiteContext } from '../../../../../lib/access';
 
@@ -26,8 +27,13 @@ const selectedType = Astro.url.searchParams.get('content_type') ?? '';
 const query = (Astro.url.searchParams.get('q') ?? '').trim();
 const pages = allPages.filter(page => (!selectedType || page.content_type === selectedType) && (!query || `${page.title} ${page.path}`.toLowerCase().includes(query.toLowerCase())));
 // Readers only look. Locked writers keep page settings but cannot add or remove pages.
-const canWrite = permission !== 'read';
-const actionTargets = canWrite ? pages.map(pageActionTarget) : [];
+// A person limited to some content types works on those pages only.
+const limit = ctx.content_types;
+const archived = isArchivedSite(site);
+const canEdit = (contentType: string | undefined) => !archived && (limit ? contentTypeAllowed(limit, contentType) : permission !== 'read');
+const editable = pages.filter(page => canEdit(page.content_type));
+const creatable = [{ id: 'page', name: 'page', label_singular: 'Page' }, ...contentTypes].filter(type => canEdit(type.id));
+const actionTargets = editable.map(pageActionTarget);
 // The settings page returns to this list with its filter.
 const settingsHref = (pageId: string) => {
   const href = `/app/sites/${siteId}/pages/${encodeURIComponent(pageId)}/settings`;
@@ -38,17 +44,17 @@ const settingsHref = (pageId: string) => {
   <div class="app-header">
     <div>
       <h1>📄 Pages</h1>
-      <p class="muted">All pages, articles and other content types</p>
+      <p class="muted">{limit ? (creatable.length ? `You can change: ${creatable.map(type => type.label_singular).join(', ')}` : 'No content types are chosen for you yet. Ask an administrator of the site.') : 'All pages, articles and other content types'}</p>
     </div>
-    {locked ? <p class="muted text-sm" data-structure-locked>The site's structure is locked; you can edit text and images.</p> : <form method="POST" action={`/api/sites/${siteId}/pages/create`} class="row app-header__create-form">
-      <select name="content_type" aria-label="Content type for new page"><option value="page">Page</option>{contentTypes.map(type => <option value={type.name} selected={selectedType === type.name}>{type.label_singular}</option>)}</select>
+    {locked ? <p class="muted text-sm" data-structure-locked>The site's structure is locked; you can edit text and images.</p> : creatable.length > 0 && <form method="POST" action={`/api/sites/${siteId}/pages/create`} class="row app-header__create-form">
+      <select name="content_type" aria-label="Content type for new page">{creatable.map(type => <option value={type.name} selected={selectedType === type.name}>{type.label_singular}</option>)}</select>
       <input name="title" required placeholder="Page title" style="padding: 0.5rem 0.75rem; border: 1px solid var(--color-border); border-radius: var(--radius-md);" />
       <button type="submit" class="btn">+ New page</button>
     </form>}
   </div>
 
   <DeploymentNotice client:load siteId={siteId} />
-  {canWrite && <PageListActions client:load siteId={siteId} pages={actionTargets} />}
+  {editable.length > 0 && <PageListActions client:load siteId={siteId} pages={actionTargets} />}
 
   <form method="GET" class="row pages-filters">
     <label>Content type <select name="content_type" aria-label="Filter by content type"><option value="">All types ({allPages.length})</option><option value="page" selected={selectedType === 'page'}>Page</option>{contentTypes.map(type => <option value={type.name} selected={selectedType === type.name}>{type.label_singular}</option>)}</select></label>
@@ -92,9 +98,9 @@ const settingsHref = (pageId: string) => {
                 <Icon name="Eye" size={16} />
               </a>
               {page.live_url && <a href={page.live_url} target="_blank" rel="noopener" title="Open live URL" class="page-row__action"><Icon name="ExternalLink" size={16} /></a>}
-              {canWrite && <a href={settingsHref(page.id)} class="page-row__action" title="Address, date and more" aria-label={`Page settings for ${page.title || 'untitled page'}`}><Icon name="Settings" size={16} /></a>}
-              {canWrite && !locked && page.address_source !== 'fields' && <button type="button" class="page-row__action" data-page-duplicate={page.id} title="Duplicate as a draft" aria-label={`Duplicate ${page.title || 'untitled page'}`}><Icon name="Copy" size={16} /></button>}
-              {canWrite && !locked && <button type="button" class="page-row__action page-row__action--danger" data-page-delete={page.id} title="Delete" aria-label={`Delete ${page.title || 'untitled page'}`}><Icon name="Trash2" size={16} /></button>}
+              {canEdit(page.content_type) && <a href={settingsHref(page.id)} class="page-row__action" title="Address, date and more" aria-label={`Page settings for ${page.title || 'untitled page'}`}><Icon name="Settings" size={16} /></a>}
+              {canEdit(page.content_type) && !locked && page.address_source !== 'fields' && <button type="button" class="page-row__action" data-page-duplicate={page.id} title="Duplicate as a draft" aria-label={`Duplicate ${page.title || 'untitled page'}`}><Icon name="Copy" size={16} /></button>}
+              {canEdit(page.content_type) && !locked && <button type="button" class="page-row__action page-row__action--danger" data-page-delete={page.id} title="Delete" aria-label={`Delete ${page.title || 'untitled page'}`}><Icon name="Trash2" size={16} /></button>}
             </div></td>
           </tr>
         ))}

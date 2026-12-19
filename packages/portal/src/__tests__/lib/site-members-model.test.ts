@@ -42,9 +42,9 @@ describe('site member model', () => {
   });
 
   it('validates invite input with defaults', () => {
-    expect(parseSiteInviteInput({ email: ' Person@Example.COM ' })).toEqual({ email: 'person@example.com', role: 'editor', capabilities: [], ttlDays: 7 });
+    expect(parseSiteInviteInput({ email: ' Person@Example.COM ' })).toEqual({ email: 'person@example.com', role: 'editor', capabilities: [], contentTypes: null, ttlDays: 7 });
     expect(parseSiteInviteInput({ email: 'a@b.example', role: 'viewer', capabilities: ['forms', 'dns'], ttl_days: 30 }))
-      .toEqual({ email: 'a@b.example', role: 'viewer', capabilities: ['dns', 'forms'], ttlDays: 30 });
+      .toEqual({ email: 'a@b.example', role: 'viewer', capabilities: ['dns', 'forms'], contentTypes: null, ttlDays: 30 });
     const code = (body: unknown) => { try { parseSiteInviteInput(body); return 'ok'; } catch (error) { return (error as SiteMemberError).code; } };
     expect(code(null)).toBe('invalid_email');
     expect(code({ email: 'not-an-email' })).toBe('invalid_email');

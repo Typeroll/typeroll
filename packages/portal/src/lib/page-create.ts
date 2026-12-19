@@ -1,3 +1,4 @@
+import { CONTENT_LIMIT_CODE, contentLimitMessage, contentTypeAllowed } from './content-limit';
 import { pageFooterSpacingWarnings } from './footer-spacing-warnings';
 import type { FooterSpacingWarning } from '@typeroll/shared';
 import { customCssWriteError } from './custom-css-write';
@@ -89,6 +90,7 @@ export async function createPage(ctx: WcCtx, input: Partial<Page>, actor: WriteA
   if (!title) throw new WorkingCopyError('title required', 400);
   const type = await pageContentType(ctx, input);
   if (!type) throw new WorkingCopyError('Content type not found', 400);
+  if (!contentTypeAllowed(ctx.contentTypes, type.id)) throw new WorkingCopyError(contentLimitMessage(ctx.contentTypes!), 403, CONTENT_LIMIT_CODE, { content_types: [...ctx.contentTypes!] });
   input = routePageExcerpt(type, input as Record<string, unknown>) as Partial<Page>;
   if (input.fields !== undefined) {
     const error = validatePageFields(type, input.fields);

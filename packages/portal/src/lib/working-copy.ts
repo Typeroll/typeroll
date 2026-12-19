@@ -51,6 +51,8 @@ export interface WcCtx {
    * commit; an API context's `permission`/`design` count the same way.
    */
   canDesign?: boolean;
+  /** The writer changes only these content types (lib/content-limit.ts); creating a page checks its type. */
+  contentTypes?: readonly string[];
 }
 
 type StructureBase = { blocks?: unknown; template?: unknown } | null | undefined;

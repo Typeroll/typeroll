@@ -13,7 +13,8 @@ import { describeSiteInvite, siteInviteTokenFromInput } from '../../lib/site-mem
 import { SITE_CAPABILITY_LABELS, SITE_ROLE_DESCRIPTIONS, SITE_ROLE_LABELS } from '@typeroll/shared';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
-Astro.response.headers.set('Referrer-Policy', 'no-referrer');
+// Not no-referrer: the browser then sends `Origin: null` with the sign-out form, which the origin check refuses.
+Astro.response.headers.set('Referrer-Policy', 'same-origin');
 const token = siteInviteTokenFromInput(Astro.url.searchParams.get('invite') ?? '');
 const managed = externalAccessActive();
 const invite = token && !managed ? await describeSiteInvite(token) : null;
@@ -45,6 +46,7 @@ const emailMatches = identity && invite ? identity.email.trim().toLowerCase() ==
           <dl class="site-invite__terms">
             <dt>Role</dt>
             <dd><strong>{SITE_ROLE_LABELS[invite.role]}</strong> — {SITE_ROLE_DESCRIPTIONS[invite.role]}</dd>
+            {invite.content_types && <><dt>Can change</dt><dd>{invite.content_types.map(type => type.label).join(', ') || 'Nothing yet'}. Everything else on the site is read-only.</dd></>}
             {invite.capabilities.length > 0 && <><dt>Also</dt><dd>{invite.capabilities.map(capability => SITE_CAPABILITY_LABELS[capability]).join(', ')}</dd></>}
           </dl>
           {!identity ? (
@@ -55,9 +57,10 @@ const emailMatches = identity && invite ? identity.email.trim().toLowerCase() ==
             </div>
           ) : !emailMatches ? (
             <div class="stack">
-              <p role="alert">You are signed in as {identity.email}. This invitation is for {invite.email}. Sign out, then open the invitation link again and sign in with {invite.email}.</p>
+              <p role="alert">You are signed in as {identity.email}. This invitation is for {invite.email}. Sign out to continue with {invite.email}; you come back to this invitation.</p>
               <form method="POST" action="/api/auth/logout">
-                <button type="submit" class="btn btn--secondary">Sign out</button>
+                <input type="hidden" name="next" value={here} />
+                <button type="submit" class="btn btn--secondary">Sign out and continue</button>
               </form>
             </div>
           ) : (

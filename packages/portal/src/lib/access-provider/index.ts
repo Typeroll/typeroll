@@ -49,6 +49,8 @@ export interface OrganizationSiteGrant {
    * (lib/site-authority.ts).
    */
   capabilities?: SiteCapability[];
+  /** Set when the person changes only these content types (lib/content-limit.ts); `permission` is then `read`. */
+  content_types?: string[];
 }
 
 /** A person of an Organization, for display and email. Never an access decision. */

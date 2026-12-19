@@ -33,6 +33,7 @@ import {
   ACCESS_PROVIDER_API, ACCESS_PROVIDER_VERSION,
   type AccessGroup, type AccessInvitationRole, type AccessMember, type AccessProviderDescription, type AccessProviderMethods, type AccessResult, type PersonAccess,
 } from './contract';
+import { contentTypesFor } from '../site-content-access';
 import { CREATE_GRANT, externalSiteGrant, internalSiteGrant, knownCapabilities } from './capabilities';
 import { AccessProviderFailure } from './errors';
 import { forgetLocalNavigation, forgetNavigation } from './navigation-store';
@@ -363,6 +364,7 @@ function invitationRoles(value: unknown): AccessInvitationRole[] | null {
     roles.push({
       id: role.id, name: role.name.trim().slice(0, 80), internal: role.internal,
       ...(typeof role.description === 'string' && role.description.trim() ? { description: role.description.trim().slice(0, 300) } : {}),
+      ...(role.content_limited === true ? { content_limited: true } : {}),
     });
   }
   return roles.length ? roles : null;
@@ -432,9 +434,10 @@ function createExternalAccess(service: AccessProviderMethods): AccessDecisions {
       const organization = await organizationOf(userId, orgId);
       const group = organization ? groupOf(organization, site) : null;
       if (!organization || !group?.internal) return null;
-      const grant = internalSiteGrant(group.capabilities);
-      if (!grant) return null;
-      return { ...grant, ...(organization.role ? { role: organization.role } : {}) } satisfies OrganizationSiteGrant;
+      const found = internalSiteGrant(group.capabilities);
+      if (!found) return null;
+      const { content_limited, ...grant } = found;
+      return { ...grant, ...(content_limited ? { content_types: await contentTypesFor(orgId, site.id, userId) ?? [] } : {}), ...(organization.role ? { role: organization.role } : {}) } satisfies OrganizationSiteGrant;
     },
     visibleOrganizationSites: async (userId, orgId, sites) => {
       const organization = await organizationOf(userId, orgId);
@@ -459,6 +462,7 @@ function createExternalAccess(service: AccessProviderMethods): AccessDecisions {
           if (membership) out.push(membership);
         }
       });
+      for (const { grant, ownerOrgId, siteId } of out) if (grant.content_types) grant.content_types = await contentTypesFor(ownerOrgId, siteId, userId) ?? [];
       return out.sort((a, b) => (a.site.name ?? a.siteId).localeCompare(b.site.name ?? b.siteId) || a.ownerOrgId.localeCompare(b.ownerOrgId));
     },
     memberSite: async (userId, siteId, ownerOrgId) => {
@@ -470,6 +474,7 @@ function createExternalAccess(service: AccessProviderMethods): AccessDecisions {
       for (const organization of organizations) {
         const site = await getStore().getDoc<Site>(paths.site(organization.id, siteId));
         const membership = site ? externalMembership(userId, organization, { ...site, id: siteId }) : null;
+        if (membership?.grant.content_types) membership.grant.content_types = await contentTypesFor(organization.id, siteId, userId) ?? [];
         if (membership) return membership;
       }
       return null;
@@ -587,7 +592,8 @@ function externalMembership(userId: string, organization: KnownOrganization, sit
       id: userId, user_id: userId, site_id: site.id, owner_org_id: organization.id, email: '',
       role: grant.role, capabilities: grant.capabilities, added_at: '', added_by: 'access_provider', schema_version: 1,
     },
-    grant: { role: grant.role, capabilities: grant.capabilities },
+    // Limited: the caller fills in which types, from the Site (contentTypesFor).
+    grant: { role: grant.role, capabilities: grant.capabilities, ...(grant.content_limited ? { content_types: [] } : {}) },
     permission: grant.permission,
     design: grant.design,
   };

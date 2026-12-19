@@ -39,8 +39,13 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   // first; a claim without `org_id` is an interrupted creation that a retry
   // with the same key resumes.
   if (!await store.createDocIfMissing(receiptPath, { name, org_id: null, created_at: new Date().toISOString() })) {
-    const prior = await store.getDoc<{ org_id: string | null; name: string }>(receiptPath);
+    const prior = await store.getDoc<{ org_id: string | null; name: string; planned_org_id?: string }>(receiptPath);
     if (!prior || prior.name !== name) return json({ error: 'This creation key belongs to another request.' }, 409);
+    // Created, but stopped before the receipt said so: that organization is this request's.
+    if (!prior.org_id && prior.planned_org_id && (await store.getDoc<Member>(`${paths.members(prior.planned_org_id)}/${userId}`))?.role === 'owner') {
+      prior.org_id = prior.planned_org_id;
+      await store.updateDoc(receiptPath, { org_id: prior.org_id });
+    }
     if (prior.org_id) {
       if (!await store.getDoc(`${paths.members(prior.org_id)}/${userId}`)) return json({ error: 'This creation key belongs to another request.' }, 409);
       // Finish setup after a failed response without creating another trial.
@@ -76,6 +81,8 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   const now = new Date().toISOString();
 
   const serviceAccess = initialOrganizationAccess(organizationAccessPolicy(), new Date(now));
+
+  await store.updateDoc(receiptPath, { planned_org_id: orgId });
 
   // Reserve the slug atomically so concurrent creators cannot overwrite an organization.
   const created = await store.compareAndReplaceDoc(paths.org(orgId), null, {

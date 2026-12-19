@@ -199,6 +199,12 @@ export function applySetCookies(cookies: AstroCookies, headers: Headers | null |
   }
 }
 
+/** The id of the account session this browser is signed in with, or null (no session, or a development identity). */
+export async function currentAccountSessionId(cookies: AstroCookies): Promise<string | null> {
+  const cookieHeader = sessionCookieHeader(cookies);
+  return cookieHeader ? (await accountSession(cookies, cookieHeader))?.session.id ?? null : null;
+}
+
 export function clearSession(cookies: AstroCookies): void {
   for (const name of [DEV_COOKIE, ...sessionCookieNames(), ...rememberCookieNames()]) cookies.delete(name, { path: '/' });
   clearOrganization(cookies);

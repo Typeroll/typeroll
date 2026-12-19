@@ -45,7 +45,7 @@ function project(p: Page): Record<string, unknown> {
 }
 
 export const POST: APIRoute = async ({ request, params }) => {
-  const guard = await requireApiKey(request, params.siteId);
+  const guard = await requireApiKey(request, params.siteId, { sideEffectFree: true });
   if (!guard.ok) return guard.response;
   const ctx = guard.value;
   const body = (await measureRequestStep('request_body', () => request.json().catch(() => null))) as { page_ids?: unknown } | null;

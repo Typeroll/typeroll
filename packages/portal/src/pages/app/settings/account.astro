@@ -1,0 +1,39 @@
+---
+// The person's own account: name, password and where they are signed in. Open
+// to everyone signed in, also someone invited to single sites only.
+import AppLayout from '../../../layouts/AppLayout.astro';
+import { NameForm, PasswordForm, SessionList } from '../../../components/AccountSecurity.tsx';
+import { accessProviderDescription, externalAccessActive } from '../../../lib/access-provider';
+import { accountSecurity, nameManagedHere } from '../../../lib/account-security';
+import { getSession } from '../../../lib/auth';
+import { oidcSignInConfig, passwordSignInConfig } from '../../../lib/identity/portal-auth';
+
+const session = await getSession(Astro.cookies);
+if (!session) return Astro.redirect('/login?next=/app/settings/account');
+Astro.response.headers.set('Cache-Control', 'no-store');
+const managed = externalAccessActive();
+const provider = managed ? await accessProviderDescription() : null;
+const security = await accountSecurity(Astro.cookies, session);
+const oidc = security.providers.some(id => id !== 'github') ? oidcSignInConfig() : null;
+const ways = security.providers.map(id => id === 'github' ? 'GitHub' : oidc?.providerId === id ? oidc.name : id);
+const ownName = nameManagedHere() && session.authSource === 'account';
+const ownPassword = !managed && security.password && passwordSignInConfig().signIn;
+---
+<AppLayout title="Your account">
+  <div class="stack" style="max-width: 720px;">
+    <h1>Your account</h1>
+    <section class="card stack">
+      <div class="field"><label for="account-email">Email</label><input id="account-email" value={session.email} readonly /></div>
+      {ownName ? <NameForm client:load initialName={session.displayName ?? ''} /> : session.displayName && <div class="field"><label for="account-name">Name</label><input id="account-name" value={session.displayName} readonly /></div>}
+      {managed && provider && <p>Your name, email address and password are managed in {provider.name}.</p>}
+      {managed && provider?.manage_url && <div><a class="btn btn--secondary" href={provider.manage_url} rel="noopener">Open {provider.name}</a></div>}
+    </section>
+    {ownPassword && <section class="card stack"><h2>Password</h2><PasswordForm client:load email={session.email} /></section>}
+    {!managed && ways.length > 0 && <p class="muted">You can sign in with {ways.join(' and ')}.</p>}
+    {security.sessions.length > 0 && <section class="card stack">
+      <h2>Signed in on</h2>
+      <SessionList client:load initial={security.sessions} />
+      <p class="muted text-sm" style="margin: 0;">AI tools are separate: see <a href="/app/settings/ai-connections">AI connections</a>.</p>
+    </section>}
+  </div>
+</AppLayout>

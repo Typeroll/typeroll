@@ -31,7 +31,7 @@ const CLOSED = (path: RegExp): Rule => ({ path });
 
 const API_RULES: Rule[] = [
   CLOSED(/^\/(?:workflows|chat|ai-scripts|apps|extensions|integrations|api-keys|shares|collection|packages|clipboard\/import|delivery)(?:\/|$)/i),
-  CLOSED(/^\/(?:export|deletion|lifecycle|promote|access-group|migration-urls|migration-report|migration-preflight|owner-review|embed-settings|form-spam-protection|form-submission-retention)(?:\/|$)/i),
+  CLOSED(/^\/(?:export|deletion|lifecycle|promote|access-group|content-access|migration-urls|migration-report|migration-preflight|owner-review|embed-settings|form-spam-protection|form-submission-retention)(?:\/|$)/i),
   CLOSED(/^\/members\/audit$/i),
   // Releasing a domain needs the owning organization, like the lifecycle.
   CLOSED(/^\/publishing\/domains\/release(?:\/|$)/i),
@@ -120,7 +120,7 @@ export function siteMemberSurfaceRefusal(decision: Extract<SurfaceDecision, { al
 // What a person without an organization may open when they are a site member
 // of at least one site: the dashboard (their sites), those sites, and their
 // own AI connections. Each site page still resolves the membership itself.
-const SITE_MEMBER_APP_PATHS = [/^\/app\/?$/, /^\/app\/sites\/(?!new(?:\/|$))[^/]+(?:\/.*)?$/, /^\/app\/settings\/ai-connections\/?$/];
+const SITE_MEMBER_APP_PATHS = [/^\/app\/?$/, /^\/app\/sites\/(?!new(?:\/|$))[^/]+(?:\/.*)?$/, /^\/app\/settings\/(?:ai-connections|account)\/?$/];
 
 /** Whether an organization-less site member may open this portal page path. */
 export function isSiteMemberAppPath(pathname: string): boolean {

@@ -94,10 +94,14 @@ const heading = session.orgId ? 'Join an organization' : otherOrganizations.leng
           Create a new organization, or join one with an invite link or code. Your current memberships will be kept.
         </p>
       </div>
+      <p class="muted text-sm" style="overflow-wrap: anywhere;" data-signed-in-as>You are signed in as <strong>{session.email}</strong>.</p>
       {(session.orgId || siteMember) && <a href="/app">Back to dashboard</a>}
       {accessPolicy?.mode === 'free' ? <p class="text-sm">Build and preview with a free account for as long as you need. Activate a subscription when you are ready to publish. No payment card or automatic charge.</p> : accessPolicy && <p class="text-sm">New organizations get a {accessPolicy.initial_days}-day free trial. No payment card required and no automatic charge. Published static sites remain on your hosting account when the trial ends.</p>}
       <OnboardingForm client:load next={next} />
       {otherOrganizations.length > 0 && <OrganizationContinue client:load organizations={otherOrganizations} />}
+      <form method="POST" action="/api/auth/logout" style="border-top: 1px solid var(--color-border); padding-top: 1rem;">
+        <button type="submit" class="btn btn--ghost">Sign out</button>
+      </form>
     </div>
     )}
   </section>

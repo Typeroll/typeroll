@@ -8,7 +8,7 @@
 // session.orgId.
 
 import {
-  SITE_ROLE_PERMISSION, isSiteRole, normalizeSiteCapabilities, paths, siteRoleCanDesign,
+  SITE_ROLE_PERMISSION, isSiteRole, normalizeContentLimit, normalizeSiteCapabilities, paths, siteRoleCanDesign,
   type SharePermission, type Site, type SiteMember,
 } from '@typeroll/shared';
 import { getStore } from './datastore';
@@ -40,6 +40,7 @@ export async function readSiteMember(ownerOrgId: string, siteId: string, userId:
   const member = await getStore().getDoc<SiteMember>(paths.siteMember(ownerOrgId, siteId, userId));
   if (!member || member.user_id !== userId || member.site_id !== siteId || member.owner_org_id !== ownerOrgId) return null;
   if (!isSiteRole(member.role) || normalizeSiteCapabilities(member.capabilities) === null) return null;
+  if (member.content_types != null && normalizeContentLimit(member.content_types) === null) return null;
   return member;
 }
 
@@ -54,11 +55,13 @@ export async function builtInResolveSiteMembershipAt(userId: string, ownerOrgId:
   if (!member) return null;
   const site = await getStore().getDoc<Site>(paths.site(ownerOrgId, siteId));
   if (!site) return null;
-  const grant: SiteMemberGrant = { role: member.role, capabilities: normalizeSiteCapabilities(member.capabilities) ?? [] };
+  const limit = member.content_types != null ? normalizeContentLimit(member.content_types) ?? [] : null;
+  const grant: SiteMemberGrant = { role: member.role, capabilities: normalizeSiteCapabilities(member.capabilities) ?? [], ...(limit ? { content_types: limit } : {}) };
   return {
     ownerOrgId, siteId, site, member, grant,
-    permission: SITE_ROLE_PERMISSION[member.role],
-    design: siteRoleCanDesign(member.role),
+    // Limited to some content types: reads, and writes only where lib/content-limit.ts lets them.
+    permission: limit ? 'read' : SITE_ROLE_PERMISSION[member.role],
+    design: !limit && siteRoleCanDesign(member.role),
   };
 }
 

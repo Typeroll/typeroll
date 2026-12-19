@@ -119,6 +119,9 @@ export const SIGN_IN_ATTEMPT_COOKIE = 'typeroll_sign_in_attempt';
 export const SIGN_IN_ATTEMPT_LIMIT = 3;
 export const SIGN_IN_NOT_COMPLETED = 'sign_in_not_completed';
 
+/** The page to return to after signing out to change account (pages/api/auth/logout.ts), read by /login?signed_out=1. */
+export const AFTER_SIGN_OUT_COOKIE = 'typeroll_after_sign_out';
+
 /** The number in the cookie; anything else counts as none. */
 export function signInAttempts(value: string | undefined): number {
   return value && /^[1-9]$/.test(value) ? Number(value) : 0;

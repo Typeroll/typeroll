@@ -66,6 +66,7 @@ import { canInsertIntoPage, filterEntries, templateSaveKind, type CollectionEntr
 import { copiedLine, copyBlocksToClipboard, installClipboardShortcuts, pasteClipboardText, pastedLine, readBlockClipboard } from './block-clipboard';
 import { defaultPlacementKey, placementOptions, slotNames, takesChildren, type InsertTarget, type SlotTarget } from '../lib/editor-insert-placement';
 import { confirmInPage } from '../lib/confirm-dialog';
+import { useUnsavedGuard } from './use-unsaved-guard';
 
 interface Props {
   responsiveBreakpoints?: ResponsiveBreakpoints | null;
@@ -1199,6 +1200,8 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
 
   const metaSaveTimer = useRef<number | null>(null);
   const pendingMeta = useRef<Record<string, unknown>>({});
+  // Saved as you type: only what is on its way, or was refused, would be lost.
+  useUnsavedGuard(() => status === 'saving' || status === 'error' || Object.keys(pendingMeta.current).length > 0);
 
   const metaWrite = useRef<Promise<void>>(Promise.resolve());
   function flushMetaToWc(): Promise<void> {

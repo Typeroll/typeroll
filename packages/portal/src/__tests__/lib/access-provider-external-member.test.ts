@@ -22,7 +22,7 @@ import { accessDecisions, setAccessProviderRuntime } from '../../lib/access-prov
 import { _resetExternalAccessForTests } from '../../lib/access-provider/external';
 import { managedOrganizationMembers, managedSiteAccess, managedSitePeople } from '../../lib/access-provider/managed-people';
 import {
-  ACCESS_PROVIDER_API, ACCESS_PROVIDER_VERSION, type AccessGroup, type AccessMember, type AccessOrganization,
+  ACCESS_PROVIDER_API, ACCESS_PROVIDER_VERSION, type AccessGroup, type AccessInvitation, type AccessMember, type AccessOrganization,
   type AccessProviderDescription, type AccessProviderMethods, type AccessResult,
 } from '../../lib/access-provider/contract';
 import { loadSiteContext } from '../../lib/access';
@@ -43,6 +43,10 @@ import { POST as saveSettings } from '../../pages/api/sites/[siteId]/settings';
 import { POST as deploy } from '../../pages/api/sites/[siteId]/deploy';
 import { GET as siteMembers } from '../../pages/api/sites/[siteId]/members/index';
 import { GET as orgMembers } from '../../pages/api/orgs/[orgId]/members/index';
+import { GET as invitations, POST as invite } from '../../pages/api/orgs/[orgId]/access-invitations/index';
+import { GET as contentAccess } from '../../pages/api/sites/[siteId]/content-access/index';
+import { PUT as chooseTypes } from '../../pages/api/sites/[siteId]/content-access/[userId]';
+import { PUT as workingCopy } from '../../pages/api/sites/[siteId]/working-copy/[...target]';
 
 type Handler = (context: never) => Promise<Response> | Response;
 
@@ -336,5 +340,75 @@ describe('an external member (read and write) of a group with one Site', () => {
     expect([302, 303]).toContain(signedOut.status);
     expect(service.access).not.toHaveBeenCalled();
     expect(await getSession(client.cookies)).toBeNull();
+  });
+});
+
+describe('an external member limited to some content types', () => {
+  const limited = (...extra: string[]) => (): AccessOrganization[] => [{ id: 'agency', name: 'Agency', role: null,
+    groups: [group('client-florist', ['typeroll.site.read', 'typeroll.site.content', ...extra], { internal: false })] }];
+  const roles = [{ id: 'news', name: 'News editor', internal: false, content_limited: true }, { id: 'client', name: 'Client', internal: false }];
+  let pending: AccessInvitation[];
+
+  beforeEach(async () => {
+    pending = [];
+    vi.mocked(service.describe).mockImplementation(async () => ({ ok: true, value: { api: ACCESS_PROVIDER_API, version: ACCESS_PROVIDER_VERSION, name: 'Example Accounts', manage_url: 'https://accounts.example.test/people', invitations: { roles } } }));
+    service.invitations = vi.fn(async () => ({ ok: true as const, value: { invitations: pending } }));
+    service.revokeInvitation = vi.fn();
+    service.invite = vi.fn(async input => {
+      const invitation = { id: `inv-${pending.length}`, email: input.email, role_id: input.role_id, group_id: input.group_id!, state: 'pending', created_at: '2026-12-19T10:00:00.000Z', expires_at: '2027-01-19T10:00:00.000Z', revision: 1, email_status: 'sent' } as AccessInvitation;
+      pending.push(invitation);
+      return { ok: true as const, value: invitation };
+    });
+    const store = getStore();
+    await store.setDoc(paths.contentType('agency', SITE, 'news', 'main'), { name: 'News', label_singular: 'News item', label_plural: 'News', fields: [], route_template: '/news/{slug}' });
+    await store.setDoc(paths.page('agency', SITE, 'launch', 'main'), { title: 'Launch', slug: 'launch', status: 'published', content_type: 'news', blocks: [] });
+  });
+
+  const send = (owner: Person, body: object) => call(owner, invite as Handler, '/api/orgs/agency/access-invitations', { orgId: 'agency' }, { method: 'POST',
+    body: { email: CLIENT_EMAIL, role_id: 'news', request_id: crypto.randomUUID(), site_id: SITE, group_id: 'client-florist', ...body } });
+  const edit = async (person: Person, pageId: string) => (await call(person, workingCopy as Handler, `/api/sites/${SITE}/working-copy/page/${pageId}`,
+    { siteId: SITE, target: `page/${pageId}` }, { method: 'PUT', body: { fields: { title: 'Changed' } } })).status;
+
+  it('is invited with the types an owner chose, and changes those pages only', async () => {
+    const owner = await signIn(OWNER_EMAIL, asOwner);
+    for (const refused of [{}, { content_types: [] }, { content_types: ['nothing'] }, { content_types: ['news'], site_id: null, group_id: null }]) expect((await send(owner, refused)).status, JSON.stringify(refused)).toBeGreaterThanOrEqual(400);
+    expect(service.invite).not.toHaveBeenCalled();
+    expect((await send(owner, { content_types: ['news'] })).status).toBe(200);
+    const listed = await (await call(owner, invitations as Handler, `/api/orgs/agency/access-invitations?site_id=${SITE}`, { orgId: 'agency' })).json() as { invitations: unknown[] };
+    expect(listed.invitations).toEqual([expect.objectContaining({ email: CLIENT_EMAIL, content_types: ['news'] })]);
+
+    const client = await signIn(CLIENT_EMAIL, limited());
+    expect(await edit(client, 'launch')).toBe(200);
+    expect(await edit(client, 'home')).toBe(403);
+    expect(await load(client, SITE)).toMatchObject({ permission: 'read' });
+    const token = await connectAiClient(client);
+    const selected = await tool(token, 'select_site', { site_id: SITE, organization_id: 'agency' });
+    expect(selected.isError, selected.text).toBe(false);
+    expect(selected.text).toContain('news');
+  });
+
+  it('only reads until types are chosen; an owner changes them, which is recorded', async () => {
+    const client = await signIn(CLIENT_EMAIL, limited());
+    expect(await edit(client, 'launch')).toBe(403);
+    const owner = await signIn(OWNER_EMAIL, asOwner);
+    vi.mocked(service.members).mockImplementation(async () => ({ ok: true, value: { members: [
+      { user_id: client.session.userId, subject: 'sub-client', name: 'Client', role: null, group: { internal: false, capabilities: ['typeroll.site.read', 'typeroll.site.content'] } },
+      { user_id: owner.session.userId, subject: 'sub-owner', name: 'Owner', role: 'owner', group: { internal: true, capabilities: [...ALL] } },
+    ] satisfies AccessMember[] } }));
+    const choose = (person: Person, userId: string) => call(person, chooseTypes as Handler, `/api/sites/${SITE}/content-access/${userId}`, { siteId: SITE, userId }, { method: 'PUT', body: { content_types: ['news'] } });
+    expect((await choose(client, client.session.userId)).status).toBe(403);
+    expect((await choose(owner, owner.session.userId)).status).toBe(409);
+    expect((await choose(owner, client.session.userId)).status).toBe(200);
+    const view = await (await call(owner, contentAccess as Handler, `/api/sites/${SITE}/content-access`, { siteId: SITE })).json();
+    expect(view).toMatchObject({ managed_by: 'provider', people: [{ user_id: client.session.userId, content_types: ['news'] }] });
+    expect(await edit(client, 'launch')).toBe(200);
+    expect(await edit(client, 'home')).toBe(403);
+    const audit = await getStore().listDocs<{ action: string }>(paths.siteMemberAudit('agency', SITE));
+    expect(audit).toEqual([expect.objectContaining({ action: 'content_types_changed', after: expect.objectContaining({ content_types: ['news'] }) })]);
+  });
+
+  it('is not limited when the provider also grants write', async () => {
+    const client = await signIn(CLIENT_EMAIL, limited('typeroll.site.write'));
+    expect(await edit(client, 'home')).toBe(200);
   });
 });

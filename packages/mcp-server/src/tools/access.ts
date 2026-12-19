@@ -12,6 +12,7 @@ const inviteId = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/).describe('Invite id 
 const memberId = z.string().regex(/^[A-Za-z0-9._:@-]{1,128}$/).describe('Member id from list_organization_members.');
 const siteRole = z.enum(['viewer', 'editor', 'builder']);
 const siteCapabilities = z.array(z.enum(['publish', 'dns', 'forms'])).max(3).describe('Extra authority on the Site: publish, dns (DNS records), forms (see and manage form submissions).');
+const contentTypes = z.array(z.string().regex(/^[A-Za-z0-9_-]{1,128}$/)).min(1).max(50);
 const siteInviteId = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/).describe('Invite id from list_site_members.');
 const siteMemberId = z.string().regex(/^[A-Za-z0-9._:@-]{1,128}$/).describe('user_id from list_site_members.');
 const SITE_ROLES =
@@ -93,7 +94,7 @@ export const accessTools: ToolDef[] = [
   },
   {
     name: 'list_site_members',
-    description: 'List the people who have access to this Site only (site members, not members of its organization) and the Site\'s invites: members [{ user_id, email, display_name, role, capabilities, added_at, added_by, updated_at }] and invites [{ id, email, role, capabilities, state (active | used | expired | revoked), created_by, created_at, expires_at }]. Owners and administrators of the organization that owns the Site, or its organization API key, as in Site settings → People. ' + SITE_ROLES,
+    description: 'List the people who have access to this Site only (site members, not members of its organization) and the Site\'s invites: members [{ user_id, email, display_name, role, capabilities, content_types (null: all content), added_at, added_by, updated_at }] and invites [{ id, email, role, capabilities, content_types, state (active | used | expired | revoked), created_by, created_at, expires_at }]. Owners and administrators of the organization that owns the Site, or its organization API key, as in Site settings → People. ' + SITE_ROLES,
     inputSchema: {},
     handler: withErrorBoundary(async (_args, { client, siteId }) => ok(await client.get(siteId, 'members'))),
   },
@@ -104,6 +105,7 @@ export const accessTools: ToolDef[] = [
       email: z.string().email().max(320),
       role: siteRole.optional().describe('Default editor.'),
       capabilities: siteCapabilities.optional(),
+      content_types: contentTypes.nullable().optional().describe('With role editor: the only content types they may change, e.g. ["news"] (ids from list_content_types; "page" is ordinary pages). They read the rest. Absent or null: all content.'),
       ttl_days: z.number().int().min(1).max(30).optional(),
       send_email: z.boolean().optional().describe('Default true. False only returns the link.'),
     },
@@ -123,8 +125,9 @@ export const accessTools: ToolDef[] = [
   },
   {
     name: 'update_site_member',
-    description: 'Change a site member\'s role and/or capabilities on this Site. capabilities replaces the whole list. Takes effect on their next request. Owners and administrators of the owning organization. ' + SITE_ROLES,
-    inputSchema: { user_id: siteMemberId, role: siteRole.optional(), capabilities: siteCapabilities.optional() },
+    description: 'Change a site member\'s role, capabilities and/or the content types they may change on this Site. capabilities and content_types replace the whole list. Takes effect on their next request. Owners and administrators of the owning organization. ' + SITE_ROLES,
+    inputSchema: { user_id: siteMemberId, role: siteRole.optional(), capabilities: siteCapabilities.optional(),
+      content_types: contentTypes.nullable().optional().describe('With role editor: the only content types they may change. null: all content (also needed when a limited editor gets another role).') },
     handler: withErrorBoundary(async ({ user_id, ...patch }, { client, siteId }) => ok(await client.patch(siteId, `members/${encodeURIComponent(user_id)}`, patch))),
   },
   {
@@ -132,6 +135,18 @@ export const accessTools: ToolDef[] = [
     description: 'Remove a site member from this Site; their access ends at once, in the portal, the API and MCP. Owners and administrators of the owning organization; a site member may remove themselves (leave).',
     inputSchema: { user_id: siteMemberId },
     handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.del(siteId, `members/${encodeURIComponent(args.user_id)}`))),
+  },
+  {
+    name: 'list_site_content_access',
+    description: 'List the people who may change only some content types on this Site (for example only news) and the content types there are to choose from: { managed_by: "core" | "provider", content_types: [{ id, label }], people: [{ user_id, name, content_types }] }. An empty content_types list means that none is chosen yet, so the person only reads. Works also while members are managed outside Typeroll. A personal connection of an owner or administrator of the owning organization; with built-in access also its organization API key.',
+    inputSchema: {},
+    handler: withErrorBoundary(async (_args, { client, siteId }) => ok(await client.get(siteId, 'content-access'))),
+  },
+  {
+    name: 'set_site_content_access',
+    description: 'Choose the only content types a limited person may change on this Site, replacing the earlier choice. They can create, change and delete pages of those types and upload images, and read the rest; with the publish capability they publish while nothing else has changed. Takes effect on their next request. With access managed outside Typeroll the person must already have a role limited to chosen content there (409 not_content_limited). Same callers as list_site_content_access. Confirm the person and the types with the user first.',
+    inputSchema: { user_id: siteMemberId.describe('user_id from list_site_content_access.'), content_types: contentTypes.describe('Content type ids from list_site_content_access, e.g. ["news"].') },
+    handler: withErrorBoundary(async ({ user_id, ...body }, { client, siteId }) => ok(await client.put(siteId, `content-access/${encodeURIComponent(user_id)}`, body))),
   },
   {
     name: 'read_site_member_audit',

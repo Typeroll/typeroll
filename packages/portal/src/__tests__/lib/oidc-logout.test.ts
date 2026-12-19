@@ -330,7 +330,10 @@ describe('POST /api/auth/logout', () => {
     } as unknown as AstroCookies;
   }
   const redirect = (location: string, status = 302) => new Response(null, { status, headers: { location } });
-  const signOut = async (browser: Browser) => await logoutRoute.POST({ cookies: requestCookies(browser.cookies), redirect } as never) as Response;
+  const signOut = async (browser: Browser, next?: string) => await logoutRoute.POST({
+    cookies: requestCookies(browser.cookies), redirect, url: new URL(`${ORIGIN}/api/auth/logout`),
+    request: new Request(`${ORIGIN}/api/auth/logout`, { method: 'POST', ...next ? { body: new URLSearchParams({ next }) } : {} }),
+  } as never) as Response;
 
   function configure({ oidc = true, mode = null as 'enforce' | 'link' | null } = {}) {
     vi.stubEnv('AUTH_SECRET', SECRET);
@@ -366,6 +369,18 @@ describe('POST /api/auth/logout', () => {
     });
   }
 
+  it('remembers the page to come back to across the provider’s sign-out, and only a portal page', async () => {
+    configure({ mode: 'enforce' });
+    provider.state.discoveryOverrides = { end_session_endpoint: END_SESSION };
+    for (const [next, kept] of [['/mcp/consent?client_id=abc', '/mcp/consent?client_id=abc'], ['https://evil.example/', undefined]] as const) {
+      const browser = await providerSignIn(getPortalAuth()!, ADA);
+      const response = await signOut(browser, next);
+      expect(response.headers.get('location')).toContain(END_SESSION);
+      const cookie = browser.cookies.get('typeroll_after_sign_out');
+      expect(cookie && decodeURIComponent(cookie)).toBe(kept);
+    }
+  });
+
   it('signs out at the provider without id_token_hint for a session that kept no ID token', async () => {
     configure({ mode: 'enforce' });
     provider.state.discoveryOverrides = { end_session_endpoint: END_SESSION };
@@ -377,6 +392,38 @@ describe('POST /api/auth/logout', () => {
     expect(location.searchParams.has('id_token_hint')).toBe(false);
     expect(location.searchParams.get('client_id')).toBe(OIDC_CLIENT.clientId);
     expect(await sessionUser(browser)).toBeNull();
+  });
+
+  it('the account page lists a person’s browsers and ends the others, and their new name reaches their organizations', async () => {
+    configure({ oidc: false });
+    const auth = getPortalAuth()!;
+    const here = await passwordSession(auth, 'pat@example.test');
+    const elsewhere = new Browser(auth.handler, '198.51.100.10');
+    expect((await elsewhere.post('/api/auth/sign-in/email', { email: 'pat@example.test', password: PASSWORD })).status).toBe(200);
+    const stranger = await passwordSession(auth, 'other@example.test');
+    const cookies = requestCookies(here.cookies);
+    const { getSession } = await import('../../lib/auth');
+    const { accountSecurity, changeDisplayName, endAccountSessions } = await import('../../lib/account-security');
+    const session = (await getSession(cookies))!;
+
+    const listed = await accountSecurity(cookies, session);
+    expect(listed.password).toBe(true);
+    expect(listed.sessions.filter(entry => entry.current)).toHaveLength(1);
+    expect(listed.sessions.length).toBeGreaterThan(1);
+    expect(JSON.stringify(listed)).not.toContain('token');
+    for (const row of await sessions()) expect(JSON.stringify(listed)).not.toContain(row.token);
+
+    // Another person's session cannot be named, and the current one is ended with Sign out only.
+    const theirs = (await store.listDocs<{ userId: string }>('auth_session')).find(row => row.userId !== session.userId)!;
+    expect(await endAccountSessions(cookies, session, { id: theirs.id })).toBe(0);
+    expect(await endAccountSessions(cookies, session, { id: listed.sessions[0]!.id })).toBe(0);
+    expect(await endAccountSessions(cookies, session, 'others')).toBe(listed.sessions.length - 1);
+    expect(await sessionUser(elsewhere)).toBeNull();
+    expect(await sessionUser(here)).not.toBeNull();
+    expect(await sessionUser(stranger)).not.toBeNull();
+
+    await changeDisplayName(session, 'Pat Example');
+    expect(await getSession(requestCookies(here.cookies))).toMatchObject({ displayName: 'Pat Example' });
   });
 
   it('answers POST only, and only from the portal itself: another site cannot sign anyone out', async () => {
@@ -403,7 +450,7 @@ describe('POST /api/auth/logout', () => {
     provider.state.discoveryOverrides = { end_session_endpoint: END_SESSION };
     const password = await passwordSession(getPortalAuth()!, 'pat@example.test');
     const response = await signOut(password);
-    expect(response.status).toBe(302);
+    expect(response.status).toBe(303);
     expect(response.headers.get('location')).toBe('/');
     expect(await sessionUser(password)).toBeNull();
 

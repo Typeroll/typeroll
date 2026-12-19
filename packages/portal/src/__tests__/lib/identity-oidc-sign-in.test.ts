@@ -94,13 +94,46 @@ describe('external OIDC sign-in', () => {
     expect(provider.state.discoveryRequests).toBe(1);
   });
 
-  it('keeps the account on the provider subject when the address changes', async () => {
+  it('keeps the account on the provider subject and follows its address when that changes', async () => {
     const auth = portalAuth();
     await providerSignIn(new Browser(auth.handler), { sub: 'person-2', email: 'before@example.test', email_verified: true });
     const browser = new Browser(auth.handler);
     await providerSignIn(browser, { sub: 'person-2', email: 'after@example.test', email_verified: true });
-    expect((await session(browser))?.user.email).toBe('before@example.test');
+    expect((await session(browser))?.user.email).toBe('after@example.test');
     expect(await store.listDocs('auth_user')).toHaveLength(1);
+    // The old address is free for whoever has it next.
+    const next = new Browser(auth.handler);
+    await providerSignIn(next, { sub: 'person-2b', email: 'before@example.test', email_verified: true });
+    expect(await store.listDocs('auth_user')).toHaveLength(2);
+  });
+
+  it('keeps the address when the new one is unverified, taken, or the person has a password', async () => {
+    const auth = portalAuth();
+    const withPassword = await passwordAccount(auth, 'password@example.test');
+    await providerSignIn(new Browser(auth.handler), { sub: 'person-p', email: 'password@example.test', email_verified: true });
+    await providerSignIn(new Browser(auth.handler), { sub: 'person-q', email: 'q@example.test', email_verified: true });
+    for (const claims of [
+      { sub: 'person-p', email: 'elsewhere@example.test', email_verified: true },
+      { sub: 'person-q', email: 'password@example.test', email_verified: true },
+      { sub: 'person-q', email: 'unproven@example.test', email_verified: false },
+    ]) await providerSignIn(new Browser(auth.handler), claims);
+    const users = await store.listDocs<{ id: string; email: string }>('auth_user');
+    expect(users.map(user => user.email).sort()).toEqual(['password@example.test', 'q@example.test']);
+    expect(users.find(user => user.id === withPassword.id)?.email).toBe('password@example.test');
+  });
+
+  it('never gives a reused address the earlier person’s account', async () => {
+    const auth = portalAuth();
+    const first = new Browser(auth.handler);
+    await providerSignIn(first, { sub: 'former-colleague', email: 'info@example.test', email_verified: true });
+    const userId = (await session(first))!.user.id;
+    const successor = new Browser(auth.handler);
+    const { callback } = await providerSignIn(successor, { sub: 'successor', email: 'info@example.test', email_verified: true });
+    const location = new URL(callback.headers.get('location')!, ORIGIN);
+    expect(location.pathname).toBe('/login');
+    expect(location.searchParams.get('error')).toBe('address_belongs_to_another_account');
+    expect(await session(successor)).toBeNull();
+    expect(await accounts()).toEqual([{ providerId: PROVIDER_ID, accountId: 'former-colleague', userId }]);
   });
 
   it('links an existing account when the provider asserts the same verified address', async () => {

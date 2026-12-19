@@ -224,6 +224,8 @@ export function effectFor(name: string): ToolEffect {
     || name === 'list_organization_site_members'
     // Moving a Site between access groups needs admin on the Site (and in both groups).
     || name === 'move_site_access_group'
+    || name === 'list_site_content_access'
+    || name === 'set_site_content_access'
     // Site transfers: the routes require an owner (propose) or an owner or
     // administrator (accept, decline, cancel, continue) of the Organization.
     || name === 'create_site_transfer'

@@ -68,6 +68,8 @@ export const SITE_COLLECTIONS: Readonly<Record<string, SiteCollectionHandling>> 
   // People.
   site_members: 'move',
   site_member_invites: 'move',
+  // Names people of the source's access groups; the target chooses for its own.
+  site_content_access: 'source',
   // Audit trails.
   api_audit: 'history',
   extension_audit: 'history',

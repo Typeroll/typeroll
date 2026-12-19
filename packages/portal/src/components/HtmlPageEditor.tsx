@@ -16,6 +16,7 @@ import SerpPreview from './SerpPreview';
 import OgPreview from './OgPreview';
 import SharingImageField from './SharingImageField';
 import { DocStatus } from './EditorStatus';
+import { useUnsavedGuard } from './use-unsaved-guard';
 import PublishMenu, { PAGE_STATUS_OPTIONS } from './PublishMenu';
 import ChatInterface from './ChatInterface';
 import ContentModeSwitcher from './ContentModeSwitcher';
@@ -187,6 +188,9 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
       if (saveTimer.current) window.clearTimeout(saveTimer.current);
     };
   }, [draft]);
+
+  // Saved as you type: only what is on its way, or was refused, would be lost.
+  useUnsavedGuard(() => status === 'saving' || status === 'error' || JSON.stringify(draft) !== lastSaved.current);
 
   /** Strip fields that must never ride along with a content write: status
    *  has its own deliberate action, timestamps are server-stamped. */

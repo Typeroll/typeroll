@@ -3,6 +3,7 @@ import { requireSiteAccess, json, requirePermission } from '../../../../../../li
 import { vstore } from '../../../../../../lib/version-store';
 import { listRevisions, getRevision, snapshotRevision } from '../../../../../../lib/revisions';
 import type { Page } from '@typeroll/shared';
+import { contentLimitRefusal, contentTypeAllowed } from '../../../../../../lib/content-limit';
 import { structureLockRefusal } from '../../../../../../lib/structure-lock';
 
 export const GET: APIRoute = async ({ cookies, params, locals }) => {
@@ -49,6 +50,8 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   const current = await vstore.page(owner_org_id, site.id, versionId, pageId);
   // Restoring an older version may bring back other blocks: a structural change on a locked site.
   const restoredDoc = rev.doc as Partial<Page>;
+  const limit = guard.value.content_types;
+  if (limit && !contentTypeAllowed(limit, restoredDoc.content_type)) return json(contentLimitRefusal(limit), 403);
   const locked = await structureLockRefusal({ orgId: owner_org_id, siteId: site.id, versionId, canDesign: guard.value.design },
     String(restoredDoc.template ?? '') !== String(current?.template ?? '') || (restoredDoc.content_mode ?? current?.content_mode) !== current?.content_mode
       ? undefined : { before: current?.blocks, after: restoredDoc.blocks ?? current?.blocks });

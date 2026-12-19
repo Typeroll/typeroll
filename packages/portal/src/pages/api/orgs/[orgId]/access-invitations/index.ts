@@ -2,7 +2,9 @@
 //      Organization's default group, or of a Site's access group:
 //      { invitations, truncated }
 // POST /api/orgs/{orgId}/access-invitations — JSON { email, role_id,
-//      request_id, site_id?, group_id }: invite a person; { invitation }.
+//      request_id, site_id?, group_id, content_types? }: invite a person;
+//      { invitation }. `content_types` goes with a role that is limited to
+//      some content types, and needs `site_id`.
 //      `group_id` is the group the form showed the Sites of (null: the
 //      default group) and `request_id` a UUID reused on every retry.
 //
@@ -22,7 +24,7 @@ export const POST: APIRoute = ({ cookies, params, request }) =>
     const body = await jsonBody(request);
     return {
       invitation: await invitePerson({
-        ...person, siteId: siteIdOf(body.site_id), expectedGroup: body.group_id, email: body.email, roleId: body.role_id, requestId: body.request_id,
+        ...person, siteId: siteIdOf(body.site_id), expectedGroup: body.group_id, email: body.email, roleId: body.role_id, requestId: body.request_id, contentTypes: body.content_types,
       }),
     };
   });

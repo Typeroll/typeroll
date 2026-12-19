@@ -3,14 +3,15 @@ import {
   SITE_CAPABILITIES, SITE_CAPABILITY_DESCRIPTIONS, SITE_CAPABILITY_LABELS, SITE_ROLES, SITE_ROLE_DESCRIPTIONS, SITE_ROLE_LABELS,
   type SiteCapability, type SiteRole,
 } from '@typeroll/shared';
+import { ContentTypeChoice, contentTypeLabels, type ContentTypeOption } from './ContentTypeChoice';
 import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 export interface SiteMemberRow {
   user_id: string; email: string; display_name: string | null;
-  role: SiteRole; capabilities: SiteCapability[]; added_at: string; added_by: string; updated_at: string | null;
+  role: SiteRole; capabilities: SiteCapability[]; content_types: string[] | null; added_at: string; added_by: string; updated_at: string | null;
 }
 export interface SiteInviteRow {
-  id: string; email: string; role: SiteRole; capabilities: SiteCapability[];
+  id: string; email: string; role: SiteRole; capabilities: SiteCapability[]; content_types: string[] | null;
   state: 'active' | 'used' | 'expired' | 'revoked'; created_by: string; created_at: string; expires_at: string;
   revoked_at: string | null; used_at: string | null;
 }
@@ -18,22 +19,22 @@ export interface SiteAuditRow {
   id: string; action: string; at: string; via: string;
   actor: { kind: string; id: string; email?: string | null };
   target_email: string | null; reason?: string | null;
-  before?: { role: SiteRole; capabilities: SiteCapability[] } | null;
-  after?: { role: SiteRole; capabilities: SiteCapability[] } | null;
+  before?: { role: SiteRole; capabilities: SiteCapability[]; content_types?: string[] | null } | null;
+  after?: { role: SiteRole; capabilities: SiteCapability[]; content_types?: string[] | null } | null;
   from_group?: string | null; to_group?: string | null;
 }
 
 type Props =
-  | { mode: 'manager'; siteId: string; siteName: string; members: SiteMemberRow[]; invites: SiteInviteRow[]; audit: SiteAuditRow[] }
-  | { mode: 'member'; siteId: string; siteName: string; self: { userId: string; role: SiteRole; capabilities: SiteCapability[] } };
+  | { mode: 'manager'; siteId: string; siteName: string; members: SiteMemberRow[]; invites: SiteInviteRow[]; audit: SiteAuditRow[]; contentTypes: ContentTypeOption[] }
+  | { mode: 'member'; siteId: string; siteName: string; self: { userId: string; role: SiteRole; capabilities: SiteCapability[] }; /** What a limited person may change, in words. */ content?: string | null };
 
 const date = (value: string | null | undefined) => value ? new Date(value).toLocaleDateString('en-GB', { dateStyle: 'medium' }) : '';
-const grantText = (role: SiteRole, capabilities: SiteCapability[]) =>
-  [SITE_ROLE_LABELS[role], ...capabilities.map(capability => SITE_CAPABILITY_LABELS[capability])].join(' · ');
+const grantText = ({ role, capabilities, content_types: types }: { role: SiteRole; capabilities: SiteCapability[]; content_types?: string[] | null }, options: readonly ContentTypeOption[]) =>
+  [types ? `${SITE_ROLE_LABELS[role]} of ${contentTypeLabels(types, options) || 'no content yet'}` : SITE_ROLE_LABELS[role], ...capabilities.map(capability => SITE_CAPABILITY_LABELS[capability])].join(' · ');
 const AUDIT_LABELS: Record<string, string> = {
   invite_created: 'Invited', invite_resent: 'Invite sent again', invite_revoked: 'Invite withdrawn', invite_accepted: 'Accepted the invite',
   member_updated: 'Access changed', member_removed: 'Removed', member_left: 'Left the site',
-  access_group_moved: 'Moved to another access group',
+  access_group_moved: 'Moved to another access group', content_types_changed: 'Content types changed',
 };
 const groupText = (id: string | null | undefined) => id ? id : 'the default group';
 const actorText = (actor: SiteAuditRow['actor']) =>
@@ -69,16 +70,21 @@ function RoleSelect({ value, onChange, disabled, id, label }: { value: SiteRole;
   );
 }
 
-function MemberRow({ siteId, member, onChanged, onRemoved }: { siteId: string; member: SiteMemberRow; onChanged: (member: SiteMemberRow) => void; onRemoved: () => void }) {
+function MemberRow({ siteId, member, contentTypes, onChanged, onRemoved }: { siteId: string; member: SiteMemberRow; contentTypes: ContentTypeOption[]; onChanged: (member: SiteMemberRow) => void; onRemoved: () => void }) {
   const [role, setRole] = useState(member.role);
   const [capabilities, setCapabilities] = useState(member.capabilities);
+  const [content, setContent] = useState(member.content_types);
+  // Only an editor can be limited to some content types.
+  const chosen = role === 'editor' ? content : null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const dirty = role !== member.role || [...capabilities].sort().join() !== [...member.capabilities].sort().join();
+  const dirty = role !== member.role || [...capabilities].sort().join() !== [...member.capabilities].sort().join()
+    || JSON.stringify(chosen && [...chosen].sort()) !== JSON.stringify(member.content_types && [...member.content_types].sort());
   const url = `/api/sites/${encodeURIComponent(siteId)}/members/${encodeURIComponent(member.user_id)}`;
   async function save() {
+    if (chosen && !chosen.length) { setError('Choose at least one content type.'); return; }
     setBusy(true); setError(null);
-    try { onChanged((await call(url, 'PATCH', { role, capabilities })).member as SiteMemberRow); }
+    try { onChanged((await call(url, 'PATCH', { role, capabilities, content_types: chosen })).member as SiteMemberRow); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   }
@@ -98,6 +104,7 @@ function MemberRow({ siteId, member, onChanged, onRemoved }: { siteId: string; m
       </div>
       <div className="site-people__controls">
         <RoleSelect id={`${idPrefix}-role`} label={`Role for ${member.email}`} value={role} onChange={setRole} disabled={busy} />
+        {role === 'editor' && <ContentTypeChoice idPrefix={`${idPrefix}-content`} options={contentTypes} value={content} onChange={setContent} disabled={busy} />}
         <CapabilityChecks idPrefix={idPrefix} value={capabilities} onChange={setCapabilities} disabled={busy} />
         <div className="site-people__actions">
           <button type="button" className="btn" disabled={busy || !dirty} onClick={save}>Save</button>
@@ -109,7 +116,7 @@ function MemberRow({ siteId, member, onChanged, onRemoved }: { siteId: string; m
   );
 }
 
-function Manager({ siteId, siteName, members: initialMembers, invites: initialInvites, audit }: Extract<Props, { mode: 'manager' }>) {
+function Manager({ siteId, siteName, members: initialMembers, invites: initialInvites, audit, contentTypes }: Extract<Props, { mode: 'manager' }>) {
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => setHydrated(true), []);
   const [members, setMembers] = useState(initialMembers);
@@ -117,6 +124,8 @@ function Manager({ siteId, siteName, members: initialMembers, invites: initialIn
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<SiteRole>('editor');
   const [capabilities, setCapabilities] = useState<SiteCapability[]>([]);
+  const [content, setContent] = useState<string[] | null>(null);
+  const chosen = role === 'editor' ? content : null;
   const [sendEmail, setSendEmail] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -125,13 +134,14 @@ function Manager({ siteId, siteName, members: initialMembers, invites: initialIn
 
   async function invite(event: React.FormEvent) {
     event.preventDefault();
+    if (chosen && !chosen.length) { setError('Choose at least one content type.'); return; }
     setBusy(true); setError(null); setCreated(null);
     try {
-      const data = await call(`${base}/invites`, 'POST', { email, role, capabilities, send_email: sendEmail });
+      const data = await call(`${base}/invites`, 'POST', { email, role, capabilities, content_types: chosen, send_email: sendEmail });
       const row = data.invite as SiteInviteRow;
       setInvites(current => [row, ...current]);
       setCreated({ email: row.email, url: String(data.invite_url), mail: String(data.mail) });
-      setEmail(''); setCapabilities([]);
+      setEmail(''); setCapabilities([]); setContent(null);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   }
@@ -161,6 +171,7 @@ function Manager({ siteId, siteName, members: initialMembers, invites: initialIn
           <RoleSelect id="site-invite-role" value={role} onChange={setRole} disabled={busy || !hydrated} />
           <p className="muted text-sm">{SITE_ROLE_DESCRIPTIONS[role]}</p>
         </div>
+        {role === 'editor' && <ContentTypeChoice idPrefix="site-invite-content" options={contentTypes} value={content} onChange={setContent} disabled={busy || !hydrated} />}
         <CapabilityChecks idPrefix="site-invite" value={capabilities} onChange={setCapabilities} disabled={busy || !hydrated} />
         <label className="site-people__check" htmlFor="site-invite-send">
           <input id="site-invite-send" type="checkbox" checked={sendEmail} onChange={event => setSendEmail(event.target.checked)} disabled={busy || !hydrated} />
@@ -181,7 +192,7 @@ function Manager({ siteId, siteName, members: initialMembers, invites: initialIn
         {members.length === 0 ? <p className="muted text-sm" style={{ margin: 0 }}>Nobody has been invited to this site yet. Members of the organization reach it already.</p> : (
           <ul className="site-people__list">
             {members.map(member => (
-              <MemberRow key={member.user_id} siteId={siteId} member={member}
+              <MemberRow key={member.user_id} siteId={siteId} member={member} contentTypes={contentTypes}
                 onChanged={next => setMembers(current => current.map(item => item.user_id === next.user_id ? next : item))}
                 onRemoved={() => setMembers(current => current.filter(item => item.user_id !== member.user_id))} />
             ))}
@@ -197,7 +208,7 @@ function Manager({ siteId, siteName, members: initialMembers, invites: initialIn
               <li key={item.id} className="site-people__row" data-site-invite={item.email}>
                 <div>
                   <strong>{item.email}</strong>
-                  <div className="muted text-sm">{grantText(item.role, item.capabilities)}</div>
+                  <div className="muted text-sm">{grantText(item, contentTypes)}</div>
                   <div className="muted text-sm">
                     {item.state === 'active' ? `Expires ${date(item.expires_at)}` : item.state === 'used' ? `Accepted ${date(item.used_at)}` : item.state === 'revoked' ? `Withdrawn ${date(item.revoked_at)}` : `Expired ${date(item.expires_at)}`}
                   </div>
@@ -225,7 +236,7 @@ function Manager({ siteId, siteName, members: initialMembers, invites: initialIn
                 <span className="muted text-sm">{date(entry.at)}</span>{' '}
                 <strong>{AUDIT_LABELS[entry.action] ?? entry.action}</strong>
                 {entry.target_email && <> · {entry.target_email}</>}
-                {entry.after && <> · {grantText(entry.after.role, entry.after.capabilities)}</>}
+                {entry.after && <> · {grantText(entry.after, contentTypes)}</>}
                 {entry.action === 'access_group_moved' && <> · from {groupText(entry.from_group)} to {groupText(entry.to_group)}</>}
                 <span className="muted text-sm"> by {actorText(entry.actor)}</span>
                 {entry.reason && <div className="muted text-sm">Reason: {entry.reason}</div>}
@@ -238,7 +249,7 @@ function Manager({ siteId, siteName, members: initialMembers, invites: initialIn
   );
 }
 
-function OwnAccess({ siteId, siteName, self }: Extract<Props, { mode: 'member' }>) {
+function OwnAccess({ siteId, siteName, self, content }: Extract<Props, { mode: 'member' }>) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function leave() {
@@ -252,7 +263,7 @@ function OwnAccess({ siteId, siteName, self }: Extract<Props, { mode: 'member' }
   return (
     <section className="card stack" aria-labelledby="own-access-heading" data-own-site-access>
       <h2 id="own-access-heading" style={{ fontSize: '1.125rem', margin: 0 }}>Your access</h2>
-      <p style={{ margin: 0 }}><strong>{SITE_ROLE_LABELS[self.role]}</strong> — {SITE_ROLE_DESCRIPTIONS[self.role]}</p>
+      <p style={{ margin: 0 }}><strong>{SITE_ROLE_LABELS[self.role]}</strong> — {content ?? SITE_ROLE_DESCRIPTIONS[self.role]}</p>
       {self.capabilities.length > 0 && (
         <ul style={{ margin: 0 }}>
           {self.capabilities.map(capability => <li key={capability}>{SITE_CAPABILITY_LABELS[capability]}: {SITE_CAPABILITY_DESCRIPTIONS[capability]}</li>)}

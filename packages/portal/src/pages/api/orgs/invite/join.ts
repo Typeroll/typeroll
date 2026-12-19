@@ -1,5 +1,6 @@
 import { limitAuthRequest } from '../../../../lib/auth-request';
 import type { APIRoute } from 'astro';
+import { endSiteMembershipsIn } from '../../../../lib/site-members';
 import { json, requireSession } from '../../../../lib/access';
 import { verifyInviteToken, extractTokenFromInput, redeemInvite } from '../../../../lib/invite';
 import { getStore } from '../../../../lib/datastore';
@@ -60,6 +61,12 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     member,
   });
   if (!redeemed.ok) return json({ error: redeemed.error }, redeemed.status);
+
+  // The organization role replaces invitations to single sites. Removing the person from the organization clears
+  // them as well, so a failure here leaves nothing behind for good.
+  await endSiteMembershipsIn(orgId, session.userId, {
+    actor: { kind: 'site_member', userId: session.userId, email: session.email }, via: 'portal', reason: 'Joined the organization',
+  }).catch(error => { console.error('[invite] site memberships were not replaced:', error instanceof Error ? error.name : 'unknown error'); });
 
   if (session.orgId) await rememberOrganization(session.userId, session.orgId);
   await rememberOrganization(session.userId, orgId);

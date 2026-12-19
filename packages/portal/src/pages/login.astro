@@ -7,13 +7,14 @@ import { oauthErrorMessage } from '../lib/auth-errors';
 import { AccessProviderFailure } from '../lib/access-provider/errors';
 import { safeReturnPath } from '../lib/return-path';
 import { signInPagePath, startProviderSignIn } from '../lib/identity/provider-sign-up';
-import { providerOnlyLogin, SIGN_IN_ATTEMPT_COOKIE, signInAttemptCookie, signInAttempts } from '../lib/identity/provider-only';
+import { AFTER_SIGN_OUT_COOKIE, providerOnlyLogin, SIGN_IN_ATTEMPT_COOKIE, signInAttemptCookie, signInAttempts } from '../lib/identity/provider-only';
 
 // If already signed in, send where they need to go.
 // Accounts without a confirmed email go to "Check your email". Pending
 // sessions (no org yet) go to onboarding; full sessions go to the app,
 // or back to the application page that asked them to sign in again.
-const next = safeReturnPath(Astro.url.searchParams.get('next'));
+const signedOut = Astro.url.searchParams.get('signed_out') === '1';
+const next = safeReturnPath(Astro.url.searchParams.get('next')) ?? (signedOut ? safeReturnPath(Astro.cookies.get(AFTER_SIGN_OUT_COOKIE)?.value) : null);
 // Provider-only sign-in (lib/identity/provider-only.ts): an external access
 // provider decides access, so this page continues straight to the OpenID
 // Connect provider. It shows a page of its own only for an error, after

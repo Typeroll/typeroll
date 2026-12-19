@@ -7,6 +7,7 @@
 import type { AccessProviderDescription } from '../lib/access-provider/contract';
 import type { ManagedPeople } from '../lib/access-provider/managed-people';
 import { OWN_GROUP_TEXT, type OwnGroup } from './access-invitations-model';
+import { contentTypeLabels, type ContentTypeOption } from './ContentTypeChoice';
 
 interface Props {
   provider: AccessProviderDescription | null;
@@ -23,8 +24,10 @@ interface Props {
   inviting?: string;
   /** For a Site that shares its group with others, when the invitation form does not say it. */
   ownGroup?: OwnGroup | null;
+  /** On a Site's People page: where the content types of a limited person are chosen. */
+  contentAccess?: { href: (userId: string) => string; options: ContentTypeOption[] };
 }
-const { provider, people, title, empty, own, invitations = false, inviting, ownGroup } = Astro.props;
+const { provider, people, title, empty, own, invitations = false, inviting, ownGroup, contentAccess } = Astro.props;
 const name = provider?.name ?? 'your identity provider';
 const manager = people.state !== 'not_allowed';
 ---
@@ -66,6 +69,12 @@ const manager = people.state !== 'not_allowed';
                 <div class="managed-people__access">
                   <span>{person.access}</span>
                   {person.detail && <span class="muted text-sm">{person.detail}</span>}
+                  {person.content_types && contentAccess && (
+                    <span class="text-sm" data-content-access={person.content_types.length ? 'chosen' : 'missing'}>
+                      {person.content_types.length ? contentTypeLabels(person.content_types, contentAccess.options) : 'No content types chosen yet, so they can only read.'}
+                      {' '}<a href={contentAccess.href(person.id)} aria-label={`Choose content for ${person.name}`}>{person.content_types.length ? 'Change' : 'Choose content'}</a>
+                    </span>
+                  )}
                 </div>
               )}
             </li>
@@ -95,6 +104,6 @@ const manager = people.state !== 'not_allowed';
   .managed-people__list > li:first-child { border-top: 0; padding-top: 0; }
   .managed-people__who, .managed-people__access { display: grid; align-content: start; min-width: 0; overflow-wrap: anywhere; }
   .managed-people__sites { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.25rem; min-width: 0; overflow-wrap: anywhere; }
-  .managed-people__own a { text-decoration: underline; }
+  .managed-people__own a, .managed-people__access a { text-decoration: underline; }
   @media (max-width: 640px) { .managed-people__list > li { grid-template-columns: minmax(0, 1fr); } }
 </style>

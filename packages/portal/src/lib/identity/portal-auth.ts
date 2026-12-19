@@ -31,6 +31,7 @@ import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/a
 import { hashPassword, verifyPassword } from 'better-auth/crypto';
 import { genericOAuth, type GenericOAuthConfig } from 'better-auth/plugins/generic-oauth';
 import { createRemoteJWKSet, decodeJwt } from 'jose';
+import { ADDRESS_BELONGS_TO_ANOTHER_ACCOUNT } from '../auth-errors';
 import { getStore, type ReadWriteStore } from '../datastore';
 import { sendAccountMail, verificationMail, passwordResetMail, existingAccountSignUpMail } from './account-mail';
 import { forgetProviderAccess, forgetProviderPerson, handOverProviderSignIn } from '../access-provider/sign-in';
@@ -311,6 +312,9 @@ export function portalAuthOptions(config: PortalAuthConfig) {
       customStorage: storeRateLimitStorage(store, PORTAL_AUTH_PREFIX),
       customRules: {
         '/sign-in/email': { window: 60, max: 10 },
+        // Starts a redirect and checks no secret. Better Auth's own rule for /sign-in (3 in 10 seconds per
+        // address) refuses colleagues behind one office address.
+        '/sign-in/social': { window: 60, max: 60 },
         '/sign-up/email': { window: 60 * 10, max: 10 },
         '/request-password-reset': { window: 60 * 10, max: 5 },
         '/send-verification-email': { window: 60 * 10, max: 5 },
@@ -341,7 +345,12 @@ export function portalAuthOptions(config: PortalAuthConfig) {
         create: {
           before: async (account, ctx) => {
             if (account.providerId === 'credential') return;
-            if (ctx) await claimUnconfirmedAccount(ctx.context.internalAdapter, store, String(account.userId));
+            if (ctx) {
+              await claimUnconfirmedAccount(ctx.context.internalAdapter, store, String(account.userId));
+              if (await hasOtherProviderAccount(ctx.context.internalAdapter, account)) {
+                throw ctx.redirect(`${origin}/login?${new URLSearchParams({ error: ADDRESS_BELONGS_TO_ANOTHER_ACCOUNT, provider: account.providerId })}`);
+              }
+            }
             rememberProviderSignIn(config.oidc?.providerId, account, ctx);
             // An external access provider receives the sign-in's tokens before they are dropped.
             await handOverProviderSignIn(config.oidc?.providerId, account, ctx as never);
@@ -356,6 +365,7 @@ export function portalAuthOptions(config: PortalAuthConfig) {
           before: async (account, ctx) => {
             rememberProviderSignIn(config.oidc?.providerId, account, ctx);
             await handOverProviderSignIn(config.oidc?.providerId, account, ctx as never);
+            if (ctx) await followProviderAddress(ctx.context.internalAdapter, config.oidc?.providerId, account);
             return { data: withoutProviderTokens(account) };
           },
         },
@@ -660,7 +670,7 @@ function safeSubject(idToken: string): string {
 
 type AccountAdapter = {
   findUserById(userId: string): Promise<{ emailVerified?: boolean } | null>;
-  findAccounts(userId: string): Promise<Array<{ id: string; providerId: string }>>;
+  findAccounts(userId: string): Promise<Array<{ id: string; providerId: string; accountId?: string }>>;
   deleteAccount(id: string): Promise<void>;
   deleteUserSessions(userId: string): Promise<void>;
 };
@@ -687,6 +697,45 @@ export async function claimUnconfirmedAccount(adapter: AccountAdapter, store: ()
   if (accounts.length) await revokeDelegatedCredentials(store, userId);
   for (const account of accounts) await adapter.deleteAccount(account.id);
   return accounts.length > 0;
+}
+
+/**
+ * Whether the person an address leads to already signs in with another account at the same provider. Addresses
+ * are reused: a company gives a former employee's address to someone new. The provider then rightly calls it
+ * verified for both, and linking by address would hand the new person the earlier one's account. One person has
+ * one account per provider, so this is someone else.
+ */
+async function hasOtherProviderAccount(adapter: Pick<AccountAdapter, 'findAccounts'>, account: { userId?: unknown; providerId?: unknown; accountId?: unknown }): Promise<boolean> {
+  const accounts = await adapter.findAccounts(String(account.userId));
+  return accounts.some(existing => existing.providerId === account.providerId && existing.accountId !== account.accountId);
+}
+
+/**
+ * The person's address follows the OpenID Connect provider's when it changed there, so the old one is free for
+ * whoever has it next. Only a verified address nobody else has, and only for a person without a password, whose
+ * sign-in address is their own to change. Never fails the sign-in.
+ */
+async function followProviderAddress(
+  adapter: Pick<AccountAdapter, 'findAccounts' | 'findUserById'> & {
+    findAccountByKey(key: { providerId: string; accountId: string }): Promise<{ userId: string } | null>;
+    findUserByEmail(email: string): Promise<unknown>;
+    updateUser(userId: string, data: Record<string, unknown>): Promise<unknown>;
+  },
+  oidcProviderId: string | undefined, account: { providerId?: unknown; idToken?: unknown },
+): Promise<void> {
+  if (!oidcProviderId || account.providerId !== oidcProviderId || typeof account.idToken !== 'string') return;
+  try {
+    const claims = decodeJwt(account.idToken) as { sub?: unknown; email?: unknown; email_verified?: unknown };
+    if (typeof claims.sub !== 'string' || typeof claims.email !== 'string' || claims.email_verified !== true) return;
+    const email = claims.email.trim().toLowerCase();
+    const linked = await adapter.findAccountByKey({ providerId: oidcProviderId, accountId: claims.sub });
+    const user = linked ? await adapter.findUserById(linked.userId) as { id: string; email?: string } | null : null;
+    if (!linked || !user || !email || user.email === email || await adapter.findUserByEmail(email)) return;
+    if ((await adapter.findAccounts(linked.userId)).some(existing => existing.providerId === 'credential')) return;
+    await adapter.updateUser(linked.userId, { email });
+  } catch (error) {
+    console.error('[auth] the address could not follow the provider:', error instanceof Error ? error.name : 'unknown error');
+  }
 }
 
 /**

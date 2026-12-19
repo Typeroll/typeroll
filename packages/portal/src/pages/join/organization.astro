@@ -15,7 +15,8 @@ import { hasSiteMemberships } from '../../lib/site-member-access';
 import { ROLE_DESCRIPTIONS, ROLE_LABELS } from '@typeroll/shared';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
-Astro.response.headers.set('Referrer-Policy', 'no-referrer');
+// Not no-referrer: the browser then sends `Origin: null` with the sign-out form, which the origin check refuses.
+Astro.response.headers.set('Referrer-Policy', 'same-origin');
 const token = (Astro.url.searchParams.get('invite') ?? '').trim().slice(0, 512);
 const next = safeReturnPath(Astro.url.searchParams.get('next'));
 const here = `${ORGANIZATION_INVITE_PATH}?invite=${encodeURIComponent(token)}${next ? `&next=${encodeURIComponent(next)}` : ''}`;
@@ -65,13 +66,21 @@ const askForNew = invite ? `Ask ${invite.organization_name} for a new invitation
             </div>
           ) : !emailMatches ? (
             <div class="stack">
-              <p role="alert">You are signed in as {identity.email}. This invitation is for {invite.email}. Sign out, then open the invitation link again and sign in with {invite.email}.</p>
+              <p role="alert">You are signed in as {identity.email}. This invitation is for {invite.email}. Sign out to continue with {invite.email}; you come back to this invitation.</p>
               <form method="POST" action="/api/auth/logout">
-                <button type="submit" class="btn btn--secondary">Sign out</button>
+                <input type="hidden" name="next" value={here} />
+                <button type="submit" class="btn btn--secondary">Sign out and continue</button>
               </form>
             </div>
           ) : (
-            <OrganizationInviteAccept client:load token={token} label="Join organization" next={next} />
+            <div class="stack">
+              <p class="muted" style="overflow-wrap: anywhere;" data-joining-as>You join as <strong>{identity.email}</strong>.</p>
+              <OrganizationInviteAccept client:load token={token} label="Join organization" next={next} />
+              {!invite.email && <form method="POST" action="/api/auth/logout">
+                <input type="hidden" name="next" value={here} />
+                <button type="submit" class="btn btn--ghost">Use another account</button>
+              </form>}
+            </div>
           )}
         </>
       )}

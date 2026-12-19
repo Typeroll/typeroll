@@ -81,6 +81,7 @@ export const ACCESS_PROVIDER_ENTRYPOINT = 'AccessProvider';
 export const ACCESS_CAPABILITIES = [
   'typeroll.site.read',
   'typeroll.site.write',
+  'typeroll.site.content',
   'typeroll.site.design',
   'typeroll.site.publish',
   'typeroll.site.dns',
@@ -236,6 +237,11 @@ export interface AccessInvitationRole {
   description?: string;
   /** False: an external member (a client), limited to the Sites of the group. */
   internal: boolean;
+  /**
+   * The role grants `typeroll.site.content`: Core asks which content types the person may change. It is offered only
+   * where one Site is named.
+   */
+  content_limited?: boolean;
 }
 
 /** Which invitations to list, for an owner of the Organization. */

@@ -119,7 +119,7 @@ export default function OrgApiKeyManager({ initialKeys }: Props) {
           <div>
             <h2 style={{ fontSize: '1.125rem', margin: 0 }}>Org-scoped API keys</h2>
             <p className="muted text-sm" style={{ margin: '0.25rem 0 0' }}>
-              Span every site in your org and any site shared into your org. Use one of these for the hosted Claude connector.
+              Span every site in your org and any site shared into your org. Use one for scripts, the REST API or the Typeroll MCP server on your own computer.
             </p>
           </div>
           {!creating && (
@@ -157,7 +157,7 @@ export default function OrgApiKeyManager({ initialKeys }: Props) {
 
         {keys.length === 0 && !creating && (
           <p className="muted text-sm" style={{ margin: 0 }}>
-            No org-scoped keys yet. Create one to wire up the hosted Claude connector.
+            No organization keys yet. To connect Claude, ChatGPT or another AI tool you need none: use <a href="/app/settings/ai-connections">AI connections</a>.
           </p>
         )}
 

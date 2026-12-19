@@ -18,6 +18,8 @@ export interface PersonalSite {
   /** Set by an external access provider (lib/access-provider): design work and the granted site capabilities. */
   design?: boolean;
   capabilities?: SiteCapability[];
+  /** The person changes only these content types (lib/content-limit.ts); `permission` is then `read`. */
+  contentTypes?: string[];
 }
 
 export const personalOrganizations = (userId: string) => listOrganizations({ userId, email: '', orgId: undefined });
@@ -60,7 +62,7 @@ export async function personalSites(userId: string, allowedOrgIds?: string[]): P
     const ownedGrants = decisions.managesMembership
       ? owned.map(site => ({ site, permission: access.permission }))
       : (await Promise.all(owned.map(async site => ({ site, grant: await decisions.organizationSite(userId, org.id, site) }))))
-        .flatMap(({ site, grant }) => grant ? [{ site, permission: grant.permission, design: grant.design, capabilities: grant.capabilities }] : []);
+        .flatMap(({ site, grant }) => grant ? [{ site, permission: grant.permission, design: grant.design, capabilities: grant.capabilities, ...(grant.content_types ? { contentTypes: grant.content_types } : {}) }] : []);
     const candidates: PersonalSite[] = [
       ...ownedGrants.map(grant => ({ siteId: grant.site.id, ownerOrgId: org.id, accessOrgId: org.id, access: 'organization' as const, ...grant })),
       ...liveShared.map(({ site, share }) => ({ siteId: site.id, ownerOrgId: share.owner_org_id, accessOrgId: org.id, access: 'share' as const, permission: share.permission, site })),
@@ -84,6 +86,7 @@ export async function personalSites(userId: string, allowedOrgIds?: string[]): P
     result.set(key, {
       siteId: membership.siteId, ownerOrgId: membership.ownerOrgId, accessOrgId: '', access: 'site_member',
       permission: membership.permission, site: membership.site, siteMember: membership.grant,
+      ...(membership.grant.content_types ? { contentTypes: membership.grant.content_types } : {}),
     });
   }
   return [...result.values()];
@@ -113,7 +116,7 @@ export async function resolvePersonalSite(userId: string, ownerOrgId: string, si
   } else if (membership) {
     // An external provider decides per Site; no grant falls through to an external membership.
     const grant = await decisions.organizationSite(userId, ownerOrgId, { ...site, id: siteId });
-    if (grant) return { site, siteId, ownerOrgId, accessOrgId: ownerOrgId, access: 'organization' as const, permission: grant.permission, role: grant.role, design: grant.design, capabilities: grant.capabilities };
+    if (grant) return { site, siteId, ownerOrgId, accessOrgId: ownerOrgId, access: 'organization' as const, permission: grant.permission, role: grant.role, design: grant.design, capabilities: grant.capabilities, ...(grant.content_types ? { contentTypes: grant.content_types } : {}) };
   }
   // Shares are Core's own grants; an external provider replaces them.
   const shares = decisions.managesMembership ? await store.listDocs<import('@typeroll/shared').SiteShare>(paths.shares(ownerOrgId, siteId)) : [];
@@ -137,5 +140,6 @@ export async function resolvePersonalSite(userId: string, ownerOrgId: string, si
   return {
     site: siteMembership.site, siteId, ownerOrgId, accessOrgId: '', access: 'site_member' as const,
     permission: siteMembership.permission, siteMember: siteMembership.grant, design: siteMembership.design, role: undefined,
+    ...(siteMembership.grant.content_types ? { contentTypes: siteMembership.grant.content_types } : {}),
   };
 }

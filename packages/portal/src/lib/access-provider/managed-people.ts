@@ -13,6 +13,8 @@ import { getStore } from '../datastore';
 import { externalSiteGrant, internalSiteGrant } from './capabilities';
 import { AccessProviderFailure } from './errors';
 import { accessDecisions, type OrganizationPerson } from './index';
+import { groupOf, isContentLimited } from '../content-access-people';
+import { contentTypesFor } from '../site-content-access';
 
 export interface ManagedPerson {
   id: string;
@@ -22,6 +24,8 @@ export interface ManagedPerson {
   /** What they may do, e.g. "Editor · Publish"; empty when `sites` says it per Site. */
   access: string;
   detail?: string;
+  /** On a Site's People page: the person changes only these content types; empty until some are chosen. */
+  content_types?: string[];
   /** On the Site access page: the Sites they reach. */
   sites?: Array<{ id: string; name: string; access: string }>;
 }
@@ -47,13 +51,15 @@ export function managedOrganizationMembers(orgId: string, viewerId: string): Pro
 }
 
 /** The people who can open the Site: those with access in its access group. */
-export function managedSitePeople(orgId: string, site: Pick<Site, 'access_group'>, viewerId: string): Promise<ManagedPeople> {
+export function managedSitePeople(orgId: string, site: Pick<Site, 'access_group'> & { id: string }, viewerId: string): Promise<ManagedPeople> {
   return listed(orgId, viewerId, async () => {
     const people = await accessDecisions().organizationPeople(orgId, { group: groupOf(site), actingUserId: viewerId });
-    return [...people].sort(byName).flatMap(person => {
+    const listed = await Promise.all([...people].sort(byName).map(async person => {
       const access = siteAccess(person);
-      return access ? [{ ...identity(person), access }] : [];
-    });
+      if (!access) return [];
+      return [{ ...identity(person), access, ...(isContentLimited(person) ? { content_types: await contentTypesFor(orgId, site.id, person.user_id) ?? [] } : {}) }];
+    }));
+    return listed.flat();
   });
 }
 
@@ -96,9 +102,6 @@ async function listed(orgId: string, viewerId: string, read: () => Promise<Manag
   }
 }
 
-/** The Site's access group as organizationPeople takes it: '' is the Organization's default group. */
-const groupOf = (site: Pick<Site, 'access_group'>): string => typeof site.access_group === 'string' ? site.access_group : '';
-
 const nameOf = (person: OrganizationPerson): string => person.display_name?.trim() || person.email || 'Name not known';
 const byName = (a: OrganizationPerson, b: OrganizationPerson): number => nameOf(a).localeCompare(nameOf(b));
 
@@ -113,6 +116,7 @@ function siteAccess(person: OrganizationPerson): string | null {
   const grant = internal ? internalSiteGrant(capabilities) : externalSiteGrant(capabilities);
   if (!grant) return null;
   const level = grant.permission === 'admin' ? ROLE_LABELS.admin
+    : grant.content_limited ? `${SITE_ROLE_LABELS.editor} of chosen content`
     : SITE_ROLE_LABELS[grant.permission === 'read' ? 'viewer' : grant.design ? 'builder' : 'editor'];
   return [level, ...grant.capabilities.map(capability => SITE_CAPABILITY_LABELS[capability])].join(' · ');
 }

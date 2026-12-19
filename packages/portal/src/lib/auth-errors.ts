@@ -10,6 +10,9 @@ export function authErrorMessage(error: unknown): string {
   return 'Could not sign in with these details. Check your email and password, or reset your password.';
 }
 
+/** The address is another person's account here: they sign in with a different account at the same provider. */
+export const ADDRESS_BELONGS_TO_ANOTHER_ACCOUNT = 'address_belongs_to_another_account';
+
 /**
  * Copy for `?error=` after a provider sign-in returns to /login. `provider`
  * names the provider (GitHub unless the OIDC button said otherwise);
@@ -23,6 +26,9 @@ export function oauthErrorMessage(code: string | null, { provider = 'GitHub', pa
   if (code === 'unable_to_link_account' || code === 'account_not_linked') {
     if (github) return `An account already uses this email address, and GitHub has not verified it. Verify the address in your GitHub email settings${passwordSignIn ? ', or sign in with your email and password' : ' and try again'}.`;
     return `An account already uses this email address, and ${provider} has not confirmed that the address is verified. Verify it with ${provider}${passwordSignIn ? ', or sign in with your email and password' : ' and try again'}.`;
+  }
+  if (code === ADDRESS_BELONGS_TO_ANOTHER_ACCOUNT) {
+    return `Your email address already belongs to another Typeroll account, with a different ${provider} account. If that was yours, sign in with it. Otherwise ask whoever runs this Typeroll to free the address.`;
   }
   if (code === 'email_not_verified') return `${provider} has not verified your email address, so no account was created. Verify the address with ${provider} and try again.`;
   if (code === 'account_already_linked_to_different_user') return `This ${provider} account is already linked to another Typeroll account.`;

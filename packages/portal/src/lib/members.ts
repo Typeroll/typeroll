@@ -21,6 +21,7 @@ import {
 import { getStore, type ConditionalEffect } from './datastore';
 import { assertCoreManagesMembership } from './access-provider/managed';
 import { accessDecisions } from './access-provider';
+import { endSiteMembershipsIn, SiteMemberError } from './site-members';
 
 export class MemberError extends Error {
   constructor(message: string, readonly status: number, readonly code: string) { super(message); }
@@ -125,6 +126,17 @@ export async function removeMember(orgId: string, actor: MemberActor, memberId: 
   }
   const guards = target.role === 'owner' ? [await anotherOwner(orgId, memberId, 'The last owner cannot be removed: make someone else an owner first')] : [];
   const store = getStore();
+  // Someone who was invited to single sites before they joined the organization keeps none of them. First, so a
+  // failure leaves a member who can be removed again, never a removed person with access.
+  try {
+    await endSiteMembershipsIn(orgId, memberId, {
+      actor: actor.userId ? { kind: 'org_member', userId: actor.userId, role: actor.role } : { kind: 'org_key', id: 'organization-api-key' },
+      via: actor.userId ? 'portal' : 'api', reason: 'Removed from the organization',
+    });
+  } catch (error) {
+    if (error instanceof SiteMemberError) throw new MemberError('The members changed while saving; try again', 409, 'member_conflict');
+    throw error;
+  }
   if (!await store.compareAndReplaceDoc(memberPath(orgId, memberId), target as unknown as Record<string, unknown>, {}, guards)) {
     throw new MemberError('The members changed while saving; try again', 409, 'member_conflict');
   }
