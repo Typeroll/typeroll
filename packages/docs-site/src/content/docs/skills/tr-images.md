@@ -141,7 +141,8 @@ or public image. Call `finalize_media media_id=<id> expected_sha256=<source-hash
 (or the returned finalization endpoint) and inspect the result before referencing it.
 Finalization freezes the private original and queues background image
 preparation. It does not publish the file. Use the returned authenticated
-`cdn_url` in content only after verification; website publication rewrites it
+`cdn_url` in content (image fields, image blocks, HTML) only after
+verification, not the `media_id` or the file name; website publication rewrites it
 to the public address. A PDF can be published separately with
 `publish_media_file`. A 202/pending import is not a completed upload.
 

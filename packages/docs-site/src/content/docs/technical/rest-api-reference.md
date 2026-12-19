@@ -2571,7 +2571,7 @@ Upload 1–50 public images, PDFs, Word/Excel/PowerPoint documents (DOCX, DOC, X
 
 Permission: `write`
 
-Make a single-use upload link on the Typeroll portal for one file into this site's media library. Make it when the file is about to come, not in advance: (1) the person has a file to add (for example a picture they attached in the chat, which has no public address and whose bytes you cannot send): give them upload_url to open; they drop or pick the file there; or (2) you have the file on disk but the storage host of create_upload_url is blocked in your environment: PUT the file to upload_url yourself, for example `curl -T photo.jpg -H "Content-Type: image/jpeg" -H "X-Content-SHA256: <sha256 hex>" <upload_url>`. Typeroll checks the sha256, stores the file and finalizes it; the PUT answers with media_id. Then read get_upload_link with link_id until status is "uploaded" and use its media_id. The link takes one file (images, PDF, DOCX/DOC/XLSX/PPTX, MP4/WebM, MP3/M4A/OGG up to 25 MB) and expires after `minutes` (default 60). upload_url is a secret: give it only to the person who adds the file.
+Make a single-use upload link on the Typeroll portal for one file into this site's media library. Make it when the file is about to come, not in advance: (1) the person has a file to add (for example a picture they attached in the chat, which has no public address and whose bytes you cannot send): give them upload_url to open; they drop or pick the file there; or (2) you have the file on disk but the storage host of create_upload_url is blocked in your environment: PUT the file to upload_url yourself, for example `curl -T photo.jpg -H "Content-Type: image/jpeg" -H "X-Content-SHA256: <sha256 hex>" <upload_url>`. Typeroll checks the sha256, stores the file and finalizes it; the PUT answers with media_id. Then read get_upload_link with link_id until status is "uploaded", and put its cdn_url in the image field, block or HTML that shows the file. The link takes one file (images, PDF, DOCX/DOC/XLSX/PPTX, MP4/WebM, MP3/M4A/OGG up to 25 MB) and expires after `minutes` (default 60). upload_url is a secret: give it only to the person who adds the file.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -2585,7 +2585,7 @@ Make a single-use upload link on the Typeroll portal for one file into this site
 
 Permission: `read`
 
-Whether the file has come through an upload link (create_upload_link): status "waiting", "uploaded" or "expired". Once uploaded it carries media_id, cdn_url, stored_filename, content_type, size_bytes and sha256; reference the file by media_id.
+Whether the file has come through an upload link (create_upload_link): status "waiting", "uploaded" or "expired". Once uploaded it carries media_id, cdn_url, stored_filename, content_type, size_bytes and sha256. Write cdn_url where content shows the file (an image field, an image block, HTML); media_id is for the media tools, such as update_media.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |

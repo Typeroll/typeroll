@@ -42,6 +42,7 @@ import {
 import { AUTOMATIC_CONVERSION_REFUSAL } from './html-mode';
 import { AI_NOT_ENABLED_MESSAGE, getAnthropicForSite } from './ai/organization-ai';
 import { snapshotRevision } from './revisions';
+import { resolveMediaFields, SETTINGS_IMAGE_FIELDS } from './media/media-field-writes';
 import { applyContentWrite } from './content-write';
 import { chatEditLink } from './chat-action-links';
 import { createMenu, MenuSaveError, replaceMenu } from './menu-write';
@@ -2202,8 +2203,10 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       if (sizeBase !== undefined) { const error = fontSizeBaseError(sizeBase); if (error) return { result: { error } }; }
 
       const existing = ((await vstore.settings(ctx.orgId, ctx.siteId, ctx.versionId)) ?? {}) as Record<string, unknown>;
+      const media = await resolveMediaFields(ctx, SETTINGS_IMAGE_FIELDS, input, existing);
+      if ('issue' in media) return { result: { error: media.issue.message } };
       const update: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(input)) {
+      for (const [k, v] of Object.entries(media.value)) {
         if (v === undefined) continue;
         if (SAFE_NESTED.has(k)) {
           const before = (existing[k] as Record<string, unknown> | undefined) ?? {};

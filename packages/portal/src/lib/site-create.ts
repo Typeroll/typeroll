@@ -434,7 +434,7 @@ async function applySiteCopy(ctx: { orgId: string; siteId: string; versionId: st
       ...(page.content_mode === 'html' ? { html_content: tools.replace(html_content ?? '') } : { blocks: tools.convert(blocks ?? []) }),
       ...(fields && Object.keys(fields).length ? { fields: tools.replace(fields) } : {}),
       ...(template ? { template: tools.pageTemplates.get(template) ?? template } : {}),
-    } as Partial<Page>, 'import', tools.actor);
+    } as Partial<Page>, 'import', tools.actor, page);
     done.add(id);
   }
 

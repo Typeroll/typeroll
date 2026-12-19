@@ -30,7 +30,9 @@
 :is(.block-frow-text, .block-hero-sub, .block-cta-sub, .block-mediacard-text, .block-iconbox-text, .block-team-bio, .block-step-text, .block-testimonial-quote) > :is(p,ul,ol,blockquote) + :is(p,ul,ol,blockquote) { margin-block-start: var(--page-body-paragraph-spacing, 1em); }
 
 /* core/embed */
-[data-block="embed"][data-embed-height] { min-height: var(--embed-height); }
+[data-block="embed"][data-embed-height]:not([data-embed-height="iframe"]) { min-height: var(--embed-height); }
+[data-block="embed"][data-embed-height="iframe"]:not(:has(iframe:not([data-tr-embed-fallback] iframe))) { min-height: var(--embed-height); }
+[data-block="embed"][data-embed-height="iframe"][data-tr-embed-state="fallback"] { min-height: var(--embed-height); }
 [data-block="embed"][data-tr-embed-state="fallback"] iframe:not([data-tr-embed-fallback] iframe) { display: none; }
 [data-block="embed"] > [data-tr-embed-fallback][hidden] { display: none; }
 

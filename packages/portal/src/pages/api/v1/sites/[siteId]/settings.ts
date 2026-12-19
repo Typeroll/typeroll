@@ -39,6 +39,7 @@ import { publicUrlsFor } from '../../../../../lib/site-public-urls';
 import { libraryProblems, libraryWarnings, readStyles } from '../../../../../lib/site-styles-store';
 import { customCssWarnings, customCssWriteError } from '../../../../../lib/custom-css-write';
 import { getStore } from '../../../../../lib/datastore';
+import { resolveMediaFields, SETTINGS_IMAGE_FIELDS } from '../../../../../lib/media/media-field-writes';
 import { setSubmissionRetention, siteSubmissionRetentionDays, submissionRetentionError } from '../../../../../lib/form-submissions';
 import { normalizeStagingUrl, normalizeTwitterHandle, parseOrganizationInput } from '../../../../../lib/site-settings-fields';
 import { fontSettingsWarnings, listSiteFonts } from '../../../../../lib/fonts/font-library';
@@ -324,9 +325,11 @@ export const PATCH: APIRoute = async ({ request, params }) => {
     if (checked.error) return apiError(checked.error, 400);
     body.language_sections = checked.sections?.length ? checked.sections : null;
   }
+  const media = await resolveMediaFields(ctx, SETTINGS_IMAGE_FIELDS, body, existing);
+  if ('issue' in media) return apiError(media.issue.message, media.issue.status, ctx, media.issue);
   const update: Record<string, unknown> = {};
   const unknown_keys: string[] = [];
-  for (const [k, v] of Object.entries(body)) {
+  for (const [k, v] of Object.entries(media.value)) {
     if (v === undefined) continue;
     // Replaced whole (not merged like fonts); null removes it.
     if (k === 'handover') { update.handover = normalizedHandover(v); continue; }

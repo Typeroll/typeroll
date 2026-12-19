@@ -4,6 +4,7 @@ export * from './site-dns.js';
 export * from './block-ids.js';
 export * from './block-tree-warnings.js';
 export * from './block-field-types.js';
+export * from './media-field-values.js';
 export * from './block-unknown-fields.js';
 export * from './block-media.js';
 export * from './ui-text.js';

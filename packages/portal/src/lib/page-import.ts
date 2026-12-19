@@ -7,6 +7,7 @@ import { applyFieldAuthority, conflictResponse, readProvenance } from './field-a
 import { answerRevision } from './owner-proposals';
 import { validatePageFields } from './page-fields';
 import { sanitizeBody } from './sanitize';
+import { resolveMediaFields } from './media/media-field-writes';
 import { markSiteDirty } from './auto-deploy';
 
 type Scope = { orgId: string; siteId: string; versionId: string };
@@ -123,6 +124,9 @@ export async function importPageFields(scope: Scope, pageId: string, input: unkn
     // storage. Retiring an unrelated schema field must not block future imports.
     const invalid = validatePageFields({ ...state.type, fields: [target.field] }, { [target.name]: target.container[target.name] });
     if (invalid) throw new PageImportError(`${path}: ${invalid}`);
+    const media = await resolveMediaFields(scope, [target.field], { [target.name]: target.container[target.name] }, page.fields);
+    if ('issue' in media) throw new PageImportError(media.issue.message, media.issue.status, media.issue.details);
+    target.container[target.name] = media.value[target.name];
   }
   const incoming = Object.fromEntries([...roots].map(name => [name, nextFields[name]]));
   const authority = applyFieldAuthority({ fields: state.type.fields, incoming, existing: page,

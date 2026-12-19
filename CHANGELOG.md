@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.143
+
+A media id in an image or file field becomes the file's address, and a value that is no file is refused:
+
+- An assistant that uploaded a picture through an upload link was told to refer to it by its `media_id`. Saved in an image field, the id was published as the address and the picture was missing on the page and in every list. Writing a `media_id` of the same Site in an image or file field now stores that file's address: in a content type's fields, block data, page templates, global blocks, Site fields, a page's sharing image, and the logo, icons and sharing image in Site settings.
+- A new value in those fields that is neither an address nor a file in the media library (an unknown id, a bare file name, a description) is refused with 400 `invalid_field_value` and the field's path. A PDF or film in an image field is refused the same way. Values saved earlier stay as they are and do not stop a save; a stored `media_id` is replaced by the address when its content is saved again.
+- `create_upload_link` and `get_upload_link` say to use `cdn_url` where content shows the file.
+
+An embed no longer leaves empty space when its iframe gets lower after it has loaded:
+
+- From render version 37 an embed without a **Reserved height** kept its iframe's `height` as a lowest height for good, so a widget whose script makes the iframe lower (a quote form with `height="1400"` that becomes 556 px) had empty space below it. The iframe's height is now kept only until the iframe is shown: while the embed waits for cookie consent, when the published page dropped the iframe, and while the fallback content shows. A correction of version 37, so Sites on it get it with their next publication; an authored **Reserved height** is still never undercut, and Sites on version 36 and earlier render byte for byte as before.
+
 ## 0.3.142
 
 People can be limited to some content types, forms in the portal are pages instead of popups, and sign-in, invitations and removal are more reliable. Published Sites render byte for byte as before:
