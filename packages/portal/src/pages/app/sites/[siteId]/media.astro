@@ -1,31 +1,25 @@
 ---
 import AppLayout from '../../../../layouts/AppLayout.astro';
 import MediaLibrary from '../../../../components/MediaLibrary.tsx';
-import { getStore } from '../../../../lib/datastore';
-import { paths } from '@typeroll/shared';
-import type { Media, Site } from '@typeroll/shared';
 import { loadSiteContext } from '../../../../lib/access';
 import { canPublishSite } from '../../../../lib/site-authority';
-import { libraryFiles, mediaCountLabel } from '../../../../lib/media/library-status';
-import { listedMedia } from '../../../../lib/media/readiness';
+import { mediaCountLabel } from '../../../../lib/media/library-status';
+import { mediaLibraryStart } from '../../../../lib/media/media-list';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
-const { session, site, owner_org_id: orgId } = ctx;
+const { site, owner_org_id: orgId } = ctx;
 const siteId = site.id;
 
-const store = getStore();
-
-const media = listedMedia(await store.listDocs<Media>(paths.media(orgId, siteId)));
-media.sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''));
+const { items, cursor, counts } = await mediaLibraryStart(orgId, siteId);
 ---
 <AppLayout title={`Media — ${site.name}`} siteId={siteId}>
   <div class="app-header">
     <div>
       <h1>Media library</h1>
-      <p class="muted" data-media-count={siteId}>{mediaCountLabel(libraryFiles(media).length)}</p>
+      <p class="muted" data-media-count={siteId}>{mediaCountLabel(counts.total)}</p>
     </div>
   </div>
 
-  <MediaLibrary client:load siteId={siteId} initialItems={media} canPublishFiles={ctx.permission === 'admin' && canPublishSite(ctx)} />
+  <MediaLibrary client:load siteId={siteId} initialItems={items} initialCursor={cursor} initialCounts={counts} canPublishFiles={ctx.permission === 'admin' && canPublishSite(ctx)} />
 </AppLayout>

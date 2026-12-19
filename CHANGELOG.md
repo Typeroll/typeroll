@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.145
+
+The media library opens faster on Sites with many files. Published Sites render byte for byte as before:
+
+- The **Media library** shows the 60 newest files and loads more as you scroll or choose **Show more files**. It sent every file's record to the browser each time it opened. Search, and the choice of images, videos or other files, cover the whole library as before, and so do the counts.
+- `list_media`, the media picker's search and saving an HTML page read only what they need of every file. The answers are unchanged.
+
 ## 0.3.144
 
 Publishing one record on a large Site no longer rebuilds every page that lists it:

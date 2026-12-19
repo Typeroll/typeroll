@@ -1,15 +1,11 @@
 import type { APIRoute } from 'astro';
-import type { Media } from '@typeroll/shared';
-import { paths } from '@typeroll/shared';
 import { requireSiteAccess, json } from '../../../../../lib/access';
-import { getStore } from '../../../../../lib/datastore';
+import { MEDIA_PAGE_SIZE, mediaRecords, mediaSummaries } from '../../../../../lib/media/media-list';
 import { mediaPage, mediaSearch } from '../../../../../lib/media/media-search';
 import { mediaReadiness } from '../../../../../lib/media/readiness';
 
-const LIMIT = 60;
-
 /**
- * One page of a media library search for the media picker: `q` (every word in
+ * One page of a media library search for the media library and picker: `q` (every word in
  * the filename, title, alt text or caption), `type` (kinds, separated by
  * commas) and `cursor`. Newest first. The API equivalent is
  * GET /api/v1/sites/{siteId}/media. A file shown as another one (replaced,
@@ -21,6 +17,7 @@ export const GET: APIRoute = async ({ cookies, params, locals, request }) => {
   const url = new URL(request.url);
   const search = mediaSearch(url.searchParams);
   if (!search.ok) return json({ error: search.error, code: search.code }, 400);
-  const page = mediaPage((await getStore().listDocs<Media>(paths.media(guard.value.owner_org_id, guard.value.site.id))).filter(item => !item.replacement_media_id), search, url.searchParams.get('cursor'), LIMIT);
-  return json({ media: page.media.map(item => ({ ...item, readiness: mediaReadiness(item) })), next_cursor: page.next_cursor });
+  const { owner_org_id, site } = guard.value;
+  const page = mediaPage((await mediaSummaries(owner_org_id, site.id)).filter(item => !item.replacement_media_id), search, url.searchParams.get('cursor'), MEDIA_PAGE_SIZE);
+  return json({ media: (await mediaRecords(owner_org_id, site.id, page.media)).map(item => ({ ...item, readiness: mediaReadiness(item) })), next_cursor: page.next_cursor });
 };

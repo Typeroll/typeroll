@@ -2,7 +2,7 @@ import { CONTENT_LIMIT_CODE, contentLimitMessage, contentTypeAllowed } from './c
 import { pageFooterSpacingWarnings } from './footer-spacing-warnings';
 import type { FooterSpacingWarning } from '@typeroll/shared';
 import { customCssWriteError } from './custom-css-write';
-import { paths, slugify, escapeHtml, pageAuthorityFields, ensureBlockIds, contentPagePath, DEFAULT_CONTENT_TYPE, MAIN_VERSION_ID, type ContentType, type Page, type PageRecord, type Media } from '@typeroll/shared';
+import { paths, slugify, escapeHtml, pageAuthorityFields, ensureBlockIds, contentPagePath, DEFAULT_CONTENT_TYPE, MAIN_VERSION_ID, type ContentType, type Page, type PageRecord } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { vstore } from './version-store';
 import { pageContentType, routePageExcerpt, validatePageFields, validatePagePresentation } from './page-fields';
@@ -17,6 +17,7 @@ import { isLivePageStatus, retireRedirectsShadowingUrl } from './redirect-hygien
 import { markSiteDirty } from './auto-deploy';
 import { liveListRecordsChanged } from './live-lists';
 import { repeatedPageWarning, type RepeatedPageWarning } from './missing-template';
+import { mediaSummaries } from './media/media-list';
 import { mediaReferenceIssue } from './media/write-readiness';
 import { resolveContentMedia } from './media/media-field-writes';
 import { siteBlockRegistry } from './block-write-warnings';
@@ -183,7 +184,7 @@ export async function createPage(ctx: WcCtx, input: Partial<Page>, actor: WriteA
   } else {
     const settings = await vstore.settings(ctx.orgId, ctx.siteId, ctx.versionId);
     const clean = sanitizeBody(input.html_content ?? `<h1>${escapeHtml(title)}</h1>`, settings?.iframe_allowed_hosts);
-    const media = await getStore().listDocs<Media>(paths.media(ctx.orgId, ctx.siteId));
+    const media = await mediaSummaries(ctx.orgId, ctx.siteId);
     // The page template may place a hero before this body. Assign automatic
     // loading priority only after the complete body and template are composed.
     page.html_content = transformBodyForSeo(clean, buildMediaLookup(media), { deferImageLoading: true, cfImageOrigin: process.env.CF_IMAGE_ORIGIN || undefined, defaultSizes: page.image_sizes_default || settings?.image_sizes_default });

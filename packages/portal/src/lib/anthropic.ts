@@ -42,6 +42,7 @@ import {
 import { AUTOMATIC_CONVERSION_REFUSAL } from './html-mode';
 import { AI_NOT_ENABLED_MESSAGE, getAnthropicForSite } from './ai/organization-ai';
 import { snapshotRevision } from './revisions';
+import { mediaSummaries } from './media/media-list';
 import { resolveMediaFields, SETTINGS_IMAGE_FIELDS } from './media/media-field-writes';
 import { applyContentWrite } from './content-write';
 import { chatEditLink } from './chat-action-links';
@@ -2270,7 +2271,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
 
     // ─── Media ─────────────────────────────────────────────────────────────
     case 'list_media': {
-      const items = await store.listDocs<Media>(paths.media(ctx.orgId, ctx.siteId));
+      const items = await mediaSummaries(ctx.orgId, ctx.siteId);
       items.sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''));
       const limit = typeof input.limit === 'number' ? input.limit : 50;
       return {

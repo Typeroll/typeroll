@@ -3,6 +3,7 @@ import type { Media } from '@typeroll/shared';
 import { mediaReadiness } from '../lib/media/readiness';
 import { thumbnailSource } from '../lib/media/thumbnail-source';
 import { mediaKind, mediaMatches, searchWords, type MediaKind } from '../lib/media/media-search';
+import type { MediaCounts } from '../lib/media/library-status';
 
 export { mediaKind, type MediaKind } from '../lib/media/media-search';
 export type MediaFilter = 'all' | MediaKind;
@@ -73,15 +74,14 @@ export function MediaThumb({ item, size = 160 }: { item: Media; size?: number })
 }
 
 /** Buttons that narrow a media list to one kind, with how many of each there are. */
-export function MediaKindFilter({ items, value, onChange, kinds }: { items: Media[]; value: MediaFilter; onChange: (next: MediaFilter) => void; kinds?: MediaKind[] }) {
-  const counts = items.reduce<Record<string, number>>((all, item) => { const kind = mediaKind(item); all[kind] = (all[kind] ?? 0) + 1; return all; }, {});
+export function MediaKindFilter({ counts: { total, kinds: counts }, value, onChange, kinds }: { counts: MediaCounts; value: MediaFilter; onChange: (next: MediaFilter) => void; kinds?: MediaKind[] }) {
   const offered: MediaFilter[] = kinds && kinds.length === 1 ? [] : ['all', ...(kinds ?? (['image', 'video', 'pdf', 'document', 'audio', 'other'] as MediaKind[])).filter((kind) => counts[kind])];
   if (offered.length <= 2) return null;
   return (
     <div className="mfilter" role="group" aria-label="Show">
       {offered.map((kind) => (
         <button key={kind} type="button" className="mfilter__btn" aria-pressed={value === kind} onClick={() => onChange(kind)}>
-          {LABELS[kind]} <span className="mfilter__count">{kind === 'all' ? items.length : counts[kind]}</span>
+          {LABELS[kind]} <span className="mfilter__count">{kind === 'all' ? total : counts[kind]}</span>
         </button>
       ))}
     </div>
