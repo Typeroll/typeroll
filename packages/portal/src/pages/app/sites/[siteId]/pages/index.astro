@@ -32,7 +32,7 @@ const limit = ctx.content_types;
 const archived = isArchivedSite(site);
 const canEdit = (contentType: string | undefined) => !archived && (limit ? contentTypeAllowed(limit, contentType) : permission !== 'read');
 const editable = pages.filter(page => canEdit(page.content_type));
-const creatable = [{ id: 'page', name: 'page', label_singular: 'Page' }, ...contentTypes].filter(type => canEdit(type.id));
+const creatable = [{ id: 'page', name: 'page', label_singular: 'Page', label_plural: 'Pages' }, ...contentTypes].filter(type => canEdit(type.id));
 const actionTargets = editable.map(pageActionTarget);
 // The settings page returns to this list with its filter.
 const settingsHref = (pageId: string) => {

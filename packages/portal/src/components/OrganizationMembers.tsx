@@ -287,7 +287,7 @@ const MEMBERS_CSS = `
 .mb-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 16rem) auto; gap: .5rem 1rem; align-items: center; padding: .6rem .75rem; }
 .mb-row + .mb-row { border-top: 1px solid var(--color-border); }
 .mb-row__who, .mb-row__role { display: grid; gap: .15rem; min-width: 0; overflow-wrap: anywhere; }
-.mb-row__role select { width: 100%; }
+.mb-row__role select, .mb-fields input, .mb-link input { width: 100%; min-height: 2.5rem; padding: .5rem .75rem; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); }
 .mb-you, .mb-state { display: inline-block; justify-self: start; padding: 0 .45rem; border-radius: 999px; border: 1px solid var(--color-border); font-size: .72rem; font-weight: 600; line-height: 1.6; color: var(--color-text-muted); }
 .mb-you { margin-left: .4rem; }
 .mb-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

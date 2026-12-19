@@ -14,6 +14,8 @@ import { paths, resolveRenderVersion, structureLocked } from '@typeroll/shared';
 import type { Page, SiteVersion } from '@typeroll/shared';
 import { canUseAiChat } from '../../../../../lib/ai/organization-ai';
 import { canUseSiteAi } from '../../../../../lib/site-authority';
+import { contentTypeOptions } from '../../../../../lib/content-type-options';
+import { contentTypeLabels } from '../../../../../components/ContentTypeChoice';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -75,12 +77,22 @@ const slugNotice = requestedSlug && page.slug !== requestedSlug ? {
   address: await pageAddress({ orgId, siteId, versionId }, page),
   conflicting: conflictingPage ? { title: conflictingPage.title, address: await pageAddress({ orgId, siteId, versionId }, conflictingPage), href: `/app/sites/${siteId}/pages/${encodeURIComponent(conflictingPage.id)}` } : null,
 } : null;
+// Someone who may only read this page (a viewer, or a person limited to other content types) is told before they type.
+const readOnlyNotice = permission !== 'read' ? null : ctx.content_types?.length
+  ? `You can read this page but not change it. You can change: ${contentTypeLabels(ctx.content_types, await contentTypeOptions({ orgId, siteId }))}.`
+  : 'You can read this page but not change it.';
 ---
 <AppLayout title={`${page.title} — ${site.name}`} siteId={siteId} bare>
   {page.content_mode === 'blocks' || recordOnly ? (
     <BlockPageEditor responsiveBreakpoints={editorSettings?.responsive_breakpoints} siteStyles={editorSettings?.styles ?? []} renderVersion={resolveRenderVersion(editorSettings?.render_version)} siteFonts={editorSettings?.fonts} siteColors={editorSettings?.colors} globalBlocks={globalBlocks} blockTemplates={blockTemplates} canManageBlockTypes={permission !== 'read' && !locked} structureLocked={locked} address={address} canWrite={permission !== 'read'} permission={permission} client:load siteId={siteId} page={page} contentType={contentType ?? undefined} workingCopy={workingCopy} previewUrl={previewUrl} previewOrigin={previewOrigin} liveUrl={liveUrl} lastDeployedAt={lastDeployedAt} />
   ) : (
     <HtmlPageEditor client:load structureLocked={locked} canWrite={permission !== 'read'} permission={permission} siteId={siteId} aiChatEnabled={aiChatEnabled} ownPageOptional={Boolean(contentType && contentType.id !== 'page' && contentType.route_template)} contentTypeHasExcerpt={contentType?.fields.some(field => field.name === 'excerpt') ?? false} page={page} workingCopy={workingCopy} previewUrl={previewUrl} previewOrigin={previewOrigin} liveUrl={liveUrl} lastDeployedAt={lastDeployedAt} />
+  )}
+  {readOnlyNotice && (
+    <div class="slug-adjusted-notice" role="status" id="read-only-notice" data-read-only-page>
+      <p>{readOnlyNotice}</p>
+      <button type="button" class="btn btn--secondary" data-dismiss>OK</button>
+    </div>
   )}
   {slugNotice && (
     <div class="slug-adjusted-notice" role="status" id="slug-adjusted-notice">
@@ -95,6 +107,8 @@ const slugNotice = requestedSlug && page.slug !== requestedSlug ? {
 </AppLayout>
 
 <script>
+  const readOnly = document.getElementById('read-only-notice');
+  readOnly?.querySelector('[data-dismiss]')?.addEventListener('click', () => readOnly.remove());
   const notice = document.getElementById('slug-adjusted-notice');
   if (notice) {
     notice.querySelector('[data-dismiss]')?.addEventListener('click', () => notice.remove());
