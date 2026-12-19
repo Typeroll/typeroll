@@ -235,12 +235,31 @@ export function resolveMenu(menu: Menu, pages: MenuPage[], currentPath: string, 
     const linked = new Set<string>();
     const walk = (list: MenuItem[]) => list.forEach((item) => { if (item.page_id) linked.add(item.page_id); walk(item.children ?? []); });
     walk(menu.items);
-    const pagesOnly = resolveRenderVersion(options.renderVersion) >= MENU_AUTO_ADD_PAGES_ONLY_RENDER_VERSION;
-    const addable = (page: MenuPage) => !pagesOnly || !page.content_type || page.content_type === 'page';
-    for (const page of pages.filter((page) => !page.parent && visible(page) && addable(page) && !linked.has(page.id) && normalizePath(page.path) !== '/').sort(byOrder))
+    for (const page of pages.filter((page) => visible(page) && autoAddable(page, options.renderVersion) && !linked.has(page.id) && normalizePath(page.path) !== '/').sort(byOrder))
       items.push(fromPage(page, `auto-${page.id}`));
   }
   return { items, warnings };
+}
+
+/** Pages that `auto_add_pages` may add: top-level, and from render version 31 ordinary Pages only. */
+const autoAddable = (page: MenuPage, renderVersion: unknown): boolean =>
+  !page.parent && (resolveRenderVersion(renderVersion) < MENU_AUTO_ADD_PAGES_ONLY_RENDER_VERSION || !page.content_type || page.content_type === 'page');
+
+/**
+ * The pages that any of the menus can show, in the same order: what
+ * `resolveMenu` reads of them, and no more. A build records these as what a
+ * route with a menu depends on, so a new article that no menu shows does not
+ * build every page again.
+ */
+export function pagesForMenus(menus: readonly Menu[], pages: readonly MenuPage[], renderVersion?: unknown): MenuPage[] {
+  const named = new Set<string>(), parents = new Set<string>();
+  const walk = (items: readonly MenuItem[]): void => items.forEach(item => {
+    if (item.page_id) { named.add(item.page_id); if (item.type === 'children') parents.add(item.page_id); }
+    walk(item.children ?? []);
+  });
+  menus.forEach(menu => walk(menu.items));
+  const addsPages = menus.some(menu => menu.auto_add_pages);
+  return pages.filter(page => named.has(page.id) || (page.parent && parents.has(page.parent)) || (addsPages && autoAddable(page, renderVersion)));
 }
 
 /** The menu a block refers to: by id, or `location:<name>`. */

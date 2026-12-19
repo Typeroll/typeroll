@@ -143,7 +143,7 @@ const env = {
   ...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}),
   ASTRO_TELEMETRY_DISABLED: '1', TYPEROLL_ORG_ID: 'default', TYPEROLL_SITE_ID: 'default',
   TYPEROLL_VERSION_ID: versionId, TYPEROLL_FIXTURES_DIR: fixtures, TYPEROLL_SITE_URL: publication.site_url,
-  TYPEROLL_RENDER_CACHE_WORK: cacheWork, TYPEROLL_BUILD_YEAR: String(buildYear),
+  TYPEROLL_RENDER_CACHE_WORK: cacheWork, TYPEROLL_BUILD_YEAR: String(buildYear), TYPEROLL_PUBLISHED_AT: String(publication.published_at ?? ''),
   ...(hasRenderPortion ? { TYPEROLL_RENDER_PORTION: String(renderPortion) } : {}),
   // The moment date-dependent site fields (today's opening hours) are built for; the build's own time otherwise.
   ...(Number.isFinite(Date.parse(process.env.TYPEROLL_BUILD_TIME ?? '')) ? { TYPEROLL_BUILD_TIME: process.env.TYPEROLL_BUILD_TIME } : {}),

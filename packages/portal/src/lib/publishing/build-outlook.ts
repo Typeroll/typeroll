@@ -28,7 +28,7 @@ export interface BuildOutlook {
 
 /** The site's most recent completed publication of this version that measured its rendering. */
 async function lastRenderMeasurement(orgId: string, siteId: string, versionId: string) {
-  const jobs = await getStore().listDocs<DeployJob>(paths.deploys(orgId, siteId), { filters: [{ field: 'status', op: '==', value: 'succeeded' }], limit: 20 });
+  const jobs = await getStore().listDocs<DeployJob>(paths.deploys(orgId, siteId), { filters: [{ field: 'status', op: '==', value: 'succeeded' }], limit: 20, newest: true });
   const measured = jobs.filter(job => !job.dry_run && job.version_id === versionId && job.render_report && job.build_report)
     .sort((a, b) => String(b.finished_at ?? '').localeCompare(String(a.finished_at ?? '')))[0];
   return measured ? { rate: measuredRenderRate(measured.build_report, measured.render_report), routes: measured.render_report!.total, preRenderMs: measuredPreRenderMs(measured.build_report) } : null;

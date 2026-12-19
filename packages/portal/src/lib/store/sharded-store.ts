@@ -228,13 +228,13 @@ export class ShardedStore implements ReadWriteStore {
     return (await this.storeFor(root)).listTree(root, opts);
   }
 
-  async listDocsCached<T = unknown>(collection: string, opts?: { filters?: Filter[]; limit?: number; startAfterId?: string }): Promise<Array<T & { id: string }>> {
+  async listDocsCached<T = unknown>(collection: string, opts?: { filters?: Filter[]; limit?: number; startAfterId?: string; newest?: boolean }): Promise<Array<T & { id: string }>> {
     // Preview caches only version-owned content, never membership, API keys or owner indexes.
     if (!/^organizations\/[^/]+\/sites\/[^/]+\/versions\/[^/]+\//.test(collection)) return this.listDocs<T>(collection, opts);
     return (await this.storeFor(collection)).listDocsCached<T>(collection, opts);
   }
 
-  async listDocs<T = unknown>(collection: string, opts?: { filters?: Filter[]; limit?: number; startAfterId?: string }): Promise<Array<T & { id: string }>> {
+  async listDocs<T = unknown>(collection: string, opts?: { filters?: Filter[]; limit?: number; startAfterId?: string; newest?: boolean }): Promise<Array<T & { id: string }>> {
     if (COUNTER_COLLECTION.test(collection)) throw new Error(`${collection} is spread over counter objects and cannot be listed`);
     // Organizations are listed from their copies in the global object.
     if (collection === 'organizations') return (await this.store('global').listDocs<T>(collection, opts)).map(stripMirrorRevision);

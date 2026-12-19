@@ -26,3 +26,15 @@ it('keeps deployment observations behind the existing site authorization boundar
   const response = await GET({ cookies: {}, params: { siteId: 'site' }, locals: {} } as any);
   expect(response.status).toBe(404);
 });
+it('shows the latest publications and the running one without reading the whole history', async () => {
+  const store = getStore();
+  for (let i = 0; i < 40; i++) await store.setDoc(paths.deploy('org', 'site', `m${String(i).padStart(3, '0')}`), { version_id: 'design', status: i === 5 ? 'running' : 'succeeded', started_at: new Date(Date.parse('2026-09-09T10:00:00Z') + i * 60_000).toISOString() });
+  const read: number[] = [];
+  const list = store.listDocs.bind(store);
+  vi.spyOn(store, 'listDocs').mockImplementation(async (path, options) => { const found = await list(path, options); read.push(found.length); return found as never; });
+  const body = await (await GET({ cookies: {}, params: { siteId: 'site' }, locals: {} } as any)).json();
+  expect(body.jobs.map((job: { id: string }) => job.id)).toEqual(Array.from({ length: 20 }, (_, i) => `m${String(39 - i).padStart(3, '0')}`));
+  expect(body.latest_job.id).toBe('m039');
+  expect(body.active_job.id).toBe('m005');
+  expect(read.reduce((sum, count) => sum + count, 0)).toBe(21);
+});

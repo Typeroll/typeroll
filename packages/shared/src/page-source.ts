@@ -25,6 +25,13 @@ export interface PageSourceConfig {
   order_by_filter_values?: boolean;
   pinned_ids?: string[];
   exclude_id?: string;
+  /**
+   * A list that many pages share and the browser keeps current (live-list.ts):
+   * a page that shows it does not depend on which records are in it.
+   */
+  shared_list?: boolean;
+  /** The records of the last publication, where a source also has newer ones (portal live-lists.ts). */
+  as_published?: boolean;
 }
 /** `includeDrafts` is for previews only: a site made of drafts (a migration, a new section) shows its lists before anything is published. */
 /**
@@ -78,9 +85,19 @@ export function createPageSource(types: ContentType[], pages: Page[], trailingSl
     const definition = byType.get(contentType)?.fields.find(candidate => candidate.name === field);
     return definition && ['select', 'multiselect'].includes(definition.type) && definition.options?.length ? definition.options.map(String) : undefined;
   };
+  // Every page asks, so all records are sorted once per order; a filter keeps that order.
+  const orders = new Map<string, typeof values>();
+  const ordered = (sort: ReturnType<typeof pageSort>) => {
+    const key = `${sort.direction}:${sort.field}`;
+    let order = orders.get(key);
+    if (!order) orders.set(key, order = values.slice().sort((a, b) => comparePageValues(a, b, sort)));
+    return order;
+  };
   return Object.assign((config: PageSourceConfig) => {
-    let result = config.ids ? config.ids.flatMap(id => byId.has(id) ? [byId.get(id)!] : []) : values.slice();
     const several = config.content_types?.length ? new Set(config.content_types) : undefined;
+    let result = config.ids ? config.ids.flatMap(id => byId.has(id) ? [byId.get(id)!] : [])
+      : ordered(pageSort(several && several.size > 1 ? mergedSort([...several].map(id => byType.get(id)))
+        : several ? byType.get([...several][0]!) : config.content_type ? byType.get(config.content_type) : undefined, config));
     result = result.filter(page => (several ? several.has(page.content_type) : !config.content_type || page.content_type === config.content_type) && page.id !== config.exclude_id);
     const anyOf = config.filter_values?.length ? config.filter_values.map(String) : undefined;
     const valuesOf = (page: { id: string }): string[] => {
@@ -95,11 +112,6 @@ export function createPageSource(types: ContentType[], pages: Page[], trailingSl
         const value = rawValues.get(page.id)?.[field];
         return Array.isArray(value) ? value.some(entry => String(entry) === expected) : String(value ?? '') === expected;
       });
-    }
-    if (!config.ids) {
-      const sort = pageSort(several && several.size > 1 ? mergedSort([...several].map(id => byType.get(id)))
-        : several ? byType.get([...several][0]!) : config.content_type ? byType.get(config.content_type) : undefined, config);
-      result.sort((a, b) => comparePageValues(a, b, sort));
     }
     if (config.filter_field && anyOf && config.order_by_filter_values) {
       const rank = (page: { id: string }) => Math.min(...valuesOf(page).map(value => anyOf.indexOf(value)).filter(index => index >= 0));

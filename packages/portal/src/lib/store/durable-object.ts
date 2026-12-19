@@ -26,7 +26,7 @@ export function durableObjectDriver(storage: DurableSqlStorage): SqlDriver {
 export interface DocumentStoreRpc {
   get(path: string): StoredDoc | null;
   getMany(paths: string[]): Array<StoredDoc | null>;
-  list(collection: string, opts?: { filters?: Filter[]; limit?: number; startAfterId?: string }): StoredDoc[];
+  list(collection: string, opts?: { filters?: Filter[]; limit?: number; startAfterId?: string; newest?: boolean }): StoredDoc[];
   listVersioned(collection: string, opts: Parameters<DocumentStoreRpc['list']>[1], known?: string): ReturnType<SqlDocumentEngine['listVersioned']>;
   commit(preconditions: Precondition[], writes: Write[]): CommitResult;
   deleteTree(path: string): number;

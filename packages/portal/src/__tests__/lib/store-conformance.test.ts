@@ -160,6 +160,8 @@ describe('SQL filter pushdown', () => {
     expect(await ids({ filters: [{ field: 'kind', op: '==', value: 1 }] })).toEqual([]);
     expect(await ids({ filters: [{ field: 'kind', op: 'in', value: ['y', '1'] }] })).toEqual(['b', 'c']);
     expect(await ids({ filters: [{ field: 'kind', op: '==', value: 'x' }], limit: 1 })).toEqual(['a']);
+    expect(await ids({ filters: [{ field: 'kind', op: '==', value: 'x' }], limit: 1, newest: true })).toEqual(['e']);
+    expect(await ids({ newest: true, limit: 2 })).toEqual(['e', 'd']);
     expect(await ids({ filters: [{ field: 'kind', op: '==', value: 'x' }, { field: 'n', op: '>', value: 1 }], limit: 1 })).toEqual(['e']);
     expect(await ids({ filters: [{ field: 'other', op: '==', value: true }] })).toEqual(['d']);
   });

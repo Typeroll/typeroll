@@ -15,7 +15,7 @@ import { StorageDocumentError } from '../firestore-codec';
 export interface StoreTransport {
   get(path: string): Promise<StoredDoc | null>;
   getMany(paths: string[]): Promise<Array<StoredDoc | null>>;
-  list(collection: string, opts?: { filters?: Filter[]; limit?: number; startAfterId?: string }): Promise<StoredDoc[]>;
+  list(collection: string, opts?: { filters?: Filter[]; limit?: number; startAfterId?: string; newest?: boolean }): Promise<StoredDoc[]>;
   listVersioned?(collection: string, opts: Parameters<StoreTransport['list']>[1], known?: string): Promise<{ token: string; docs?: StoredDoc[] }>;
   commit(preconditions: Precondition[], writes: Write[]): Promise<CommitResult>;
   deleteTree(path: string): Promise<number>;
@@ -239,7 +239,7 @@ export class SqlStore implements ReadWriteStore {
     await this.transport.deleteTree(path);
   }
 
-  async listDocs<T = unknown>(collection: string, opts?: { filters?: Filter[]; limit?: number; startAfterId?: string }): Promise<Array<T & { id: string }>> {
+  async listDocs<T = unknown>(collection: string, opts?: { filters?: Filter[]; limit?: number; startAfterId?: string; newest?: boolean }): Promise<Array<T & { id: string }>> {
     return (await this.transport.list(collection, opts)).map(asValue) as Array<T & { id: string }>;
   }
 
@@ -302,7 +302,7 @@ export class SqlStore implements ReadWriteStore {
       const seq = await this.transport.sequence();
       const result = await runReadOnly({
         getDoc: async <D>(path: string) => { assertRoot(path); return this.getDoc<D>(path); },
-        listDocs: async <D>(path: string, opts?: { filters?: Filter[]; limit?: number; startAfterId?: string }) => { assertRoot(path); return this.listDocs<D>(path, opts); },
+        listDocs: async <D>(path: string, opts?: { filters?: Filter[]; limit?: number; startAfterId?: string; newest?: boolean }) => { assertRoot(path); return this.listDocs<D>(path, opts); },
       }, work);
       if (!await this.transport.changedSince(seq, root)) return result;
     }

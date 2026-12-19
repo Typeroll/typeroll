@@ -4,6 +4,9 @@ import { digest } from './publication-render-cache.mjs';
 // One receipt per render, including awaits in partials and forms. No global
 // current-page variable: parallel renders must never share dependency receipts.
 const active = new AsyncLocalStorage();
+/** More records than a live list shows (shared live-list.ts MAX_LIVE_ITEMS, and the current page) are tracked as any query. */
+const MAX_SHARED_RECORDS = 101;
+const publicAddress = (resolvers, id) => resolvers.query({ ids: [id] })[0]?.url ?? null;
 export function captureDependencies(render) {
   const dependencies = [];
   return active.run(dependencies, async () => ({ value: await render(), dependencies }));
@@ -14,6 +17,13 @@ export function trackedPageSource(source) {
     const result = source(config);
     const dependencies = active.getStore();
     if (!dependencies) return result;
+    // A list that many pages share and the browser keeps current: the page
+    // depends on the records it shows still being public at their address, not
+    // on which records are the newest. A withdrawn one must leave the HTML.
+    if (config.shared_list && result.length <= MAX_SHARED_RECORDS) {
+      dependencies.push({ kind: 'shared_list', records: result.map(item => [item.id, digest(item.url ?? null)]) });
+      return result;
+    }
     const entry = { kind: 'query', config: JSON.parse(JSON.stringify(config)),
       members: digest(result.map(item => item.id)), reads: {} };
     dependencies.push(entry);
@@ -165,6 +175,7 @@ function matchDependencies(dependencies, resolvers, queries, currentHash) {
           return query.hashes.get(index) === hash;
         });
       }
+      if (entry.kind === 'shared_list') return Array.isArray(entry.records) && entry.records.every(([id, hash]) => currentHash('record_address', id, () => publicAddress(resolvers, id)) === hash);
       if (entry.kind === 'derived') return currentHash('derived', digest(entry.config), () => resolvers.derived(entry.config)) === entry.hash;
       if (entry.kind === 'media') return currentHash('media', entry.url, () => mediaDependency(resolvers.media.byUrl.get(entry.url))) === entry.hash;
       if (entry.kind === 'media_variant') return currentHash('media_variant', entry.url, () => resolvers.media.byVariantUrl?.get(entry.url) ?? null) === entry.hash;
@@ -192,6 +203,10 @@ export function refreshDependencies(dependencies, resolvers, from, to, replace) 
     if (entry.kind === 'query') {
       const result = resolvers.query(entry.config);
       return { ...entry, members: digest(result.map(item => item.id)), reads: Object.fromEntries(Object.keys(entry.reads).map(index => [index, digest(result[index])])) };
+    }
+    if (entry.kind === 'shared_list') {
+      if (!entry.records.every(([id, hash]) => digest(publicAddress(resolvers, id)) === hash)) throw new Error('A listed record changed');
+      return entry;
     }
     if (entry.kind === 'derived') return { ...entry, hash: digest(resolvers.derived(entry.config)) };
     if (entry.kind === 'media') return { ...entry, hash: digest(mediaDependency(resolvers.media.byUrl.get(entry.url))) };

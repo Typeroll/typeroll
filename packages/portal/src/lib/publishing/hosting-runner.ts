@@ -30,7 +30,7 @@ import { mediaPathRedirects } from './media-path-redirects';
 import { randomUUID } from 'node:crypto';
 import { CORE_BLOCK_TYPES, MAIN_VERSION_ID, paths, type DeployJob, type Site } from '@typeroll/shared';
 import { projectStaticPublication } from '../../../../../scripts/lib/static-publication.mjs';
-import { getStore } from '../datastore';
+import { generateDocId, getStore } from '../datastore';
 import { probePublication } from '../deploy/availability';
 import type { DeployRunOutcome, EnqueueArgs } from '../deploy/queue';
 import { prepareEngineForBuild, type EngineUpdateRecord } from '../builds/auto-update';
@@ -453,7 +453,8 @@ export async function restoreHostedPublication(orgId: string, siteId: string, in
   const provider = siteHosting();
   const ref = await hostingSiteRef(orgId, siteId);
   const targetPath = `${paths.site(orgId, siteId)}/publishing_targets/${MAIN_VERSION_ID}`;
-  const jobId = randomUUID();
+  // A time-ordered ID, as every other job: the history reads the newest by ID.
+  const jobId = generateDocId();
   const lease = randomUUID();
   await store.createDocIfMissing(targetPath, { job_id: null, lease_id: null, lease_until: 0 });
   const acquired = await store.compareAndUpdateDoc<Target>(targetPath, target => !target.job_id && target.lease_until < Date.now(),

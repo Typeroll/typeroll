@@ -34,6 +34,10 @@ import { publishingReadiness } from '../../../../lib/publishing/readiness';
 import { withUploadRecovery } from '../../../../lib/builds/public-progress';
 import { withPublicationReceipt } from '../../../../lib/publishing/publication-receipt';
 
+/** Jobs that occupy or will occupy the site (in-flight.ts). */
+const ACTIVE_JOBS = { field: 'status', op: 'in' as const, value: ['queued', 'running'] };
+const HISTORY_LENGTH = 20;
+
 export const POST: APIRoute = async ({ cookies, params, request, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
   if (!guard.ok) return guard.response;
@@ -91,7 +95,7 @@ export const POST: APIRoute = async ({ cookies, params, request, locals }) => {
   // not like an error.
   try {
     const existing = findActiveDeploy(
-      await store.listDocs<DeployJob>(paths.deploys(owner_org_id, site.id)),
+      await store.listDocs<DeployJob>(paths.deploys(owner_org_id, site.id), { filters: [ACTIVE_JOBS] }),
     );
     if (existing) {
       return json({ job_id: existing.id, already_running: true });
@@ -156,15 +160,23 @@ export const GET: APIRoute = async ({ cookies, params, locals }) => {
   const { site, owner_org_id, versionId } = guard.value;
 
   const store = getStore();
-  const all = await store.listDocs<DeployJob>(paths.deploys(owner_org_id, site.id));
-  const sorted = all
-    .sort((a, b) => (b.started_at ?? '').localeCompare(a.started_at ?? ''))
-    .slice(0, 20);
+  // The page polls this while a publication runs, and a job carries its whole
+  // report: read only what is shown, not the site's entire history.
+  const newestFirst = (jobs: DeployJob[]) => jobs.sort((a, b) => (b.started_at ?? '').localeCompare(a.started_at ?? ''));
+  const collection = paths.deploys(owner_org_id, site.id);
+  const [recent, active] = await Promise.all([
+    store.listDocs<DeployJob>(collection, { limit: HISTORY_LENGTH, newest: true }),
+    store.listDocs<DeployJob>(collection, { filters: [ACTIVE_JOBS] }),
+  ]);
+  const sorted = newestFirst(recent);
+  const ofVersion = (job: DeployJob) => job.version_id === versionId && !isDomainPreparation(job);
+  // A branch may have been published last before everything in the history above.
+  const older = recent.length < HISTORY_LENGTH || recent.some(ofVersion) ? [] : await store.listDocs<DeployJob>(collection, { filters: [{ field: 'version_id', op: '==', value: versionId }] });
   const jobs = await Promise.all(sorted.map(async job => withPublicationReceipt(await withUploadRecovery(owner_org_id, site.id, await refreshDeploymentAvailability(owner_org_id, site.id, job)))));
   // Return a job that completed during this request too: the already-rendered
   // page may still have hidden links and must refresh once to show them.
-  const resumed = all.find(job => job.version_id === versionId && !isDomainPreparation(job) && ['queued', 'running'].includes(job.status));
-  const latest = all.find(job => job.version_id === versionId && !isDomainPreparation(job));
+  const resumed = newestFirst(active).find(ofVersion);
+  const latest = newestFirst([...recent, ...older]).find(ofVersion);
   const latestJob = latest ? jobs.find(job => job.id === latest.id) ?? withPublicationReceipt(await withUploadRecovery(owner_org_id, site.id, await refreshDeploymentAvailability(owner_org_id, site.id, latest))) : null;
   const activeJob = resumed ? jobs.find(job => job.id === resumed.id) ?? (resumed.id === latestJob?.id ? latestJob : await refreshDeploymentAvailability(owner_org_id, site.id, resumed)) : null;
   // Whether this person may publish (and so retry), with the same rule as POST; the UI hides actions it would refuse.

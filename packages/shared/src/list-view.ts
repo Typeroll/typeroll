@@ -250,13 +250,17 @@ function filterControls(view: ListView, choices: FilterChoice[][][], id: string,
 }
 
 /** The element around a list with view settings. */
-export function wrapListView(inner: string, view: ListView, input: { id: string; limit?: number; choices: FilterChoice[][][]; shown: number; language?: unknown; emptyHtml?: string; liveUrl?: string | null; liveHash?: string }): string {
+export function wrapListView(inner: string, view: ListView, input: { id: string; limit?: number; choices: FilterChoice[][][]; shown: number; language?: unknown; emptyHtml?: string; liveUrl?: string | null; liveHash?: string; liveOmit?: string; liveMost?: number; liveSince?: string; unsearched?: boolean }): string {
   const attrs = [
     ` data-tr-list="${escape(input.id)}"`,
     view.filters.length ? ` data-tr-filters="${escape(JSON.stringify(view.filters.map(filter => filter.field)))}"` : '',
     view.condition ? ` data-tr-when="${view.condition}"` : '',
     view.condition && input.limit && input.limit > 0 ? ` data-tr-limit="${input.limit}"` : '',
     input.liveUrl ? ` data-tr-live="${escape(input.liveUrl)}" data-tr-live-hash="${escape(input.liveHash ?? '')}"` : '',
+    input.liveUrl && input.liveOmit ? ` data-tr-live-omit="${escape(input.liveOmit)}"${input.liveMost ? ` data-tr-live-most="${input.liveMost}"` : ''}` : '',
+    input.liveUrl && input.liveSince ? ` data-tr-live-since="${escape(input.liveSince)}"` : '',
+    // The text belongs to other pages and changes without this one: site search must not find this page by it.
+    input.unsearched ? ' data-pagefind-ignore' : '',
     view.hideSection ? ` data-tr-hide-section="${input.shown === 0}"` : '',
     view.hideSection && input.shown === 0 ? ' hidden' : '',
   ].join('');

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findMenu, locationConflicts, renderMenuItems, resolveMenu, validateMenu, type Menu, type MenuPage } from '../menus.js';
+import { findMenu, locationConflicts, pagesForMenus, renderMenuItems, resolveMenu, validateMenu, type Menu, type MenuPage } from '../menus.js';
 
 const pages: MenuPage[] = [
   { id: 'home', title: 'Home', path: '/', status: 'published' },
@@ -20,6 +20,24 @@ const menu: Menu = {
     { id: 'gone', type: 'page', page_id: 'deleted-page' },
   ],
 };
+
+describe('pagesForMenus', () => {
+  const news: MenuPage = { id: 'post', title: 'Post', path: '/news/post', status: 'published', content_type: 'news' };
+  const all = [...pages, news];
+  const ids = (menus: Menu[], renderVersion?: number) => pagesForMenus(menus, all, renderVersion).map(page => page.id);
+
+  it('names only what a menu can show, so a new article changes nothing', () => {
+    expect(ids([menu])).toEqual(['home', 'services', 'design', 'build', 'secret']);
+    expect(ids([])).toEqual([]);
+    expect(ids([{ ...menu, items: [], auto_add_pages: true }], 31)).toEqual(['home', 'services', 'about', 'contact']);
+    expect(ids([{ ...menu, items: [], auto_add_pages: true }], 30)).toContain('post');
+  });
+  it('resolves every menu as from all pages', () => {
+    for (const candidate of [menu, { ...menu, auto_add_pages: true }, { ...menu, items: [], auto_add_pages: true }]) for (const renderVersion of [1, 30, 31, 38]) for (const path of ['/', '/services/build', '/news/post']) {
+      expect(resolveMenu(candidate, pagesForMenus([menu, candidate], all, renderVersion), path, { renderVersion })).toEqual(resolveMenu(candidate, all, path, { renderVersion }));
+    }
+  });
+});
 
 describe('validateMenu', () => {
   it('accepts a well-formed menu and drops unknown fields', () => {

@@ -11,14 +11,14 @@
 // validation_issues_total beyond 100); the page is created regardless.
 
 import type { APIRoute } from 'astro';
-import { pageSort, comparePageValues, pageContentValues, pageExcerpt, invalidFieldValuesBody, invalidSelectValues, DEFAULT_CONTENT_TYPE, type Page } from '@typeroll/shared';
+import { pageSort, comparePageValues, pageContentValues, contentPagePath, pageExcerpt, invalidFieldValuesBody, invalidSelectValues, DEFAULT_CONTENT_TYPE, type Page } from '@typeroll/shared';
 import { siteBlockRegistry } from '../../../../../../lib/block-write-warnings';
 import { writtenValidationIssues } from '../../../../../../lib/written-validation';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
 import { vstore } from '../../../../../../lib/version-store';
 import { createPage } from '../../../../../../lib/page-create';
 import { apiWriteAuthority } from '../../../../../../lib/field-authority';
-import { pageAddress } from '../../../../../../lib/page-fields';
+import { pageAddress, pageContentType } from '../../../../../../lib/page-fields';
 import { listWorkingCopies, WorkingCopyError } from '../../../../../../lib/working-copy';
 
 const DEFAULT_LIMIT = 50;
@@ -122,10 +122,18 @@ export const GET: APIRoute = async ({ request, params }) => {
   const slice = pages.slice(0, limit);
   // Same signal as GET /pages/{id}: an edit in the working copy is unsaved until committed.
   const unsaved = new Set((await listWorkingCopies(ctx)).filter(wc => wc.kind === 'page').map(wc => wc.target_id));
+  // Each content type is read once, not once per page.
+  const types = new Map<string, ReturnType<typeof pageContentType>>();
+  const addressOf = async (page: Page) => {
+    const id = page.content_type ?? 'page';
+    if (!types.has(id)) types.set(id, pageContentType(ctx, page));
+    const type = await types.get(id)!;
+    return type ? contentPagePath(page, type) : null;
+  };
   const nextCursor = pages.length > limit ? encodeCursor({ after_id: slice[slice.length - 1]!.id }) : null;
 
   return apiResponse(ctx, {
-    pages: await Promise.all(slice.map(async p => ({ ...projectPage(p, fullBody), has_unsaved_changes: unsaved.has(p.id), url: await pageAddress(ctx, p) }))),
+    pages: await Promise.all(slice.map(async p => ({ ...projectPage(p, fullBody), has_unsaved_changes: unsaved.has(p.id), url: await addressOf(p) }))),
     next_cursor: nextCursor,
     total: undefined, // not computed — pagination is forward-only by design
   });

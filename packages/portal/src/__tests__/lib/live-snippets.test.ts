@@ -122,7 +122,7 @@ describe('snippet routes', () => {
     expect(body.live).toEqual({ published: true, url: 'https://media.example.com/live/lunch.json' });
     const file = objects.get(`${KEY}/lunch.json`)!;
     expect(file.contentType).toBe('application/json; charset=utf-8');
-    expect(file.cacheControl).toBe('public, max-age=60, stale-while-revalidate=600');
+    expect(file.cacheControl).toBe('public, max-age=60');
     const published = JSON.parse(file.body);
     expect(published).toMatchObject({ id: 'lunch', kind: 'dated', time_zone: 'Europe/Oslo', fallback: '<p>No lunch today</p>', updated_at: body.snippet.updated_at });
     expect(published).not.toHaveProperty('updated_by');

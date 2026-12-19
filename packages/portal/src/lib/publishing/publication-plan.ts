@@ -23,7 +23,7 @@ export function impactForViewer<T extends { changes: Array<{ changed_by?: unknow
 
 /** Median minutes of the site's last successful publications, or null without history. */
 async function typicalDuration(orgId: string, siteId: string, versionId: string) {
-  const jobs = await getStore().listDocs<DeployJob>(paths.deploys(orgId, siteId), { filters: [{ field: 'status', op: '==', value: 'succeeded' }], limit: 50 });
+  const jobs = await getStore().listDocs<DeployJob>(paths.deploys(orgId, siteId), { filters: [{ field: 'status', op: '==', value: 'succeeded' }], limit: 50, newest: true });
   const minutes = jobs.filter(job => !job.dry_run && job.version_id === versionId && job.started_at && job.finished_at)
     .sort((a, b) => String(b.finished_at).localeCompare(String(a.finished_at))).slice(0, ESTIMATE_SAMPLE)
     .map(job => (Date.parse(job.finished_at!) - Date.parse(job.started_at)) / 60_000).filter(value => Number.isFinite(value) && value >= 0).sort((a, b) => a - b);

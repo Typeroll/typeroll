@@ -5,31 +5,84 @@
 //
 // The items arrive as rendered markup, so they look like the published ones.
 // They are cleaned again in the browser: a live file may never run script.
-import type { FieldDefinition } from './types.js';
+import type { Block, FieldDefinition } from './types.js';
+import { DYNAMIC_TEMPLATE_LISTS_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { liveBaseUrlOf } from './site-field-blocks.js';
 
 export const MAX_LIVE_ITEMS = 100;
 export const LIVE_LIST_PREFIX = '_list-';
+/** Pages that share a template, header or footer before its lists are dynamic: fewer are simply built again. */
+export const SHARED_LIST_MIN_PAGES = 50;
 
 export const LIST_LIVE_FIELD: FieldDefinition = {
   name: 'live_updates', type: 'boolean', label: 'Update without publishing', default: false,
-  help: 'Saved records show on the website within about a minute. A record with its own page enters the list when the site is published. Needs a media host, a content type, and a list without pages, groups or a carousel.',
+  help: 'Saved records show on the website within about a minute. A record with its own page enters the list when the site is published. Needs a media host, a content type, and a list without pages, groups or a carousel. From render version 38 a list in a page template that many pages use follows each publication by itself, without this.',
 };
 
 type Values = Record<string, unknown>;
 const isOn = (value: unknown) => value === true || value === 'true';
+/**
+ * `live_updates` of a list that follows publications, not saves: its file
+ * holds published records only. Set by `shareRecordLists`, never by an editor.
+ */
+const FOLLOWS_PUBLICATION = 'publication';
+export const followsPublication = (data: Values): boolean => data.live_updates === FOLLOWS_PUBLICATION;
 
 /** Whether a list's settings let it update without a publication. */
 export function isLiveList(data: Values): boolean {
-  return isOn(data.live_updates) && data.source_type === 'pages' && typeof data.content_type === 'string' && data.content_type !== '' && data.content_type !== 'page'
+  return (isOn(data.live_updates) || followsPublication(data)) && data.source_type === 'pages' && typeof data.content_type === 'string' && data.content_type !== '' && data.content_type !== 'page'
     && !(typeof data.paginate === 'number' && data.paginate > 0) && !String(data.group_by ?? '').trim()
-    && data.exclude_current !== true && data.layout !== 'carousel' && data.layout !== 'marquee';
+    && !(data.exclude_current === true && Array.isArray(data.visitor_filters) && data.visitor_filters.length > 0) && data.layout !== 'carousel' && data.layout !== 'marquee';
 }
 
 /** Why a list that asks for live updates does not get them, for editors and agents. */
 export function liveListProblem(data: Values): string | null {
   if (!isOn(data.live_updates) || isLiveList(data)) return null;
-  return 'Update without publishing needs a list of one content type (not ordinary pages) without pagination, groups, a carousel or "Exclude current Page". The list changes at the next publication.';
+  return 'Update without publishing needs a list of one content type (not ordinary pages) without pagination, groups or a carousel, and not both visitor filters and "Exclude current Page". The list changes at the next publication.';
+}
+
+/**
+ * The lists of a page template, header or footer that many pages share. Such
+ * a page is not built again when a record joins the list: it keeps the items
+ * it was built with, and the browser reads the current ones from the list's
+ * file. Without this, one news item rebuilds every article that shows "More
+ * news". From render version 38 every list that can be live is; before it,
+ * only those set to update without a publication.
+ *
+ * Only a list whose settings are the same on every page qualifies: the portal
+ * writes one file for it (live-lists.ts applies this same function).
+ */
+export function shareRecordLists(blocks: Block[], renderVersion: unknown): Block[] {
+  const automatic = resolveRenderVersion(renderVersion) >= DYNAMIC_TEMPLATE_LISTS_RENDER_VERSION;
+  const walk = (list: Block[]): Block[] => {
+    let changed = false;
+    const next = list.map(block => {
+      const data = sharedListData(block, automatic);
+      const children = block.children?.length ? walk(block.children) : block.children;
+      const slots = block.slots?.length ? block.slots.map(walk) : block.slots;
+      if (!data && children === block.children && (slots ?? []).every((slot, index) => slot === block.slots![index])) return block;
+      changed = true;
+      return { ...block, ...(data ? { data } : {}), ...(children ? { children } : {}), ...(slots ? { slots } : {}) };
+    });
+    return changed ? next : list;
+  };
+  return walk(blocks);
+}
+
+function sharedListData(block: Block, automatic: boolean): Values | null {
+  if (block.type !== 'core/repeater' && block.type !== 'core/page_list') return null;
+  const data: Values = block.data ?? {};
+  if (!isOn(data.live_updates) && !automatic) return null;
+  const shared = { ...data, ...(isOn(data.live_updates) ? {} : { live_updates: FOLLOWS_PUBLICATION }), shared_list: true };
+  const { empty_state: _text, ...settings } = data;
+  // A setting that is read from the page, or differs by route, gives each page its own list.
+  if (!isLiveList(block.type === 'core/page_list' ? { source_type: 'pages', ...shared } : shared) || JSON.stringify(settings).includes('{{') || (block as { route_overrides?: unknown }).route_overrides) return null;
+  return shared;
+}
+
+/** The blocks in a tree that `shareRecordLists` made dynamic. */
+export function sharedRecordLists(blocks: Block[]): Block[] {
+  return blocks.flatMap(block => [...(block.data?.shared_list === true ? [block] : []), ...sharedRecordLists(block.children ?? []), ...(block.slots ?? []).flatMap(sharedRecordLists)]);
 }
 
 function canonical(value: unknown): unknown {
@@ -45,7 +98,9 @@ export function dependsOnPage(template: unknown): boolean {
 
 /** A stable name for what a list shows: its settings, item template and page language. Not a secret. */
 export function liveListKey(data: Values, template: unknown, language: unknown): string {
-  return textHash(JSON.stringify(canonical([data, template ?? null, String(language ?? '')])));
+  // The same list has one file, whether or not many pages share it.
+  const { shared_list: _shared, ...settings } = data;
+  return textHash(JSON.stringify(canonical([settings, template ?? null, String(language ?? '')])));
 }
 
 /** Tells a page whether it already shows what the file holds. What only the clock changes is left out. */
@@ -69,6 +124,8 @@ export interface LiveListFile {
   format: 1;
   key: string;
   updated_at: string;
+  /** Of the publication whose design and pages the items are from. A page from a later publication does not use the file. */
+  published_at?: string;
   /** Of the items as rendered, before they were cleaned. */
   hash: string;
   items: string[];
@@ -175,11 +232,17 @@ export const LIVE_LIST_RUNTIME = String.raw`(function () {
   }
   function apply(root, file) {
     if (root.getAttribute('data-tr-live-hash') === file.hash) return;
+    // A file from before this page's publication, not rewritten yet or still in a cache, must not replace newer content.
+    var since = Date.parse(root.getAttribute('data-tr-live-since') || '');
+    if (since && !(Date.parse(file.published_at || '') >= since)) return;
     var list = root.querySelector('[data-block="repeater"]');
     if (!list || list.parentNode !== root) return;
-    var fragment = document.createDocumentFragment();
+    var fragment = document.createDocumentFragment(), omit = root.getAttribute('data-tr-live-omit'), most = Number(root.getAttribute('data-tr-live-most')) || 0, count = 0;
     each(file.items, function (html) {
-      var body = sanitize(html);
+      if (most && count >= most) return;
+      var body = sanitize(html), first = body.firstElementChild;
+      if (omit && first && first.getAttribute('data-tr-item') === omit) return;
+      count++;
       while (body.firstChild) fragment.appendChild(document.adoptNode(body.firstChild));
     });
     list.textContent = '';

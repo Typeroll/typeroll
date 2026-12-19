@@ -258,7 +258,8 @@ A list is live when:
 
 - it shows one content type that is not ordinary pages (`core/page_list`, or a
   repeater with **Source: Pages**);
-- it has no **Items per page**, groups, carousel or **Exclude current Page**;
+- it has no **Items per page**, groups or carousel, and not both visitor filters
+  and **Exclude current Page**;
 - its item template does not use values of the page it is on;
 - the site has a media host, as for [live snippets](../../tools/snippets/#where-live-files-are-served).
 
@@ -267,6 +268,32 @@ be live says why in its warnings; that list changes at the next publication.
 Images that are not part of a publication yet are shown from the prepared copy,
 at most 1,024 pixels wide, and the record waits until that copy is ready.
 Previews show saved content and do not read live files.
+
+## Lists that many pages share
+
+A list in a page template, header or footer is part of every page that uses it.
+"More news" below each article would mean that one new article rebuilds every
+article on the site. From [render version 38](../../tools/settings/#render-versions)
+such a list follows publications by itself, with no setting to turn on:
+
+- The publication builds the new article, the pages that list it on their own
+  and the archive pages, and writes the list's current records to a small public
+  file. The other articles are reused as they are.
+- The browser reads that file, so every article shows the latest records as soon
+  as the publication is live.
+- The page still contains the list as it was when the page was last built, for
+  search engines and visitors without JavaScript. A page is built again when a
+  record in its own copy is unpublished or gets another address, so it never
+  links to a page that is gone.
+- Only published content is shown. Saving a record changes nothing until the
+  site is published. Set `live_updates: true` to also follow saved records, as
+  described above.
+
+This applies when 50 pages or more share the list, the site has a media host and
+the list meets the conditions for a live list above. **Exclude current Page**
+works: each page leaves itself out. A list that does not qualify, or that fewer
+pages share, is built into its pages at each publication. So is a list on a page
+itself, such as the start page, which is one page to build.
 
 ## Example: events
 

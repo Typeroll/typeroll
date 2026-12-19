@@ -169,8 +169,8 @@ export class SqlDocumentEngine {
     return paths.map(path => this.get(path));
   }
 
-  /** Documents of one collection in id order; filters use Firestore semantics. */
-  list(collection: string, options?: { filters?: Filter[]; limit?: number; startAfterId?: string } | null): StoredDoc[] {
+  /** Documents of one collection in id order (`newest`: the reverse); filters use Firestore semantics. */
+  list(collection: string, options?: { filters?: Filter[]; limit?: number; startAfterId?: string; newest?: boolean } | null): StoredDoc[] {
     assertCollectionPath(collection);
     const opts = options ?? {};
     // Equality and `in` filters on plain top-level fields narrow the scan in
@@ -186,7 +186,7 @@ export class SqlDocumentEngine {
       params.push(...pushed.params);
     }
     const limit = exact && opts.limit ? ` LIMIT ${Math.max(1, Math.floor(opts.limit))}` : '';
-    const rows = this.sql.exec<Row>(`SELECT path, id, data, revision FROM documents WHERE ${where.join(' AND ')} ORDER BY id${limit}`, ...params);
+    const rows = this.sql.exec<Row>(`SELECT path, id, data, revision FROM documents WHERE ${where.join(' AND ')} ORDER BY id${opts.newest ? ' DESC' : ''}${limit}`, ...params);
     const result: StoredDoc[] = [];
     for (const row of rows) {
       const doc = toDoc(row);

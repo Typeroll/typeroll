@@ -38,7 +38,8 @@ import { getConnection, openCredentials, type Connection } from './connections';
 import { activePublicationDomains, getOrganizationDomains, getSiteDomains } from './domain-config';
 import type { CloudflareCredentials } from './cloudflare-connection';
 
-export const LIVE_FILE_CACHE_CONTROL = 'public, max-age=60, stale-while-revalidate=600';
+/** The page shows its own content while it asks, so a browser never needs an expired copy. */
+export const LIVE_FILE_CACHE_CONTROL = 'public, max-age=60';
 /** The live file of a site's live fields. Snippet ids cannot start with `_`. */
 export const LIVE_FIELDS_FILE = '_fields';
 const NAME = /^(?:_fields|_list-[0-9a-f]{16}|[a-z0-9][a-z0-9_-]{0,63})$/;

@@ -1098,7 +1098,11 @@ queries run against the current content, including previously empty results.
 Only visited records contribute value dependencies, so a body edit on page 1 of
 an archive does not invalidate page 2. Adding, removing, moving, renaming or
 changing the status of a Page updates affected lists, references, backlinks,
-breadcrumbs and previous/next links without invalidating unrelated Pages.
+breadcrumbs and previous/next links without invalidating unrelated Pages. A menu
+depends on the pages it shows or adds by itself, not on every Page. From render
+version 38, a list that many pages share in a template, header or footer does not
+rebuild them when a record is published; see
+[lists that many pages share](../lists/#lists-that-many-pages-share).
 
 Unchanged addresses are excluded from Astro's HTML generation queue. Their
 verified HTML is restored into the new output directory; removed addresses are
@@ -1159,7 +1163,9 @@ storage is optional and never a prerequisite for publishing. Engines predating r
 Independent builds of the generated repository retain `.publication-cache.json`
 beside `publication.json` between runs. Keep it outside Git and the public `dist/`
 directory. From Core 0.3.53, the file uses gzip with a 32 MiB transfer limit and a
-128 MiB decoded limit. Existing JSON caches remain readable. If the site exceeds
+128 MiB decoded limit. From Core 0.3.144, parts that pages have in common, such as
+the header, footer and inline styles, are stored once, so sites with thousands of
+pages fit; the first build with that Core renders every page once. If a site exceeds
 the budget, the cache retains a bounded subset of routes instead of discarding
 every route; omitted routes render again on the next build.
 Use `TYPEROLL_FULL_BUILD=1 npm run build` to compare against a clean full render.

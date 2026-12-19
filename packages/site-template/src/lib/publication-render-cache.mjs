@@ -3,7 +3,7 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 import { rendererSourceDigest } from './publication-render-identity.mjs';
 
 import { SEO_VALIDATOR_VERSION } from './publication-validation.mjs';
-export const RENDER_CACHE_FORMAT = 10;
+export const RENDER_CACHE_FORMAT = 11;
 export const MAX_RENDER_CACHE_BYTES = 32 * 1024 * 1024;
 export const MAX_RENDER_CACHE_DECODED_BYTES = 128 * 1024 * 1024;
 export const RENDER_CACHE_INPUT_FILE = 'render-cache-input.gz';
@@ -57,9 +57,11 @@ export function routeFingerprint(plan, pathname, props) {
 }
 
 export function validCacheEntry(entry, fingerprint) {
-  return entry && entry.fingerprint === fingerprint && typeof entry.html === 'string'
+  if (!entry || entry.fingerprint !== fingerprint) return false;
+  const html = entry.html;
+  return typeof html === 'string'
     && Array.isArray(entry.dependencies) && entry.dependencyHash === digest(entry.dependencies)
-    && Buffer.byteLength(entry.html) <= 4 * 1024 * 1024 && digest(entry.html) === entry.sha256;
+    && Buffer.byteLength(html) <= MAX_ENTRY_HTML && digest(html) === entry.sha256;
 }
 
 /** Restore an unchanged route only from this build's exact verified cache snapshot. */
@@ -76,6 +78,30 @@ export function hydrateRouteReceipt(receipt, cache, snapshotSha256) {
   return { ...previous, pathname: receipt.pathname, reused: true, reason: 'unchanged' };
 }
 
+/**
+ * Most of a page's HTML is the same on every page of its kind: styles, header,
+ * footer, menus. The cache holds each such part once, and a route lists its
+ * parts. Whole pages do not fit: 2,000 news pages are 500 MB, and what did not
+ * fit was rendered again at every publication.
+ */
+const PART_START = /(?=<(?:section|header|footer|main|nav|style|script|article|aside|\/head|\/style|\/script|\/section|\/main)\b)/;
+const MAX_ENTRY_HTML = 4 * 1024 * 1024;
+
+/** Puts a route's HTML together when it is read, and only then: all pages at once would fill the memory. */
+function restoreHtml(entry, parts) {
+  const indexes = entry.html;
+  if (!Array.isArray(indexes)) return entry;
+  return Object.defineProperty(entry, 'html', { enumerable: true, configurable: true, get() {
+    let length = 0;
+    for (const index of indexes) {
+      const part = Number.isSafeInteger(index) ? parts[index] : undefined;
+      // An unreadable entry is no entry: the route's hash does not match, and it renders again.
+      if (typeof part !== 'string' || (length += part.length) > MAX_ENTRY_HTML) return '';
+    }
+    return indexes.map(index => parts[index]).join('');
+  } });
+}
+
 /** Legacy JSON and bounded gzip use the same route/integrity contract. */
 export function inspectRenderCache(bytes, { maxDecodedBytes = MAX_RENDER_CACHE_DECODED_BYTES } = {}) {
   maxDecodedBytes = Math.min(maxDecodedBytes, MAX_RENDER_CACHE_DECODED_BYTES);
@@ -88,42 +114,64 @@ export function inspectRenderCache(bytes, { maxDecodedBytes = MAX_RENDER_CACHE_D
     if (cache.format !== RENDER_CACHE_FORMAT) return { cache: null, read: 'format_mismatch' };
     if (!cache.routes || Array.isArray(cache.routes) || typeof cache.routes !== 'object' || Object.keys(cache.routes).length > 20000)
       return { cache: null, read: 'invalid' };
-    return { cache, read: 'hit', encoding: gzip ? 'gzip' : 'json', stored_bytes: bytes.length, decoded_bytes: decoded.length };
+    const { parts = [], ...restored } = cache;
+    if (!Array.isArray(parts)) return { cache: null, read: 'invalid' };
+    for (const entry of Object.values(restored.routes)) if (entry && typeof entry === 'object') restoreHtml(entry, parts);
+    return { cache: restored, read: 'hit', encoding: gzip ? 'gzip' : 'json', stored_bytes: bytes.length, decoded_bytes: decoded.length };
   } catch (error) { return { cache: null, read: error?.code === 'ERR_BUFFER_TOO_LARGE' ? 'too_large' : 'invalid' }; }
 }
 export function readRenderCache(bytes) { return inspectRenderCache(bytes).cache; }
 
 /**
- * Serialize each route once, while the parent consumes its render receipt.
+ * Serialize each route once, while the parent consumes its render receipt,
+ * and each part of its HTML once for all routes (PART_START).
  * Keep serialized values, never a memoized claim about mutable route objects.
  * The resulting bounded JSON/gzip retains the existing cache format.
  */
 export function createRenderCacheEncoder(cache, { maxBytes = MAX_RENDER_CACHE_BYTES, maxDecodedBytes = MAX_RENDER_CACHE_DECODED_BYTES } = {}) {
   maxBytes = Math.min(maxBytes, MAX_RENDER_CACHE_BYTES);
   maxDecodedBytes = Math.min(maxDecodedBytes, MAX_RENDER_CACHE_DECODED_BYTES);
-  const { routes: _routes, ...metadata } = cache;
+  const { routes: _routes, parts: _parts, ...metadata } = cache;
   const encodedMetadata = JSON.stringify(metadata);
   const prefix = Buffer.from(encodedMetadata.slice(0, -1) + (encodedMetadata === '{}' ? '' : ',') + '"routes":{');
-  const suffix = Buffer.from('}}'), comma = Buffer.from(','), entries = [], paths = new Set();
-  let decodedBytes = prefix.length + suffix.length, omitted = 0;
+  const between = Buffer.from('},"parts":['), suffix = Buffer.from(']}'), comma = Buffer.from(','), entries = [], paths = new Set();
+  // Parts in the order routes first use them, so the first routes need exactly the first parts.
+  const parts = [], partIndexes = new Map();
+  let decodedBytes = prefix.length + between.length + suffix.length, omitted = 0;
   return {
     addRoute(pathname, entry) {
       if (paths.has(pathname)) throw Error('Duplicate render cache route');
       paths.add(pathname);
-      const encoded = Buffer.from(JSON.stringify(pathname) + ':' + JSON.stringify(entry));
-      const bytes = encoded.length + (entries.length ? 1 : 0);
+      const added = [], indexes = [], known = new Map();
+      for (const part of typeof entry.html === 'string' ? entry.html.split(PART_START) : []) {
+        const key = digest(part);
+        let index = partIndexes.get(key) ?? known.get(key);
+        if (index === undefined) {
+          index = parts.length + added.length;
+          known.set(key, index);
+          // Bytes of its own: a slice of the page would keep the whole page in memory.
+          added.push(Buffer.from(JSON.stringify(part)));
+        }
+        indexes.push(index);
+      }
+      const encoded = Buffer.from(JSON.stringify(pathname) + ':' + JSON.stringify(typeof entry.html === 'string' ? { ...entry, html: indexes } : entry));
+      const bytes = encoded.length + 1 + added.reduce((total, part) => total + part.length + 1, 0);
       if (decodedBytes + bytes > maxDecodedBytes) { omitted++; return false; }
-      entries.push(encoded); decodedBytes += bytes;
+      for (const [key, index] of known) partIndexes.set(key, index);
+      parts.push(...added);
+      entries.push({ encoded, parts: parts.length }); decodedBytes += bytes;
       return true;
     },
     encode() {
       let retained = entries.length;
       for (;;) {
         // Avoid joining the complete HTML cache into another UTF-16 string.
-        const parts = [prefix];
-        for (let i = 0; i < retained; i++) { if (i) parts.push(comma); parts.push(entries[i]); }
-        parts.push(suffix);
-        const decoded = Buffer.concat(parts);
+        const pieces = [prefix];
+        for (let i = 0; i < retained; i++) { if (i) pieces.push(comma); pieces.push(entries[i].encoded); }
+        pieces.push(between);
+        for (let i = 0; i < (entries[retained - 1]?.parts ?? 0); i++) { if (i) pieces.push(comma); pieces.push(parts[i]); }
+        pieces.push(suffix);
+        const decoded = Buffer.concat(pieces);
         const bytes = decoded.length <= maxDecodedBytes ? gzipSync(decoded) : null;
         if (bytes && bytes.length <= maxBytes)
           return { bytes, decoded_bytes: decoded.length, retained_routes: retained, omitted_routes: omitted + entries.length - retained };

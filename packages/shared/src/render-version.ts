@@ -436,7 +436,16 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A Site logo can show its image and a text, such as a club crest with the club\'s name, in one link to the home page (mode "Image and text"): the text sits beside or below the image, with its own text style and space, and can be hidden on small screens while screen readers still read it. The image has empty alt text there, so the name is read once. Logos in the Image or Text mode are unchanged.',
     ],
   },
+  {
+    version: 38, core_version: '0.3.144', title: 'Lists that follow publications by themselves',
+    changes: [
+      'A list of records in a page template, header or footer that 50 pages or more share, such as "More news" below every article, no longer makes every one of those pages be built again when a record is published. The browser reads the current records from a small public file that each publication writes. The page holds the list as it was when the page was last built, for search engines and visitors without JavaScript, and is built again when a record it shows is unpublished or moves. This needs a site with a media host. Lists on fewer pages, and lists with pages, groups, categories, several content types or a carousel, work as before.',
+    ],
+  },
 ];
+
+/** Render version from which lists in shared templates, headers and footers are read by the browser and do not rebuild their pages (live-list.ts shareRecordLists). */
+export const DYNAMIC_TEMPLATE_LISTS_RENDER_VERSION = 38;
 
 /** Render version from which shared platform CSS is published as content-hashed stylesheets in /_astro/ instead of inline (shared-stylesheets.ts). */
 export const SHARED_STYLESHEETS_RENDER_VERSION = 37;

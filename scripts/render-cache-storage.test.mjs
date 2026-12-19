@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createRenderCacheEncoder, encodeRenderCache, inspectRenderCache, readRenderCache, hydrateRouteReceipt, digest, MAX_RENDER_CACHE_BYTES, RENDER_CACHE_FORMAT, RENDER_CACHE_INPUT_FILE } from '../packages/site-template/src/lib/publication-render-cache.mjs';
+import { createRenderCacheEncoder, encodeRenderCache, inspectRenderCache, readRenderCache, hydrateRouteReceipt, validCacheEntry, digest, MAX_RENDER_CACHE_BYTES, RENDER_CACHE_FORMAT, RENDER_CACHE_INPUT_FILE } from '../packages/site-template/src/lib/publication-render-cache.mjs';
 import { readRenderCacheInput } from '../packages/site-template/src/lib/publication-route-cache.mjs';
 import { renderCacheReport } from '../packages/portal/src/lib/builds/render-cache-report.mjs';
 import { renderReport } from '../packages/portal/src/lib/builds/contract.mjs';
@@ -19,6 +19,24 @@ test('compresses a raw cache beyond the old 32 MiB ceiling and restores every ro
   assert.equal(encoded.retained_routes, 200);
   assert.deepEqual(readRenderCache(encoded.bytes), value);
 });
+test('holds what pages have in common once, and gives every page back byte for byte', () => {
+  const head = `<html><head><style>${'.card{color:#123456}'.repeat(5000)}</style></head><body><header>${'<a href="/sida/">Sida å</a>'.repeat(500)}</header>`;
+  const pages = Object.fromEntries(Array.from({ length: 2000 }, (_, i) => { const html = `${head}<main><h1>Nyhet ${i}</h1></main><footer>Slut</footer></body></html>`;
+    return [`/nyhet-${i}/`, { html, sha256: digest(html), fingerprint: `f${i}`, dependencies: [], dependencyHash: digest([]) }]; }));
+  const encoded = encodeRenderCache(cache(pages)), restored = readRenderCache(encoded.bytes);
+  assert.equal(encoded.retained_routes, 2000, '220 MB of pages fit in a 128 MB budget');
+  assert.ok(encoded.decoded_bytes < 2_000_000);
+  for (const [pathname, entry] of Object.entries(pages)) assert.ok(validCacheEntry(restored.routes[pathname], entry.fingerprint) && restored.routes[pathname].html === entry.html);
+});
+test('a damaged part or reference makes the route render again instead of failing the build', () => {
+  const html = '<main>One</main>', entry = { html, sha256: digest(html), fingerprint: 'f', dependencies: [], dependencyHash: digest([]) };
+  const stored = JSON.parse(gunzipSync(encodeRenderCache(cache({ '/a/': entry })).bytes));
+  const valid = value => { const read = readRenderCache(Buffer.from(JSON.stringify(value))); return read && validCacheEntry(read.routes['/a/'], 'f'); };
+  assert.ok(valid(stored));
+  for (const indexes of [[0, 99], ['0'], [-1], Array(3_000_000).fill(0)]) assert.ok(!valid({ ...stored, routes: { '/a/': { ...stored.routes['/a/'], html: indexes } } }));
+  assert.ok(!valid({ ...stored, parts: ['<main>Two</main>'] }));
+  assert.ok(!valid({ ...stored, parts: {} }));
+});
 test('reads existing JSON, rejects corruption and bounds gzip inflation', () => {
   const value = cache({ '/a/': { html: '<p>Safe</p>' } });
   assert.deepEqual(readRenderCache(Buffer.from(JSON.stringify(value))), value);
@@ -27,7 +45,7 @@ test('reads existing JSON, rejects corruption and bounds gzip inflation', () => 
   assert.equal(inspectRenderCache(gzipSync(Buffer.from('x'.repeat(10000))), { maxDecodedBytes: 1024 }).read, 'too_large');
 });
 test('keeps a bounded useful subset instead of discarding every route', () => {
-  const value = cache(Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`/${i}/`, { html: 'x'.repeat(1000) }])));
+  const value = cache(Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`/${i}/`, { html: String.fromCharCode(97 + i).repeat(1000) }])));
   const encoded = encodeRenderCache(value, { maxDecodedBytes: 4096 });
   assert.ok(encoded.retained_routes > 0 && encoded.retained_routes < 20);
   assert.equal(encoded.retained_routes + encoded.omitted_routes, 20);
@@ -72,7 +90,7 @@ test('bounded encoder serializes an owned route once and keeps its exact capture
   const result = encoder.encode();
   assert.equal(serialized, 1, 'budgeting and final encoding share the captured serialization');
   assert.deepEqual(readRenderCache(result.bytes), { format: RENDER_CACHE_FORMAT, origins: ['https://site.test'], routes: { '/one/': { html: '<p>Original Unicode å</p>' } } });
-  assert.equal(result.decoded_bytes, Buffer.byteLength(JSON.stringify(readRenderCache(result.bytes))));
+  assert.equal(result.decoded_bytes, gunzipSync(result.bytes).length);
   assert.throws(() => encoder.addRoute('/one/', {}), /Duplicate/);
 });
 
