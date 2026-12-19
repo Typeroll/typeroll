@@ -139,18 +139,18 @@ secret the route returns `503`.
 without joining its Organization. Each has a role (`viewer`, `editor` or
 `builder`) and any of the capabilities `publish`, `dns` and `forms`.
 
-| Action                      | MCP tool                         | API route below `/api/v1`                        |
-| --------------------------- | -------------------------------- | ------------------------------------------------ |
-| List members and invites    | `list_site_members`              | `GET /sites/{site}/members`                      |
-| Invite a person             | `invite_site_member`             | `POST /sites/{site}/members/invites`             |
-| Email an invite again       | `resend_site_member_invite`      | `POST /sites/{site}/members/invites/{id}/resend` |
-| Withdraw an invite          | `revoke_site_member_invite`      | `DELETE /sites/{site}/members/invites/{id}`      |
-| Change role or capabilities | `update_site_member`             | `PATCH /sites/{site}/members/{user_id}`          |
-| Remove a member, or leave   | `remove_site_member`             | `DELETE /sites/{site}/members/{user_id}`         |
-| Read the access history     | `read_site_member_audit`         | `GET /sites/{site}/members/audit`                |
-| See who is limited to some content | `list_site_content_access` | `GET /sites/{site}/content-access`                |
-| Choose someone's content types | `set_site_content_access`     | `PUT /sites/{site}/content-access/{user_id}`     |
-| Site members of every Site  | `list_organization_site_members` | `GET /organization/site-members`                 |
+| Action                             | MCP tool                         | API route below `/api/v1`                        |
+| ---------------------------------- | -------------------------------- | ------------------------------------------------ |
+| List members and invites           | `list_site_members`              | `GET /sites/{site}/members`                      |
+| Invite a person                    | `invite_site_member`             | `POST /sites/{site}/members/invites`             |
+| Email an invite again              | `resend_site_member_invite`      | `POST /sites/{site}/members/invites/{id}/resend` |
+| Withdraw an invite                 | `revoke_site_member_invite`      | `DELETE /sites/{site}/members/invites/{id}`      |
+| Change role or capabilities        | `update_site_member`             | `PATCH /sites/{site}/members/{user_id}`          |
+| Remove a member, or leave          | `remove_site_member`             | `DELETE /sites/{site}/members/{user_id}`         |
+| Read the access history            | `read_site_member_audit`         | `GET /sites/{site}/members/audit`                |
+| See who is limited to some content | `list_site_content_access`       | `GET /sites/{site}/content-access`               |
+| Choose someone's content types     | `set_site_content_access`        | `PUT /sites/{site}/content-access/{user_id}`     |
+| Site members of every Site         | `list_organization_site_members` | `GET /organization/site-members`                 |
 
 All of them need an organization API key of the Organization that owns the
 Site, or a personal connection of one of its owners or administrators. Site API
