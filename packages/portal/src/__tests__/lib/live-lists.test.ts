@@ -92,6 +92,7 @@ describe('live lists', () => {
     const [file] = files();
     expect(files()).toHaveLength(1);
     expect(titles(file!)).toEqual(['Alfa', 'Beta']);
+    expect(file!.published_at).toBe('2026-12-03T10:00:00Z');
     const html = renderBlocks(frozen.pages.find((page: Page) => page.id === 'start').blocks, { registry: buildCoreBlockRegistry(), renderVersion: 22, pageSource: createPageSource(frozen.contentTypes, frozen.pages, 'always'),
       context: { page: { id: 'start', title: 'Start' }, site: { ...frozen.settings, live_base_url: base, live_lists: true } } } as never);
     expect(html).toContain(`data-tr-live="${base}/_list-${file!.key}.json"`);
@@ -195,6 +196,66 @@ describe('live lists', () => {
     await save('a', { own_page: false, title: 'Alfa ny' });
     expect(titles(files()[0]!)).toEqual(['Alfa ny', 'Beta sist']);
     expect((await state()).lease_until).toBe(0);
+  });
+});
+
+// Render version 38: "More news" below every article follows each publication by itself.
+describe('lists in a shared template', () => {
+  const more = { id: 'more', type: 'core/repeater', data: { source_type: 'pages', content_type: 'event', sort_by: 'starts', sort_order: 'asc', limit: 2, exclude_current: true }, children: card };
+  const template = (list: unknown = more) => ({ pageTemplates: [{ id: 'article', name: 'Article', status: 'published', blocks: [{ id: 'body', type: 'template_content_slot', data: {} }, list] }] });
+  const article = (id: string, title: string, starts: string) => event(id, title, { starts }, { template: 'article' });
+  async function prepare(renderVersion = 38) {
+    await setup({ pages: [article('a', 'Alfa', '2099-01-01'), article('b', 'Beta', '2099-02-01'), article('c', 'Gamma', '2099-03-01'), article('d', 'Delta', '2099-04-01')] });
+    await (await store()).updateDoc(paths.settings(ORG, SITE), { render_version: renderVersion });
+  }
+
+  it('are written by each publication, with one more item than they show for the page that leaves itself out', async () => {
+    await prepare();
+    await publish({}, template());
+    expect(files()).toHaveLength(1);
+    expect(titles(files()[0]!)).toEqual(['Alfa', 'Beta', 'Gamma']);
+    const { id, ...created } = article('e', 'Nyast', '2098-01-01') as any;
+    await (await store()).setDoc(paths.page(ORG, SITE, id), created);
+    await publish({ publication_id: 'pub2' }, template());
+    expect(files()).toHaveLength(1);
+    expect(titles(files()[0]!)).toEqual(['Nyast', 'Alfa', 'Beta']);
+  });
+
+  it('never show a saved change before it is published', async () => {
+    await prepare();
+    await publish({}, template());
+    const written = puts.length;
+    await save('a', { title: 'Alfa ny' });
+    await save('b', { status: 'draft' });
+    expect(puts.length).toBe(written);
+    expect((await state()).types).toEqual([]);
+    const { refreshLiveLists } = await import('../../lib/live-lists');
+    await refreshLiveLists(ORG, SITE);
+    expect(titles(files()[0]!)).toEqual(['Alfa', 'Beta', 'Gamma']);
+  });
+
+  it('are written also when the page that is rendered first hides them', async () => {
+    await prepare();
+    await publish({}, template({ id: 'wrap', type: 'core/show_if', data: { condition: 'page.id !== "a"' }, children: [more] }));
+    expect(titles(files()[0]!)).toEqual(['Alfa', 'Beta', 'Gamma']);
+  });
+
+  it('are tried again when storage fails for a moment', async () => {
+    await prepare();
+    const real = vi.mocked(S3Client.prototype.send).getMockImplementation()!;
+    let failed = 0;
+    vi.mocked(S3Client.prototype.send).mockImplementation((async (command: unknown, options: unknown) => {
+      if (command instanceof PutObjectCommand && failed++ < 1) throw new Error('storage down');
+      return (real as any).call(undefined, command, options);
+    }) as never);
+    await publish({}, template());
+    expect(titles(files()[0]!)).toEqual(['Alfa', 'Beta', 'Gamma']);
+  });
+
+  it('stay as they were on a site with an older render version', async () => {
+    await prepare(37);
+    await publish({}, template());
+    expect(puts).toEqual([]);
   });
 });
 

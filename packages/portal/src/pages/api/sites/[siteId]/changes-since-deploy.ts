@@ -4,10 +4,14 @@
 //
 // Prefer net public-source changes against the selected version's verified
 // snapshot. Legacy publications retain an explicitly labeled timestamp estimate.
+//
+// ?plan=1 adds `plan`: what blocks or slows the next publication and how long
+// it usually takes. Both come from one comparison, which reads the whole site.
+// The plan is best effort: null when it could not be prepared.
 
 import type { APIRoute } from 'astro';
 import { previewPublicationImpact } from '../../../../lib/publishing/impact-preview';
-import { impactForViewer } from '../../../../lib/publishing/publication-plan';
+import { impactForViewer, publicationPlan } from '../../../../lib/publishing/publication-plan';
 import { requireSiteAccess, json } from '../../../../lib/access';
 import { vstore } from '../../../../lib/version-store';
 import { getStore } from '../../../../lib/datastore';
@@ -29,26 +33,29 @@ interface Change {
 const SHIPPING_STATUSES = new Set(['published', 'unlisted']);
 const MAX_CHANGES = 50;
 
-export const GET: APIRoute = async ({ cookies, params, locals }) => {
+export const GET: APIRoute = async ({ request, cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
   if (!guard.ok) return guard.response;
-  const { site, versionId, owner_org_id: orgId } = guard.value;
+  const { site, versionId, owner_org_id: orgId, is_owner: owner } = guard.value;
 
   const version = await getStore().getDoc<SiteVersion>(
     paths.version(orgId, site.id, versionId),
   );
   const last = version?.last_deployed_at ?? null;
   const cutoff = version?.last_deployed_content_at ?? last;
+  const comparison = previewPublicationImpact(orgId, site.id, versionId);
+  const pendingPlan = new URL(request.url).searchParams.get('plan') === '1'
+    ? publicationPlan(orgId, site.id, versionId, { owner, comparison }).then(({ impact: _impact, ...plan }) => ({ plan }), () => ({ plan: null })) : {};
   let impact;
   // changed_by names the owner organization's actors: a site shared in gets the changes without it.
-  try { impact = impactForViewer(await previewPublicationImpact(orgId, site.id, versionId), guard.value.is_owner); }
-  catch { return json({ error: 'Saved content could not be compared with the verified publication. Check content and template validity before deploying.' }, 409); }
-  if (impact.comparison === 'verified_snapshot') return json({ last_deployed_at: last, never_deployed: !last, total: impact.total, changes: impact.changes, impact });
+  try { impact = impactForViewer(await comparison, owner); }
+  catch { return json({ error: 'Saved content could not be compared with the verified publication. Check content and template validity before deploying.', ...await pendingPlan }, 409); }
+  if (impact.comparison === 'verified_snapshot') return json({ ...await pendingPlan, last_deployed_at: last, never_deployed: !last, total: impact.total, changes: impact.changes, impact });
   const changedSince = (stamp?: string) => !!stamp && (!cutoff || stamp > cutoff);
 
   const changes: Change[] = [];
 
-  const pages = await vstore.pages(orgId, site.id, versionId);
+  const pages = await vstore.pageSummaries(orgId, site.id, versionId);
   for (const p of pages) {
     if (!changedSince(p.date_updated)) continue;
     changes.push({
@@ -103,6 +110,7 @@ export const GET: APIRoute = async ({ cookies, params, locals }) => {
 
   changes.sort((a, b) => (a.date_updated < b.date_updated ? 1 : -1));
   return json({
+    ...await pendingPlan,
     last_deployed_at: last,
     never_deployed: !last,
     impact,

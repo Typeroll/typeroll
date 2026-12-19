@@ -7,7 +7,7 @@ import { projectStaticPublication } from '../../../../../scripts/lib/static-publ
 import { capturePublicationImpact, previewPublicationImpact } from '../../lib/publishing/impact-preview';
 
 const mocks = vi.hoisted(() => ({ markup: vi.fn(async (): Promise<any> => undefined), snapshot: vi.fn(), resolve: vi.fn(), storage: vi.fn(), domains: vi.fn(), organization: vi.fn(), group: vi.fn(), runtime: vi.fn() }));
-vi.mock('../../lib/publishing/publication-snapshot', () => ({ readSnapshot: mocks.snapshot }));
+vi.mock('../../lib/publishing/publication-snapshot', () => ({ readSnapshot: mocks.snapshot, readSnapshotFields: async () => null }));
 vi.mock('../../lib/publishing/publication-version', () => ({ resolvePublicationVersion: mocks.resolve }));
 vi.mock('../../lib/publishing/domain-config', async importOriginal => ({ ...await importOriginal<typeof import('../../lib/publishing/domain-config')>(), getSiteDomains: mocks.domains, getOrganizationDomains: mocks.organization }));
 vi.mock('../../lib/publishing/hosting-groups', () => ({ siteHostingGroup: mocks.group }));

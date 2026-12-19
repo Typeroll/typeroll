@@ -61,7 +61,7 @@ it('restores a completed publication cache warning on the page list without a fa
 
 it('keeps the completed cache warning open in the Publish menu after navigation', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url.endsWith('/deploy')
-    ? { latest_job: retainedJob } : url.endsWith('changes-since-deploy') ? { total: 0, changes: [] } : { ready: true, required: [] })));
+    ? { latest_job: retainedJob } : url.endsWith('changes-since-deploy?plan=1') ? { total: 0, changes: [] } : { ready: true, required: [] })));
   const container = await mount(createElement(PublishMenu, { siteId: 'synthetic', pubStatus: 'published', statusOptions: PAGE_STATUS_OPTIONS, hasUnsaved: false, onSave: vi.fn(), onDiscard: vi.fn(), onStatusChange: vi.fn() }));
   await act(async () => (container.querySelector('.pmenu__trigger') as HTMLButtonElement).click());
   const warning = [...container.querySelectorAll('details')].find(item => item.textContent?.includes('Published with a cache warning'));
@@ -81,7 +81,7 @@ it('labels a completed publication with retained URLs as a warning in deployment
 
 it('labels removed content and does not present a net comparison as partial execution', async () => {
   const change = { kind: 'page', id: 'removed', title: 'Retired page', action: 'removed', will_deploy: true };
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url.endsWith('changes-since-deploy')
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url.endsWith('changes-since-deploy?plan=1')
     ? { total: 1, changes: [change], impact: { comparison: 'verified_snapshot', changed_pages: 0, added_pages: 0, removed_pages: 1, metadata_only: 0, reasons: [] } }
     : { active_job: null, ready: true })));
   const container = await mount(createElement(PublishMenu, { siteId: 'synthetic', pubStatus: 'published', statusOptions: PAGE_STATUS_OPTIONS, hasUnsaved: false, onSave: vi.fn(), onDiscard: vi.fn(), onStatusChange: vi.fn() }));
@@ -94,7 +94,7 @@ it('labels removed content and does not present a net comparison as partial exec
 });
 
 it('explains when a legacy publication lacks the verified comparison baseline', async () => {
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url.endsWith('changes-since-deploy')
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url.endsWith('changes-since-deploy?plan=1')
     ? { total: 0, changes: [], impact: { comparison: 'baseline_unavailable', metadata_only: 0, reasons: [] } }
     : { active_job: null, ready: true })));
   const container = await mount(createElement(PublishMenu, { siteId: 'synthetic', pubStatus: 'published', statusOptions: PAGE_STATUS_OPTIONS, hasUnsaved: false, onSave: vi.fn(), onDiscard: vi.fn(), onStatusChange: vi.fn() }));
@@ -113,12 +113,11 @@ it('shows what blocks the deploy, how long it takes and which settings changed b
     details: [{ path: '[extension:se.example.engine].version', before: '0.2.11', after: '0.2.12' }],
     changed_by: [{ source: 'extension_release', at: null, summary: 'se.example.engine 0.2.12 was published by its developer and is used automatically; no one changed this site.' }] };
   const legacy = { kind: 'configuration', id: 'extensions', title: 'Extensions', action: 'changed', will_deploy: true, details_unavailable: 'baseline_predates_details' };
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url.endsWith('changes-since-deploy')
-    ? { total: 2, changes: [change, legacy], impact: { comparison: 'verified_snapshot', changed_pages: 0, added_pages: 0, removed_pages: 0, metadata_only: 0, reasons: [] } }
-    : url.endsWith('publication-plan')
-      ? { verdict: 'blocked', blockers: [{ code: 'build_engine_update_required', message: 'The build engine runs Node.js 22.23.1; this Typeroll builds with Node.js 22.23.5.' }],
-        notes: [{ code: 'site_wide_build', message: 'Every page is built again, not only the edited ones.' }], estimate: { typical_minutes: 6, based_on_publications: 3, longer_because: ['build_engine_update_first'] } }
-      : { active_job: null, ready: true })));
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url.endsWith('changes-since-deploy?plan=1')
+    ? { total: 2, changes: [change, legacy], impact: { comparison: 'verified_snapshot', changed_pages: 0, added_pages: 0, removed_pages: 0, metadata_only: 0, reasons: [] },
+      plan: { verdict: 'blocked', blockers: [{ code: 'build_engine_update_required', message: 'The build engine runs Node.js 22.23.1; this Typeroll builds with Node.js 22.23.5.' }],
+        notes: [{ code: 'site_wide_build', message: 'Every page is built again, not only the edited ones.' }], estimate: { typical_minutes: 6, based_on_publications: 3, longer_because: ['build_engine_update_first'] } } }
+    : { active_job: null, ready: true })));
   const container = await mount(createElement(PublishMenu, { siteId: 'synthetic', pubStatus: 'published', statusOptions: PAGE_STATUS_OPTIONS, hasUnsaved: false, onSave: vi.fn(), onDiscard: vi.fn(), onStatusChange: vi.fn() }));
   await act(async () => (container.querySelector('.pmenu__trigger') as HTMLButtonElement).click());
   expect(container.textContent).toContain('The build engine runs Node.js 22.23.1; this Typeroll builds with Node.js 22.23.5.');
@@ -150,7 +149,7 @@ it('lists the pre-build link warnings in the Publish menu, collapsed, with page,
       { code: 'link_scheme_slashes', message: 'The link has missing or extra slashes.', href: longHref, from: 'menu:main', page_id: null, page_title: null, path: null, block_id: null, block_type: null, field: null },
     ] };
   vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url.endsWith('/deploy')
-    ? { latest_job: linkJob } : url.endsWith('changes-since-deploy') ? { total: 0, changes: [] } : { ready: true, required: [] })));
+    ? { latest_job: linkJob } : url.endsWith('changes-since-deploy?plan=1') ? { total: 0, changes: [] } : { ready: true, required: [] })));
   const container = await mount(createElement(PublishMenu, { siteId: 'synthetic', pubStatus: 'published', statusOptions: PAGE_STATUS_OPTIONS, hasUnsaved: false, onSave: vi.fn(), onDiscard: vi.fn(), onStatusChange: vi.fn() }));
   await act(async () => (container.querySelector('.pmenu__trigger') as HTMLButtonElement).click());
   const list = container.querySelector<HTMLDetailsElement>('details[data-link-warnings]')!;

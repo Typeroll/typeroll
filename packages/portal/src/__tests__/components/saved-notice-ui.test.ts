@@ -42,7 +42,7 @@ beforeEach(() => {
   });
   observer.observe(document.body, { childList: true });
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-    if (url.endsWith('/publishing')) return reply(200, { ready, mode: 'hosted', required: ready ? [] : [{ code: 'x', message: 'Connect a host', settings_url: '/setup' }] });
+    if (url.endsWith('/publishing') || url.endsWith('/publishing?content=unchecked')) return reply(200, { ready, mode: 'hosted', required: ready ? [] : [{ code: 'x', message: 'Connect a host', settings_url: '/setup' }] });
     if (url.endsWith('/deploy')) { deploys.push(JSON.parse(String(init!.body))); return deployAnswer(); }
     if (url.includes('/deploys/')) return reply(200, jobs.length > 1 ? jobs.shift() : jobs[0]);
     if (url.endsWith('/live-lists')) return reply(200, { types: ['event'] });
@@ -227,7 +227,7 @@ it('stays while a publication runs and after it fails', async () => {
 it('keeps Publish now enabled while the publishing setup is checked', async () => {
   let answerSetup: (() => void) | undefined;
   const base = vi.mocked(fetch).getMockImplementation()!;
-  vi.mocked(fetch).mockImplementation(async (url, init) => String(url).endsWith('/publishing')
+  vi.mocked(fetch).mockImplementation(async (url, init) => /\/publishing(\?content=unchecked)?$/.test(String(url))
     ? new Promise<Response>(resolve => { answerSetup = () => resolve(reply(200, { ready: true, mode: 'hosted', required: [] })); })
     : base(url, init));
   jobs = [{ status: 'running' }];

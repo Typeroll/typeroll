@@ -4,7 +4,7 @@
 // redirect hygiene) and the duplicate goes through createPage — so the
 // browser, REST API and MCP keep one set of rules.
 
-import { contentPagePath, DEFAULT_CONTENT_TYPE, slugify, CONFIGURABLE_PAGE_FIELDS, type ContentType, type Page } from '@typeroll/shared';
+import { contentPagePath, DEFAULT_CONTENT_TYPE, slugify, CONFIGURABLE_PAGE_FIELDS, type ContentType, type Page, type PageSummary } from '@typeroll/shared';
 import { pageAddressInfo, slugError } from './page-address';
 import { vstore } from './version-store';
 import { pageContentType } from './page-fields';
@@ -34,8 +34,8 @@ async function typesById(ctx: WcCtx): Promise<Map<string, ContentType>> {
  * The page other than `exceptId` that holds `url`: by its saved address or
  * the address its unsaved draft will claim on save. Drafts and unlisted pages count.
  */
-export async function addressOwner(ctx: WcCtx, url: string, exceptId: string): Promise<Page | null> {
-  const [pages, types, drafts] = await Promise.all([vstore.pages(ctx.orgId, ctx.siteId, ctx.versionId), typesById(ctx), listWorkingCopies(ctx)]);
+export async function addressOwner(ctx: WcCtx, url: string, exceptId: string): Promise<PageSummary | null> {
+  const [pages, types, drafts] = await Promise.all([vstore.pageSummaries(ctx.orgId, ctx.siteId, ctx.versionId), typesById(ctx), listWorkingCopies(ctx)]);
   const draftById = new Map(drafts.filter(draft => draft.kind === 'page').map(draft => [draft.target_id, draft]));
   for (const page of pages) {
     if (page.id === exceptId) continue;

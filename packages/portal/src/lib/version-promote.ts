@@ -77,7 +77,7 @@ export async function diffVersion(
 ): Promise<VersionDiff> {
   // Pages
   const branchPages = await listIds(paths.pages(orgId, siteId, branchId));
-  const basePages = new Set((await vstore.pages(orgId, siteId, baseId)).map(page => page.id));
+  const basePages = new Set((await vstore.pageSummaries(orgId, siteId, baseId)).map(page => page.id));
   const branchPageTombs = await listIds(tombstoneCollectionPath(orgId, siteId, branchId, 'pages'));
   const pages = classify(branchPages, basePages, branchPageTombs);
 

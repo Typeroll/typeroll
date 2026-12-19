@@ -6,6 +6,9 @@ import { publicationBuildOutlook } from './build-outlook';
 import { previewPublicationImpact } from './impact-preview';
 import { publicationTargets } from './publication-targets';
 
+/** Reports on a publication job that a time estimate does not read. */
+const JOB_DETAILS = ['seo_report', 'render_report', 'build_report', 'build_impact', 'git_publication', 'warnings', 'link_warnings', 'empty_required_fields', 'link_check'];
+
 /** How many earlier publications of the site a time estimate is based on. */
 const ESTIMATE_SAMPLE = 5;
 
@@ -23,7 +26,7 @@ export function impactForViewer<T extends { changes: Array<{ changed_by?: unknow
 
 /** Median minutes of the site's last successful publications, or null without history. */
 async function typicalDuration(orgId: string, siteId: string, versionId: string) {
-  const jobs = await getStore().listDocs<DeployJob>(paths.deploys(orgId, siteId), { filters: [{ field: 'status', op: '==', value: 'succeeded' }], limit: 50 });
+  const jobs = await getStore().listDocs<DeployJob>(paths.deploys(orgId, siteId), { filters: [{ field: 'status', op: '==', value: 'succeeded' }], limit: 50, newest: true, omit: JOB_DETAILS });
   const minutes = jobs.filter(job => !job.dry_run && job.version_id === versionId && job.started_at && job.finished_at)
     .sort((a, b) => String(b.finished_at).localeCompare(String(a.finished_at))).slice(0, ESTIMATE_SAMPLE)
     .map(job => (Date.parse(job.finished_at!) - Date.parse(job.started_at)) / 60_000).filter(value => Number.isFinite(value) && value >= 0).sort((a, b) => a - b);
@@ -45,12 +48,20 @@ async function typicalDuration(orgId: string, siteId: string, versionId: string)
  * organization the site is shared with, sees only this site's builds in
  * `builds_ahead` and no `changed_by`: other sites' jobs and the owner's actors,
  * API key prefixes and routes are not theirs. Absent means not the owner.
+ *
+ * `comparison` is a comparison the caller already started: it reads the whole
+ * site, so one request that needs both never makes it twice.
  */
-export async function publicationPlan(orgId: string, siteId: string, versionId: string, { owner = false }: { owner?: boolean } = {}) {
+export async function publicationPlan(orgId: string, siteId: string, versionId: string,
+  { owner = false, comparison }: { owner?: boolean; comparison?: ReturnType<typeof previewPublicationImpact> } = {}) {
+  const compared = comparison ?? previewPublicationImpact(orgId, siteId, versionId);
   const [targets, outlook, unsaved, activity, duration, impact] = await Promise.all([
-    publicationTargets(orgId, siteId, versionId), publicationBuildOutlook(orgId, siteId, versionId), unsavedPublicationTargets(orgId, siteId, versionId),
+    publicationTargets(orgId, siteId, versionId),
+    // A comparison with a verified publication has read and projected all saved content, so it can be exported.
+    publicationBuildOutlook(orgId, siteId, versionId, { contentRead: compared.then(value => value.comparison === 'verified_snapshot', () => false) }),
+    unsavedPublicationTargets(orgId, siteId, versionId),
     buildActivity(orgId), typicalDuration(orgId, siteId, versionId),
-    previewPublicationImpact(orgId, siteId, versionId).then(value => ({ ok: true as const, value }), () => ({ ok: false as const })),
+    compared.then(value => ({ ok: true as const, value }), () => ({ ok: false as const })),
   ]);
   const ownJob = activity.active_jobs.find(job => job.site_id === siteId && job.kind === 'publication');
   const otherBuilds = activity.active_jobs.filter(job => job !== ownJob);

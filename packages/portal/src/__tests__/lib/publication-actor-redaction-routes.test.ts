@@ -25,7 +25,6 @@ vi.mock('../../lib/builds/selection', () => ({ buildEngineRuntime: async () => n
 
 import { GET as apiPlan } from '../../pages/api/v1/sites/[siteId]/publishing/plan';
 import { GET as apiImpact } from '../../pages/api/v1/sites/[siteId]/publishing/impact';
-import { GET as portalPlan } from '../../pages/api/sites/[siteId]/publication-plan';
 import { GET as portalChanges } from '../../pages/api/sites/[siteId]/changes-since-deploy';
 
 const changedBy = [{ source: 'api', at: '2026-11-16T10:00:00Z', action: 'PUT', route: '/api/v1/sites/site/extensions/x', actor_id: 'owner-user', summary: 'PUT through an API key (tr_abc).' }];
@@ -43,8 +42,7 @@ const asOwner = (owner: boolean) => { mocks.apiOwner.mockResolvedValue(owner); m
 const routes = {
   plan: () => call(apiPlan, '/api/v1/sites/site/publishing/plan'),
   impact: () => call(apiImpact, '/api/v1/sites/site/publishing/impact'),
-  portalPlan: () => call(portalPlan, '/api/sites/site/publication-plan'),
-  portalChanges: () => call(portalChanges, '/api/sites/site/changes-since-deploy'),
+  portalChanges: () => call(portalChanges, '/api/sites/site/changes-since-deploy?plan=1'),
 };
 
 it('shows the owning organization every build ahead and who changed the configuration', async () => {
@@ -53,8 +51,8 @@ it('shows the owning organization every build ahead and who changed the configur
   expect(plan.builds_ahead.map((job: { job_id: string }) => job.job_id)).toEqual(['other-site-job', 'own-preparation']);
   expect(plan.impact.changes[0].changed_by).toEqual(changedBy);
   expect((await (await routes.impact()).json()).changes[0].changed_by).toEqual(changedBy);
-  expect((await (await routes.portalPlan()).json()).builds_ahead).toHaveLength(2);
   const changes = await (await routes.portalChanges()).json();
+  expect(changes.plan.builds_ahead).toHaveLength(2);
   expect(changes.changes[0].changed_by).toEqual(changedBy); expect(changes.impact.changes[0].changed_by).toEqual(changedBy);
 });
 
@@ -63,14 +61,31 @@ it('shows a caller outside the owning organization only this site’s builds and
   const plan = await (await routes.plan()).json();
   expect(plan.builds_ahead).toEqual([{ job_id: 'own-preparation', site_id: 'site', kind: 'media_preparation', status: 'queued' }]);
   expect(plan.impact.changes[0]).toMatchObject({ id: 'extensions', details: [{ path: 'installations[x].version' }] });
-  const portal = await (await routes.portalPlan()).json();
-  expect(portal.builds_ahead.map((job: { job_id: string }) => job.job_id)).toEqual(['own-preparation']);
   const impact = await (await routes.impact()).json();
   expect(impact.changes[0]).toMatchObject({ id: 'extensions', details: [{ path: 'installations[x].version' }] });
   const changes = await (await routes.portalChanges()).json();
   expect(changes.total).toBe(1);
-  for (const body of [plan, portal, impact, changes]) {
+  expect(changes.plan.builds_ahead.map((job: { job_id: string }) => job.job_id)).toEqual(['own-preparation']);
+  for (const body of [plan, impact, changes]) {
     const serialized = JSON.stringify(body);
     for (const leaked of ['changed_by', 'owner-user', 'tr_abc', 'other-site-job']) expect(serialized).not.toContain(leaked);
   }
+});
+
+it('answers the Publish menu with the changes and the plan from one comparison', async () => {
+  asOwner(true);
+  const changes = await (await routes.portalChanges()).json();
+  expect(mocks.impact).toHaveBeenCalledOnce();
+  expect(changes).toMatchObject({ total: 1, plan: { verdict: 'ready_with_notes', notes: [{ code: 'other_builds_running' }, { code: 'site_wide_build' }] } });
+  // The comparison is already in `impact`.
+  expect(changes.plan).not.toHaveProperty('impact');
+  // The plan is asked for explicitly; other callers only want the changes.
+  expect(await (await call(portalChanges, '/api/sites/site/changes-since-deploy')).json()).not.toHaveProperty('plan');
+});
+
+it('still says what blocks the publication when the content cannot be compared', async () => {
+  asOwner(true); mocks.impact.mockRejectedValue(new Error('invalid template'));
+  const response = await routes.portalChanges();
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({ error: expect.stringContaining('could not be compared'), plan: { verdict: 'blocked', blockers: [{ code: 'content_comparison_failed' }] } });
 });

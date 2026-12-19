@@ -112,6 +112,15 @@ for (const backend of backends) describe(`store contract: ${backend.name}`, () =
     expect(index).toEqual([expect.objectContaining({ source: 'organizations/o/sites/s/deploys/d', due_at: due })]);
   });
 
+  it('leaves out named fields from a list, also when a filter uses them', async () => {
+    await store.setDoc('pages/a', { title: 'A', blocks: [{ type: 'x', text: 'å"\\\n😀' }], nested: { blocks: 1 } });
+    await store.setDoc('pages/b', { title: 'B', html_content: '<p>b</p>' });
+    expect(await store.listDocs('pages', { omit: ['blocks', 'html_content'] })).toEqual([{ id: 'a', title: 'A', nested: { blocks: 1 } }, { id: 'b', title: 'B' }]);
+    expect(await store.listDocs('pages', { omit: ['title'], filters: [{ field: 'title', op: '==', value: 'B' }] })).toEqual([{ id: 'b', html_content: '<p>b</p>' }]);
+    // The stored documents are untouched.
+    expect(await store.getDoc('pages/b')).toEqual({ id: 'b', title: 'B', html_content: '<p>b</p>' });
+  });
+
   it('refuses writes while reading a snapshot', async () => {
     await store.setDoc('organizations/o/sites/s', { name: 'S' });
     if (!store.readSnapshot) return;
@@ -160,6 +169,8 @@ describe('SQL filter pushdown', () => {
     expect(await ids({ filters: [{ field: 'kind', op: '==', value: 1 }] })).toEqual([]);
     expect(await ids({ filters: [{ field: 'kind', op: 'in', value: ['y', '1'] }] })).toEqual(['b', 'c']);
     expect(await ids({ filters: [{ field: 'kind', op: '==', value: 'x' }], limit: 1 })).toEqual(['a']);
+    expect(await ids({ filters: [{ field: 'kind', op: '==', value: 'x' }], limit: 1, newest: true })).toEqual(['e']);
+    expect(await ids({ newest: true, limit: 2 })).toEqual(['e', 'd']);
     expect(await ids({ filters: [{ field: 'kind', op: '==', value: 'x' }, { field: 'n', op: '>', value: 1 }], limit: 1 })).toEqual(['e']);
     expect(await ids({ filters: [{ field: 'other', op: '==', value: true }] })).toEqual(['d']);
   });

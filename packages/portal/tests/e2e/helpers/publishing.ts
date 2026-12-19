@@ -9,7 +9,8 @@ import type { Page } from '@playwright/test';
  * the real readiness response (its publication targets).
  */
 export async function stubPublishingReady(page: Page, siteId = 'default'): Promise<void> {
-  await page.route(`**/api/sites/${siteId}/publishing`, async (route) => {
+  // With ?content=unchecked for showing the setup, without it before a publication starts.
+  await page.route((url) => url.pathname === `/api/sites/${siteId}/publishing`, async (route) => {
     const response = await route.fetch();
     await route.fulfill({ response, json: { ...await response.json(), ready: true, required: [] } });
   });

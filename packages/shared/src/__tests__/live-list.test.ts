@@ -1,7 +1,7 @@
 // Lists that update without a publication, and records without their own page.
 import { Window } from 'happy-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { buildCoreBlockRegistry, collectBlockAssets, contentPagePath, createPageSource, DEFAULT_CONTENT_TYPE, isLiveList, liveListProblem, LIST_VIEW_RUNTIME, LIVE_LIST_RUNTIME, LIVE_LIST_SANITIZE_SOURCE, renderBlocks, type Block, type ContentType, type LiveListFile, type Page, type RenderedLiveList } from '../index.js';
+import { buildCoreBlockRegistry, collectBlockAssets, contentPagePath, createPageSource, DEFAULT_CONTENT_TYPE, isLiveList, liveListProblem, LIST_VIEW_RUNTIME, LIVE_LIST_RUNTIME, LIVE_LIST_SANITIZE_SOURCE, renderBlocks, sharedRecordLists, shareRecordLists, type Block, type ContentType, type LiveListFile, type Page, type RenderedLiveList } from '../index.js';
 
 const registry = buildCoreBlockRegistry();
 const now = new Date('2026-12-03T11:00:00Z');
@@ -68,7 +68,7 @@ describe('a live list', () => {
   });
   it('is refused where a shared file cannot hold it, and says why', () => {
     expect(isLiveList({ live_updates: true, source_type: 'pages', content_type: 'event' })).toBe(true);
-    for (const data of [{ paginate: 5 }, { group_by: 'city' }, { exclude_current: true }, { layout: 'carousel' }, { content_type: 'page' }, { content_type: '' }, { source_type: 'related' }]) {
+    for (const data of [{ paginate: 5 }, { group_by: 'city' }, { exclude_current: true, visitor_filters: [{ field: 'city' }] }, { layout: 'carousel' }, { content_type: 'page' }, { content_type: '' }, { source_type: 'related' }]) {
       const all = { live_updates: true, source_type: 'pages', content_type: 'event', ...data };
       expect(isLiveList(all)).toBe(false);
       expect(liveListProblem(all)).toContain('next publication');
@@ -111,6 +111,89 @@ describe('a live list', () => {
     expect(page.visible()).toEqual(['Alfa', 'Beta']);
     page = await visit(section(published), file([], list({ hide_section_when_empty: true })).file);
     expect(hidden(page.document)).toBe(true);
+  });
+});
+
+describe('a live list without the current page', () => {
+  const more = (data: Record<string, unknown> = {}) => list({ date_condition: undefined, date_start_field: undefined, visitor_filters: undefined, exclude_current: true, limit: 2, sort_by: 'title', ...data });
+  const records = ['a', 'b', 'c', 'd'].map(id => record(id, `Post ${id}`));
+  const on = (id: string, pages = records, block = more(), extra: Record<string, unknown> = {}) => renderBlocks([block], options(pages, { context: { site: { language: 'sv', live_base_url: base }, page: { id, language: 'sv' } }, ...extra }));
+  const shown = (html: string) => [...html.matchAll(/data-tr-item="([^"]+)"/g)].map(match => match[1]);
+
+  it('has one file for every page, and each page leaves itself out', () => {
+    let held: RenderedLiveList | undefined;
+    const collect = { onLiveList: (rendered: RenderedLiveList) => { held = rendered; } };
+    expect(shown(on('a', records, more(), collect))).toEqual(['b', 'c']);
+    expect(held!.items).toHaveLength(3);
+    expect(shown(on('d'))).toEqual(['a', 'b']);
+    expect(address(on('a'))).toBe(address(on('d')));
+    expect(/data-tr-live-hash="([^"]+)"/.exec(on('d'))![1]).toBe(held!.hash);
+  });
+  it('follows the file without showing the current page or more than its limit', async () => {
+    const newer = [record('0', 'Newest'), ...records].map(page => ({ ...page, title: page.id === '0' ? 'Newest' : page.title }));
+    let held: RenderedLiveList | undefined;
+    on('x', newer, more(), { onLiveList: (rendered: RenderedLiveList) => { held = rendered; } });
+    const data = { format: 1, updated_at: now.toISOString(), ...held! };
+    expect((await visit(on('a'), data)).visible().map(text => text.slice(0, 6))).toEqual(['Newest', 'Post b']);
+    expect((await visit(on('c'), data)).visible().map(text => text.slice(0, 6))).toEqual(['Newest', 'Post a']);
+  });
+  it('counts upcoming records without the current one', async () => {
+    const block = list({ exclude_current: true, visitor_filters: undefined, limit: 1 });
+    const html = on('a', published, block);
+    expect(shown(html)).toEqual(['b']);
+    let held: RenderedLiveList | undefined;
+    on('b', published, block, { onLiveList: (rendered: RenderedLiveList) => { held = rendered; } });
+    const page = await visit(html.replace(/data-tr-live-hash="[^"]+"/, 'data-tr-live-hash="old"'), { format: 1, updated_at: now.toISOString(), ...held! });
+    expect(page.visible()).toHaveLength(1);
+    expect(page.visible()[0]).toContain('Beta');
+  });
+});
+
+describe('a live file from before the page was published', () => {
+  const since = '2026-12-19T21:40:00.000Z';
+  const block = list({ visitor_filters: undefined });
+  const page = (value?: string) => renderBlocks([block], options(published, {}, value ? { live_since: value } : {}));
+  const held = (published_at?: string): LiveListFile => ({ ...file(published.slice(0, 1), block).file, ...(published_at ? { published_at } : {}) });
+
+  it('does not replace what the page holds', async () => {
+    const before = (await visit(page(since), null)).visible();
+    expect(before.length).toBeGreaterThan(1);
+    expect((await visit(page(since), held('2026-12-18T10:00:00.000Z'))).visible()).toEqual(before);
+    expect((await visit(page(since), held())).visible()).toEqual(before);
+  });
+  it('is used when it is from the same publication or a later one, and on pages that name none', async () => {
+    for (const [value, published_at] of [[since, since], [since, '2026-12-20T10:00:00.000Z'], [undefined, undefined]] as const) expect((await visit(page(value), held(published_at))).visible()).toHaveLength(1);
+  });
+});
+
+describe('lists that many pages share', () => {
+  const block = (data: Record<string, unknown>, extra: Partial<Block> = {}): Block => ({ id: 'more', type: 'core/repeater', data: { source_type: 'pages', content_type: 'event', item_block: 'core/post_card', limit: 3, live_updates: false, ...data }, ...extra });
+  const section = (...children: Block[]): Block[] => [{ id: 's', type: 'core/section', data: {}, children }];
+  const shares = (tree: Block[], version = 38) => sharedRecordLists(shareRecordLists(tree, version)).length;
+
+  it('are dynamic by themselves from render version 38, and before it where editors chose so', () => {
+    expect(shares(section(block({})))).toBe(1);
+    expect(shares(section(block({})), 37)).toBe(0);
+    expect(shares(section(block({ live_updates: true })), 37)).toBe(1);
+    expect(shares(section({ id: 'l', type: 'core/page_list', data: { content_type: 'event' } }))).toBe(1);
+    const tree = section(block({ paginate: 5 }));
+    expect(shareRecordLists(tree, 38)).toBe(tree);
+  });
+  it('are left alone where pages would differ', () => {
+    for (const data of [{ paginate: 5 }, { group_by: 'city' }, { layout: 'carousel' }, { content_type: 'page' }, { source_type: 'related' }, { filter_field: 'city', filter_value: '{{page.city}}' }]) expect(shares(section(block(data)))).toBe(0);
+    expect(shares(section(block({}, { route_overrides: { home: { limit: 1 } } } as Partial<Block>)))).toBe(0);
+  });
+  it('have the file of the same list elsewhere, and say so to the page source', () => {
+    const asked: Array<Record<string, unknown>> = [];
+    const source = createPageSource([event], published);
+    const render = (tree: Block[], site: Record<string, unknown> = {}) => renderBlocks(tree, options(published, { renderVersion: 38, pageSource: Object.assign((config: Record<string, unknown>) => { asked.push(config); return source(config); }, source) }, site));
+    const explicit = section(block({ live_updates: true }));
+    expect(address(render(shareRecordLists(explicit, 38)))).toBe(address(render(explicit)));
+    expect(asked.map(config => [config.shared_list, config.as_published])).toEqual([[true, undefined], [undefined, undefined]]);
+    render(shareRecordLists(section(block({})), 38));
+    expect(asked.at(-1)).toMatchObject({ shared_list: true, as_published: true });
+    render(shareRecordLists(section(block({})), 38), { live_base_url: null });
+    expect(asked.at(-1)).not.toHaveProperty('shared_list');
   });
 });
 

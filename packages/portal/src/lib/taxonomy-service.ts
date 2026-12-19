@@ -69,7 +69,7 @@ async function termUsage(ctx: ContentTypeContext, fields: ReadonlyArray<Pick<Tax
   if (!fields.length) return usage;
   const fieldOf = new Map(fields.map(link => [link.content_type, link.field]));
   const add = (id: string, entry: TermUsage) => { const list = usage.get(id) ?? []; if (!list.some(item => item.page_id === entry.page_id)) list.push(entry); usage.set(id, list); };
-  const pages = (await vstore.pages(ctx.orgId, ctx.siteId, ctx.versionId)).filter(page => fieldOf.has(page.content_type ?? 'page'));
+  const pages = (await vstore.pageSummaries(ctx.orgId, ctx.siteId, ctx.versionId)).filter(page => fieldOf.has(page.content_type ?? 'page'));
   const byId = new Map(pages.map(page => [page.id, page]));
   for (const page of pages) {
     const type = page.content_type ?? 'page';
@@ -419,7 +419,7 @@ async function rewriteValues(ctx: ContentTypeContext, contentType: string, field
   };
   const changed = (value: unknown) => JSON.stringify(map(value)) !== JSON.stringify(value);
   const touched = new Set<string>();
-  const pages = (await vstore.pages(ctx.orgId, ctx.siteId, ctx.versionId)).filter(page => (page.content_type ?? 'page') === contentType);
+  const pages = (await vstore.pageSummaries(ctx.orgId, ctx.siteId, ctx.versionId)).filter(page => (page.content_type ?? 'page') === contentType);
   for (const page of pages) {
     const value = page.fields?.[fieldName];
     if (!changed(value)) continue;
@@ -617,7 +617,7 @@ async function deletedTermTarget(ctx: ContentTypeContext, taxonomy: SiteTaxonomy
   if (host) return host.path;
   const root = archiveRootPath(taxonomy);
   const types = new Map((await listContentTypes(ctx)).map(type => [type.id, type]));
-  for (const page of await vstore.pages(ctx.orgId, ctx.siteId, ctx.versionId)) {
+  for (const page of await vstore.pageSummaries(ctx.orgId, ctx.siteId, ctx.versionId)) {
     if (page.status !== 'published') continue;
     const type = types.get(page.content_type ?? 'page');
     const path = type ? contentPagePath(page, type) : null;

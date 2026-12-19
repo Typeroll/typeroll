@@ -15,8 +15,7 @@ for (const surface of ['overview', 'editor'] as const) {
     let current = blocked;
     let initial = true;
     const request = vi.fn(async (url: string) => {
-      if (url.endsWith('/changes-since-deploy')) return Response.json({ changes: [], total: 0, never_deployed: true });
-      if (url.endsWith('/publication-plan')) return Response.json({ error: 'not in this test' }, { status: 409 });
+      if (url.endsWith('/changes-since-deploy?plan=1')) return Response.json({ changes: [], total: 0, never_deployed: true });
       if (initial) { initial = false; return new Promise<Response>(done => { resolve = done; }); }
       return Response.json(current);
     });
@@ -38,6 +37,9 @@ for (const surface of ['overview', 'editor'] as const) {
     expect(confirm).not.toHaveBeenCalled();
     expect(button().disabled).toBe(true);
     expect(request.mock.calls.every(([url]) => !url.endsWith('/deploy'))).toBe(true);
+    // Showing the setup (on open and on focus) does not read the site's content; the click before a deploy does.
+    expect(request.mock.calls.map(([url]) => url).filter(url => url.includes('/publishing'))).toEqual(
+      ['/api/sites/site/publishing?content=unchecked', '/api/sites/site/publishing?content=unchecked', '/api/sites/site/publishing']);
   });
   it(`${surface} fails closed when the check fails and offers retry`, async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -50,3 +52,15 @@ for (const surface of ['overview', 'editor'] as const) {
     expect([...container.querySelectorAll('button')].find(item => item.textContent === 'Check again')).toBeDefined();
   });
 }
+
+it('keeps the deploy button off while the saved content cannot be published, and says why', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url.includes('/changes-since-deploy')
+    ? { error: 'Saved content could not be compared.', plan: { verdict: 'blocked', blockers: [{ code: 'content_export_invalid', message: 'pages/broken.blocks[0].id: Missing block id' }], notes: [], estimate: null } }
+    : { ready: true, required: [] }, { status: url.includes('/changes-since-deploy') ? 409 : 200 })));
+  const container = document.createElement('div'); document.body.append(container); root = createRoot(container);
+  await act(async () => root.render(createElement(PublishMenu, { siteId: 'site', pubStatus: 'published', statusOptions: PAGE_STATUS_OPTIONS, hasUnsaved: false, onSave: vi.fn(), onDiscard: vi.fn(), onStatusChange: vi.fn() })));
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-haspopup]')!.click());
+  expect(container.textContent).toContain('pages/broken.blocks[0].id: Missing block id');
+  expect(container.querySelector<HTMLButtonElement>('.pmenu__deploy-footer .pmenu__btn--primary')!.disabled).toBe(true);
+});

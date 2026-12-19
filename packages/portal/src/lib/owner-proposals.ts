@@ -89,7 +89,7 @@ export function ownerAnswerValue(field: FieldDefinition, value: unknown): unknow
 /** Editing metadata contains no authentication identities or private reference targets. */
 export async function ownerEditorFields(scope: ProposalScope, page: Page, fields: FieldDefinition[]) {
   const hasRefs = (items: FieldDefinition[]): boolean => items.some(field => ['page_ref', 'page_ref_list'].includes(field.type) || (field.fields && hasRefs(field.fields)));
-  const pages = hasRefs(fields) ? (await vstore.pages(scope.orgId, scope.siteId, scope.versionId)).filter(item => item.status === 'published') : [];
+  const pages = hasRefs(fields) ? (await vstore.pageSummaries(scope.orgId, scope.siteId, scope.versionId)).filter(item => item.status === 'published') : [];
   const escape = (key: string) => key.replace(/~/g, '~0').replace(/\//g, '~1');
   const source = (path: string) => {
     for (let key = path; key; key = key.includes('/') ? key.slice(0, key.lastIndexOf('/')) : '') {

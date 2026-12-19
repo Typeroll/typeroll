@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.144
+
+Publishing one record on a large Site no longer rebuilds every page that lists it:
+
+- Render version 38: a list of records in a page template, header or footer that 50 pages or more share, such as "More news" below every article, follows publications by itself. The browser reads the current records from a small public file that each publication writes; the page keeps the list as it was when the page was last built, and is built again when a record it shows is unpublished or moves. Site search leaves that list's text out. Lists on fewer pages, on a page itself, or with pages, groups or a carousel work as before. Sites on version 37 and earlier render as before.
+- **Update without publishing** (`live_updates`) also works with **Exclude current Page**, unless the list has visitor filters.
+- A list or snippet that updates without a publication could show content older than the page for up to ten minutes after a publication, also when the page itself was right, such as an image that the publication had just corrected. A page now ignores a list file from before its own publication, and browsers ask for these files again after a minute.
+- A menu depends on the pages it shows or adds by itself. Earlier, one new page anywhere made every page with a menu be built again.
+- The render cache stores parts that pages have in common once. It did not fit Sites with a few thousand pages, so most of their pages were built again at every publication. The first publication with this Core builds every page once.
+- Building pages with previous/next links, breadcrumbs or sorted lists takes far less time on Sites with many records.
+- The publication history, the estimate of how long a publication takes and the build's time budget read the latest publications. Earlier the estimate and the budget used the Site's oldest ones, and the history read every publication ever made each time it refreshed.
+- `list_pages` reads each content type once instead of once per page.
+- Lists of pages (the portal's page list, `list_pages`, menus, categories, templates and the checks when a page is created) no longer read every page's content to show titles and addresses. On a Site with 2,000 pages that is about a tenth of the data.
+- The Publish menu compares the Site with what is published once instead of three times, and shows blockers, notes and the time estimate from that comparison. From a Site's next publication it also reads only the parts of the published copy that it compares. The content is checked in full before a publication starts, as before.
+
 ## 0.3.143
 
 A media id in an image or file field becomes the file's address, and a value that is no file is refused:

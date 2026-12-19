@@ -1,4 +1,4 @@
-import type { ContentType, FieldDefinition, Page } from './types.js';
+import type { ContentType, FieldDefinition, Page, PageRecord } from './types.js';
 
 export const PAGE_BUILTIN_FIELDS = new Set([
   'id', 'title', 'slug', 'path', 'parent', 'sort_order', 'template', 'content_type', 'fields', 'body', 'blocks',
@@ -46,7 +46,7 @@ export function pageExcerpt(page: Pick<Page, 'excerpt' | 'fields'>): string | nu
 }
 
 /** One rendering/query context for every page, including its type-defined fields. */
-export function pageContentValues(page: Page): Record<string, unknown> {
+export function pageContentValues(page: PageRecord & { html_content?: unknown }): Record<string, unknown> {
   const publicPage = Object.fromEntries(Object.entries(page).filter(([key]) => !key.startsWith('_')));
   const excerpt = pageExcerpt(page);
   return { ...page.fields, ...publicPage, ...(excerpt !== null ? { excerpt } : {}), fields: page.fields ?? {}, body: page.html_content ?? '' };
@@ -58,7 +58,7 @@ export function hasOwnPage(page: Pick<Page, 'own_page'>, type: Pick<ContentType,
 }
 
 /** The content type owns routing; an explicit path is a per-page override. Null for a record without its own page. */
-export function contentPagePath(page: Page, type: ContentType): string | null {
+export function contentPagePath(page: PageRecord, type: ContentType): string | null {
   if (!hasOwnPage(page, type)) return null;
   if (page.path) return page.path;
   const values = pageContentValues(page);

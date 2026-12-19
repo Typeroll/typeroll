@@ -1,5 +1,5 @@
 import { trackedPageSource, trackedBacklinks, trackedMenuPages, trackedSiteFields, trackedSnippets, trackedMediaLookup } from './publication-dependencies.mjs';
-import { buildMediaLookup, createPageSource, DEFAULT_CONTENT_TYPE, siteTaxonomies, menuPagesFromSource, resolveContentPage, publicContentPage, siteFieldValues, liveBaseUrlOf, siteTimeZone, snippetFile, snippetReceipt, snippetSourceFrom, type MenuPage, type Snippet, type SnippetFile, type SnippetSource, type MenuSource, type SiteFieldGroup, type SiteFields } from '@typeroll/shared';
+import { shareRecordLists, SHARED_LIST_MIN_PAGES, buildMediaLookup, createPageSource, DEFAULT_CONTENT_TYPE, siteTaxonomies, menuPagesFromSource, pagesForMenus, resolveContentPage, publicContentPage, siteFieldValues, liveBaseUrlOf, siteTimeZone, snippetFile, snippetReceipt, snippetSourceFrom, type MenuPage, type Snippet, type SnippetFile, type SnippetSource, type MenuSource, type SiteFieldGroup, type SiteFields } from '@typeroll/shared';
 // Build-time content fetching. All functions resolve the org+site IDs from
 // env vars so call sites don't need to thread them through.
 
@@ -23,6 +23,8 @@ import { getStore } from './datastore.js';
 
 // Frozen publication builds pass the year captured before media preparation.
 const publicationYear = Number(process.env.TYPEROLL_BUILD_YEAR ?? new Date().getUTCFullYear());
+/** When the publication was frozen; live files from before it are older than the page (live-list.ts). Not an input of the render cache: a reused page keeps its own. */
+export function getPublishedAt(): string | undefined { return process.env.TYPEROLL_PUBLISHED_AT || undefined; }
 export function getBuildYear(): number { return import.meta.env.PROD ? publicationYear : new Date().getUTCFullYear(); }
 // One moment per build for date-dependent site fields (today's opening hours);
 // TYPEROLL_BUILD_TIME pins it. The browser refreshes them after the build.
@@ -112,6 +114,9 @@ export function _resetBuildCachesForTests(): void {
   getBlockRegistry = buildMemo(loadBlockRegistry);
   buildBacklinks = buildMemo(loadBacklinks);
   buildPageSource = buildMemo(loadPageSource);
+  getPageTemplate = buildMemoKeyed(loadPageTemplate);
+  getPublicPages = buildMemo(() => loadAllPages(false));
+  getPublicAndUnlistedPages = buildMemo(() => loadAllPages(true));
 }
 // ---------------------------------------------------------------------------
 
@@ -208,6 +213,16 @@ async function loadMediaLookup() {
 }
 export let getMediaLookup = buildMemo(loadMediaLookup);
 
+/**
+ * Whether the lists of a template, header or footer are dynamic
+ * (shareRecordLists): only on the main version of a site with live files, and
+ * only where so many pages share them that building those again is the cost.
+ */
+async function sharesLists(uses: (page: Page) => boolean): Promise<boolean> {
+  return isMainVersion() && await getLiveBaseUrl() !== null
+    && (await getPages()).filter(page => page.status === 'published' && uses(page)).length >= SHARED_LIST_MIN_PAGES;
+}
+
 async function loadPartials(): Promise<{
   header: PartialDoc | null;
   footer: PartialDoc | null;
@@ -215,8 +230,12 @@ async function loadPartials(): Promise<{
 }> {
   const { orgId, siteId, versionId } = ids();
   const list = await getStore().listDocs<PartialDoc>(paths.partials(orgId, siteId, versionId));
-  const header = list.find((p) => p.kind === 'header' && p.status === 'published') ?? null;
-  const footer = list.find((p) => p.kind === 'footer' && p.status === 'published') ?? null;
+  const shared = await sharesLists(() => true);
+  const chrome = async (kind: 'header' | 'footer') => {
+    const partial = list.find((p) => p.kind === kind && p.status === 'published') ?? null;
+    return partial?.blocks?.length && shared ? { ...partial, blocks: shareRecordLists(partial.blocks, (await getSiteSettings()).render_version) } : partial;
+  };
+  const header = await chrome('header'), footer = await chrome('footer');
   const freeBlocks = list.filter((p) => p.kind === 'free');
   return { header, footer, freeBlocks };
 }
@@ -232,13 +251,14 @@ export let getMenus = buildMemo(loadMenus);
 /**
  * What menus need from the published pages. Built from an untracked page
  * source and recorded as one `menu_pages` receipt, so a route depends on the
- * fields menus show, not on every page record.
+ * fields menus show, of the pages they can show, not on every page record.
  */
 async function loadMenuPages(): Promise<() => MenuPage[]> {
   const types = await getContentTypes();
   const pages = await getPages();
-  const trailingSlash = (await getSiteSettings()).trailing_slash ?? 'always';
-  return trackedMenuPages(() => menuPagesFromSource(createPageSource(types, pages, trailingSlash)));
+  const { trailing_slash: trailingSlash = 'always', render_version: renderVersion } = await getSiteSettings();
+  const menus = await getMenus();
+  return trackedMenuPages(() => pagesForMenus(menus, menuPagesFromSource(createPageSource(types, pages, trailingSlash)), renderVersion));
 }
 export let buildMenuPages = buildMemo(loadMenuPages);
 
@@ -317,11 +337,17 @@ async function loadPages(): Promise<Page[]> {
 export let getPages = buildMemo(loadPages);
 
 /** Public routes only. Unrouted content remains available to page queries. */
-export async function getAllPages(opts: { includeUnlisted?: boolean } = {}): Promise<Page[]> {
+export function getAllPages(opts: { includeUnlisted?: boolean } = {}): Promise<Page[]> {
+  return opts.includeUnlisted === false ? getPublicPages() : getPublicAndUnlistedPages();
+}
+// One array for the whole build: what is worked out per list of pages (order, breadcrumbs) is then worked out once.
+let getPublicPages = buildMemo(() => loadAllPages(false));
+let getPublicAndUnlistedPages = buildMemo(() => loadAllPages(true));
+async function loadAllPages(includeUnlisted: boolean): Promise<Page[]> {
   const types = new Map((await getContentTypes()).map(type => [type.id, type]));
   const claimed = new Map<string, string>();
   return (await getPages()).flatMap(page => {
-    if (page.status !== 'published' && !(page.status === 'unlisted' && opts.includeUnlisted !== false)) return [];
+    if (page.status !== 'published' && !(page.status === 'unlisted' && includeUnlisted)) return [];
     const type = types.get(page.content_type ?? 'page');
     if (!type) throw new Error(`Unknown content type for page ${page.id}: ${page.content_type}`);
     const resolved = resolveContentPage(page, type);
@@ -545,7 +571,7 @@ export async function renderPartialHtml(
   },
 ): Promise<string | null> {
   const siteFields = await buildSiteFields();
-  context = { ...context, site: { fields: siteFields.values, live_base_url: await getLiveBaseUrl(), live_lists: isMainVersion(), ...context?.site, current_year: getBuildYear() } };
+  context = { ...context, site: { fields: siteFields.values, live_base_url: await getLiveBaseUrl(), live_lists: isMainVersion(), live_since: getPublishedAt(), ...context?.site, current_year: getBuildYear() } };
   const { expandExtensionIncludes, expandIncludes, renderBlocks } = await import('@typeroll/shared');
   const { recordClockOutput } = await import('./publication-dependencies.mjs');
   const { sanitizeBody } = await import('./sanitize.js');
@@ -667,14 +693,16 @@ export let buildPageSource = buildMemo(loadPageSource);
  * template silently falls back to no-template rendering (page blocks
  * render directly without a wrapper).
  */
-export async function getPageTemplate(templateId: string): Promise<PageTemplate | null> {
+export let getPageTemplate = buildMemoKeyed(loadPageTemplate);
+async function loadPageTemplate(templateId: string): Promise<PageTemplate | null> {
   const { orgId, siteId, versionId } = ids();
   const doc = await getStore().getDoc<PageTemplate>(
     paths.pageTemplate(orgId, siteId, templateId, versionId),
   );
   if (!doc) return null;
   if (doc.status !== 'published') return null;
-  return doc;
+  if (!doc.blocks?.length || !await sharesLists(page => page.template === templateId)) return doc;
+  return { ...doc, blocks: shareRecordLists(doc.blocks, (await getSiteSettings()).render_version) };
 }
 
 /**

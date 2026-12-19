@@ -18,9 +18,9 @@ import { createGithubRepository } from './github-user';
 import { prepareGithubRepository, readGithubRepository } from './github-repositories';
 import { siteRepositoryName, generatedRepositoryDescription } from './site-repository';
 import { verifyManagedProject } from './migrated-project';
-import { capturePublicationImpact, domainChangeImpact } from './impact-preview';
+import { capturePublicationImpact, COMPARISON_FIELDS, domainChangeImpact } from './impact-preview';
 import { compareImpact, legacyBaseline } from './impact';
-import { readSnapshot, saveSnapshot } from './publication-snapshot';
+import { readSnapshot, saveSnapshot, type SnapshotReference } from './publication-snapshot';
 import { jsonDigest, priorPublicationView, republicationCopy } from './publication-identity';
 import { publicationExtensionVersions } from '../extensions/published-version';
 import { siteHostingGroup, lockSiteHostingGroup } from './hosting-groups';
@@ -104,7 +104,7 @@ interface GitPublication extends CustomerVerification, PublicationFormProtection
   build_provider?: BuildProvider; build_engine_revision?: string; build_task_key?: string | null; static_checks_key?: string | null;
   hosting_group_id?: string; hosting_group_revision?: string;
   owner: string; repo: string; project: string; account_id: string; branch: string;
-  publication_id: string; snapshot_chunks: number; snapshot_digest: string; snapshot_format?: 1 | 2; snapshot_pruned_at?: string; content_cutoff: string;
+  publication_id: string; snapshot_chunks: number; snapshot_digest: string; snapshot_format?: 1 | 2; snapshot_fields?: SnapshotReference['snapshot_fields']; snapshot_pruned_at?: string; content_cutoff: string;
   destination?: { hosts: import('./domain-config').PublicationHosts; dns_mode: 'automatic' | 'external' };
   source_publication_id?: string;
   domain_revision: string; website_host: string; commit?: string | null; deployment_id?: string | null;
@@ -766,7 +766,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         domain_revision: domainPublicationRevision(domains), destination: {hosts: domains.desired, dns_mode: domains.dns_mode},
         ...(job.source_publication ? {source_publication_id: job.source_publication.publication_id} : {}), website_host: host, snapshot_job_id: args.jobId, ...(redirectHosts.length ? { redirect_hosts: redirectHosts } : {}),
         // A domain-only candidate is cloned from the live snapshot, so it keeps the app versions live pages already call.
-        extension_versions: publicationExtensionVersions(frozen), ...publicationFormProtection(frozen), ...await measurePublicationStep('snapshot_save', () => saveSnapshot(args, frozen)) };
+        extension_versions: publicationExtensionVersions(frozen), ...publicationFormProtection(frozen), ...await measurePublicationStep('snapshot_save', () => saveSnapshot(args, frozen, { fields: COMPARISON_FIELDS })) };
       // An engine update in progress (by another publication or an admin) is awaited before the build, not refused.
       if ((site?.publishing_migration || site?.hosting_project?.hosting_group_id === group.id) && !usable) throw new ConnectionError('Restore the shared build engine before publishing this migrated site.', 409, 'shared_build_setup_required');
       if (selectedProvider === 'github' && !engine) throw new ConnectionError('Finish build setup in Publishing → Builds before deploying.', 409, 'shared_build_setup_required');

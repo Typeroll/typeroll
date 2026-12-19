@@ -86,3 +86,12 @@ it.each([['a caller that is not the owner organization', { owner: false }], ['a 
   const serialized = JSON.stringify(plan);
   for (const leaked of ['other-site-job', 'owner-user', 'tr_abc', 'changed_by']) expect(serialized).not.toContain(leaked);
 });
+
+it('estimates from the latest publications on a site with a long history', async () => {
+  const store = getStore(), first = Date.parse('2026-11-10T10:00:00Z');
+  for (let i = 0; i < 60; i++) {
+    const started = first + i * 3_600_000, minutes = i < 55 ? 40 : 5;
+    await store.setDoc(paths.deploy('org', 'site', `job${String(i).padStart(3, '0')}`), { version_id: 'main', environment: 'production', status: 'succeeded', started_at: new Date(started).toISOString(), finished_at: new Date(started + minutes * 60_000).toISOString() });
+  }
+  expect((await publicationPlan('org', 'site', 'main')).estimate).toMatchObject({ typical_minutes: 5, based_on_publications: 5 });
+});

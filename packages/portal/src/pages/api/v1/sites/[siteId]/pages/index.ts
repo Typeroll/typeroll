@@ -11,14 +11,14 @@
 // validation_issues_total beyond 100); the page is created regardless.
 
 import type { APIRoute } from 'astro';
-import { pageSort, comparePageValues, pageContentValues, pageExcerpt, invalidFieldValuesBody, invalidSelectValues, DEFAULT_CONTENT_TYPE, type Page } from '@typeroll/shared';
+import { pageSort, comparePageValues, pageContentValues, contentPagePath, pageExcerpt, invalidFieldValuesBody, invalidSelectValues, DEFAULT_CONTENT_TYPE, PAGE_BODY_FIELDS, type Page, type PageRecord, type PageSummary } from '@typeroll/shared';
 import { siteBlockRegistry } from '../../../../../../lib/block-write-warnings';
 import { writtenValidationIssues } from '../../../../../../lib/written-validation';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
 import { vstore } from '../../../../../../lib/version-store';
 import { createPage } from '../../../../../../lib/page-create';
 import { apiWriteAuthority } from '../../../../../../lib/field-authority';
-import { pageAddress } from '../../../../../../lib/page-fields';
+import { pageAddress, pageContentType } from '../../../../../../lib/page-fields';
 import { listWorkingCopies, WorkingCopyError } from '../../../../../../lib/working-copy';
 
 const DEFAULT_LIMIT = 50;
@@ -43,7 +43,7 @@ function decodeCursor(s: string | null): Cursor | null {
   }
 }
 
-function projectPage(p: Page, full = false): Record<string, unknown> {
+function projectPage(p: Page | PageSummary, full = false): Record<string, unknown> {
   const base: Record<string, unknown> = {
     id: p.id,
     title: p.title,
@@ -98,12 +98,15 @@ export const GET: APIRoute = async ({ request, params }) => {
   // on sites with many pages. Use batch_read_pages or read_page for body content.
   const fullBody = url.searchParams.get('full') === 'true';
 
-  let pages = await vstore.pages(ctx.orgId, ctx.siteId, ctx.versionId);
+  // The body is read only when it is returned or sorted on.
+  const sortBy = url.searchParams.get('sort_by') || undefined;
+  const withBody = fullBody || ['body', ...PAGE_BODY_FIELDS].includes(sortBy ?? '');
+  let pages: Array<Page | PageSummary> = withBody
+    ? await vstore.pages(ctx.orgId, ctx.siteId, ctx.versionId) : await vstore.pageSummaries(ctx.orgId, ctx.siteId, ctx.versionId);
   const contentType = url.searchParams.get('content_type');
   if (contentType) pages = pages.filter(page => (page.content_type ?? 'page') === contentType);
   // Stable order so cursors don't shift between calls. id is unique and
   // immutable per page so it's the safe sort key.
-  const sortBy = url.searchParams.get('sort_by') || undefined;
   const direction = url.searchParams.get('sort_order');
   if (direction && !['asc', 'desc'].includes(direction)) return apiError('sort_order must be asc or desc', 400);
   const selectedType = url.searchParams.get('content_type');
@@ -122,10 +125,18 @@ export const GET: APIRoute = async ({ request, params }) => {
   const slice = pages.slice(0, limit);
   // Same signal as GET /pages/{id}: an edit in the working copy is unsaved until committed.
   const unsaved = new Set((await listWorkingCopies(ctx)).filter(wc => wc.kind === 'page').map(wc => wc.target_id));
+  // Each content type is read once, not once per page.
+  const types = new Map<string, ReturnType<typeof pageContentType>>();
+  const addressOf = async (page: PageRecord) => {
+    const id = page.content_type ?? 'page';
+    if (!types.has(id)) types.set(id, pageContentType(ctx, page));
+    const type = await types.get(id)!;
+    return type ? contentPagePath(page, type) : null;
+  };
   const nextCursor = pages.length > limit ? encodeCursor({ after_id: slice[slice.length - 1]!.id }) : null;
 
   return apiResponse(ctx, {
-    pages: await Promise.all(slice.map(async p => ({ ...projectPage(p, fullBody), has_unsaved_changes: unsaved.has(p.id), url: await pageAddress(ctx, p) }))),
+    pages: await Promise.all(slice.map(async p => ({ ...projectPage(p, fullBody), has_unsaved_changes: unsaved.has(p.id), url: await addressOf(p) }))),
     next_cursor: nextCursor,
     total: undefined, // not computed — pagination is forward-only by design
   });

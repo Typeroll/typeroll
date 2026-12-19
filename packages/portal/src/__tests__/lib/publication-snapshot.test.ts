@@ -1,8 +1,8 @@
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { paths } from '@typeroll/shared';
 import { getStore } from '../../lib/datastore';
 import { digest } from '../../lib/publishing/providers.mjs';
-import { readSnapshot, saveSnapshot, snapshotChunkPath, snapshotDigest, SNAPSHOT_CHUNK_LIMIT, FORMAT_1_UP_TO_CHUNKS, type SnapshotReference } from '../../lib/publishing/publication-snapshot';
+import { readSnapshot, readSnapshotFields, saveSnapshot, snapshotChunkPath, snapshotDigest, SNAPSHOT_CHUNK_LIMIT, FORMAT_1_UP_TO_CHUNKS, type SnapshotReference } from '../../lib/publishing/publication-snapshot';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 
 const args = { orgId: 'org', siteId: 'site', jobId: 'job' };
@@ -206,4 +206,48 @@ it('writes format 1, readable by earlier releases, until a snapshot is larger th
   expect(await readSnapshot(args, reference)).toEqual(small);
   const large = { pages: Array.from({ length: FORMAT_1_UP_TO_CHUNKS + 5 }, (_, i) => ({ id: `p${i}`, body: 'y'.repeat(120_000) })) };
   expect((await saveSnapshot(args, large)).snapshot_format).toBe(2);
+});
+
+const partial = () => ({
+  version_id: 'main', published_at: '2026-12-19T10:00:00Z',
+  pages: Array.from({ length: 3_000 }, (_, index) => ({ id: `page-${index}`, body: `Page ${index} – åäö 😀 ${'text '.repeat(60)}` })),
+  extensions: { installations: [{ id: 'x' }] }, left_out: undefined,
+  source_impact_snapshot: { protocol: 2, entries: Array.from({ length: 2_000 }, (_, index) => ({ kind: 'page', id: `page-${index}`, title: `Sida 😀 ${index}`, fields: { body: digest(String(index)) } })) },
+  theme_fonts: [{ family: 'Inter' }], media: [], media_manifest: { entries: [] },
+});
+const wanted = ['version_id', 'published_at', 'extensions', 'extension_markup', 'left_out', 'source_impact_snapshot'];
+
+it.each([1, 2] as const)('reads chosen fields of a format %i snapshot without the rest', async format => {
+  const value = partial();
+  const plain = await saveSnapshot(args, value, { format });
+  const reference = await saveSnapshot(args, value, { format, fields: wanted });
+  // Recording where the fields are changes nothing that is stored.
+  const { snapshot_fields, ...identity } = reference;
+  expect(identity).toEqual(plain);
+  expect(snapshot_fields).toMatchObject({ extension_markup: null, left_out: null });
+  const reads = vi.spyOn(getStore(), 'getDoc');
+  expect(await readSnapshotFields(args, reference, wanted)).toEqual({ version_id: value.version_id, published_at: value.published_at, extensions: value.extensions, source_impact_snapshot: value.source_impact_snapshot });
+  expect(reads.mock.calls.length).toBeLessThan(reference.snapshot_chunks / 2);
+  expect(new Set(reads.mock.calls.map(([path]) => path)).size).toBe(reads.mock.calls.length);
+  reads.mockRestore();
+});
+
+it('reads the whole snapshot when the fields were not recorded', async () => {
+  const reference = await saveSnapshot(args, partial(), { fields: ['version_id'] });
+  expect(await readSnapshotFields(args, reference, ['version_id'])).toEqual({ version_id: 'main' });
+  expect(await readSnapshotFields(args, reference, ['version_id', 'pages'])).toBeNull();
+  expect(await readSnapshotFields(args, await saveSnapshot(args, partial()), ['version_id'])).toBeNull();
+});
+
+it.each([1, 2] as const)('refuses a changed, missing or misplaced part of a format %i snapshot', async format => {
+  const reference = await saveSnapshot(args, partial(), { format, fields: wanted });
+  const range = reference.snapshot_fields!.source_impact_snapshot!, path = snapshotChunkPath(args, reference, range.chunk);
+  const read = (changed: object) => readSnapshotFields(args, { ...reference, snapshot_fields: { ...reference.snapshot_fields, source_impact_snapshot: { ...range, ...changed } } }, wanted);
+  for (const changed of [{ offset: range.offset + 1 }, { chunk: range.chunk - 1 }, { chunks: reference.snapshot_chunks + 1 }, { length: range.length - 1 }])
+    await expect(read(changed)).rejects.toMatchObject({ code: 'publication_snapshot_integrity' });
+  const { data } = (await getStore().getDoc<{ data: string }>(path))!;
+  await getStore().setDoc(path, { data: `${data.slice(0, -1)}x` });
+  await expect(readSnapshotFields(args, reference, wanted)).rejects.toMatchObject({ code: 'publication_snapshot_integrity' });
+  await getStore().deleteDoc(path);
+  await expect(readSnapshotFields(args, reference, wanted)).rejects.toMatchObject({ code: 'publication_snapshot_incomplete' });
 });

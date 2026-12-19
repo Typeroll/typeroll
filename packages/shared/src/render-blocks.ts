@@ -22,7 +22,7 @@ import { CATEGORY_PAGES_CSS, categoryBindingValues, categoryListSettings, catego
 import { rendersTaxonomies, type TaxonomyIndex } from './taxonomy-terms.js';
 import { listedContentTypes } from './page-source.js';
 import { interactionText } from './interaction-text.js';
-import { dependsOnPage, isLiveList, liveListAddress, liveListHash, liveListKey, LIVE_LIST_RUNTIME, MAX_LIVE_ITEMS, type RenderedLiveList } from './live-list.js';
+import { dependsOnPage, followsPublication, isLiveList, liveListAddress, liveListHash, liveListKey, LIVE_LIST_RUNTIME, MAX_LIVE_ITEMS, type RenderedLiveList } from './live-list.js';
 import { shareButtonsHtml, sharedPageUrl } from './share-blocks.js';
 import { backgroundMedia, backgroundVideoPauseButton, backgroundVideoSound, effectAssets, hoverZoom, insertAfterFirstTag, lightboxAttributes, motionAttributes, textOverMedia, type EffectContext } from './block-effects.js';
 // Block-tree → HTML renderer.
@@ -1317,23 +1317,29 @@ function renderRepeater(
     const childrenOf = resolveRenderVersion(options.renderVersion) >= 14 && generic && !filterField && pageId
       && !(Array.isArray(data.page_ids) && data.page_ids.length);
     if (childrenOf) filterValue = String(pageId);
+    // The current page is left out of a live list where it is shown: the file is the same for every page.
+    const omitsCurrent = Boolean(view?.live) && data.exclude_current === true;
+    const shared = data.shared_list === true && view?.live && liveListAddress(options.context?.site?.live_base_url, '') !== null;
+    const listLimit = typeof data.limit === 'number' ? data.limit : undefined;
     items = options.pageSource({
       content_type: String(data.content_type ?? ''),
       ...(listedTypes.length > 1 ? { content_types: listedTypes } : {}),
       ids: Array.isArray(data.page_ids) && data.page_ids.length ? refIds(data.page_ids) : undefined,
-      exclude_id: data.exclude_current === true ? String(options.context?.page?.id ?? '') : undefined,
+      exclude_id: data.exclude_current === true && !omitsCurrent ? String(options.context?.page?.id ?? '') : undefined,
       // paginate supersedes limit: the archive owns the full item list and
       // slices per page; a limit would silently cap the archive.
       // A date condition decides before the limit does.
       // Render version 36: a logo list counts its limit in logos shown (logoListItems).
       // Render version 37: categories come from every record; the limit applies after.
-      limit: perPage > 0 || view?.condition || logoLimit || categories ? undefined : (typeof data.limit === 'number' ? data.limit : undefined),
+      limit: perPage > 0 || view?.condition || logoLimit || categories ? undefined : omitsCurrent && listLimit && listLimit > 0 ? listLimit + 1 : listLimit,
       sort_by: typeof data.sort_by === 'string' ? data.sort_by : undefined,
       sort_order: data.sort_order === 'asc' || data.sort_order === 'desc' ? data.sort_order : undefined,
       filter_field: childrenOf ? 'parent' : filterField,
       filter_value: filterValue,
       ...(filterValues && !childrenOf && filterField === data.filter_field ? { filter_values: filterValues, ...(data.order_by_filter_values === true ? { order_by_filter_values: true } : {}) } : {}),
       pinned_ids: Array.isArray(data.pinned_ids) ? (data.pinned_ids as string[]) : undefined,
+      ...(shared ? { shared_list: true } : {}),
+      ...(view?.live && followsPublication(data) ? { as_published: true } : {}),
     });
     // Several content types in one list: each item also names its type's
     // label ({{item.content_type_label}}), for cards that show it.
@@ -1487,14 +1493,19 @@ function renderRepeaterItems(
   options: RenderBlocksOptions,
   view: ListView | null = null,
 ): string {
+  // A live list renders the current page too, for the file, and leaves it out here and in the browser.
+  const omit = view?.live && data.exclude_current === true ? String(options.context?.page?.id ?? '') : '';
   if (itemBlockType.id === 'core/logo_item' && resolveRenderVersion(options.renderVersion) >= LOGO_CLOUD_SOURCES_RENDER_VERSION) {
     items = logoListItems(items, data);
     // A list of Pages left its limit to here, so Pages without a logo do not count.
     const paginated = typeof data.paginate === 'number' && data.paginate > 0;
-    if (data.source_type === 'pages' && !paginated && !view?.condition && typeof data.limit === 'number' && data.limit > 0) items = items.slice(0, data.limit);
+    if (data.source_type === 'pages' && !paginated && !view?.condition && typeof data.limit === 'number' && data.limit > 0) items = items.slice(0, data.limit + (omit ? 1 : 0));
   }
   const limit = view?.condition && typeof data.limit === 'number' && data.limit > 0 ? data.limit : undefined;
-  const shown = view ? initiallyShown(items, view, limit) : null;
+  const most = omit && !view?.condition && typeof data.limit === 'number' && data.limit > 0 ? data.limit : undefined;
+  const listed = omit ? items.filter(item => String(item.id ?? '') !== omit).slice(0, most) : items;
+  const listedShown = view ? initiallyShown(listed, view, limit) : null;
+  const shown = view ? omit ? new Set(listed.flatMap((item, index) => listedShown!.has(index) ? [items.indexOf(item)] : [])) : listedShown : null;
   const choices = view ? listChoices(items, view.filters, options.pageSource) : [];
   const position = new Map(items.map((item, index) => [item, index]));
   const marked = (html: string, item: Record<string, unknown>) => {
@@ -1514,7 +1525,7 @@ function renderRepeaterItems(
   const liveChoices = key ? view!.filters.map((filter, index) => filterOptions(choices, index, language, filter.order).map((choice): [string, string] => [choice.value, choice.label])) : [];
   const inView = (html: string) => view ? wrapListView(html, view, {
     id: sanitizeCssId(block.id), limit, choices, shown: shown!.size, language,
-    liveUrl: key ? liveListAddress(options.context?.site?.live_base_url, key) : null, liveHash: key ? liveListHash(renderedItems, liveChoices) : '',
+    liveUrl: key ? liveListAddress(options.context?.site?.live_base_url, key) : null, liveHash: key ? liveListHash(renderedItems, liveChoices) : '', liveOmit: omit, liveMost: most, liveSince: typeof options.context?.site?.live_since === 'string' ? options.context.site.live_since : '', unsearched: Boolean(key) && followsPublication(data),
     emptyHtml: (view.condition || view.live) && data.empty_state ? emptyHtml(data.empty_state) : undefined,
   }) : html;
   const logoList = itemBlockType.id === 'core/logo_item' && resolveRenderVersion(options.renderVersion) >= LOGO_CLOUD_SOURCES_RENDER_VERSION;
@@ -1577,6 +1588,7 @@ function renderRepeaterItems(
       return marked(withImageSizes(withEditLock(withTypeLabel(renderBlock(itemBlock, itemOptions), item)), itemSizes), item);
     })
     .map(html => { renderedItems.push(html); return html; })
+    .filter((_html, index) => !omit || listed.includes(source[index]!))
     .join('');
 
   if (items.length === 0 && data.empty_state && !view?.condition && !view?.live) {
@@ -1588,7 +1600,7 @@ function renderRepeaterItems(
   if (key) {
     const html = renderItems(items);
     options.onLiveList?.({ key, hash: liveListHash(renderedItems, liveChoices), items: renderedItems, choices: liveChoices });
-    return inView(wrapRepeater(block, blockType, data, html, options, items.length));
+    return inView(wrapRepeater(block, blockType, data, html, options, listed.length));
   }
   if (!groupBy) return inView(wrapRepeater(block, blockType, data, renderItems(items), options, items.length));
 

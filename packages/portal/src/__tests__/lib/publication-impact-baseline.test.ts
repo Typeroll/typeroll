@@ -6,7 +6,7 @@ import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 const snapshots = vi.hoisted(() => new Map<string, any>());
 vi.mock('../../lib/publishing/publication-snapshot', () => ({ readSnapshot: vi.fn(async ({ jobId }: { jobId: string }) => {
   if (!snapshots.has(jobId)) throw new Error('snapshot missing'); return snapshots.get(jobId);
-}) }));
+}), readSnapshotFields: vi.fn(async () => null) }));
 import { verifiedBaseline } from '../../lib/publishing/impact-preview';
 
 const fingerprint = { protocol: 2, org_id: 'org', site_id: 'site', version_id: 'main', core_commit: 'a', entries: [] };

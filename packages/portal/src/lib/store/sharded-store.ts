@@ -11,7 +11,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type { ConditionalEffect, ReadWriteStore } from '../datastore';
-import { clean, deepEqual, deepMerge, type Filter } from './sql-engine';
+import { clean, deepEqual, deepMerge, type ListOptions } from './sql-engine';
 import { SqlStore, type StoreTransport } from './sql-store';
 
 export type Shard = { kind: 'global' } | { kind: 'org'; org: string } | { kind: 'site'; org: string; site: string } | { kind: 'counter'; bucket: string };
@@ -228,13 +228,13 @@ export class ShardedStore implements ReadWriteStore {
     return (await this.storeFor(root)).listTree(root, opts);
   }
 
-  async listDocsCached<T = unknown>(collection: string, opts?: { filters?: Filter[]; limit?: number; startAfterId?: string }): Promise<Array<T & { id: string }>> {
+  async listDocsCached<T = unknown>(collection: string, opts?: ListOptions): Promise<Array<T & { id: string }>> {
     // Preview caches only version-owned content, never membership, API keys or owner indexes.
     if (!/^organizations\/[^/]+\/sites\/[^/]+\/versions\/[^/]+\//.test(collection)) return this.listDocs<T>(collection, opts);
     return (await this.storeFor(collection)).listDocsCached<T>(collection, opts);
   }
 
-  async listDocs<T = unknown>(collection: string, opts?: { filters?: Filter[]; limit?: number; startAfterId?: string }): Promise<Array<T & { id: string }>> {
+  async listDocs<T = unknown>(collection: string, opts?: ListOptions): Promise<Array<T & { id: string }>> {
     if (COUNTER_COLLECTION.test(collection)) throw new Error(`${collection} is spread over counter objects and cannot be listed`);
     // Organizations are listed from their copies in the global object.
     if (collection === 'organizations') return (await this.store('global').listDocs<T>(collection, opts)).map(stripMirrorRevision);

@@ -9,6 +9,9 @@
 //     changes and disappears with every save;
 //   - a record with its own page shows as in the last publication, because
 //     its link must lead somewhere, and leaves when it is unpublished.
+// A list that follows publications (a list in a shared template, header or
+// footer, live-list.ts shareRecordLists) shows the published records only: a
+// save changes nothing, and the next publication writes it.
 // Both renderers use the same renderBlocks, so a file holds what the next
 // publication would build.
 //
@@ -19,8 +22,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   buildBacklinkIndex, buildCoreBlockRegistry, buildMediaLookup, composePageWithTemplate, createPageSource, DEFAULT_CONTENT_TYPE, globalBlockSourceFromPartials, hasOwnPage,
   LIVE_LIST_PREFIX, MAIN_VERSION_ID, paths, pageContentValues, publicContentPage, renderBlocks, resolveAuthoredVariables, resolveContentPage, resolveRenderVersion,
-  routeKind, settingsForLanguage, siteContext, siteTimeZone, snippetFile, snippetSourceFrom, transformBodyForSeo,
-  type Block, type BlockType, type ContentType, type LiveListFile, type Media, type Page, type PageTemplate, type Partial as PartialDoc, type RenderContext, type RenderedLiveList, type SiteFields, type SiteSettings, type Snippet,
+  routeKind, settingsForLanguage, sharedRecordLists, shareRecordLists, siteContext, siteTimeZone, snippetFile, snippetSourceFrom, transformBodyForSeo,
+  type Block, type BlockType, type ContentType, type LiveListFile, type Media, type Page, type PageSourceConfig, type PageTemplate, type Partial as PartialDoc, type RenderContext, type RenderedLiveList, type SiteFields, type SiteSettings, type Snippet,
 } from '@typeroll/shared';
 import { findReferences, replaceReferences, resolvePublicationReferences } from '../../../../scripts/fixtures/static-publication/references.mjs';
 import { mediaVariantSuffix } from '../../../../scripts/fixtures/static-publication/media-recipe.mjs';
@@ -59,7 +62,7 @@ interface LiveListState {
 
 type Publication = {
   pages: Page[]; partials: PartialDoc[]; pageTemplates?: PageTemplate[]; blockTypes?: BlockType[]; contentTypes?: ContentType[]; menus?: unknown[]; settings: SiteSettings;
-  siteFields?: SiteFields; snippets?: Snippet[]; site?: { live_base_url?: string }; site_url: string; publication_id: string;
+  siteFields?: SiteFields; snippets?: Snippet[]; site?: { live_base_url?: string }; site_url: string; publication_id: string; published_at?: string;
   media_manifest?: { entries?: ManifestEntry[] } | null; reference_mapping?: { media: Array<[string, string]>; website_origins: string[] };
 };
 interface ManifestEntry { id: string; cdn_url: string; sha256: string; media_recipe?: string }
@@ -121,12 +124,12 @@ async function writeLists(orgId: string, siteId: string, state: LiveListState, r
   if (!(await readOrganizationAccess(orgId)).can_publish) return {};
   const reference = (await getStore().getDoc<{ last_publication?: SnapshotReference & { snapshot_job_id?: string; publication_id?: string } }>(`${paths.site(orgId, siteId)}/publishing_targets/${MAIN_VERSION_ID}`))?.last_publication;
   const target = await liveFilesTarget(orgId, siteId);
-  const frozen = reference?.snapshot_job_id && target.available ? await readSnapshot({ orgId, siteId, jobId: reference.snapshot_job_id }, reference) as Publication : null;
+  const frozen = reference?.snapshot_job_id && target.available ? withSharedLists(await readSnapshot({ orgId, siteId, jobId: reference.snapshot_job_id }, reference) as Publication) : null;
   const types = frozen ? liveListTypes(frozen) : [];
   const published = new Set<string>();
   const files: Record<string, string> = {};
   let images: string[] = [], waiting: string[] = [];
-  if (frozen && target.available && types.length) {
+  if (frozen && target.available && (types.length || holdsSharedLists(frozen))) {
     const rendered = await renderLiveLists(orgId, siteId, frozen, types, target.base_url);
     images = rendered.images; waiting = rendered.waiting;
     for (const file of rendered.files) {
@@ -134,7 +137,9 @@ async function writeLists(orgId: string, siteId: string, state: LiveListState, r
       const { updated_at: _at, ...content } = file;
       const current = digest([target.base_url, content]);
       if (!rewrite && state.files?.[file.key] === current) { files[file.key] = current; continue; }
-      const written = await publishLiveFile(orgId, siteId, `${LIVE_LIST_PREFIX}${file.key}`, file);
+      let written = await publishLiveFile(orgId, siteId, `${LIVE_LIST_PREFIX}${file.key}`, file);
+      // Pages that share a list are not built again for it, so a write that failed for a moment must not leave it until the next publication.
+      for (let attempt = 0; !written.published && written.code === 'write_failed' && attempt < 2; attempt++) written = await publishLiveFile(orgId, siteId, `${LIVE_LIST_PREFIX}${file.key}`, file);
       // A failed write is tried again at the next save.
       files[file.key] = written.published ? current : '';
     }
@@ -144,6 +149,18 @@ async function writeLists(orgId: string, siteId: string, state: LiveListState, r
   for (const image of state.images ?? []) if (!images.includes(image)) await deleteLiveImage(orgId, siteId, image);
   return { publication_id: reference?.publication_id ?? '', types, files, images, waiting_media: waiting };
 }
+
+/**
+ * The publication with its shared lists marked, as the build does. Here it
+ * does not matter how many pages share them: a file nobody reads is harmless,
+ * while a page built when more pages shared a list still reads its file.
+ */
+function withSharedLists(publication: Publication): Publication {
+  const version = publication.settings.render_version;
+  const share = <T extends { blocks?: Block[] }>(holder: T): T => holder.blocks?.length ? { ...holder, blocks: shareRecordLists(holder.blocks, version) } : holder;
+  return { ...publication, pageTemplates: publication.pageTemplates?.map(share), partials: publication.partials.map(partial => partial.kind === 'free' ? partial : share(partial)) };
+}
+const holdsSharedLists = (publication: Publication) => [...publication.pageTemplates ?? [], ...publication.partials].some(holder => sharedRecordLists(holder.blocks ?? []).length > 0);
 
 /** The content types of every list in the publication that asks for live updates. */
 export function liveListTypes(publication: Pick<Publication, 'pages' | 'partials' | 'pageTemplates' | 'blockTypes'>): string[] {
@@ -200,7 +217,10 @@ async function renderLiveLists(orgId: string, siteId: string, frozen: Publicatio
     const settings = settingsForLanguage(publication.settings, page.language);
     const renderVersion = resolveRenderVersion(settings.render_version);
     const trailing = settings.trailing_slash ?? 'always';
-    if (!pageSources.has(trailing)) pageSources.set(trailing, createPageSource(contentTypes, pages, trailing));
+    if (!pageSources.has(trailing)) {
+      const current = createPageSource(contentTypes, pages, trailing), published = createPageSource(contentTypes, publication.pages, trailing);
+      pageSources.set(trailing, Object.assign((config: PageSourceConfig) => (config.as_published ? published : current)(config), current));
+    }
     const context: RenderContext = {
       route: routeKind({ page, defaultContentType: 'page' }), content_type: { ...type }, backlinks,
       page: { ...pageContentValues(publicContentPage(page, type)), blocks },
@@ -244,12 +264,22 @@ async function renderLiveLists(orgId: string, siteId: string, frozen: Publicatio
     if (template?.blocks?.length && page.content_mode === 'blocks') once(`template:${template.id}`, page, template.blocks, type, () => composePageWithTemplate(template.blocks, blocks));
     for (const partial of publication.partials) if (partial.kind !== 'free' && partial.content_mode === 'blocks') once(`partial:${partial.id}`, page, partial.blocks, type, () => partial.blocks ?? []);
   }
+  // A shared list is rendered by itself too: the page above may hide it with a condition, while others show it.
+  const alone = new Set<string>();
+  for (const { page, type } of routed) {
+    for (const holder of [page.template ? templates.get(page.template) : undefined, ...publication.partials.filter(partial => partial.kind !== 'free')]) {
+      const name = JSON.stringify([holder?.id, holder && 'kind' in holder ? holder.kind : 'template', page.language ?? '']);
+      if (!holder?.blocks?.length || alone.has(name)) continue;
+      alone.add(name);
+      for (const block of sharedRecordLists(holder.blocks)) render([block], page, type);
+    }
+  }
   if (renders >= MAX_RENDERS) console.warn(`[live-lists] site ${siteId}: more than ${MAX_RENDERS} pages hold a live list; the rest change at the next publication`);
 
   // The same passes as the build: sanitize, responsive images, authored variables.
   const updated_at = new Date().toISOString();
   const lookup = await media.lookup([...lists.values()].flatMap(list => list.items));
-  const files = [...lists.values()].map((list): LiveListFile => ({ format: 1, key: list.key, updated_at, hash: list.hash, choices: list.choices, items: list.items.map(item =>
+  const files = [...lists.values()].map((list): LiveListFile => ({ format: 1, key: list.key, updated_at, ...(publication.published_at ? { published_at: publication.published_at } : {}), hash: list.hash, choices: list.choices, items: list.items.map(item =>
     resolveAuthoredVariables(transformBodyForSeo(sanitizeBody(item, list.settings.iframe_allowed_hosts), lookup.media, { defaultSizes: list.sizes, leadingImage: false }),
       { year: new Date().getUTCFullYear(), renderVersion: resolveRenderVersion(list.settings.render_version), siteName: list.settings.site_name, fields: siteFields.values })) }));
   if (privateMediaReferences(files).length) throw new Error('A live list would name a private file');

@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scheduledIndexWrites, notifyScheduledWrites } from './scheduling/index';
 import { nodeSqliteDriver } from './store/node-sqlite';
-import { SqlDocumentEngine } from './store/sql-engine';
+import { SqlDocumentEngine, type ListOptions } from './store/sql-engine';
 
 /** Top-level document field read as a TTL: the store removes the document after this time. */
 export { TTL_FIELD } from './store/sql-engine';
@@ -134,7 +134,7 @@ export function withPreviewReadCache<T>(work: () => Promise<T>): Promise<T> {
 export interface ReadWriteStore {
   /** Ordered document reads, including nulls; implementations bound each RPC batch. */
   getDocs?<T = unknown>(paths: string[]): Promise<Array<(T & { id: string }) | null>>;
-  listDocsCached?<T = unknown>(collectionPath: string, opts?: { filters?: Filter[]; limit?: number; startAfterId?: string }): Promise<Array<T & { id: string }>>;
+  listDocsCached?<T = unknown>(collectionPath: string, opts?: ListOptions): Promise<Array<T & { id: string }>>;
   /** Coherent content reads; writes remain outside the snapshot. */
   readSnapshot?<T>(root: string, work: () => Promise<T>): Promise<T>;
   /** Reuse a pure snapshot projection only after validating it with its owner.
@@ -159,10 +159,15 @@ export interface ReadWriteStore {
    * tree leaves it out, and callers that need it refuse rather than guess.
    */
   listTree?(root: string, opts?: { after?: string; limit?: number }): Promise<string[]>;
-  /** startAfterId opts into document-ID ordering; an empty string starts the first page. */
+  /**
+   * startAfterId opts into document-ID ordering; an empty string starts the first page.
+   * `newest` with a limit gives the last documents by ID, newest first: IDs from
+   * addDoc start with their creation time, so these are the latest added.
+   * `omit` leaves out top-level fields, for lists that do not need large content.
+   */
   listDocs<T = unknown>(
     collectionPath: string,
-    opts?: { filters?: Filter[]; limit?: number; startAfterId?: string }
+    opts?: ListOptions
   ): Promise<Array<T & { id: string }>>;
   addDoc(collectionPath: string, data: Record<string, any>): Promise<string>;
   /**
@@ -223,13 +228,16 @@ class FixtureStore implements ReadWriteStore {
     const assertRoot = (p: string) => { if (p !== root && !p.startsWith(`${root}/`)) throw new Error('Read outside publication snapshot'); };
     return inReadContext({
       getDoc: async <D>(p: string) => { assertRoot(p); return structuredClone(records.get(p) ?? null) as (D & { id: string }) | null; },
-      listDocs: async <D>(p: string, opts: { filters?: Filter[]; limit?: number; startAfterId?: string } = {}) => {
+      listDocs: async <D>(p: string, opts: ListOptions = {}) => {
         assertRoot(p);
         let found = [...records].filter(([key]) => key.slice(0, key.lastIndexOf('/')) === p).map(([, value]) => value);
         found = found.filter(value => (opts.filters ?? []).every(filter => matchesFilter(value, filter)));
         if (opts.startAfterId !== undefined) found = found.sort((a, b) => a.id.localeCompare(b.id)).filter(value => value.id > opts.startAfterId!);
+        if (opts.newest) found = found.sort((a, b) => a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
         if (opts.limit) found = found.slice(0, opts.limit);
-        return structuredClone(found) as Array<D & { id: string }>;
+        const copies = structuredClone(found);
+        for (const field of opts.omit ?? []) for (const doc of copies) delete (doc as Record<string, unknown>)[field];
+        return copies as Array<D & { id: string }>;
       },
     }, work);
   }
@@ -357,7 +365,7 @@ class FixtureStore implements ReadWriteStore {
 
   async listDocs<T>(
     p: string,
-    opts: { filters?: Filter[]; limit?: number; startAfterId?: string } = {}
+    opts: ListOptions = {}
   ): Promise<Array<T & { id: string }>> {
     const { dirPath } = this.resolve(p);
     if (!fs.existsSync(dirPath)) return [];
@@ -378,7 +386,9 @@ class FixtureStore implements ReadWriteStore {
       results.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
       results = results.filter(doc => doc.id > opts.startAfterId!);
     }
+    if (opts.newest) results.sort((a, b) => a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
     if (opts.limit) results = results.slice(0, opts.limit);
+    for (const field of opts.omit ?? []) for (const doc of results) delete (doc as Record<string, unknown>)[field];
     return results;
   }
 

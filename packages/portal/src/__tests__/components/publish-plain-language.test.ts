@@ -151,7 +151,7 @@ describe('Publish menu', () => {
   });
 
   async function openMenu(props: Record<string, unknown>) {
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url.endsWith('changes-since-deploy') ? { total: 0, changes: [] } : { active_job: null, ready: true, required: [] })));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url.endsWith('changes-since-deploy?plan=1') ? { total: 0, changes: [] } : { active_job: null, ready: true, required: [] })));
     const container = await mount(createElement(PublishMenu, { siteId: 'synthetic', pubStatus: 'draft', statusOptions: PAGE_STATUS_OPTIONS, hasUnsaved: true,
       onSave: vi.fn(), onDiscard: vi.fn(), onStatusChange: vi.fn(), onSchedule: vi.fn(), ...props }));
     await act(async () => (container.querySelector('.pmenu__trigger') as HTMLButtonElement).click());

@@ -5,7 +5,7 @@ import { loadSiteContext } from '../../../../lib/access';
 import { getStore } from '../../../../lib/datastore';
 import { isArchivedSite, isDemoSite, paths, structureLocked } from '@typeroll/shared';
 import { HandoverCard, HandoverStartView } from '../../../../components/HandoverStartView.tsx';
-import type { Site, Page, SiteSettings, SiteVersion } from '@typeroll/shared';
+import type { Site, PageRecord, SiteSettings, SiteVersion } from '@typeroll/shared';
 import SharePreviewLink from '../../../../components/SharePreviewLink';
 import DeployBanner from '../../../../components/DeployBanner.tsx';
 import DeployHistory from '../../../../components/DeployHistory.tsx';
@@ -33,7 +33,7 @@ const promoted = Astro.url.searchParams.get('promoted');
 const store = getStore();
 
 const settings = await vstore.settings(orgId, siteId, versionId);
-const pages = await vstore.pages(orgId, siteId, versionId);
+const pages = await vstore.pageSummaries(orgId, siteId, versionId);
 const partials = await vstore.partials(orgId, siteId, versionId);
 const versionDoc = await store.getDoc<SiteVersion>(paths.version(orgId, siteId, versionId));
 const lastDeployedAt = versionDoc?.last_deployed_at ?? null;
@@ -75,7 +75,7 @@ const handover = settings?.handover;
 const recentPages = await Promise.all([...pages].sort((a, b) => (b.date_updated ?? '').localeCompare(a.date_updated ?? '')).slice(0, 8).map(async page => ({
   page, address: await pageAddress({ orgId, siteId, versionId }, page).catch(() => null),
 })));
-const pageLink = (page: Page) => ({ id: page.id, title: page.title, path: page.path || (page.slug ? `/${page.slug}` : '/') });
+const pageLink = (page: PageRecord) => ({ id: page.id, title: page.title, path: page.path || (page.slug ? `/${page.slug}` : '/') });
 const startPage = handover?.start_page ? pages.find(page => page.id === handover.start_page) : undefined;
 const startView = handover && !design ? {
   startPage: startPage ? pageLink(startPage) : null,

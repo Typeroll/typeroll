@@ -26,24 +26,44 @@ export function newSitePublishingMode(requested?: typeof HOSTED_MODE): Publishin
 
 export interface PublishingRequirement { code: string; message: string; settings_url: string }
 
-export async function publishingReadiness(orgId: string, siteId: string, versionId = 'main', options: { checkBuild?: boolean } = {}) {
+export interface ReadinessOptions {
+  checkBuild?: boolean;
+  /** False leaves out whether saved content can be exported, which reads the whole site. For showing setup; starting a publication always checks it. */
+  checkContent?: boolean;
+  /** A read of the same saved content that the caller already makes. Once it resolves to true, the content is not read again. */
+  contentRead?: Promise<boolean>;
+}
+
+export async function publishingReadiness(orgId: string, siteId: string, versionId = 'main', options: ReadinessOptions = {}) {
   const store = getStore();
+  // Handled before the first await: a read that fails meanwhile means only that the content is read here.
+  const contentRead = options.contentRead?.catch(() => false);
   const site = await store.getDoc<Site>(paths.site(orgId, siteId));
   if (!site) throw new ConnectionError('Site not found.', 404);
-  const required: PublishingRequirement[] = [];
   const access = await readOrganizationAccess(orgId);
   if (options.checkBuild !== false && (!access.can_write || !access.can_publish)) {
     return { ready: false, mode: sitePublishingMode(site),
       required: [{ code: 'organization_access_ended', message: 'Activate a subscription to continue publishing. Existing static sites remain online.', settings_url: '/app/settings/access' }] };
   }
-  // Accepted jobs validate their frozen source; new admissions validate saved content.
-  if (options.checkBuild !== false) {
-    try { await resolvePublicationVersion(orgId, siteId, versionId); }
-    catch (error) {
-      required.push({ code: 'content_export_invalid', message: error instanceof Error ? error.message : 'Content cannot be exported.', settings_url: `/app/sites/${encodeURIComponent(siteId)}/pages` });
-    }
+  const [content, setup] = await Promise.all([
+    // Accepted jobs validate their frozen source; new admissions validate saved content.
+    options.checkBuild === false || options.checkContent === false ? [] : contentRequirements(orgId, siteId, versionId, contentRead),
+    site.publishing_mode === HOSTED_MODE ? hostedReadiness(orgId, siteId, versionId, options) : customerReadiness(orgId, siteId, versionId, site, options),
+  ]);
+  const required = [...content, ...setup.required];
+  return { ...setup, ready: required.length === 0, required };
+}
+
+async function contentRequirements(orgId: string, siteId: string, versionId: string, contentRead?: Promise<boolean>): Promise<PublishingRequirement[]> {
+  if (await contentRead) return [];
+  try { await resolvePublicationVersion(orgId, siteId, versionId); return []; }
+  catch (error) {
+    return [{ code: 'content_export_invalid', message: error instanceof Error ? error.message : 'Content cannot be exported.', settings_url: `/app/sites/${encodeURIComponent(siteId)}/pages` }];
   }
-  if (site.publishing_mode === HOSTED_MODE) return hostedReadiness(orgId, siteId, versionId, options, required);
+}
+
+async function customerReadiness(orgId: string, siteId: string, versionId: string, site: Site, options: ReadinessOptions) {
+  const store = getStore(), required: PublishingRequirement[] = [];
   const group = await siteHostingGroup(orgId, siteId);
   const [github, cloudflare, organization, savedDomains, media, storage] = await Promise.all([
     getConnection(orgId, 'github'), getConnection(orgId, 'cloudflare', group.id), getOrganizationDomains(orgId), getSiteDomains(orgId, siteId),
@@ -64,7 +84,7 @@ export async function publishingReadiness(orgId: string, siteId: string, version
     require(connectionSummary(storage).media_ready, 'media_storage_required', 'Complete R2 media storage setup for your organization.', '/app/settings/publishing#media-title');
     require(domains.desired.media_host || organization.media_host, 'media_domain_required', 'Images are served from the organization’s shared media host. In Publishing, choose a domain in your connected Cloudflare account to set it up, for example media.example.com.');
   }
-  return { ready: required.length === 0, mode: 'customer_git' as const, hosting_group_id: group.id, required };
+  return { mode: 'customer_git' as const, hosting_group_id: group.id, required };
 }
 
 /** What the organization's selected build engine still needs before a new publication is admitted. */
@@ -103,10 +123,11 @@ async function buildEngineRequirements(orgId: string): Promise<PublishingRequire
  * domain to set up. Only the main version publishes (one live site). Refused
  * by name when no hosting service is bound.
  */
-async function hostedReadiness(orgId: string, siteId: string, versionId: string, options: { checkBuild?: boolean }, required: PublishingRequirement[]) {
+async function hostedReadiness(orgId: string, siteId: string, versionId: string, options: ReadinessOptions) {
+  const required: PublishingRequirement[] = [];
   const settings_url = `/app/sites/${encodeURIComponent(siteId)}/settings`;
   if (!siteHostingAvailable()) {
-    return { ready: false, mode: HOSTED_MODE, required: [...required, { ...SITE_HOSTING_UNAVAILABLE, settings_url }] };
+    return { mode: HOSTED_MODE, required: [{ ...SITE_HOSTING_UNAVAILABLE, settings_url }] };
   }
   if (versionId !== 'main') required.push({ code: 'hosting_version_unsupported', message: 'This site publishes its main version only. Merge the version into main to publish it.', settings_url });
   if (options.checkBuild !== false) required.push(...await buildEngineRequirements(orgId));
@@ -114,7 +135,7 @@ async function hostedReadiness(orgId: string, siteId: string, versionId: string,
   if (media.length && !connectionSummary(storage).media_ready) {
     required.push({ code: 'media_storage_required', message: 'Complete R2 media storage setup for your organization.', settings_url: '/app/settings/publishing#media-title' });
   }
-  return { ready: required.length === 0, mode: HOSTED_MODE, required };
+  return { mode: HOSTED_MODE, required };
 }
 
 export class PublishingNotReady extends ConnectionError {

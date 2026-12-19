@@ -14,14 +14,14 @@ export function usePublishingReadiness(siteId: string, enabled = true) {
   const [state, setState] = useState<{ siteId: string; value: PublishingSetup } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const active = useRef<AbortController | null>(null);
-  const refresh = useCallback(async (): Promise<PublishingSetup | null> => {
+  const load = useCallback(async (checkContent: boolean): Promise<PublishingSetup | null> => {
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
     setState(null);
     setError(null);
     try {
-      const response = await fetch(`/api/sites/${siteId}/publishing`, { cache: 'no-store', signal: controller.signal });
+      const response = await fetch(`/api/sites/${siteId}/publishing${checkContent ? '' : '?content=unchecked'}`, { cache: 'no-store', signal: controller.signal });
       const data = await response.json();
       if (!response.ok || typeof data.ready !== 'boolean' || !Array.isArray(data.required)) throw new Error('Publishing setup could not be checked. Try again.');
       if (controller.signal.aborted) return null;
@@ -32,13 +32,16 @@ export function usePublishingReadiness(siteId: string, enabled = true) {
       return null;
     }
   }, [siteId]);
+  /** The full check, with the saved content: before a publication starts and when one was refused. */
+  const refresh = useCallback(() => load(true), [load]);
   useEffect(() => {
     setState(null);
     if (!enabled) return;
-    void refresh();
-    const onFocus = () => { void refresh(); };
+    // Checking the content reads the whole site, so showing the setup leaves it out.
+    void load(false);
+    const onFocus = () => { void load(false); };
     window.addEventListener('focus', onFocus);
     return () => { active.current?.abort(); window.removeEventListener('focus', onFocus); };
-  }, [enabled, refresh]);
+  }, [enabled, load]);
   return { setup: enabled && state?.siteId === siteId ? state.value : null, error, refresh };
 }

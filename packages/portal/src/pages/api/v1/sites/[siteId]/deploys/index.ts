@@ -16,10 +16,8 @@ export const GET: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
   if (!guard.ok) return guard.response;
   const ctx = guard.value;
-  const all = await getStore().listDocs<DeployJob>(paths.deploys(ctx.orgId, ctx.siteId));
-  const recent = all
-    .sort((a, b) => (b.started_at ?? '').localeCompare(a.started_at ?? ''))
-    .slice(0, 50);
+  const recent = (await getStore().listDocs<DeployJob>(paths.deploys(ctx.orgId, ctx.siteId), { limit: 50, newest: true }))
+    .sort((a, b) => (b.started_at ?? '').localeCompare(a.started_at ?? ''));
   const jobs = await Promise.all(recent.map(job => withUploadRecovery(ctx.orgId, ctx.siteId, job)));
   return apiResponse(ctx, { jobs });
 };

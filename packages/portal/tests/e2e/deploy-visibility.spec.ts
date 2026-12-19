@@ -25,7 +25,7 @@ for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
         }]),
       ]);
       await stubPublishingReady(page);
-      await page.route('**/api/sites/default/changes-since-deploy', async route => {
+      await page.route('**/api/sites/default/changes-since-deploy?plan=1', async route => {
         const response = await route.fetch();
         const value = await response.json();
         await route.fulfill({ response, json: { ...value, impact: { ...value.impact, build_forecast: {

@@ -200,6 +200,26 @@ test('a route showing a menu depends on the menu fields of pages, once, and not 
   assert.deepEqual(untracked.dependencies, []);
 });
 
+test('a list that many pages share depends on its records being public at their address, not on which are newest', async () => {
+  let records = [{ id: 'b', url: '/news/b/', title: 'B' }, { id: 'a', url: '/news/a/', title: 'A' }];
+  const query = config => config.ids ? config.ids.flatMap(id => records.filter(record => record.id === id)) : records.slice(0, config.limit);
+  const read = async config => (await captureDependencies(async () => trackedPageSource(query)(config).map(item => item.title))).dependencies;
+  const shared = await read({ content_type: 'news', limit: 2, shared_list: true }), own = await read({ content_type: 'news', limit: 2 });
+  assert.deepEqual(shared.map(entry => entry.kind), ['shared_list']);
+  const matches = dependencies => dependenciesMatch(dependencies, { query });
+  assert.ok(matches(shared) && matches(own));
+  records = [{ id: 'c', url: '/news/c/', title: 'C' }, { ...records[0], title: 'B, corrected' }, records[1]];
+  assert.ok(matches(shared)); assert.ok(!matches(own));
+  assert.deepEqual(refreshDependencies(shared, { query }, [], [], entry => entry), shared);
+  const all = records;
+  records = all.filter(record => record.id !== 'a');
+  assert.ok(!matches(shared), 'a withdrawn record must leave the page');
+  assert.throws(() => refreshDependencies(shared, { query }, [], [], entry => entry));
+  records = all.map(record => record.id === 'a' ? { ...record, url: '/news/moved/' } : record);
+  assert.ok(!matches(shared), 'a moved record must get its new link');
+  assert.ok(!dependenciesMatch([{ kind: 'shared_list' }], { query }));
+});
+
 test('a route depends on site fields only when it reads them, once, values and definitions together', async () => {
   let doc = { groups: [{ id: 'contact', fields: [{ name: 'phone', type: 'text' }] }], values: { phone: '1' } };
   const values = trackedSiteFields({ ...doc.values }, () => doc);

@@ -82,7 +82,7 @@ export async function saveContentType(ctx: ContentTypeContext, name: string, inp
     if (!contentTypeAllowsTemplate(next, template)) throw new ContentTypeError('The default template must be one of the allowed templates');
   }
   if (existing && ('allowed_templates' in input || 'template' in input)) {
-    const pages = await vstore.pages(ctx.orgId, ctx.siteId, ctx.versionId);
+    const pages = await vstore.pageSummaries(ctx.orgId, ctx.siteId, ctx.versionId);
     for (const page of pages.filter(page => (page.content_type ?? 'page') === name && page.template)) {
       const template = templates.find(template => template.id === page.template);
       if (!template || !contentTypeAllowsTemplate(next, template)) throw new ContentTypeError(`Page ${page.id} uses a template outside this selection. Change its template first.`, 409);
@@ -116,7 +116,7 @@ function withTaxonomy(field: FieldDefinition, stored: FieldDefinition | undefine
 }
 export async function removeContentType(ctx: ContentTypeContext, name: string): Promise<void> {
   if (name === 'page') throw new ContentTypeError('The standard Page type cannot be deleted');
-  const pages = await vstore.pages(ctx.orgId, ctx.siteId, ctx.versionId);
+  const pages = await vstore.pageSummaries(ctx.orgId, ctx.siteId, ctx.versionId);
   if (pages.some(page => page.content_type === name)) throw new ContentTypeError('Move or delete the pages using this content type first', 409);
   await vstore.deleteContentType(ctx.orgId, ctx.siteId, ctx.versionId, name);
   await markSiteDirty(ctx.orgId, ctx.siteId, ctx.versionId);

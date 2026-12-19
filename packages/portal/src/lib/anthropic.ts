@@ -1378,7 +1378,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     // ─── Pages ─────────────────────────────────────────────────────────────
     case 'list_pages': {
       const types = new Map((await vstore.contentTypes(ctx.orgId, ctx.siteId, ctx.versionId)).map(type => [type.id, type]));
-      const pages = (await vstore.pages(ctx.orgId, ctx.siteId, ctx.versionId)).map(p => {
+      const pages = (await vstore.pageSummaries(ctx.orgId, ctx.siteId, ctx.versionId)).map(p => {
         const type = (p.content_type ?? 'page') === 'page' ? DEFAULT_CONTENT_TYPE : types.get(p.content_type!);
         const path = type ? contentPagePath(p, type) : null;
         return path ? { ...p, path } : p;
@@ -1931,7 +1931,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       const [list, usage, pages] = await Promise.all([
         vstore.partials(ctx.orgId, ctx.siteId, ctx.versionId),
         getAllBlockUsage(ctx.orgId, ctx.siteId, ctx.versionId),
-        vstore.pages(ctx.orgId, ctx.siteId, ctx.versionId),
+        vstore.pageSummaries(ctx.orgId, ctx.siteId, ctx.versionId),
       ]);
       const totalPages = pages.length;
       return {
@@ -1974,7 +1974,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       // <x-include> in page HTML. Return the full page list so the model can
       // reason about blast radius the same way.
       if (partialId === 'header' || partialId === 'footer') {
-        const pages = await vstore.pages(ctx.orgId, ctx.siteId, ctx.versionId);
+        const pages = await vstore.pageSummaries(ctx.orgId, ctx.siteId, ctx.versionId);
         return {
           result: {
             partial_id: partialId,
