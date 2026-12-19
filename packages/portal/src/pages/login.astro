@@ -7,7 +7,7 @@ import { oauthErrorMessage } from '../lib/auth-errors';
 import { AccessProviderFailure } from '../lib/access-provider/errors';
 import { safeReturnPath } from '../lib/return-path';
 import { signInPagePath, startProviderSignIn } from '../lib/identity/provider-sign-up';
-import { providerOnlyLogin, SIGN_IN_ATTEMPT_COOKIE, signInAttemptCookie } from '../lib/identity/provider-only';
+import { providerOnlyLogin, SIGN_IN_ATTEMPT_COOKIE, signInAttemptCookie, signInAttempts } from '../lib/identity/provider-only';
 
 // If already signed in, send where they need to go.
 // Accounts without a confirmed email go to "Check your email". Pending
@@ -26,10 +26,10 @@ const session = await getSessionIdentity(Astro.cookies).catch(error => {
   if (error instanceof AccessProviderFailure) return null;
   throw error;
 });
-// Provider-only: whether a flow this page started in the last minute came back
-// here without a session (SIGN_IN_ATTEMPT_COOKIE).
-const attemptPending = mode.kind === 'provider_only' && Astro.cookies.get(SIGN_IN_ATTEMPT_COOKIE)?.value === '1';
-if (session?.emailVerified && attemptPending) Astro.cookies.delete(SIGN_IN_ATTEMPT_COOKIE, { path: '/login' });
+// Provider-only: how many flows this page just started did not end in a
+// session (SIGN_IN_ATTEMPT_COOKIE).
+const attempts = mode.kind === 'provider_only' ? signInAttempts(Astro.cookies.get(SIGN_IN_ATTEMPT_COOKIE)?.value) : 0;
+if (session?.emailVerified && attempts) Astro.cookies.delete(SIGN_IN_ATTEMPT_COOKIE, { path: '/login' });
 // With provider-only sign-in an unconfirmed (password) account cannot confirm
 // its address any more; signing in through the provider with that verified
 // address takes it over instead.
@@ -39,16 +39,16 @@ if (session?.emailVerified) return Astro.redirect(session.orgId ? next ?? '/app'
 // `?mode=signup` opens account creation directly, e.g. from a "Create an account" link.
 const initialMode = Astro.url.searchParams.get('mode') === 'signup' ? 'signup' : 'signin';
 const errorCode = Astro.url.searchParams.get('error');
-const providerOnly = providerOnlyLogin(mode, Astro.url.searchParams, { attemptPending });
+const providerOnly = providerOnlyLogin(mode, Astro.url.searchParams, { attempts });
 if (providerOnly) Astro.response.headers.set('Cache-Control', 'no-store');
 if (providerOnly?.kind === 'unavailable') Astro.response.status = 503;
 if (providerOnly?.kind === 'start' && mode.kind === 'provider_only') {
   const started = await startProviderSignIn(getPortalAuth()!, oidcSignInConfig()!, Astro.request, next, { signUp: providerOnly.signUp });
-  started.headers.append('set-cookie', signInAttemptCookie(Astro.url.protocol === 'https:'));
+  started.headers.append('set-cookie', signInAttemptCookie(Astro.url.protocol === 'https:', attempts));
   return started;
 }
-// A page of its own (an error, or signed out) ends the attempt: its link starts a new one.
-if (attemptPending) Astro.cookies.delete(SIGN_IN_ATTEMPT_COOKIE, { path: '/login' });
+// A page of its own (an error, or signed out) ends the attempts: its link starts anew.
+if (attempts) Astro.cookies.delete(SIGN_IN_ATTEMPT_COOKIE, { path: '/login' });
 // The link of an error page keeps the sign-up choice.
 const retryPath = signInPagePath(next, initialMode === 'signup' ? { mode: 'signup' } : {});
 const providerName = mode.kind === 'provider_only' ? mode.name : '';

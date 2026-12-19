@@ -13,7 +13,7 @@ import { createPortalAuth, signInMode, type PortalAuth, type PortalAuthConfig } 
 import { _setAccountMailSenderForTests } from '../../lib/identity/account-mail';
 import { signInPagePath, startProviderSignIn } from '../../lib/identity/provider-sign-up';
 import {
-  SIGN_IN_ATTEMPT_COOKIE, SIGN_IN_MANAGED_EXTERNALLY, SIGN_IN_NOT_CONFIGURED, SIGN_IN_NOT_CONFIGURED_MESSAGE, closedAuthRoute, providerOnlyLogin, signInAttemptCookie, signInModeFor,
+  SIGN_IN_ATTEMPT_COOKIE, SIGN_IN_ATTEMPT_LIMIT, SIGN_IN_MANAGED_EXTERNALLY, SIGN_IN_NOT_CONFIGURED, SIGN_IN_NOT_CONFIGURED_MESSAGE, closedAuthRoute, providerOnlyLogin, signInAttemptCookie, signInAttempts, signInModeFor,
 } from '../../lib/identity/provider-only';
 import { setAccessProviderRuntime } from '../../lib/access-provider';
 import { ACCESS_PROVIDER_API, ACCESS_PROVIDER_VERSION, type AccessProviderMethods } from '../../lib/access-provider/contract';
@@ -326,8 +326,20 @@ describe('the sign-in page', () => {
     expect(page(signInModeFor(false, OIDC), '')).toBeNull();
   });
 
-  it('shows an error instead of starting again when a flow it started came back without a session', () => {
-    const pending = (query: string) => providerOnlyLogin(only, new URLSearchParams(query), { attemptPending: true });
+  it('starts again when an earlier flow was left, such as for an invitation that created the account', () => {
+    for (const attempts of [1, 2]) expect(providerOnlyLogin(only, new URLSearchParams('next=%2Fapp'), { attempts })).toEqual({ kind: 'start', signUp: false });
+  });
+
+  it('shows an error instead of looping when flows it started keep coming back without a session', () => {
+    // Each start counts up, so a provider that signs in silently stops at the limit.
+    let attempts = 0, starts = 0;
+    while (starts < 10 && providerOnlyLogin(only, new URLSearchParams(), { attempts })?.kind === 'start') {
+      starts += 1;
+      attempts = signInAttempts(signInAttemptCookie(true, attempts).match(/=(\d+);/)?.[1]);
+    }
+    expect(starts).toBe(SIGN_IN_ATTEMPT_LIMIT);
+    for (const value of [undefined, '', '0', '-1', '12', 'x']) expect(signInAttempts(value)).toBe(0);
+    const pending = (query: string) => providerOnlyLogin(only, new URLSearchParams(query), { attempts: SIGN_IN_ATTEMPT_LIMIT });
     expect(pending('next=%2Fapp')).toEqual({ kind: 'error', message: expect.stringContaining('did not complete'), action: 'Try again' });
     expect(pending('mode=signup')).toMatchObject({ kind: 'error' });
     // A provider error wins; signing out is no failed attempt.

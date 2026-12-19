@@ -108,16 +108,25 @@ export function loginPath(params: Record<string, string>, next: string | null): 
 }
 
 /**
- * Set when /login sends the browser to the provider, sent back only to /login, for a minute. Reaching /login
- * again without a session while it is set means the sign-in completed at the provider but did not hold here
- * (for example a cookie the browser refused); /login then shows an error instead of starting again, so a
- * provider that signs in silently cannot loop the browser.
+ * How many times in a row /login has sent the browser to the provider, sent back only to /login, for a minute
+ * after the last time. At SIGN_IN_ATTEMPT_LIMIT without a session, /login shows an error instead of starting
+ * again: the sign-in completes at the provider but does not hold here (for example a cookie the browser
+ * refused), and a provider that signs in silently would loop the browser. Fewer are ordinary: someone who left
+ * the provider's page and came back another way, such as from an invitation after creating their account there,
+ * or who followed a link twice.
  */
 export const SIGN_IN_ATTEMPT_COOKIE = 'typeroll_sign_in_attempt';
+export const SIGN_IN_ATTEMPT_LIMIT = 3;
 export const SIGN_IN_NOT_COMPLETED = 'sign_in_not_completed';
 
-export function signInAttemptCookie(secure: boolean): string {
-  return `${SIGN_IN_ATTEMPT_COOKIE}=1; Path=/login; Max-Age=60; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`;
+/** The number in the cookie; anything else counts as none. */
+export function signInAttempts(value: string | undefined): number {
+  return value && /^[1-9]$/.test(value) ? Number(value) : 0;
+}
+
+/** The cookie for the attempt after `attempts` earlier ones. */
+export function signInAttemptCookie(secure: boolean, attempts = 0): string {
+  return `${SIGN_IN_ATTEMPT_COOKIE}=${Math.min(attempts + 1, SIGN_IN_ATTEMPT_LIMIT)}; Path=/login; Max-Age=60; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`;
 }
 
 /** What /login does for someone who is not signed in, when sign-in is not standard. */
@@ -136,12 +145,12 @@ export type ProviderOnlyLogin =
 
 /**
  * The /login decision for `mode` and the page's query; null in standard mode (the sign-in form).
- * `attemptPending`: the SIGN_IN_ATTEMPT_COOKIE came back, so a flow just started here did not end signed in.
+ * `attempts`: how many flows just started here did not end signed in (SIGN_IN_ATTEMPT_COOKIE).
  */
-export function providerOnlyLogin(mode: SignInMode, params: URLSearchParams, { attemptPending = false }: { attemptPending?: boolean } = {}): ProviderOnlyLogin | null {
+export function providerOnlyLogin(mode: SignInMode, params: URLSearchParams, { attempts = 0 }: { attempts?: number } = {}): ProviderOnlyLogin | null {
   if (mode.kind === 'standard') return null;
   if (mode.kind === 'misconfigured') return { kind: 'unavailable', message: mode.message };
-  const error = params.get('error') ?? (attemptPending && params.get('signed_out') !== '1' ? SIGN_IN_NOT_COMPLETED : null);
+  const error = params.get('error') ?? (attempts >= SIGN_IN_ATTEMPT_LIMIT && params.get('signed_out') !== '1' ? SIGN_IN_NOT_COMPLETED : null);
   if (error === ACCESS_SIGN_IN_REQUIRED) {
     return { kind: 'error', message: `You need to sign in with ${mode.name} to continue.`, action: `Continue with ${mode.name}` };
   }
