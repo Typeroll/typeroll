@@ -3,7 +3,8 @@
 // `revokeInvitation`).
 //
 // The provider keeps the only record of invitations and sends their mail;
-// Core is a second surface for it and stores nothing. Only an owner of the
+// Core is a second surface for it and stores only which content types a
+// limited role covers (lib/site-content-access.ts). Only an owner of the
 // Organization may list, invite or revoke: Core asks the provider for the
 // person's role first (again, not a kept answer, for a change) and the
 // provider decides every request once more for the acting person. Only the
@@ -13,8 +14,10 @@
 // Addresses go to the acting owner's browser and nowhere else. Nothing here
 // logs an address, a provider's message (it may quote one) or an input.
 
-import { isArchivedSite, paths, type Site } from '@typeroll/shared';
+import { MAIN_VERSION_ID, isArchivedSite, normalizeContentLimit, paths, type Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
+import { invitedContentTypes, setInvitedContentTypes } from '../site-content-access';
+import { vstore } from '../version-store';
 import type { AccessInvitation, AccessInvitationRole, AccessProviderMethods, AccessResult } from './contract';
 import { ACCESS_SIGN_IN_REQUIRED } from './errors';
 import { providerOrganization } from './external';
@@ -83,6 +86,9 @@ export async function canInvite(userId: string, orgId: string, options: { fresh?
   return !!service && (await providerOrganization(service, userId, orgId, options))?.role === 'owner';
 }
 
+/** An invitation with the content types chosen for it on the Site it is listed for. */
+export type SiteInvitation = AccessInvitation & { content_types?: string[] };
+
 /** Where an invitation leads: a Site's access group, or the Organization's default group (`group` null). */
 export interface InvitationTarget {
   orgId: string;
@@ -146,7 +152,7 @@ async function resolveTarget(userId: string, orgId: string, siteId: string | nul
 }
 
 /** The invitations of the Organization's default group, or of a Site's group. */
-export async function listInvitations(args: { userId: string; orgId: string; siteId: string | null }): Promise<{ invitations: AccessInvitation[]; truncated: boolean }> {
+export async function listInvitations(args: { userId: string; orgId: string; siteId: string | null }): Promise<{ invitations: SiteInvitation[]; truncated: boolean }> {
   const service = await authorize(args.userId, args.orgId, 'list');
   const target = await resolveTarget(args.userId, args.orgId, args.siteId, 'list');
   const value = await ask('list', service.invitations && (() => service.invitations!({
@@ -157,7 +163,13 @@ export async function listInvitations(args: { userId: string; orgId: string; sit
     const invitation = readInvitation(entry);
     return invitation && (!target.group || invitation.group_id === target.group) ? [invitation] : [];
   });
-  return { invitations, truncated: value.truncated === true };
+  const limited = new Set((await invitationRoles())?.filter(role => role.content_limited).map(role => role.id));
+  const siteId = args.siteId;
+  return {
+    invitations: siteId === null ? invitations : await Promise.all(invitations.map(async invitation => invitation.state === 'pending' && limited.has(invitation.role_id)
+      ? { ...invitation, content_types: await invitedContentTypes(args.orgId, siteId, invitation.email) ?? [] } : invitation)),
+    truncated: value.truncated === true,
+  };
 }
 
 /**
@@ -167,11 +179,15 @@ export async function listInvitations(args: { userId: string; orgId: string; sit
  */
 export async function invitePerson(args: {
   userId: string; orgId: string; siteId: string | null; expectedGroup: unknown; email: unknown; roleId: unknown; requestId: unknown;
-}): Promise<AccessInvitation> {
+  /** The content types a limited role (`content_limited`) may change on the Site. */
+  contentTypes?: unknown;
+}): Promise<SiteInvitation> {
   const service = await authorize(args.userId, args.orgId, 'invite');
   const email = typeof args.email === 'string' ? args.email.trim().toLowerCase() : '';
   if (email.length > 254 || !EMAIL.test(email)) throw new InvitationError('invalid_request', 'Enter an email address.');
-  if (!(await invitationRoles())?.some(role => role.id === args.roleId)) throw new InvitationError('invalid_request', 'Choose a role.');
+  const role = (await invitationRoles())?.find(entry => entry.id === args.roleId);
+  if (!role) throw new InvitationError('invalid_request', 'Choose a role.');
+  const contentTypes = await chosenTypes(args, role);
   if (typeof args.requestId !== 'string' || !UUID.test(args.requestId)) throw refuse('invalid_request', 'invite');
   const target = await resolveTarget(args.userId, args.orgId, args.siteId, 'invite');
   if ((args.expectedGroup ?? null) !== target.group) {
@@ -182,17 +198,32 @@ export async function invitePerson(args: {
     email, role_id: args.roleId as string, request_id: args.requestId as string,
   }))));
   if (!invitation || (target.group && invitation.group_id !== target.group)) throw malformed('invite');
-  return invitation;
+  if (!contentTypes || !args.siteId) return invitation;
+  // After the invitation: if this fails the person changes nothing yet, and a retry sends no second mail.
+  await setInvitedContentTypes({ orgId: args.orgId, siteId: args.siteId, email, contentTypes, by: args.userId });
+  return { ...invitation, content_types: contentTypes };
+}
+
+/** The content types a limited role is invited with, or null for a role that covers all content. */
+async function chosenTypes(args: { orgId: string; siteId: string | null; contentTypes?: unknown }, role: AccessInvitationRole): Promise<string[] | null> {
+  if (!role.content_limited) return null;
+  if (!args.siteId) throw new InvitationError('invalid_request', `Invite someone as ${role.name} from the Site's People page, where its content types are chosen.`);
+  const types = normalizeContentLimit(args.contentTypes);
+  if (!types?.length) throw new InvitationError('invalid_request', 'Choose at least one content type.');
+  const known = new Set(['page', ...(await vstore.contentTypes(args.orgId, args.siteId, MAIN_VERSION_ID)).map(type => type.id)]);
+  if (types.some(type => !known.has(type))) throw new InvitationError('conflict', 'The content types have changed. Reload the page and choose again.');
+  return types;
 }
 
 /** Revoke a pending invitation, at the revision the owner saw. */
-export async function revokeInvitation(args: { userId: string; orgId: string; invitationId: unknown; revision: unknown }): Promise<AccessInvitation> {
+export async function revokeInvitation(args: { userId: string; orgId: string; invitationId: unknown; revision: unknown; siteId?: string | null }): Promise<AccessInvitation> {
   const service = await authorize(args.userId, args.orgId, 'revoke');
   if (typeof args.invitationId !== 'string' || !INVITATION_ID.test(args.invitationId) || !Number.isSafeInteger(args.revision)) throw refuse('invalid_request', 'revoke');
   const invitation = readInvitation(await ask('revoke', service.revokeInvitation && (() => service.revokeInvitation!({
     organization_id: args.orgId, invitation_id: args.invitationId as string, revision: args.revision as number, acting_user_id: args.userId,
   }))));
   if (!invitation || invitation.id !== args.invitationId) throw malformed('revoke');
+  if (args.siteId && ID.test(args.siteId)) await setInvitedContentTypes({ orgId: args.orgId, siteId: args.siteId, email: invitation.email, contentTypes: null, by: args.userId });
   return invitation;
 }
 

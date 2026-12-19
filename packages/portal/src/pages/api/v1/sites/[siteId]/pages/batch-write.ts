@@ -23,6 +23,7 @@ import { ensureBlockIds, type BlockTreeWarning, type BlockType, type HeadingAnch
 import { siteBlockRegistry, treeWriteWarnings } from '../../../../../../lib/block-write-warnings';
 import { writtenValidationIssues, type WrittenValidationIssue } from '../../../../../../lib/written-validation';
 import { headingAnchorWarnings, pageDraftBody } from '../../../../../../lib/heading-anchor-warnings';
+import { CONTENT_LIMIT_CODE, contentLimitMessage, contentTypeAllowed } from '../../../../../../lib/content-limit';
 import { blockTreeInputError } from '../../../../../../lib/block-tree-input';
 
 const BATCH_MAX = 200;
@@ -95,6 +96,7 @@ export const POST: APIRoute = async ({ request, params }) => {
         if (item.patch && typeof item.patch === 'object' && 'answer_sources' in item.patch) return { page_id: pageId, ok: false, error: 'Set answer_sources on the batch entry, beside patch' };
         const existing = await measureRequestStep('read_page', () => vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, pageId));
         if (!existing) return { page_id: pageId, ok: false, error: 'not found' };
+        if (!contentTypeAllowed(ctx.contentTypes, existing.content_type)) return { page_id: pageId, ok: false, error: contentLimitMessage(ctx.contentTypes!), code: CONTENT_LIMIT_CODE };
         if (!item.patch || typeof item.patch !== 'object' || Array.isArray(item.patch)) return { page_id: pageId, ok: false, error: 'patch must be an object' };
         if (item.save !== undefined && typeof item.save !== 'boolean') return { page_id: pageId, ok: false, error: 'save must be boolean' };
         const rawPatch = item.patch as Partial<Page>;

@@ -5,6 +5,7 @@ import { TAXONOMY_EDITOR_CSS } from './taxonomy-ui';
 import { CONTENT_TYPE_ID_INPUT_PATTERN, FIELD_ID_INPUT_PATTERN, FIELD_TYPE_OPTIONS, contentTypeIdError, contentTypeIdFrom, fieldIdError, fieldIdFrom, fieldIndexOfError, suggestedRoute } from './content-type-editor-model';
 import { templateMatchesContentType, type PageTemplate, type ContentType, type FieldDefinition } from '@typeroll/shared';
 import { blocksShowingFields, canShowFieldAutomatically, fieldsMissingFromTemplate, freeIdPrefix, insertBeforePageContent, newTemplateShowingFields } from '../lib/content-type-field-display';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 export default function ContentTypeEditor({ siteId, contentType, templates: initialTemplates }: { siteId: string; contentType?: ContentType; templates: PageTemplate[] }) {
   const [type, setType] = useState<Partial<ContentType>>(contentType ?? { fields: [], route_template: '/{slug}' });
   // The saved content type and templates: what pages show now.
@@ -167,7 +168,7 @@ export default function ContentTypeEditor({ siteId, contentType, templates: init
     <button type="submit" className="btn" disabled={busy}>{busy ? 'Saving…' : 'Save content type'}</button>
     {message && <p role="status">{message}</p>}
     {contentType && contentType.id !== 'page' && <button type="button" className="btn btn--secondary" onClick={async () => {
-      if (!window.confirm('Delete this content type? Pages must be moved or deleted first.')) return;
+      if (!await confirmInPage(dangerConfirmation('Delete this content type?', 'Pages must be moved or deleted first.', 'Delete content type'))) return;
       const response = await fetch(`/api/sites/${siteId}/content-types/${contentType.id}`, { method: 'DELETE' });
       if (response.ok) window.location.href = `/app/sites/${siteId}/content-types`;
       else { const result = await response.json(); fail(result.error ?? 'Could not delete content type', null); }

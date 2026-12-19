@@ -33,9 +33,11 @@ import {
   ACCESS_PROVIDER_API, ACCESS_PROVIDER_VERSION,
   type AccessGroup, type AccessInvitationRole, type AccessMember, type AccessProviderDescription, type AccessProviderMethods, type AccessResult, type PersonAccess,
 } from './contract';
+import { contentTypesFor } from '../site-content-access';
 import { CREATE_GRANT, externalSiteGrant, internalSiteGrant, knownCapabilities } from './capabilities';
 import { AccessProviderFailure } from './errors';
 import { forgetLocalNavigation, forgetNavigation } from './navigation-store';
+import { providerOrganizationName } from './organizations';
 import type { AccessDecisions, OrganizationPerson, OrganizationSiteGrant, SiteCreationDecision } from './index';
 
 /** How long a person's access is reused. Providers may ask for at most a minute. */
@@ -53,6 +55,8 @@ export interface KnownOrganization {
   name: string;
   role: MemberRole | null;
   groups: AccessGroup[];
+  /** Where its people are managed, when the provider says (checked: `https:`). A group may name its own. */
+  manage_url?: string | null;
 }
 
 interface Known { organizations: KnownOrganization[] }
@@ -333,6 +337,22 @@ function safeManageUrl(value: unknown): string | null {
   try { return new URL(value).protocol === 'https:' ? value : null; } catch { return null; }
 }
 
+/** `manage_url` of an Organization or group as it is kept: left out unless it is an address Core may link to. */
+function manageUrlField(value: unknown): { manage_url?: string } {
+  const url = safeManageUrl(value);
+  return url ? { manage_url: url } : {};
+}
+
+/**
+ * Where the people of an Organization, or of a Site's group in it, are managed: the group's address, else the
+ * Organization's; null when the provider names neither or cannot answer (the general address applies).
+ */
+export async function organizationManageUrl(service: AccessProviderMethods, userId: string, orgId: string, site?: Pick<Site, 'access_group'> | null): Promise<string | null> {
+  const organization = await providerOrganization(service, userId, orgId).catch(() => null);
+  if (!organization) return null;
+  return safeManageUrl(site ? groupOf(organization, site)?.manage_url : null) ?? safeManageUrl(organization.manage_url);
+}
+
 /** The roles of `describe().invitations`, with only the known fields; null (not supported) when none can be read. */
 function invitationRoles(value: unknown): AccessInvitationRole[] | null {
   const given = (value as { roles?: unknown } | null | undefined)?.roles;
@@ -344,6 +364,7 @@ function invitationRoles(value: unknown): AccessInvitationRole[] | null {
     roles.push({
       id: role.id, name: role.name.trim().slice(0, 80), internal: role.internal,
       ...(typeof role.description === 'string' && role.description.trim() ? { description: role.description.trim().slice(0, 300) } : {}),
+      ...(role.content_limited === true ? { content_limited: true } : {}),
     });
   }
   return roles.length ? roles : null;
@@ -413,9 +434,10 @@ function createExternalAccess(service: AccessProviderMethods): AccessDecisions {
       const organization = await organizationOf(userId, orgId);
       const group = organization ? groupOf(organization, site) : null;
       if (!organization || !group?.internal) return null;
-      const grant = internalSiteGrant(group.capabilities);
-      if (!grant) return null;
-      return { ...grant, ...(organization.role ? { role: organization.role } : {}) } satisfies OrganizationSiteGrant;
+      const found = internalSiteGrant(group.capabilities);
+      if (!found) return null;
+      const { content_limited, ...grant } = found;
+      return { ...grant, ...(content_limited ? { content_types: await contentTypesFor(orgId, site.id, userId) ?? [] } : {}), ...(organization.role ? { role: organization.role } : {}) } satisfies OrganizationSiteGrant;
     },
     visibleOrganizationSites: async (userId, orgId, sites) => {
       const organization = await organizationOf(userId, orgId);
@@ -440,6 +462,7 @@ function createExternalAccess(service: AccessProviderMethods): AccessDecisions {
           if (membership) out.push(membership);
         }
       });
+      for (const { grant, ownerOrgId, siteId } of out) if (grant.content_types) grant.content_types = await contentTypesFor(ownerOrgId, siteId, userId) ?? [];
       return out.sort((a, b) => (a.site.name ?? a.siteId).localeCompare(b.site.name ?? b.siteId) || a.ownerOrgId.localeCompare(b.ownerOrgId));
     },
     memberSite: async (userId, siteId, ownerOrgId) => {
@@ -451,6 +474,7 @@ function createExternalAccess(service: AccessProviderMethods): AccessDecisions {
       for (const organization of organizations) {
         const site = await getStore().getDoc<Site>(paths.site(organization.id, siteId));
         const membership = site ? externalMembership(userId, organization, { ...site, id: siteId }) : null;
+        if (membership?.grant.content_types) membership.grant.content_types = await contentTypesFor(organization.id, siteId, userId) ?? [];
         if (membership) return membership;
       }
       return null;
@@ -568,7 +592,8 @@ function externalMembership(userId: string, organization: KnownOrganization, sit
       id: userId, user_id: userId, site_id: site.id, owner_org_id: organization.id, email: '',
       role: grant.role, capabilities: grant.capabilities, added_at: '', added_by: 'access_provider', schema_version: 1,
     },
-    grant: { role: grant.role, capabilities: grant.capabilities },
+    // Limited: the caller fills in which types, from the Site (contentTypesFor).
+    grant: { role: grant.role, capabilities: grant.capabilities, ...(grant.content_limited ? { content_types: [] } : {}) },
     permission: grant.permission,
     design: grant.design,
   };
@@ -622,16 +647,34 @@ async function knownOrganizations(access: PersonAccess): Promise<KnownOrganizati
         .filter(capability => internal || (capability !== CREATE_GRANT && capability !== 'typeroll.site.admin'));
       const isDefault: boolean = group.default === true && !hasDefault;
       hasDefault ||= isDefault;
-      groups.push({ id: group.id, name: typeof group.name === 'string' ? group.name : group.id, default: isDefault, internal, capabilities });
+      groups.push({ id: group.id, name: typeof group.name === 'string' ? group.name : group.id, default: isDefault, internal, capabilities, ...manageUrlField(group.manage_url) });
     }
     candidates.push({
       id: entry.id,
       name: typeof entry.name === 'string' && entry.name ? entry.name : entry.id,
       role: isOrganizationRole(entry.role) ? entry.role : null,
       groups,
+      ...manageUrlField(entry.manage_url),
     });
   }
   // Only Organizations that exist here: the provider may know Organizations that never used this deployment.
   const existing = await Promise.all(candidates.map(candidate => getStore().getDoc<Organization>(paths.org(candidate.id))));
+  await Promise.all(candidates.map((candidate, index) => followName(candidate, existing[index] ?? null)));
   return candidates.filter((_, index) => existing[index] !== null);
+}
+
+/**
+ * The stored Organization takes the provider's name for it. Pages show the provider's; mail, the API and site
+ * transfers read the stored one. Nothing else of the Organization changes. A name Core cannot store is left, and
+ * a failure only costs the rename until the next answer.
+ */
+async function followName(candidate: KnownOrganization, stored: Organization | null): Promise<void> {
+  const name = providerOrganizationName(candidate.name);
+  if (!stored || !name || name === candidate.id || name === stored.name) return;
+  try {
+    await getStore().updateDoc(paths.org(candidate.id), { name });
+    console.info(JSON.stringify({ event: 'access_provider_organization_renamed', organization_id: candidate.id }));
+  } catch (error) {
+    console.warn(JSON.stringify({ event: 'access_provider_organization_rename_failed', organization_id: candidate.id, error: error instanceof Error ? error.message.slice(0, 200) : 'unknown' }));
+  }
 }

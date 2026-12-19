@@ -3,7 +3,6 @@ import { gotoReady } from './helpers/ready';
 import { DEFAULT_MAIN, e2eStore, PORTAL_ORIGIN } from './helpers/store';
 
 test('metadata edits share a draft request and Save refreshes the canvas once', async ({ page }) => {
-  page.on('dialog', dialog => dialog.accept());
   const id = 'preview-efficiency', doc = `${DEFAULT_MAIN}/pages/${id}`, wc = `/api/sites/default/working-copy/page/${id}`;
   await e2eStore.set(doc, { id, title: 'Preview efficiency', slug: id, path: `/${id}/`, status: 'draft', content_mode: 'blocks', blocks: [{ id: 'copy', type: 'core/prose', data: { html: '<p>Visible content.</p>' } }] });
   let drafts = 0, previews = 0;
@@ -36,7 +35,6 @@ test('metadata edits share a draft request and Save refreshes the canvas once', 
 });
 
 test('HTML metadata autosave sends one changed field and Save does not resend the body', async ({ page }) => {
-  page.on('dialog', dialog => dialog.accept());
   const id = 'html-preview-efficiency', doc = `${DEFAULT_MAIN}/pages/${id}`, wc = `/api/sites/default/working-copy/page/${id}`;
   const body = '<p>Keep this HTML body.</p>';
   await e2eStore.set(doc, { id, title: 'HTML efficiency', slug: id, path: `/${id}/`, status: 'draft', content_mode: 'html', html_content: body });

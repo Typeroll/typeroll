@@ -28,11 +28,11 @@ beforeEach(() => {
   root = createRoot(container);
   jobs = []; deploys = []; ready = true;
   deployAnswer = () => reply(200, { jobId: 'job' });
-  // The in-page confirmation (publishConfirmation.ts) is answered as soon as it opens.
+  // The in-page confirmation (lib/confirm-dialog.ts) is answered as soon as it opens.
   answer = true; asked = [];
   vi.stubGlobal('confirm', vi.fn(() => { throw new Error('the native confirm() is not used'); }));
   observer = new MutationObserver(() => {
-    for (const dialog of document.querySelectorAll<HTMLDialogElement>('dialog[data-publish-confirmation]')) {
+    for (const dialog of document.querySelectorAll<HTMLDialogElement>('dialog[data-confirmation]')) {
       if (dialog.dataset.answered) continue;
       dialog.dataset.answered = '1';
       asked.push(dialog.querySelector('h2')!.textContent!);

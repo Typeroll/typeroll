@@ -9,7 +9,6 @@ import type { APIContext, MiddlewareHandler, MiddlewareNext } from 'astro';
 import { MAIN_VERSION_ID } from '@typeroll/shared';
 import { enforceCsrf } from './lib/csrf';
 import { getSessionIdentity } from './lib/auth';
-import { signInMode } from './lib/identity/portal-auth';
 import { safeReturnPath } from './lib/return-path';
 import { hasSiteMemberships } from './lib/site-member-access';
 import { isSiteMemberAppPath } from './lib/site-member-surface';
@@ -168,9 +167,9 @@ const handleRequest = (async (context, next) => {
     if (identity && !identity.emailVerified) {
       return context.redirect(pathname === '/app' || pathname === '/' ? '/verify-email' : `/verify-email?next=${encodeURIComponent(context.url.pathname + context.url.search)}`);
     }
-    // Provider-only sign-in (lib/identity/provider-only.ts): a signed-out visit to an application page
-    // goes to /login, which continues to the provider, and comes back to the same page afterwards.
-    if (!identity && ['GET', 'HEAD'].includes(context.request.method) && (pathname === '/app' || pathname.startsWith('/app/')) && signInMode().kind === 'provider_only') {
+    // A signed-out visit to an application page goes to /login and comes back to the same page afterwards.
+    // With provider-only sign-in /login continues straight to the provider.
+    if (!identity && ['GET', 'HEAD'].includes(context.request.method) && (pathname === '/app' || pathname.startsWith('/app/'))) {
       const next = safeReturnPath(pathname + context.url.search);
       return context.redirect(next && next !== '/app' ? `/login?next=${encodeURIComponent(next)}` : '/login');
     }

@@ -100,3 +100,26 @@ describe('capabilities', () => {
     expect(toolAllowed('set_form_submission_spam', effectFor('set_form_submission_spam'), 'admin', false, ['forms'])).toBe(true);
   });
 });
+
+describe('content type limits', () => {
+  it('are listed, chosen and passed with an invitation, for administrators only', async () => {
+    const calls: Array<{ method: string; path: string; body: unknown }> = [];
+    const client = new TyperollClient({
+      baseUrl: 'https://example.test', apiKey: 'typeroll_live_aaaa_bbbb',
+      fetchImpl: async (input, init) => {
+        calls.push({ method: init?.method ?? 'GET', path: new URL(String(input)).pathname, body: typeof init?.body === 'string' ? JSON.parse(init.body) : null });
+        return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
+      },
+    });
+    const run = (name: string, args: object) => accessTools.find(tool => tool.name === name)!.handler(args as never, { client, siteId: 'shop' });
+    await run('list_site_content_access', {});
+    await run('set_site_content_access', { user_id: 'person', content_types: ['news'] });
+    await run('invite_site_member', { email: 'a@example.test', role: 'editor', content_types: ['news'] });
+    expect(calls).toEqual([
+      { method: 'GET', path: '/api/v1/sites/shop/content-access', body: null },
+      { method: 'PUT', path: '/api/v1/sites/shop/content-access/person', body: { content_types: ['news'] } },
+      { method: 'POST', path: '/api/v1/sites/shop/members/invites', body: { email: 'a@example.test', role: 'editor', content_types: ['news'] } },
+    ]);
+    for (const name of ['list_site_content_access', 'set_site_content_access']) expect(effectFor(name)).toBe('admin');
+  });
+});

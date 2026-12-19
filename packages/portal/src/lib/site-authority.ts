@@ -30,7 +30,11 @@ import { externalAccessActive } from './access-provider';
 /** How a caller reached a site. */
 export type SiteAccessKind = 'organization' | 'share' | 'site_member' | 'key' | 'extension';
 
-export interface SiteMemberGrant { role: SiteRole; capabilities: SiteCapability[] }
+export interface SiteMemberGrant {
+  role: SiteRole; capabilities: SiteCapability[];
+  /** An editor who changes only these content types (lib/content-limit.ts). */
+  content_types?: string[];
+}
 
 export interface SiteAuthority {
   access: SiteAccessKind;
@@ -38,13 +42,32 @@ export interface SiteAuthority {
   site_member?: SiteMemberGrant | null;
   /** Granted by an external access provider (lib/access-provider): exactly these, whatever the permission. */
   granted_capabilities?: SiteCapability[] | null;
+  /** Set when the caller changes only these content types (lib/content-limit.ts). */
+  content_types?: readonly string[] | null;
 }
 
 const ALL: ReadonlySet<SiteCapability> = new Set(SITE_CAPABILITIES);
 const FORMS_ONLY: ReadonlySet<SiteCapability> = new Set(['forms']);
 
-/** The capabilities a caller holds on the site. */
+/**
+ * The capabilities a caller holds on the site. A person limited to some
+ * content types never holds `publish` here: what publishes everything that is
+ * saved stays closed to them, and only a deploy asks canPublishWithinLimit.
+ */
 export function siteCapabilities(authority: SiteAuthority): ReadonlySet<SiteCapability> {
+  const granted = grantedCapabilities(authority);
+  return authority.content_types && granted.has('publish') ? new Set([...granted].filter(capability => capability !== 'publish')) : granted;
+}
+
+/**
+ * A limited person who was given `publish`: they may publish while every
+ * saved change is in their content types (lib/publishing/content-limit.ts).
+ */
+export function canPublishWithinLimit(authority: SiteAuthority): boolean {
+  return !!authority.content_types?.length && grantedCapabilities(authority).has('publish');
+}
+
+function grantedCapabilities(authority: SiteAuthority): ReadonlySet<SiteCapability> {
   if (authority.access === 'site_member') return new Set(authority.site_member?.capabilities ?? []);
   if (authority.granted_capabilities) return new Set(authority.granted_capabilities);
   if (authority.permission === 'admin') return ALL;
@@ -145,7 +168,7 @@ export function apiPublishRequired(ctx: ApiContext, message: string): Response |
 }
 
 /** The SiteAuthority of an API caller. */
-export function apiSiteAuthority(ctx: Pick<ApiContext, 'access' | 'permission' | 'siteMember' | 'extensionIdentity' | 'grantedCapabilities'>): SiteAuthority {
+export function apiSiteAuthority(ctx: Pick<ApiContext, 'access' | 'permission' | 'siteMember' | 'extensionIdentity' | 'grantedCapabilities' | 'contentTypes'>): SiteAuthority {
   const access: SiteAccessKind = ctx.extensionIdentity ? 'extension' : ctx.access ?? 'key';
   // An installation granted while an access provider decided never uses a capability its granter lacked
   // (lib/extensions/scope-capabilities.ts); one granted before keeps what its permission gives.
@@ -153,7 +176,7 @@ export function apiSiteAuthority(ctx: Pick<ApiContext, 'access' | 'permission' |
   const granted = installer
     ? [...siteCapabilities({ access, permission: ctx.permission })].filter(capability => installer.includes(capability))
     : ctx.grantedCapabilities ?? null;
-  return { access, permission: ctx.permission, site_member: ctx.siteMember ?? null, granted_capabilities: granted };
+  return { access, permission: ctx.permission, site_member: ctx.siteMember ?? null, granted_capabilities: granted, content_types: ctx.contentTypes ?? null };
 }
 
 /**

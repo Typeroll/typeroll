@@ -1,6 +1,7 @@
 import PublishingDomainOnboarding from './PublishingDomainOnboarding';
 import { useEffect, useState } from 'react';
 import { withoutToolReferences as forPeople } from '../lib/publishing/customer-messages';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 type Guide = { previous_hosts?: Array<{ host: string; target_host: string; mode: 'redirect' | 'noindex'; status: string; message: string; issue?: { code: string; remedy: string } | null }>; title: string; revision: string; state: string; current_phase: string; traffic_live: boolean; next_action: string; can_prepare?: boolean; published_main?: boolean; elapsed_seconds?: number | null; candidate?: { id: string }; cutover?: { state: string; errors: string[] } | null; checks: Array<{ id: string; status: string; message: string; details?: { status?: string } }>;
   preparation?: { validation_blocker?: { resolution: string } }; switch_summary: { interruption: string; rollback: string; validation_timeout_minutes: number; previous_host?: { message: string } | null }; };
@@ -57,7 +58,7 @@ export default function PublishingDomainGuide({ siteId, canPublish = true }: { s
       const check = await post({ dry_run: true });
       const host = check.evidence?.website_hosts[0];
       if (!host || !check.would_release?.length) { setNotice(check.message); return; }
-      if (!window.confirm(`Release ${check.would_release.join(', ')} from this site? Typeroll checked that this site no longer serves ${host}. The site's domain settings are cleared and it publishes at its generated address again. Nothing is changed at Cloudflare.`)) return;
+      if (!await confirmInPage(dangerConfirmation(`Release ${check.would_release.join(', ')} from this site?`, `Typeroll checked that this site no longer serves ${host}. The site's domain settings are cleared and it publishes at its generated address again. Nothing is changed at Cloudflare.`, 'Release domain'))) return;
       const done = await post({ confirm_website_host: host });
       window.dispatchEvent(new Event('typeroll:site-domains-changed'));
       await load(); setNotice(done.message);
@@ -91,14 +92,14 @@ export default function PublishingDomainGuide({ siteId, canPublish = true }: { s
         <p>{guide.checks.find(check => check.id === 'candidate_noindex')?.message ?? 'This site tells search engines not to index it.'}</p>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '.75rem' }}>
           <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void action('prepare', { confirm_disable_noindex: true })}>Turn off noindex and publish for the new domain</button>
-          <button type="button" className="btn" disabled={busy} onClick={() => { if (window.confirm('Keep the site hidden from search engines on the new domain? You can turn indexing on later in Site settings and publish again.')) void action('prepare', { allow_noindex_launch: true }); }}>Keep it hidden on purpose</button>
+          <button type="button" className="btn" disabled={busy} onClick={async () => { if (await confirmInPage({ title: 'Keep the site hidden from search engines on the new domain?', body: ['The site is published for the new domain. You can turn indexing on later in Site settings and publish again.'], confirmLabel: 'Keep it hidden and publish' })) void action('prepare', { allow_noindex_launch: true }); }}>Keep it hidden on purpose</button>
         </div>
       </div>}
       {guide?.next_action === 'retry_validation' && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void action('retry_validation')}>Retry validation</button>}
       {canRelease && <button type="button" className="btn" disabled={busy} onClick={() => void releaseDomain()}>Release this domain</button>}
       {guide?.next_action === 'repair_previous_host_redirects' && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void action('repair_previous_host_redirects')}>Repair address redirects</button>}
       {canPublish && guide?.next_action === 'approve' && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => setReview(true)}>Review traffic switch</button>}
-      {canPublish && guide?.cutover && guide.cutover.state !== 'rolled_back' && <button type="button" className="btn" disabled={busy} onClick={() => { if (window.confirm('Restore the DNS records saved before this traffic switch? Later external edits will be reported instead of overwritten.')) void action('rollback'); }}>Restore previous traffic</button>}
+      {canPublish && guide?.cutover && guide.cutover.state !== 'rolled_back' && <button type="button" className="btn" disabled={busy} onClick={async () => { if (await confirmInPage(dangerConfirmation('Restore previous traffic?', 'The DNS records saved before this traffic switch are restored. Later external edits will be reported instead of overwritten.', 'Restore previous traffic'))) void action('rollback'); }}>Restore previous traffic</button>}
     </div>
     {!canPublish && guide && (['prepare', 'refresh', 'resolve_noindex', 'approve'].includes(guide.next_action) || (guide.cutover && guide.cutover.state !== 'rolled_back')) && <p className="muted" role="note">{DOMAIN_NO_PUBLISH_TEXT}</p>}
     {canPublish && review && guide && <div className="stack" role="region" aria-label="Review traffic switch">

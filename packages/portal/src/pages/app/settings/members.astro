@@ -24,7 +24,7 @@ const membership = await organizationMembership(session.userId, orgId);
 const canManage = roleCanManageOrganization(membership?.role);
 const managed = externalAccessActive();
 if (managed) Astro.response.headers.set('Cache-Control', 'no-store');
-const [provider, people] = managed ? await Promise.all([accessProviderDescription(), managedOrganizationMembers(orgId, session.userId)]) : [null, null];
+const [provider, people] = managed ? await Promise.all([accessProviderDescription({ userId: session.userId, orgId }), managedOrganizationMembers(orgId, session.userId)]) : [null, null];
 const roles = managed ? await invitationRoles() : null;
 const invite = roles && membership?.role === 'owner' ? await invitationReach(session.userId, orgId, null) : null;
 ---

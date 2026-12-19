@@ -231,6 +231,16 @@
 
 /* Composed block types: placed as one block, edited through their fields. */
 .block-composed-note { font-size: .8rem; line-height: 1.5; color: #d4d4d8; background: #18181b; border: 1px solid #3a3a42; border-radius: 6px; padding: 8px 10px; margin: 0 0 1rem; }
+/* URL values an Extension block reads, set by hand for the preview (ExtensionPreviewContext.tsx). */
+.extension-preview-context { margin: 0 0 1rem; padding: 8px 10px; border: 1px solid #3a3a42; border-radius: 6px; background: #18181b; color: #d4d4d8; font-size: .8rem; }
+.extension-preview-context summary { cursor: pointer; font-weight: 600; }
+.extension-preview-context label { display: block; margin: .6rem 0 .3rem; }
+.extension-preview-context textarea { width: 100%; box-sizing: border-box; padding: .5rem; border: 1px solid #3a3a42; border-radius: 6px; background: #1f1f23; color: #fafafa; font-family: var(--font-mono, ui-monospace, monospace); font-size: 1rem; resize: vertical; }
+.extension-preview-context textarea[aria-invalid="true"] { border-color: #f87171; }
+.extension-preview-context p { margin: .35rem 0 .6rem; line-height: 1.5; }
+.extension-preview-context .extension-preview-context__error { color: #fca5a5; }
+.extension-preview-context button { padding: .4rem .75rem; border: 1px solid #3a3a42; border-radius: 6px; background: #1f1f23; color: #fafafa; font: inherit; cursor: pointer; margin-right: .5rem; }
+@media (pointer: coarse), (max-width: 1000px) { .extension-preview-context summary { min-height: 44px; align-content: center; } .extension-preview-context button { min-height: 44px; } }
 .block-composed-note a, .block-type-description a { color: #a5b4fc; }
 .block-type-description { font-size: .8rem; color: #d4d4d8; margin: -.5rem 0 1rem; }
 

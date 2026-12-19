@@ -6,6 +6,8 @@
 // the answer in the page; a form post without the script (a tap before the
 // script loaded) is redirected back to the settings page by the route.
 
+import { confirmInPage } from './confirm-dialog';
+
 export type LifecycleAction = 'archive' | 'restore';
 
 /** The `lifecycle` query value the settings page turns into a notice. */
@@ -64,7 +66,7 @@ export function initializeSiteLifecycleForms(root: ParentNode = document): void 
       status.toggleAttribute('data-error', error);
     };
     const confirmArchive = (): Promise<boolean> => new Promise(resolve => {
-      if (!dialog || typeof dialog.showModal !== 'function') { resolve(window.confirm(form.dataset.confirmText ?? 'Archive this site?')); return; }
+      if (!dialog || typeof dialog.showModal !== 'function') { resolve(confirmInPage({ title: 'Archive this site?', body: [form.dataset.confirmText ?? 'It is hidden from the dashboard and refuses changes and publications until you restore it.'], confirmLabel: 'Archive site', danger: true }, button)); return; }
       dialog.returnValue = '';
       dialog.addEventListener('close', () => resolve(dialog.returnValue === 'confirm'), { once: true });
       dialog.showModal();

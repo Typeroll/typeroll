@@ -1,3 +1,4 @@
+import { askInPage, confirmInPage, dangerConfirmation } from './confirm-dialog';
 // Site transfers in the portal (browser side).
 //
 // Site settings › Advanced › Transfer this site: the owner enters the
@@ -228,21 +229,25 @@ export function initializeSiteTransfers(root: ParentNode = document): void {
           const group = row.querySelector<HTMLSelectElement>('[data-transfer-group]')?.value;
           if (siteId) body.new_site_id = siteId;
           if (group) body.hosting_group_id = group;
-          if (!window.confirm('Accept the transfer and move the site into this Organization? The site is frozen while it moves; Typeroll continues by itself, and form posts are kept and delivered afterwards. Either side can cancel until your copy has been verified.')) return;
+          if (!await confirmInPage({ title: 'Accept the transfer and move the site into this Organization?', body: ['The site is frozen while it moves. Typeroll continues by itself, and form posts are kept and delivered afterwards. Either side can cancel until your copy has been verified.'], confirmLabel: 'Accept and move the site' }, button)) return;
         }
         if (action === 'confirm_domain_moved') {
           const domain = row.dataset.transferDomain ?? '';
           const hosts = row.dataset.transferHosts || domain;
-          if (!window.confirm(`Confirm that ${hosts} no longer point at this Organization's deployment? Typeroll checks this live. The Pages project, repository and public files are then removed once the receiver has published the site.`)) return;
+          if (!await confirmInPage(dangerConfirmation(`Confirm that ${hosts} no longer point at this Organization's deployment?`, 'Typeroll checks this live. The Pages project, repository and public files are then removed once the receiver has published the site.', 'Confirm the domain moved'), button)) return;
           body.confirm = true;
           body.domain = domain;
         }
         if (action === 'decline' || action === 'cancel') {
           const moving = row.dataset.transferStatus === 'executing';
-          const reason = window.prompt(action === 'decline' ? 'Decline the transfer. Reason for the sender (optional):'
-            : moving ? 'Cancel the transfer? The receiver\'s copy is removed and the site stays here, unfrozen. Reason (optional):' : 'Cancel the transfer. Reason (optional):');
-          if (reason === null) return;
-          if (reason.trim()) body.reason = reason.trim();
+          const answer = await askInPage(action === 'decline'
+            ? { ...dangerConfirmation('Decline the transfer?', 'The site stays with the sending Organization.', 'Decline transfer'), field: { label: 'Reason for the sender (optional)', maxLength: 500 } }
+            : {
+              ...dangerConfirmation('Cancel the transfer?', moving ? 'The receiver\'s copy is removed and the site stays here, unfrozen.' : 'The site stays where it is.', 'Cancel transfer'),
+              cancelLabel: 'Keep the transfer', field: { label: 'Reason (optional)', maxLength: 500 },
+            }, button);
+          if (!answer) return;
+          if (answer.text) body.reason = answer.text;
         }
         for (const other of row.querySelectorAll<HTMLButtonElement>('[data-transfer-action]')) other.disabled = true;
         say(action === 'cancel' && row.dataset.transferStatus === 'executing' ? 'Cancelling…'

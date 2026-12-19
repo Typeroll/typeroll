@@ -121,7 +121,7 @@ test('the phone drawer closes with its Close button and keeps Sign out apart at 
   const signOut = page.getByRole('button', { name: 'Sign out', exact: true });
   await expect(signOut).toBeInViewport();
   await expect(page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Sign out' })).toHaveCount(0);
-  const account = (await page.getByRole('link', { name: 'Account settings' }).boundingBox())!;
+  const account = (await page.getByRole('link', { name: 'Your account', exact: true }).boundingBox())!;
   const signOutBox = (await signOut.boundingBox())!;
   expect(signOutBox.y).toBeGreaterThan(account.y);
   await page.screenshot({ path: info.outputPath('drawer.png') });

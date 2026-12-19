@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import BuildAgents from '../../components/BuildAgents';
 import DeployHistory from '../../components/DeployHistory';
 import PublishingBuilds from '../../components/PublishingBuilds';
+import { answerQuestion, openQuestion } from '../helpers/confirm-dialog';
 let root: Root;
 afterEach(async () => { if (root) await act(async () => root.unmount()); document.body.innerHTML = ''; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -90,15 +91,14 @@ it('revokes an agent after confirmation and reloads the list', async () => {
     remove: () => { revoked = true; return Response.json({ revoked: true }); },
   });
   vi.stubGlobal('fetch', request);
-  const confirm = vi.fn(() => false);
-  vi.stubGlobal('confirm', confirm);
   const container = await mount();
   await act(async () => { button(container, 'Revoke').click(); });
-  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Studio Mac'));
+  expect(openQuestion()!.textContent).toContain('Studio Mac');
+  await act(async () => answerQuestion(false));
   expect(request.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
 
-  confirm.mockReturnValue(true);
   await act(async () => { button(container, 'Revoke').click(); });
+  await act(async () => answerQuestion(true));
   expect(request).toHaveBeenCalledWith(`/api/orgs/publishing/build-agents/ba${'a'.repeat(24)}`, expect.objectContaining({ method: 'DELETE' }));
   expect(container.querySelector('[role="status"]')?.textContent).toBe('Build agent “Studio Mac” revoked.');
   expect(container.querySelector('[aria-label="Build agents"]')).toBeNull();
@@ -107,9 +107,9 @@ it('revokes an agent after confirmation and reloads the list', async () => {
 
 it('shows a failed revocation as an alert', async () => {
   vi.stubGlobal('fetch', route({ agents: () => ({ agents: [AGENTS[0]] }), remove: () => Response.json({ error: 'Only Organization owners and admins can revoke build agents.' }, { status: 403 }) }));
-  vi.stubGlobal('confirm', vi.fn(() => true));
   const container = await mount();
   await act(async () => { button(container, 'Revoke').click(); });
+  await act(async () => answerQuestion(true));
   expect(container.querySelector('[role="alert"]')?.textContent).toBe('Only Organization owners and admins can revoke build agents.');
   expect(container.querySelector('section')?.dataset.state).toBe('error');
 });
@@ -263,13 +263,12 @@ it('deactivates a computer after asking, and activates it again', async () => {
   let deactivated = false;
   vi.stubGlobal('fetch', route({ agents: () => ({ agents: [agent(deactivated ? { status: 'deactivated', deactivated_at: new Date().toISOString(), current_work: [] } : {})], local_builds: { enabled: true, sites: 'all', fallback_ms: 60000 }, online_window_ms: 30000 }),
     active: body => { bodies.push(body); deactivated = body.active === false; return Response.json({ agent: {} }); } }));
-  const confirm = vi.fn(() => false);
-  vi.stubGlobal('confirm', confirm); window.confirm = confirm;
   const container = await mount();
   await act(async () => { button(container, 'Deactivate').click(); });
+  await act(async () => answerQuestion(false));
   expect(bodies).toEqual([]);
-  confirm.mockReturnValue(true);
   await act(async () => { button(container, 'Deactivate').click(); });
+  await act(async () => answerQuestion(true));
   expect(bodies).toEqual([{ active: false }]);
   expect(container.querySelector('.build-agents__badge')?.textContent).toBe('Deactivated');
   expect(container.querySelector('.publishing-card__status')?.textContent).toContain('0 of 1 build agent online');

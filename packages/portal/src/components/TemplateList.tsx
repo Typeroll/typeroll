@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { announceSaved } from './saved-notice';
 import type { PageTemplate } from '@typeroll/shared';
 import { Plus, FileSymlink, Trash2 } from 'lucide-react';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 export default function TemplateList({ siteId }: { siteId: string }) {
   const [templates, setTemplates] = useState<PageTemplate[]>([]);
@@ -50,7 +51,7 @@ export default function TemplateList({ siteId }: { siteId: string }) {
   }
 
   async function remove(id: string): Promise<void> {
-    if (!confirm(`Delete the template "${id}"? Choose another template for any pages or content types using it first.`)) return;
+    if (!await confirmInPage(dangerConfirmation(`Delete the template “${id}”?`, 'Choose another template for any pages or content types using it first.', 'Delete template'))) return;
     const res = await fetch(`/api/sites/${siteId}/templates?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
     if (res.ok) { await refresh(); announceSaved({ action: 'deleted' }); }
     else { const body = await res.json(); setError(body.error ?? "Could not delete template"); }

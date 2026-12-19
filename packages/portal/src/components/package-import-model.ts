@@ -8,6 +8,7 @@ import {
   type PackageDesignMode, type PackageSignatureStatus, type PlannedAction, type SitePackageKind,
 } from '@typeroll/shared';
 import { formatBytes } from './font-library-model';
+import { confirmInPage, type ConfirmationText } from '../lib/confirm-dialog';
 
 export { formatBytes };
 
@@ -140,9 +141,15 @@ const SCRIPT_SECTION_LABELS: Record<PackageScriptEntry['section'], string> = {
 };
 
 /** "Block type countdown: its script (1.2 KB)", "Block template hero: JavaScript of a core/embed block (40 B)". */
-export function scriptsConfirmText(scripts: readonly PackageScriptEntry[]): string {
+export function scriptsConfirmation(scripts: readonly PackageScriptEntry[]): ConfirmationText {
   const lines = scriptLines({ scripts: [...scripts] });
-  return `This adds JavaScript that runs in your visitors’ browsers:\n\n${lines.slice(0, 10).map(line => `• ${line}`).join('\n')}${lines.length > 10 ? `\n…and ${lines.length - 10} more` : ''}\n\nAllow it only if you trust where it came from. Allow and continue?`;
+  return {
+    title: 'Add JavaScript to the site?',
+    body: ['This adds JavaScript that runs in your visitors’ browsers. Allow it only if you trust where it came from.'],
+    items: [...lines.slice(0, 10), ...(lines.length > 10 ? [`…and ${lines.length - 10} more`] : [])],
+    confirmLabel: 'Allow and continue',
+    live: true,
+  };
 }
 
 /** The scripts of a package_scripts_confirmation_required refusal, or null for any other answer. */
@@ -160,7 +167,7 @@ export function scriptsRefusal(body: unknown): PackageScriptEntry[] | null {
  */
 export async function postWithScriptConsent(url: string, body: Record<string, unknown>, options: {
   fetchImpl?: typeof fetch;
-  confirm?: (text: string) => boolean;
+  confirm?: (question: ConfirmationText) => boolean | Promise<boolean>;
 } = {}): Promise<{ response: Response; body: unknown }> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const send = async (payload: Record<string, unknown>) => {
@@ -170,8 +177,7 @@ export async function postWithScriptConsent(url: string, body: Record<string, un
   const first = await send(body);
   const scripts = first.response.ok ? null : scriptsRefusal(first.body);
   if (!scripts) return first;
-  const ask = options.confirm ?? ((text: string) => typeof window !== 'undefined' && window.confirm(text));
-  if (!ask(scriptsConfirmText(scripts))) return first;
+  if (!await (options.confirm ?? confirmInPage)(scriptsConfirmation(scripts))) return first;
   return send({ ...body, allow_scripts: true });
 }
 

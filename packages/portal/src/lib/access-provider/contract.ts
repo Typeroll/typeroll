@@ -47,6 +47,12 @@
 // decides every request again for the acting person; Core is a second surface.
 // Without them Core shows only where people are managed (`manage_url`).
 //
+// Optional within version 1: a provider that lets an Organization or a group be
+// deleted on its side can ask Core first which Sites it still has, over HTTP
+// with a request signed by the sign-in provider's keys
+// (./organization-sites.ts). Core finds its own Organization for the
+// provider's through `organizationFor`.
+//
 // Every value crossing the binding is plain data. Every method answers with
 // an envelope instead of throwing, because Workers RPC keeps only an error's
 // message: `{ ok: true, value }` or `{ ok: false, error }`.
@@ -75,6 +81,7 @@ export const ACCESS_PROVIDER_ENTRYPOINT = 'AccessProvider';
 export const ACCESS_CAPABILITIES = [
   'typeroll.site.read',
   'typeroll.site.write',
+  'typeroll.site.content',
   'typeroll.site.design',
   'typeroll.site.publish',
   'typeroll.site.dns',
@@ -148,11 +155,14 @@ export interface AccessGroup {
    */
   internal: boolean;
   capabilities: AccessCapability[];
+  /** Optional: where the people of this group are managed. HTTPS. Absent or null: the Organization's `manage_url`. */
+  manage_url?: string | null;
 }
 
 export interface AccessOrganization {
   /** Core's Organization id. A provider that uses other ids maps them itself. */
   id: string;
+  /** Its name at the provider. Core renames its own Organization to it (1–80 characters, no control characters). */
   name: string;
   /**
    * The person's role in the Organization itself, for Organization-wide
@@ -162,6 +172,8 @@ export interface AccessOrganization {
    */
   role: 'owner' | 'admin' | 'builder' | 'editor' | null;
   groups: AccessGroup[];
+  /** Optional: where the people of this Organization are managed. HTTPS. Absent or null: `describe().manage_url`. */
+  manage_url?: string | null;
 }
 
 export interface PersonAccess {
@@ -225,6 +237,11 @@ export interface AccessInvitationRole {
   description?: string;
   /** False: an external member (a client), limited to the Sites of the group. */
   internal: boolean;
+  /**
+   * The role grants `typeroll.site.content`: Core asks which content types the person may change. It is offered only
+   * where one Site is named.
+   */
+  content_limited?: boolean;
 }
 
 /** Which invitations to list, for an owner of the Organization. */
@@ -314,6 +331,21 @@ export interface AccessNavigation {
   fallback: AccessNavigationLink[];
 }
 
+/** Which of the provider's Organizations, by the provider's own id. */
+export interface AccessOrganizationForQuery {
+  provider_organization_id: string;
+}
+
+/** Core's Organization for it, or null when the provider has none here. */
+export interface AccessOrganizationFor {
+  organization: {
+    /** Core's Organization id, as `access` names it. */
+    id: string;
+    /** The group a Site belongs to when it names none (`AccessGroup.id`), or null when there is none. */
+    default_group_id: string | null;
+  } | null;
+}
+
 export interface AccessProviderError {
   /**
    * `sign_in_required`: the provider holds no usable credential for the
@@ -355,8 +387,10 @@ export interface AccessProviderMethods {
   invite?(input: AccessInvite): Promise<AccessResult<AccessInvitation>>;
   /** Optional: revoke a pending invitation. */
   revokeInvitation?(input: AccessInvitationRevocation): Promise<AccessResult<AccessInvitation>>;
+  /** Optional: Core's Organization for one of the provider's, so the provider can ask which Sites it has. */
+  organizationFor?(query: AccessOrganizationForQuery): Promise<AccessResult<AccessOrganizationFor>>;
 }
 
 export const ACCESS_PROVIDER_METHOD_NAMES = ['describe', 'signedIn', 'access', 'members', 'forget'] as const satisfies ReadonlyArray<keyof AccessProviderMethods>;
 /** Methods a version 1 provider may leave out. */
-export const ACCESS_PROVIDER_OPTIONAL_METHOD_NAMES = ['navigation', 'invitations', 'invite', 'revokeInvitation'] as const satisfies ReadonlyArray<keyof AccessProviderMethods>;
+export const ACCESS_PROVIDER_OPTIONAL_METHOD_NAMES = ['navigation', 'invitations', 'invite', 'revokeInvitation', 'organizationFor'] as const satisfies ReadonlyArray<keyof AccessProviderMethods>;

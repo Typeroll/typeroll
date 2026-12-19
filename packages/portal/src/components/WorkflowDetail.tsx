@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { WorkflowRecord } from '../lib/workflows/types';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 interface Props {
   siteId: string;
@@ -59,7 +60,7 @@ export default function WorkflowDetail({ siteId, workflowId, initial, stepNames 
   }
 
   async function cancel() {
-    if (!window.confirm('Cancel this workflow run? Work it has already saved stays saved.')) return;
+    if (!await confirmInPage({ ...dangerConfirmation('Cancel this workflow run?', 'Work it has already saved stays saved.', 'Cancel workflow run'), cancelLabel: 'Keep it running' })) return;
     setCancelling(true);
     setActionError(null);
     try {

@@ -2,6 +2,8 @@ import type { APIRoute } from 'astro';
 import { clearSession, revokeCurrentSession } from '../../../lib/auth';
 import { getPortalAuth, oidcSignInConfig, signInMode } from '../../../lib/identity/portal-auth';
 import { providerSignOutUrl, SIGNED_OUT_PATH } from '../../../lib/identity/oidc-logout';
+import { AFTER_SIGN_OUT_COOKIE } from '../../../lib/identity/provider-only';
+import { safeReturnPath } from '../../../lib/return-path';
 
 // Sign-out deletes this browser's session on the server, so a copy of the
 // cookie stops working as well, then deletes the cookie. Other devices and
@@ -18,7 +20,13 @@ import { providerSignOutUrl, SIGNED_OUT_PATH } from '../../../lib/identity/oidc-
 // origin check (csrf.ts) refuses a POST whose Origin is not the portal's, or
 // that has none, before this runs; SameSite=Lax session cookies are not sent
 // with a cross-site POST either.
-export const POST: APIRoute = async ({ cookies, redirect }) => {
+//
+// `next` in the form is the page to come back to, to sign in there as someone
+// else (an invitation, a connection to approve). The provider's sign-out
+// returns to one fixed address, so a short-lived cookie carries it over.
+export const POST: APIRoute = async ({ request, cookies, redirect, url }) => {
+  const form = request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded') ? await request.formData().catch(() => null) : null;
+  const next = safeReturnPath(form?.get('next'));
   let ended: Awaited<ReturnType<typeof revokeCurrentSession>> = null;
   try {
     ended = await revokeCurrentSession(cookies);
@@ -32,8 +40,12 @@ export const POST: APIRoute = async ({ cookies, redirect }) => {
     console.error('[logout] provider sign-out unavailable:', error instanceof Error ? error.message : 'unknown error');
     return null;
   });
+  const standard = signInMode().kind === 'standard';
+  if (next && (atProvider || !standard)) {
+    cookies.set(AFTER_SIGN_OUT_COOKIE, next, { path: '/login', maxAge: 15 * 60, httpOnly: true, sameSite: 'lax', secure: url.protocol === 'https:' });
+  }
   if (atProvider) return redirect(atProvider, 303);
-  return redirect(signInMode().kind === 'provider_only' ? SIGNED_OUT_PATH : '/');
+  return redirect(standard ? next ?? '/' : SIGNED_OUT_PATH, 303);
 };
 
 function readOidc() {

@@ -58,12 +58,12 @@ describe('people with an access provider', () => {
   });
 
   it('lists the people of a Site’s access group with what they may do there', async () => {
-    expect(await managedSitePeople('acme', { access_group: 'client' }, 'owner')).toEqual({ state: 'listed', people: [
+    expect(await managedSitePeople('acme', { id: 'shop', access_group: 'client' }, 'owner')).toEqual({ state: 'listed', people: [
       { id: 'client', name: 'client@example.test', email: null, access: 'Editor · Publish' },
       { id: 'owner', name: 'Olga', email: 'owner@example.test', access: 'Administrator · Publish · DNS · Form submissions' },
     ] });
     // Without capabilities in the group a person cannot open the Site.
-    expect(await managedSitePeople('acme', {}, 'owner')).toMatchObject({ people: [{ id: 'owner' }] });
+    expect(await managedSitePeople('acme', { id: 'shop' }, 'owner')).toMatchObject({ people: [{ id: 'owner' }] });
     expect(queries.at(-1)).toMatchObject({ default_group: true });
   });
 
@@ -75,7 +75,7 @@ describe('people with an access provider', () => {
   });
 
   it('names nobody to others, and does not ask the provider', async () => {
-    for (const result of await Promise.all([managedOrganizationMembers('acme', 'editor'), managedSitePeople('acme', {}, 'editor'), managedSiteAccess('acme', 'editor')])) {
+    for (const result of await Promise.all([managedOrganizationMembers('acme', 'editor'), managedSitePeople('acme', { id: 'shop' }, 'editor'), managedSiteAccess('acme', 'editor')])) {
       expect(result).toEqual({ state: 'not_allowed' });
     }
     expect(queries).toEqual([]);

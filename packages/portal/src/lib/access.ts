@@ -21,6 +21,8 @@ import { resolveOwnerOrgAccess, siteDesignAccess } from './member-role';
 import { accessDecisions } from './access-provider';
 import { resolveSiteMembership } from './site-member-access';
 import type { SiteMemberGrant } from './site-authority';
+import { contentLimitRefusal, contentWriteAllowed } from './content-limit';
+import { safeReturnPath } from './return-path';
 
 export type GuardResult<T> = { ok: true; value: T } | { ok: false; response: Response };
 
@@ -33,7 +35,7 @@ export function json(data: unknown, status = 200): Response {
 
 export async function requireSession(cookies: AstroCookies): Promise<GuardResult<Session>> {
   const session = await getSession(cookies);
-  if (!session) return { ok: false, response: json({ error: 'Unauthorized' }, 401) };
+  if (!session) return { ok: false, response: json({ error: 'Your session has ended. Sign in again in another tab, then try again here.', code: 'session_ended' }, 401) };
   return { ok: true, value: session };
 }
 
@@ -172,6 +174,12 @@ export type SiteContext = {
    */
   granted_capabilities?: SiteCapability[];
   /**
+   * Set when the person changes only these content types (lib/content-limit.ts).
+   * `permission` is then `read`, except for a request that changes a page of
+   * one of them, where the guard has raised it to `write`.
+   */
+  content_types?: string[];
+  /**
    * Org that owns the site. Equal to session.orgId for owned sites, otherwise
    * the share's owner_org_id. ALL datastore paths inside a site MUST be built
    * with this id — using session.orgId silently misroutes reads/writes when
@@ -284,7 +292,7 @@ export function requirePermission(
   required: SharePermission,
 ): GuardResult<SiteContext> {
   if (PERMISSION_RANK[ctx.permission] < PERMISSION_RANK[required]) {
-    return { ok: false, response: json({ error: 'Insufficient permission' }, 403) };
+    return { ok: false, response: json(ctx.content_types && required === 'write' ? contentLimitRefusal(ctx.content_types) : { error: 'Insufficient permission' }, 403) };
   }
   if (required !== 'read' && isArchivedSite(ctx.site)) {
     return { ok: false, response: json({ error: ARCHIVED_SITE_MESSAGE }, 409) };
@@ -385,6 +393,12 @@ async function resolveShare(
   return canonical;
 }
 
+/** Signing in, then back to the page that needed it. */
+function signInPathFor(url: URL | undefined): string {
+  const next = url ? safeReturnPath(url.pathname + url.search) : null;
+  return next && next !== '/app' ? `/login?next=${encodeURIComponent(next)}` : '/login';
+}
+
 /**
  * Like requireSiteAccess but for Astro pages — returns either the resolved
  * context or the redirect URL the page should send the user to. Use as:
@@ -394,11 +408,11 @@ async function resolveShare(
  *   const { session, site, versionId } = ctx;
  */
 export async function loadSiteContext(
-  astro: { cookies: AstroCookies; params: Record<string, string | undefined>; locals: App.Locals },
+  astro: { cookies: AstroCookies; params: Record<string, string | undefined>; locals: App.Locals; url?: URL },
 ): Promise<SiteContext | { redirect: string }> {
   const siteId = astro.params.siteId;
   const sessionResult = await requireSession(astro.cookies);
-  if (!sessionResult.ok) return { redirect: '/login' };
+  if (!sessionResult.ok) return { redirect: signInPathFor(astro.url) };
   const session = sessionResult.value;
   // Pending session (no org) → middleware should have redirected; guard here too.
   if (!siteId) return { redirect: isPendingSession(session) ? '/onboarding' : '/app' };
@@ -407,7 +421,7 @@ export async function loadSiteContext(
   if (!ctx && isPendingSession(session)) return { redirect: '/onboarding' };
   if (ctx && await organizationRequestRefusal(ctx.owner_org_id)) return { redirect: `/app/settings/access?site=${encodeURIComponent(siteId)}` };
   if (ctx && siteMemberSurfaceDenied(ctx)) return { redirect: `/app/sites/${encodeURIComponent(siteId)}` };
-  return ctx ?? { redirect: '/app' };
+  return ctx ? await withContentWrite(ctx) : { redirect: '/app' };
 }
 
 /**
@@ -444,6 +458,7 @@ export async function resolveSiteContext(
   return {
     session, site: membership.site, versionId,
     access: 'site_member', site_member: membership.grant,
+    ...(membership.grant.content_types ? { content_types: membership.grant.content_types } : {}),
     permission: membership.permission, role: undefined,
     design: membership.design, owner_org_id: membership.ownerOrgId, is_owner: false,
   };
@@ -470,6 +485,7 @@ async function resolveOrganizationSiteContext(
       site: owned, access: 'organization', permission: grant.permission, role: grant.role, owner_org_id: session.orgId,
       design: grant.design, is_owner: true,
       ...(grant.capabilities ? { granted_capabilities: grant.capabilities } : {}),
+      ...(grant.content_types ? { content_types: grant.content_types } : {}),
     };
   }
   // Fall back to the cross-org share index. A site not owned by this org
@@ -506,7 +522,18 @@ export async function requireSiteAccess(
   if (refusal) return { ok: false, response: refusal };
   const surface = siteMemberSurfaceDenied(ctx);
   if (surface) return { ok: false, response: json(surface, 403) };
-  return { ok: true, value: ctx };
+  return { ok: true, value: await withContentWrite(ctx) };
+}
+
+/** Raises a limited person's permission for a request that changes content within their limit. */
+async function withContentWrite(ctx: SiteContext): Promise<SiteContext> {
+  const request = ctx.content_types && currentAccessRequest();
+  if (!request) return ctx;
+  const allowed = await contentWriteAllowed({
+    pathname: new URL(request.url).pathname, method: request.method, orgId: ctx.owner_org_id, siteId: ctx.site.id, versionId: ctx.versionId,
+    limit: ctx.content_types!, uploaders: [ctx.session.userId],
+  });
+  return allowed ? { ...ctx, permission: 'write' } : ctx;
 }
 
 /**

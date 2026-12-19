@@ -3,6 +3,7 @@
  * add a tool from a description file and remove it again.
  */
 import { test, expect, type Page } from '@playwright/test';
+import { answerConfirmation, confirmation } from './helpers/confirm';
 
 const KEY = 'abcdef0123456789'.repeat(2) + '-us21';
 const card = (page: Page, id: string) => page.locator(`[data-integration="${id}"]`);
@@ -51,8 +52,9 @@ test('connect a tool, use it in a form and disconnect it', async ({ page }) => {
   await page.goto('/app/sites/default/settings/integrations');
   await openCard(page, 'mailchimp');
   await expect(card(page, 'mailchimp').getByRole('link', { name: 'News' })).toBeVisible();
-  page.once('dialog', (dialog) => { expect(dialog.message()).toContain('1 form will stop sending'); void dialog.accept(); });
   await card(page, 'mailchimp').getByRole('button', { name: 'Disconnect' }).click();
+  await expect(confirmation(page)).toContainText('1 form will stop sending');
+  await answerConfirmation(page, 'Disconnect');
   await expect(card(page, 'mailchimp').getByText('Ready for forms', { exact: true })).toBeHidden();
 
   // The action stays, says why it does nothing, and the form can still be saved.
@@ -107,9 +109,10 @@ test('add a tool from its description file', async ({ page }) => {
   await card(page, id).getByLabel('Site code').fill('abc');
   await card(page, id).getByRole('button', { name: 'Save' }).click();
   await expect(card(page, id).getByText('On pages', { exact: true })).toBeVisible();
-  page.on('dialog', (dialog) => void dialog.accept());
+  // No form uses it, so disconnecting asks nothing; removing it does.
   await card(page, id).getByRole('button', { name: 'Disconnect' }).click();
   await expect(card(page, id).getByText('On pages', { exact: true })).toBeHidden();
   await card(page, id).getByRole('button', { name: 'Remove tool' }).click();
+  await answerConfirmation(page, /^Remove /);
   await expect(card(page, id)).toHaveCount(0);
 });

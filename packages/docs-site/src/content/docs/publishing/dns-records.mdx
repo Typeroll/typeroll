@@ -101,12 +101,19 @@ The page shows the zone's records against its limit and warns at 80% and 95%.
 The last five records are kept for owners and administrators, so the records
 the website needs can always be added. A full zone refuses new records.
 
+## Add and change records
+
+**Add record**, and **Edit** on a record, open a page with the record's fields
+that you can link to and reload. A value the service refuses is explained at its
+field. **Delete** asks first and shows the record's type, name and value.
+
 ## Conflicts and undo
 
 Each record has a version. A change or deletion sends the version you saw; if
 someone changed the record in the meantime, the change is refused and the
 current value is shown. Every change returns the previous value, so it can be
-undone by adding it back.
+undone by adding it back: **Restore** opens the form filled in with that value,
+and nothing changes until you save it.
 
 ## The DNS log
 

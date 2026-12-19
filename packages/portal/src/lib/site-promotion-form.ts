@@ -1,3 +1,4 @@
+import { confirmInPage } from './confirm-dialog';
 // "Make it a website" on a demo site's overview, in the page.
 //
 // The button is an ordinary form post to /api/sites/{siteId}/promote. This
@@ -39,7 +40,7 @@ export function initializePromoteSiteForm(root: ParentNode = document): void {
     status.toggleAttribute('data-error', error);
   };
   const confirmed = (): Promise<boolean> => new Promise(resolve => {
-    if (!dialog || typeof dialog.showModal !== 'function') { resolve(window.confirm('Make this demo site a website? It moves to Sites. This cannot be undone.')); return; }
+    if (!dialog || typeof dialog.showModal !== 'function') { resolve(confirmInPage({ title: 'Make this demo site a website?', body: ['It moves to Sites. This cannot be undone.'], confirmLabel: 'Make it a website' }, button)); return; }
     dialog.returnValue = '';
     dialog.addEventListener('close', () => resolve(dialog.returnValue === 'confirm'), { once: true });
     dialog.showModal();

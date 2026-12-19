@@ -49,6 +49,8 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
   const [preparationError, setPreparationError] = useState('');
   const [filter, setFilter] = useState<MediaFilter>('all');
   const [query, setQuery] = useState('');
+  // What a deletion left to know about, such as a public copy that stays until the next publication.
+  const [deleted, setDeleted] = useState<{ filename: string; warnings: string[] } | null>(null);
   // A file shown as another one was removed with a replacement; it is only the forwarding entry.
   const files = libraryFiles(items);
   const shown = filterMedia(files, filter, query);
@@ -77,7 +79,7 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
       else if (outcome.action === 'created') { setItems((cur) => [outcome.item, ...cur.filter((m) => m.id !== outcome.item.id)]); item = outcome.item; }
       else {
         setItems((cur) => cur.filter((m) => m.id !== current.id));
-        if (outcome.action === 'deleted' && outcome.warnings.length) window.alert(`Deleted "${current.filename}".\n\n${outcome.warnings.join('\n\n')}`);
+        setDeleted(outcome.action === 'deleted' && outcome.warnings.length ? { filename: current.filename, warnings: outcome.warnings } : null);
       }
     }
   }
@@ -223,6 +225,15 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
   return (
     <div className="media">
       <p className="text-sm muted">Upload your original images. Typeroll prepares smaller website versions automatically in the background or when you publish.</p>
+      {deleted && (
+        <div className="media__alert" role="status" style={{ alignItems: 'center', flexWrap: 'wrap' }} data-media-deleted>
+          <div style={{ flex: '1 1 220px', minWidth: 0, overflowWrap: 'anywhere' }}>
+            <strong>Deleted “{deleted.filename}”.</strong>
+            {deleted.warnings.map((warning) => <div key={warning} className="text-sm">{warning}</div>)}
+          </div>
+          <button type="button" className="btn btn--secondary" onClick={() => setDeleted(null)}>Dismiss</button>
+        </div>
+      )}
       {preparation && filter !== 'pdf' && filter !== 'document' && (() => { const summary = preparationSummary(preparation); return (
         <div className={`media__alert media__alert--${summary.tone}`} role="status" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
           <div style={{ flex: '1 1 220px', minWidth: 0 }}>

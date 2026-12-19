@@ -5,6 +5,7 @@
 
 import { useEffect, useState } from 'react';
 import { displayValue, fieldLabel, formatWhen, recordRequest, recordsApi, typeFields, type RecordItem, type RecordTypeView } from './site-records-model';
+import { confirmInPage } from '../lib/confirm-dialog';
 
 interface RevisionSummary { id: string; created_at: string; created_by: string; action: 'add' | 'update' | 'supersede' | 'restore'; restored_from?: string; previous_chars?: number }
 interface RevisionDetail { previous: { data: Record<string, unknown>; page_id: string | null; hidden_fields?: string[] } | null }
@@ -44,7 +45,7 @@ export default function RecordHistory({ siteId, view, recordId, onRestored }: Re
   }
 
   async function restore(revision: RevisionSummary) {
-    if (!window.confirm(`Restore the ${definition.label.toLowerCase()} as it was before this change? The current version stays in the history.`)) return;
+    if (!await confirmInPage({ title: `Restore the ${definition.label.toLowerCase()} as it was before this change?`, body: ['The current version stays in the history.'], confirmLabel: 'Restore this version' })) return;
     setBusy(revision.id); setStatus(null);
     const result = await recordRequest<{ record: RecordItem }>(recordsApi(siteId, definition, recordId, 'revisions', revision.id, 'restore'), { method: 'POST' });
     setBusy(null);

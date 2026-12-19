@@ -157,7 +157,7 @@ const startView = handover && !design ? {
     </section>
   )}
 
-  {permission !== 'read' && <SharePreviewLink client:load siteId={siteId} versionId={versionId} />}
+  {(permission !== 'read' || !!ctx.content_types?.length) && <SharePreviewLink client:load siteId={siteId} versionId={versionId} />}
 
   {startView && handover && <HandoverStartView siteId={siteId} siteName={site.name} handover={handover} startPage={startView.startPage} pages={startView.pages} locked={startView.locked} openQuestions={startView.openQuestions} />}
   {handover && design && <HandoverCard siteId={siteId} handover={handover} />}

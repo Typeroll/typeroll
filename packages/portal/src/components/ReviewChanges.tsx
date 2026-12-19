@@ -96,21 +96,32 @@ export default function ReviewChanges({ siteId, pageId, previewUrl, previewOrigi
     return () => window.removeEventListener('message', receive);
   }, [leftCanvasId, rightCanvasId, previewOrigin]);
 
+  // A modal dialog keeps Tab inside, makes the editor behind it inert and gives focus back when it closes.
+  const dialogRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+    if (typeof dialog.showModal === 'function') { try { dialog.showModal(); } catch { dialog.setAttribute('open', ''); } } else dialog.setAttribute('open', '');
+    return () => {
+      if (dialog.open) dialog.close?.();
+      const target = opener?.isConnected ? opener : document.querySelector<HTMLElement>('.block-editor, .html-editor');
+      target?.focus({ preventScroll: true });
+    };
+  }, []);
 
   const frameUrl = (query: string, canvasId: string) => previewUrl + (previewUrl.includes('?') ? '&' : '?') + `${query}&canvas=${encodeURIComponent(canvasId)}`;
   const changes = summary?.block_changes ?? [];
 
   return (
-    <div className="review-changes" style={overlay} role="dialog" aria-label="Review changes">
+    <dialog ref={dialogRef} className="review-changes" style={overlay} aria-label="Review changes"
+      onCancel={(event) => { event.preventDefault(); onClose(); }}
+      // Escape and the editor's own shortcuts stay out of the editor behind the dialog.
+      onKeyDown={(event) => event.stopPropagation()}>
       <header className="review-changes__header" style={header}>
         <strong style={{ fontSize: '0.95rem' }}>Review changes</strong>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', minWidth: 0, flex: 1 }}>
-          {error && <span style={{ color: '#f87171', fontSize: '.8rem' }}>{error}</span>}
+          {error && <span role="alert" style={{ color: '#f87171', fontSize: '.8rem' }}>{error}</span>}
           {summary && !summary.has_working_copy && (
             <span style={{ opacity: 0.7, fontSize: '.8rem' }}>No unsaved changes.</span>
           )}
@@ -123,8 +134,8 @@ export default function ReviewChanges({ siteId, pageId, previewUrl, previewOrigi
             </span>
           ))}
         </div>
-        <button type="button" onClick={onClose} style={closeBtn} title="Close (Esc)">
-          <X size={16} />
+        <button type="button" onClick={onClose} style={closeBtn} title="Close (Esc)" aria-label="Close" autoFocus>
+          <X size={16} aria-hidden="true" />
         </button>
       </header>
       <div className="review-changes__switch" role="group" aria-label="Version to show">
@@ -157,12 +168,13 @@ export default function ReviewChanges({ siteId, pageId, previewUrl, previewOrigi
           .review-changes__panes[data-shown="draft"] .review-changes__pane--saved { display: none !important; }
         }
       `}</style>
-    </div>
+    </dialog>
   );
 }
 
 const overlay: React.CSSProperties = {
   position: 'fixed', inset: 0, zIndex: 1000, background: '#111114',
+  width: '100%', height: '100%', maxWidth: 'none', maxHeight: 'none', margin: 0, padding: 0, border: 0, color: '#fafafa',
   display: 'flex', flexDirection: 'column',
 };
 const header: React.CSSProperties = {

@@ -60,20 +60,17 @@ export async function verifiedBaseline(orgId: string, siteId: string, versionId:
   return { snapshot: null, reason: 'not_published' };
 }
 
-/** A read-only estimate against this version's last verified source, never a failed candidate. */
-export async function previewPublicationImpact(orgId: string, siteId: string, versionId: string) {
+type Baseline = Extract<Awaited<ReturnType<typeof verifiedBaseline>>, { snapshot: ImpactSnapshot }>;
+
+const publishedBaseline = async (orgId: string, siteId: string, versionId: string) =>
+  verifiedBaseline(orgId, siteId, versionId, await versionPublication(orgId, siteId, versionId));
+
+/** What is saved now against a verified baseline, with the public projection it was read from. */
+async function compareWithBaseline(orgId: string, siteId: string, versionId: string, baseline: Baseline, shown?: number) {
   const store = getStore();
-  const reference = await versionPublication(orgId, siteId, versionId);
-  const baseline = await verifiedBaseline(orgId, siteId, versionId, reference);
-  if (!baseline.snapshot) {
-    const impact = compareImpact(null, { protocol: 2, org_id: orgId, site_id: siteId, version_id: versionId, core_commit: '', entries: [] }, true, baseline.reason);
-    return { ...impact, build_forecast: await forecastPublicationBuild(orgId, siteId, versionId, impact) };
-  }
-  const forecast = preparePublicationBuildForecast(orgId, siteId, versionId);
-  const [site, savedDomains, organization, group, resolved, runtime, media, preparedForecast] = await Promise.all([
+  const [site, savedDomains, organization, group, resolved, runtime, media] = await Promise.all([
     store.getDoc<Site>(paths.site(orgId, siteId)), getSiteDomains(orgId, siteId), getOrganizationDomains(orgId), siteHostingGroup(orgId, siteId),
     resolvePublicationVersion(orgId, siteId, versionId), publicationRuntime(orgId, siteId, versionId), store.listDocs<any>(paths.media(orgId, siteId)),
-    forecast,
   ]);
   const domains = activePublicationDomains(savedDomains, site?.publishing_migration?.website_host);
   const prefix = digest(`${orgId}\0${siteId}`).slice(0, 16);
@@ -85,12 +82,33 @@ export async function previewPublicationImpact(orgId: string, siteId: string, ve
   });
   // A build freezes the apps' markup before it fingerprints, so media used only there count as used here too.
   const markup = await estimateExtensionMarkup({ orgId, siteId, frozen: current, snapshot: runtime.extensions, prior: baseline.publication });
-  const impact = compareImpact(baseline.snapshot, await capturePublicationImpact(markup ? { ...current, extension_markup: markup } : current, orgId, siteId, domains, organization, media), true, null, legacyBaseline(baseline.publication, current));
+  const impact = compareImpact(baseline.snapshot, await capturePublicationImpact(markup ? { ...current, extension_markup: markup } : current, orgId, siteId, domains, organization, media), true, null, legacyBaseline(baseline.publication, current), shown);
   // The addresses of a domain change already serve; the fingerprint predates them.
   if (baseline.via_domain_change) impact.reasons.push('baseline_predates_domain_change');
   // Who or what changed each configuration entry since the baseline was published (best effort, read only).
   await attributeConfigurationChanges(orgId, siteId, baseline.publication?.published_at, impact).catch(error => {
     console.warn(JSON.stringify({ event: 'publication_impact_attribution_failed', org_id: orgId, site_id: siteId, error: error instanceof Error ? error.name : 'unknown' }));
   });
+  return { impact, current };
+}
+
+/** Every saved change since the last verified publication, or null when there is none to compare with. */
+export async function comparePublication(orgId: string, siteId: string, versionId: string) {
+  const baseline = await publishedBaseline(orgId, siteId, versionId);
+  if (!baseline.snapshot) return null;
+  const { impact, current } = await compareWithBaseline(orgId, siteId, versionId, baseline, Infinity);
+  return impact.changes_known ? { impact, baseline: baseline.publication, current } : null;
+}
+
+/** A read-only estimate against this version's last verified source, never a failed candidate. */
+export async function previewPublicationImpact(orgId: string, siteId: string, versionId: string) {
+  const baseline = await publishedBaseline(orgId, siteId, versionId);
+  if (!baseline.snapshot) {
+    const impact = compareImpact(null, { protocol: 2, org_id: orgId, site_id: siteId, version_id: versionId, core_commit: '', entries: [] }, true, baseline.reason);
+    return { ...impact, build_forecast: await forecastPublicationBuild(orgId, siteId, versionId, impact) };
+  }
+  const [{ impact }, preparedForecast] = await Promise.all([
+    compareWithBaseline(orgId, siteId, versionId, baseline), preparePublicationBuildForecast(orgId, siteId, versionId),
+  ]);
   return { ...impact, build_forecast: completePublicationBuildForecast(preparedForecast, impact), baseline_publication_id: baseline.publication_id, compared_at: new Date().toISOString() };
 }

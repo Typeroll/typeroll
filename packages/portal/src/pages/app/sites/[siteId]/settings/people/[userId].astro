@@ -1,0 +1,40 @@
+---
+// What one person limited to some content types may change on this site, while
+// an external access provider decides access. With built-in access the same
+// choice is made on the People page itself.
+import AppLayout from '../../../../../../layouts/AppLayout.astro';
+import ContentAccessForm from '../../../../../../components/ContentAccessForm.tsx';
+import { loadSiteContext } from '../../../../../../lib/access';
+import { externalAccessActive } from '../../../../../../lib/access-provider';
+import { listContentAccess } from '../../../../../../lib/content-access-people';
+import { sessionContentAccessActor } from '../../../../../../lib/site-member-routes';
+import { SiteMemberError } from '../../../../../../lib/site-members';
+
+Astro.response.headers.set('Cache-Control', 'no-store');
+const ctx = await loadSiteContext(Astro);
+if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
+const siteId = ctx.site.id;
+const backHref = `/app/sites/${siteId}/settings/people`;
+const actor = externalAccessActive() ? await sessionContentAccessActor(ctx) : null;
+if (!actor?.ok) return Astro.redirect(backHref);
+let access;
+try { access = await listContentAccess({ orgId: ctx.owner_org_id, siteId }, actor.value); }
+catch (error) {
+  if (!(error instanceof SiteMemberError)) throw error;
+  return Astro.redirect(backHref);
+}
+const person = access.people.find(entry => entry.user_id === Astro.params.userId);
+if (!person) return Astro.redirect(backHref);
+const name = person.name ?? 'this person';
+---
+<AppLayout title={`Content for ${name} — ${ctx.site.name}`} siteId={siteId}>
+  <div style="max-width: 640px;">
+    <div class="app-header">
+      <div>
+        <p class="text-sm" style="margin: 0;"><a href={backHref}>← People</a></p>
+        <h1>Content for {name}</h1>
+      </div>
+    </div>
+    <ContentAccessForm client:load siteId={siteId} userId={person.user_id} options={access.content_types} initial={person.content_types} backHref={backHref} />
+  </div>
+</AppLayout>

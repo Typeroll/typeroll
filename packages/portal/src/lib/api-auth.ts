@@ -32,6 +32,7 @@ import type { SiteAccessKind, SiteMemberGrant } from './site-authority';
 import { capabilityRefusal, siteMemberSurface, siteMemberSurfaceRefusal } from './site-member-surface';
 import { organizationMembership } from './organization-session';
 import { siteDesignAccess } from './member-role';
+import { contentLimitRefusal, contentWriteAllowed } from './content-limit';
 
 export interface ApiContext {
   personalUserId?: string;
@@ -88,6 +89,8 @@ export interface ApiContext {
   siteMember?: SiteMemberGrant | null;
   /** Site capabilities an external access provider granted (lib/access-provider); unset with built-in access. */
   grantedCapabilities?: SiteCapability[];
+  /** As SiteContext.content_types: the caller changes only these content types (lib/content-limit.ts). */
+  contentTypes?: string[];
 }
 
 /**
@@ -456,7 +459,9 @@ async function resolveAnyApiKey(request: Request): Promise<GuardResult<ApiContex
     const membership = orgId ? await organizationMembership(verified.personalUserId, orgId) : null;
     // Root routes historically trust org API keys as administrators. Keep that
     // invariant; personal discovery is the only exception and never mutates.
-    if (!discovery && (!membership || (!accessRead && !['owner', 'admin'].includes(membership.role)))) {
+    // Anyone may leave an organization (lib/members.ts refuses the last owner).
+    const leaving = request.method === 'DELETE' && pathname === `/api/v1/organization/members/${encodeURIComponent(verified.personalUserId)}`;
+    if (!discovery && (!membership || (!accessRead && !leaving && !['owner', 'admin'].includes(membership.role)))) {
       return { ok: false, response: json({ error: 'Select an organization where you are an owner or administrator using Typeroll-Organization.' }, 403) };
     }
     const isWrite = request.method !== 'GET' && request.method !== 'HEAD';
@@ -610,7 +615,7 @@ async function resolveApiKey(
     ? resolved as { access: SiteAccessKind; siteMember?: SiteMemberGrant }
     : null;
   // A read-only personal token reads, whatever the person's role.
-  const permission: SharePermission = verified.readOnly ? 'read' : resolved.permission;
+  let permission: SharePermission = verified.readOnly ? 'read' : resolved.permission;
   const declaredMismatch = organizationMismatch(request, ownerOrgId);
   if (declaredMismatch) return { ok: false, response: declaredMismatch };
 
@@ -640,6 +645,15 @@ async function resolveApiKey(
       return { ok: false, response: json(body, 403) };
     }
   }
+  // A person limited to some content types reads; a request that changes one of their pages writes.
+  const contentTypes = verified.personalUserId
+    ? (resolved as { contentTypes?: string[] }).contentTypes ?? personalGrant?.siteMember?.content_types : undefined;
+  if (isWrite && contentTypes && !verified.readOnly && await contentWriteAllowed({
+    pathname: url.pathname, method: request.method, orgId: ownerOrgId, siteId: urlSiteId, versionId,
+    limit: contentTypes, uploaders: [verified.personalUserId!, `api-key:${verified.prefix}`],
+  })) permission = 'write';
+  const limitedMayPublish = !!contentTypes && !verified.readOnly && options.capability === 'publish'
+    && !!(resolved as { capabilities?: SiteCapability[] }).capabilities?.includes('publish');
   const siteMemberMayWrite = personalGrant?.access === 'site_member' && !verified.readOnly && (
     options.siteMemberSelfService
     || (options.capability !== undefined && (personalGrant.siteMember?.capabilities ?? []).includes(options.capability)));
@@ -649,7 +663,10 @@ async function resolveApiKey(
     && !(personalGrant.siteMember?.capabilities ?? []).includes(options.capability)) {
     return { ok: false, response: json(capabilityRefusal(options.capability), 403) };
   }
-  if (isWrite && permission === 'read' && !siteMemberMayWrite) {
+  if (isWrite && permission === 'read' && contentTypes && !verified.readOnly && !siteMemberMayWrite && !limitedMayPublish) {
+    return { ok: false, response: json(contentLimitRefusal(contentTypes), 403) };
+  }
+  if (isWrite && permission === 'read' && !siteMemberMayWrite && !limitedMayPublish) {
     return { ok: false, response: json({ error: 'This token has read-only access to this site' }, 403) };
   }
   // Same rule as the session API: archived means frozen, not hidden. Without
@@ -725,6 +742,7 @@ async function resolveApiKey(
         // A read-only token keeps only what reading allows.
         grantedCapabilities: grantedCapabilities.filter(capability => !verified.readOnly || capability === 'forms'),
       } : {}),
+      ...(contentTypes ? { contentTypes } : {}),
       request,
       path: new URL(request.url).pathname,
     },

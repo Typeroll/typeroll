@@ -21,11 +21,13 @@ import { publicationTargets, requireLiveDomainConfirmation } from '../../../../l
 
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, json, requireOrganizationOwnerOrAdmin } from '../../../../lib/access';
-import { canPublishSite, requireSiteCapability } from '../../../../lib/site-authority';
+import { canPublishSite, canPublishWithinLimit, requireSiteCapability } from '../../../../lib/site-authority';
+import { limitedPublishRefusal } from '../../../../lib/publishing/content-limit';
+import { contentLimitRefusal } from '../../../../lib/content-limit';
 import { getStore } from '../../../../lib/datastore';
 import { getDeployQueue } from '../../../../lib/deploy/queue';
 import { findActiveDeploy, isDomainPreparation } from '../../../../lib/deploy/in-flight';
-import { isArchivedSite, paths } from '@typeroll/shared';
+import { ARCHIVED_SITE_MESSAGE, isArchivedSite, paths } from '@typeroll/shared';
 import type { DeployEnvironment, DeployJob } from '@typeroll/shared';
 import { refreshDeploymentAvailability } from '../../../../lib/deploy/availability';
 import { publishingReadiness } from '../../../../lib/publishing/readiness';
@@ -37,13 +39,20 @@ export const POST: APIRoute = async ({ cookies, params, request, locals }) => {
   if (!guard.ok) return guard.response;
   // Publishing needs `publish`: admin permission holds it with built-in access; a site member, or a person an
   // external access provider grants it, holds exactly what was granted.
-  const adminCheck = requireSiteCapability(guard.value, 'publish', { write: true });
-  if (!adminCheck.ok) return adminCheck.response;
   const { session, site, versionId, owner_org_id } = guard.value;
+  // A person limited to some content types publishes while nothing else has changed.
+  const limited = await limitedPublishRefusal(guard.value, { orgId: owner_org_id, siteId: site.id, versionId, uploaders: [session.userId] });
+  if (limited) return json(limited, 409);
+  if (limited === undefined) {
+    const adminCheck = requireSiteCapability(guard.value, 'publish', { write: true });
+    if (!adminCheck.ok) return adminCheck.response;
+  } else if (isArchivedSite(site)) return json({ error: ARCHIVED_SITE_MESSAGE }, 409);
 
   const body = (await request.json().catch(() => ({}))) as { environment?: DeployEnvironment; allow_unsaved?: boolean; retry_verification_job_id?: string; retry_upload_job_id?: string; approve_cache_zone_id?: string; confirm_live_domains?: boolean; accept_missing_media?: boolean };
   // The same upload retry as POST /api/v1/sites/{siteId}/deploy with { retry_upload_job_id } (retry_publication_upload).
   if (body.retry_upload_job_id !== undefined) {
+    // An earlier built site is not what was compared above.
+    if (limited === null) return json(contentLimitRefusal(guard.value.content_types!), 403);
     try {
       if (typeof body.retry_upload_job_id !== 'string' || body.retry_verification_job_id !== undefined || body.approve_cache_zone_id !== undefined)
         return json({ error: 'Provide one deployment ID.' }, 400);
@@ -159,6 +168,7 @@ export const GET: APIRoute = async ({ cookies, params, locals }) => {
   const latestJob = latest ? jobs.find(job => job.id === latest.id) ?? withPublicationReceipt(await withUploadRecovery(owner_org_id, site.id, await refreshDeploymentAvailability(owner_org_id, site.id, latest))) : null;
   const activeJob = resumed ? jobs.find(job => job.id === resumed.id) ?? (resumed.id === latestJob?.id ? latestJob : await refreshDeploymentAvailability(owner_org_id, site.id, resumed)) : null;
   // Whether this person may publish (and so retry), with the same rule as POST; the UI hides actions it would refuse.
-  const canPublish = canPublishSite(guard.value) && !isArchivedSite(site);
+  // A limited person sees the action; what stops it right now is said when they use it.
+  const canPublish = (canPublishSite(guard.value) || canPublishWithinLimit(guard.value)) && !isArchivedSite(site);
   return json({ jobs, active_job: activeJob, latest_job: latestJob, can_publish: canPublish });
 };

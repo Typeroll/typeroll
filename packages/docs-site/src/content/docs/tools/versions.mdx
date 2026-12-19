@@ -26,6 +26,13 @@ Admin permission means an owned Site, a site-scoped API key, or an admin share.
 A write share can edit content on an existing branch, but creating, merging,
 resetting and deleting branches are refused with `403`, as in the portal.
 
+In the portal, open **Version** at the top of the menu. **New branch** opens a
+page that says which version the branch starts from and asks for a name; the new
+branch then opens on the page you came from. On a branch, the menu also has
+**Promote to main**, **Reset from main** and **Delete this branch**. Promoting
+and resetting first list how much differs from Main, by kind of content. People
+without Admin permission can switch versions there but do not see these actions.
+
 ## Working on a branch
 
 Pass the branch ID as `version` on every MCP call, or as `?version=<id>` on

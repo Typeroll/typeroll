@@ -1,6 +1,7 @@
 import type { Media } from '@typeroll/shared';
 import { MEDIA_KINDS, mediaKind, type MediaKind } from '../media/media-search';
 import { openMediaPicker, type MediaPickerOptions } from '../media/media-picker-dialog';
+import { confirmInPage, LEAVE_WITHOUT_SAVING } from '../confirm-dialog';
 export interface AdminDescriptor {
   issuer: string; org_id: string; site_id: string; installation_id: string;
   version: string; permission: string;
@@ -141,9 +142,25 @@ export async function mountNativeAdmin(root: HTMLElement): Promise<() => void> {
   const configEndpoint = `${endpoint}?version=${encodeURIComponent(siteVersion)}`;
   const abort = new AbortController(); let dirty = false; let cleanup: (() => void) | undefined;
   const beforeUnload = (event: BeforeUnloadEvent) => { if (dirty) { event.preventDefault(); event.returnValue = ''; } };
+  // Links that open elsewhere, download or only move within this page keep the unsaved changes.
+  const leaves = (link: HTMLAnchorElement, event: MouseEvent) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || link.hasAttribute('download')) return false;
+    if (link.target && link.target !== '_self') return false;
+    const target = new URL(link.href, location.href);
+    return /^https?:$/.test(target.protocol) && !(target.hash && target.href.split('#')[0] === location.href.split('#')[0]);
+  };
+  const leave = async (go: () => void, returnFocus?: HTMLElement | null) => {
+    if (!await confirmInPage(LEAVE_WITHOUT_SAVING, returnFocus)) return;
+    // Answered here: the browser's own question on unload does not ask again.
+    dirty = false;
+    go();
+  };
+  // The question is answered later, so the click is always stopped and the navigation starts after a yes.
   const links = (event: MouseEvent) => {
-    const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
-    if (dirty && link && !confirm('Leave without saving your changes?')) event.preventDefault();
+    const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : null;
+    if (!dirty || !link || !leaves(link, event)) return;
+    event.preventDefault(); event.stopPropagation();
+    void leave(() => location.assign(link.href), link);
   };
   const readJson = async (response: Response) => {
     const body = await response.json().catch(() => ({}));
@@ -191,7 +208,8 @@ export async function mountNativeAdmin(root: HTMLElement): Promise<() => void> {
         const target = new URL(path, location.origin);
         const prefix = `/app/sites/${encodeURIComponent(siteId)}`;
         if (target.origin !== location.origin || !(target.pathname === prefix || target.pathname.startsWith(prefix + '/'))) throw Error('Navigation is outside this site');
-        if (!dirty || confirm('Leave without saving your changes?')) location.assign(target.href);
+        const go = () => location.assign(target.href);
+        if (dirty) void leave(go); else go();
       },
       notify(message, kind = 'success') { notices.textContent = message; notices.className = kind === 'error' ? 'alert alert--error' : 'alert alert--success'; },
       setDirty(value) { dirty = value; },

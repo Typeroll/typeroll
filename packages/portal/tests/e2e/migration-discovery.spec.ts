@@ -33,3 +33,46 @@ for (const width of [390, 1440]) {
     await page.screenshot({ path: info.outputPath(`migration-discovery-${width}.png`), fullPage: true });
   });
 }
+
+test('a redirect is added in the row, with the refusal shown there', async ({ page }, info) => {
+  await authenticatePersona(page, 'owner');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const url = (status: string) => ({ id: 'old-guide', path: '/old-guide', status, sources: ['wp_rest'], ...(status === 'redirected' ? { target: '/guide' } : {}) });
+  const coverage = (status: string) => ({ urls: [url(status)], summary: { total: 1, migrated: 0, redirected: status === 'redirected' ? 1 : 0, excluded: 0, unhandled: status === 'unhandled' ? 1 : 0, matched_draft: 0 } });
+  let status = 'unhandled';
+  const posts: string[] = [];
+  await page.route('**/api/sites/e2e-core-site/migration-urls', route => route.fulfill({ json: coverage(status) }));
+  await page.route('**/api/sites/e2e-core-site/redirects', async route => {
+    posts.push(route.request().postData() ?? '');
+    if (posts.length === 1) return route.fulfill({ status: 400, contentType: 'text/plain', body: 'This redirect would loop.' });
+    status = 'redirected';
+    return route.fulfill({ status: 200, body: '' });
+  });
+  await page.goto('/app/sites/e2e-core-site/migration');
+  await page.locator('astro-island:not([ssr]) .migration-table').waitFor();
+  await page.getByRole('button', { name: 'Recompute' }).click();
+  const open = page.getByRole('button', { name: 'Add redirect' });
+  await open.click();
+  const input = page.getByLabel('Redirect /old-guide to');
+  await expect(input).toBeFocused();
+  // The table scrolls sideways; the form does not.
+  const box = (await page.locator('.redirect-form').boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(input).toHaveCount(0);
+  await expect(open).toBeFocused();
+  await open.click();
+  await input.fill('guide');
+  await page.getByRole('button', { name: 'Save redirect' }).click();
+  await expect(page.getByRole('alert')).toContainText('Enter a path that starts with /');
+  expect(posts).toHaveLength(0);
+  await input.fill('/guide');
+  await input.press('Enter');
+  await expect(page.getByRole('alert')).toHaveText('This redirect would loop.');
+  await page.setViewportSize({ width: 390, height: 430 });
+  await page.screenshot({ path: info.outputPath('redirect-row-keyboard.png') });
+  await input.press('Enter');
+  await expect(page.getByRole('status').filter({ hasText: '/old-guide now redirects to /guide.' })).toBeVisible();
+  await expect(page.locator('.redirect-form')).toHaveCount(0);
+});

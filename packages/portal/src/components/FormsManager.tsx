@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import { Inbox, Trash2, Plus, Mail } from 'lucide-react';
 import { formIdFromName } from '../lib/forms/form-id';
+import { askInPage, dangerConfirmation } from '../lib/confirm-dialog';
 
 interface FormRow {
   id: string;
@@ -21,13 +22,15 @@ interface Props {
   siteId: string;
   initialForms: FormRow[];
   canWrite: boolean;
+  /** May delete submissions, as the forms API decides (the site capability "forms"). */
+  canDeleteSubmissions?: boolean;
   /** Open the new-form panel at once (`?new=1`, the Form block's "Create form…" link). */
   startCreating?: boolean;
 }
 
 const ID_RE = /^[a-z][a-z0-9_-]{0,62}$/;
 
-export default function FormsManager({ siteId, initialForms, canWrite, startCreating = false }: Props) {
+export default function FormsManager({ siteId, initialForms, canWrite, canDeleteSubmissions = false, startCreating = false }: Props) {
   const [forms, setForms] = useState<FormRow[]>(initialForms);
   const [creating, setCreating] = useState(startCreating && canWrite);
   const [id, setId] = useState('');
@@ -67,9 +70,15 @@ export default function FormsManager({ siteId, initialForms, canWrite, startCrea
     }
   }
 
-  async function deleteForm(formId: string) {
-    if (!confirm(`Delete form "${formId}"? Submissions are kept unless you confirm again.`)) return;
-    const alsoSubs = confirm('Also delete its submissions? OK = delete submissions too, Cancel = keep them.');
+  async function deleteForm(form: FormRow) {
+    const formId = form.id;
+    const answer = await askInPage({
+      ...dangerConfirmation(`Delete the form “${form.name}”?`, canDeleteSubmissions ? 'Its submissions are kept unless you choose to delete them too.' : 'Its submissions are kept.', 'Delete form'),
+      checkbox: canDeleteSubmissions ? { label: 'Also delete its submissions' } : undefined,
+    });
+    if (!answer) return;
+    const alsoSubs = answer.checked;
+    setError(null);
     try {
       const res = await fetch(
         `/api/sites/${siteId}/forms/${encodeURIComponent(formId)}${alsoSubs ? '?delete_submissions=true' : ''}`,
@@ -114,7 +123,7 @@ export default function FormsManager({ siteId, initialForms, canWrite, startCrea
               </span>
             </div>
             {canWrite && (
-              <button type="button" className="btn-icon" aria-label={`Delete form ${f.name}`} onClick={() => deleteForm(f.id)}>
+              <button type="button" className="btn-icon" aria-label={`Delete form ${f.name}`} onClick={() => void deleteForm(f)}>
                 <Trash2 size={16} aria-hidden />
               </button>
             )}

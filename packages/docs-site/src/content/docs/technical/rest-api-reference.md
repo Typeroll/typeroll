@@ -1371,6 +1371,29 @@ Read one native editable starting block tree without saving. Choose a Page templ
 | `title` | query | string | no |  |
 | `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
 
+## Site: Content access
+
+### `list_site_content_access`
+
+`GET /api/v1/sites/{siteId}/content-access`
+
+Permission: `admin`
+
+List the people who may change only some content types on this Site (for example only news) and the content types there are to choose from: { managed_by: "core" | "provider", content_types: [{ id, label }], people: [{ user_id, name, content_types }] }. An empty content_types list means that none is chosen yet, so the person only reads. Works also while members are managed outside Typeroll. A personal connection of an owner or administrator of the owning organization; with built-in access also its organization API key.
+
+### `set_site_content_access`
+
+`PUT /api/v1/sites/{siteId}/content-access/{user_id}`
+
+Permission: `admin`
+
+Choose the only content types a limited person may change on this Site, replacing the earlier choice. They can create, change and delete pages of those types and upload images, and read the rest; with the publish capability they publish while nothing else has changed. Takes effect on their next request. With access managed outside Typeroll the person must already have a role limited to chosen content there (409 not_content_limited). Same callers as list_site_content_access. Confirm the person and the types with the user first.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `user_id` | path | string | yes | user_id from list_site_content_access. |
+| `content_types` | body | string[] | yes | Content type ids from list_site_content_access, e.g. ["news"]. |
+
 ## Site: Content types
 
 ### `page_completeness`
@@ -2704,7 +2727,7 @@ Remove published copies of media that is ALREADY DELETED from the library (delet
 
 Permission: `admin`
 
-List the people who have access to this Site only (site members, not members of its organization) and the Site's invites: members [{ user_id, email, display_name, role, capabilities, added_at, added_by, updated_at }] and invites [{ id, email, role, capabilities, state (active | used | expired | revoked), created_by, created_at, expires_at }]. Owners and administrators of the organization that owns the Site, or its organization API key, as in Site settings → People. Site roles: viewer (reads), editor (edits content), builder (content and the Site's design). Capabilities add publish, dns and forms. A site member never sees the organization, its other sites, members, billing, keys or settings.
+List the people who have access to this Site only (site members, not members of its organization) and the Site's invites: members [{ user_id, email, display_name, role, capabilities, content_types (null: all content), added_at, added_by, updated_at }] and invites [{ id, email, role, capabilities, content_types, state (active | used | expired | revoked), created_by, created_at, expires_at }]. Owners and administrators of the organization that owns the Site, or its organization API key, as in Site settings → People. Site roles: viewer (reads), editor (edits content), builder (content and the Site's design). Capabilities add publish, dns and forms. A site member never sees the organization, its other sites, members, billing, keys or settings.
 
 ### `invite_site_member`
 
@@ -2719,6 +2742,7 @@ Invite a person by email to this one Site, without making them a member of the o
 | `email` | body | string | yes |  |
 | `role` | body | "viewer" \| "editor" \| "builder" | no | Default editor. |
 | `capabilities` | body | "publish" \| "dns" \| "forms"[] | no | Extra authority on the Site: publish, dns (DNS records), forms (see and manage form submissions). |
+| `content_types` | body | string[] \| null | no | With role editor: the only content types they may change, e.g. ["news"] (ids from list_content_types; "page" is ordinary pages). They read the rest. Absent or null: all content. |
 | `ttl_days` | body | integer | no |  |
 | `send_email` | body | boolean | no | Default true. False only returns the link. |
 
@@ -2752,13 +2776,14 @@ Revoke an active invite to this Site; its link stops working at once. Owners and
 
 Permission: `admin`
 
-Change a site member's role and/or capabilities on this Site. capabilities replaces the whole list. Takes effect on their next request. Owners and administrators of the owning organization. Site roles: viewer (reads), editor (edits content), builder (content and the Site's design). Capabilities add publish, dns and forms. A site member never sees the organization, its other sites, members, billing, keys or settings.
+Change a site member's role, capabilities and/or the content types they may change on this Site. capabilities and content_types replace the whole list. Takes effect on their next request. Owners and administrators of the owning organization. Site roles: viewer (reads), editor (edits content), builder (content and the Site's design). Capabilities add publish, dns and forms. A site member never sees the organization, its other sites, members, billing, keys or settings.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
 | `user_id` | path | string | yes | user_id from list_site_members. |
 | `role` | body | "viewer" \| "editor" \| "builder" | no |  |
 | `capabilities` | body | "publish" \| "dns" \| "forms"[] | no | Extra authority on the Site: publish, dns (DNS records), forms (see and manage form submissions). |
+| `content_types` | body | string[] \| null | no | With role editor: the only content types they may change. null: all content (also needed when a limited editor gets another role). |
 
 ### `remove_site_member`
 

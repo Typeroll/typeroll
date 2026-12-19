@@ -23,15 +23,18 @@
 
 import crypto from 'node:crypto';
 import {
-  SITE_MEMBER_AUDIT_RETENTION_DAYS, SITE_ROLES, SITE_TRANSFER_FROZEN_MESSAGE, isArchivedSite, isSiteRole, normalizeSiteCapabilities, paths, siteTransferFrozen,
+  SITE_MEMBER_AUDIT_RETENTION_DAYS, SITE_ROLES, SITE_TRANSFER_FROZEN_MESSAGE, isArchivedSite, isSiteRole, normalizeContentLimit, normalizeSiteCapabilities, paths, siteTransferFrozen,
   roleCanManageOrganization, siteMemberIndexKey,
   type Member, type MemberRole, type Organization, type Site, type SiteCapability, type SiteMember,
   type SiteMemberAuditAction, type SiteMemberAuditActor, type SiteMemberAuditEntry, type SiteMemberInvite, type SiteRole,
+  MAIN_VERSION_ID,
 } from '@typeroll/shared';
 import { getStore, type ConditionalEffect } from './datastore';
 import { signatureMatches } from './forms-secrets';
 import { isIdSegment } from './id-segment';
 import { rateLimit } from './rate-limit';
+import { contentTypeOptions, type ContentTypeOption } from './content-type-options';
+import { vstore } from './version-store';
 import { readSiteMember } from './site-member-access';
 import { assertCoreManagesMembership } from './access-provider/managed';
 
@@ -108,7 +111,26 @@ function assertWritable(site: Site): void {
 
 // ── Input ─────────────────────────────────────────────────────────────────
 
-export interface SiteInviteInput { email: string; role: SiteRole; capabilities: SiteCapability[]; ttlDays: number }
+export interface SiteInviteInput { email: string; role: SiteRole; capabilities: SiteCapability[]; contentTypes: string[] | null; ttlDays: number }
+
+const CONTENT_TYPES_MESSAGE = 'content_types must be a list of content type ids, or null for all content';
+/** `content_types` of a request: a list of ids, or null for all content. */
+function contentTypesInput(value: unknown): string[] | null {
+  if (value === undefined || value === null) return null;
+  const types = normalizeContentLimit(value);
+  if (!types || !types.length) throw new SiteMemberError(types ? 'Choose at least one content type, or send null for all content.' : CONTENT_TYPES_MESSAGE, 400, 'invalid_content_types');
+  return types;
+}
+function assertLimitFitsRole(role: SiteRole, contentTypes: string[] | null): void {
+  if (contentTypes && role !== 'editor') throw new SiteMemberError('Only an editor can be limited to content types.', 400, 'invalid_content_types');
+}
+/** Whether the types exist on the site, so a misspelled id is not stored as a limit nobody can use. */
+export async function assertContentTypesExist(ref: SiteRef, contentTypes: string[] | null): Promise<void> {
+  if (!contentTypes) return;
+  const known = new Set(['page', ...(await vstore.contentTypes(ref.orgId, ref.siteId, MAIN_VERSION_ID)).map(type => type.id)]);
+  const missing = contentTypes.filter(id => !known.has(id));
+  if (missing.length) throw new SiteMemberError(`This site has no content type ${missing.join(', ')}.`, 400, 'invalid_content_types');
+}
 
 /** Validate an invite request: `email` (required), `role` (editor), `capabilities` ([]), `ttl_days` (7, 1–30). */
 export function parseSiteInviteInput(body: unknown): SiteInviteInput {
@@ -127,13 +149,15 @@ export function parseSiteInviteInput(body: unknown): SiteInviteInput {
     }
     ttlDays = rawTtl;
   }
-  return { email, role, capabilities, ttlDays };
+  const contentTypes = contentTypesInput(input.content_types);
+  assertLimitFitsRole(role, contentTypes);
+  return { email, role, capabilities, contentTypes, ttlDays };
 }
 
-/** Validate a change: `role` and/or `capabilities`, at least one. */
-export function parseSiteMemberChange(body: unknown): { role?: SiteRole; capabilities?: SiteCapability[] } {
+/** Validate a change: `role`, `capabilities` and/or `content_types` (null: all content), at least one. */
+export function parseSiteMemberChange(body: unknown): { role?: SiteRole; capabilities?: SiteCapability[]; content_types?: string[] | null } {
   const input = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
-  const change: { role?: SiteRole; capabilities?: SiteCapability[] } = {};
+  const change: { role?: SiteRole; capabilities?: SiteCapability[]; content_types?: string[] | null } = {};
   if (input.role !== undefined) {
     if (!isSiteRole(input.role)) throw new SiteMemberError(`role must be one of ${SITE_ROLES.join(', ')}`, 400, 'invalid_role');
     change.role = input.role;
@@ -143,7 +167,8 @@ export function parseSiteMemberChange(body: unknown): { role?: SiteRole; capabil
     if (capabilities === null) throw new SiteMemberError('capabilities must be a list of publish, dns and forms', 400, 'invalid_capabilities');
     change.capabilities = capabilities;
   }
-  if (change.role === undefined && change.capabilities === undefined) throw new SiteMemberError('Send role and/or capabilities', 400, 'empty_change');
+  if (input.content_types !== undefined) change.content_types = contentTypesInput(input.content_types);
+  if (change.role === undefined && change.capabilities === undefined && change.content_types === undefined) throw new SiteMemberError('Send role, capabilities and/or content_types', 400, 'empty_change');
   return change;
 }
 
@@ -198,23 +223,27 @@ export function siteInviteState(invite: SiteMemberInvite, now = Date.now()): Sit
 export interface SiteMemberSummary {
   user_id: string; email: string; display_name: string | null;
   role: SiteRole; capabilities: SiteCapability[];
+  /** The only content types they change; null: all content their role covers. */
+  content_types: string[] | null;
   added_at: string; added_by: string; updated_at: string | null;
 }
 export interface SiteInviteSummary {
-  id: string; email: string; role: SiteRole; capabilities: SiteCapability[]; state: SiteInviteState;
+  id: string; email: string; role: SiteRole; capabilities: SiteCapability[]; content_types: string[] | null; state: SiteInviteState;
   created_by: string; created_at: string; expires_at: string; revoked_at: string | null; used_at: string | null;
 }
+
+const storedLimit = (entry: Pick<SiteMember, 'content_types'>): string[] | null => entry.content_types != null ? normalizeContentLimit(entry.content_types) ?? [] : null;
 
 function memberSummary(member: SiteMember & { id: string }): SiteMemberSummary {
   return {
     user_id: member.user_id, email: member.email, display_name: member.display_name ?? null,
-    role: member.role, capabilities: normalizeSiteCapabilities(member.capabilities) ?? [],
+    role: member.role, capabilities: normalizeSiteCapabilities(member.capabilities) ?? [], content_types: storedLimit(member),
     added_at: member.added_at, added_by: member.added_by_email ?? member.added_by, updated_at: member.updated_at ?? null,
   };
 }
 function inviteSummary(invite: SiteMemberInvite & { id: string }, now = Date.now()): SiteInviteSummary {
   return {
-    id: invite.id, email: invite.email, role: invite.role, capabilities: normalizeSiteCapabilities(invite.capabilities) ?? [],
+    id: invite.id, email: invite.email, role: invite.role, capabilities: normalizeSiteCapabilities(invite.capabilities) ?? [], content_types: storedLimit(invite),
     state: siteInviteState(invite, now), created_by: invite.created_by_email ?? invite.created_by,
     created_at: invite.created_at, expires_at: invite.expires_at, revoked_at: invite.revoked_at, used_at: invite.used_at,
   };
@@ -318,6 +347,7 @@ export async function createSiteInvite(args: {
   const site = await readSite(ref);
   assertWritable(site);
   const input = parseSiteInviteInput(args.body);
+  await assertContentTypesExist(ref, input.contentTypes);
   secret();
   const store = getStore();
   if (await memberOfOrganizationByEmail(ref.orgId, input.email)) {
@@ -334,14 +364,14 @@ export async function createSiteInvite(args: {
   const inviteId = crypto.randomBytes(16).toString('base64url');
   const creator = auditActor(args.actor);
   const record: SiteMemberInvite = {
-    site_id: ref.siteId, owner_org_id: ref.orgId, email: input.email, role: input.role, capabilities: input.capabilities,
+    site_id: ref.siteId, owner_org_id: ref.orgId, email: input.email, role: input.role, capabilities: input.capabilities, content_types: input.contentTypes,
     created_by: actorLabel(args.actor), created_by_email: creator.email ?? null,
     created_at: new Date(now).toISOString(), expires_at: new Date(now + input.ttlDays * DAY).toISOString(),
     revoked_at: null, revoked_by: null, used_by: null, used_at: null, schema_version: 1,
   };
   const created = await store.compareAndReplaceDoc(paths.siteMemberInvite(ref.orgId, ref.siteId, inviteId), null, record as unknown as Record<string, unknown>, [
     auditEffect(ref, { action: 'invite_created', actor: creator, via: args.via, target_user_id: null, target_email: input.email, invite_id: inviteId,
-      after: { role: input.role, capabilities: input.capabilities } }, now),
+      after: { role: input.role, capabilities: input.capabilities, content_types: input.contentTypes } }, now),
     replace(inviteIndexPath(ref, inviteId), { kind: 'invite', site_id: ref.siteId, invite_id: inviteId, email: input.email }),
   ]);
   if (!created) throw new SiteMemberError('The invite could not be created; try again.', 409, 'invite_conflict');
@@ -405,7 +435,7 @@ export async function revokeSiteInvite(args: { ref: SiteRef; actor: SiteMemberAc
 }
 
 /** What a recipient sees before accepting: never the email of anyone else. */
-export async function describeSiteInvite(token: string, now = Date.now()): Promise<{ site_name: string; organization_name: string; role: SiteRole; capabilities: SiteCapability[]; email: string; state: SiteInviteState } | null> {
+export async function describeSiteInvite(token: string, now = Date.now()): Promise<{ site_name: string; organization_name: string; role: SiteRole; capabilities: SiteCapability[]; content_types: ContentTypeOption[] | null; email: string; state: SiteInviteState } | null> {
   const verified = verifySiteInviteToken(token);
   if (!verified) return null;
   const ref = { orgId: verified.orgId, siteId: verified.siteId };
@@ -415,9 +445,11 @@ export async function describeSiteInvite(token: string, now = Date.now()): Promi
     getStore().getDoc<SiteMemberInvite>(paths.siteMemberInvite(ref.orgId, ref.siteId, verified.inviteId)),
   ]);
   if (!site || !invite || !validInvite(ref)(invite)) return null;
+  const limit = storedLimit(invite);
+  const contentTypes = limit && (await contentTypeOptions(ref)).filter(type => limit.includes(type.id));
   return {
     site_name: site.name || ref.siteId, organization_name: org?.name || ref.orgId,
-    role: invite.role, capabilities: normalizeSiteCapabilities(invite.capabilities) ?? [], email: invite.email, state: siteInviteState(invite, now),
+    role: invite.role, capabilities: normalizeSiteCapabilities(invite.capabilities) ?? [], content_types: contentTypes, email: invite.email, state: siteInviteState(invite, now),
   };
 }
 
@@ -460,7 +492,7 @@ export async function acceptSiteInvite(token: string, person: { userId: string; 
     }
     const member: SiteMember = {
       user_id: person.userId, site_id: ref.siteId, owner_org_id: ref.orgId, email: invite.email,
-      display_name: person.displayName ?? null, role: invite.role, capabilities: normalizeSiteCapabilities(invite.capabilities) ?? [],
+      display_name: person.displayName ?? null, role: invite.role, capabilities: normalizeSiteCapabilities(invite.capabilities) ?? [], content_types: storedLimit(invite),
       added_at: new Date(now).toISOString(), added_by: invite.created_by, added_by_email: invite.created_by_email ?? null,
       invite_id: invite.id, updated_at: null, schema_version: 1,
     };
@@ -470,7 +502,7 @@ export async function acceptSiteInvite(token: string, person: { userId: string; 
       { ...record, used_by: person.userId, used_at: new Date(now).toISOString() }, [
         { path: paths.siteMember(ref.orgId, ref.siteId, person.userId), data: member as unknown as Record<string, unknown>, expected: null, replace: true },
         auditEffect(ref, { action: 'invite_accepted', actor: { kind: 'site_member', id: person.userId, email: invite.email }, via: 'portal',
-          target_user_id: person.userId, target_email: invite.email, invite_id: invite.id, after: { role: member.role, capabilities: member.capabilities } }, now),
+          target_user_id: person.userId, target_email: invite.email, invite_id: invite.id, after: { role: member.role, capabilities: member.capabilities, content_types: member.content_types } }, now),
         ...membershipIndexEffects(ref, person.userId, member),
       ]);
     if (accepted) {
@@ -498,9 +530,13 @@ export async function updateSiteMember(args: { ref: SiteRef; actor: SiteMemberAc
   assertWritable(site);
   const change = parseSiteMemberChange(args.body);
   const current = await readMember(args.ref, args.userId);
-  const before = { role: current.role, capabilities: normalizeSiteCapabilities(current.capabilities) ?? [] };
-  const after = { role: change.role ?? before.role, capabilities: change.capabilities ?? before.capabilities };
-  if (after.role === before.role && after.capabilities.join() === before.capabilities.join()) return memberSummary(current);
+  const before = { role: current.role, capabilities: normalizeSiteCapabilities(current.capabilities) ?? [], content_types: storedLimit(current) };
+  const after = { role: change.role ?? before.role, capabilities: change.capabilities ?? before.capabilities, content_types: change.content_types === undefined ? before.content_types : change.content_types };
+  // A limit is never lifted by a side effect: giving a limited editor another role says what happens to it.
+  assertLimitFitsRole(after.role, after.content_types);
+  if (change.content_types) await assertContentTypesExist(args.ref, change.content_types);
+  if (after.role === before.role && after.capabilities.join() === before.capabilities.join()
+    && JSON.stringify(after.content_types) === JSON.stringify(before.content_types)) return memberSummary(current);
   const now = args.now ?? Date.now();
   const { id: _id, ...record } = current;
   void _id;
@@ -530,7 +566,7 @@ export async function removeSiteMember(args: { ref: SiteRef; actor: SiteMemberAc
   const audit = auditEffect(args.ref, {
     action: leaving ? 'member_left' : 'member_removed', actor: auditActor(args.actor), via: args.via,
     target_user_id: current.id, target_email: current.email,
-    before: { role: current.role, capabilities: normalizeSiteCapabilities(current.capabilities) ?? [] },
+    before: { role: current.role, capabilities: normalizeSiteCapabilities(current.capabilities) ?? [], content_types: storedLimit(current) },
     reason: args.actor.kind === 'platform_admin' ? args.actor.reason.trim() : null,
   }, now);
   const done = await getStore().compareAndReplaceDoc(audit.path, null, audit.data, [
@@ -542,6 +578,35 @@ export async function removeSiteMember(args: { ref: SiteRef; actor: SiteMemberAc
     paths.orgSiteMemberIndexEntry(args.ref.orgId, args.ref.siteId, current.id),
   ]);
   return { removed: true, user_id: current.id };
+}
+
+/**
+ * End a person's memberships of single sites of one organization: they joined the organization, whose role
+ * replaces them, or were removed from it, which must leave no access behind. Recorded in each site's history.
+ */
+export async function endSiteMembershipsIn(orgId: string, userId: string, by: { actor: SiteMemberActor; via: SiteMemberVia; reason: string }, now = Date.now()): Promise<number> {
+  if (!isIdSegment(orgId) || !isIdSegment(userId)) return 0;
+  const store = getStore();
+  const entries = (await store.listDocs<{ owner_org_id?: string; site_id?: string }>(paths.userSiteMemberships(userId)))
+    .filter(entry => entry.owner_org_id === orgId && typeof entry.site_id === 'string' && isIdSegment(entry.site_id));
+  let ended = 0;
+  for (const entry of entries) {
+    const ref = { orgId, siteId: entry.site_id as string };
+    for (let attempt = 0; ; attempt++) {
+      const current = await readSiteMember(orgId, ref.siteId, userId);
+      if (!current) break;
+      const audit = auditEffect(ref, {
+        action: 'member_removed', actor: auditActor(by.actor), via: by.via, target_user_id: userId, target_email: current.email,
+        before: { role: current.role, capabilities: normalizeSiteCapabilities(current.capabilities) ?? [], content_types: storedLimit(current) }, reason: by.reason,
+      }, now);
+      if (await store.compareAndReplaceDoc(audit.path, null, audit.data, [
+        { path: paths.siteMember(orgId, ref.siteId, userId), data: {}, expected: current, delete: true },
+      ])) { ended++; break; }
+      if (attempt === 3) throw new SiteMemberError('The member changed meanwhile; try again.', 409, 'member_conflict');
+    }
+    await dropIndexes([paths.userSiteMembership(userId, orgId, ref.siteId), paths.orgSiteMemberIndexEntry(orgId, ref.siteId, userId)]);
+  }
+  return ended;
 }
 
 /**
@@ -565,7 +630,7 @@ export async function forgetSiteMembers(ref: SiteRef): Promise<void> {
 
 export interface OrganizationSitePerson {
   user_id: string; email: string; display_name: string | null;
-  sites: Array<{ site_id: string; site_name: string; role: SiteRole; capabilities: SiteCapability[]; added_at: string }>;
+  sites: Array<{ site_id: string; site_name: string; role: SiteRole; capabilities: SiteCapability[]; content_types: string[] | null; added_at: string }>;
 }
 export interface OrganizationSiteInvite extends SiteInviteSummary { site_id: string; site_name: string }
 
@@ -595,7 +660,7 @@ export async function listOrganizationSiteAccess(orgId: string, options: { now?:
       const name = await siteName(entry.site_id);
       if (!name && !(await store.getDoc(paths.site(orgId, entry.site_id)))) continue;
       const person = people.get(member.id) ?? { user_id: member.id, email: member.email, display_name: member.display_name ?? null, sites: [] };
-      person.sites.push({ site_id: entry.site_id, site_name: name || entry.site_id, role: member.role, capabilities: normalizeSiteCapabilities(member.capabilities) ?? [], added_at: member.added_at });
+      person.sites.push({ site_id: entry.site_id, site_name: name || entry.site_id, role: member.role, capabilities: normalizeSiteCapabilities(member.capabilities) ?? [], content_types: storedLimit(member), added_at: member.added_at });
       people.set(member.id, person);
     } else if (entry.kind === 'invite' && typeof entry.invite_id === 'string') {
       const invite = await readInvite(ref, entry.invite_id).catch(() => null);

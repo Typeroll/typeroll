@@ -92,7 +92,7 @@ async function handle(request: Request): Promise<Response> {
     const resolved = await resolveRequestedVersion(organizationId, siteId, version);
     if (!resolved.ok) throw new Error(`Unknown version "${version}". Select an existing version.`);
     // A read-only token reads, and of a provider's capabilities keeps only what reading allows (api-auth.ts).
-    return { ...selected, ...(current.readOnly ? { permission: 'read' as const } : {}),
+    return { ...selected, readOnly: current.readOnly === true, ...(current.readOnly ? { permission: 'read' as const } : {}),
       ...(current.readOnly && 'capabilities' in selected && selected.capabilities ? { capabilities: selected.capabilities.filter(capability => capability === 'forms') } : {}),
       version: resolved.versionId };
   };
@@ -102,6 +102,9 @@ async function handle(request: Request): Promise<Response> {
       return { site_context: issueSiteContext({ organizationId, siteId, version: selected.version }, apiKey),
         organization_id: organizationId, site_id: siteId, name: selected.site.name,
         version: selected.version, permission: selected.permission,
+        ...(selected.contentTypes ? { content_types: selected.contentTypes, content_access: selected.contentTypes.length
+          ? 'You may create and change pages of these content types only, upload images for them, and read everything else.'
+          : 'This person may read the site. No content types are chosen for them yet; an administrator of the site does that.' } : {}),
         ...(selected.siteMember ? { access: 'site_member', site_role: selected.siteMember.role, capabilities: selected.siteMember.capabilities } : {}),
         next: 'Read relevant skills, site settings and enabled app documentation before editing. Keep this context for this conversation only.' };
     },

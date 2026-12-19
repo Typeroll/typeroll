@@ -33,7 +33,7 @@ import type { ResolvedSiteMembership } from '../site-member-access';
 import type { OwnerOrgAccess } from '../member-role';
 import type { AccessCapability, AccessProviderDescription, AccessProviderMethods } from './contract';
 import { builtInAccess } from './built-in';
-import { externalAccess, externalAccessDescription } from './external';
+import { externalAccess, externalAccessDescription, organizationManageUrl } from './external';
 
 export { AccessProviderFailure, accessProviderFailureResponse } from './errors';
 
@@ -49,6 +49,8 @@ export interface OrganizationSiteGrant {
    * (lib/site-authority.ts).
    */
   capabilities?: SiteCapability[];
+  /** Set when the person changes only these content types (lib/content-limit.ts); `permission` is then `read`. */
+  content_types?: string[];
 }
 
 /** A person of an Organization, for display and email. Never an access decision. */
@@ -149,10 +151,19 @@ export function accessDecisions(): AccessDecisions {
   return service ? externalAccess(service) : builtInAccess;
 }
 
-/** The deciding provider's name and management address, or null (none deciding, or it does not say). */
-export function accessProviderDescription(): Promise<AccessProviderDescription | null> {
+/**
+ * The deciding provider's name and management address, or null (none deciding, or it does not say). For a page
+ * about one Organization, or a Site of it, `manage_url` is where those people are managed when the provider names
+ * such an address.
+ */
+export async function accessProviderDescription(about?: { userId: string; orgId: string; site?: Pick<Site, 'access_group'> | null }): Promise<AccessProviderDescription | null> {
   const service = boundAccessProvider();
-  return service ? externalAccessDescription(service) : Promise.resolve(null);
+  if (!service) return null;
+  const [description, manageUrl] = await Promise.all([
+    externalAccessDescription(service),
+    about ? organizationManageUrl(service, about.userId, about.orgId, about.site) : null,
+  ]);
+  return description && manageUrl ? { ...description, manage_url: manageUrl } : description;
 }
 
 /**

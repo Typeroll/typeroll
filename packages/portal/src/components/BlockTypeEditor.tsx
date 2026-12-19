@@ -26,6 +26,7 @@ import {
 } from '../lib/block-type-builder';
 import type { BlockTypeUsage } from '../lib/block-type-usage';
 import type { BlockTypeImpact, ImpactUsage } from '../lib/block-type-migration';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 type Tab = 'fields' | 'blocks' | 'markup' | 'css' | 'preview' | 'usage' | 'json';
 const CATEGORIES = [['content', 'Content'], ['layout', 'Layout'], ['media', 'Media'], ['custom', 'Custom']] as const;
@@ -201,7 +202,7 @@ export default function BlockTypeEditor({ siteId, saved, initial, registry, rend
   }
 
   async function remove() {
-    if (!saved || !confirm(`Delete the block type “${saved.label}”? This cannot be undone.`)) return;
+    if (!saved || !await confirmInPage(dangerConfirmation(`Delete the block type “${saved.label}”?`, 'This cannot be undone.', 'Delete block type'))) return;
     const res = await fetch(`/api/sites/${siteId}/blocks/types?id=${encodeURIComponent(saved.id)}`, { method: 'DELETE' });
     const body = await res.json().catch(() => ({})) as { error?: string };
     if (res.ok) onDeleted(saved.id);
@@ -342,8 +343,8 @@ export default function BlockTypeEditor({ siteId, saved, initial, registry, rend
                   onChange={e => set('script', e.target.value)} />
                 <small>Runs in every visitor's browser with full access to the page. It is not sanitized.</small></label>
             ) : (
-              <button type="button" className="bb-btn bb-btn--small" onClick={() => {
-                if (confirm('Block scripts run in every visitor’s browser with full access to the page, and are not sanitized. You are responsible for their security and performance. Add a script?')) setJsEnabled(true);
+              <button type="button" className="bb-btn bb-btn--small" onClick={async () => {
+                if (await confirmInPage({ title: 'Add a script?', body: ['Block scripts run in every visitor’s browser with full access to the page, and are not sanitized. You are responsible for their security and performance.'], confirmLabel: 'Add script' })) setJsEnabled(true);
               }}>Add a script (advanced)…</button>
             )}
           </div>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { askInPage, dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 interface ExtensionSummary {
   id: string;
@@ -67,7 +68,7 @@ export default function DeveloperExtensions() {
   }
 
   async function publish(extensionId: string, version: string) {
-    if (!confirm(`Publish immutable version ${version}? Its asset hashes and manifest cannot be changed afterwards.`)) return;
+    if (!await confirmInPage({ title: `Publish version ${version}?`, body: ['A published version is immutable: its asset hashes and manifest cannot be changed afterwards.'], confirmLabel: `Publish ${version}` })) return;
     setBusy(true); setError('');
     const response = await fetch(`/api/developer/extensions/${encodeURIComponent(extensionId)}/versions/${encodeURIComponent(version)}/publish`, { method: 'POST' });
     const data = await response.json(); setBusy(false);
@@ -76,9 +77,11 @@ export default function DeveloperExtensions() {
   }
 
   async function lifecycle(extensionId: string, version: string, status: 'deprecated' | 'revoked') {
-    const reason = status === 'revoked' ? prompt('Revocation reason (required):') : undefined;
-    if (status === 'revoked' && !reason) return;
-    if (!confirm(`${status === 'revoked' ? 'Revoke' : 'Deprecate'} ${version}?`)) return;
+    const answer = status === 'revoked'
+      ? await askInPage({ ...dangerConfirmation(`Revoke version ${version}?`, 'Typeroll no longer offers this version to sites, and a revoked version cannot be made available again.', 'Revoke version'), field: { label: 'Revocation reason', required: true, maxLength: 2000 } })
+      : await askInPage({ title: `Deprecate version ${version}?`, body: ['Sites that use it keep working. You can still revoke it later.'], confirmLabel: 'Deprecate version' });
+    if (!answer) return;
+    const reason = status === 'revoked' ? answer.text : undefined;
     setBusy(true); setError('');
     const response = await fetch(`/api/developer/extensions/${encodeURIComponent(extensionId)}/versions/${encodeURIComponent(version)}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status, reason }),
@@ -89,7 +92,7 @@ export default function DeveloperExtensions() {
   }
 
   async function rotateClientSecret(extensionId: string) {
-    if (!confirm('Rotate the Extension client secret? Existing launch-code exchanges will stop using the previous secret immediately.')) return;
+    if (!await confirmInPage(dangerConfirmation('Rotate the Extension client secret?', 'Existing launch-code exchanges will stop using the previous secret immediately.', 'Rotate secret'))) return;
     setBusy(true); setError(''); setSecret(null);
     const response = await fetch(`/api/developer/extensions/${encodeURIComponent(extensionId)}/credentials/rotate`, { method: 'POST' });
     const data = await response.json(); setBusy(false);
@@ -102,7 +105,7 @@ export default function DeveloperExtensions() {
     const form = new FormData(event.currentTarget);
     const distribution = String(form.get('distribution')) as ExtensionSummary['distribution'];
     if (distribution === extension.distribution) return;
-    if (!confirm(`Change distribution from ${extension.distribution} to ${distribution}? This is only allowed while every version is a draft.`)) return;
+    if (!await confirmInPage({ title: `Change distribution from ${extension.distribution} to ${distribution}?`, body: ['This is only allowed while every version is a draft.'], confirmLabel: 'Change distribution' })) return;
     setBusy(true); setError('');
     const response = await fetch(`/api/developer/extensions/${encodeURIComponent(extension.id)}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ distribution }),

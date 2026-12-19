@@ -2840,6 +2840,11 @@ export const paths = {
     `organizations/${orgId}/sites/${siteId}/site_member_invites/${inviteId}`,
   siteMemberAudit: (orgId: string, siteId: string) =>
     `organizations/${orgId}/sites/${siteId}/site_member_audit`,
+  /** SiteContentAccess: which content types a limited editor changes, with an external access provider. */
+  siteContentAccess: (orgId: string, siteId: string) =>
+    `organizations/${orgId}/sites/${siteId}/site_content_access`,
+  siteContentAccessEntry: (orgId: string, siteId: string, key: string) =>
+    `organizations/${orgId}/sites/${siteId}/site_content_access/${key}`,
   /** "Who has access to one of our sites": one entry per site member, in the organization. */
   orgSiteMemberIndex: (orgId: string) =>
     `organizations/${orgId}/site_member_index`,

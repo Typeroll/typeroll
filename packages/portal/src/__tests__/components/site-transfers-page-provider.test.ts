@@ -20,6 +20,6 @@ describe('site transfers page under an access provider', () => {
     expect(page).toContain('const transfers = manager ? await listSiteTransfers(orgId) : [];');
     expect(page).toContain('Only owners and administrators of this Organization see and accept its site transfers.');
     expect(page).toContain('href={provider.manage_url}');
-    expect(page).toContain('await accessProviderDescription()');
+    expect(page).toContain('await accessProviderDescription({ userId: session.userId, orgId })');
   });
 });

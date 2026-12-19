@@ -1,0 +1,24 @@
+---
+// A new branch of the open version. Same permission as POST /api/sites/{siteId}/versions.
+import AppLayout from '../../../../../layouts/AppLayout.astro';
+import NewBranchForm from '../../../../../components/NewBranchForm.tsx';
+import { loadSiteContext, requirePermission } from '../../../../../lib/access';
+import { listSiteVersions } from '../../../../../lib/version-store';
+import { siteReturnPath } from '../../../../../lib/site-return-path';
+
+const ctx = await loadSiteContext(Astro);
+if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
+const { site, versionId, owner_org_id: orgId } = ctx;
+const siteId = site.id;
+const overview = `/app/sites/${siteId}`;
+const asked = siteReturnPath(siteId, Astro.url.searchParams.get('return'), overview);
+const returnTo = asked.startsWith(`${overview}/branches/`) ? overview : asked;
+if (!requirePermission(ctx, 'admin').ok) return Astro.redirect(returnTo);
+const base = (await listSiteVersions(orgId, siteId)).find(version => version.id === versionId);
+---
+<AppLayout title={`New branch — ${site.name}`} siteId={siteId}>
+  <div class="app-header">
+    <h1>New branch</h1>
+  </div>
+  <NewBranchForm client:load siteId={siteId} base={{ id: versionId, name: base?.name ?? 'Main' }} returnTo={returnTo} />
+</AppLayout>

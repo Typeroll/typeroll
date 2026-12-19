@@ -5,6 +5,7 @@
 import { isOrganizationRole, paths, type Member } from '@typeroll/shared';
 import { json, type GuardResult, type SiteContext } from './access';
 import { apiError, isApiSiteOwner, type ApiContext } from './api-auth';
+import { externalAccessActive } from './access-provider';
 import { getStore } from './datastore';
 import { siteMemberFailure, type SiteMemberActor } from './site-members';
 
@@ -71,4 +72,29 @@ export function siteMemberErrorResponse(error: unknown, ctx?: ApiContext): Respo
 export function noStore(response: Response): Response {
   response.headers.set('Cache-Control', 'no-store');
   return response;
+}
+
+// Choosing the content types of a limited person (lib/content-access-people.ts).
+// With built-in access the same managers as above. While an external access
+// provider decides access there are no member records to read a role from: the
+// person is passed on and the provider's answer decides.
+
+export async function sessionContentAccessActor(ctx: SiteContext): Promise<GuardResult<SiteMemberActor>> {
+  if (externalAccessActive()) {
+    return ctx.access === 'organization'
+      ? { ok: true, value: { kind: 'org_member', userId: ctx.session.userId, email: ctx.session.email, role: ctx.role ?? 'editor' } }
+      : { ok: false, response: managerRequired() };
+  }
+  const actor = await sessionSiteMemberActor(ctx);
+  return !actor.ok || isSiteMemberManager(actor.value) ? actor : { ok: false, response: managerRequired() };
+}
+
+export async function apiContentAccessActor(ctx: ApiContext): Promise<GuardResult<SiteMemberActor>> {
+  if (externalAccessActive()) {
+    return ctx.personalUserId && ctx.access === 'organization' && !ctx.extensionIdentity
+      ? { ok: true, value: { kind: 'org_member', userId: ctx.personalUserId, role: 'editor' } }
+      : { ok: false, response: managerRequired(ctx) };
+  }
+  const actor = await apiSiteMemberActor(ctx);
+  return !actor.ok || isSiteMemberManager(actor.value) ? actor : { ok: false, response: managerRequired(ctx) };
 }

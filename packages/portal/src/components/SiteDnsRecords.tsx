@@ -1,11 +1,13 @@
 // Site DNS records: the records of the zone that holds the site's website
 // domain, for organization owners and administrators (`manage`) and site
 // members with the `dns` capability (`edit`). Same rules as
-// /api/sites/{siteId}/dns (lib/publishing/site-dns); this island only shows
-// what the service decides.
+// /api/sites/{siteId}/dns (lib/publishing/site-dns); these islands only show
+// what the service decides. Adding and changing a record are pages of their own
+// (SiteDnsRecordPage): settings/dns/new and settings/dns/{recordId}.
 
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Lock } from 'lucide-react';
+import { askInPage, confirmInPage, dangerConfirmation } from '../lib/confirm-dialog';
 import {
   SITE_DNS_PROXIABLE_TYPES,
   type SiteDnsAccessLevel, type SiteDnsAuditView, type SiteDnsCaaData, type SiteDnsProtectionRule, type SiteDnsQuota,
@@ -185,41 +187,41 @@ interface FormState {
   restored?: boolean;
 }
 
-// ── Dialog ─────────────────────────────────────────────────────────────────
+// ── Between the list and the form ──────────────────────────────────────────
 
-function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
-  useEffect(() => {
-    const dialog = ref.current;
-    if (!dialog) return;
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    if (typeof dialog.showModal === 'function') { try { dialog.showModal(); } catch { dialog.setAttribute('open', ''); } } else dialog.setAttribute('open', '');
-    return () => {
-      if (dialog.open) dialog.close();
-      if (opener && opener.isConnected) opener.focus();
-    };
-  }, []);
-  return (
-    <dialog ref={ref} className={`dns-dialog${wide ? ' dns-dialog--wide' : ''}`} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); onClose(); }}>
-      <div className="stack">
-        <h2 id={titleId} className="dns-dialog__title">{title}</h2>
-        {children}
-      </div>
-    </dialog>
-  );
+interface UndoBanner { text: string; previous: PreviousRecord; restore: 'add' | 'edit'; record: SiteDnsRecord | null }
+/** What the list says after a form is saved. */
+interface Saved { notice?: string; undo?: UndoBanner }
+
+const recordsPage = (siteId: string) => `/app/sites/${encodeURIComponent(siteId)}/settings/dns`;
+const savedKey = (siteId: string) => `typeroll-dns-saved:${siteId}`;
+const restoreKey = (siteId: string) => `typeroll-dns-restore:${siteId}`;
+
+/** Values for the page that opens next, in this tab only. Without storage the page opens without them. */
+function handOver(key: string, value: unknown): void {
+  try { sessionStorage.setItem(key, JSON.stringify(value)); } catch { /* Storage is off. */ }
+}
+function handedOver<T>(key: string, keep = false): T | null {
+  try {
+    const stored = sessionStorage.getItem(key);
+    if (!keep) sessionStorage.removeItem(key);
+    return stored ? JSON.parse(stored) as T : null;
+  } catch { return null; }
 }
 
-function RecordFormInner({ form: initial, zone, scopeHost, level, onCancel, onSaved, onRefresh, endpoint }: {
+function RecordForm({ form: initial, zone, scopeHost, level, cancelHref, onSaved, endpoint }: {
   form: FormState; zone: string; scopeHost: string | null; level: SiteDnsAccessLevel;
-  onCancel: () => void; onSaved: (result: { record: SiteDnsRecord | null; previous: PreviousRecord | null }, form: FormState) => void;
-  onRefresh: () => void; endpoint: string;
+  cancelHref: string; onSaved: (result: { record: SiteDnsRecord | null; previous: PreviousRecord | null }, form: FormState) => void;
+  endpoint: string;
 }) {
   const [form, setForm] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [conflict, setConflict] = useState<SiteDnsRecord | null>(null);
+  const conflictRef = useRef<HTMLDivElement>(null);
+  // The save button is below the fold on a phone: bring the conflict into view.
+  useEffect(() => { if (conflict) conflictRef.current?.focus(); }, [conflict]);
   const prefix = useId().replace(/:/g, '');
   const id = (field: string) => `${prefix}-${field}`;
   const values = form.values;
@@ -245,7 +247,6 @@ function RecordFormInner({ form: initial, zone, scopeHost, level, onCancel, onSa
         setConflict(current);
         // The next save is a deliberate replacement of what is there now.
         setForm(state => ({ ...state, record: current }));
-        onRefresh();
         return;
       }
       const field = caught instanceof DnsRequestError && typeof caught.details?.field === 'string' ? FIELD_INPUT[caught.details.field] : undefined;
@@ -272,14 +273,13 @@ function RecordFormInner({ form: initial, zone, scopeHost, level, onCancel, onSa
     <form className="stack" onSubmit={submit} noValidate data-dns-record-form>
       {form.restored && <p className="dns-note text-sm" role="status">The form holds the previous value. Check it, then save to restore it.</p>}
       {conflict && (
-        <div className="dns-alert" role="alert" data-dns-conflict>
+        <div ref={conflictRef} tabIndex={-1} className="dns-alert" role="alert" data-dns-conflict>
           <p><strong>Someone changed this record after you opened it.</strong> Your change was not saved.</p>
           <p className="text-sm">Current value: <span className="dns-mono">{conflict.type} {conflict.name} {valueText(conflict)}</span></p>
           <p className="text-sm">Save again to replace it with the values below, or use the current value.</p>
           <div><button type="button" className="btn btn--secondary btn--sm" onClick={() => { setForm(state => ({ ...state, record: conflict, values: formFrom(conflict, zone) })); setConflict(null); }}>Use the current value</button></div>
         </div>
       )}
-      {error && <p className="dns-alert" role="alert">{error}</p>}
       <div className="field">
         <label htmlFor={id('type')}>Type</label>
         <select {...fieldProps('type')} value={values.type} disabled={editing || busy} autoFocus={!editing}
@@ -388,11 +388,72 @@ function RecordFormInner({ form: initial, zone, scopeHost, level, onCancel, onSa
         <p className="muted text-sm">For example who asked for the record and why.</p>
         {fieldError('comment')}
       </div>
-      <div className="dns-actions">
+      {error && <p className="dns-alert" role="alert">{error}</p>}
+      <div className="form-page__actions">
         <button type="submit" className="btn" disabled={busy}>{busy ? 'Saving…' : editing ? 'Save record' : 'Add record'}</button>
-        <button type="button" className="btn btn--secondary" disabled={busy} onClick={onCancel}>Cancel</button>
+        <a className="btn btn--secondary" href={cancelHref}>Cancel</a>
       </div>
     </form>
+  );
+}
+
+/**
+ * The page that adds a record (no `recordId`) or changes one. `?restore=1`
+ * fills the form with the previous value from the list's Restore; saving it is
+ * still the person's own step.
+ */
+export function SiteDnsRecordPage({ siteId, level, recordId }: { siteId: string; level: SiteDnsAccessLevel; recordId?: string }) {
+  const endpoint = `/api/sites/${encodeURIComponent(siteId)}/dns`;
+  const back = recordsPage(siteId);
+  const [form, setForm] = useState<{ form: FormState; zone: string; scopeHost: string | null } | null>(null);
+  const [problem, setProblem] = useState<{ text: string; retry?: boolean } | null>(null);
+  const load = useCallback(async () => {
+    setProblem(null);
+    try {
+      const status = await request<SiteDnsStatus>(endpoint);
+      if (status.state !== 'available') { setProblem({ text: [status.message, status.action].filter(Boolean).join(' ') || 'DNS records are not managed here.' }); return; }
+      const list = await request<RecordList>(`${endpoint}/records`);
+      const wanted = new URLSearchParams(window.location.search).get('restore') === '1' ? handedOver<UndoBanner>(restoreKey(siteId), true) : null;
+      const open = (next: FormState) => setForm({ form: next, zone: list.zone, scopeHost: list.scope_host });
+      if (!recordId) {
+        const previous = wanted?.restore === 'add' ? wanted.previous : null;
+        open({ mode: 'add', record: null, values: previous ? formFrom(previous, list.zone) : { ...EMPTY_FORM }, restored: !!previous });
+        return;
+      }
+      const record = list.records.find(item => item.id === recordId);
+      if (!record) { setProblem({ text: 'This record does not exist any more.' }); return; }
+      if (!record.editable) { setProblem({ text: record.protection?.reason ?? 'This record cannot be changed here.' }); return; }
+      const restore = wanted?.restore === 'edit' && wanted.record?.id === record.id ? wanted : null;
+      // A restore replaces the version it was offered for: a later change by someone else is a conflict, not overwritten.
+      open({ mode: 'edit', record: restore?.record ?? record, values: formFrom(restore?.previous ?? record, list.zone), restored: !!restore });
+    } catch (error) { setProblem({ text: errorText(error), retry: true }); }
+  }, [endpoint, recordId, siteId]);
+  useEffect(() => { void load(); }, [load]);
+
+  function saved(result: { record: SiteDnsRecord | null; previous: PreviousRecord | null }, submitted: FormState) {
+    handedOver(restoreKey(siteId));
+    const message: Saved = submitted.mode === 'edit' && result.previous && result.record
+      ? { undo: { text: 'Record saved.', previous: result.previous, restore: 'edit', record: result.record } }
+      : { notice: result.record ? `Added ${result.record.type} record ${result.record.name}.` : 'Saved.' };
+    handOver(savedKey(siteId), message);
+    // Replaces the form: Back does not return to a form that is done.
+    window.location.replace(back);
+  }
+
+  return (
+    <div className="card site-dns form-page" data-dns-record-page>
+      {problem ? (
+        <div className="stack">
+          <p className="dns-alert" role="alert">{problem.text}</p>
+          <div className="form-page__actions">
+            {problem.retry && <button type="button" className="btn" onClick={() => void load()}>Try again</button>}
+            <a className="btn btn--secondary" href={back}>Back to DNS records</a>
+          </div>
+        </div>
+      ) : form
+        ? <RecordForm form={form.form} zone={form.zone} scopeHost={form.scopeHost} level={level} endpoint={endpoint} cancelHref={back} onSaved={saved} />
+        : <p className="muted" role="status">Loading…</p>}
+    </div>
   );
 }
 
@@ -413,9 +474,9 @@ const GROUPS: Array<{ id: Group; title: string; empty: string; note?: string }> 
   { id: 'organization', title: 'Protected by your organization', empty: 'None.', note: 'Your organization protects these records. Ask an owner or administrator of the organization to change them.' },
 ];
 
-function RecordRow({ record, canChange, canPin, onEdit, onDelete, onPin }: {
-  record: SiteDnsRecord; canChange: boolean; canPin: boolean;
-  onEdit: () => void; onDelete: () => void; onPin: () => void;
+function RecordRow({ record, canChange, canPin, busy, editHref, onDelete, onPin }: {
+  record: SiteDnsRecord; canChange: boolean; canPin: boolean; busy: boolean;
+  editHref: string; onDelete: () => void; onPin: () => void;
 }) {
   const locked = !record.editable && record.protection;
   return (
@@ -441,9 +502,9 @@ function RecordRow({ record, canChange, canPin, onEdit, onDelete, onPin }: {
       </div>
       {(canChange || canPin) && (
         <div className="dns-record__actions">
-          {canChange && <button type="button" className="btn btn--secondary btn--sm" onClick={onEdit} aria-label={`Edit ${record.type} ${record.name}`}>Edit</button>}
-          {canChange && <button type="button" className="btn btn--secondary btn--sm" onClick={onDelete} aria-label={`Delete ${record.type} ${record.name}`}>Delete</button>}
-          {canPin && <button type="button" className="btn btn--ghost btn--sm" onClick={onPin} aria-label={`Pin ${record.type} ${record.name}`}>Pin</button>}
+          {canChange && <a className="btn btn--secondary btn--sm" href={editHref} aria-label={`Edit ${record.type} ${record.name}`}>Edit</a>}
+          {canChange && <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={onDelete} aria-label={`Delete ${record.type} ${record.name}`}>Delete</button>}
+          {canPin && <button type="button" className="btn btn--ghost btn--sm" disabled={busy} onClick={onPin} aria-label={`Pin ${record.type} ${record.name}`}>Pin</button>}
         </div>
       )}
     </li>
@@ -653,8 +714,6 @@ function ChangeLog({ entries, error }: { entries: SiteDnsAuditView[] | null; err
 
 // ── Page ───────────────────────────────────────────────────────────────────
 
-interface UndoBanner { text: string; previous: PreviousRecord; restore: 'add' | 'edit'; record: SiteDnsRecord | null }
-
 export default function SiteDnsRecords({ siteId, siteName, level, canConfigure }: Props) {
   const endpoint = `/api/sites/${encodeURIComponent(siteId)}/dns`;
   const [status, setStatus] = useState<SiteDnsStatus | null>(null);
@@ -665,17 +724,19 @@ export default function SiteDnsRecords({ siteId, siteName, level, canConfigure }
   const [auditError, setAuditError] = useState<string | null>(null);
   const [people, setPeople] = useState<AccessPerson[] | null>(null);
   const [peopleError, setPeopleError] = useState<string | null>(null);
-  const [form, setForm] = useState<FormState | null>(null);
-  const [deleting, setDeleting] = useState<SiteDnsRecord | null>(null);
-  const [deleteBusy, setDeleteBusy] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [pinning, setPinning] = useState<SiteDnsRecord | null>(null);
-  const [pinReason, setPinReason] = useState('Managed by your organization.');
-  const [turningOff, setTurningOff] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [alert, setAlert] = useState<ReactNode | null>(null);
   const [undo, setUndo] = useState<UndoBanner | null>(null);
+  // The answer is shown above the records: after an action on a row it takes focus, so it is seen and read out.
+  const bannersRef = useRef<HTMLDivElement>(null);
+  const showAnswer = () => requestAnimationFrame(() => bannersRef.current?.focus());
+  useEffect(() => {
+    const saved = handedOver<Saved>(savedKey(siteId));
+    if (saved?.notice) setNotice(saved.notice);
+    if (saved?.undo) setUndo(saved.undo);
+  }, [siteId]);
 
   const canChange = level === 'edit' || level === 'manage';
 
@@ -705,37 +766,23 @@ export default function SiteDnsRecords({ siteId, siteName, level, canConfigure }
   const refreshAfterChange = useCallback(() => { void loadRecords(); void loadAudit(); void loadStatus(); }, [loadRecords, loadAudit, loadStatus]);
 
   const zone = list?.zone ?? status?.zone?.name ?? '';
-  const scopeHost = list?.scope_host ?? status?.scope_host ?? null;
   const quota = list?.quota ?? status?.quota ?? null;
 
-  function openAdd() { setNotice(null); setAlert(null); setForm({ mode: 'add', record: null, values: { ...EMPTY_FORM } }); }
-  function openEdit(record: SiteDnsRecord) { setNotice(null); setAlert(null); setForm({ mode: 'edit', record, values: formFrom(record, zone) }); }
-
-  function saved(result: { record: SiteDnsRecord | null; previous: PreviousRecord | null }, submitted: FormState) {
-    setForm(null);
-    if (submitted.mode === 'edit' && result.previous && result.record) {
-      setUndo({ text: 'Record saved.', previous: result.previous, restore: 'edit', record: result.record });
-      setNotice(null);
-    } else {
-      setUndo(null);
-      setNotice(result.record ? `Added ${result.record.type} record ${result.record.name}.` : 'Saved.');
-    }
-    refreshAfterChange();
-  }
-
-  async function confirmDelete() {
-    if (!deleting) return;
-    setDeleteBusy(true); setDeleteError(null);
+  async function deleteRecord(record: SiteDnsRecord) {
+    const answer = await confirmInPage({
+      ...dangerConfirmation('Delete this record?', 'Services that rely on this record stop working once it is gone. You can restore it afterwards from the previous value.', 'Delete record'),
+      items: [`Type: ${record.type}`, `Name: ${record.fqdn}`, `Value: ${valueText(record)}`],
+    });
+    if (!answer) return;
+    setDeletingId(record.id); setNotice(null); setAlert(null); setUndo(null);
     try {
-      const result = await request<{ record: null; previous: PreviousRecord | null }>(`${endpoint}/records/${encodeURIComponent(deleting.id)}?record_version=${encodeURIComponent(deleting.version)}`, 'DELETE');
-      setDeleting(null);
-      setNotice(null);
-      setUndo(result.previous ? { text: 'Record deleted.', previous: result.previous, restore: 'add', record: null } : null);
+      const result = await request<{ record: null; previous: PreviousRecord | null }>(`${endpoint}/records/${encodeURIComponent(record.id)}?record_version=${encodeURIComponent(record.version)}`, 'DELETE');
+      if (result.previous) setUndo({ text: 'Record deleted.', previous: result.previous, restore: 'add', record: null });
+      else setNotice('Record deleted.');
       refreshAfterChange();
     } catch (error) {
       if (error instanceof DnsRequestError && error.code === 'dns_record_version_conflict') {
         const current = error.details?.current as SiteDnsRecord | undefined;
-        setDeleting(null);
         setAlert(<>
           <strong>Someone changed this record after you loaded it, so it was not deleted.</strong>
           {current && <> Current value: <span className="dns-mono">{current.type} {current.name} {valueText(current)}</span>.</>}
@@ -743,20 +790,15 @@ export default function SiteDnsRecords({ siteId, siteName, level, canConfigure }
         </>);
         refreshAfterChange();
       } else {
-        setDeleteError(errorText(error));
+        setAlert(<>The record was not deleted. {errorText(error)}</>);
       }
     } finally {
-      setDeleteBusy(false);
+      setDeletingId(null);
+      showAnswer();
     }
   }
 
-  function restore() {
-    if (!undo) return;
-    const values = formFrom(undo.previous, zone);
-    if (undo.restore === 'edit' && undo.record) setForm({ mode: 'edit', record: undo.record, values, restored: true });
-    else setForm({ mode: 'add', record: null, values, restored: true });
-    setUndo(null);
-  }
+  const restoreHref = undo && `${recordsPage(siteId)}/${undo.restore === 'edit' && undo.record ? encodeURIComponent(undo.record.id) : 'new'}?restore=1`;
 
   async function saveSettings(body: Record<string, unknown>, done: string) {
     setSettingsBusy(true); setNotice(null); setAlert(null);
@@ -776,25 +818,34 @@ export default function SiteDnsRecords({ siteId, siteName, level, canConfigure }
     }
   }
 
-  async function pin() {
-    if (!pinning || !status) return;
-    const ok = await saveSettings({ revision: status.settings_revision, rules: [...status.rules, { name: pinning.name, record_id: pinning.id, reason: pinReason.trim() || 'Managed by your organization.' }] }, `${pinning.type} ${pinning.name} is pinned.`);
-    if (ok) setPinning(null);
+  async function pin(record: SiteDnsRecord) {
+    if (!status) return;
+    const answer = await askInPage({
+      title: `Pin ${record.type} ${record.fqdn}?`,
+      body: ['People with DNS access to this site can no longer change or delete it. Owners and administrators of the organization still can.'],
+      confirmLabel: 'Pin record',
+      field: { label: 'Reason people see', required: true, maxLength: 200, value: 'Managed by your organization.' },
+    });
+    if (!answer) return;
+    await saveSettings({ revision: status.settings_revision, rules: [...status.rules, { name: record.name, record_id: record.id, reason: answer.text }] }, `${record.type} ${record.name} is pinned.`);
+    showAnswer();
   }
 
   async function turnOff() {
     if (!status) return;
-    const ok = await saveSettings({ revision: status.settings_revision, enabled: false }, 'DNS management is turned off for this site.');
-    if (ok) setTurningOff(false);
+    if (!await confirmInPage(dangerConfirmation('Turn off DNS management?',
+      `Nobody can manage the records of ${status.zone?.name ?? 'this domain'} from this site any more. The records themselves stay in Cloudflare and keep working.`, 'Turn off'))) return;
+    await saveSettings({ revision: status.settings_revision, enabled: false }, 'DNS management is turned off for this site.');
+    showAnswer();
   }
 
   const banners = (
-    <div className="dns-banners" aria-live="polite" data-dns-banners>
+    <div ref={bannersRef} tabIndex={-1} className="dns-banners" aria-live="polite" data-dns-banners>
       {notice && <p className="dns-notice" role="status">{notice}</p>}
       {undo && (
         <div className="dns-notice dns-undo" role="status" data-dns-undo>
           <span>{undo.text} Previous value: <span className="dns-mono">{recordSummary(undo.previous)}</span></span>
-          <button type="button" className="btn btn--secondary btn--sm" onClick={restore}>Restore</button>
+          <a className="btn btn--secondary btn--sm" href={restoreHref!} onClick={() => handOver(restoreKey(siteId), undo)}>Restore</a>
         </div>
       )}
       {alert && <div className="dns-alert" role="alert">{alert}</div>}
@@ -823,7 +874,7 @@ export default function SiteDnsRecords({ siteId, siteName, level, canConfigure }
               {status.scope === 'subtree' && status.scope_host ? <> · this site manages {status.scope_host} and the names below it</> : null}
             </p>
           </div>
-          {available && canChange && <button type="button" className="btn" onClick={openAdd}>Add record</button>}
+          {available && canChange && <a className="btn" href={`${recordsPage(siteId)}/new`}>Add record</a>}
         </div>
         {available && quota && <QuotaMeter quota={quota} zone={status.zone?.name ?? zone} />}
         {available && level === 'view' && <p className="muted text-sm">You can view these records. People with DNS access to this site change them.</p>}
@@ -870,9 +921,10 @@ export default function SiteDnsRecords({ siteId, siteName, level, canConfigure }
                   <RecordRow key={record.id} record={record}
                     canChange={canChange && record.editable}
                     canPin={canConfigure && group.id !== 'typeroll' && record.protection?.kind !== 'organization'}
-                    onEdit={() => openEdit(record)}
-                    onDelete={() => { setDeleteError(null); setDeleting(record); }}
-                    onPin={() => { setPinReason('Managed by your organization.'); setPinning(record); }} />
+                    busy={settingsBusy || deletingId !== null}
+                    editHref={`${recordsPage(siteId)}/${encodeURIComponent(record.id)}`}
+                    onDelete={() => void deleteRecord(record)}
+                    onPin={() => void pin(record)} />
                 ))}
               </ul>
             )}
@@ -882,61 +934,10 @@ export default function SiteDnsRecords({ siteId, siteName, level, canConfigure }
 
       {canConfigure && status.enabled && (
         <OrganizationPanel status={status} busy={settingsBusy} people={people} peopleError={peopleError}
-          onSettings={(body, done) => void saveSettings(body, done)} onTurnOff={() => setTurningOff(true)} />
+          onSettings={(body, done) => void saveSettings(body, done)} onTurnOff={() => void turnOff()} />
       )}
 
       {status.state !== 'dns_feature_disabled' && <ChangeLog entries={audit} error={auditError} />}
-
-      {form && (
-        <Modal title={form.mode === 'edit' ? `Edit ${form.values.type} record` : 'Add a record'} onClose={() => setForm(null)} wide>
-          <RecordFormInner key={`${form.mode}-${form.record?.id ?? 'new'}-${form.restored ? 'r' : ''}`} form={form} zone={zone} scopeHost={scopeHost} level={level} endpoint={endpoint}
-            onCancel={() => setForm(null)} onSaved={saved} onRefresh={() => { void loadRecords(); void loadAudit(); }} />
-        </Modal>
-      )}
-
-      {deleting && (
-        <Modal title="Delete this record?" onClose={() => setDeleting(null)}>
-          <dl className="dns-summary">
-            <dt>Type</dt><dd>{deleting.type}</dd>
-            <dt>Name</dt><dd>{deleting.fqdn}</dd>
-            <dt>Value</dt><dd className="dns-mono">{valueText(deleting)}</dd>
-          </dl>
-          <p className="muted text-sm">Services that rely on this record stop working once it is gone. You can restore it afterwards from the previous value.</p>
-          {deleteError && <p className="dns-alert" role="alert">{deleteError}</p>}
-          <div className="dns-actions">
-            <button type="button" className="btn btn--danger" disabled={deleteBusy} onClick={() => void confirmDelete()}>{deleteBusy ? 'Deleting…' : 'Delete record'}</button>
-            <button type="button" className="btn btn--secondary" disabled={deleteBusy} onClick={() => setDeleting(null)} autoFocus>Cancel</button>
-          </div>
-        </Modal>
-      )}
-
-      {pinning && (
-        <Modal title="Pin this record" onClose={() => setPinning(null)}>
-          <p className="text-sm">People with DNS access to this site can no longer change or delete <strong>{pinning.type} {pinning.fqdn}</strong>. Owners and administrators of the organization still can.</p>
-          <form className="stack" onSubmit={event => { event.preventDefault(); void pin(); }}>
-            <div className="field">
-              <label htmlFor="dns-pin-reason">Reason people see</label>
-              <input id="dns-pin-reason" type="text" required maxLength={200} value={pinReason} autoFocus onChange={event => setPinReason(event.target.value)} />
-            </div>
-            {alert && <div className="dns-alert" role="alert">{alert}</div>}
-            <div className="dns-actions">
-              <button type="submit" className="btn" disabled={settingsBusy}>Pin record</button>
-              <button type="button" className="btn btn--secondary" disabled={settingsBusy} onClick={() => setPinning(null)}>Cancel</button>
-            </div>
-          </form>
-        </Modal>
-      )}
-
-      {turningOff && (
-        <Modal title="Turn off DNS management?" onClose={() => setTurningOff(false)}>
-          <p className="text-sm">Nobody can manage the records of {status.zone?.name ?? 'this domain'} from this site any more. The records themselves stay in Cloudflare and keep working.</p>
-          {alert && <div className="dns-alert" role="alert">{alert}</div>}
-          <div className="dns-actions">
-            <button type="button" className="btn btn--danger" disabled={settingsBusy} onClick={() => void turnOff()}>Turn off</button>
-            <button type="button" className="btn btn--secondary" disabled={settingsBusy} onClick={() => setTurningOff(false)} autoFocus>Cancel</button>
-          </div>
-        </Modal>
-      )}
     </div>
   );
 }

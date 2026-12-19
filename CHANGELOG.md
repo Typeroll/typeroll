@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.142
+
+People can be limited to some content types, forms in the portal are pages instead of popups, and sign-in, invitations and removal are more reliable. Published Sites render byte for byte as before:
+
+- An editor of a Site can be limited to some content types, such as news. They create, change and delete those pages, upload images and read the rest; with permission to publish they publish while nothing else is waiting. Choose **Only some content types** when inviting or on the person's page under **People**. The limit holds in the portal, the API and MCP (`content_types` on `invite_site_member` and `update_site_member`, and the new tools `list_site_content_access` and `set_site_content_access`). With an external access provider the provider grants the new capability `typeroll.site.content`, or an invitation role with `content_limited`, and the Site's owner chooses the types.
+- **Your account** (`/app/settings/account`), also for someone invited to one Site: change name and password, see where you are signed in, and sign out other browsers.
+- Someone invited to single Sites before they joined the Organization kept access to those Sites after being removed from it. Joining and removal now both end that access, recorded in each Site's access history.
+- An address that changes hands no longer gives the new person the earlier one's account. Signing in with another account at the same provider, with an address an existing account uses, is refused with an explanation. A person's address follows the provider's when it changes there.
+- **Sign out** works on an invitation opened with the wrong account and on an app's own page; it ended in an error. From an invitation, and from the page that approves an AI tool, you come back to continue with another account. Both pages show the address you are signed in with, and so does onboarding, which also has **Sign out**.
+- Anyone can leave an Organization under **Members**, or with `remove_organization_member` on themselves. Removing someone names the active organization API keys they created, which keep working.
+- After signing in, a page opened while signed out opens again. A session that ends while a page is open says so and keeps what was typed, and the editor asks before a page with unsaved changes is closed.
+- Many people behind one address can start signing in with a provider at the same time (60 a minute instead of 3 in 10 seconds).
+- `batch_read_pages` works with read access, as documented. It required write access.
+
+- The portal no longer uses the browser's own question, prompt and alert boxes. Creating a branch, a page's settings and adding or changing a DNS record are pages with their own address, so Back, reload and links work and a phone's keyboard does not cover the form. A migration redirect and the URL values for an app's preview are filled in where they belong on the page.
+- Questions before something is deleted, published or discarded look the same everywhere, say exactly what happens and name the action on the button. **Promote to main** and **Reset from main** list what will change. Deleting a form asks once, with a checkbox for also deleting its submissions, shown only to people who may delete them.
+- The version menu shows **New branch**, **Promote**, **Reset** and **Delete** only to administrators of the Site. The API refused others before, after they had filled in a name.
+- An external access provider can ask which Sites an Organization or an access group still has (`POST /api/access-provider/sites`, with a token signed by the sign-in provider), and refuse to delete it while Sites remain. The provider supports it with the new optional method `organizationFor`.
+- An Organization renamed at the provider gets its new name in Typeroll. Before, it kept the name it was created with.
+- The provider can name a page for each Organization and group (`manage_url` in its `access` answer). Typeroll's links for managing people then open the right one instead of the provider's general page.
+
 ## 0.3.141
 
 A sign-in that was interrupted no longer ends in an error with an external access provider. Without a provider nothing changes, and published Sites render byte for byte as before:

@@ -16,6 +16,7 @@ import OrganizationMembers from '../../components/OrganizationMembers';
 import type { OrganizationMember } from '../../components/members-model';
 import { collectionEntries, entry, insertReport } from './collection-fixtures';
 import { exportable } from './package-fixtures';
+import { answerQuestion, openQuestion } from '../helpers/confirm-dialog';
 
 let root: Root | undefined;
 let container: HTMLDivElement;
@@ -51,7 +52,6 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   request = vi.fn(async () => reply(404, { error: 'Not found' }));
   vi.stubGlobal('fetch', request);
-  vi.stubGlobal('confirm', vi.fn(() => true));
 });
 afterEach(async () => {
   if (root) await act(async () => root!.unmount());
@@ -169,7 +169,9 @@ describe('OrganizationCollection', () => {
     expect(card('Big hero')).toBeTruthy();
 
     await click(button('Delete', card('Big hero')));
-    expect(confirm).toHaveBeenCalled();
+    expect(openQuestion()!.textContent).toContain('Big hero');
+    expect(calls('/collection/hero-split', 'DELETE')).toHaveLength(0);
+    await act(async () => answerQuestion(true));
     expect(calls('/collection/hero-split', 'DELETE')).toHaveLength(1);
     expect(card('Big hero')).toBeUndefined();
   });
@@ -333,7 +335,8 @@ describe('OrganizationMembers', () => {
     request.mockImplementation(async () => reply(200, { removed: true }));
     await mount(createElement(OrganizationMembers, { orgId: 'org-1', currentUserId: 'u-owner', canManage: true, initial: { members: members() } }));
     await click(container.querySelector('button[aria-label="Remove ed@example.com"]')!);
-    expect(confirm).toHaveBeenCalled();
+    expect(openQuestion()!.textContent).toContain('ed@example.com');
+    await act(async () => answerQuestion(true));
     expect(calls('/api/orgs/org-1/members/u-ed', 'DELETE')).toHaveLength(1);
     expect(container.textContent).not.toContain('Joined 2 Mar 2026');
   });

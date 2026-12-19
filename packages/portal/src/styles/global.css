@@ -301,3 +301,13 @@ h1, h2, h3, h4 { line-height: 1.2; font-weight: 600; }
   max-width: 640px;
   margin: 0 auto 2rem;
 }
+
+/* A page with one form (new branch, page settings): one column, actions that fit a thumb. */
+.form-page { max-width: 40rem; min-width: 0; overflow-wrap: anywhere; }
+.form-page .field :is(input:not([type="checkbox"]), select, textarea) { min-height: 44px; font-size: 1rem; }
+.form-page [aria-invalid="true"] { border-color: var(--color-danger); }
+.form-page__error { color: var(--color-danger); font-size: 0.875rem; }
+.form-page__actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.form-page__actions .btn { min-height: 44px; justify-content: center; }
+.form-page__back { display: inline-flex; align-items: center; min-height: 44px; }
+@media (max-width: 480px) { .form-page__actions .btn { flex: 1 1 auto; } }

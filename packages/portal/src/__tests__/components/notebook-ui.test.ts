@@ -14,6 +14,7 @@ import PageNotesPanel from '../../components/PageNotesPanel';
 import { HandoverStartView } from '../../components/HandoverStartView';
 import { OpenQuestions } from '../../components/OpenQuestions';
 import { recordTypeView } from '../../components/site-records-model';
+import { answerQuestion } from '../helpers/confirm-dialog';
 
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const flush = () => act(async () => { for (let i = 0; i < 6; i++) await new Promise(resolve => setTimeout(resolve, 0)); });
@@ -38,7 +39,6 @@ beforeEach(() => {
     return match ? match[2](url, body) : reply(404, { error: 'Not found' });
   });
   vi.stubGlobal('fetch', request);
-  vi.stubGlobal('confirm', () => true);
 });
 afterEach(async () => {
   if (root) await act(async () => root!.unmount());
@@ -121,6 +121,7 @@ describe('rules in the Notebook area', () => {
     await click(button('History'));
     expect(container.querySelectorAll('[data-record-history] button').length).toBeGreaterThan(0);
     await click(button('Restore'));
+    await act(async () => answerQuestion(true));
     expect(calls('POST').map(call => call.url)).toEqual(['/api/sites/bistro/records/notebook/rule/r1/revisions/rev2/restore']);
     expect(container.querySelector('[data-record-id="r1"]')?.textContent).toContain('Restored');
   });

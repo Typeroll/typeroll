@@ -1,0 +1,26 @@
+---
+// Change one record of the zone of the site's domain. Same checks as
+// the DNS records page: sessionDnsActor, and a level that may change records.
+import AppLayout from '../../../../../../layouts/AppLayout.astro';
+import { loadSiteContext } from '../../../../../../lib/access';
+import { sessionDnsActor } from '../../../../../../lib/publishing/site-dns/access';
+import { SiteDnsRecordPage } from '../../../../../../components/SiteDnsRecords.tsx';
+import '../../../../../../styles/site-dns.css';
+
+Astro.response.headers.set('Cache-Control', 'no-store');
+const ctx = await loadSiteContext(Astro);
+if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
+const { site } = ctx;
+const siteId = site.id;
+const actor = await sessionDnsActor(ctx);
+if (!actor.ok) return Astro.redirect(`/app/sites/${siteId}/settings?section=publishing`);
+const { level } = actor.value;
+if (level === 'view') return Astro.redirect(`/app/sites/${siteId}/settings/dns`);
+---
+<AppLayout title={`Edit DNS record — ${site.name}`} siteId={siteId}>
+  <a class="form-page__back" href={`/app/sites/${siteId}/settings/dns`}>← DNS records</a>
+  <div class="app-header">
+    <h1>Edit DNS record</h1>
+  </div>
+  <SiteDnsRecordPage client:load siteId={siteId} level={level} recordId={Astro.params.recordId} />
+</AppLayout>

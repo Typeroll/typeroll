@@ -24,6 +24,7 @@ import { describeFontValue, effectiveRoleFamilies, fontRoleChoices, previewFontS
 import { useSandboxFontHead, useSiteFontFiles } from './font-preview';
 import { loadFontPreview } from './FontPicker';
 import { fontSampleText, type SiteFontFile } from '@typeroll/shared';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 /** A block part a style can apply to site-wide (`SiteStyle.parts`). */
 export interface BlockPartChoice {
@@ -187,7 +188,7 @@ export default function StyleLibrary({ siteId, initialStyles, colors, breakpoint
   }
 
   async function remove() {
-    if (!draft || isNew || !confirm(`Delete "${draft.name}"? Blocks using it return to their default look.`)) return;
+    if (!draft || isNew || !await confirmInPage(dangerConfirmation(`Delete the style “${draft.name}”?`, 'Blocks using it return to their default look.', 'Delete style'))) return;
     setBusy(true);
     const response = await fetch(`/api/sites/${siteId}/styles/${encodeURIComponent(draft.id)}`, { method: 'DELETE' });
     setBusy(false);

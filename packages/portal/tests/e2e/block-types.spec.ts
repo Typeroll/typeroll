@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { authenticatePersona } from './helpers/auth';
 import { gotoReady } from './helpers/ready';
 import { CORE_MAIN, DEFAULT_MAIN, PORTAL_ORIGIN, e2eStore } from './helpers/store';
+import { answerConfirmation } from './helpers/confirm';
 
 const main = DEFAULT_MAIN;
 const coreMain = CORE_MAIN;
@@ -21,7 +22,6 @@ test('an admin builds the icon list from its starter and fills it in on a page',
     { id: 'intro', name: 'Intro', type: 'core/heading', data: { text: 'Why choose us', level: 'h2' } },
   ] });
   await e2eStore.set(written[1]!, { id: 'contact-us', title: 'Contact us', slug: 'contact-us', status: 'published', content_mode: 'blocks', blocks: [] });
-  page.on('dialog', dialog => void dialog.accept());
   try {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await gotoReady(page, '/app/sites/default/blocks');
@@ -130,7 +130,6 @@ test('an admin turns a section on a page into a block type and the page keeps it
       { id: 'offer-b', type: 'core/button', data: { label: 'See plans', href: '/pricing' } },
     ] },
   ] });
-  page.on('dialog', dialog => void dialog.accept());
   try {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await gotoReady(page, '/app/sites/default/pages/turn-into');
@@ -175,6 +174,7 @@ test('an admin turns a section on a page into a block type and the page keeps it
     await page.getByRole('button', { name: 'Edit Offer section', exact: true }).click();
     await page.getByText('Reuse', { exact: true }).click();
     await page.getByRole('button', { name: 'Detach into blocks' }).click();
+    await answerConfirmation(page, 'Replace with its blocks');
     await expect(page.getByRole('status').filter({ hasText: 'Detached' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Edit Summer offer', exact: true })).toBeVisible();
     await expect(preview.getByRole('heading', { name: 'Summer offer' })).toBeVisible({ timeout: 15_000 });

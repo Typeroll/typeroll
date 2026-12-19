@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { gotoReady, reloadReady, waitForHydration } from './helpers/ready';
 import { DEFAULT_MAIN, DEFAULT_SITE, e2eStore } from './helpers/store';
+import { answerConfirmation } from './helpers/confirm';
 
 const site = DEFAULT_SITE;
 const main = DEFAULT_MAIN;
@@ -27,7 +28,6 @@ test('global blocks stay shared and block templates are copied', async ({ page }
     id: 'reuse-b', title: 'Reuse B', slug: 'reuse-b', status: 'draft', content_mode: 'blocks',
     blocks: [{ id: 'b-intro', name: 'Page B text', type: 'core/prose', data: { html: '<p>Page B.</p>' } }],
   });
-  page.on('dialog', dialog => void dialog.accept());
   try {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await gotoReady(page, '/app/sites/default/pages/reuse-a');
@@ -87,6 +87,7 @@ test('global blocks stay shared and block templates are copied', async ({ page }
     await page.getByRole('button', { name: 'Edit Call to action', exact: true }).click();
     await page.getByText('Reuse', { exact: true }).click();
     await page.getByRole('button', { name: 'Detach (edit on this page only)' }).click();
+    await answerConfirmation(page, 'Replace with a copy');
     await expect(page.getByRole('button', { name: 'Edit Call to action', exact: true })).toHaveCount(0);
     await expect(preview.getByRole('heading', { name: 'Book a meeting' })).toBeVisible();
   } finally {
@@ -119,7 +120,6 @@ test('usage covers templates and nesting blocks; a block header edits like a glo
     [header, { name: 'Main header', kind: 'header', content_mode: 'blocks', status: 'published', blocks: [heading('hdr-h', 'Header title'), ref('hdr-ref')] }],
     [headerDraft, draft('header', [heading('hdr-draft', 'Header from agent draft')])],
   ]);
-  page.on('dialog', dialog => void dialog.accept());
   const draftBanner = page.getByRole('alert').filter({ hasText: 'This header has a draft' });
   /** The draft buttons reload the page; wait for the new document to hydrate. */
   const afterReload = async (action: () => Promise<void>) => {
@@ -152,7 +152,8 @@ test('usage covers templates and nesting blocks; a block header edits like a glo
     await page.screenshot({ path: info.outputPath('header-draft-1440.png') });
 
     // Discarding keeps the saved header, which can then be edited directly.
-    await afterReload(() => page.getByRole('button', { name: 'Discard draft', exact: true }).click());
+    await page.getByRole('button', { name: 'Discard draft', exact: true }).click();
+    await afterReload(() => answerConfirmation(page, 'Discard draft'));
     await expect(draftBanner).toHaveCount(0);
     expect(await e2eStore.get(headerDraft)).toBeNull();
     await page.getByRole('button', { name: 'Structure', exact: true }).click();
@@ -180,6 +181,7 @@ test('usage covers templates and nesting blocks; a block header edits like a glo
     await page.getByRole('button', { name: 'Edit Promo strip', exact: true }).click();
     await page.getByText('Reuse', { exact: true }).click();
     await page.getByRole('button', { name: 'Detach (edit on this page only)' }).click();
+    await answerConfirmation(page, 'Replace with a copy');
     await expect(page.getByRole('button', { name: 'Edit Draft offer', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Edit Promo strip', exact: true })).toHaveCount(0);
     // The copy stays once the global block's draft is gone.

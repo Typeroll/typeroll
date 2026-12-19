@@ -15,6 +15,7 @@ import {
   TriangleAlert,
   Wrench,
 } from 'lucide-react';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 interface Installation {
   id: string;
@@ -176,7 +177,7 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
   }
 
   async function rotate(item: Installation) {
-    if (!confirm('Rotate this installation credential? The previous credential gets a five-minute grace period.')) return;
+    if (!await confirmInPage(dangerConfirmation('Rotate this installation credential?', 'The previous credential gets a five-minute grace period.', 'Rotate credential'))) return;
     beginAction();
     setCredential(null);
     const response = await fetch(`/api/sites/${siteId}/extensions/${item.id}/rotate-credential`, {
@@ -212,7 +213,7 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
   }
 
   async function uninstall(item: Installation) {
-    if (!confirm(`Uninstall ${extensionName(item)}? Existing page blocks will remain as unavailable placeholders.`)) return;
+    if (!await confirmInPage(dangerConfirmation(`Uninstall ${extensionName(item)}?`, 'Existing page blocks will remain as unavailable placeholders.', 'Uninstall'))) return;
     beginAction();
     const response = await fetch(`/api/sites/${siteId}/extensions/${item.id}`, { method: 'DELETE' });
     const data = await response.json();

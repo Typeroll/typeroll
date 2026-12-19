@@ -23,31 +23,43 @@ test('the Pages list changes an address, dates, duplicates and deletes a page', 
 
     // Address: the content type's prefix stays, an invalid slug is explained at the input.
     await page.screenshot({ path: testInfo.outputPath('pages-list.png') });
-    await page.getByRole('button', { name: 'Page settings for Sunday opening' }).click();
-    const dialog = page.getByRole('dialog', { name: /Page settings: Sunday opening/ });
-    await expect(dialog).toBeVisible();
-    const slug = dialog.getByLabel('Slug', { exact: true });
+    await page.getByRole('link', { name: 'Page settings for Sunday opening' }).click();
+    await expect(page).toHaveURL(new RegExp(`/pages/${id}/settings\\?return=`));
+    await expect(page.getByRole('heading', { name: 'Page settings: Sunday opening', level: 1 })).toBeVisible();
+    // A page of its own: it can be reloaded.
+    await page.reload();
+    await page.locator('astro-island:not([ssr]) .form-page').waitFor();
+    const settings = page.locator('.form-page').filter({ has: page.getByLabel('Publication date') });
+    const slug = settings.getByLabel('Slug', { exact: true });
     await slug.fill('Söndag öppet');
-    await expect(dialog.getByRole('alert')).toContainText('sondag-oppet');
+    await expect(settings.getByRole('alert')).toContainText('sondag-oppet');
     await expect(slug).toHaveAttribute('aria-invalid', 'true');
     await slug.fill('sondagar');
-    await expect(dialog.locator('code', { hasText: '/actions-news/sondagar' })).toBeVisible();
-    await dialog.getByRole('button', { name: 'Change address' }).click();
-    await expect(dialog.getByRole('status')).toContainText('A redirect from /actions-news/sunday was added');
+    await expect(settings.locator('code', { hasText: '/actions-news/sondagar' })).toBeVisible();
+    await settings.getByRole('button', { name: 'Change address' }).click();
+    await expect(settings.getByRole('status')).toContainText('A redirect from /actions-news/sunday was added');
     expect((await e2eStore.read(file)).slug).toBe('sondagar');
-    // The dialog shows the new address and has nothing left to change.
-    await expect(dialog.getByRole('button', { name: 'Change address' })).toBeDisabled();
-    await expect(dialog.getByText('Address: /actions-news/sondagar')).toBeVisible();
+    // The page shows the new address and has nothing left to change.
+    await expect(settings.getByRole('button', { name: 'Change address' })).toBeDisabled();
+    await expect(settings.getByText('Address: /actions-news/sondagar')).toBeVisible();
     const redirects = await e2eStore.list(`${version}/redirects`);
     expect(redirects.some(rule => rule.from_path === '/actions-news/sunday' && rule.to_path === '/actions-news/sondagar')).toBe(true);
 
     // Publication date.
-    await dialog.getByLabel('Publication date').fill('2026-11-30');
-    await dialog.getByRole('button', { name: 'Save date' }).click();
-    await expect(dialog.getByRole('status')).toContainText('Publication date saved.');
+    await settings.getByLabel('Publication date').fill('2026-11-30');
+    await settings.getByRole('button', { name: 'Save date' }).click();
+    await expect(settings.getByRole('status')).toContainText('Publication date saved.');
     await page.screenshot({ path: testInfo.outputPath('page-settings.png') });
     expect((await e2eStore.read(file)).date_published).toBe('2026-11-30T00:00:00.000Z');
-    await dialog.getByRole('button', { name: 'Done' }).click();
+    for (const viewport of [{ width: 390, height: 844 }, { width: 390, height: 430 }]) {
+      await page.setViewportSize(viewport);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+      await page.screenshot({ path: testInfo.outputPath(`page-settings-${viewport.width}x${viewport.height}.png`) });
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    // Back to the list with its filter.
+    await page.getByRole('link', { name: '← Pages' }).click();
+    await expect(page).toHaveURL(new RegExp(`/pages\\?content_type=${typeId}$`));
     await expect(page.getByRole('link', { name: '/actions-news/sondagar' })).toBeVisible();
 
     // Duplicate opens the draft copy in the editor.

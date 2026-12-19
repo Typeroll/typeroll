@@ -21,7 +21,7 @@ if (!orgId) return Astro.redirect('/onboarding');
 const membership = await organizationMembership(session.userId, orgId);
 if (!roleCanManageOrganization(membership?.role)) return Astro.redirect('/app/settings/members');
 const managed = externalAccessActive();
-const [provider, managedPeople] = managed ? await Promise.all([accessProviderDescription(), managedSiteAccess(orgId, session.userId)]) : [null, null];
+const [provider, managedPeople] = managed ? await Promise.all([accessProviderDescription({ userId: session.userId, orgId }), managedSiteAccess(orgId, session.userId)]) : [null, null];
 const invitations = managed && !!await invitationRoles();
 const { people, invites } = managed ? { people: [], invites: [] } : await listOrganizationSiteAccess(orgId);
 const date = (value: string | null) => value ? new Date(value).toLocaleDateString('en-GB', { dateStyle: 'medium' }) : '';

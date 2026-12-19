@@ -5,9 +5,9 @@ import '../styles/global.css';
 import { readOrganizationAccess } from '../lib/organization-access';
 import OrganizationAccessNotice from '../components/OrganizationAccessNotice.astro';
 import { getSession } from '../lib/auth';
-import { resolveSiteContext } from '../lib/access';
+import { requirePermission, resolveSiteContext } from '../lib/access';
 import { listSiteMemberships } from '../lib/site-member-access';
-import { canPublishSite, canUseSiteAi, canUseSiteApps } from '../lib/site-authority';
+import { canPublishSite, canPublishWithinLimit, canUseSiteAi, canUseSiteApps } from '../lib/site-authority';
 import { getStore } from '../lib/datastore';
 import { listSiteVersions } from '../lib/version-store';
 import { hydrateSharedSites } from '../lib/shares';
@@ -120,7 +120,7 @@ let aiChatEnabled = false;
 let canUseCollection = false;
 let canPublish = false;
 if (siteId && activeContext) {
-  canPublish = canPublishSite(activeContext);
+  canPublish = canPublishSite(activeContext) || canPublishWithinLimit(activeContext);
   aiChatEnabled = canUseSiteAi(activeContext) && await canUseAiChat({ orgId: activeContext.owner_org_id, siteId }, activePermission);
   canUseCollection = activeContext.access === 'organization' && siteDesignAccess(activePermission, activeContext.role);
 }
@@ -275,7 +275,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
               <Icon name="Share2" /> Shared · {activePermission}
             </div>
           )}
-          {siteId && <VersionPicker client:load siteId={siteId} versions={siteVersions} currentVersionId={currentVersionId} />}
+          {siteId && <VersionPicker client:load siteId={siteId} versions={siteVersions} currentVersionId={currentVersionId} canManage={!!activeContext && requirePermission(activeContext, 'admin').ok} />}
         </div>
 
         <nav class="app-sidebar__nav" aria-label="Main navigation" data-scroll-fade>
@@ -375,12 +375,8 @@ const initials = (session.displayName ?? session.email ?? 'U')
            navigation does not look as if it ends at Sign out and a thumb
            scrolling the list does not land on it. */}
         <div class="app-sidebar__footer">
-          {/* Whole card is now a link to /app/settings so the visually-
-             prominent "Account" area at the bottom of the sidebar actually
-             navigates somewhere — matches user expectation. The text
-             "Account" inside also no longer competes with the section
-             label above (which is also "Account"). */}
-          <a href={siteOnly ? '/app/settings/ai-connections' : '/app/settings'} class="app-sidebar__user" aria-label="Account settings">
+          {/* The person's own account; the organization's settings are in the navigation above. */}
+          <a href="/app/settings/account" class="app-sidebar__user" aria-label="Your account">
             <div class="app-sidebar__avatar" aria-hidden>{initials}</div>
             <div class="app-sidebar__user-meta">
               <div class="app-sidebar__user-name">{session.displayName ?? 'Account'}</div>
@@ -801,7 +797,6 @@ const initials = (session.displayName ?? session.email ?? 'U')
         font-size: 10.5px;
         color: var(--sb-text-dim);
       }
-      /* The branch actions ship with the picker, not with the dialog they open. */
       .vp__new, .vp__action, .vp__delete {
         all: unset;
         cursor: pointer;
@@ -819,7 +814,10 @@ const initials = (session.displayName ?? session.email ?? 'U')
         box-sizing: border-box;
       }
       .vp__new:hover, .vp__action:hover, .vp__delete:hover { background: var(--sb-bg-hover); color: var(--sb-text); }
-      .vp__new[disabled] { opacity: 0.55; cursor: progress; }
+      .vp__new:hover { text-decoration: none; }
+      .vp__new:focus-visible, .vp__action:focus-visible, .vp__delete:focus-visible { outline: 2px solid var(--sb-accent); outline-offset: -2px; }
+      .vp__action[disabled], .vp__delete[disabled] { opacity: 0.55; cursor: progress; }
+      @media (pointer: coarse) { .vp__item, .vp__new, .vp__action, .vp__delete { min-height: 44px; } }
       .vp__new-icon {
         width: 16px; height: 16px;
         display: grid; place-items: center;
@@ -840,6 +838,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
       .vp__delete { color: #f87171; }
       .vp__delete:hover { background: rgba(248,113,113,0.08); color: #fca5a5; }
       .vp__delete-icon { font-size: 12px; }
+      .vp__busy { margin: 6px 9px 4px; color: var(--sb-text-dim); font-size: 0.78rem; }
       .vp__error {
         margin: 6px 9px 4px;
         padding: 7px 9px;
@@ -1096,6 +1095,13 @@ const initials = (session.displayName ?? session.email ?? 'U')
       }
 
       /* ─────────── Mobile bar + backdrop ─────────── */
+      .app-session-ended {
+        position: fixed; z-index: 2000; left: 50%; bottom: max(1rem, env(safe-area-inset-bottom)); transform: translateX(-50%);
+        display: flex; flex-wrap: wrap; gap: 0.35rem 0.9rem; align-items: center; width: max-content; max-width: calc(100vw - 2rem);
+        padding: 0.75rem 1rem; border: 1px solid var(--color-danger); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text);
+        box-shadow: 0 8px 24px rgb(0 0 0 / 0.2);
+      }
+      .app-session-ended a { font-weight: 600; }
       .app-shell__mobile-bar-toggle {
         display: none;
         position: sticky;
@@ -1222,6 +1228,36 @@ const initials = (session.displayName ?? session.email ?? 'U')
 
     {siteId && <SavedNotice client:load siteId={siteId} canPublish={canPublish} version={currentVersionId === MAIN_VERSION_ID ? undefined : siteVersions.find(version => version.id === currentVersionId)?.name ?? currentVersionId} />}
 
+    <script>
+      // A session that ended while a page is open: say so wherever the page was, keep what is typed, and sign in
+      // beside it. Every request of the page passes here, so an editor's autosave shows it too.
+      (() => {
+        const request = window.fetch;
+        window.fetch = async (...args) => {
+          const response = await request(...args);
+          if (response.status === 401 && new URL(response.url || location.href, location.href).origin === location.origin) {
+            const body = await response.clone().json().catch(() => null) as { code?: unknown } | null;
+            if (body?.code === 'session_ended' && !document.querySelector('[data-session-ended]')) {
+              const notice = document.createElement('div');
+              notice.className = 'app-session-ended';
+              notice.dataset.sessionEnded = '';
+              notice.setAttribute('role', 'alert');
+              const text = document.createElement('span');
+              text.textContent = 'Your session has ended. What you typed stays here.';
+              const link = document.createElement('a');
+              link.href = '/login?next=/app';
+              link.target = '_blank';
+              link.rel = 'noopener';
+              link.textContent = 'Sign in in a new tab';
+              link.addEventListener('click', () => notice.remove());
+              notice.append(text, link);
+              document.body.append(notice);
+            }
+          }
+          return response;
+        };
+      })();
+    </script>
     <script>
       // Bare editor pages: keep the editor inside the visual viewport while
       // the on-screen keyboard is open, and keep the focused field visible in

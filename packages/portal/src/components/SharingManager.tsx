@@ -6,6 +6,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Share2, Trash2 } from 'lucide-react';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 type SharePermission = 'read' | 'write' | 'admin';
 
@@ -84,7 +85,7 @@ export default function SharingManager({ siteId, initialShares }: Props) {
   }
 
   async function revoke(shareId: string, label: string) {
-    if (!window.confirm(`Revoke access for "${label}"? They lose access immediately.`)) return;
+    if (!await confirmInPage(dangerConfirmation(`Revoke access for “${label}”?`, 'They lose access immediately.', 'Revoke access'))) return;
     try {
       const res = await fetch(`/api/sites/${siteId}/shares/${shareId}`, { method: 'DELETE' });
       if (!res.ok) throw new Error(`Revoke failed (${res.status})`);

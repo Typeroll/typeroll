@@ -33,6 +33,7 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import { useBlockDnd, type CanvasGeometry, type DropTarget } from './block-dnd';
 import { createBlockHistory } from './block-history';
+import ExtensionPreviewContext from './ExtensionPreviewContext';
 import ReviewChanges from './ReviewChanges';
 import { editorCanvasSandbox, isEditorCanvasMessage, useEditorCanvasId } from '../lib/editor-canvas-frame';
 import { acceptedCanvasEdit, canvasEditLockedNote } from '../lib/editor-canvas-edit';
@@ -64,6 +65,8 @@ import { savedLinkWarnings } from '../lib/saved-link-warnings';
 import { canInsertIntoPage, filterEntries, templateSaveKind, type CollectionEntryView, type CollectionInsertResult } from './collection-model';
 import { copiedLine, copyBlocksToClipboard, installClipboardShortcuts, pasteClipboardText, pastedLine, readBlockClipboard } from './block-clipboard';
 import { defaultPlacementKey, placementOptions, slotNames, takesChildren, type InsertTarget, type SlotTarget } from '../lib/editor-insert-placement';
+import { confirmInPage } from '../lib/confirm-dialog';
+import { useUnsavedGuard } from './use-unsaved-guard';
 
 interface Props {
   responsiveBreakpoints?: ResponsiveBreakpoints | null;
@@ -1197,6 +1200,8 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
 
   const metaSaveTimer = useRef<number | null>(null);
   const pendingMeta = useRef<Record<string, unknown>>({});
+  // Saved as you type: only what is on its way, or was refused, would be lost.
+  useUnsavedGuard(() => status === 'saving' || status === 'error' || Object.keys(pendingMeta.current).length > 0);
 
   const metaWrite = useRef<Promise<void>>(Promise.resolve());
   function flushMetaToWc(): Promise<void> {
@@ -1404,28 +1409,10 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     <span>{committing ? 'Saving…' : hasWc ? 'Save changes' : 'Saved'}</span>
   </>;
 
-  function configureExtensionPreview(): void {
-    const componentId = selectedBlockType?.extension?.component_id;
-    if (!componentId) return;
-    const current = extensionPreviewContextRef.current[componentId] ?? {};
-    const value = window.prompt(
-      'Synthetic URL context for this preview only (JSON object). It is never saved in block data.',
-      JSON.stringify(current, null, 2),
-    );
-    if (value === null) return;
-    try {
-      const parsed = JSON.parse(value) as unknown;
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || Object.values(parsed).some((entry) => typeof entry !== 'string')) {
-        throw new Error('Every value must be a string.');
-      }
-      extensionPreviewContextRef.current = {
-        ...extensionPreviewContextRef.current,
-        [componentId]: parsed as Record<string, string>,
-      };
-      postCanvasCommand({ action: 'extension_context', context: extensionPreviewContextRef.current });
-    } catch (contextError) {
-      setError(contextError instanceof Error ? contextError.message : 'Invalid preview context');
-    }
+  /** URL values for the Extension preview. Kept in this tab only, never in block data. */
+  function applyExtensionPreview(componentId: string, values: Record<string, string>): void {
+    extensionPreviewContextRef.current = { ...extensionPreviewContextRef.current, [componentId]: values };
+    postCanvasCommand({ action: 'extension_context', context: extensionPreviewContextRef.current });
   }
 
   if (recordOnly && contentType) return (
@@ -1545,9 +1532,6 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
               >
                 <Redo2 size={14} aria-hidden="true" /><span className="block-editor__menu-label">Redo</span>
               </button>
-              {selectedBlockType?.extension && <button type="button" style={metaBtn(false)} onClick={configureExtensionPreview} title="Set URL values for the Extension preview without saving them">
-                URL context
-              </button>}
               <button
                 type="button"
                 style={metaBtn(!selectedId)}
@@ -1742,6 +1726,9 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
           void Promise.resolve(fieldFlush.current?.()).then(() => blockWrite.current).catch(() => {}).then(() => setInspectorRevision((value) => value + 1));
         }}>
           {selected && inspectorNotice?.blockId === selected.block.id && <p role="status" className="block-composed-note">{inspectorNotice.text}</p>}
+          {selectedBlockType?.extension && <ExtensionPreviewContext key={selectedBlockType.extension.component_id}
+            values={extensionPreviewContextRef.current[selectedBlockType.extension.component_id] ?? {}}
+            onApply={(values) => applyExtensionPreview(selectedBlockType.extension!.component_id, values)} />}
           {selected ? (
             <BlockFieldForm
                 responsiveBreakpoints={responsiveBreakpoints}
@@ -2908,7 +2895,8 @@ function ReusePanel({ block, actions, siteId }: { block: Block; actions: ReuseAc
       {isReference ? <>
         <p>This is a global block: its content is shared. Edit the global block to change it everywhere, or detach it to change it on this page only.</p>
         <button type="button" className="btn btn--secondary" disabled={busy} onClick={() => {
-          if (confirm('Replace the global block with a copy on this page? The copy matches what the editor shows, including an unsaved draft of the global block. Later changes to the global block will not reach this page.')) run(() => actions.detach(), 'Detached: this page now has its own copy.');
+          void confirmInPage({ title: 'Replace the global block with a copy on this page?', body: ['The copy matches what the editor shows, including an unsaved draft of the global block. Later changes to the global block will not reach this page.'], confirmLabel: 'Replace with a copy' })
+            .then(yes => { if (yes) run(() => actions.detach(), 'Detached: this page now has its own copy.'); });
         }}>Detach (edit on this page only)</button>
       </> : <>
         <p><strong>Global block:</strong> one shared source; every page using it shows the same content. <strong>Template:</strong> a starting point; each insert is a copy.{actions.turnIntoBlockType && <> <strong>Block type:</strong> a new kind of block whose chosen fields people fill in on any page.</>}</p>
@@ -2921,7 +2909,8 @@ function ReusePanel({ block, actions, siteId }: { block: Block; actions: ReuseAc
         {actions.detachComposed && <>
           <p>This block is built from other blocks. Detach it to edit those blocks on this page; it stops following changes to its block type.</p>
           <button type="button" className="btn btn--secondary" disabled={busy} onClick={() => {
-            if (confirm('Replace this block with the blocks it is made of? Its current field values are kept.')) run(() => actions.detachComposed!(), 'Detached: the blocks are now on this page.');
+            void confirmInPage({ title: 'Replace this block with the blocks it is made of?', body: ['Its current field values are kept.'], confirmLabel: 'Replace with its blocks' })
+              .then(yes => { if (yes) run(() => actions.detachComposed!(), 'Detached: the blocks are now on this page.'); });
           }}>Detach into blocks</button>
         </>}
         {mode === 'block_type' && actions.turnIntoBlockType && <TurnIntoBlockType block={block} action={actions.turnIntoBlockType}

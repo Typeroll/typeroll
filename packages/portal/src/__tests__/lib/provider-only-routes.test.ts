@@ -68,19 +68,17 @@ afterEach(() => {
 });
 
 describe('signed-out application pages', () => {
-  it('go to the sign-in page, which continues to the provider, with the page as the return path', async () => {
-    signInEnv('provider_only');
-    const { response, next } = await middleware('/app/sites/s1/pages?tab=drafts');
-    expect(response.headers.get('location')).toBe(`/login?next=${encodeURIComponent('/app/sites/s1/pages?tab=drafts')}`);
-    expect(next).not.toHaveBeenCalled();
-    expect((await middleware('/app')).response.headers.get('location')).toBe('/login');
+  it('go to the sign-in page with the page as the return path, in every mode', async () => {
+    for (const mode of ['provider_only', 'link', 'standard', 'misconfigured'] as const) {
+      signInEnv(mode);
+      const { response, next } = await middleware('/app/sites/s1/pages?tab=drafts');
+      expect(response.headers.get('location'), mode).toBe(`/login?next=${encodeURIComponent('/app/sites/s1/pages?tab=drafts')}`);
+      expect(next, mode).not.toHaveBeenCalled();
+      expect((await middleware('/app')).response.headers.get('location'), mode).toBe('/login');
+    }
   });
 
-  it('are left to the page in link mode, without a provider, for a session and for other methods', async () => {
-    for (const mode of ['link', 'standard'] as const) {
-      signInEnv(mode);
-      expect((await middleware('/app/sites/s1')).next, mode).toHaveBeenCalled();
-    }
+  it('are left to the page for a session and for other methods', async () => {
     signInEnv('provider_only');
     expect((await middleware('/app/sites/s1', 'POST')).next).toHaveBeenCalled();
     auth.identity = { userId: 'u1', email: 'ada@example.test', orgId: 'o1', emailVerified: true };
@@ -103,7 +101,7 @@ describe('back-channel logout', () => {
 });
 
 describe('sign-out', () => {
-  const signOut = () => logout({ cookies: {}, redirect: (location: string) => new Response(null, { status: 302, headers: { location } }) } as never) as Promise<Response>;
+  const signOut = () => logout({ cookies: {}, url: new URL(`${ORIGIN}/api/auth/logout`), request: new Request(`${ORIGIN}/api/auth/logout`, { method: 'POST' }), redirect: (location: string) => new Response(null, { status: 302, headers: { location } }) } as never) as Promise<Response>;
 
   it('lands on "You are signed out" with provider-only sign-in, and on the start page otherwise', async () => {
     signInEnv('provider_only');

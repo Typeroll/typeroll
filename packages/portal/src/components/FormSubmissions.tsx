@@ -9,6 +9,7 @@
 
 import { useEffect, useState } from 'react';
 import { Trash2, ChevronDown } from 'lucide-react';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 interface SubmissionRow {
   id: string;
@@ -105,7 +106,7 @@ export default function FormSubmissions({ siteId, formId, canWrite, showWebhookS
   }
 
   async function remove(id: string) {
-    if (!confirm('Delete this submission?')) return;
+    if (!await confirmInPage(dangerConfirmation('Delete this submission?', 'It is removed at once and cannot be restored.', 'Delete submission'))) return;
     try {
       const res = await fetch(`/api/sites/${siteId}/forms/${encodeURIComponent(formId)}/submissions/${encodeURIComponent(id)}`, { method: 'DELETE' });
       if (!res.ok) throw new Error(`Delete failed (${res.status})`);

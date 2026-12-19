@@ -4,6 +4,7 @@
 // Cloudflare, encrypts it and only ever reports that one is set.
 
 import { useState } from 'react';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 export interface SpamProtectionState {
   mode: 'own_widget' | 'platform' | 'server_only';
@@ -64,7 +65,7 @@ export default function FormSpamProtection({ siteId, initial, formNames }: Props
   }
 
   async function remove() {
-    if (!confirm('Remove this site’s own Turnstile widget? Its forms keep the standard protection.')) return;
+    if (!await confirmInPage(dangerConfirmation('Remove this site’s own Turnstile widget?', 'Its forms keep the standard protection.', 'Remove widget'))) return;
     if (await call('DELETE')) setMessage({ ok: true, text: 'Removed. Publish the site to remove the widget from pages on render versions before 35.' });
   }
 

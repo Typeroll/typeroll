@@ -32,7 +32,8 @@ describe('organization invite pages', () => {
   it('describes the invite without redeeming it and keeps the token private', () => {
     const page = read('join/organization.astro');
     expect(page).toContain("Astro.response.headers.set('Cache-Control', 'no-store')");
-    expect(page).toContain("Astro.response.headers.set('Referrer-Policy', 'no-referrer')");
+    // Sent to no other site; no-referrer would make the sign-out form's Origin `null`, which is refused.
+    expect(page).toContain("Astro.response.headers.set('Referrer-Policy', 'same-origin')");
     expect(page).toContain('describeInvite(token, identity)');
     expect(page).not.toMatch(/redeemInvite|verifyInviteToken/);
     expect(page).toContain('You are invited to join {invite.organization_name}');

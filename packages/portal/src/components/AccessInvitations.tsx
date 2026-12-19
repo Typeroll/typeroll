@@ -5,10 +5,12 @@
 // the page links there.
 
 import { useEffect, useId, useRef, useState } from 'react';
-import type { AccessInvitation, AccessInvitationRole } from '../lib/access-provider/contract';
+import type { AccessInvitationRole } from '../lib/access-provider/contract';
 import {
-  OWN_GROUP_TEXT, accessInvitationsApi, administersOrganization, invitationApiError, invitationDetail, nextRequest, orderRoles, pendingInvitations, revokedOutcome, type InvitationForm, type OwnGroup,
+  OWN_GROUP_TEXT, accessInvitationsApi, administersOrganization, invitationApiError, invitationDetail, nextRequest, orderRoles, pendingInvitations, revokedOutcome, type InvitationForm, type ListedInvitation, type OwnGroup,
 } from './access-invitations-model';
+import { ContentTypeChecks, contentTypeLabels, type ContentTypeOption } from './ContentTypeChoice';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 interface Props {
   orgId: string;
@@ -23,19 +25,21 @@ interface Props {
   /** On the People page of a Site that shares its group with others. */
   ownGroup?: OwnGroup | null;
   providerName: string;
+  /** On a Site's People page: what a limited role can be given. */
+  contentTypes?: ContentTypeOption[];
   /** Tests start from loaded invitations. */
-  initial?: AccessInvitation[];
+  initial?: ListedInvitation[];
 }
 
 const NAMED_SITES = 8;
 const readJson = async (response: Response) => response.json().catch(() => null) as Promise<Record<string, unknown> | null>;
 
-export default function AccessInvitations({ orgId, organizationName, site, group, reach, roles, ownGroup, providerName, initial }: Props) {
+export default function AccessInvitations({ orgId, organizationName, site, group, reach, roles, ownGroup, providerName, contentTypes = [], initial }: Props) {
   const id = useId();
   const api = accessInvitationsApi(orgId);
   const offered = orderRoles(roles, Boolean(site));
-  const [form, setForm] = useState<InvitationForm>({ email: '', roleId: offered[0]?.id ?? '' });
-  const [invitations, setInvitations] = useState<AccessInvitation[] | null>(initial ?? null);
+  const [form, setForm] = useState<InvitationForm>({ email: '', roleId: offered[0]?.id ?? '', contentTypes: [] });
+  const [invitations, setInvitations] = useState<ListedInvitation[] | null>(initial ?? null);
   const [truncated, setTruncated] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -47,7 +51,7 @@ export default function AccessInvitations({ orgId, organizationName, site, group
   const role = offered.find(entry => entry.id === form.roleId);
 
   /** The list as the provider has it now, or null when it cannot be read. */
-  async function load(): Promise<AccessInvitation[] | null> {
+  async function load(): Promise<ListedInvitation[] | null> {
     try {
       const response = await fetch(`${api}${site ? `?site_id=${encodeURIComponent(site.id)}` : ''}`, { headers: { accept: 'application/json' } });
       const body = await readJson(response);
@@ -55,7 +59,7 @@ export default function AccessInvitations({ orgId, organizationName, site, group
         setListError(invitationApiError(body, 'The invitations cannot be shown right now.'));
         return null;
       }
-      const list = body.invitations as AccessInvitation[];
+      const list = body.invitations as ListedInvitation[];
       setInvitations(list); setTruncated(body.truncated === true); setListError(null);
       return list;
     } catch {
@@ -66,19 +70,20 @@ export default function AccessInvitations({ orgId, organizationName, site, group
   useEffect(() => { setReady(true); if (!initial) void load(); }, []);
 
   async function invite() {
-    const submitted = { email: form.email.trim().toLowerCase(), roleId: form.roleId };
+    const submitted = { email: form.email.trim().toLowerCase(), roleId: form.roleId, contentTypes: role?.content_limited ? form.contentTypes : [] };
+    if (role?.content_limited && !submitted.contentTypes.length) { setNotice(null); setError('Choose at least one content type.'); return; }
     request.current = nextRequest(request.current, submitted, () => crypto.randomUUID());
     setBusy('invite'); setError(null); setNotice(null);
     try {
       const response = await fetch(api, {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email: submitted.email, role_id: submitted.roleId, request_id: request.current.requestId, group_id: group, ...(site ? { site_id: site.id } : {}) }),
+        body: JSON.stringify({ email: submitted.email, role_id: submitted.roleId, request_id: request.current.requestId, group_id: group, ...(site ? { site_id: site.id } : {}), ...(role?.content_limited ? { content_types: submitted.contentTypes } : {}) }),
       });
       const body = await readJson(response);
-      const invitation = body?.invitation as AccessInvitation | undefined;
+      const invitation = body?.invitation as ListedInvitation | undefined;
       if (!response.ok || !invitation) { setError(invitationApiError(body, 'It is not certain that the invitation was sent. Try again: the same invitation is never sent twice.')); return; }
       request.current = null;
-      setForm(current => ({ ...current, email: '' }));
+      setForm(current => ({ ...current, email: '', contentTypes: [] }));
       setInvitations(list => [invitation, ...(list ?? []).filter(entry => entry.id !== invitation.id)]);
       setNotice(invitation.email_status === 'failed' ? null : `${invitation.email} is invited.`);
       if (invitation.email_status === 'failed') setError(`The email to ${invitation.email} could not be sent. Revoke the invitation and invite the person again.`);
@@ -87,16 +92,16 @@ export default function AccessInvitations({ orgId, organizationName, site, group
     } finally { setBusy(null); }
   }
 
-  async function revoke(invitation: AccessInvitation) {
-    if (!confirm(`Revoke the invitation to ${invitation.email}?`)) return;
+  async function revoke(invitation: ListedInvitation) {
+    if (!await confirmInPage(dangerConfirmation(`Revoke the invitation to ${invitation.email}?`, 'The person can no longer accept it.', 'Revoke invitation'))) return;
     setBusy(invitation.id); setError(null); setNotice(null);
     let refusal = 'It is not certain that the invitation was revoked. Try again in a moment.';
     try {
       const response = await fetch(`${api}/revoke`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ invitation_id: invitation.id, revision: invitation.revision }),
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ invitation_id: invitation.id, revision: invitation.revision, ...(site ? { site_id: site.id } : {}) }),
       });
       const body = await readJson(response);
-      const revoked = body?.invitation as AccessInvitation | undefined;
+      const revoked = body?.invitation as ListedInvitation | undefined;
       if (response.ok && revoked) {
         setInvitations(list => (list ?? []).map(entry => entry.id === revoked.id ? revoked : entry));
         setNotice(`The invitation to ${invitation.email} is revoked.`);
@@ -131,13 +136,15 @@ export default function AccessInvitations({ orgId, organizationName, site, group
             <label key={entry.id}>
               <input type="radio" name={`${id}-role`} value={entry.id} checked={form.roleId === entry.id} onChange={() => setForm(current => ({ ...current, roleId: entry.id }))} />
               <span>
-                <strong>{entry.name}</strong>{!entry.internal && <span className="access-invitations__tag">Outside the organization</span>}
+                <span className="access-invitations__name"><strong>{entry.name}</strong>{!entry.internal && <span className="access-invitations__tag">Outside the organization</span>}</span>
                 {entry.description && <span className="muted text-sm access-invitations__line">{entry.description}</span>}
                 {administersOrganization(entry, group) && <span className="text-sm access-invitations__line">Makes the person an administrator of all of {organizationName}.</span>}
               </span>
             </label>
           ))}
         </fieldset>
+        {role?.content_limited && <ContentTypeChecks options={contentTypes} value={form.contentTypes} onChange={next => setForm(current => ({ ...current, contentTypes: next }))}
+          idPrefix={id} legend={`May change on ${site?.name ?? 'this Site'}`} disabled={!ready} />}
         <div className="access-invitations__reach text-sm" data-invitation-reach>
           {role && administersOrganization(role, group) ? <p>The person gets access to all of {organizationName} and its Sites.</p>
             : onlyThisSite ? <p>The person gets access to <strong>{site!.name}</strong> and no other Site.</p>
@@ -146,6 +153,7 @@ export default function AccessInvitations({ orgId, organizationName, site, group
               <p>{site ? <><strong>{site.name}</strong> shares its access group with other Sites. The person gets access to all of them, and to Sites added to the group later:</>
                 : 'The person gets access to these Sites, and to Sites added later:'}</p>
               <ul>{named.map(entry => <li key={entry.id}>{entry.name}</li>)}{more > 0 && <li>and {more} more</li>}</ul>
+              {role?.content_limited && <p>On the other Sites the person only reads until content types are chosen there.</p>}
               {ownGroup && <p className="access-invitations__own">{OWN_GROUP_TEXT[0]}{ownGroup.href ? <a href={ownGroup.href}>{OWN_GROUP_TEXT[1]}</a> : OWN_GROUP_TEXT[1]}{OWN_GROUP_TEXT[2]}{!ownGroup.href && ` Groups are managed in ${providerName}.`}</p>}
             </>}
         </div>
@@ -161,7 +169,7 @@ export default function AccessInvitations({ orgId, organizationName, site, group
           <li key={invitation.id}>
             <div>
               <strong>{invitation.email}</strong>
-              <span className="text-sm">{roles.find(entry => entry.id === invitation.role_id)?.name ?? 'Role not known'}</span>
+              <span className="text-sm">{roles.find(entry => entry.id === invitation.role_id)?.name ?? 'Role not known'}{invitation.content_types && ` · ${contentTypeLabels(invitation.content_types, contentTypes) || 'no content types chosen'}`}</span>
               <span className="muted text-sm">{invitationDetail(invitation)}</span>
             </div>
             <button type="button" className="btn btn--secondary" disabled={busy !== null} onClick={() => void revoke(invitation)} aria-label={`Revoke the invitation to ${invitation.email}`}>{busy === invitation.id ? 'Revoking…' : 'Revoke'}</button>
@@ -184,7 +192,8 @@ const CSS = `
 .access-invitations__roles label { display: flex; align-items: flex-start; gap: .5rem; cursor: pointer; font-weight: 400; }
 .access-invitations__roles input { width: auto; margin-top: 4px; flex-shrink: 0; }
 .access-invitations__line { display: block; }
-.access-invitations__tag { display: inline-block; margin-left: .4rem; padding: 0 .45rem; border: 1px solid var(--color-border); border-radius: 999px; font-size: .72rem; font-weight: 600; line-height: 1.6; color: var(--color-text-muted); }
+.access-invitations__name { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .4rem; }
+.access-invitations__tag { display: inline-block; padding: 0 .45rem; border: 1px solid var(--color-border); border-radius: 999px; font-size: .72rem; font-weight: 600; line-height: 1.6; color: var(--color-text-muted); }
 .access-invitations__reach ul { margin: .25rem 0 0; padding-inline-start: 1.1rem; overflow-wrap: anywhere; }
 .access-invitations__reach .access-invitations__own { margin-top: .5rem; }
 .access-invitations__own a { text-decoration: underline; }

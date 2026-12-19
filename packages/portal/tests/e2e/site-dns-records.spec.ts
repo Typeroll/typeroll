@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import type { SiteDnsAuditView, SiteDnsRecord, SiteDnsStatus } from '@typeroll/shared';
 import { authenticatePersona } from './helpers/auth';
+import { answerConfirmation, confirmation } from './helpers/confirm';
 import { gotoReady } from './helpers/ready';
 import { PORTAL_ORIGIN as origin } from './helpers/store';
 
@@ -117,6 +118,8 @@ async function mockDns(page: Page, status: SiteDnsStatus, records: SiteDnsRecord
   return mock;
 }
 
+/** The form on the pages that add and change a record. */
+const form = (page: Page) => page.locator('[data-dns-record-page]');
 const group = (page: Page, id: 'yours' | 'typeroll' | 'organization') => page.locator(`[data-dns-group="${id}"]`);
 const row = (page: Page, id: string) => page.locator(`[data-dns-record="${id}"]`);
 
@@ -138,16 +141,18 @@ test('groups records and keeps protected records read-only', async ({ page }) =>
   await expect(row(page, hex(2))).toContainText('Mail provider');
   // CAA is editable for owners and administrators.
   await expect(yours.locator(`[data-dns-record="${hex(6)}"]`)).toContainText('issue “letsencrypt.org”');
-  await expect(yours.getByRole('button', { name: 'Edit CAA @' })).toBeVisible();
+  await expect(yours.getByRole('link', { name: 'Edit CAA @' })).toBeVisible();
 
   const typeroll = group(page, 'typeroll');
   await expect(typeroll).toContainText('The website is published at this address.');
   await expect(typeroll).toContainText('NS records are shown for reference');
-  await expect(typeroll.getByRole('button', { name: /^(Edit|Delete|Pin) / })).toHaveCount(0);
+  await expect(typeroll.getByRole('button', { name: /^(Delete|Pin) / })).toHaveCount(0);
+  await expect(typeroll.getByRole('link', { name: /^Edit / })).toHaveCount(0);
 
   const organization = group(page, 'organization');
   await expect(organization).toContainText('The SPF record is managed by your organization.');
-  await expect(organization.getByRole('button', { name: /^(Edit|Delete) / })).toHaveCount(0);
+  await expect(organization.getByRole('button', { name: /^Delete / })).toHaveCount(0);
+  await expect(organization.getByRole('link', { name: /^Edit / })).toHaveCount(0);
 
   // Organization settings for owners: organization-wide rules read-only, who has access.
   const settings = page.locator('[data-dns-organization-settings]');
@@ -171,8 +176,9 @@ test('adds an MX record and shows a field error from the server on the field', a
   };
   await authenticatePersona(page, 'owner');
   await gotoReady(page, dnsPage);
-  await page.getByRole('button', { name: 'Add record' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Add a record' });
+  await page.getByRole('link', { name: 'Add record' }).click();
+  await expect(page).toHaveURL(`${origin}${dnsPage}/new`);
+  const dialog = form(page);
   await expect(dialog).toBeVisible();
   await dialog.getByLabel('Type').selectOption('MX');
   await dialog.getByLabel('Name').fill('mail');
@@ -193,7 +199,7 @@ test('adds an MX record and shows a field error from the server on the field', a
   await expect(row(page, hex(99))).toContainText('Priority 20 · mx2.example.net');
 });
 
-test('a changed record is not overwritten silently: the current value is shown and the list reloads', async ({ page }) => {
+test('a changed record is not overwritten silently: the current value is shown', async ({ page }) => {
   const mock = await mockDns(page, availableStatus());
   const current = record({ id: hex(1), type: 'A', name: 'www', content: '203.0.113.99', proxied: true, version: 'v-current' });
   let conflict = true;
@@ -205,8 +211,11 @@ test('a changed record is not overwritten silently: the current value is shown a
   };
   await authenticatePersona(page, 'owner');
   await gotoReady(page, dnsPage);
-  await page.getByRole('button', { name: 'Edit A www' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Edit A record' });
+  await page.getByRole('link', { name: 'Edit A www' }).click();
+  await expect(page).toHaveURL(`${origin}${dnsPage}/${hex(1)}`);
+  // The address stands on its own: a reload opens the same record.
+  await page.reload();
+  const dialog = form(page);
   await expect(dialog.getByLabel('Type')).toBeDisabled();
   await dialog.getByLabel('IPv4 address').fill('203.0.113.20');
   await dialog.getByRole('button', { name: 'Save record' }).click();
@@ -214,14 +223,12 @@ test('a changed record is not overwritten silently: the current value is shown a
   const alert = dialog.locator('[data-dns-conflict]');
   await expect(alert).toContainText('Someone changed this record after you opened it.');
   await expect(alert).toContainText('203.0.113.99');
-  await expect(row(page, hex(1))).toContainText('203.0.113.99');
   const patches = () => mock.calls.filter(call => call.method === 'PATCH');
   expect(patches()[0].body).toMatchObject({ record_version: 'v-www', type: 'A', name: 'www', content: '203.0.113.20', proxied: true });
-  expect(mock.calls.filter(call => call.method === 'GET' && call.path === '/records').length).toBeGreaterThanOrEqual(2);
 
   // Saving again is a deliberate replacement of the current version.
   await dialog.getByRole('button', { name: 'Save record' }).click();
-  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(`${origin}${dnsPage}`);
   expect(patches()[1].body).toMatchObject({ record_version: 'v-current', content: '203.0.113.20' });
   await expect(page.locator('[data-dns-undo]')).toContainText(`Previous value: A www.${zone} 203.0.113.99`);
 });
@@ -246,16 +253,17 @@ test('deletes after confirmation and Restore only pre-fills the form', async ({ 
 
   const undo = page.locator('[data-dns-undo]');
   await expect(undo).toContainText(`Record deleted. Previous value: MX ${zone} Priority 10 · mx1.old.net`);
-  await undo.getByRole('button', { name: 'Restore' }).click();
-  const form = page.getByRole('dialog', { name: 'Add a record' });
-  await expect(form.getByLabel('Type')).toHaveValue('MX');
-  await expect(form.getByLabel('Name')).toHaveValue('@');
-  await expect(form.getByLabel('Priority')).toHaveValue('10');
-  await expect(form.getByLabel('Mail server')).toHaveValue('mx1.old.net');
-  await expect(form.getByLabel('Note (optional)')).toHaveValue('Mail provider');
+  await undo.getByRole('link', { name: 'Restore' }).click();
+  await expect(page).toHaveURL(`${origin}${dnsPage}/new?restore=1`);
+  const restored = form(page);
+  await expect(restored.getByLabel('Type')).toHaveValue('MX');
+  await expect(restored.getByLabel('Name')).toHaveValue('@');
+  await expect(restored.getByLabel('Priority')).toHaveValue('10');
+  await expect(restored.getByLabel('Mail server')).toHaveValue('mx1.old.net');
+  await expect(restored.getByLabel('Note (optional)')).toHaveValue('Mail provider');
   expect(mock.calls.filter(call => call.method === 'POST')).toHaveLength(0);
-  await form.getByRole('button', { name: 'Cancel' }).click();
-  await expect(form).toHaveCount(0);
+  await restored.getByRole('link', { name: 'Cancel' }).click();
+  await expect(page).toHaveURL(`${origin}${dnsPage}`);
   expect(mock.calls.filter(call => call.method === 'POST')).toHaveLength(0);
 });
 
@@ -282,7 +290,7 @@ test('a domain managed elsewhere shows the explanation and no records', async ({
   await expect(card).toContainText('ask your organization to connect that Cloudflare account');
   await expect(page.locator('[data-dns-record]')).toHaveCount(0);
   await expect(page.locator('[data-dns-group]')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Add record' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Add record' })).toHaveCount(0);
   expect(mock.calls.some(call => call.path === '/records')).toBe(false);
 });
 
@@ -331,8 +339,8 @@ test('on a 375 px phone the records are stacked cards without horizontal scrolli
   const box = await row(page, hex(7)).boundingBox();
   expect(box!.x + box!.width).toBeLessThanOrEqual(375);
 
-  await page.getByRole('button', { name: 'Add record' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Add a record' });
+  await page.getByRole('link', { name: 'Add record' }).click();
+  const dialog = form(page);
   await dialog.getByLabel('Type').selectOption('SRV');
   const dialogBox = await dialog.boundingBox();
   expect(dialogBox!.x).toBeGreaterThanOrEqual(0);
@@ -360,17 +368,17 @@ test('on a 390 px phone a site member reads, adds and edits records without hori
     expect(box!.x + box!.width).toBeLessThanOrEqual(390);
   }
   await expect(page.locator('.dns-quota')).toBeVisible();
-  await page.getByRole('button', { name: 'Edit A www' }).click();
-  const edit = page.getByRole('dialog');
+  await page.getByRole('link', { name: 'Edit A www' }).click();
+  const edit = form(page);
   await expect(edit).toBeVisible();
   const editBox = await edit.boundingBox();
   expect(editBox!.x).toBeGreaterThanOrEqual(0);
   expect(editBox!.x + editBox!.width).toBeLessThanOrEqual(390);
   expect(await fits()).toBe(true);
-  await edit.getByRole('button', { name: 'Cancel' }).click();
+  await edit.getByRole('link', { name: 'Cancel' }).click();
   await expect(edit).toBeHidden();
-  await page.getByRole('button', { name: 'Add record' }).click();
-  const add = page.getByRole('dialog', { name: 'Add a record' });
+  await page.getByRole('link', { name: 'Add record' }).click();
+  const add = form(page);
   await add.getByLabel('Type').selectOption('MX');
   const addBox = await add.boundingBox();
   expect(addBox!.x + addBox!.width).toBeLessThanOrEqual(390);
@@ -432,13 +440,13 @@ test('a site member with DNS access edits records but not CAA or the organizatio
   await gotoReady(page, `/app/sites/${site}/settings?section=publishing`);
   await expect(page.locator('[data-site-dns-card]')).toBeVisible();
   await gotoReady(page, dnsPage);
-  await expect(page.getByRole('button', { name: 'Edit A www' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Edit A www' })).toBeVisible();
   await expect(group(page, 'organization')).toContainText('Organization owners and administrators change them.');
-  await expect(page.getByRole('button', { name: 'Edit CAA @' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Edit CAA @' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^Pin / })).toHaveCount(0);
   await expect(page.locator('[data-dns-organization-settings]')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Add record' }).click();
-  const options = await page.getByRole('dialog', { name: 'Add a record' }).getByLabel('Type').locator('option').allTextContents();
+  await page.getByRole('link', { name: 'Add record' }).click();
+  const options = await form(page).getByLabel('Type').locator('option').allTextContents();
   expect(options.some(option => option.startsWith('CAA'))).toBe(false);
   expect(mock.calls.some(call => call.path === '/access')).toBe(false);
 });
@@ -449,4 +457,37 @@ test('an organization member without the owner or administrator role is sent bac
   await expect(page.locator('[data-site-dns-card]')).toHaveCount(0);
   await page.goto(dnsPage);
   await expect(page).toHaveURL(`${origin}/app/sites/${site}/settings?section=publishing`);
+});
+
+test('pins a record with the reason people see, and turns DNS management off after a confirmation', async ({ page }) => {
+  const mock = await mockDns(page, availableStatus());
+  mock.override = call => call.method === 'PUT' ? { json: mock.status } : undefined;
+  await authenticatePersona(page, 'owner');
+  await gotoReady(page, dnsPage);
+  await page.getByRole('button', { name: 'Pin A www' }).click();
+  const reason = confirmation(page).getByLabel('Reason people see');
+  await expect(reason).toBeFocused();
+  await reason.fill('');
+  await confirmation(page).getByRole('button', { name: 'Pin record' }).click();
+  await expect(confirmation(page).getByRole('alert')).toHaveText('Reason people see is required.');
+  await reason.fill('Used by the shop.');
+  await answerConfirmation(page, 'Pin record');
+  await expect(page.getByRole('status').filter({ hasText: 'A www is pinned.' })).toBeInViewport();
+  const puts = () => mock.calls.filter(call => call.method === 'PUT');
+  expect(puts()[0]!.body).toMatchObject({ rules: expect.arrayContaining([expect.objectContaining({ name: 'www', record_id: hex(1), reason: 'Used by the shop.' })]) });
+  await page.getByRole('button', { name: 'Turn off DNS management' }).click();
+  await answerConfirmation(page, 'Cancel');
+  expect(puts()).toHaveLength(1);
+  await page.getByRole('button', { name: 'Turn off DNS management' }).click();
+  await answerConfirmation(page, 'Turn off');
+  await expect.poll(() => puts().length).toBe(2);
+  expect(puts()[1]!.body).toMatchObject({ enabled: false });
+});
+
+test('the pages that add and change a record need DNS access', async ({ page }) => {
+  await authenticatePersona(page, 'editor');
+  for (const path of [`${dnsPage}/new`, `${dnsPage}/${hex(1)}`]) {
+    await page.goto(path);
+    await expect(page).toHaveURL(`${origin}/app/sites/${site}/settings?section=publishing`);
+  }
 });

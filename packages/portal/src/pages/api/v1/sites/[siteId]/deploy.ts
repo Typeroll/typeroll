@@ -34,14 +34,21 @@ import { paths } from '@typeroll/shared';
 import type { DeployEnvironment } from '@typeroll/shared';
 import { publishingReadiness } from '../../../../../lib/publishing/readiness';
 import { privateJson } from '../../../../../lib/publishing/http';
+import { limitedPublishRefusal } from '../../../../../lib/publishing/content-limit';
+import { contentLimitRefusal } from '../../../../../lib/content-limit';
 import { apiSiteAuthority, canPublishSite, requireApiSiteCapability } from '../../../../../lib/site-authority';
 
 export const POST: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId, { capability: 'publish' });
   if (!guard.ok) return guard.response;
   const ctx = guard.value;
+  // A person limited to some content types publishes while nothing else has changed.
+  const limited = await limitedPublishRefusal(apiSiteAuthority(ctx), {
+    orgId: ctx.orgId, siteId: ctx.siteId, versionId: ctx.versionId, uploaders: [ctx.personalUserId ?? '', `api-key:${ctx.keyPrefix}`],
+  });
+  if (limited) return privateJson(limited, 409);
   // Admin permission holds every capability; a site member needs `publish`.
-  if (ctx.access === 'site_member') {
+  if (limited === null) { /* compared above */ } else if (ctx.access === 'site_member') {
     const capable = requireApiSiteCapability(ctx, 'publish');
     if (!capable.ok) return capable.response;
   } else if (!canPublishSite(apiSiteAuthority(ctx))) {
@@ -55,6 +62,8 @@ export const POST: APIRoute = async ({ request, params }) => {
     confirm_live_domains?: boolean; accept_missing_media?: boolean;
   };
   if (body.retry_upload_job_id !== undefined) {
+    // An earlier built site is not what was compared above.
+    if (limited === null) return privateJson(contentLimitRefusal(ctx.contentTypes!), 403);
     try {
       if (typeof body.retry_upload_job_id !== 'string' || body.dry_run === true || body.retry_verification_job_id !== undefined || body.approve_cache_zone_id !== undefined)
         return privateJson({ error: 'Provide one deployment ID without dry_run.' }, 400);

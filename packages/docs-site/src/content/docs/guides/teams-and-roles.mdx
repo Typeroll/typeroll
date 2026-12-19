@@ -58,7 +58,16 @@ to agents:
 
 Only an owner makes someone an owner, or changes or removes an owner. The
 last owner can be neither demoted nor removed: make someone else an owner
-first. Anyone can leave an Organization, except its last owner.
+first. Anyone can leave an Organization, except its last owner, with **Leave
+organization** on the same page or `remove_organization_member` on themselves.
+
+Removing someone ends their own access: the portal, their AI connections and
+personal API tokens, and any single sites of the Organization they were invited
+to before they joined. An [organization API key](../rest-api/) belongs to the
+Organization, not to the person who created it, and keeps working. The removal
+question names the active keys that person created, so you can revoke them
+under **Account → API keys**. With an external access provider people are
+removed there, and you check the keys yourself.
 
 ## Invite people
 
@@ -114,6 +123,27 @@ and any number of **capabilities** on top:
 | `dns`      | Manage the site's [DNS records](../../publishing/dns-records/)                      |
 | `forms`    | See and export form submissions. Deleting one also needs the Editor or Builder role |
 
+#### Only some content
+
+An **Editor** can be limited to some content types, such as news. Choose **Only
+some content types** when you invite them, or later on their page under
+**People**. They then:
+
+- create, change and delete pages of those types, and upload images for them;
+- read the rest of the site, such as other pages, menus and the header, without
+  changing it;
+- publish, with the `publish` capability, only while nothing outside their
+  content types is waiting to be published. Otherwise Typeroll names what is
+  waiting, and someone with full access publishes.
+
+The limit is the same in the portal, the API and their AI assistant. It does
+not hide anything, and it is not for Viewers or Builders. A limited editor whose
+content types have all been deleted changes nothing until you choose new ones.
+
+With an external access provider, the provider decides that a person is limited,
+and you choose the content types in Typeroll, when you invite them or on their
+page under **People**. Until you do, they only read.
+
 A capability never comes with a role: a Builder without `publish` does not
 publish, and a Viewer or Editor with `publish` does. `dns` covers both viewing and
 changing DNS records; a view-only DNS capability may be added later. For Organization members and shares nothing changes: admin permission
@@ -140,8 +170,8 @@ Editors and site members themselves cannot. A site member can only leave.
 
 1. Open the site and go to **People** in its menu, under **Website**
    (`/app/sites/{siteId}/settings/people`).
-2. Enter the email address, choose the role and any capabilities, and select
-   **Invite**.
+2. Enter the email address, choose the role, all or only some content types and
+   any capabilities, and select **Invite**.
 3. With **Email the invitation** on (the default), Typeroll emails it from its
    own address, naming your Organization and the site. The link is also shown
    to you, so you can send it yourself.

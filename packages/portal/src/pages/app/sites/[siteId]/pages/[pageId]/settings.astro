@@ -1,0 +1,37 @@
+---
+// One page's settings: its address, publication date, duplicate and delete.
+// Same access as the Pages list's actions (write), and the same structure lock.
+import { paths, structureLocked, type SiteVersion } from '@typeroll/shared';
+import AppLayout from '../../../../../../layouts/AppLayout.astro';
+import { PageSettingsForms } from '../../../../../../components/PageActions.tsx';
+import { loadSiteContext } from '../../../../../../lib/access';
+import { listContentPages } from '../../../../../../lib/content-pages';
+import { getStore } from '../../../../../../lib/datastore';
+import { pageActionTarget } from '../../../../../../lib/page-action-target';
+import { siteReturnPath } from '../../../../../../lib/site-return-path';
+import { vstore } from '../../../../../../lib/version-store';
+
+const ctx = await loadSiteContext(Astro);
+if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
+const { site, versionId, owner_org_id: orgId, design, permission } = ctx;
+const siteId = site.id;
+const listUrl = siteReturnPath(siteId, Astro.url.searchParams.get('return'), `/app/sites/${siteId}/pages`);
+if (permission === 'read') return Astro.redirect(listUrl);
+const versionDoc = await getStore().getDoc<SiteVersion>(paths.version(orgId, siteId, versionId));
+const page = (await listContentPages(orgId, siteId, versionId, { site, version: versionDoc ?? null })).find(entry => entry.id === Astro.params.pageId);
+if (!page) return Astro.redirect(listUrl);
+const locked = structureLocked((await vstore.settings(orgId, siteId, versionId))?.handover, design);
+// Back and forward must show the address as it is now.
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+const name = page.title || 'untitled page';
+---
+<AppLayout title={`Page settings: ${name} — ${site.name}`} siteId={siteId}>
+  <a class="form-page__back" href={listUrl}>← Pages</a>
+  <div class="app-header">
+    <div style="min-width: 0; overflow-wrap: anywhere;">
+      <h1>Page settings: {name}</h1>
+      <p class="muted">{page.content_type_label} · <a href={page.editor_path}>Edit the content</a></p>
+    </div>
+  </div>
+  <PageSettingsForms client:load siteId={siteId} page={pageActionTarget(page)} locked={locked} listUrl={listUrl} />
+</AppLayout>

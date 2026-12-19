@@ -10,6 +10,7 @@ import {
   archiveAddress, countText, fieldLinkUrl, taxonomiesUrl, taxonomyRequest, taxonomyScreenHref,
   type CreateTaxonomyPlan, type LinkFieldPlan, type TaxonomyView,
 } from './taxonomy-ui';
+import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 export default function FieldTaxonomyLink({ siteId, type, field, onChanged }: { siteId: string; type: ContentType; field: FieldDefinition; onChanged: () => void }) {
   return typeof field.taxonomy === 'string' && field.taxonomy
@@ -28,7 +29,7 @@ function Linked({ siteId, type, field, taxonomyId, onChanged }: { siteId: string
     <p className="text-sm">Linked to <strong>{name}</strong>{taxonomy ? ` — ${countText(taxonomy.terms.length, 'term', 'terms')}` : ''}. Its terms are this field’s choices.</p>
     <p className="text-sm"><a href={taxonomyScreenHref(siteId, taxonomyId)}>Manage the terms of {name}</a> <span className="muted">under Categories and tags.</span></p>
     <button type="button" className="btn btn--ghost btn--sm" disabled={busy} onClick={async () => {
-      if (!window.confirm(`Unlink “${field.label}” from ${name}? It becomes a plain choice field with the terms as its choices, and every page keeps its value.`)) return;
+      if (!await confirmInPage(dangerConfirmation(`Unlink “${field.label}” from ${name}?`, 'It becomes a plain choice field with the terms as its choices, and every page keeps its value.', 'Unlink field'))) return;
       setBusy(true); setError('');
       try {
         await taxonomyRequest(fieldLinkUrl(siteId, taxonomyId, type.id, field.name), 'DELETE');

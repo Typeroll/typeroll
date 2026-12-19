@@ -77,10 +77,10 @@ describe('requests and outcomes', () => {
   it('keeps the request id while the same form is retried, and takes a new one for other input', () => {
     let count = 0;
     const newId = () => `id-${++count}`;
-    const first = nextRequest(null, { email: 'a@example.test', roleId: 'editor' }, newId);
-    expect(nextRequest(first, { email: 'a@example.test', roleId: 'editor' }, newId).requestId).toBe(first.requestId);
-    expect(nextRequest(first, { email: 'b@example.test', roleId: 'editor' }, newId).requestId).not.toBe(first.requestId);
-    expect(nextRequest(first, { email: 'a@example.test', roleId: 'admin' }, newId).requestId).not.toBe(first.requestId);
+    const first = nextRequest(null, { email: 'a@example.test', roleId: 'editor', contentTypes: [] }, newId);
+    expect(nextRequest(first, { email: 'a@example.test', roleId: 'editor', contentTypes: [] }, newId).requestId).toBe(first.requestId);
+    expect(nextRequest(first, { email: 'b@example.test', roleId: 'editor', contentTypes: [] }, newId).requestId).not.toBe(first.requestId);
+    expect(nextRequest(first, { email: 'a@example.test', roleId: 'admin', contentTypes: [] }, newId).requestId).not.toBe(first.requestId);
   });
 
   it('shows the current state when a revocation was refused or its answer was lost', () => {

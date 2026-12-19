@@ -61,7 +61,8 @@ test('an existing owner joins as editor, keeps their first membership, and loses
   const boundUrl = new URL((await bound.json()).inviteUrl);
   const boundResponse = await page.goto(boundUrl.pathname + boundUrl.search);
   expect(boundResponse!.headers()['cache-control']).toBe('no-store');
-  expect(boundResponse!.headers()['referrer-policy']).toBe('no-referrer');
+  // The page's own sign-out form needs its origin; no other site gets the address.
+  expect(boundResponse!.headers()['referrer-policy']).toBe('same-origin');
   await expect(page.getByText('Builder', { exact: true })).toBeVisible();
   await expect(page.getByRole('alert')).toContainText('This invitation is for someone-else@e2e.typeroll.local');
   await expect(page.getByRole('button', { name: 'Join organization', exact: true })).toHaveCount(0);
@@ -122,7 +123,7 @@ test('sign out stays visible in the minimum mobile navigation viewport', async (
     page.waitForResponse(response => response.url().endsWith('/api/auth/logout')),
     page.getByRole('button', { name: 'Sign out', exact: true }).click(),
   ]);
-  expect(logout.status()).toBe(302);
+  expect(logout.status()).toBe(303);
   // The local server falls back to its dev user after logout; the E2E session
   // must still be removed. Hosted tests verify the signed-out login screen.
   expect((await page.context().cookies()).some(cookie => cookie.name === 'typeroll_session')).toBe(false);

@@ -40,6 +40,10 @@ const CSRF_EXEMPT_PATHS = new Set([
   // to server; a logout token signed by the provider is the authorization, and
   // it can only end sessions.
   '/api/auth/backchannel-logout',
+  // The access provider asks which Sites one of its Organizations still has,
+  // server to server; a token signed by the sign-in provider is the
+  // authorization, no cookie is read, and nothing changes.
+  '/api/access-provider/sites',
   // MCP Streamable HTTP transport — Bearer-authed, not browser-driven.
   '/api/mcp',
   // Build agent registration — a build_agent OAuth access token only, never cookies.

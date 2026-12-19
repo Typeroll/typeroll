@@ -205,8 +205,11 @@ export function withImpactOrigins(snapshot: ImpactSnapshot, origins: unknown): I
   return { ...snapshot, entries: snapshot.entries.map(item => item.kind === 'configuration' && item.id === ORIGINS.id ? entry : item) };
 }
 
+/** Changes a response lists; the counts cover all of them. */
+const CHANGES_SHOWN = 50;
+
 /** Observe net source changes, never authorize reuse without an output dependency graph. */
-export function compareImpact(previous: ImpactSnapshot | null | undefined, current: ImpactSnapshot, provisional = false, unavailable: BaselineUnavailableReason | null = null, legacy?: LegacyBaseline): PublicationImpact {
+export function compareImpact(previous: ImpactSnapshot | null | undefined, current: ImpactSnapshot, provisional = false, unavailable: BaselineUnavailableReason | null = null, legacy?: LegacyBaseline, shown = CHANGES_SHOWN): PublicationImpact {
   const result: PublicationImpact = { comparison: 'baseline_unavailable', changes_known: false, baseline: { state: 'unavailable', reason: unavailable, message: BASELINE_UNAVAILABLE_MESSAGE },
     provisional, execution: 'automatic', reuse_verified: false,
     classification: 'unknown', changed_pages: 0, added_pages: 0, removed_pages: 0, metadata_only: 0, total: 0, changes: [], platform_changes: [], reasons: [] };
@@ -254,6 +257,6 @@ export function compareImpact(previous: ImpactSnapshot | null | undefined, curre
   result.classification = result.reasons.some(reason => ['toolchain_changed', 'extension_runtime_changed'].includes(reason)) ? 'site_wide' : !result.total ? 'none' : pageOnly ? 'page_content_only' : 'site_wide';
   result.reasons.push(result.total ? 'saved_public_source_changed' : 'no_public_content_changes', 'output_dependencies_not_verified');
   // Keep responses bounded, but compute every count before truncation.
-  result.changes = result.changes.slice(0, 50);
+  result.changes = result.changes.slice(0, shown);
   return result;
 }

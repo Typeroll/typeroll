@@ -47,6 +47,20 @@ export function normalizeSiteCapabilities(value: unknown): SiteCapability[] | nu
   return SITE_CAPABILITIES.filter(capability => value.includes(capability));
 }
 
+/** The most content types one person's access can name on a site. */
+export const CONTENT_LIMIT_MAX = 50;
+const CONTENT_TYPE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
+/**
+ * The content types a limited editor may change, unique and sorted, or null
+ * when the input is not a list of content type ids. An empty list is valid:
+ * the person changes nothing until a type is chosen.
+ */
+export function normalizeContentLimit(value: unknown): string[] | null {
+  if (!Array.isArray(value) || value.length > CONTENT_LIMIT_MAX || !value.every(id => typeof id === 'string' && CONTENT_TYPE_ID.test(id))) return null;
+  return [...new Set(value as string[])].sort();
+}
+
 /** How long site-member audit records are kept before they are deleted. */
 export const SITE_MEMBER_AUDIT_RETENTION_DAYS = 730;
 
@@ -59,6 +73,11 @@ export interface SiteMember {
   display_name?: string | null;
   role: SiteRole;
   capabilities: SiteCapability[];
+  /**
+   * An editor limited to these content types: changes their pages and reads
+   * the rest. Absent or null: all content the role covers.
+   */
+  content_types?: string[] | null;
   added_at: string;
   added_by: string;
   added_by_email?: string | null;
@@ -74,6 +93,8 @@ export interface SiteMemberInvite {
   email: string;
   role: SiteRole;
   capabilities: SiteCapability[];
+  /** As SiteMember.content_types. */
+  content_types?: string[] | null;
   created_by: string;
   created_by_email?: string | null;
   created_at: string;
@@ -89,7 +110,9 @@ export type SiteMemberAuditAction =
   | 'invite_created' | 'invite_resent' | 'invite_revoked' | 'invite_accepted'
   | 'member_updated' | 'member_removed' | 'member_left'
   /** The Site moved to another access group of an external access provider (`Site.access_group`). */
-  | 'access_group_moved';
+  | 'access_group_moved'
+  /** The content types a limited editor may change were chosen (`SiteContentAccess`). */
+  | 'content_types_changed';
 
 /** Who changed site access: an organization member, an organization API key or a platform administrator. */
 export interface SiteMemberAuditActor {
@@ -105,8 +128,8 @@ export interface SiteMemberAuditEntry {
   target_user_id: string | null;
   target_email: string | null;
   invite_id?: string | null;
-  before?: { role: SiteRole; capabilities: SiteCapability[] } | null;
-  after?: { role: SiteRole; capabilities: SiteCapability[] } | null;
+  before?: { role: SiteRole; capabilities: SiteCapability[]; content_types?: string[] | null } | null;
+  after?: { role: SiteRole; capabilities: SiteCapability[]; content_types?: string[] | null } | null;
   reason?: string | null;
   /**
    * With `access_group_moved`: the Site's access group before and after (`Site.access_group`); null is the
@@ -117,4 +140,17 @@ export interface SiteMemberAuditEntry {
   at: string;
   /** Deleted after SITE_MEMBER_AUDIT_RETENTION_DAYS (store TTL policy and reads). */
   delete_at: string;
+}
+
+/**
+ * The content types a limited editor may change on one site while an external
+ * access provider decides access: the provider says that the person is limited
+ * (`typeroll.site.content`), the site says to what. Keyed by the person, or by
+ * a digest of the invited address until they arrive.
+ */
+export interface SiteContentAccess {
+  content_types: string[];
+  updated_at: string;
+  updated_by: string;
+  schema_version: 1;
 }
