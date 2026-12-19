@@ -572,10 +572,11 @@ with their password until the migration is recorded.
   the sign-up choice) and after signing out (**You are signed out**, with
   **Sign in with &lt;name&gt;**), because continuing would sign the person in
   again at once while they are still signed in at the provider. Neither page
-  has a password field. A sign-in that `/login` started and that comes back
-  to `/login` within a minute without a session, for example because the
-  browser refused the session cookie, shows an error instead of starting
-  again, so a provider that signs people in silently cannot loop the browser.
+  has a password field. When three sign-ins that `/login` started come back
+  to `/login` without a session, each within a minute of the one before, for
+  example because the browser refused the session cookie, it shows an error
+  instead of starting again, so a provider that signs people in silently
+  cannot loop the browser.
 - **Everything else is closed**, in the user interface and the API: password
   sign-in and sign-up, email confirmation links (they sign in) and resending
   them, password reset and change, changing the email address, deleting the
