@@ -41,7 +41,7 @@ async function readForecast(orgId: string, siteId: string, versionId: string, im
     if (!pointer) return result('full', 'missing', ['cache_missing']);
     if (!Number.isSafeInteger(pointer.created_at) || pointer.created_at <= 0 || !/^[a-f0-9]{64}$/.test(pointer.key) || !/^[a-f0-9-]{36}$/.test(pointer.lease) || !/^[a-f0-9]{64}$/.test(pointer.sha256))
       return result('unknown', 'unavailable', ['cache_pointer_invalid']);
-    if (Date.now() - pointer.created_at >= 7 * 24 * 60 * 60_000) return result('full', 'expired', ['cache_expired']);
+    if (!pointer.kept && Date.now() - pointer.created_at >= 7 * 24 * 60 * 60_000) return result('full', 'expired', ['cache_expired']);
     // Known invalidations already prove a full build; no storage scope read is needed.
     if (globalInputsChanged(impact))
       return result('full', 'not_checked', ['global_inputs_changed']);

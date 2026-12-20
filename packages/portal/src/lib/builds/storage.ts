@@ -1,4 +1,4 @@
-import { S3Client, GetObjectCommand, HeadObjectCommand, PutObjectCommand, getSignedUrl } from '../net/s3';
+import { S3Client, CopyObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, getSignedUrl } from '../net/s3';
 import { getConnection, openCredentials, ConnectionError } from '../publishing/connections';
 import { cloudflareClient } from '../publishing/cloudflare-oauth';
 import { assertPrivateOriginalBucket } from '../publishing/cloudflare-connection';
@@ -38,6 +38,8 @@ export async function buildStorage<T>(org: string, work: (storage: {
    * again, so the seven-day expiry of build sources counts from now.
    */
   refresh: (key: string, bytes: Buffer, maxAgeMs: number) => Promise<'written' | 'reused'>;
+  /** Copy an object inside the private bucket, without its bytes passing through here. */
+  copy: (from: string, to: string) => Promise<void>;
   /** Delete exact private objects in DeleteObjects batches; never throws for storage answers. */
   remove: (keys: string[]) => Promise<BatchDeleteResult>;
 }) => Promise<T>): Promise<T> {
@@ -86,6 +88,9 @@ export async function buildStorage<T>(org: string, work: (storage: {
       catch (error) { if ((error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode !== 412) throw error;
         if (sha256(await read(key)) !== sha256(bytes)) throw new ConnectionError('Frozen build object changed.', 409); }
     },
+    copy: async (from, to) => {
+      await client.send(new CopyObjectCommand({ Bucket: bucket, Key: keyFor(to), CopySource: `${bucket}/${keyFor(from)}` }), { abortSignal: AbortSignal.timeout(20_000) });
+    },
     remove: keys => deleteKeys(client, bucket, keys.map(keyFor)),
     refresh: async (key, bytes, maxAgeMs) => {
       if (bytes.length > MAX_ARTIFACT_BYTES) throw new ConnectionError('Build object exceeds its size limit.', 413);
@@ -102,7 +107,7 @@ export async function buildStorage<T>(org: string, work: (storage: {
   }); } finally { client.destroy(); }
 }
 
-/** Expire temporary inputs and artifacts while keeping verification manifests for later deletions. */
+/** Expire temporary inputs and artifacts while keeping verification manifests for later deletions and each site's latest render cache (render-cache.ts). */
 export async function prepareBuildRetention(org: string) {
   const connection = await getConnection(org, 'cloudflare');
   if (!connection.cloudflare?.bucket || !connection.media_ready) throw new ConnectionError('Prepare Media storage first.', 409);

@@ -16,6 +16,7 @@ import { recordUploadArtifactPointer, releaseCompletedUploadArtifact } from './u
 import { measuredRenderRate } from './build-budget.mjs';
 import { authorizeEngine, assertEngineConnections, readEngineConfiguration, buildInputPath, engineConfigurationPath, renderCachePath, assetCachePath, dependencyCachePath, cachePointerUsable, type CachePointerWriter, type DependencyCacheLease, type DependencyCachePointer, type AssetCachePointer, type RenderCachePointer, type BuildInput, type EngineConfiguration } from './state';
 import { buildStorage } from './storage';
+import { renderCacheObject, saveCachePointer, saveRenderCache } from './render-cache';
 import { readBuildMedia, readBuildMediaWindow } from './media-source';
 import { inspectArtifact, retainNamed } from './artifact-stream';
 import { normalizeDiagnostic, transientFailureCode, rendererFailureCode } from './diagnostics.mjs';
@@ -428,22 +429,18 @@ export async function runnerRequest(request: Request, org: string, action: strin
         ...(agentWriter ? { writer: agentWriter, writer_agent_id: agentWriter.agent_id } : {}),
         ...(preparedParts ? { prepared_parts: { key, lease: partsLease, refs: preparedParts } } : {}) };
       try {
-        const path = assetCachePath(task.identity);
-        await store.createDocIfMissing(path, pointer);
-        await store.compareAndUpdateDoc<PreparedPartsPointer>(path, value => value.created_at <= pointer.created_at, pointer);
+        await saveCachePointer<PreparedPartsPointer>(assetCachePath(task.identity), pointer);
       } catch { /* The completed artifact remains valid without an optional cache pointer. */ }
     }
     if (metadata.kind === 'publication' && typeof input.render_cache_sha256 === 'string' && /^[a-f0-9]{64}$/.test(input.render_cache_sha256)) {
       // Publish only a completed attempt, scoped to its organization/site/version.
-      // A late older build cannot replace a newer baseline. Objects expire under
-      // the existing task lifecycle; integrity is verified by the next executor.
-      const pointer: RenderCachePointer = { key, lease, sha256: input.render_cache_sha256, account: metadata.storage_account_id, created_at: task.created_at,
+      // A late older build cannot replace a newer baseline. The latest file is
+      // kept until the next one; integrity is verified by the next executor.
+      const pointer: RenderCachePointer = { key, lease, sha256: input.render_cache_sha256, account: metadata.storage_account_id, created_at: task.created_at, site_id: task.identity.site_id,
         ...(agentWriter ? { writer: agentWriter, writer_agent_id: agentWriter.agent_id } : {}),
         ...(renderReport(input.render_report)?.cache ? { diagnostics: renderReport(input.render_report)!.cache } : {}) };
       try {
-        const cachePath = renderCachePath(task.identity);
-        await store.createDocIfMissing(cachePath, pointer);
-        await store.compareAndUpdateDoc<RenderCachePointer>(cachePath, value => value.created_at <= pointer.created_at, pointer);
+        await saveRenderCache(renderCachePath(task.identity), pointer);
       } catch {
         const report = renderReport(input.render_report);
         if (report?.cache) await store.updateDoc(`${buildTasksPath(org)}/${key}`, { render_report: { ...report, cache: { ...report.cache, storage: 'pointer_failed' } } }).catch(() => {});
@@ -534,7 +531,7 @@ async function claimedStep(org: string, engine: EngineConfiguration, claim: Buil
           if (cached.account !== storage.account) renderCacheState = 'account_changed';
           else if (!/^[a-f0-9]{64}$/.test(cached.key) || !/^[a-f0-9]{64}$/.test(cached.sha256) || !/^[a-f0-9-]{36}$/.test(cached.lease)) renderCacheState = 'pointer_invalid';
           else {
-            if (!checkpoint) { renderCache = { url: await storage.grant(`builds/${org}/tasks/${cached.key}/${cached.lease}/render-cache.json`), sha256: cached.sha256 }; renderCacheState = 'available'; }
+            if (!checkpoint) { renderCache = { url: await storage.grant(renderCacheObject(renderCachePath(claim.identity), cached)), sha256: cached.sha256 }; renderCacheState = 'available'; }
             // How fast the build that saved this baseline rendered: the next render plan starts from it.
             const previous = await store.getDoc<BuildTask>(`${buildTasksPath(org)}/${cached.key}`).catch(() => null);
             if (previous?.identity?.site_id === claim.identity.site_id) renderRate = measuredRenderRate(previous.build_report, previous.render_report) ?? undefined;

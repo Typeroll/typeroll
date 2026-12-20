@@ -24,6 +24,8 @@ it('distinguishes expiry, account changes, renderer changes', async () => {
   const path = renderCachePath(scope);
   await getStore().setDoc(path, { ...pointer(), created_at: Date.now() - 8 * 24 * 60 * 60_000 });
   expect(await read()).toMatchObject({ cache: 'expired' });
+  await getStore().setDoc(path, { ...pointer(), created_at: Date.now() - 400 * 24 * 60 * 60_000, kept: true });
+  expect(await read()).toMatchObject({ mode: 'automatic', cache: 'not_checked' });
   await getStore().setDoc(path, { ...pointer(), account: 'different-account' });
   expect(await read()).toMatchObject({ reasons: ['cache_account_changed'] });
   await getStore().setDoc(path, pointer()); mocks.renderer.mockResolvedValue('f'.repeat(64));

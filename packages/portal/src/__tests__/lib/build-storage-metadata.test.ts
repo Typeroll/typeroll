@@ -7,6 +7,7 @@ vi.mock('../../lib/publishing/cloudflare-connection', () => ({ assertPrivateOrig
 vi.mock('../../lib/net/s3', () => ({
   S3Client: class { send = mocks.send; destroy = mocks.destroy; },
   HeadObjectCommand: class { kind = 'head'; constructor(readonly input: unknown) {} },
+  CopyObjectCommand: class { kind = 'copy'; constructor(readonly input: unknown) {} },
   GetObjectCommand: class {}, PutObjectCommand: class {}, getSignedUrl: vi.fn(),
 }));
 const pointer = { account: 'account', key: 'a'.repeat(64), lease: '11111111-1111-4111-8111-111111111111' };
@@ -34,6 +35,14 @@ it('refuses changed accounts and invalid object scopes before storage access', a
   await expect(matchesRenderCacheStorage('../org', pointer, signal)).rejects.toThrow('scope');
   await expect(matchesRenderCacheStorage('org', { ...pointer, key: '../other' }, signal)).rejects.toThrow('scope');
   expect(mocks.send).not.toHaveBeenCalled(); expect(mocks.open).not.toHaveBeenCalled();
+});
+it('copies inside the private bucket, and only within the organization', async () => {
+  await buildStorage('org', storage => storage.copy('builds/org/tasks/key/render-cache.json', 'builds/org/render-caches/scope/digest.json'));
+  expect(mocks.send.mock.calls.map(([command]) => command)).toEqual([{ kind: 'copy', input: { Bucket: 'private', Key: 'builds/org/render-caches/scope/digest.json', CopySource: 'private/builds/org/tasks/key/render-cache.json' } }]);
+  mocks.send.mockClear();
+  for (const [from, to] of [['builds/other/tasks/key/render-cache.json', 'builds/org/render-caches/a.json'], ['builds/org/tasks/a.json', 'builds/other/render-caches/a.json']])
+    await expect(buildStorage('org', storage => storage.copy(from!, to!))).rejects.toThrow('scope');
+  expect(mocks.send).not.toHaveBeenCalled();
 });
 it.each(['disconnected', 'unprepared', 'public_bucket'])('requires active private storage: %s', async kind => {
   const value = connection();

@@ -15,7 +15,9 @@ import { CLOUDFLARE_ENGINE_SOURCE } from '../../lib/builds/setup';
 const storage = vi.hoisted(() => ({ objects: new Map<string, Buffer>(), grants: vi.fn(async (key: string, write = false) => `https://storage.invalid/${key}?write=${write}`) }));
 vi.mock('../../lib/builds/storage', () => ({ buildStorage: async (_org: string, fn: any) => fn({ account: 'a'.repeat(32), read: async (key: string) => { const bytes = storage.objects.get(key); if (!bytes) throw Error('missing'); return bytes; },
   // Small chunks exercise the incremental artifact reader across file boundaries.
-  stream: async function* (key: string) { const bytes = storage.objects.get(key); if (!bytes) throw Error('missing'); for (let at = 0; at < bytes.length; at += 7) yield bytes.subarray(at, at + 7); }, grant: storage.grants }) }));
+  stream: async function* (key: string) { const bytes = storage.objects.get(key); if (!bytes) throw Error('missing'); for (let at = 0; at < bytes.length; at += 7) yield bytes.subarray(at, at + 7); }, grant: storage.grants,
+  copy: async (from: string, to: string) => { const bytes = storage.objects.get(from); if (!bytes) throw Error('missing'); storage.objects.set(to, bytes); },
+  remove: async (keys: string[]) => { for (const key of keys) storage.objects.delete(key); return { deleted: keys, failed: [] }; } }) }));
 vi.mock('../../lib/publishing/r2-build-credentials', () => ({ customerBuildMediaAccess: vi.fn() }));
 // Every test here claims; the per-organization claim limit is not what this file tests.
 vi.mock('../../lib/rate-limit', () => ({ rateLimit: () => ({ allowed: true, remaining: 1, resetAt: 0 }) }));
@@ -67,11 +69,13 @@ it('publishes a cache pointer and measured render report only after exact artifa
   expect(await getStore().getDoc(renderCachePath(frozen))).toBeNull();
   expect(enqueuePublication).not.toHaveBeenCalled();
   storage.objects.set(`builds/org/tasks/${key}/${claim.lease_id}/artifact.json`, artifact);
+  storage.objects.set(`builds/org/tasks/${key}/${claim.lease_id}/render-cache.json`, Buffer.from('cache'));
   expect((await request('complete', claim.token, complete)).status).toBe(200);
   expect(enqueuePublication).not.toHaveBeenCalled();
   const { workPath } = await import('../../lib/scheduling/index');
   expect(await getStore().getDoc(workPath(paths.deploy('org', 'site', 'job'), 'publication'))).toMatchObject({ payload: { token: `result:${key}` } });
-  expect(await getStore().getDoc(renderCachePath(frozen))).toMatchObject({ key, lease: claim.lease_id, sha256: 'd'.repeat(64) });
+  expect(await getStore().getDoc(renderCachePath(frozen))).toMatchObject({ key, lease: claim.lease_id, sha256: 'd'.repeat(64), site_id: 'site', kept: true });
+  expect(storage.objects.get(`builds/org/render-caches/${renderCachePath(frozen).split('/').pop()}/${'d'.repeat(64)}.json`)?.toString()).toBe('cache');
   expect(await getStore().getDoc(`${buildTasksPath(org)}/${key}`)).toMatchObject({ render_report: report });
   expect((await getStore().getDoc<any>(`${buildTasksPath(org)}/${key}`)).build_report).toEqual(performance);
   expect((await request('render-cache-upload', claim.token, attempt)).status).toBe(409);
@@ -94,6 +98,14 @@ it('grants an exact cached object on opt-in without leaking storage credentials'
   await getStore().setDoc(renderCachePath(frozen), pointer);
   const claim = await (await request('claim', runnerToken, { protocol: 1, render_cache: true })).json();
   expect(claim.render_cache).toEqual({ url: `https://storage.invalid/builds/org/tasks/${pointer.key}/${pointer.lease}/render-cache.json?write=false`, sha256: pointer.sha256 });
+});
+
+it('grants the lasting copy of a file that is kept, however old', async () => {
+  const { frozen } = await prepare();
+  const pointer = { key: 'e'.repeat(64), lease: '12345678-1234-1234-1234-123456789012', sha256: 'd'.repeat(64), account: 'a'.repeat(32), created_at: 1, kept: true };
+  await getStore().setDoc(renderCachePath(frozen), pointer);
+  const claim = await (await request('claim', runnerToken, { protocol: 1, render_cache: true })).json();
+  expect(claim.render_cache).toEqual({ url: `https://storage.invalid/builds/org/render-caches/${renderCachePath(frozen).split('/').pop()}/${pointer.sha256}.json?write=false`, sha256: pointer.sha256 });
 });
 
 it.each(['qualification', 'static_verification'])('does not grant render cache writes to %s', async kind => {

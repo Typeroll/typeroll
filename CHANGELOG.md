@@ -8,6 +8,11 @@ A reload always shows the current lists and snippets:
 - A list's file is read when the page loads, and no longer when a visitor returns to a tab after ten minutes.
 - A list of cards with **Update without publishing** was replaced by identical cards at every visit, because the build marks blocks with their names and the file does not. The page now recognizes that it already shows them.
 
+A Site that is published rarely no longer starts over:
+
+- The file that lets a publication reuse unchanged pages is kept until the next publication replaces it. It expired after seven days, so the first publication after a quiet week built every page again. Each Site and branch keeps one file in the Organization's private storage, and it is deleted with the branch or the Site. Files saved by an earlier Core still expire; the next publication saves one that stays.
+- A Site that had been built once by a local build agent could not reuse unchanged pages in later cloud builds, because the saved file was still marked as the agent's.
+
 ## 0.3.145
 
 The media library opens faster on Sites with many files. Published Sites render byte for byte as before:

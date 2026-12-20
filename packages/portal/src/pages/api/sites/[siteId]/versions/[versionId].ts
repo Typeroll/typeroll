@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { requireSiteAccess, json, requirePermission } from '../../../../../lib/access';
 import { getStore } from '../../../../../lib/datastore';
 import { pruneBulkRedirectsAfter } from '../../../../../lib/publishing/bulk-redirects';
+import { forgetRenderCaches } from '../../../../../lib/builds/render-cache';
 import { paths, MAIN_VERSION_ID } from '@typeroll/shared';
 
 /** Delete a branch. Main can never be deleted. */
@@ -28,5 +29,6 @@ export const DELETE: APIRoute = async ({ cookies, params, locals }) => {
   await store.deleteTree(docPath);
   // Best effort and bounded: the Version's static redirect overflow leaves the managed list.
   await pruneBulkRedirectsAfter(owner_org_id, 'version_deleted');
+  await forgetRenderCaches(owner_org_id, site.id, versionId);
   return json({ ok: true });
 };

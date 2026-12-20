@@ -13,7 +13,8 @@ import { createPersonalConnection } from '../../lib/api-keys';
 const storage = vi.hoisted(() => ({ objects: new Map<string, Buffer>(), grants: vi.fn(async (key: string, write = false) => `https://storage.invalid/${key}?write=${write}`) }));
 vi.mock('../../lib/builds/storage', () => ({ buildStorage: async (_org: string, fn: any) => fn({ account: 'a'.repeat(32),
   read: async (key: string) => { const bytes = storage.objects.get(key); if (!bytes) throw Error('missing'); return bytes; },
-  stream: async function* (key: string) { const bytes = storage.objects.get(key); if (!bytes) throw Error('missing'); yield bytes; }, grant: storage.grants }) }));
+  stream: async function* (key: string) { const bytes = storage.objects.get(key); if (!bytes) throw Error('missing'); yield bytes; }, grant: storage.grants,
+  remove: async (keys: string[]) => { for (const key of keys) storage.objects.delete(key); return { deleted: keys, failed: [] }; } }) }));
 vi.mock('../../lib/publishing/r2-build-credentials', () => ({ customerBuildMediaAccess: vi.fn() }));
 const provider = vi.hoisted(() => ({ dispatch: vi.fn(async () => 'b'.repeat(8) + '-2222-2222-2222-' + 'b'.repeat(12)) }));
 vi.mock('../../lib/publishing/cloudflare-oauth', () => ({ cloudflareClient: async () => async () => ({ status: 'running' }) }));
@@ -183,7 +184,12 @@ describe('render and asset cache pointers (S1)', () => {
     await getStore().setDoc(assetCachePath(siteIdentity), pointer({ ...by(revoked.agent_id), identity: siteIdentity }));
     await getStore().setDoc(renderCachePath(otherIdentity), pointer(by(other.agent_id)));
     await getStore().setDoc(assetCachePath(otherIdentity), pointer({ identity: otherIdentity }));
+    // The lasting copy of what it wrote goes too; no lifecycle rule would remove it.
+    await getStore().updateDoc(renderCachePath(siteIdentity), { kept: true });
+    const copy = `builds/${org}/render-caches/${renderCachePath(siteIdentity).split('/').pop()}/${'d'.repeat(64)}.json`;
+    storage.objects.set(copy, Buffer.from('cache'));
     await agents.revokeBuildAgent(org, revoked.agent_id, 'owner-person');
+    expect(storage.objects.has(copy)).toBe(false);
     expect(await getStore().getDoc(renderCachePath(siteIdentity))).toBeNull();
     expect(await getStore().getDoc(assetCachePath(siteIdentity))).toBeNull();
     expect(await getStore().getDoc(renderCachePath(otherIdentity))).toMatchObject({ writer_agent_id: other.agent_id });

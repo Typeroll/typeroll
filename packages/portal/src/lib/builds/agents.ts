@@ -10,6 +10,7 @@ import { accountAllowsDelegatedAccess } from '../identity/account-standing';
 import { revokePersonalConnection, type ApiKeyLookupEntry } from '../api-keys';
 import { equalToken, buildTasksPath, type BuildTask } from './queue';
 import { sha256 } from './contract.mjs';
+import { removeKeptRenderCaches } from './render-cache';
 import { buildInputPath, selectionPath, agentWrittenCachePaths, type BuildInput, type BuildSelection, type RenderCachePointer } from './state';
 import { normalizeLocalBuilds, siteUsesLocalBuilds, type LocalBuildSettings } from './local-builds';
 import { accessDecisions } from '../access-provider';
@@ -280,7 +281,7 @@ export async function removeAgentCachePointers(org: string, id: string) {
       for (const pointer of pointers) {
         const path = `${collection}/${pointer.id}`;
         const current = await store.getDoc<RenderCachePointer>(path);
-        if (current?.writer_agent_id === id && current.key === pointer.key && current.lease === pointer.lease) { await store.deleteDoc(path); removed++; }
+        if (current?.writer_agent_id === id && current.key === pointer.key && current.lease === pointer.lease) { await store.deleteDoc(path); removed++; await removeKeptRenderCaches(org, [{ path, pointer: current }]); }
       }
     } catch { console.warn(JSON.stringify({ event: 'build_agent_cache_cleanup_failed', org_id: org, agent_id: id })); }
   }

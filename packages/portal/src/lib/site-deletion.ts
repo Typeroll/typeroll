@@ -67,6 +67,7 @@ import { generatedCloudflareNames } from './publishing/cloudflare-account-claims
 import { isHostedSite, retireHostedSite, siteHostingAvailable } from './publishing/site-hosting';
 import { ConnectionError } from './publishing/connections';
 import { pruneBulkRedirectsAfter } from './publishing/bulk-redirects';
+import { forgetRenderCaches } from './builds/render-cache';
 import { ProviderError, ProviderTransportError } from './publishing/providers.mjs';
 import { findActiveDeploy } from './deploy/in-flight';
 import { finalizedRemoval, removeSitePagesProject, retryableProviderFailure, sitePagesProject, type PagesProjectRemoval, type SitePagesProject, type SitePagesProjectDecision } from './publishing/site-unpublish';
@@ -827,6 +828,8 @@ export async function deleteSite(input: {
   //    managed redirect list. Best effort and bounded: a later publication of
   //    any site in that hosting account finishes what this cannot.
   await pruneBulkRedirectsAfter(orgId, 'site_deleted');
+  // 7. The files its next publication would have started from, kept in the Organization's private storage. Best effort.
+  await forgetRenderCaches(orgId, site.id);
   audit.deleted_documents = total;
   audit.pages_project = finalizedRemoval(audit.pages_project);
   if (!audit.pages_project) delete audit.pages_project;
