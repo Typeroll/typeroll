@@ -1,4 +1,5 @@
-import type { Media } from '@typeroll/shared';
+import { focalPointOf, type FocalPoint, type Media } from '@typeroll/shared';
+import { focalPicker } from './focal-picker';
 import { button, el, modal, touchScreen } from './dialog-kit';
 import { cropEditor, exportCrop, type CropEditor } from './crop-editor';
 import {
@@ -214,6 +215,25 @@ export function openMediaDetail(options: MediaDetailOptions): Promise<MediaDetai
     const warnings = mediaWarnings(item).map((text) => { const note = el('p', 'tr-mp__warning', text); note.setAttribute('role', 'note'); return note; });
     about.replaceChildren(largePreview(item), ...warnings, facts(item), where);
   };
+  // The spot every crop keeps. Null is none: the middle, or what a list or block chooses.
+  let focal: FocalPoint | null = focalPointOf(item.focal_point);
+  const focalField = () => {
+    const box = el('div', 'tr-mp__field tr-md__focal'); box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Focal point');
+    const crops = el('div', 'tr-md__crops'); crops.setAttribute('aria-hidden', 'true');
+    const samples = (['16 / 9', '1 / 1', '4 / 5'] as const).map(ratio => {
+      const image = el('img'); image.src = thumbnailSource(item, 320); image.alt = ''; image.style.aspectRatio = ratio; crops.append(image); return image;
+    });
+    const clear = button('Clear the focal point');
+    const sync = () => {
+      for (const image of samples) image.style.objectPosition = `${focal?.x ?? 50}% ${focal?.y ?? 50}%`;
+      clear.hidden = !focal; dirty();
+    };
+    const move = (point: FocalPoint) => { focal = point; sync(); };
+    const picker = focalPicker({ src: thumbnailSource(item, 1024), value: focal ?? { x: 50, y: 50 }, onMove: move, onPick: move });
+    clear.addEventListener('click', () => { focal = null; picker.set({ x: 50, y: 50 }); sync(); });
+    box.append(el('span', 'tr-md__label', 'Focal point'), el('small', '', 'Crops on the website keep this spot in view, in every list and on every screen.'), picker.element, crops, clear);
+    return { box, sync };
+  };
   const drawFields = () => {
     fields = describeFields(item, { name: baseOf(item.filename ?? ''), alt: item.alt_text ?? '', title: item.title ?? '', caption: item.caption ?? '' },
       'Shown in the library. A new name changes the file\'s public address from the next publication; the old address keeps working.', extensionOf(item.filename ?? ''));
@@ -221,6 +241,8 @@ export function openMediaDetail(options: MediaDetailOptions): Promise<MediaDetai
     publicPath.setAttribute('autocapitalize', 'off');
     const [name, ...rest] = fields.nodes;
     fieldsBox.replaceChildren(name!, field('Public path (optional)', publicPath, 'Where the published file lives on the site. Leave it empty to use the file name. Older addresses keep working.'), ...rest);
+    focal = focalPointOf(item.focal_point);
+    if (kind === 'image' && ready()) { const own = focalField(); fieldsBox.prepend(own.box); own.sync(); }
     for (const control of [fields.name, fields.alt, fields.title, fields.caption, publicPath]) control.addEventListener('input', dirty);
     dirty();
   };
@@ -231,6 +253,8 @@ export function openMediaDetail(options: MediaDetailOptions): Promise<MediaDetai
     if (publicPath.value.trim() !== (item.public_path ?? '')) (changes as Record<string, unknown>).public_path = publicPath.value.trim() || null;
     for (const [key, control] of [['alt_text', fields.alt], ['title', fields.title], ['caption', fields.caption]] as const)
       if (control.isConnected && control.value.trim() !== (item[key] ?? '')) changes[key] = control.value.trim();
+    const stored = focalPointOf(item.focal_point);
+    if (focal?.x !== stored?.x || focal?.y !== stored?.y) changes.focal_point = focal;
     return changes;
   };
   function dirty() { save.disabled = !Object.keys(pending()).length || Boolean(dialog.dataset.busy); }

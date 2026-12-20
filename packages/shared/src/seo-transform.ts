@@ -18,6 +18,7 @@
 import type { Media, MediaVariant } from '@typeroll/shared';
 import { Parser } from 'htmlparser2';
 import { efficientImageVariants, verifiedImageByteCost } from './image-variant-selection.js';
+import { applyMediaFocalPoints, focalPointOf, type FocalPoint } from './media-focal.js';
 import { BACKGROUND_VARIANTS_RENDER_VERSION, LIBRARY_ALT_MARKER, SITE_LOGO_HEIGHT_ATTRIBUTE, SITE_LOGO_VARIANTS_ATTRIBUTE } from './render-version.js';
 
 interface MediaLookupEntry {
@@ -39,6 +40,8 @@ interface MediaLookupEntry {
   animated?: boolean;
   /** Prepared logo variants (80, 160 and 240 px) of the site logo; a site logo image lists them from render version 37. */
   logoVariants?: MediaVariant[];
+  /** The picture's own focal point (media-focal.ts). Absent without one, so the entry and its render dependency are unchanged. */
+  focal?: FocalPoint;
 }
 
 interface MediaLookup {
@@ -87,6 +90,7 @@ export function buildMediaLookup(media: Media[]): MediaLookup {
       animated: 'animated' in m && m.animated === true,
       // Only a site logo has them; every other entry, and its render dependency, is unchanged.
       ...(Array.isArray(m.logo_variants) && m.logo_variants.length ? { logoVariants: m.logo_variants } : {}),
+      ...(focalPointOf(m.focal_point) ? { focal: focalPointOf(m.focal_point)! } : {}),
     });
   }
   const variantOwners = new Map<string, number>();
@@ -206,6 +210,8 @@ export function transformBodyForSeo(
   opts: TransformOptions = {},
 ): string {
   if (!html) return html;
+  // A saved fragment keeps no point: the picture's can change after the save.
+  html = applyMediaFocalPoints(html, opts.deferImageLoading ? undefined : lookup, opts);
   const protectedMarkup = protectInertImageMarkup(html);
   // Markup the transform leaves alone still gets the library's alt text, and never the marker.
   if (!protectedMarkup) return resolveLibraryAltMarkers(html, lookup);

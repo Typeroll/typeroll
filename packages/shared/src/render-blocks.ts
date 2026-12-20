@@ -13,6 +13,7 @@ import { queryDerivedSource, type DerivedQuery } from './derived-source.js';
 import { prepareTabs } from './tabs.js';
 import { prepareNavigationForm } from './navigation-form.js';
 import { coerceFieldValue } from './block-field-types.js';
+import { hasOwnFocal, OWN_FOCAL_MARKER, ownFocalWins } from './media-focal.js';
 import { carouselControlsHtml, carouselRegionLabel, heroVideoHtml, ratingHtml, videoPlayerHtml, videoSource } from './block-media.js';
 import { prepareStoryBlock } from './story-blocks.js';
 import { CONSENT_EMBED_CSS, consentEmbedHtml, consentEmbedScript, isConsentGatedEmbed } from './consent-embed.js';
@@ -333,6 +334,8 @@ export interface RenderBlocksOptions {
    * from the repeater's item_overrides and are not stamped.
    */
   repeaterItemEdit?: RepeaterItemEdit;
+  /** Internal: id of a list item whose focal point the whole list shares, so each picture's own wins (media-focal.ts). */
+  sharedFocalItem?: string;
 }
 
 export interface RepeaterItemEdit {
@@ -957,6 +960,8 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   if (resolveRenderVersion(options.renderVersion) >= OWN_TEXT_SIZE_RENDER_VERSION && blockType.schema.some(field => field.name === 'font_size_px') &&
     hasFieldValue(effectiveBlock.data?.font_size_px)) rootAttrs['data-own-size'] = 'true';
   if (blockType.schema.some(field => field.css_unit && fieldRendersAt(field, options.renderVersion))) rootAttrs['data-presentation'] = encodeURIComponent(blockType.id);
+  // This block's own focal point wins over the picture's; the image transform reads and removes the marker.
+  if (options.sharedFocalItem !== block.id && ownFocalWins(block, blockType)) rootAttrs[OWN_FOCAL_MARKER] = '';
   Object.assign(rootAttrs, versionSettingAttributes(blockType, compiled.flatData, options.renderVersion));
   // Render version 37: the layout of a Site logo in the image and text mode (site-logo.ts).
   if (effectiveBlock.type === SITE_LOGO_TYPE_ID) Object.assign(rootAttrs, siteLogoAttributes(compiled.flatData, Boolean(compiled.flatData.image || options.context?.site?.logo), options.renderVersion));
@@ -1581,6 +1586,8 @@ function renderRepeaterItems(
         data: { ...item, ...overrides },
       };
       const index = sourceIndex?.get(item);
+      // One point for every picture of the list is only the fallback (media-focal.ts).
+      if (editLock === 'source' || !hasOwnFocal(item, itemBlockType)) iterOptions.sharedFocalItem = itemBlock.id;
       const itemOptions: RenderBlocksOptions = index === undefined ? iterOptions : {
         ...iterOptions,
         repeaterItemEdit: { itemId: itemBlock.id, repeaterId: block.id, index, locked: Object.keys(overrides) },

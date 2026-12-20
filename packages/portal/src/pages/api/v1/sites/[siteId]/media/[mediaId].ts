@@ -1,5 +1,5 @@
 // GET    /api/v1/sites/{siteId}/media/{mediaId}
-// PATCH  /api/v1/sites/{siteId}/media/{mediaId}   alt_text, filename, public_path, demo (false only)
+// PATCH  /api/v1/sites/{siteId}/media/{mediaId}   alt_text, filename, public_path, focal_point ({ x, y } in percent, or null), demo (false only)
 //        filename and public_path must end in an extension that matches the
 //        media type (lib/media/file-types.ts).
 // DELETE /api/v1/sites/{siteId}/media/{mediaId}
@@ -18,7 +18,7 @@
 import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
 import { getStore } from '../../../../../../lib/datastore';
-import { paths } from '@typeroll/shared';
+import { focalPointError, focalPointOf, paths } from '@typeroll/shared';
 import { publicMediaPath } from '../../../../../../lib/publishing/domain-config';
 import { connectionFailure } from '../../../../../../lib/publishing/http';
 import { assertMediaNameUpdate } from '../../../../../../lib/media/file-types';
@@ -27,7 +27,7 @@ import { importStatus, type ImportingMedia } from '../../../../../../lib/media/i
 import { mediaReadiness } from '../../../../../../lib/media/readiness';
 import { deleteMediaItem } from '../../../../../../lib/media-deletion';
 
-const WRITABLE: Array<keyof Media> = ['alt_text', 'filename', 'public_path'];
+const WRITABLE: Array<keyof Media> = ['alt_text', 'filename', 'public_path', 'focal_point'];
 
 export const GET: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -61,6 +61,11 @@ export const PATCH: APIRoute = async ({ request, params }) => {
     update.demo = false;
   }
   if (Object.keys(update).length === 0) return apiError('No writable fields in body');
+  if ('focal_point' in update) {
+    const problem = focalPointError(update.focal_point);
+    if (problem) return apiError(problem, 400, ctx, { code: 'media_focal_point_invalid' });
+    update.focal_point = focalPointOf(update.focal_point);
+  }
   if (update.public_path !== undefined) {
     try { update.public_path = update.public_path === null ? null : publicMediaPath(update.public_path); }
     catch (error) { return connectionFailure(error); }

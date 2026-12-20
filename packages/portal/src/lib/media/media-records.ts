@@ -14,6 +14,20 @@ export function rememberMedia(item: Media | null | undefined): void {
   if (item?.cdn_url) known.set(item.cdn_url, item);
 }
 
+const listeners = new Set<(item: Media) => void>();
+
+/** Records a file whose stored details just changed, and tells the open editor, so its crops and previews follow. */
+export function mediaChanged(item: Media): void {
+  rememberMedia(item);
+  for (const listener of [...listeners]) listener(item);
+}
+
+/** Calls `listener` after each change to a library file made in this editor. Returns the unsubscribe function. */
+export function onMediaChanged(listener: (item: Media) => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
 /** The library record for an address, when it is known already. */
 export function knownMedia(address: unknown): Media | null {
   return typeof address === 'string' && address ? known.get(address) ?? null : null;

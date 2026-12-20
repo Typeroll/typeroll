@@ -33,7 +33,7 @@ for (const width of [390, 1280]) {
       await expect(guide).toContainText('Best: a landscape picture (16:9)');
       await guide.getByText('Where it is shown', { exact: true }).click();
       await expect(guide.getByText('On its own page: the whole image, at most 720 px high.')).toBeVisible();
-      await expect(guide.getByText('In lists (Latest news): cropped to 16:9, keeping the upper part, 3 side by side on a large screen and 1 on a phone.')).toBeVisible();
+      await expect(guide.getByText('In lists (Latest news): cropped to 16:9, around the picture’s focal point (the upper part when it has none), 3 side by side on a large screen and 1 on a phone.')).toBeVisible();
       const crop = guide.locator('img');
       await crop.scrollIntoViewIfNeeded();
       const box = (await crop.boundingBox())!;

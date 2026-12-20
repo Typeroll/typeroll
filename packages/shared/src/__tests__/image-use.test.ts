@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blockImageGuide, buildCoreBlockRegistry, contentTypeImageGuides, type Block, type BlockType, type ImageUseInput } from '../index.js';
+import { blockImageGuide, buildCoreBlockRegistry, contentTypeImageGuides, imageLayoutFields, type Block, type BlockType, type ImageUseInput } from '../index.js';
 
 const block = (type: string, data: Record<string, unknown> = {}, children?: Block[]): Block => ({ id: `b${Math.random()}`, type, data, ...(children ? { children } : {}) });
 const news = { id: 'news', fields: [{ name: 'image', label: 'Image', type: 'image' as const }, { name: 'image_alt', label: 'Alt', type: 'text' as const }] };
@@ -25,7 +25,7 @@ describe('where a content type image is shown', () => {
     expect(image!.recommended).toEqual({ ratio: '16:9', min_width_px: 1600 });
     expect(image!.summary).toEqual([
       'On its own page: the whole image, at most 720 px high.',
-      'In lists (Startsida and Nyheter): cropped to 16:9, keeping the upper part, 3 side by side on a large screen and 1 on a phone.',
+      'In lists (Startsida and Nyheter): cropped to 16:9, around the picture’s focal point (the upper part when it has none), 3 side by side on a large screen and 1 on a phone.',
       'Best: a landscape picture (16:9), at least 1600 px wide. Other pictures work too.',
       'Without an image, the lists show the text only.',
     ]);
@@ -67,11 +67,28 @@ describe('where a content type image is shown', () => {
 describe('a block’s own picture', () => {
   const registry = buildCoreBlockRegistry();
   it('says whether it is cropped', () => {
-    expect(blockImageGuide(block('core/post_card', { image_aspect: 'portrait' }), 'image', registry, { renderVersion: 39 })!.summary[0]).toBe('Cropped to 3:4, keeping the middle.');
+    expect(blockImageGuide(block('core/post_card', { image_aspect: 'portrait' }), 'image', registry, { renderVersion: 39 })!.summary[0]).toBe('Cropped to 3:4, around the picture’s focal point (the middle when it has none).');
     expect(blockImageGuide(block('core/image'), 'src', registry, { renderVersion: 39 })!.summary[0]).toBe('The whole image.');
     expect(blockImageGuide(block('core/hero', { layout: 'full-image' }), 'image', registry, { renderVersion: 39 })!.summary[0]).toContain('changes with the screen');
   });
   it('is silent about a block that decides it in its own markup', () => {
     expect(blockImageGuide(block('core/audio'), 'cover', registry, { renderVersion: 39 })).toBeNull();
+  });
+});
+
+describe('the settings beside a picture', () => {
+  const registry = buildCoreBlockRegistry();
+  it('names settings the block type has, for its own picture only', () => {
+    expect(imageLayoutFields(registry.get('core/image')!, 'src')).toEqual({ shape: 'aspect_ratio', fit: 'fit', focal: ['focal_x', 'focal_y'], background: false });
+    expect(imageLayoutFields(registry.get('core/image')!, 'mobile_src')).toBeNull();
+    for (const id of ['core/hero', 'core/post_card', 'core/feature_row', 'core/team_member', 'core/media_card', 'core/container', 'core/section', 'core/cta']) {
+      const type = registry.get(id)!, field = type.schema.find(item => item.type === 'image' && ['image', 'photo', 'background_image'].includes(item.name));
+      if (!field) continue;
+      expect(imageLayoutFields(type, field.name), id).not.toBeNull();
+    }
+  });
+  it('says when a block has a point of its own', () => {
+    const image = block('core/image', { aspect_ratio: '1:1', fit: 'cover', focal_y: 20 });
+    expect(blockImageGuide(image, 'src', registry, { renderVersion: 39 })!.summary[0]).toBe('Cropped to 1:1, keeping the upper part.');
   });
 });

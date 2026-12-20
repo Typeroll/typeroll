@@ -23,7 +23,7 @@ import PageDraftRecovery from './PageDraftRecovery';
 import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { groupBlockTemplates, importedFromLabel, templateKindLabel } from './block-template-model';
 import type { Block, BlockTemplate, BlockType, Page, PageTemplate, Breakpoint, WorkingCopy, FieldDefinition, ContentType, SharePermission, SiteSettings, SiteStyle } from '@typeroll/shared';
-import { blockImageGuide, hasOwnPage, resolveTemplateH1Conflict, CORE_BLOCK_TYPES, GLOBAL_BLOCK_TYPE_ID, inlineEditableTextFields, videoSourceForAddress, fieldDefaultAt, resolveResponsive, isResponsiveValue, resolveBreakpointWidths, breakpointPreviewWidth, type ResponsiveBreakpoints } from '@typeroll/shared';
+import { blockImageGuide, hasOwnFocal, hasOwnPage, imageLayoutFields, resolveTemplateH1Conflict, CORE_BLOCK_TYPES, GLOBAL_BLOCK_TYPE_ID, inlineEditableTextFields, videoSourceForAddress, fieldDefaultAt, resolveResponsive, isResponsiveValue, resolveBreakpointWidths, breakpointPreviewWidth, type ResponsiveBreakpoints } from '@typeroll/shared';
 import {
   DndContext, DragOverlay, useDraggable, useDroppable, type Announcements, type UniqueIdentifier,
 } from '@dnd-kit/core';
@@ -52,6 +52,7 @@ import PageContentTypePicker from './PageContentTypePicker';
 import PageNotesPanel from './PageNotesPanel';
 import SharingImageField from './SharingImageField';
 import { useImageGuides } from './hooks/useImageGuides';
+import ImageCropPanel from './ImageCropPanel';
 import './BlockPageEditor.css';
 import CustomCssEditor from './CustomCssEditor';
 import BlockCssWarnings from './BlockCssWarnings';
@@ -2781,6 +2782,72 @@ export function BlockFieldForm({
     );
   }
 
+  // A picture's shape, fit and focal point stand beside it, not among the other appearance settings.
+  // A background's matter only once there is one.
+  const layouts = new Map(blockType.schema.filter(field => fieldAvailable(field, renderVersion)).flatMap(field => {
+    const layout = imageLayoutFields(blockType, field.name);
+    return layout && (!layout.background || local[field.name]) ? [[field.name, layout] as const] : [];
+  }));
+  const besidePicture = new Set([...layouts.values()].flatMap(layout => [layout.shape, layout.fit, ...(layout.focal ?? [])].filter((name): name is string => Boolean(name))));
+  const fieldValue = (f: FieldDefinition) => {
+    // A default that changed at a render version shows the site's own.
+    const raw = local[f.name], fallback = fieldDefaultAt(f, renderVersion);
+    return f.responsive ? resolveResponsive(raw ?? fallback, activeBp) : raw ?? fallback;
+  };
+
+  function renderField(f: FieldDefinition, group: string): React.ReactNode {
+    if (!blockType) return null;
+    const raw = local[f.name];
+    const responsive = !!f.responsive;
+    const layout = layouts.get(f.name);
+    const named = (name: string | undefined) => blockType.schema.find(field => field.name === name && fieldAvailable(field, renderVersion));
+    const settings = layout ? [named(layout.shape), named(layout.fit)].filter((field): field is FieldDefinition => Boolean(field)) : [];
+    const perScreen = settings.filter(field => isResponsiveValue(local[field.name]));
+    const controls = settings.length ? <>
+      {settings.map(field => renderField(field, 'picture'))}
+      {perScreen.length > 0 && <button type="button" className="image-crop__clear" onClick={() => { for (const field of perScreen) commit(field.name, fieldValue(field)); }}>Use this shape on all screen sizes</button>}
+    </> : undefined;
+    const focalFields = layout?.focal?.map(named);
+    const [focalX, focalY] = focalFields ?? [];
+    const blockFocal = focalX && focalY ? {
+      value: { x: Number(fieldValue(focalX) ?? 50), y: Number(fieldValue(focalY) ?? 50) },
+      own: hasOwnFocal(local, blockType),
+      ...(focalX.responsive ? { screen: activeBp === 'mobile' ? 'from phones up' : `from ${resolveBreakpointWidths(responsiveBreakpoints)[activeBp]} px` } : {}),
+      onChange: (point: { x: number; y: number } | null) => {
+        for (const [field, at] of [[focalX, point?.x], [focalY, point?.y]] as const) {
+          if (at === undefined) commit(field.name, field.default); else set(field.name, at, !!field.responsive, field.default);
+        }
+      },
+    } : undefined;
+    // A second picture, such as the one for phones, needs its guide only once it is chosen.
+    const guide = layout || (f.type === 'image' && raw) ? blockImageGuide({ ...block, data: local }, f.type === 'image' ? f.name : 'image', new Map([[blockType.id, blockType]]), { renderVersion, responsiveBreakpoints }) : null;
+    // The input shows the value resolved at the active breakpoint; `hasOwn` marks whether THIS
+    // breakpoint sets it explicitly (vs. inheriting a smaller breakpoint's value).
+    const hasOwn = responsive && isResponsiveValue(raw) && (raw as Partial<Record<Breakpoint, unknown>>)[activeBp] !== undefined;
+    const control = (
+      <FieldInput
+        siteId={siteId}
+        field={f}
+        imageGuide={f.type === 'image' ? guide : null}
+        imageControls={f.type === 'image' ? controls : undefined}
+        blockFocal={f.type === 'image' ? blockFocal : undefined}
+        siteWidths={responsiveBreakpoints}
+        value={fieldValue(f)}
+        responsive={responsive}
+        activeBp={activeBp}
+        hasOwn={hasOwn}
+        onChange={(v) => set(f.name, v, responsive, f.default)}
+      />
+    );
+    return (
+      <div key={f.name}>
+        {fieldDecorator ? fieldDecorator(f, raw, (v) => commit(f.name, v), control) : control}
+        {group !== 'content' && raw != null && (group !== 'picture' || (!responsive && raw !== fieldDefaultAt(f, renderVersion))) && <button type="button" className="block-field-reset" onClick={() => commit(f.name, f.default)}>Reset {f.label.toLowerCase()}</button>}
+        {layout && f.type !== 'image' && <ImageCropPanel siteId={siteId} guide={guide} controls={controls} block={blockFocal} />}
+      </div>
+    );
+  }
+
   const composedCount = blockType.composition?.length ? countBlocks(blockType.composition) : 0;
   return (
     <div>
@@ -2799,43 +2866,13 @@ export function BlockFieldForm({
       <EditedBlockTypeContext.Provider value={blockType}>
       <form onSubmit={(e) => e.preventDefault()}>
         {(['content', 'appearance', 'advanced'] as const).map(group => {
-          const fields = blockType.schema.filter(field => (field.editor_group ?? 'content') === group && fieldAvailable(field, renderVersion));
+          const fields = blockType.schema.filter(field => (field.editor_group ?? 'content') === group && fieldAvailable(field, renderVersion) && !besidePicture.has(field.name));
           const classAndAnchor = group === 'advanced' && onStyleOverrides
             ? <ClassAndAnchor key={block.id} block={block} onSave={onStyleOverrides} onElement={!!blockType.style_element_class && (renderVersion ?? 1) >= 2} showAnchor={!blockType.schema.some(field => field.name === 'anchor_id')} />
             : null;
           // The block type's id is for developers and agents: under Advanced, which every block has.
           if (!fields.length && !classAndAnchor && group !== 'advanced') return null;
-          const inputs = fields.map((f) => {
-            const raw = local[f.name];
-            const responsive = !!(f as { responsive?: boolean }).responsive;
-            // The input shows the value resolved at the active breakpoint;
-            // `hasOwn` marks whether THIS breakpoint sets it explicitly (vs.
-            // inheriting a smaller breakpoint's value).
-            // A default that changed at a render version shows the site's own.
-            const fallback = fieldDefaultAt(f, renderVersion);
-            const value = responsive ? resolveResponsive(raw ?? fallback, activeBp) : (raw ?? fallback);
-            const hasOwn = responsive && isResponsiveValue(raw)
-              && (raw as Partial<Record<Breakpoint, unknown>>)[activeBp] !== undefined;
-            const control = (
-              <FieldInput
-                siteId={siteId}
-                field={f}
-                imageGuide={f.type === 'image' ? blockImageGuide({ ...block, data: local }, f.name, new Map([[blockType.id, blockType]]), { renderVersion, responsiveBreakpoints }) : null}
-                siteWidths={responsiveBreakpoints}
-                value={value}
-                responsive={responsive}
-                activeBp={activeBp}
-                hasOwn={hasOwn}
-                onChange={(v) => set(f.name, v, responsive, f.default)}
-              />
-            );
-            return (
-              <div key={f.name}>
-                {fieldDecorator ? fieldDecorator(f, raw, (v) => commit(f.name, v), control) : control}
-                {group !== 'content' && raw != null && <button type="button" className="block-field-reset" onClick={() => commit(f.name, f.default)}>Reset {f.label.toLowerCase()}</button>}
-              </div>
-            );
-          });
+          const inputs = fields.map(f => renderField(f, group));
           return group === 'content' ? <div key={group}>{inputs}</div> : <details key={group} className="block-field-settings">
             <summary>{group === 'appearance' ? 'Appearance' : 'Advanced settings'}</summary>
             <p>{group === 'appearance' ? 'Defaults follow the block and Site theme.' : 'Exact measurements and component-specific overrides.'}</p>

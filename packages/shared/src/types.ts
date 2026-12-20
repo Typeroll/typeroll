@@ -1129,6 +1129,8 @@ export interface Media {
   alt_text?: string;
   title?: string;
   caption?: string;
+  /** The spot every crop of the picture keeps in view, in percent from the left and the top (media-focal.ts). */
+  focal_point?: { x: number; y: number } | null;
   /**
    * Demo content from a template package: listed for replacement before a
    * publication uses it. Cleared when the file is replaced or the editor

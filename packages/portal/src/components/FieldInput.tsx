@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useState } from 'react';
+import { useContext, useEffect, useId, useState, type ReactNode } from 'react';
 import type { BlockPart, BlockType, Breakpoint, FieldDefinition, ImageGuide, ResponsiveBreakpoints, SiteStyle } from '@typeroll/shared';
 import {
   COLOR_TOKENS, TOKEN_SCALES, tokenScale, scaleValue, validColor, ownColorNames, BREAKPOINTS, BREAKPOINTS_ABOVE_MOBILE, blockPartRef, instanceStyleParts, partStylesNeedRenderVersion, PART_SCOPE_ROOTS_RENDER_VERSION, resolveBreakpointWidths, responsiveBreakpointsError, styleFitsPart, stylesForTarget,
@@ -10,7 +10,7 @@ import ArrayFieldInput from './ArrayFieldInput';
 import IconPicker from './IconPicker';
 import LinkFieldInput from './LinkFieldInput';
 import MediaPicker from './MediaPicker';
-import ImageGuideNote from './ImageGuideNote';
+import ImageCropPanel, { type BlockFocal } from './ImageCropPanel';
 import { loadInternalPages, type InternalPageOption } from './internal-pages';
 import { EmbedConsentBannerNote, EmbedIframeHostNote } from './EmbedFieldNotes';
 import FormPicker, { useSiteForms } from './FormPicker';
@@ -21,10 +21,14 @@ import { fontRoleChoices, isFontRoleField } from './font-picker-model';
 export { EditedBlockDataContext, EditedBlockTypeContext, fieldAvailable, GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext } from './editor-context';
 
 export default function FieldInput({
-  siteId, field, value, onChange, responsive, activeBp, hasOwn, triState = false, siteWidths, imageGuide,
+  siteId, field, value, onChange, responsive, activeBp, hasOwn, triState = false, siteWidths, imageGuide, imageControls, blockFocal,
 }: {
   /** Where the site shows this image field and how it is cropped there. */
   imageGuide?: ImageGuide | null;
+  /** The block's shape and fit settings for this picture, shown beside it. */
+  imageControls?: ReactNode;
+  /** The block's own focal point for this picture. */
+  blockFocal?: BlockFocal;
   siteId?: string;
   siteWidths?: ResponsiveBreakpoints | null;
   field: FieldDefinition;
@@ -122,7 +126,7 @@ export default function FieldInput({
     case 'file':
       if (!siteId) break;
       return <div style={fieldGroup}>{label}<MediaPicker id={fieldId} siteId={siteId} theme="dark" kind={field.type === 'file' ? field.media ?? 'any' : 'image'} value={typeof value === 'string' ? value : ''} onChange={onChange} />
-        {field.type === 'image' && imageGuide && <ImageGuideNote guide={imageGuide} value={typeof value === 'string' ? value : undefined} />}</div>;
+        {field.type === 'image' && <ImageCropPanel siteId={siteId} guide={imageGuide} controls={imageControls} block={blockFocal} value={typeof value === 'string' ? value : undefined} />}</div>;
     case 'page_ref':
     case 'page_ref_list':
     case 'content_type_ref':

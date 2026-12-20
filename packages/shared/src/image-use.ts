@@ -17,6 +17,7 @@ import { BREAKPOINT_ORDER, resolveBreakpointWidths, resolveResponsive, type Brea
 import { isComposedBlockType, withFieldDefaults } from './composed-blocks.js';
 import { IMAGE_SHAPES, imageShapeOf } from './image-shape.js';
 import { listedContentTypes } from './page-source.js';
+import { blockFocalFields } from './media-focal.js';
 import { expandBlockAlias } from './render-blocks.js';
 import { fieldDefaultAt, resolveRenderVersion } from './render-version.js';
 import { CONTENT_WIDTH_DEFAULTS, contentWidthsError, type ContentWidths } from './site-display-settings.js';
@@ -47,7 +48,11 @@ export interface ImageUse {
   /** Where the lists are. Empty for `page` and `block`. */
   places: ImagePlace[];
   sizes: ImageUseSize[];
-  /** The point the crop keeps, in percent from the left and the top. */
+  /**
+   * The point the crop keeps, in percent from the left and the top, for a
+   * picture without a focal point of its own. A block's own point (kind
+   * `block`, not the middle) also goes before the picture's.
+   */
   focal?: { x: number; y: number };
   /** What a missing image leaves: nothing, or a placeholder. */
   missing?: 'omit' | 'placeholder';
@@ -315,7 +320,13 @@ function keptText(use: ImageUse): string {
   if (!use.focal) return '';
   const { x, y } = use.focal;
   const vertical = y < 45 ? 'upper part' : y > 55 ? 'lower part' : '', horizontal = x < 45 ? 'left side' : x > 55 ? 'right side' : '';
-  return `, keeping the ${[vertical, horizontal].filter(Boolean).join(' and the ') || 'middle'}`;
+  const part = [vertical, horizontal].filter(Boolean).join(' and the ') || 'middle';
+  if (use.kind === 'block' && blockPointWins(use)) return `, keeping the ${part}`;
+  return `, around the picture’s focal point (the ${part} when it has none)`;
+}
+/** Whether a placed block has chosen its own point; the middle is the default, not a choice. */
+export function blockPointWins(use: Pick<ImageUse, 'kind' | 'focal'>): boolean {
+  return use.kind === 'block' && Boolean(use.focal && (use.focal.x !== 50 || use.focal.y !== 50));
 }
 function sizesText(use: ImageUse): string {
   const frames = use.sizes.filter((size, index) => index === 0 || frameText(size) !== frameText(use.sizes[index - 1]!));
@@ -412,4 +423,36 @@ export function blockImageGuide(block: Block, field: string, registry: Registry,
   if (!use || use.sizes.some(size => size.shown === 'custom')) return null;
   const { missing: _missing, ...shown } = use;
   return imageGuide([{ kind: 'block', places: [], ...shown }], walk.widthOf(expanded.block, expanded.blockType, walk.widths.normal), false);
+}
+
+export interface ImageLayoutFields {
+  /** The settings that shape and crop the picture, by role. Only those the block type has. */
+  shape?: string;
+  fit?: string;
+  focal?: readonly [string, string];
+  /** The settings matter only with a picture: a background. */
+  background: boolean;
+}
+
+const LAYOUT_FIELDS: Readonly<Record<string, { image: string; shape?: string; fit?: string; background?: boolean }>> = {
+  'core/image': { image: 'src', shape: 'aspect_ratio', fit: 'fit' },
+  'core/hero': { image: 'image', shape: 'aspect_ratio', fit: 'image_fit' },
+  'core/post_card': { image: 'image', shape: 'image_aspect', fit: 'image_fit' },
+  'core/feature_row': { image: 'image', shape: 'image_aspect', fit: 'image_fit' },
+  'core/team_member': { image: 'photo', shape: 'photo_aspect' },
+  'core/media_card': { image: 'image', fit: 'image_fit' },
+  // The picture comes from a page field, so the settings belong to the choice of that field.
+  'template/page_featured_image': { image: 'field', shape: 'aspect_ratio', fit: 'fit' },
+  'core/container': { image: 'background_image', fit: 'background_fit', background: true },
+  'core/section': { image: 'background_image', background: true },
+  'core/cta': { image: 'background_image', background: true },
+};
+
+/** The shape, fit and focal point settings that belong to a block's picture in `field`, so a form can show them beside it. */
+export function imageLayoutFields(type: BlockType, field: string): ImageLayoutFields | null {
+  const known = LAYOUT_FIELDS[type.id];
+  if (!known || known.image !== field) return null;
+  const has = (name: string | undefined) => name && type.schema.some(candidate => candidate.name === name) ? name : undefined;
+  const shape = has(known.shape), fit = has(known.fit), focal = blockFocalFields(type);
+  return { ...(shape ? { shape } : {}), ...(fit ? { fit } : {}), ...(focal ? { focal } : {}), background: known.background === true };
 }

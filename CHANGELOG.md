@@ -8,6 +8,13 @@ How a picture is shown is told where it is chosen:
 - `read_content_type` and `GET /content-types/{name}` return the same as `image_guides`.
 - The **Excerpt** field says that lists and cards show it, and that they never take it from the page's own text.
 
+A picture's subject stays in view wherever it is cropped:
+
+- A picture has a **focal point**: mark the most important spot once, and every crop follows it, on the item's own page, in lists and cards, in backgrounds and on every screen size. Set it under an image field, in the file's details, or with `update_media` and `PATCH /media/{mediaId}` (`focal_point`). Pictures without one look as before.
+- A focal point that is set on a placed block still wins there, per screen size. In lists and on a template's featured image, where one setting covers many pictures, it now applies only to pictures without their own.
+- Shape, fit and focal point stand right under the picture in the block form instead of under Appearance and Advanced settings, on ordinary pages as well as in templates.
+- The skills tell agents to choose and store shape, crop and phone display when they create a template, a list or an image block, and to set each picture's focal point.
+
 Previews while others save:
 
 - A preview no longer ends in a server error when someone saves on the Site at the same time. It read the content correctly, but discarded it at every other write to the Site and gave up after five attempts. Drafts that are saved while someone types no longer make a preview or a publication read all content again.

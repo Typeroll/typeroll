@@ -14,6 +14,7 @@ export * from './live-list.js';
 export * from './share-blocks.js';
 export * from './site-display-settings.js';
 export * from './image-use.js';
+export * from './media-focal.js';
 export * from './not-found-text.js';
 export * from './planned-links.js';
 export * from './rtl-css.js';

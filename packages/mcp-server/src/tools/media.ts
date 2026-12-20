@@ -241,10 +241,11 @@ export const mediaTools: ToolDef[] = [
   },
   {
     name: 'update_media',
-    description: 'Patch a media item\'s alt text, filename or public path. A rename must be correct: a new filename or public path must end in an extension matching the file\'s type, and nothing is appended (400 media_extension_mismatch otherwise). A public path change is applied at the next publication.',
+    description: 'Patch a media item\'s alt text, focal point, filename or public path. The focal point is the spot every crop of the picture keeps in view, on its own page, in every list and on every screen size: set it once on the picture instead of adjusting each list or block. A rename must be correct: a new filename or public path must end in an extension matching the file\'s type, and nothing is appended (400 media_extension_mismatch otherwise). A public path change is applied at the next publication.',
     inputSchema: {
       media_id: z.string(),
       alt_text: z.string().optional(),
+      focal_point: z.object({ x: z.number().min(0).max(100), y: z.number().min(0).max(100) }).nullable().optional().describe('The most important spot of the picture, in percent from the left (x) and the top (y), such as { x: 50, y: 25 } for a face in the upper part. Lists, cards, templates and blocks crop around it; a focal point set on a placed block goes before it there. null clears it. Visitors see it after the next publication.'),
       filename: z.string().optional(),
       public_path: z.string().nullable().optional().describe('Optional path such as /products/photo.jpg. New uploads default to the root filename without date folders. Publication numbers names used by different bytes. Safe old aliases are retained for included media; reserved names do not republish deleted or unused files. Use null to choose the current filename again.'),
     },
