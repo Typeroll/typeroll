@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+How a picture is shown is told where it is chosen:
+
+- Under an image field, the page editor says which shape and size work best, where the Site shows the picture, and whether lists crop it. With a picture chosen, it shows the crop. The text comes from the Site's own templates, lists and block types, per screen width. A block's own image field says the same for that block.
+- `read_content_type` and `GET /content-types/{name}` return the same as `image_guides`.
+- The **Excerpt** field says that lists and cards show it, and that they never take it from the page's own text.
+
+Previews while others save:
+
 - A preview no longer ends in a server error when someone saves on the Site at the same time. It read the content correctly, but discarded it at every other write to the Site and gave up after five attempts. Drafts that are saved while someone types no longer make a preview or a publication read all content again.
 
 ## 0.3.147

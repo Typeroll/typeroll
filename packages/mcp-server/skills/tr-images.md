@@ -48,6 +48,14 @@ from those internal keys.
 
 ### 1. Get an image
 
+For a Page with an image field (a news item, a product), first call
+`read_content_type name=<type>`. Its `image_guides` says per field where the
+site shows the picture, whether lists crop it and to which shape, which part
+the crop keeps, and the recommended shape and width. Choose or make the
+picture for that, and tell the user when a crop would cut off the subject. The
+guide reads block settings; check the result in a preview on a phone and a
+desktop.
+
 Options, in order of preference:
 
 a. **Reuse an existing one.** Search `list_media` before generating anything.

@@ -376,7 +376,7 @@ function getRegistryEntry(
   return registry[typeId];
 }
 
-function expandBlockAlias(
+export function expandBlockAlias(
   block: Block,
   registry: RenderBlocksOptions['registry'],
   used?: Set<string>,

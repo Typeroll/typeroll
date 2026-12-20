@@ -69,6 +69,16 @@ The returned Page ID is used for every later read, edit, preview and deletion.
 use it. `change_page_content_type` reassigns a saved Page; an explicit `fields`
 object replaces its entire custom-field set, so review it before submitting.
 
+`read_content_type` also returns `image_guides` when the type has an image
+field that the Site shows. For each field it lists where the picture appears
+(`uses`: the Page's own template, and the lists on other Pages, templates and
+global blocks), and per screen width whether it is shown whole or cropped, to
+which shape, and how many stand side by side. `focal` is the point the crop
+keeps, `recommended` a shape and least width that suit every place, and
+`summary` the same in plain English. It is read from the saved templates and
+blocks on each request. A block type with its own markup is reported as
+`custom`, and a Site's own CSS is not taken into account.
+
 Removing a field from a type keeps each Page's value for it, so adding the
 field back restores the values. Such a value is not published, not checked by
 `check_internal_links` and cannot be set. To remove it from a Page, save

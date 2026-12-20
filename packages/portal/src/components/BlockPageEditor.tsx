@@ -23,7 +23,7 @@ import PageDraftRecovery from './PageDraftRecovery';
 import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { groupBlockTemplates, importedFromLabel, templateKindLabel } from './block-template-model';
 import type { Block, BlockTemplate, BlockType, Page, PageTemplate, Breakpoint, WorkingCopy, FieldDefinition, ContentType, SharePermission, SiteSettings, SiteStyle } from '@typeroll/shared';
-import { hasOwnPage, resolveTemplateH1Conflict, CORE_BLOCK_TYPES, GLOBAL_BLOCK_TYPE_ID, inlineEditableTextFields, videoSourceForAddress, fieldDefaultAt, resolveResponsive, isResponsiveValue, resolveBreakpointWidths, breakpointPreviewWidth, type ResponsiveBreakpoints } from '@typeroll/shared';
+import { blockImageGuide, hasOwnPage, resolveTemplateH1Conflict, CORE_BLOCK_TYPES, GLOBAL_BLOCK_TYPE_ID, inlineEditableTextFields, videoSourceForAddress, fieldDefaultAt, resolveResponsive, isResponsiveValue, resolveBreakpointWidths, breakpointPreviewWidth, type ResponsiveBreakpoints } from '@typeroll/shared';
 import {
   DndContext, DragOverlay, useDraggable, useDroppable, type Announcements, type UniqueIdentifier,
 } from '@dnd-kit/core';
@@ -51,6 +51,7 @@ import { PageSettingsActions } from './PageActions';
 import PageContentTypePicker from './PageContentTypePicker';
 import PageNotesPanel from './PageNotesPanel';
 import SharingImageField from './SharingImageField';
+import { useImageGuides } from './hooks/useImageGuides';
 import './BlockPageEditor.css';
 import CustomCssEditor from './CustomCssEditor';
 import BlockCssWarnings from './BlockCssWarnings';
@@ -2452,6 +2453,7 @@ function MetaPanel({
   onChange: <K extends keyof Page>(key: K, value: Page[K]) => void;
 }) {
   const siteStyles = useContext(SiteStylesContext);
+  const imageGuides = useImageGuides(siteId, contentType, draft.template);
   return (
     <div>
       <h3 style={{ margin: '0 0 0.25rem', fontSize: '0.95rem', color: '#fafafa' }}>Page metadata</h3>
@@ -2487,7 +2489,8 @@ function MetaPanel({
       {!contentType?.fields.some(field => field.name === 'excerpt') && (
         <div style={fieldGroup}>
           <label htmlFor="block-excerpt" style={fieldLabel}>Excerpt</label>
-          <textarea id="block-excerpt" style={{ ...textInput, minHeight: 64, resize: 'vertical' }} maxLength={1000} value={draft.excerpt ?? ''} onChange={(e) => onChange('excerpt', e.target.value)} placeholder="Short summary for templates and listings" />
+          <p id="block-excerpt-help" className="field-help" style={{ margin: '0 0 6px', fontSize: '.78rem', lineHeight: 1.45, color: '#a1a1aa' }}>The intro text in lists and cards, such as the latest news on the start page. Lists never take it from the page’s own text.</p>
+          <textarea id="block-excerpt" aria-describedby="block-excerpt-help" style={{ ...textInput, minHeight: 64, resize: 'vertical' }} maxLength={1000} value={draft.excerpt ?? ''} onChange={(e) => onChange('excerpt', e.target.value)} placeholder="Short summary for templates and listings" />
         </div>
       )}
 
@@ -2578,7 +2581,7 @@ function MetaPanel({
           <p>Content type: <a style={{ color: '#a5b4fc' }} href={`/app/sites/${siteId}/content-types/${contentType.name}`}>{contentType.label_singular}</a></p>
           {contentType.id !== 'page' && contentType.route_template && <OwnPageField value={draft.own_page} onChange={value => onChange('own_page', value)} />}
           {contentType.fields.map(field =>
-            <FieldInput key={field.name} siteId={siteId} triState field={field} value={(draft.fields ?? {})[field.name]} onChange={value => onChange('fields', { ...draft.fields, [field.name]: value })} />)}
+            <FieldInput key={field.name} siteId={siteId} triState field={field} imageGuide={imageGuides?.[field.name]} value={(draft.fields ?? {})[field.name]} onChange={value => onChange('fields', { ...draft.fields, [field.name]: value })} />)}
           {contentType.template && <a style={{ color: '#a5b4fc' }} href={`/app/sites/${siteId}/templates/${contentType.template}`}>Edit default template</a>}
         </> : null}
         <label style={fieldLabel} htmlFor="page-sort-order">Page order</label>
@@ -2625,6 +2628,7 @@ function RecordForm({ siteId, page, draft, contentType, hasUnsaved, onChange, be
   structureLocked?: boolean;
 }) {
   const kind = contentType.label_singular.toLowerCase();
+  const imageGuides = useImageGuides(siteId, contentType, draft.template);
   return (
     <div className="block-editor__record-form">
       <h2 className="block-editor__record-heading">{contentType.label_singular}</h2>
@@ -2639,11 +2643,12 @@ function RecordForm({ siteId, page, draft, contentType, hasUnsaved, onChange, be
       {!contentType.fields.some(field => field.name === 'excerpt') && (
         <div style={fieldGroup}>
           <label htmlFor="block-excerpt" style={fieldLabel}>Excerpt</label>
-          <textarea id="block-excerpt" style={{ ...textInput, minHeight: 64, resize: 'vertical' }} maxLength={1000} value={draft.excerpt ?? ''} onChange={(e) => onChange('excerpt', e.target.value)} placeholder="Short summary for listings" />
+          <p id="block-excerpt-help" className="field-help" style={{ margin: '0 0 6px', fontSize: '.78rem', lineHeight: 1.45, color: '#a1a1aa' }}>The intro text in lists and cards, such as the latest news on the start page. Lists never take it from the page’s own text.</p>
+          <textarea id="block-excerpt" aria-describedby="block-excerpt-help" style={{ ...textInput, minHeight: 64, resize: 'vertical' }} maxLength={1000} value={draft.excerpt ?? ''} onChange={(e) => onChange('excerpt', e.target.value)} placeholder="Short summary for listings" />
         </div>
       )}
       {contentType.fields.map(field =>
-        <FieldInput key={field.name} siteId={siteId} triState field={field} value={(draft.fields ?? {})[field.name]} onChange={value => onChange('fields', { ...draft.fields, [field.name]: value })} />)}
+        <FieldInput key={field.name} siteId={siteId} triState field={field} imageGuide={imageGuides?.[field.name]} value={(draft.fields ?? {})[field.name]} onChange={value => onChange('fields', { ...draft.fields, [field.name]: value })} />)}
       {/* own_page is off on a type with a URL pattern: the record can get its page back. */}
       {contentType.route_template && <OwnPageField value={draft.own_page} onChange={value => onChange('own_page', value)} />}
       <label style={fieldLabel} htmlFor="page-sort-order">Order in lists</label>
@@ -2815,6 +2820,7 @@ export function BlockFieldForm({
               <FieldInput
                 siteId={siteId}
                 field={f}
+                imageGuide={f.type === 'image' ? blockImageGuide({ ...block, data: local }, f.name, new Map([[blockType.id, blockType]]), { renderVersion, responsiveBreakpoints }) : null}
                 siteWidths={responsiveBreakpoints}
                 value={value}
                 responsive={responsive}

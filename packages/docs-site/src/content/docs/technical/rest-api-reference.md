@@ -1418,7 +1418,7 @@ Report missing, unverified and stale fields for Pages of one content type, with 
 
 Permission: `read`
 
-List the field schemas, URL patterns, sorting, allowed templates and default templates for Pages. All content is a Page; use list_pages with content_type to filter.
+List the field schemas, URL patterns, sorting, allowed templates and default templates for Pages. All content is a Page; use list_pages with content_type to filter. read_content_type also says how the pictures of a type are cropped (image_guides).
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -1430,7 +1430,7 @@ List the field schemas, URL patterns, sorting, allowed templates and default tem
 
 Permission: `read`
 
-Read one Page content type.
+Read one Page content type. image_guides says, per image field, where the site shows the picture (its own page, which lists), whether it is cropped there and to which shape on which screens, and the recommended shape and size. Read it before choosing, making or uploading a picture for a Page of the type.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
