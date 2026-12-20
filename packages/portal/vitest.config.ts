@@ -13,6 +13,9 @@ export default defineConfig({
     // Preview inlines site-template base CSS with `?raw`; keep those imports real.
     css: { include: [/site-template\/src\/styles\/.*\.css/] },
     setupFiles: ['./vitest.setup.ts'],
+    // Work that outlives a request (audit, key use) can log after its test file
+    // has ended. Sent through the runner, such a line fails the whole run.
+    disableConsoleIntercept: true,
     // The fixtures-backed datastore writes to a per-test temp dir, so we
     // can run tests in parallel safely.
     coverage: {
