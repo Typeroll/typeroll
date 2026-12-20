@@ -1298,7 +1298,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         throw new Error(j.error ?? `Save failed (${res.status})`);
       }
       const saved = await res.json();
-      setLayoutWarnings([...(saved.layout_warnings ?? []).map((warning: { message: string }) => warning.message), ...savedLinkWarnings(saved.validation_issues)]);
+      setLayoutWarnings([...(saved.field_notices ?? []), ...(saved.layout_warnings ?? []).map((warning: { message: string }) => warning.message), ...savedLinkWarnings(saved.validation_issues)]);
       // An edit stored while the commit ran may have missed it: keep it unsaved.
       if (wcGeneration.current === generation) setHasWc(false);
       savedBlocksRef.current = stableBlocks(committedBlocks);
@@ -1584,9 +1584,9 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         </div>
       </header>
       {layoutWarnings.length > 0 && <div role="status" data-layout-warnings style={{ flexShrink: 0, padding: '.75rem 1rem', background: '#422006', color: '#fef3c7', maxHeight: '25vh', overflow: 'auto', fontSize: '.85rem' }}>
-        <strong>Saved — check page spacing</strong>
+        <strong>Saved. Check this:</strong>
         {layoutWarnings.map((message, i) => <p key={i} style={{ margin: '.4rem 0', overflowWrap: 'anywhere' }}>{message}</p>)}
-        <button type="button" onClick={() => setLayoutWarnings([])}>Dismiss spacing warning</button>
+        <button type="button" onClick={() => setLayoutWarnings([])}>Dismiss</button>
       </div>}
 
       <nav className="block-editor__mobile-nav" aria-label="Editor panels">

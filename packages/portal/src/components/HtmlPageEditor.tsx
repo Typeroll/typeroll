@@ -276,7 +276,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
         lastSaved.current = JSON.stringify({ ...sent, date_updated: stamp });
         setDraft((d) => ({ ...d, date_updated: stamp }));
         if (announce) announceSaved({ status: sent.status, record: savedRecord });
-        setLayoutWarnings([...(responseData.layout_warnings ?? []).map((warning: { message: string }) => warning.message), ...savedLinkWarnings(responseData.validation_issues)]);
+        setLayoutWarnings([...(responseData.field_notices ?? []), ...(responseData.layout_warnings ?? []).map((warning: { message: string }) => warning.message), ...savedLinkWarnings(responseData.validation_issues)]);
         setSeoWarnings(Array.isArray(responseData.seo_warnings) ? responseData.seo_warnings : []);
         setStatus('saved');
         reloadPreview();

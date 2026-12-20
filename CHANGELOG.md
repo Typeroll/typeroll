@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A required field that a page leaves empty, such as a news item's category, is now reported. Creating, updating and saving a page through MCP or the API answers with the warning `required_fields_empty`, which names the field and its choices, until it is set. The editor says it after saving. Nothing is refused, so older pages without a value can still be edited.
+
 ## 0.3.148
 
 How a picture is shown is told where it is chosen:

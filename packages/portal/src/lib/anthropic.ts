@@ -1,4 +1,5 @@
 import { STRUCTURE_LOCKED_CODE, STRUCTURE_LOCKED_MESSAGE, structureLockApplies } from './structure-lock';
+import { pageRequiredFieldsWarnings } from './required-fields';
 import { createPage } from './page-create';
 import { listContentTypes } from './content-type-service';
 import { DESIGN_SETTINGS_KEYS } from './site-settings-sections';
@@ -1578,8 +1579,9 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       const inputKeys = ['title', 'slug', 'path', 'content_type', 'fields', 'content_mode', 'html_content', 'blocks', 'seo_title', 'seo_description', 'status'];
       const permitted = Object.fromEntries(inputKeys.filter(key => key in input).map(key => [key, input[key]]));
       try {
-        const { page, warnings } = await createPage(ctx, permitted, 'agent', 'chat-ai');
-        return { result: { page, page_id: page.id, ...(warnings ? { warnings } : {}) }, action: { type: 'create_page', target: page.id, description: `Created "${page.title}".`, preview_url: absolutePreviewUrl(ctx, await addressed(ctx, page)), ...chatEditLink(ctx.siteId, 'page', page.id) } };
+        const { page, warnings: created } = await createPage(ctx, permitted, 'agent', 'chat-ai');
+        const warnings = [...created ?? [], ...await pageRequiredFieldsWarnings(ctx, page)];
+        return { result: { page, page_id: page.id, ...(warnings.length ? { warnings } : {}) }, action: { type: 'create_page', target: page.id, description: `Created "${page.title}".`, preview_url: absolutePreviewUrl(ctx, await addressed(ctx, page)), ...chatEditLink(ctx.siteId, 'page', page.id) } };
       } catch (error) {
         if (error instanceof WorkingCopyError) return { result: error.toBody() };
         throw error;

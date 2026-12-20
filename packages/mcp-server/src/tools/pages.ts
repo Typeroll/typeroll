@@ -144,6 +144,8 @@ export const pageTools: ToolDef[] = [
       'fails with 409 { code: "slug_in_use" | "path_in_use", details: { page_id, path } } — edit that page or choose another slug; ' +
       'the address is never changed silently. Only a title-derived slug is numbered (e.g. "tack" → "tack-2"), and the response then ' +
       'carries warnings: [{ code: "slug_adjusted", requested, slug, path, conflicting_page_id }]. ' +
+      'Warning required_fields_empty lists fields the content type requires that the page leaves empty, with their choices: set them, ' +
+      'or ask the person when the content does not make the value clear. Every page write reports it until they are set. ' +
       'Warnings repeated_page_without_type and repeated_layout_without_template mean the page looks like one of a series ' +
       '(articles, events, staff, products): decide on a content type and template before you create more. ' +
       'Homepage convention: pass slug="" (empty string) or omit slug and set title to "Home"; ' +
