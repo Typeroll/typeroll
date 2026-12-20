@@ -5,6 +5,7 @@ import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
 import { AppManagementError } from '../../../../../../lib/apps/manage';
 import { clearSiteIntegration, saveSiteIntegration, siteIntegrations } from '../../../../../../lib/connectors/site';
+import { logError } from '../../../../../../lib/runtime/error-log';
 
 const handle = (clear: boolean): APIRoute => async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -25,6 +26,7 @@ const handle = (clear: boolean): APIRoute => async ({ request, params }) => {
     return apiResponse(ctx, { integration: integrations.find((entry) => entry.id === toolId), affects_build: true }, 200, { tool: toolId, keys });
   } catch (error) {
     if (error instanceof AppManagementError) return apiError(error.message, error.status, ctx);
+    logError('request_error', error);
     return apiError('The integration could not be saved', 500, ctx);
   }
 };

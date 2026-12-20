@@ -1,3 +1,4 @@
+import { ignoreError, logError } from '../runtime/error-log';
 import { MEDIA_RECIPE_VERSION, CURRENT_RASTER_TYPES, legacyPreparedSource } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
 import { randomUUID } from 'node:crypto';
 import { paths, siteTransferFrozen, type Media, type Site } from '@typeroll/shared';
@@ -143,7 +144,7 @@ export async function runPendingMediaPreparation(org?: string): Promise<boolean>
     const won = await store.compareAndUpdateDoc<Preparation>(path, value => value.lease_until <= Date.now() && value.request === item.request,
       { lease, lease_until: Date.now() + 90000 });
     if (!won) { pending = true; continue; }
-    const heartbeat = setInterval(() => { void store.compareAndUpdateDoc<Preparation>(path, value => value.lease === lease, { lease_until: Date.now() + 90000 }).catch(() => {}); }, 20000);
+    const heartbeat = setInterval(() => { void store.compareAndUpdateDoc<Preparation>(path, value => value.lease === lease, { lease_until: Date.now() + 90000 }).catch(ignoreError('preparation/runPendingMediaPreparation/compareAndUpdateDoc')); }, 20000);
     const update = (value: Record<string, unknown>) => store.compareAndUpdateDoc<Preparation>(path, current => current.lease === lease && current.lease_until > Date.now(), value);
     try {
       // A transfer freezes the site, then waits while this lease is held (siteMediaWorkBusy).
@@ -183,7 +184,7 @@ export async function runPendingMediaPreparation(org?: string): Promise<boolean>
         const { hydratePreparedWidths } = await import('../publishing/media-storage');
         await hydratePreparedWidths(item.org, item.site, prepared);
         const { liveListMediaReady } = await import('../live-lists');
-        await liveListMediaReady(item.org, item.site, prepared.map(media => media.id)).catch(() => {});
+        await liveListMediaReady(item.org, item.site, prepared.map(media => media.id)).catch(ignoreError('preparation/runPendingMediaPreparation/liveListMediaReady'));
         // Files uploaded while this round ran wait for a quiet window too;
         // without new uploads the job finishes on the next poll.
         const finishedAt = Date.now();
@@ -233,7 +234,7 @@ export async function runPendingMediaPreparation(org?: string): Promise<boolean>
       const round = (caught as { round?: { error: unknown; task: BuildTask | null } }).round;
       const failure = preparationFailure(round ? round.error : caught, round?.task ?? null);
       const retry = failure.transient && (item.retries ?? 0) < PREPARATION_MAX_RETRIES;
-      console.error(`[media-preparation] round stopped org=${item.org} site=${item.site} code=${failure.code} task=${item.task ?? '-'} retry=${retry}`);
+      logError('media_preparation_failed', round ? round.error : caught, { org_id: item.org, site_id: item.site, failure_code: failure.code, task: item.task ?? null, will_retry: retry });
       // The next round enqueues a new step; the abandoned one must not stay queued
       // and take a runner (or a place in the provider's queue) that no round reads.
       if (item.task) await new OrganizationBuildQueue(store).cancelQueued(item.org, item.task).catch(() => {});

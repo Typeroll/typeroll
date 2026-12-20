@@ -16,6 +16,8 @@ import { serviceRole } from './lib/release';
 import { schedulingMode } from './lib/scheduling/transport';
 import { StorageDocumentError } from './lib/firestore-codec';
 import { measureRequestStep, withApiRequestTiming } from './lib/runtime/request-timing';
+import { logError, withErrorLog } from './lib/runtime/error-log';
+import { finishAfterResponse } from './lib/runtime/background-tasks';
 
 /**
  * The active site version (main vs a branch) travels in a cookie. Middleware
@@ -134,7 +136,8 @@ const handleRequest = (async (context, next) => {
   const isStoreTransfer = context.url.pathname === '/api/internal/store-transfer' && context.request.method === 'POST';
   if (!isStoreTransfer && !['/api/healthz', '/api/version'].includes(context.url.pathname)) {
     try { await measureRequestStep('schema', () => requireCurrentDataSchema()); }
-    catch {
+    catch (error) {
+      logError('data_schema_unavailable', error);
       return new Response('Typeroll is being upgraded. Please try again shortly.', {
         status: 503, headers: { 'Cache-Control': 'no-store', 'Retry-After': '60', 'Content-Type': 'text/plain; charset=utf-8' },
       });
@@ -238,5 +241,5 @@ async function accessUnavailable(error: AccessProviderFailure, url: URL, request
   }
 }
 
-export const onRequest = defineMiddleware((context, next) => withApiRequestTiming(context.request, async () =>
-  applyNoSniff(await refuseWhenAccessUnavailable(() => handleRequest(context, next), context, next))));
+export const onRequest = defineMiddleware((context, next) => withErrorLog(context, () => withApiRequestTiming(context.request, async () =>
+  applyNoSniff(await refuseWhenAccessUnavailable(() => handleRequest(context, next), context, next))), finishAfterResponse));

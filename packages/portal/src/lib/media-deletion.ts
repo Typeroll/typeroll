@@ -1,3 +1,4 @@
+import { fallBack, logSkipped } from './runtime/error-log';
 import { mapPublicationParts } from './publishing/parallel';
 import { withMediaFileOperation } from './media/file-publication';
 // Deleting the bytes behind a media record.
@@ -477,11 +478,11 @@ export async function pointerReport(orgId: string, siteId: string, record: Media
   else if (pointers.forward && used) warnings.push(`${used} page(s), partial(s), menus or settings still use this file and were left alone. From the next publication they use its old address, which forwards to the chosen address where it can be redirected.`);
   if (!pointers.forward) return out;
   let domains: Awaited<ReturnType<typeof getSiteDomains>> | null = null;
-  try { domains = await getSiteDomains(orgId, siteId); } catch { /* Addresses on the website host are then not listed. */ }
+  try { domains = await getSiteDomains(orgId, siteId); } catch (error) { logSkipped('media-deletion/pointerReport/getSiteDomains', error); /* Addresses on the website host are then not listed. */ }
   const websiteHosts = new Set([domains?.desired?.website_host, domains?.active?.website_host, ...(domains?.media_aliases ?? []).map(alias => alias.website_host)].filter((host): host is string => !!host));
   const sources = forwardSources(mediaIdentity(record), scope, websiteHosts);
   const access = sources.media.length ? await import('./publishing/hosting-groups').then(({ siteHostingGroup }) => siteHostingGroup(orgId, siteId)).then(group => import('./publishing/cloudflare-capabilities')
-    .then(({ cloudflareCapabilityAccess }) => cloudflareCapabilityAccess(orgId, group.id, 'bulk_redirects'))).catch(() => 'unknown' as const) : 'unknown';
+    .then(({ cloudflareCapabilityAccess }) => cloudflareCapabilityAccess(orgId, group.id, 'bulk_redirects'))).catch(fallBack('media-deletion/pointerReport/then', 'unknown' as const)) : 'unknown';
   out.forward = { ...pointers.forward, applies_from: 'next_publication', status_code: 301,
     addresses: { website: sources.website.map(url => url.href), media_hosts: sources.media.map(url => url.href) },
     media_hosts_need: sources.media.length ? 'bulk_redirects' : null };

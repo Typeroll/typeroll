@@ -8,6 +8,9 @@ import { publicationTargets, requireLiveDomainConfirmation } from '../../../../.
 // Enqueue a deploy of the currently-resolved version (main by default,
 // or whatever ?version=<id> resolved to). Returns { job_id } immediately;
 // the agent polls GET /v1/sites/{siteId}/deploys/{jobId} for status.
+// While another publication of the version runs, at most one waits: a further
+// request answers with that job (joined: true), which includes everything
+// saved before it starts.
 //
 // Body (optional): { environment: "production" | "staging" }. Default
 // production — staging is reserved for the platform's own internal-test
@@ -30,6 +33,7 @@ import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey, requireAnyApiKey } from '../../../../../lib/api-auth';
 import { getStore } from '../../../../../lib/datastore';
 import { getDeployQueue } from '../../../../../lib/deploy/queue';
+import { requestPublication, type RequestedPublication } from '../../../../../lib/deploy/request-publication';
 import { paths } from '@typeroll/shared';
 import type { DeployEnvironment } from '@typeroll/shared';
 import { publishingReadiness } from '../../../../../lib/publishing/readiness';
@@ -37,15 +41,15 @@ import { privateJson } from '../../../../../lib/publishing/http';
 import { limitedPublishRefusal } from '../../../../../lib/publishing/content-limit';
 import { contentLimitRefusal } from '../../../../../lib/content-limit';
 import { apiSiteAuthority, canPublishSite, requireApiSiteCapability } from '../../../../../lib/site-authority';
+import { logError } from '../../../../../lib/runtime/error-log';
 
 export const POST: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId, { capability: 'publish' });
   if (!guard.ok) return guard.response;
   const ctx = guard.value;
   // A person limited to some content types publishes while nothing else has changed.
-  const limited = await limitedPublishRefusal(apiSiteAuthority(ctx), {
-    orgId: ctx.orgId, siteId: ctx.siteId, versionId: ctx.versionId, uploaders: [ctx.personalUserId ?? '', `api-key:${ctx.keyPrefix}`],
-  });
+  const uploaders = [ctx.personalUserId ?? '', `api-key:${ctx.keyPrefix}`];
+  const limited = await limitedPublishRefusal(apiSiteAuthority(ctx), { orgId: ctx.orgId, siteId: ctx.siteId, versionId: ctx.versionId, uploaders });
   if (limited) return privateJson(limited, 409);
   // Admin permission holds every capability; a site member needs `publish`.
   if (limited === null) { /* compared above */ } else if (ctx.access === 'site_member') {
@@ -72,6 +76,7 @@ export const POST: APIRoute = async ({ request, params }) => {
       response.headers.set('Cache-Control', 'private, no-store');
       return response;
     } catch (error) {
+      logError('request_error', error);
       return privateJson({ error: error instanceof ConnectionError ? error.message : 'Could not retry the publication upload.', code: error instanceof ConnectionError ? error.code : 'upload_retry_failed' }, error instanceof ConnectionError ? error.status : 500);
     }
   }
@@ -89,6 +94,7 @@ export const POST: APIRoute = async ({ request, params }) => {
       response.headers.set('Cache-Control', 'private, no-store');
       return response;
     } catch (error) {
+      logError('request_error', error);
       return privateJson({ error: error instanceof ConnectionError ? error.message : 'Could not retry publication verification.', code: error instanceof ConnectionError ? error.code : 'verification_retry_failed' }, error instanceof ConnectionError ? error.status : 500);
     }
   }
@@ -114,40 +120,36 @@ export const POST: APIRoute = async ({ request, params }) => {
     unsaved, requires_confirmation: true,
   }, 409);
 
-  const jobId = await store.addDoc(paths.deploys(ctx.orgId, ctx.siteId), {
-    version_id: ctx.versionId,
-    environment,
-    status: 'queued',
-    started_at: new Date().toISOString(),
-    triggered_by: `api-key:${ctx.keyPrefix}`,
-    dry_run: dryRun,
-    targets: targets.targets,
-    production: targets.production,
-    ...(targets.production && !dryRun ? { live_domains_confirmed: true } : {}),
-    ...(acceptMissingMedia ? { accept_missing_media: true } : {}),
-  });
-
+  let job: RequestedPublication;
   try {
-    await getDeployQueue().enqueue({
-      jobId,
-      orgId: ctx.orgId,
-      siteId: ctx.siteId,
-      versionId: ctx.versionId,
-      environment,
-      dryRun,
+    // A dry run publishes nothing: it neither joins a waiting publication nor is joined.
+    job = dryRun ? await startDryRun() : await requestPublication({
+      orgId: ctx.orgId, siteId: ctx.siteId, versionId: ctx.versionId, environment, triggeredBy: `api-key:${ctx.keyPrefix}`,
+      targets, acceptMissingMedia, contentLimit: limited === null ? { content_types: [...ctx.contentTypes!], uploaders } : null,
+      fields: { dry_run: false },
     });
-  } catch (e) {
-    await store.updateDoc(paths.deploy(ctx.orgId, ctx.siteId, jobId), {
-      status: 'failed',
-      phase: 'enqueue_failed',
-      finished_at: new Date().toISOString(),
-      error: e instanceof Error ? e.message : String(e),
+  } catch (error) { logError('request_error', error); return apiError('Failed to enqueue deploy', 500); }
+
+  async function startDryRun(): Promise<RequestedPublication> {
+    const jobId = await store.addDoc(paths.deploys(ctx.orgId, ctx.siteId), {
+      version_id: ctx.versionId, environment, status: 'queued', started_at: new Date().toISOString(), triggered_by: `api-key:${ctx.keyPrefix}`,
+      dry_run: true, targets: targets.targets, production: targets.production, ...(acceptMissingMedia ? { accept_missing_media: true } : {}),
     });
-    return apiError('Failed to enqueue deploy', 500);
+    try { await getDeployQueue().enqueue({ jobId, orgId: ctx.orgId, siteId: ctx.siteId, versionId: ctx.versionId, environment, dryRun: true }); }
+    catch (e) {
+      await store.updateDoc(paths.deploy(ctx.orgId, ctx.siteId, jobId), {
+        status: 'failed', phase: 'enqueue_failed', finished_at: new Date().toISOString(), error: e instanceof Error ? e.message : String(e),
+      });
+      throw e;
+    }
+    return { job_id: jobId, joined: false, waiting_for_job_id: null };
   }
 
   return apiResponse(ctx, {
-    job_id: jobId,
+    job_id: job.job_id,
+    // One publication at a time: this one starts when that one has finished, with everything saved until then.
+    waiting_for_job_id: job.waiting_for_job_id,
+    joined: job.joined,
     version_id: ctx.versionId,
     environment,
     dry_run: dryRun,

@@ -8,6 +8,7 @@ import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../../lib/api-auth';
 import { ExtensionRegistryError } from '../../../../../../../lib/extensions/registry';
 import { pairExtensionIssuer } from '../../../../../../../lib/extensions/trust-pairing';
+import { logError } from '../../../../../../../lib/runtime/error-log';
 
 export const POST: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -25,6 +26,7 @@ export const POST: APIRoute = async ({ request, params }) => {
     return apiResponse(ctx, { issuer });
   } catch (error) {
     if (error instanceof ExtensionRegistryError) return apiError(error.message, error.status, ctx);
+    logError('request_error', error);
     return apiError('Issuer pairing failed', 500, ctx);
   }
 };

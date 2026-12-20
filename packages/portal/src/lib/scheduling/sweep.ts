@@ -7,6 +7,7 @@
 // re-arms its alarm. No organization, site or object is scanned.
 
 import { getStore, type ReadWriteStore } from '../datastore';
+import { logError } from '../runtime/error-log';
 import { SCHEDULED_OBJECTS } from '../store/object-scheduler';
 
 /** A reported time this long past is overdue, not just being delivered. */
@@ -25,7 +26,7 @@ export async function sweepScheduledObjects(poke: (object: string) => Promise<un
   });
   for (const row of overdue) {
     try { await poke(row.object); result.poked.push(row.object); }
-    catch { result.errors.push(row.object); }
+    catch (error) { logError('scheduled_object_wake_failed', error, { object: row.object }); result.errors.push(row.object); }
   }
   if (overdue.length) console.info(JSON.stringify({ event: 'scheduling_sweep', poked: result.poked.length, errors: result.errors.length }));
   return result;

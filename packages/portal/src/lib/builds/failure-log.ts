@@ -1,3 +1,4 @@
+import { logSkipped } from '../runtime/error-log';
 import { paths, type DeployJob, type BuildFailureLog } from '@typeroll/shared';
 import { sandboxProcRefused, engineUpdateRequiredMessage } from './failure-message';
 import { getStore } from '../datastore';
@@ -75,7 +76,7 @@ export async function readJobBuildLog(org: string, site: string, job: DeployJob)
       if (!engine?.account_id) continue;
       const { messages, truncated } = await readCloudflareBuildLog(await cloudflareClient(org), engine.account_id, input.dispatch_id);
       return summarizeLog(messages, { provider: 'cloudflare', build_id: input.dispatch_id, step, error_code: task.error_code ?? null, fetched_at: new Date().toISOString() }, truncated);
-    } catch { /* An unreadable log leaves the job as it was; the next read tries again. */ }
+    } catch (error) { logSkipped('failure-log/readJobBuildLog/getDoc', error); /* An unreadable log leaves the job as it was; the next read tries again. */ }
   }
   return null;
 }

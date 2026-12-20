@@ -16,6 +16,7 @@ import { requestMediaMigration } from '../../../../../../lib/publishing/media-mi
 import { finalizeOrganizationMedia } from '../../../../../../lib/media/svg-media';
 import { connectionFailure } from '../../../../../../lib/publishing/http';
 import { ConnectionError } from '../../../../../../lib/publishing/connections';
+import { logError } from '../../../../../../lib/runtime/error-log';
 
 export const POST: APIRoute = async ({ cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -48,6 +49,7 @@ export const POST: APIRoute = async ({ cookies, params, locals }) => {
   } catch (e) {
     if (e instanceof MediaIntegrityError) return json({ error: e.message, code: e.code }, 422);
     if (e instanceof ConnectionError) return connectionFailure(e);
+    logError('request_error', e);
     return json(
       { error: `Finalize failed: ${e instanceof Error ? e.message : String(e)}` },
       500,

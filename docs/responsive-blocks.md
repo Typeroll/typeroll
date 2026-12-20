@@ -173,6 +173,9 @@ authored responsive cols.mobile remains supported. Scalar cols and tablet
 overrides do not opt into multiple columns below 768px. The general breakpoint
 map is unchanged. The mobile rule also applies to opt-in masonry.
 
+From render version 39, stacked plain post cards with images get a line between
+them on a phone (BLOCK_TYPE_DEFAULTS_V39). mobile_dividers: none turns it off.
+
 CONTENT_WELL_CSS is shared by BaseLayout and render-preview. Gutter defaults
 are 1.25rem below 768px and 1.75rem above, configurable with --content-gutter.
 Only core/section is full bleed; other semantic section elements (field_list)

@@ -1,3 +1,4 @@
+import { fallBack, ignoreError, logSkipped } from '../runtime/error-log';
 import { organizationUploadTtl } from '../organization-access';
 import { remoteTransfersEnabled, verifyWithTransferService, type TransferReceipt } from '../media/remote-transfer';
 import { createHash, randomUUID } from 'node:crypto';
@@ -243,9 +244,9 @@ export async function preparedSourceWidth(orgId: string, siteId: string, media: 
     const receipt = JSON.parse(Buffer.from(bytes).toString('utf8'));
     if (receipt?.source_sha256 !== media.sha256 || receipt.format !== 'webp') return null;
     width = receipt.width;
-  } catch { return null; } finally { r2.destroy(); }
+  } catch (error) { logSkipped('media-storage/preparedSourceWidth/send', error); return null; } finally { r2.destroy(); }
   if (typeof width !== 'number' || !Number.isSafeInteger(width) || width < 1 || width > 100_000) return null;
-  await getStore().compareAndUpdateDoc<Media>(`${paths.media(orgId, siteId)}/${media.id}`, current => current.sha256 === media.sha256, { prepared_width: width }).catch(() => {});
+  await getStore().compareAndUpdateDoc<Media>(`${paths.media(orgId, siteId)}/${media.id}`, current => current.sha256 === media.sha256, { prepared_width: width }).catch(ignoreError('media-storage/preparedSourceWidth/compareAndUpdateDoc'));
   return width;
 }
 
@@ -280,7 +281,7 @@ async function hydratePreparedImage(orgId: string, siteId: string, media: Media 
         current.preparation.recipe === 'v3' && current.preparation.source_sha256 === media.sha256,
       { prepared_image: prepared, prepared_width: prepared.width });
     return updated ? prepared.width : null;
-  } catch { return null; } finally { r2.destroy(); }
+  } catch (error) { logSkipped('media-storage/hydratePreparedImage/send', error); return null; } finally { r2.destroy(); }
 }
 
 const widthHydrations = new WeakMap<ReturnType<typeof getStore>, Map<string, Promise<number | null>>>();
@@ -303,7 +304,7 @@ export async function hydratePreparedWidths(orgId: string, siteId: string, media
       const key = JSON.stringify([orgId, siteId, item.id, item.sha256]);
       let task = pending!.get(key);
       if (!task) {
-        task = preparedSourceWidth(orgId, siteId, item).catch(() => null);
+        task = preparedSourceWidth(orgId, siteId, item).catch(fallBack('media-storage/hydratePreparedWidths/preparedSourceWidth', null));
         pending!.set(key, task);
         void task.finally(() => { if (pending!.get(key) === task) pending!.delete(key); });
       }

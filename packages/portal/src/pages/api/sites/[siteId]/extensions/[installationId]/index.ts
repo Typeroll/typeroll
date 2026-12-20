@@ -12,6 +12,7 @@ import {
   uninstallExtension,
   updateExtensionInstallation,
 } from '../../../../../../lib/extensions/registry';
+import { logError } from '../../../../../../lib/runtime/error-log';
 
 async function load(ownerOrgId: string, siteId: string, installationId: string | undefined) {
   if (!installationId) return null;
@@ -88,6 +89,7 @@ export const PATCH: APIRoute = async ({ request, cookies, params, locals }) => {
     return json({ installation: { ...installation, private_config: undefined, secret_config_enc: undefined } });
   } catch (error) {
     if (error instanceof ExtensionRegistryError) return json({ error: error.message, ...(error.code ? { code: error.code } : {}), ...error.details }, error.status);
+    logError('request_error', error);
     return json({ error: 'Failed to update Extension installation' }, 500);
   }
 };
@@ -112,6 +114,7 @@ export const DELETE: APIRoute = async ({ request, cookies, params, locals }) => 
     return json({ ok: true });
   } catch (error) {
     if (error instanceof ExtensionRegistryError) return json({ error: error.message }, error.status);
+    logError('request_error', error);
     return json({ error: 'Failed to uninstall Extension' }, 500);
   }
 };

@@ -18,9 +18,8 @@ import type { APIRoute } from 'astro';
 import { requireSiteAccess, requirePermission, json } from '../../../../../lib/access';
 import { DOMAIN_LAUNCH_REFUSAL, canPublishSite, publishRequiredRefusal } from '../../../../../lib/site-authority';
 import { activateDomain, DomainServiceError } from '../../../../../lib/site-domain';
-import { getStore } from '../../../../../lib/datastore';
-import { getDeployQueue } from '../../../../../lib/deploy/queue';
-import { paths } from '@typeroll/shared';
+import { requestPublication } from '../../../../../lib/deploy/request-publication';
+import { logError } from '../../../../../lib/runtime/error-log';
 
 export const POST: APIRoute = async ({ cookies, params, request, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -44,22 +43,9 @@ export const POST: APIRoute = async ({ cookies, params, request, locals }) => {
       // sitemap + JSON-LD + <link rel=canonical>. Default-on; opt-out
       // with auto_deploy=false.
       try {
-        const store = getStore();
-        deployJobId = await store.addDoc(paths.deploys(owner_org_id, site.id), {
-          version_id: versionId,
-          environment: 'production',
-          status: 'queued',
-          started_at: new Date().toISOString(),
-          triggered_by: session.email ?? session.userId ?? 'domain-activate',
-          source: 'domain-activate',  // audit hint
-        });
-        await getDeployQueue().enqueue({
-          jobId: deployJobId,
-          orgId: owner_org_id,
-          siteId: site.id,
-          versionId,
-          environment: 'production',
-        });
+        deployJobId = (await requestPublication({
+          orgId: owner_org_id, siteId: site.id, versionId: versionId, environment: 'production', triggeredBy: session.email ?? session.userId ?? 'domain-activate', fields: { source: 'domain-activate' },
+        })).job_id;
       } catch (e) {
         // The activation itself succeeded — only the auto-deploy failed.
         // Return success on the activation but surface the deploy error
@@ -75,6 +61,7 @@ export const POST: APIRoute = async ({ cookies, params, request, locals }) => {
     return json({ domain: state, ...(deployJobId ? { deploy: { job_id: deployJobId } } : {}) });
   } catch (e) {
     if (e instanceof DomainServiceError) return json({ error: e.message }, e.status);
+    logError('request_error', e);
     return json({ error: e instanceof Error ? e.message : String(e) }, 500);
   }
 };

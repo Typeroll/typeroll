@@ -6,6 +6,7 @@
 // visitors have are taken from the saved page as it was before the write,
 // which is what the publication serves (a draft is never deployed), so a
 // `save: true` write is compared with the content it replaces.
+import { logSkipped } from './runtime/error-log';
 import { headingAnchorChanges, paths, type HeadingAnchorChangedWarning, type Page, type PageBody, type SiteVersion } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { isLivePageStatus } from './redirect-hygiene';
@@ -17,7 +18,8 @@ async function deployed(ctx: Ctx): Promise<boolean> {
   try {
     const version = await getStore().getDoc<SiteVersion>(paths.version(ctx.orgId, ctx.siteId, ctx.versionId));
     return Boolean(version?.last_deployed_at);
-  } catch {
+  } catch (error) {
+    logSkipped('heading-anchor-warnings/deployed/getDoc', error);
     return false;
   }
 }

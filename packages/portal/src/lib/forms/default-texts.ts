@@ -2,6 +2,7 @@
 // message stores, in the site's language (F035): "Skicka" and a Swedish thank
 // you on a Swedish site instead of the English defaults.
 
+import { logSkipped } from '../runtime/error-log';
 import { defaultFormTexts, paths } from '@typeroll/shared';
 import { getStore } from '../datastore';
 
@@ -13,7 +14,7 @@ export async function formSiteLanguage(orgId: string, siteId: string): Promise<s
     if (typeof settings?.language === 'string' && settings.language) return settings.language;
     const site = await store.getDoc<{ language?: unknown }>(paths.site(orgId, siteId));
     if (typeof site?.language === 'string' && site.language) return site.language;
-  } catch { /* English */ }
+  } catch (error) { logSkipped('default-texts/formSiteLanguage/getStore', error); /* English */ }
   return 'en';
 }
 

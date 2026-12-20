@@ -24,6 +24,7 @@
 // were added (the index counts them), so a list can start with the newest
 // records a page at a time without reading the whole type.
 
+import { ignoreError } from '../runtime/error-log';
 import {
   NOTEBOOK_NAMESPACE, NOTEBOOK_RECORD_TYPES, SITE_RECORD_DOCUMENT_ID, SITE_RECORD_ID_PATTERN, SITE_RECORD_LIMITS,
   emptyNotebookDocument, readMarkdownSection, replaceMarkdownSection, siteRecordChars, siteRecordPermits, siteRecordSchemaProperties, validateSiteRecordData, normalizeSiteRecordDates,
@@ -174,7 +175,7 @@ async function pruneRevisions(scope: SiteRecordScope, definition: SiteRecordType
     const all = await store.listDocs<SiteRecordRevision>(collection);
     if (all.length <= RECORD_REVISION_CAP) return;
     all.sort((a, b) => b.id.localeCompare(a.id));
-    for (const revision of all.slice(RECORD_REVISION_CAP)) await store.deleteDoc(`${collection}/${revision.id}`).catch(() => {});
+    for (const revision of all.slice(RECORD_REVISION_CAP)) await store.deleteDoc(`${collection}/${revision.id}`).catch(ignoreError('store/pruneRevisions/deleteDoc'));
   });
 }
 

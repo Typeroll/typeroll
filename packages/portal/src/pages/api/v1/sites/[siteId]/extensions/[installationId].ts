@@ -17,6 +17,7 @@ import {
   uninstallExtension,
   updateExtensionInstallation,
 } from '../../../../../../lib/extensions/registry';
+import { logError } from '../../../../../../lib/runtime/error-log';
 
 async function load(ownerOrgId: string, siteId: string, installationId: string | undefined) {
   if (!installationId) return null;
@@ -98,6 +99,7 @@ export const PATCH: APIRoute = async ({ request, params }) => {
     return withApiIdentity(guard.value, json(await safeInstallation(installation, guard.value.versionId)));
   } catch (error) {
     if (error instanceof ExtensionRegistryError) return withApiIdentity(guard.value, json({ error: error.message, ...(error.code ? { code: error.code } : {}), ...error.details }, error.status));
+    logError('request_error', error);
     return withApiIdentity(guard.value, json({ error: 'Failed to update Extension installation' }, 500));
   }
 };
@@ -123,6 +125,7 @@ export const DELETE: APIRoute = async ({ request, params }) => {
     return apiResponse(guard.value, { ok: true, affects_build: true, redeploy_required: true });
   } catch (error) {
     if (error instanceof ExtensionRegistryError) return withApiIdentity(guard.value, json({ error: error.message }, error.status));
+    logError('request_error', error);
     return withApiIdentity(guard.value, json({ error: 'Failed to uninstall Extension' }, 500));
   }
 };

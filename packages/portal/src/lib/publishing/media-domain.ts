@@ -1,3 +1,4 @@
+import { logSkipped } from '../runtime/error-log';
 import { getStore } from '../datastore';
 import { mediaDeliveryReceiptPath, mediaRemovalGenerationPath, reusableMediaChecks, type MediaDeliveryReceipt, type MediaRemovalGeneration, type VerifiedMediaCheck } from './media-delivery-receipt';
 import { createHash } from 'node:crypto';
@@ -288,7 +289,7 @@ export async function preparePublicMediaDelivery(orgId: string, manifest: Public
   try {
     [previous, removal] = await Promise.all([getStore().getDoc<MediaDeliveryReceipt>(receiptPath),
       getStore().getDoc<MediaRemovalGeneration>(mediaRemovalGenerationPath(orgId, manifest.site_prefix))]);
-  } catch { previous = null; /* Availability never grants reuse. */ }
+  } catch (error) { logSkipped('media-domain/preparePublicMediaDelivery/all', error); previous = null; /* Availability never grants reuse. */ }
   // OAuth grant rotation changes revision, not the verified storage/routing identity.
   // Current provider authorization, domain checks and origin byte probes still run.
   // A removal of the Site's published media starts a new context; a Site that
@@ -301,13 +302,13 @@ export async function preparePublicMediaDelivery(orgId: string, manifest: Public
   // Saved as the check goes, so a retry after a crashed attempt resumes it.
   const progress = async ({ done, total, checks }: MediaCheckProgress) => {
     if (checks.length) {
-      try { await getStore().setDoc(receiptPath, partialReceipt(manifest, context, previous, checks, now)); } catch { /* A retry then checks these files again. */ }
+      try { await getStore().setDoc(receiptPath, partialReceipt(manifest, context, previous, checks, now)); } catch (error) { logSkipped('media-domain/progress/setDoc', error); /* A retry then checks these files again. */ }
     }
     await options.onProgress?.({ done, total });
   };
   const result = await verifyPublicMediaDelivery(manifest, organizationHost, { previous, context, now, progress });
   if (result.ready && result.receipt) {
-    try { await getStore().setDoc(receiptPath, result.receipt); } catch { /* Only the next publication loses the optimization. */ }
+    try { await getStore().setDoc(receiptPath, result.receipt); } catch (error) { logSkipped('media-domain/preparePublicMediaDelivery/setDoc', error); /* Only the next publication loses the optimization. */ }
   }
   return result;
 }

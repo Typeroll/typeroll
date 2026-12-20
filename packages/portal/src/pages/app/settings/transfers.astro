@@ -7,6 +7,7 @@
 // transfer shows its backup, verification, form posts held while it moved and
 // what was removed from the sender (or remains, with what to do). Owners and
 // administrators only, like GET /api/orgs/{orgId}/site-transfers.
+import { fallBack } from '../../../lib/runtime/error-log';
 import AppLayout from '../../../layouts/AppLayout.astro';
 import { getSession } from '../../../lib/auth';
 import { organizationMembership } from '../../../lib/organization-session';
@@ -31,7 +32,7 @@ const open = new Set(['pending', 'executing']);
 // Details (requirements, whether the site still matches) for the open ones.
 const details = new Map<string, Record<string, any>>();
 for (const transfer of transfers.filter(item => open.has(item.status))) {
-  details.set(transfer.id, await getSiteTransfer(transfer.id, orgId).catch(() => ({})) as Record<string, any>);
+  details.set(transfer.id, await getSiteTransfer(transfer.id, orgId).catch(fallBack('transfers/getSiteTransfer', {})) as Record<string, any>);
 }
 const highlighted = Astro.url.searchParams.get('transfer');
 const date = (value: string | null | undefined) => value ? new Date(value).toLocaleDateString('en-GB', { dateStyle: 'medium' }) : '';

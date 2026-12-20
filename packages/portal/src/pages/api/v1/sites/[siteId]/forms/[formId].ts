@@ -1,3 +1,4 @@
+import { logSkipped } from '../../../../../../lib/runtime/error-log';
 import { resolveAppFormEndpoint, installedFormEmbedInfo, validInstallationFormTarget } from '../../../../../../lib/apps/form-endpoint';
 // GET    /api/v1/sites/{siteId}/forms/{formId}
 // PATCH  /api/v1/sites/{siteId}/forms/{formId}
@@ -62,7 +63,7 @@ export const PATCH: APIRoute = async ({ request, params }) => {
     }
     if (!validInstallationFormTarget(body.target)) return apiError('Invalid form target');
     try { await resolveAppFormEndpoint({ target: body.target }, { orgId: ctx.orgId, siteId: ctx.siteId, portalUrl: extensionIssuer() }); }
-    catch { return apiError('The target must be a declared endpoint on an enabled installation'); }
+    catch (error) { logSkipped('api/v1/sites/[siteId]/forms/[formId]/PATCH/resolveAppFormEndpoint', error); return apiError('The target must be a declared endpoint on an enabled installation'); }
     update.target = body.target;
   }
   if (body.name !== undefined) update.name = String(body.name);

@@ -17,6 +17,7 @@
 // was asked for, and dropped with the person's access answer
 // (./navigation-store.ts), so a new isolate's first page does not ask again.
 
+import { fallBack, logSkipped } from '../runtime/error-log';
 import type { Site } from '@typeroll/shared';
 import { isLoopbackPortal, isLoopbackUrl } from '../local-e2e';
 import type { AccessNavigation, AccessNavigationLink, AccessNavigationQuery, AccessNavigationScript, AccessProviderMethods, AccessResult } from './contract';
@@ -150,7 +151,8 @@ export async function navigationScript(): Promise<{ script: AccessNavigationScri
     const description = await accessProviderDescription();
     const script = checkNavigationScript(description?.navigation);
     return script ? { script, name: typeof description?.name === 'string' && description.name.trim() ? description.name.trim().slice(0, 80) : 'Navigation' } : null;
-  } catch {
+  } catch (error) {
+    logSkipped('navigation/navigationScript/accessProviderDescription', error);
     return null;
   }
 }
@@ -164,7 +166,7 @@ export async function navigationContext(userId: string, page: { orgId?: string |
   if (!organizationId) return {};
   if (!page.site) return { organization_id: organizationId };
   const own = typeof page.site.access_group === 'string' && ID.test(page.site.access_group) ? page.site.access_group : null;
-  const group = own ?? await accessDecisions().defaultGroup?.(userId, organizationId).catch(() => null) ?? null;
+  const group = own ?? await accessDecisions().defaultGroup?.(userId, organizationId).catch(fallBack('navigation/navigationContext/defaultGroup', null)) ?? null;
   return { organization_id: organizationId, ...(group && ID.test(group) ? { group_id: group } : {}) };
 }
 
@@ -202,7 +204,8 @@ export async function sharedNavigation(query: AccessNavigationQuery, options: { 
     } finally {
       clearTimeout(timer);
     }
-  } catch {
+  } catch (error) {
+    logSkipped('navigation/sharedNavigation/boundAccessProvider', error);
     return null;
   }
 }
@@ -284,7 +287,8 @@ export async function pageNavigation(userId: string, page: { orgId?: string | nu
   if (!boundAccessProvider()) return null;
   try {
     return await sharedNavigation({ user_id: userId, ...await navigationContext(userId, page) });
-  } catch {
+  } catch (error) {
+    logSkipped('navigation/pageNavigation/sharedNavigation', error);
     return null;
   }
 }

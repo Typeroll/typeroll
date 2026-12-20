@@ -12,6 +12,7 @@
 // the organization instead (see "A new site from a package or another site"
 // below and packages/new-site-source.ts).
 
+import { fallBack, ignoreError } from './runtime/error-log';
 import { randomBytes } from 'node:crypto';
 import {
   contentPagePath, DEFAULT_CONTENT_TYPE, defaultSiteSettings, getPartialCompositionStarter, LATEST_RENDER_VERSION, MAIN_VERSION_ID, newSiteStyles, paths, siteTimeZone, slugify, STYLE_ELEMENT_ROLES, uiText, siteTransferPaths,
@@ -495,8 +496,8 @@ export async function discardNewSite(orgId: string, siteId: string): Promise<{ r
     console.error(`[create-site] media of ${siteId} could not be removed:`, error);
     return null;
   });
-  for (const font of await listSiteFonts(orgId, siteId).catch(() => [])) await deleteSiteFont(orgId, siteId, font.id).catch(() => {});
-  const versions = await store.listDocs(paths.versions(orgId, siteId)).catch(() => []);
+  for (const font of await listSiteFonts(orgId, siteId).catch(fallBack('site-create/discardNewSite/listSiteFonts', []))) await deleteSiteFont(orgId, siteId, font.id).catch(ignoreError('site-create/discardNewSite/deleteSiteFont'));
+  const versions = await store.listDocs(paths.versions(orgId, siteId)).catch(fallBack('site-create/discardNewSite/listDocs', []));
   for (const versionId of new Set([MAIN_VERSION_ID, ...versions.map(version => version.id)])) await store.deleteTree(paths.version(orgId, siteId, versionId));
   for (const collection of [paths.blockTemplates(orgId, siteId), paths.forms(orgId, siteId), paths.snippets(orgId, siteId)]) {
     for (const doc of await store.listDocs(collection)) await store.deleteTree(`${collection}/${doc.id}`);

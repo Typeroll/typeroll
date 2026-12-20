@@ -57,6 +57,7 @@
 // After completion the upkeep (upkeep.ts) removes the rest from the source:
 // files right away, serving resources once the target serves the site.
 
+import { fallBack, ignoreError, logSkipped } from '../runtime/error-log';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
@@ -142,7 +143,7 @@ export async function publishingBusy(orgId: string, siteId: string): Promise<{ c
     store.listDocs<DeployJob>(paths.deploys(orgId, siteId)),
     store.listDocs<{ job_id?: string | null }>(`${paths.site(orgId, siteId)}/publishing_targets`),
     store.listDocs<{ job_id?: string | null }>(`${paths.site(orgId, siteId)}/publishing_build_slots`),
-    store.listDocs<{ status?: string; identity?: { site_id?: string } }>(buildTasksPath(orgId)).catch(() => []),
+    store.listDocs<{ status?: string; identity?: { site_id?: string } }>(buildTasksPath(orgId)).catch(fallBack('execute/publishingBusy/listDocs', [])),
   ]);
   const active = findActiveDeploy(deploys);
   if (active) return { code: 'publication_in_progress', message: 'A publication of this site is still running. The transfer continues once it has finished.', details: { job_id: active.id } };
@@ -712,7 +713,7 @@ async function previousHosts(orgId: string, site: Site & { id: string }): Promis
   const project = site.publishing_migration?.project ?? (site.hosting_config?.pages_project as string | undefined) ?? generatedCloudflareNames(orgId, site.id).pages_project;
   if (project) hosts.add(`${project}.pages.dev`);
   const label = generatedCloudflareNames(orgId, site.id).site_label;
-  const group = await getHostingGroup(orgId, site.hosting_group_id ?? 'default').catch(() => null);
+  const group = await getHostingGroup(orgId, site.hosting_group_id ?? 'default').catch(fallBack('execute/previousHosts/getHostingGroup', null));
   if (label && group?.sites_domain) hosts.add(`${label}.${group.sites_domain}`.toLowerCase());
   return [...hosts].sort();
 }
@@ -821,7 +822,7 @@ async function unfreeze(run: Run): Promise<boolean> {
     let sent = 0;
     for (const invite of active) {
       try { await resendSiteInvite({ ref: { orgId: run.ids.toOrg, siteId: run.ids.toSite }, actor: run.inviteActor, via: run.inviteActor.kind === 'platform_admin' ? 'operator' : 'portal', inviteId: invite.id }); sent++; }
-      catch { /* noted below */ }
+      catch (error) { logSkipped('execute/unfreeze/resendSiteInvite', error); /* noted below */ }
     }
     run.execution.notes.push(sent === active.length
       ? `${active.length} pending invite${active.length === 1 ? ' was' : 's were'} sent again with links of the target Organization.`
@@ -962,7 +963,7 @@ async function rollback(run: Run): Promise<boolean> {
       await recordTransferAudit([fromOrg, toOrg], { transfer_id: run.transfer.id, event: 'rolled_back', actor: request.actor, detail: `The target's copy was deleted and the source unfrozen; nothing of the site moved.${run.state.backup ? ` The backup is kept until ${run.state.backup.expires_at.slice(0, 10)}.` : ''}${run.execution.notes.length ? ` ${run.execution.notes.join(' ')}` : ''}` }, run.now());
       // The upkeep delivers posts still held (stored after the held phase, or whose claim was busy) and later deletes the backup.
       const { countHeldFormPosts } = await import('./held-posts');
-      const heldLeft = await countHeldFormPosts(run.transfer.id).catch(() => 1);
+      const heldLeft = await countHeldFormPosts(run.transfer.id).catch(fallBack('execute/rollback/countHeldFormPosts', 1));
       const due = heldLeft ? run.now() + 5 * 60_000 : run.state.backup && run.state.backup.status !== 'deleted' ? Date.parse(run.state.backup.expires_at) : null;
       if (due !== null) await scheduleSiteTransferUpkeep(run.transfer, due).catch(error => console.error(`[site-transfer] scheduling the upkeep of ${run.transfer.id} failed:`, error));
       return true;
@@ -1083,24 +1084,24 @@ export async function runScheduledSiteTransfer(transferId: string, now = Date.no
  */
 export async function runSiteTransfer(transferId: string, options: RunOptions = {}): Promise<SiteTransferOutcome> {
   const now = options.now ?? Date.now;
-  const before = progressMark(await readTransfer(transferId).catch(() => null));
+  const before = progressMark(await readTransfer(transferId).catch(fallBack('execute/runSiteTransfer/readTransfer', null)));
   let outcome: SiteTransferOutcome;
   try { outcome = await runSlice(transferId, options); }
   catch (error) {
     // An unexpected error must not leave the frozen site without a next run, and counts as a failed run.
-    const transfer = await readTransfer(transferId).catch(() => null);
+    const transfer = await readTransfer(transferId).catch(fallBack('execute/runSiteTransfer/readTransfer', null));
     if (transfer?.status === 'executing') {
       const crashed: SiteTransferOutcome = { status: 500, body: { error: `A run of the transfer stopped on an unexpected error (${error instanceof Error ? error.message : 'unknown error'}).`, code: 'site_transfer_run_failed', details: { retryable: true } } };
       await recordAttention(transferId, crashed, now(), false).catch(failure => console.error(`[site-transfer] recording the state of ${transferId} failed:`, failure));
-      await scheduleSiteTransferRun(transfer, now() + 2 * 60_000).catch(() => {});
+      await scheduleSiteTransferRun(transfer, now() + 2 * 60_000).catch(ignoreError('execute/runSiteTransfer/scheduleSiteTransferRun'));
     }
     throw error;
   }
-  const after = progressMark(await readTransfer(transferId).catch(() => null));
+  const after = progressMark(await readTransfer(transferId).catch(fallBack('execute/runSiteTransfer/readTransfer', null)));
   await recordAttention(transferId, outcome, now(), after !== before).catch(error => console.error(`[site-transfer] recording the state of ${transferId} failed:`, error));
   const due = nextRunAfter(outcome, now());
   if (due !== null) {
-    const transfer = await readTransfer(transferId).catch(() => null);
+    const transfer = await readTransfer(transferId).catch(fallBack('execute/runSiteTransfer/readTransfer', null));
     if (transfer?.status === 'executing') await scheduleSiteTransferRun(transfer, due).catch(error => console.error(`[site-transfer] scheduling the next run of ${transferId} failed:`, error));
   }
   return outcome;
@@ -1197,7 +1198,7 @@ async function runSlice(transferId: string, options: RunOptions = {}): Promise<S
       return { status: 409, body: { error: 'Another run of this transfer took over. Try again in a minute.', code: 'site_transfer_running', details: { transfer_id: transferId, retryable: true } } };
     }
     if (error instanceof CancelRequested) {
-      await save(run, {}, true).catch(() => {});
+      await save(run, {}, true).catch(ignoreError('execute/runSlice/save'));
       return { status: 202, body: { status: 'cancelling', transfer: transferView(await readTransfer(transferId), options.viewerOrg ?? null), message: 'The transfer is being cancelled. Typeroll continues by itself.' } };
     }
     if (error instanceof SiteTransferError) {
@@ -1207,7 +1208,7 @@ async function runSlice(transferId: string, options: RunOptions = {}): Promise<S
       return { status: error.status, body: { error: error.message, code: error.code, details: { transfer_id: transferId, step: run.execution.step, retryable: true, ...error.details } } };
     }
     run.execution.waiting = { code: 'internal_error', message: 'The transfer stopped on an unexpected error. Continue it to retry from the same step.', at: new Date(run.now()).toISOString() };
-    await save(run, {}, true).catch(() => {});
+    await save(run, {}, true).catch(ignoreError('execute/runSlice/save'));
     throw error;
   }
 }

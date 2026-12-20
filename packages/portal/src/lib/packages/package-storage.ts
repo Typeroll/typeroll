@@ -18,6 +18,7 @@
 // (datastore) in memory: a zip is read mostly front to back, so most small
 // reads are served from it.
 
+import { fallBack, ignoreError } from '../runtime/error-log';
 import { createHash, randomUUID } from 'node:crypto';
 import { GetObjectCommand, PutObjectCommand } from '../net/s3';
 import { getStore } from '../datastore';
@@ -124,7 +125,7 @@ export function writeChunkedFile(orgId: string, target: { storage: FontStorage; 
     async abort() {
       closed = true;
       buffer = null;
-      await deleteChunkedFile(orgId, { storage, key: target.key, record: target.record, chunks: chunks + 1 }).catch(() => undefined);
+      await deleteChunkedFile(orgId, { storage, key: target.key, record: target.record, chunks: chunks + 1 }).catch(ignoreError('package-storage/abort/deleteChunkedFile'));
     },
   };
 }
@@ -133,7 +134,7 @@ export function writeChunkedFile(orgId: string, target: { storage: FontStorage; 
 export async function deleteChunkedFile(orgId: string, file: Pick<ChunkedFile, 'storage' | 'key' | 'record' | 'chunks'>): Promise<void> {
   const { storage } = file;
   if (storage.provider !== 'datastore') {
-    const r2 = await storageClient(orgId, storage).catch(() => null);
+    const r2 = await storageClient(orgId, storage).catch(fallBack('package-storage/deleteChunkedFile/storageClient', null));
     if (r2) {
       try {
         // Batch deletion (DeleteObjects, 1000 chunks per request); best effort, as before.
@@ -230,7 +231,7 @@ export function chunkedFileStream(orgId: string, file: ChunkedFile, done?: () =>
         }
         if (index >= file.chunks) {
           // Every byte is queued; remove the file before the reader sees the end.
-          await done?.().catch(() => undefined);
+          await done?.().catch(ignoreError('package-storage/pull/done'));
           controller.close();
           return;
         }
@@ -279,10 +280,10 @@ export interface StagedPackage {
 
 /** Remove staged uploads of the organization whose request ended without removing them. Best effort. */
 async function sweepStagedPackages(orgId: string, now = Date.now()): Promise<void> {
-  const records = await getStore().listDocs<StagedRecord>(uploadsPath(orgId)).catch(() => []);
+  const records = await getStore().listDocs<StagedRecord>(uploadsPath(orgId)).catch(fallBack('package-storage/sweepStagedPackages/listDocs', []));
   for (const record of records) {
     if (Date.parse(record.expires_at) >= now) continue;
-    await deleteChunkedFile(orgId, { storage: record.storage, key: record.key, record: `${uploadsPath(orgId)}/${record.id}`, chunks: record.chunks + 1 }).catch(() => undefined);
+    await deleteChunkedFile(orgId, { storage: record.storage, key: record.key, record: `${uploadsPath(orgId)}/${record.id}`, chunks: record.chunks + 1 }).catch(ignoreError('package-storage/sweepStagedPackages/deleteChunkedFile'));
   }
 }
 

@@ -1,3 +1,4 @@
+import { fallBack, ignoreError } from '../runtime/error-log';
 import { randomUUID } from 'node:crypto';
 import { paths, type Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
@@ -497,7 +498,7 @@ async function finishRelease(orgId: string, siteId: string, record: DomainReleas
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    await store.updateDoc(recordPath, { status: 'failed', failed_step: step, error: message.slice(0, 500), steps }).catch(() => {});
+    await store.updateDoc(recordPath, { status: 'failed', failed_step: step, error: message.slice(0, 500), steps }).catch(ignoreError('domain-release/finishRelease/updateDoc'));
     throw new ConnectionError(`The domain settings were released, but the step "${step}" failed. Call the release again to finish it.`, 503, 'domain_release_incomplete', { release_id: record.id, failed_step: step });
   }
   const completed = { status: 'completed' as const, completed_at: new Date().toISOString(), failed_step: null, error: null, steps };
@@ -583,7 +584,7 @@ export async function releaseSiteDomain(orgId: string, siteId: string, input: Do
     const released = new Set(evidence.held_hosts);
     const cleared = new Set([...released, ...retiredHosts(config!)]);
     const claims = (await Promise.all([...cleared].map(async host => {
-      const claim = await store.getDoc<DomainHostClaim>(domainHostClaimPath(orgId, host)).catch(() => null);
+      const claim = await store.getDoc<DomainHostClaim>(domainHostClaimPath(orgId, host)).catch(fallBack('domain-release/releaseSiteDomain/getDoc', null));
       return claim?.holders?.some(holder => holder.site_id === siteId) ? host : null;
     }))).filter((host): host is string => !!host);
     // The generated address is not released with the domain: the next publication goes there.
@@ -613,7 +614,7 @@ export async function releaseSiteDomain(orgId: string, siteId: string, input: Do
     console.info(JSON.stringify({ event: 'site_domain_released', org_id: orgId, site_id: siteId, release_id: id, hosts: done.released_hosts }));
     return summary(done, publicEvidence(evidence));
   } finally {
-    await unlease().catch(() => {});
+    await unlease().catch(ignoreError('domain-release/releaseSiteDomain/unlease'));
   }
 }
 

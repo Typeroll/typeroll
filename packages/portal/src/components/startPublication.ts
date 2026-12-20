@@ -4,7 +4,7 @@ import { confirmInPage } from '../lib/confirm-dialog';
 import type { PublishingSetup } from './usePublishingReadiness';
 
 export type StartedPublication =
-  | { jobId: string; alreadyRunning: boolean }
+  | { jobId: string }
   | { cancelled: true }
   | { setupRequired: true };
 
@@ -49,5 +49,5 @@ async function askAndStart(siteId: string, setup: PublishingSetup, options: Star
   if (!res.ok && data.code === 'publishing_setup_required') return { setupRequired: true };
   const jobId = (data.jobId ?? data.job_id) as string | undefined;
   if (!res.ok || !jobId) throw new Error(data.error ?? 'Failed to start deploy');
-  return { jobId, alreadyRunning: data.already_running === true };
+  return { jobId };
 }

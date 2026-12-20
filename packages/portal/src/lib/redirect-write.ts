@@ -18,6 +18,7 @@
 // The deploy runner keeps its belt-and-braces drop for anything that slips
 // through (a page published after the rule was created).
 
+import { fallBack } from './runtime/error-log';
 import { createHash } from 'node:crypto';
 import { paths, validateRedirectPattern, pagesShadowedByRedirect, isRedirectPattern, matchRedirect, sortRedirectsForEmit, contentPagePath, DEFAULT_CONTENT_TYPE } from '@typeroll/shared';
 import type { ContentType, Page, Redirect } from '@typeroll/shared';
@@ -119,7 +120,7 @@ export async function loadRedirectWriteContext(orgId: string, siteId: string, ve
     vstore.contentTypes(orgId, siteId, versionId),
     vstore.redirects(orgId, siteId, versionId),
     getStore().getDoc<{ domain?: string; domain_alias?: string }>(paths.site(orgId, siteId)),
-    getSiteDomains(orgId, siteId).catch(() => null),
+    getSiteDomains(orgId, siteId).catch(fallBack('redirect-write/loadRedirectWriteContext/getSiteDomains', null)),
   ]);
   // An absolute target on the site's own hosts is the same page as its path.
   // The implicit www counterpart redirects to the website host too, so it is one of the site's own hosts.

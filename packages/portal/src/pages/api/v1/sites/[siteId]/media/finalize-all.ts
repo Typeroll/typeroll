@@ -7,6 +7,7 @@ import type { APIRoute } from 'astro';
 import { usesCustomerPublishing } from '@typeroll/shared';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
 import { finalizeAllMedia } from '../../../../../../lib/media-finalize';
+import { logError } from '../../../../../../lib/runtime/error-log';
 
 export const POST: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -30,6 +31,7 @@ export const POST: APIRoute = async ({ request, params }) => {
     });
     return apiResponse(ctx, { ok: true, ...result }, 200);
   } catch (e) {
+    logError('request_error', e);
     return apiError(
       `Bulk finalize failed: ${e instanceof Error ? e.message : String(e)}`,
       500,

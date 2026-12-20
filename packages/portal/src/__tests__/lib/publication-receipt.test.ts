@@ -51,6 +51,8 @@ describe('publicationReceipt', () => {
     const job = recordedJob();
     expect(publicationReceipt(job)!.checks.published_files.summary).toMatch(/compared 60 new, changed or removed entries byte for byte/);
     job.published_files = { ...job.published_files!, candidate_checks: 100, candidate_sampled: true };
+    // Cloudflare already serves an ordinary publication when this check finishes.
+    expect(publicationReceipt(job)!.checks.published_files.summary).not.toMatch(/before it went live/i);
     expect(publicationReceipt(job)!.checks.published_files.summary).toMatch(/compared 100 addresses byte for byte at the exact deployment: .* and a sample of the other new, changed and removed ones\./);
   });
 

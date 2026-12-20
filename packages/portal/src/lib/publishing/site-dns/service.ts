@@ -7,6 +7,7 @@
 // Cloudflare account ids and tokens stay inside: views carry zone names and
 // plans only.
 
+import { fallBack, ignoreError, logSkipped } from '../../runtime/error-log';
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
   isArchivedSite, paths, roleCanManageOrganization, SITE_DNS_AUDIT_RETENTION_DAYS, SITE_DNS_EMAIL_PRESET, siteDnsPaths,
@@ -128,7 +129,7 @@ async function zoneSources(orgId: string, siteId: string): Promise<{ sources: Zo
     if (sources.some(source => source.accountId === connection.cloudflare!.account_id)) continue;
     try {
       sources.push({ groupId: id, account: id === group.id ? 'hosting' : 'organization', accountId: connection.cloudflare.account_id, provider: await cloudflareClient(orgId, fetch, undefined, id) });
-    } catch { unavailable = true; }
+    } catch (error) { logSkipped('service/zoneSources/push', error); unavailable = true; }
   }
   return { sources, unavailable };
 }
@@ -166,7 +167,7 @@ async function domainConfig(ref: SiteRef): Promise<DomainConfiguration | null> {
 /** Addresses of the organization itself (site address bases, the shared media host). A zone holding one is never a customer zone. */
 async function organizationHosts(orgId: string): Promise<string[]> {
   const domains = await getOrganizationDomains(orgId);
-  const groups = await listHostingGroups(orgId).catch(() => []);
+  const groups = await listHostingGroups(orgId).catch(fallBack('service/organizationHosts/listHostingGroups', []));
   return [domains.sites_domain, domains.media_host, ...groups.map(group => group.sites_domain)].filter((host): host is string => Boolean(host));
 }
 
@@ -298,7 +299,7 @@ async function openZone(ref: SiteRef, actor: SiteDnsActor): Promise<OpenZone> {
   if (!config || websiteHost !== binding.website_host || !under(websiteHost, binding.zone_name)) {
     throw new SiteDnsError(STATE_TEXT.dns_binding_stale.message, 409, 'dns_binding_stale');
   }
-  const connection = await getConnection(ref.orgId, 'cloudflare', binding.group_id).catch(() => null);
+  const connection = await getConnection(ref.orgId, 'cloudflare', binding.group_id).catch(fallBack('service/openZone/getConnection', null));
   if (!connection || connection.status !== 'connected' || connection.cloudflare?.account_id !== binding.account_id) {
     throw new SiteDnsError(STATE_TEXT.dns_binding_stale.message, 409, 'dns_binding_stale');
   }
@@ -422,7 +423,7 @@ async function remember(ref: SiteRef, settings: SiteDnsSettings & { id?: string 
   if (!('id' in settings) || !settings.id) return;
   const fresh = settings.last_checked_at && Date.now() - Date.parse(settings.last_checked_at) < 10 * 60_000;
   if (fresh && settings.last_state === state && JSON.stringify(settings.last_quota ?? null) === JSON.stringify(quota)) return;
-  await getStore().updateDoc(siteDnsPaths.settings(ref.orgId, ref.siteId), { last_state: state, last_quota: quota, last_checked_at: nowIso() }).catch(() => {});
+  await getStore().updateDoc(siteDnsPaths.settings(ref.orgId, ref.siteId), { last_state: state, last_quota: quota, last_checked_at: nowIso() }).catch(ignoreError('service/remember/updateDoc'));
 }
 
 export async function listSiteDnsRecords(ref: SiteRef, actor: SiteDnsActor): Promise<{ records: SiteDnsRecord[]; quota: SiteDnsQuota; zone: string; scope: SiteDnsScope; scope_host: string | null }> {
@@ -449,11 +450,11 @@ async function change(ref: SiteRef, actor: SiteDnsActor, action: Extract<SiteDns
   try {
     const result = await run(open.session);
     await writeAudit(ref, actor, { action, result: 'applied', code: null, record_id: result.record?.id ?? result.before?.id ?? recordId, before: auditRecord(result.before), after: auditRecord(result.after) });
-    await getStore().updateDoc(siteDnsPaths.settings(ref.orgId, ref.siteId), { last_change_at: nowIso() }).catch(() => {});
+    await getStore().updateDoc(siteDnsPaths.settings(ref.orgId, ref.siteId), { last_change_at: nowIso() }).catch(ignoreError('service/change/updateDoc'));
     return { record: result.record, previous: auditRecord(result.before) };
   } catch (error) {
     if (error instanceof SiteDnsError) {
-      await writeAudit(ref, actor, { action, result: refusalResult(error), code: error.code, record_id: recordId, before: null, after: input.body === undefined ? null : requestedRecord(input.body, open.binding.zone_name) }).catch(() => {});
+      await writeAudit(ref, actor, { action, result: refusalResult(error), code: error.code, record_id: recordId, before: null, after: input.body === undefined ? null : requestedRecord(input.body, open.binding.zone_name) }).catch(ignoreError('service/change/writeAudit'));
     }
     throw error;
   }
@@ -481,7 +482,7 @@ export async function listSiteDnsAudit(ref: SiteRef, actor: SiteDnsActor, option
   const store = getStore();
   const entries = await store.listDocs<SiteDnsAuditEntry>(siteDnsPaths.audit(ref.orgId, ref.siteId));
   const expired = entries.filter(entry => !(Date.parse(entry.delete_at) > now));
-  await Promise.all(expired.slice(0, 50).map(entry => store.deleteDoc(`${siteDnsPaths.audit(ref.orgId, ref.siteId)}/${entry.id}`).catch(() => {})));
+  await Promise.all(expired.slice(0, 50).map(entry => store.deleteDoc(`${siteDnsPaths.audit(ref.orgId, ref.siteId)}/${entry.id}`).catch(ignoreError('service/listSiteDnsAudit/deleteDoc'))));
   const all = actor.level === 'manage';
   const max = Math.max(1, Math.min(options.limit ?? 100, 500));
   return entries.filter(entry => Date.parse(entry.delete_at) > now)

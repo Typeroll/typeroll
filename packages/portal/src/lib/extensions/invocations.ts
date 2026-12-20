@@ -1,3 +1,4 @@
+import { logFailure, logSkipped } from '../runtime/error-log';
 import { paths, type Extension, type ExtensionInstallation } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { apiError, apiResponse, requireApiKey } from '../api-auth';
@@ -40,7 +41,7 @@ export async function invocationApi(request: Request, siteId: string | undefined
           const base = peer.release.manifest.api?.base_url;
           if (peer.release.manifest.invocations && base && peer.extension.trusted_origins.includes(new URL(base).origin)) available.push({ installation_id: peer.installation.id, extension_id: peer.installation.extension_id,
             name: peer.release.manifest.name, operations: peer.release.manifest.invocations.operations });
-        } catch { /* An unavailable peer grants no callable operation. */ }
+        } catch (error) { logSkipped('invocations/invocationApi/installed', error); /* An unavailable peer grants no callable operation. */ }
       }
       return apiResponse(ctx, { peers: available });
     }
@@ -63,6 +64,7 @@ export async function invocationApi(request: Request, siteId: string | undefined
   } catch (error) {
     // Provider text and payloads must never enter logs or the error envelope.
     if (error instanceof ConnectionError) return apiError(error.message, error.status);
+    logFailure('app_invocation_failed', error instanceof Error ? error.name : 'unknown error', { org_id: ctx.orgId, site_id: ctx.siteId });
     return apiError('App invocation could not be confirmed; reuse the same event ID when retrying', 502);
   }
 }

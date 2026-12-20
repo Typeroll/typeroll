@@ -1,3 +1,4 @@
+import { logSkipped } from '../runtime/error-log';
 import { vstore } from '../version-store';
 import { requireImportStorage } from '../media/import-policy';
 import { mapTransfers } from '../media/transfer';
@@ -257,7 +258,8 @@ export const migrationWorkflow: WorkflowDef = {
         // future versions of extractGlobals can populate contact/social).
         try {
           await extractGlobals(String(ctx.state.wp_url));
-        } catch {
+        } catch (error) {
+          logSkipped('migration/run/extractGlobals', error);
           /* ignore */
         }
 

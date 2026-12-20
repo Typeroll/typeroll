@@ -16,6 +16,7 @@
 // without retries, and never fails on it. An impact estimate asks for every
 // mount once, without retries, and never fails either (estimateExtensionMarkup).
 
+import { logSkipped } from '../runtime/error-log';
 import { createHash } from 'node:crypto';
 import {
   EXTENSION_DEFAULT_VARIANT,
@@ -350,5 +351,5 @@ export async function estimateExtensionMarkup(args: {
   const { mounts, defaultLanguage } = collectContractMounts(args.frozen, args.snapshot);
   if (!mounts.size) return undefined;
   try { return (await requestContractMarkup({ ...args, mounts, defaultLanguage, retryDelaysMs: [] })).markup; }
-  catch { return args.prior?.extension_markup; }
+  catch (error) { logSkipped('contract-markup/estimateExtensionMarkup/requestContractMarkup', error); return args.prior?.extension_markup; }
 }

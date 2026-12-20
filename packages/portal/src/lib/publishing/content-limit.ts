@@ -7,12 +7,14 @@
 // saved change, or a site whose last publication cannot be compared, needs
 // somebody who may publish everything.
 
-import { contentPagePath, paths, type ContentType, type Media, type Page, type Redirect } from '@typeroll/shared';
+import { fallBack } from '../runtime/error-log';
+import { contentPagePath, paths, type ContentType, type DeployJob, type Media, type Page, type Redirect } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { contentTypeAllowed } from '../content-limit';
 import { canPublishWithinLimit, type SiteAuthority } from '../site-authority';
 import type { PublicationImpact } from './impact';
 import { comparePublication } from './impact-preview';
+import { ConnectionError } from './connections';
 
 export const CONTENT_LIMIT_PUBLISH_CODE = 'publication_outside_content_types';
 /** The blocking changes a refusal names. */
@@ -85,7 +87,7 @@ export async function contentLimitPublication(input: { orgId: string; siteId: st
   const { orgId, siteId, versionId } = input;
   const unavailable: ContentLimitPublication = { allowed: false, reason: 'comparison_unavailable', blocking: [], blocking_total: 0 };
   // Content that cannot be projected cannot be published either; say that nothing could be compared.
-  const compared = await comparePublication(orgId, siteId, versionId).catch(() => null);
+  const compared = await comparePublication(orgId, siteId, versionId).catch(fallBack('content-limit/contentLimitPublication/comparePublication', null));
   if (!compared) return unavailable;
   const store = getStore();
   const kinds = new Set(compared.impact.changes.map(change => change.kind));
@@ -124,4 +126,14 @@ export async function limitedPublishRefusal(authority: SiteAuthority, target: { 
   const limit = authority.content_types;
   const result = await contentLimitPublication({ ...target, limit });
   return result.allowed ? null : contentLimitPublishRefusal(result, limit);
+}
+
+/**
+ * A limited person's publication waited behind another one, so others may have
+ * saved something since it was allowed. Checked when the content is read.
+ */
+export async function assertRequestedContentLimit(limit: DeployJob['content_limit'], target: { orgId: string; siteId: string; versionId: string }): Promise<void> {
+  if (!limit) return;
+  const result = await contentLimitPublication({ ...target, limit: limit.content_types, uploaders: limit.uploaders });
+  if (!result.allowed) throw new ConnectionError(contentLimitPublishRefusal(result, limit.content_types).error, 409, CONTENT_LIMIT_PUBLISH_CODE);
 }

@@ -12,6 +12,7 @@
 //
 // Anyone who may edit content (write permission) may change snippets.
 
+import { fallBack } from './runtime/error-log';
 import {
   MAIN_VERSION_ID, MAX_SNIPPETS, paths, siteTimeZone, snippetFile, validateSnippet,
   type SharePermission, type Snippet, type SnippetError,
@@ -123,7 +124,7 @@ export async function deleteSnippet(ctx: SnippetCtx, id: string, options: Pick<S
 
 /** Where this site's live files are served, for list responses and the editor. */
 export async function snippetLiveInfo(ctx: SnippetCtx): Promise<{ base_url: string | null; reason?: string }> {
-  const target = await liveFilesTarget(ctx.orgId, ctx.siteId).catch(() => null);
+  const target = await liveFilesTarget(ctx.orgId, ctx.siteId).catch(fallBack('snippet-write/snippetLiveInfo/liveFilesTarget', null));
   if (!target) return { base_url: null, reason: 'The live file target could not be read.' };
   return target.available ? { base_url: target.base_url } : { base_url: null, reason: target.message };
 }

@@ -30,6 +30,7 @@
 //   Redirect access and the media host's zone in that account. Where that is
 //   missing, the address is not forwarded and the publication says so.
 
+import { logSkipped } from '../runtime/error-log';
 import { createHash } from 'node:crypto';
 import { paths, type Media, type Redirect } from '@typeroll/shared';
 import { getStore } from '../datastore';
@@ -386,14 +387,14 @@ export async function supportedForwardHosts(orgId: string, groupId: string, acco
   const hosts = [...new Set(rules.map(rule => rule.host))];
   const reasons = new Map<string, string>();
   let access: string;
-  try { access = await mediaForwardRuntime.access(orgId, groupId); } catch { access = 'missing'; }
+  try { access = await mediaForwardRuntime.access(orgId, groupId); } catch (error) { logSkipped('forwarding/supportedForwardHosts/access', error); access = 'missing'; }
   if (access === 'unknown') {
-    try { await mediaForwardRuntime.lists(orgId, groupId, account); } catch { access = 'missing'; }
+    try { await mediaForwardRuntime.lists(orgId, groupId, account); } catch (error) { logSkipped('forwarding/supportedForwardHosts/lists', error); access = 'missing'; }
   }
   for (const host of hosts) {
     if (access === 'missing') { reasons.set(host, 'the hosting account’s Cloudflare connection does not allow Bulk Redirects. Approve Bulk Redirect access in Publishing → Cloudflare, then publish again.'); continue; }
     try { await mediaForwardRuntime.zone(orgId, groupId, account, host); }
-    catch { reasons.set(host, `its zone is not an active zone in the hosting account’s Cloudflare account, whose Bulk Redirects forward media addresses (for example external DNS management, or a media domain in another Cloudflare account). Forward these addresses at the provider that serves ${host}.`); }
+    catch (error) { logSkipped('forwarding/supportedForwardHosts/zone', error); reasons.set(host, `its zone is not an active zone in the hosting account’s Cloudflare account, whose Bulk Redirects forward media addresses (for example external DNS management, or a media domain in another Cloudflare account). Forward these addresses at the provider that serves ${host}.`); }
   }
   const warnings = [...reasons].map(([host, reason]) => unforwardedWarning(host, rules.filter(rule => rule.host === host).map(rule => `https://${host}${rule.from_path}`), reason));
   return { rules: rules.filter(rule => !reasons.has(rule.host)), warnings };

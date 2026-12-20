@@ -16,6 +16,7 @@
 // so an entry being saved at that moment never loses a file it is about to
 // reference.
 
+import { fallBack } from '../runtime/error-log';
 import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand } from '../net/s3';
 import { getStore } from '../datastore';
 import { fontStorageDestination, sha256Hex, type FontStorage } from '../fonts/font-storage';
@@ -125,7 +126,7 @@ export const defaultCollectionFileIO: CollectionFileIO = {
     if (!record) return;
     if (record.storage.provider !== 'datastore') {
       const storage = record.storage;
-      const r2 = await storageClient(orgId, storage).catch(() => null);
+      const r2 = await storageClient(orgId, storage).catch(fallBack('collection-files/remove/storageClient', null));
       if (r2) {
         try {
           await r2.send(new DeleteObjectCommand({ Bucket: storage.bucket, Key: record.key }), { abortSignal: AbortSignal.timeout(TIMEOUT_MS) })

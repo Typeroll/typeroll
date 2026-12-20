@@ -1,3 +1,4 @@
+import { ignoreError } from '../runtime/error-log';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ReadWriteStore } from '../datastore';
 
@@ -93,7 +94,7 @@ export async function durableTransfer<T>(store: ReadWriteStore, scope: string, s
       await new Promise(resolve => setTimeout(resolve, 250)); continue;
     }
     const heartbeat = setInterval(() => { void store.compareAndUpdateDoc<TransferRecord<T>>(path, value => value.lease === lease,
-      { lease_until: Date.now() + 120_000 }).catch(() => {}); }, 20_000);
+      { lease_until: Date.now() + 120_000 }).catch(ignoreError('transfer/durableTransfer/compareAndUpdateDoc')); }, 20_000);
     try {
       const result = await operation();
       if (!await store.compareAndUpdateDoc<TransferRecord<T>>(path, value => value.lease === lease && value.lease_until > Date.now(),

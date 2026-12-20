@@ -4,6 +4,7 @@
 // reserved before the password is checked, so concurrent guesses cannot share
 // it, and given back when the password was right.
 
+import { ignoreError } from '../runtime/error-log';
 import type { ReadWriteStore } from '../datastore';
 import { consumeRateLimit, returnRateLimit, type RateLimitResult } from './store-adapter';
 
@@ -18,5 +19,5 @@ export const reservePasswordAttempt = (store: ReadWriteStore, userId: string): P
 
 /** The reserved attempt had the right password. A failure only leaves it counted. */
 export const returnPasswordAttempt = async (store: ReadWriteStore, userId: string): Promise<void> => {
-  await returnRateLimit(store, COLLECTION, key(userId)).catch(() => {});
+  await returnRateLimit(store, COLLECTION, key(userId)).catch(ignoreError('password-attempts/returnPasswordAttempt/returnRateLimit'));
 };

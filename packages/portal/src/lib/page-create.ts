@@ -1,3 +1,4 @@
+import { ignoreError } from './runtime/error-log';
 import { CONTENT_LIMIT_CODE, contentLimitMessage, contentTypeAllowed } from './content-limit';
 import { pageFooterSpacingWarnings } from './footer-spacing-warnings';
 import type { FooterSpacingWarning } from '@typeroll/shared';
@@ -203,6 +204,6 @@ export async function createPage(ctx: WcCtx, input: Partial<Page>, actor: WriteA
   if (!created) throw new WorkingCopyError('A page with this address was just created. Reload and try again.', 409);
   const retired = url && isLivePageStatus(page.status) ? await retireRedirectsShadowingUrl(ctx.orgId, ctx.siteId, ctx.versionId, url) : [];
   await markSiteDirty(ctx.orgId, ctx.siteId, ctx.versionId);
-  if (ctx.versionId === MAIN_VERSION_ID && type.id !== 'page') await liveListRecordsChanged(ctx.orgId, ctx.siteId, [type.id]).catch(() => {});
+  if (ctx.versionId === MAIN_VERSION_ID && type.id !== 'page') await liveListRecordsChanged(ctx.orgId, ctx.siteId, [type.id]).catch(ignoreError('page-create/createPage/liveListRecordsChanged'));
   return { page, ...(layout_warnings.length ? { layout_warnings } : {}), retired_redirects: retired.map(redirect => ({ from_path: redirect.from_path, to_path: redirect.to_path })), ...(warnings.length ? { warnings } : {}) };
 }

@@ -18,6 +18,7 @@
 // read as that Organization's membership, derived from its connections that
 // currently use the account, and upgraded on the next write.
 
+import { fallBack, ignoreError } from '../runtime/error-log';
 import { createHash, randomUUID } from 'node:crypto';
 import { paths } from '@typeroll/shared';
 import { getStore } from '../datastore';
@@ -81,7 +82,7 @@ async function connectedGroups(orgId: string, accountId: string): Promise<string
   const ids = ['default', ...groups.map(group => group.id).filter(id => id !== 'default')];
   const found: string[] = [];
   for (const id of ids) {
-    const connection = await store.getDoc<Connection>(connectionPath(orgId, 'cloudflare', id)).catch(() => null);
+    const connection = await store.getDoc<Connection>(connectionPath(orgId, 'cloudflare', id)).catch(fallBack('cloudflare-account-claims/connectedGroups/getDoc', null));
     if (connection?.status === 'connected' && connection.cloudflare?.account_id === accountId) found.push(id);
   }
   return found;
@@ -92,7 +93,7 @@ async function savedForAccount(orgId: string, accountId: string): Promise<boolea
   const store = getStore();
   const groups = await store.listDocs<{ id: string }>(`${paths.org(orgId)}/hosting_groups`);
   for (const id of ['default', ...groups.map(group => group.id).filter(id => id !== 'default')]) {
-    const connection = await store.getDoc<Connection>(connectionPath(orgId, 'cloudflare', id)).catch(() => null);
+    const connection = await store.getDoc<Connection>(connectionPath(orgId, 'cloudflare', id)).catch(fallBack('cloudflare-account-claims/savedForAccount/getDoc', null));
     if (connection?.cloudflare?.account_id === accountId) return true;
   }
   return false;
@@ -251,7 +252,7 @@ export async function withCloudflareAccountMembership<T>(actor: Actor, accountId
   const joined = await joinCloudflareAccount(actor, accountId, groupId, options);
   try { return await save(); }
   catch (error) {
-    if (joined.added) await leaveCloudflareAccount(actor.orgId, accountId, groupId).catch(() => undefined);
+    if (joined.added) await leaveCloudflareAccount(actor.orgId, accountId, groupId).catch(ignoreError('cloudflare-account-claims/withCloudflareAccountMembership/leaveCloudflareAccount'));
     throw error;
   }
 }
@@ -320,7 +321,7 @@ export async function assertCloudflareResourceAvailable(orgId: string, accountId
   const others = new Set([...(await membersOf(claim, accountId)).map(member => member.org_id), ...(claim && claim.schema !== 2 && claim.org_id ? [claim.org_id] : [])]);
   others.delete(orgId);
   for (const other of others) {
-    const connection = await getStore().getDoc<Connection>(connectionPath(other, 'cloudflare')).catch(() => null);
+    const connection = await getStore().getDoc<Connection>(connectionPath(other, 'cloudflare')).catch(fallBack('cloudflare-account-claims/assertCloudflareResourceAvailable/getDoc', null));
     if (connection?.cloudflare?.account_id === accountId && [connection.cloudflare.bucket, connection.cloudflare.public_bucket].includes(name)) throw resourceConflict(kind, name);
   }
 }
@@ -348,7 +349,7 @@ export async function claimCloudflareResource(orgId: string, accountId: string, 
 
 /** Record the buckets an Organization's connection names, for example before an older claim is upgraded or removed. */
 async function recordConnectionBuckets(orgId: string, accountId: string): Promise<void> {
-  const connection = await getStore().getDoc<Connection>(connectionPath(orgId, 'cloudflare')).catch(() => null);
+  const connection = await getStore().getDoc<Connection>(connectionPath(orgId, 'cloudflare')).catch(fallBack('cloudflare-account-claims/recordConnectionBuckets/getDoc', null));
   if (connection?.cloudflare?.account_id !== accountId) return;
   for (const bucket of [connection.cloudflare.bucket, connection.cloudflare.public_bucket]) {
     if (!bucket || !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket)) continue;

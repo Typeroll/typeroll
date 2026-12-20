@@ -21,6 +21,7 @@
 // are written in the same commit as unconditional replacements and removed
 // afterwards; they never grant anything by themselves.
 
+import { fallBack, ignoreError } from './runtime/error-log';
 import crypto from 'node:crypto';
 import {
   SITE_MEMBER_AUDIT_RETENTION_DAYS, SITE_ROLES, SITE_TRANSFER_FROZEN_MESSAGE, isArchivedSite, isSiteRole, normalizeContentLimit, normalizeSiteCapabilities, paths, siteTransferFrozen,
@@ -296,7 +297,7 @@ export async function listSiteMemberAudit(ref: SiteRef, options: { limit?: numbe
   const store = getStore();
   const entries = await store.listDocs<SiteMemberAuditEntry>(paths.siteMemberAudit(ref.orgId, ref.siteId));
   const expired = entries.filter(entry => !(Date.parse(entry.delete_at) > now));
-  await Promise.all(expired.slice(0, AUDIT_PURGE_LIMIT).map(entry => store.deleteDoc(`${paths.siteMemberAudit(ref.orgId, ref.siteId)}/${entry.id}`).catch(() => {})));
+  await Promise.all(expired.slice(0, AUDIT_PURGE_LIMIT).map(entry => store.deleteDoc(`${paths.siteMemberAudit(ref.orgId, ref.siteId)}/${entry.id}`).catch(ignoreError('site-members/listSiteMemberAudit/deleteDoc'))));
   const limit = Math.max(1, Math.min(options.limit ?? 100, 500));
   return entries.filter(entry => Date.parse(entry.delete_at) > now)
     .sort((a, b) => b.id.localeCompare(a.id)).slice(0, limit)
@@ -319,7 +320,7 @@ function membershipIndexEffects(ref: SiteRef, userId: string, member: Pick<SiteM
 
 /** Index entries are discovery only: removing them late or twice is harmless. */
 async function dropIndexes(paths_: string[]): Promise<void> {
-  await Promise.all(paths_.map(path => getStore().deleteDoc(path).catch(() => {})));
+  await Promise.all(paths_.map(path => getStore().deleteDoc(path).catch(ignoreError('site-members/dropIndexes/deleteDoc'))));
 }
 
 // ── Invites ───────────────────────────────────────────────────────────────
@@ -469,7 +470,7 @@ export async function acceptSiteInvite(token: string, person: { userId: string; 
   for (let attempt = 0; attempt < 4; attempt++) {
     const site = await store.getDoc<Site>(paths.site(ref.orgId, ref.siteId));
     if (!site) throw new SiteMemberError('The site this invite belongs to no longer exists.', 404, 'not_found');
-    const invite = await readInvite(ref, verified.inviteId).catch(() => null);
+    const invite = await readInvite(ref, verified.inviteId).catch(fallBack('site-members/acceptSiteInvite/readInvite', null));
     if (!invite) throw new SiteMemberError('Invalid or expired invite.', 400, 'invite_invalid');
     if (invite.email !== person.email.trim().toLowerCase()) throw new SiteMemberError('This invite was sent to a different email address.', 403, 'invite_email_mismatch');
     const existing = await readSiteMember(ref.orgId, ref.siteId, person.userId);
@@ -663,7 +664,7 @@ export async function listOrganizationSiteAccess(orgId: string, options: { now?:
       person.sites.push({ site_id: entry.site_id, site_name: name || entry.site_id, role: member.role, capabilities: normalizeSiteCapabilities(member.capabilities) ?? [], content_types: storedLimit(member), added_at: member.added_at });
       people.set(member.id, person);
     } else if (entry.kind === 'invite' && typeof entry.invite_id === 'string') {
-      const invite = await readInvite(ref, entry.invite_id).catch(() => null);
+      const invite = await readInvite(ref, entry.invite_id).catch(fallBack('site-members/listOrganizationSiteAccess/readInvite', null));
       if (!invite || siteInviteState(invite, now) !== 'active') continue;
       invites.push({ ...inviteSummary(invite, now), site_id: entry.site_id, site_name: (await siteName(entry.site_id)) || entry.site_id });
     }

@@ -6,6 +6,7 @@
 // replaces it at the active version. It reaches the live site with the next
 // publication.
 
+import { ignoreError } from './runtime/error-log';
 import { locationConflicts, validateMenu, type Menu, type MenuValidationError } from '@typeroll/shared';
 import { snapshotRevision } from './revisions';
 import { MenuWriteConflict, vstore } from './version-store';
@@ -108,7 +109,7 @@ async function claimLocations(ctx: MenuCtx, menu: Menu, options: MenuSaveOptions
   return {
     moved: holders.flatMap(({ holder, locations }) => locations.map((location) => ({ location, from_menu_id: holder.id }))),
     // Best effort: give the locations back when this menu's own save fails.
-    undo: async () => { for (const { before, after } of released.reverse()) await write(ctx, { ...before, updated_at: laterStamp(after.updated_at) }, after).catch(() => {}); },
+    undo: async () => { for (const { before, after } of released.reverse()) await write(ctx, { ...before, updated_at: laterStamp(after.updated_at) }, after).catch(ignoreError('menu-write/claimLocations/write')); },
   };
 }
 

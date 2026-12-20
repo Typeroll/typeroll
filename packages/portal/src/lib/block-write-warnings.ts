@@ -8,6 +8,7 @@
 // its type, so a key no field of that type declares is rejected with where it
 // probably belongs (`unknownFieldsBody`). Tree writes only warn about them
 // (`unknown_field`), so a bulk write that is mostly right still lands.
+import { logSkipped } from './runtime/error-log';
 import {
   PART_STYLES_FIELD,
   blockDataTypeWarnings,
@@ -56,7 +57,8 @@ export async function siteBlockRegistry(ctx: Ctx): Promise<Map<string, BlockType
   const registry = buildCoreBlockRegistry();
   try {
     for (const type of await vstore.blockTypes(ctx.orgId, ctx.siteId, ctx.versionId)) if (type?.id) registry.set(type.id, type);
-  } catch {
+  } catch (error) {
+    logSkipped('block-write-warnings/siteBlockRegistry/blockTypes', error);
     // Core types are still checked when the site library cannot be read.
   }
   return registry;
@@ -118,7 +120,8 @@ export async function singleBlockWriteWarnings(
 async function siteRenderVersion(ctx: Ctx): Promise<number | null> {
   try {
     return resolveRenderVersion((await vstore.settings(ctx.orgId, ctx.siteId, ctx.versionId))?.render_version);
-  } catch {
+  } catch (error) {
+    logSkipped('block-write-warnings/siteRenderVersion/resolveRenderVersion', error);
     // Unknown settings: no warning rather than a false one.
     return null;
   }
@@ -129,7 +132,8 @@ async function siteColorNames(ctx: Ctx): Promise<Set<string>> {
   try {
     const settings = await vstore.settings(ctx.orgId, ctx.siteId, ctx.versionId);
     return ownColorNames(settings?.colors as Record<string, unknown> | undefined, resolveRenderVersion(settings?.render_version));
-  } catch {
+  } catch (error) {
+    logSkipped('block-write-warnings/siteColorNames/settings', error);
     return new Set();
   }
 }
@@ -138,7 +142,8 @@ async function siteColorNames(ctx: Ctx): Promise<Set<string>> {
 async function iframeAllowedHosts(ctx: Ctx): Promise<unknown> {
   try {
     return (await vstore.settings(ctx.orgId, ctx.siteId, ctx.versionId))?.iframe_allowed_hosts ?? [];
-  } catch {
+  } catch (error) {
+    logSkipped('block-write-warnings/iframeAllowedHosts/settings', error);
     // Unknown settings: no warning rather than a false one.
     return null;
   }
@@ -149,7 +154,8 @@ async function cookieBannerEnabled(ctx: Ctx): Promise<boolean> {
   try {
     const settings = await vstore.settings(ctx.orgId, ctx.siteId, ctx.versionId);
     return settings?.cookie_consent?.enabled === true;
-  } catch {
+  } catch (error) {
+    logSkipped('block-write-warnings/cookieBannerEnabled/settings', error);
     // Unknown settings: no warning rather than a false one.
     return true;
   }

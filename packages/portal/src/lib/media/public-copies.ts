@@ -1,3 +1,4 @@
+import { fallBack, logSkipped } from '../runtime/error-log';
 import { mapPublicationParts } from '../publishing/parallel';
 // Published copies of media in the organization's PUBLIC R2 bucket.
 //
@@ -344,7 +345,7 @@ async function connectedStorage(orgId: string): Promise<PublicCopyStorage> {
 async function zonePurger(orgId: string, siteId: string, host: string): Promise<CachePurger> {
   const [{ hostingDns }, { siteHostingGroup }, { findPublishingZone }] = await Promise.all([
     import('../publishing/hosting-dns'), import('../publishing/hosting-groups'), import('../publishing/domain-provider')]);
-  const group = await siteHostingGroup(orgId, siteId).catch(() => ({ id: 'default' }));
+  const group = await siteHostingGroup(orgId, siteId).catch(fallBack('public-copies/zonePurger/siteHostingGroup', { id: 'default' }));
   const dns = await hostingDns(orgId, group.id, host);
   const zone = await findPublishingZone(dns.provider, dns.accountId, host);
   if (!/^[a-zA-Z0-9_-]+$/.test(zone.id)) throw new Error('Invalid cache zone');
@@ -793,7 +794,7 @@ export async function scanPublicationMedia(orgId: string, siteId: string, ids: S
   for (const { jobId, ref } of selected) {
     let snapshot: any;
     try { snapshot = await readSnapshot({ orgId, siteId, jobId }, ref); }
-    catch { scan.unreadable++; continue; }
+    catch (error) { logSkipped('public-copies/scanPublicationMedia/readSnapshot', error); scan.unreadable++; continue; }
     scan.scanned++;
     for (const manifest of [snapshot?.media_manifest, ...(snapshot?.retained_media_manifests ?? [])]) {
       if (!manifest || manifest.site_prefix !== scope.prefix || !Array.isArray(manifest.entries)) continue;

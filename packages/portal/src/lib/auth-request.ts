@@ -1,3 +1,4 @@
+import { logSkipped } from './runtime/error-log';
 import { getStore } from './datastore';
 import { consumeRateLimit } from './identity/store-adapter';
 
@@ -20,7 +21,7 @@ export async function limitAuthRequest(key: string, limit = 30, windowMs = 60_00
     return new Response(JSON.stringify({ error: 'Too many attempts. Please wait and try again.' }), {
       status: 429, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Retry-After': String(result.retryAfterSeconds) },
     });
-  } catch { /* Authentication must not bypass the budget when storage fails. */ }
+  } catch (error) { logSkipped('auth-request/limitAuthRequest/consumeRateLimit', error); /* Authentication must not bypass the budget when storage fails. */ }
   return new Response(JSON.stringify({ error: 'Sign-in is temporarily busy. Please try again shortly.' }), {
     status: 503, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Retry-After': '5' },
   });

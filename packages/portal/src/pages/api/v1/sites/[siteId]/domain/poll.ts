@@ -3,6 +3,7 @@
 import type { APIRoute } from 'astro';
 import { requireApiKey, apiResponse, apiError } from '../../../../../../lib/api-auth';
 import { pollDomainStatus, DomainServiceError } from '../../../../../../lib/site-domain';
+import { logError } from '../../../../../../lib/runtime/error-log';
 
 export const POST: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -16,6 +17,7 @@ export const POST: APIRoute = async ({ request, params }) => {
     return apiResponse(ctx, { domain: state });
   } catch (e) {
     if (e instanceof DomainServiceError) return apiError(e.message, e.status);
+    logError('request_error', e);
     return apiError(e instanceof Error ? e.message : String(e), 500);
   }
 };

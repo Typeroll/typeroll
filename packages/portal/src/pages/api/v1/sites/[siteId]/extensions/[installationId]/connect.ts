@@ -10,6 +10,7 @@ import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../../lib/api-auth';
 import { provisionInstallationCredential } from '../../../../../../../lib/extensions/credential-provisioning';
 import { ExtensionRegistryError } from '../../../../../../../lib/extensions/registry';
+import { logError } from '../../../../../../../lib/runtime/error-log';
 
 export const POST: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -29,6 +30,7 @@ export const POST: APIRoute = async ({ request, params }) => {
     return apiResponse(ctx, { status: 'connected', ...result });
   } catch (error) {
     if (error instanceof ExtensionRegistryError) return apiError(error.message, error.status, ctx);
+    logError('request_error', error);
     return apiError('Connecting the Extension failed', 500, ctx);
   }
 };

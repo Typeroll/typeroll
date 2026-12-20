@@ -26,6 +26,7 @@
 //   ACCOUNT_EMAIL                provider for confirmation and reset mail
 //   LEGACY_FIREBASE_SCRYPT       only while imported Firebase hashes remain
 
+import { fallBack, logSkipped } from '../runtime/error-log';
 import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
 import { hashPassword, verifyPassword } from 'better-auth/crypto';
@@ -419,7 +420,7 @@ export function portalAuthOptions(config: PortalAuthConfig) {
         const current = await getSessionFromCtx(ctx);
         // No session, or one that cannot be read: refused, never checked uncounted.
         if (!current) throw new APIError('UNAUTHORIZED', { message: 'Sign in again.' });
-        const attempt = await reservePasswordAttempt(store(), current.user.id).catch(() => null);
+        const attempt = await reservePasswordAttempt(store(), current.user.id).catch(fallBack('portal-auth/portalAuthOptions/reservePasswordAttempt', null));
         if (!attempt) throw new APIError('SERVICE_UNAVAILABLE', { message: 'Your password cannot be checked right now. Please try again shortly.' });
         if (!attempt.allowed) throw new APIError('TOO_MANY_REQUESTS', { message: 'Too many attempts. Please wait and try again.' });
       }),
@@ -748,7 +749,8 @@ async function mayNotifyExistingSignUp(store: () => ReadWriteStore, email: strin
   try {
     const key = `existing-signup:${email.trim().toLowerCase()}`;
     return (await consumeRateLimit(store(), 'auth_rate_limits', key, 1, EXISTING_SIGNUP_NOTICE_WINDOW_MS)).allowed;
-  } catch {
+  } catch (error) {
+    logSkipped('portal-auth/mayNotifyExistingSignUp/toLowerCase', error);
     return false;
   }
 }

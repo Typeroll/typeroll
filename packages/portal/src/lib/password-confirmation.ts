@@ -14,6 +14,7 @@ import { getStore } from './datastore';
 import { reservePasswordAttempt, returnPasswordAttempt } from './identity/password-attempts';
 import { getPortalAuth, passwordSignInConfig, signInMode, verifyAccountPassword } from './identity/portal-auth';
 import { hasRecentSignIn, PASSWORD_INCORRECT, PASSWORD_REQUIRED } from './recent-sign-in';
+import { logError } from './runtime/error-log';
 
 type ConfirmingSession = Pick<Session, 'userId' | 'authSource' | 'signedInAtMs'>;
 const MAX_PASSWORD_LENGTH = 128;
@@ -40,12 +41,12 @@ export async function confirmPassword(session: ConfirmingSession, password: unkn
   if (hasRecentSignIn(session)) return null;
   let hash: string | null;
   try { hash = await passwordHash(session.userId); }
-  catch { return refuse(503, 'Your password cannot be checked right now. Please try again shortly.', 'password_unavailable'); }
+  catch (error) { logError('password_check_failed', error); return refuse(503, 'Your password cannot be checked right now. Please try again shortly.', 'password_unavailable'); }
   if (hash === null) return null;
   if (typeof password !== 'string' || !password) return refuse(403, 'Confirm your password to continue.', PASSWORD_REQUIRED);
   let attempt;
   try { attempt = await reservePasswordAttempt(getStore(), session.userId); }
-  catch { return refuse(503, 'Your password cannot be checked right now. Please try again shortly.', 'password_unavailable'); }
+  catch (error) { logError('password_check_failed', error); return refuse(503, 'Your password cannot be checked right now. Please try again shortly.', 'password_unavailable'); }
   if (!attempt.allowed) {
     const limited = refuse(429, 'Too many attempts. Please wait and try again.', 'password_attempts_exceeded');
     limited.headers.set('Retry-After', String(attempt.retryAfterSeconds));

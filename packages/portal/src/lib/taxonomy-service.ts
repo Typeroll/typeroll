@@ -10,6 +10,7 @@
 // Pages store term ids, so a rename or a new address changes no Page; a new
 // address writes one 301 from the old archive address, whichever content
 // types use the term. Design: docs/plans/taxonomies.md.
+import { fallBack } from './runtime/error-log';
 import {
   archivePathError, archivePathKey, archiveRootPath, defaultArchivePath, isTaxonomyField, matchTerm, newTaxonomyId, newTermId, normalizeTerm, paths,
   pagesShadowedByRedirect, siteTaxonomies, suggestedArchivePath, taxonomyFromChoices, taxonomyIndex, taxonomyOptions, termArchiveRedirectPath, termIdsOf,
@@ -86,7 +87,7 @@ async function termUsage(ctx: ContentTypeContext, fields: ReadonlyArray<Pick<Tax
 }
 
 async function workingCopies(ctx: ContentTypeContext): Promise<WorkingCopy[]> {
-  return getStore().listDocs<WorkingCopy>(paths.workingCopies(ctx.orgId, ctx.siteId, ctx.versionId)).catch(() => [] as WorkingCopy[]);
+  return getStore().listDocs<WorkingCopy>(paths.workingCopies(ctx.orgId, ctx.siteId, ctx.versionId)).catch(fallBack('taxonomy-service/workingCopies/listDocs', [] as WorkingCopy[]));
 }
 
 /** Name each linked field as people see it; an id stands in for a missing label. */

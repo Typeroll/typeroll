@@ -4,6 +4,7 @@
 // block shows the value of the latest publication and the browser then reads
 // the newest one from the file. Other fields wait for the next publication.
 
+import { ignoreError } from './runtime/error-log';
 import { MAIN_VERSION_ID, liveSiteFieldNames, siteTimeZone, type LiveSiteFieldsFile, type SiteFields } from '@typeroll/shared';
 import { vstore } from './version-store';
 import { deleteLiveFile, LIVE_FIELDS_FILE, publishLiveFile, type LiveWriteResult } from './publishing/live-files';
@@ -32,7 +33,7 @@ export async function publishLiveSiteFields(
   const before = liveView(previous), after = liveView(next);
   if (!options.force && before === after) return undefined;
   if (!after) {
-    await deleteLiveFile(ctx.orgId, ctx.siteId, LIVE_FIELDS_FILE).catch(() => undefined);
+    await deleteLiveFile(ctx.orgId, ctx.siteId, LIVE_FIELDS_FILE).catch(ignoreError('live-site-fields/publishLiveSiteFields/deleteLiveFile'));
     return { published: false, removed: true };
   }
   const settings = await vstore.settings(ctx.orgId, ctx.siteId, MAIN_VERSION_ID);

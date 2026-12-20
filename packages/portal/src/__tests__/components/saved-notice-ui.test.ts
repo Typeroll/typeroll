@@ -111,17 +111,33 @@ it('keeps that offer when the notice is closed during a publication', async () =
   expect(button('Publish now')).toBeDefined();
 });
 
-it('says that a running publication may miss the change and offers another', async () => {
-  deployAnswer = () => reply(200, { job_id: 'other', already_running: true });
-  jobs = [{ status: 'running' }, { status: 'succeeded' }];
+it('publishes what was saved during a publication right after it, and follows that one', async () => {
+  jobs = [{ status: 'running' }, { status: 'queued', phase: 'waiting for the previous publication' }, { status: 'succeeded' }];
   const published = vi.fn();
   window.addEventListener(PUBLISHED_EVENT, published);
   await mount(); await save(); await click('Publish now');
-  expect(container.textContent).toContain('may not include this change');
-  await next();
-  expect(button('Publish now')).toBeDefined();
+  expect(button('Publish it too')).toBeUndefined();
+  await save({ status: 'published' });
+  expect(container.textContent).toContain('saved after this publication started');
+  deployAnswer = () => reply(200, { ok: true, jobId: 'next', waiting_for_job_id: 'job' });
+  await click('Publish it too');
+  expect(container.textContent).toContain('starts when the one before it has finished');
+  expect(button('Publish it too')).toBeUndefined();
   expect(published).not.toHaveBeenCalled();
+  await next();
+  expect(container.textContent).toContain('Published. Visitors see the saved changes.');
+  expect(published).toHaveBeenCalledTimes(1);
   window.removeEventListener(PUBLISHED_EVENT, published);
+});
+
+it('goes on following the running publication when the next one cannot start', async () => {
+  jobs = [{ status: 'running' }, { status: 'running' }, { status: 'succeeded' }];
+  await mount(); await save(); await click('Publish now'); await save();
+  deployAnswer = () => reply(500, { error: 'Not now' });
+  await click('Publish it too');
+  expect(container.querySelector('[role="alert"]')!.textContent).toBe('Not now');
+  expect(button('Publish it too')).toBeDefined();
+  expect(container.textContent).toContain('Publishing…');
 });
 
 it('shows why a publication failed and can try again', async () => {

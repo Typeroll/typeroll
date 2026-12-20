@@ -1,3 +1,4 @@
+import { fallBack, logSkipped } from '../runtime/error-log';
 import { agentVersionReport } from './agent-version';
 import { randomBytes } from 'node:crypto';
 import { paths, isArchivedSite, type Member, type Site } from '@typeroll/shared';
@@ -295,7 +296,7 @@ export async function revokeBuildAgent(org: string, id: string, by: string | nul
   const agent = await store.getDoc<BuildAgent>(path);
   if (!agent) throw new ConnectionError('Build agent not found.', 404, 'build_agent_not_found');
   await revokeAgentRecord(org, id, 'revoked', by);
-  try { await revokePersonalConnection(agent.created_by, agent.connection_prefix); } catch { /* The agent record is already revoked. */ }
+  try { await revokePersonalConnection(agent.created_by, agent.connection_prefix); } catch (error) { logSkipped('agents/revokeBuildAgent/revokePersonalConnection', error); /* The agent record is already revoked. */ }
   return describeBuildAgent(org, id, (await store.getDoc<BuildAgent>(path))!);
 }
 
@@ -465,7 +466,7 @@ async function describeBuildAgent(org: string, id: string, agent: BuildAgent, no
   const state = agent.last_state;
   const status: BuildAgentStatus = agent.revoked_at ? 'revoked' : agent.deactivated_at ? 'deactivated' : !online ? 'offline'
     : state && (state.state === 'busy' || state.slots_free === 0 || state.active.length > 0) ? 'busy' : 'online';
-  const member = await store.getDoc<Member>(`${paths.members(org)}/${agent.created_by}`).catch(() => null);
+  const member = await store.getDoc<Member>(`${paths.members(org)}/${agent.created_by}`).catch(fallBack('agents/describeBuildAgent/getDoc', null));
   return { id, name: agent.name, platform: agent.platform, arch: agent.arch, app_version: agent.app_version, update_required: agent.update_required === true, concurrency: agent.concurrency,
     scope: { type: agent.scope.type, ...(agent.scope.site_id ? { site_id: agent.scope.site_id, site_name: await siteName(agent.scope.site_id) } : {}) },
     created_by: agent.created_by, ...(member?.email ? { created_by_email: member.email } : {}), created_at: agent.created_at,

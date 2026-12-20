@@ -4,6 +4,7 @@
 // address, or credentials revoked after the grant end access on the next
 // request. Without accounts (development, E2E) there is nothing to check.
 
+import { logSkipped } from '../runtime/error-log';
 import { getStore } from '../datastore';
 import { isIdentityConfigured, PORTAL_AUTH_PREFIX } from './portal-auth';
 
@@ -19,7 +20,8 @@ export async function accountAllowsDelegatedAccess(userId: string, grantedAtMs: 
     if (!user || user.disabled || user.emailVerified !== true) return false;
     const validAfter = user.credentialsValidAfter ? Date.parse(user.credentialsValidAfter) : NaN;
     return !(Number.isFinite(validAfter) && validAfter > grantedAtMs);
-  } catch {
+  } catch (error) {
+    logSkipped('account-standing/accountAllowsDelegatedAccess/getDoc', error);
     return false;
   }
 }

@@ -1,3 +1,4 @@
+import { logSkipped } from '../runtime/error-log';
 import { paths, type DeployJob } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { cloudflareClient } from '../publishing/cloudflare-oauth';
@@ -38,5 +39,5 @@ export async function attachBuildPerformance(org: string, site: string, job: Dep
     await store.compareAndUpdateDoc<DeployJob>(paths.deploy(org, site, job.id), current => current.status === 'succeeded' && !current.build_report && (current as any).git_publication?.build_task_key === key,
       { build_report: report });
     return { ...job, build_report: report };
-  } catch { return job; }
+  } catch (error) { logSkipped('performance/attachBuildPerformance/getStore', error); return job; }
 }

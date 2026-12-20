@@ -5,6 +5,7 @@ import type { APIRoute } from 'astro';
 import { requireCurrentDataSchema } from '../../../lib/data-schema';
 import { handleStoreTransfer, storeTransferAuthorized, StoreTransferError } from '../../../lib/runtime/store-transfer';
 import { MigrationRunError } from '../../../lib/migration/worker-run';
+import { logError } from '../../../lib/runtime/error-log';
 
 export const prerender = false;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
@@ -20,7 +21,7 @@ export const POST: APIRoute = async ({ request }) => {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return json({ error: 'Expected a JSON object' }, 400);
   if (body.action !== 'migration') {
     try { await requireCurrentDataSchema(); }
-    catch { return json({ error: 'The database must be ready before exporting it' }, 503); }
+    catch (error) { logError('request_error', error); return json({ error: 'The database must be ready before exporting it' }, 503); }
   }
   try {
     return json(await handleStoreTransfer(body));

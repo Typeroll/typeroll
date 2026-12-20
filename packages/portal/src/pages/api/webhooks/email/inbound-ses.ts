@@ -4,6 +4,7 @@ import { DeliveryError } from '../../../../lib/email/delivery';
 import { inboundRoutes, receiveSesEmail } from '../../../../lib/email/inbound';
 import { readMailPayload, verifySesEnvelope } from '../../../../lib/email/ses-events';
 import { withoutRedirects } from '../../../../lib/net/no-redirect.mjs';
+import { logError } from '../../../../lib/runtime/error-log';
 
 export const POST: APIRoute = async ({ request }) => {
   if (!process.env.EMAIL_SES_INBOUND_ROUTES) return json({ error: 'Not found' }, 404);
@@ -21,6 +22,7 @@ export const POST: APIRoute = async ({ request }) => {
     // Do not disclose aliases, targets or receipt identifiers on a public webhook.
     return json({ received: true });
   } catch (error) {
+    logError('request_error', error);
     return json({ error: error instanceof DeliveryError ? error.message : 'Incoming email event could not be processed' },
       error instanceof DeliveryError ? error.status : error instanceof SyntaxError ? 400 : 503);
   }

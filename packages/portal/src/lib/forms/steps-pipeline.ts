@@ -30,6 +30,7 @@ import type { BlockType, FormStep } from '@typeroll/shared';
 import { sanitizeBody } from '../sanitize';
 import { cleanHiddenAnswer, rawAnswerError, scoreSubmission, type SpamReason } from '@typeroll/shared';
 import type { FormSubmissionSpam } from '@typeroll/shared';
+import { logError, logSkipped } from '../runtime/error-log';
 
 const MIN_STEP_INTERVAL_MS = 1500;
 // One answer's ceiling when its field declares no `max`; a checkbox group's
@@ -154,7 +155,7 @@ export async function siteLanguage(store: ReturnType<typeof getStore>, orgId: st
     if (typeof settings?.language === 'string' && settings.language) return settings.language;
     const site = await store.getDoc<{ language?: string }>(paths.site(orgId, siteId));
     if (typeof site?.language === 'string' && site.language) return site.language;
-  } catch { /* en */ }
+  } catch (error) { logSkipped('steps-pipeline/siteLanguage/getDoc', error); /* en */ }
   return 'en';
 }
 
@@ -378,7 +379,7 @@ async function stepsMode(ctx: StepsCtx): Promise<Response> {
     if(!retry||retry.step!=='$actions'||!sameSite(retry)||retry.formId!==formId||Date.now()-retry.iat>86_400_000)
       return protocolJson({ok:false,errors:[{field:null,code:'bad_retry',message:formMessage('bad_state',lang)}]},403);
     try { const results=await completeRequiredActions(orgId,siteId,formId,retry.submissionId);const saved=await store.getDoc<{data?:Record<string,unknown>;attribution?:unknown}>(`${paths.submissions(orgId,siteId)}/${retry.submissionId}`);return protocolJson({ok:true,done:true,form_id:formId,results,...await completionExtras(ctx,retry.submissionId,results,saved?.attribution,saved?.data??{})}); }
-    catch {return protocolJson({ok:false,retry:data._retry,errors:[{field:null,code:'action_incomplete',message:'Your answers are saved, but the connected app has not completed your submission. Try again or contact the organizer.'}]},409);}
+    catch (error) { logSkipped('steps-pipeline/stepsMode/completeRequiredActions', error);return protocolJson({ok:false,retry:data._retry,errors:[{field:null,code:'action_incomplete',message:'Your answers are saved, but the connected app has not completed your submission. Try again or contact the organizer.'}]},409);}
   }
   // Continuation: absent → this POST is for the first step.
   let state = null as ReturnType<typeof verifyFormState>;
@@ -406,7 +407,7 @@ async function stepsMode(ctx: StepsCtx): Promise<Response> {
   const fields = collectStepFields(current.blocks);
   if(form.option_sources?.length) {
     try {const options=await liveOptions(orgId,siteId,form);for(const field of fields)if(options[field.name])field.options=options[field.name].options.map(o=>o.value);}
-    catch {return protocolJson({ok:false,errors:[{field:null,code:'options_unavailable',message:'Choices could not be checked. Please try again.'}]},503);}
+    catch (error) {logError('form_options_failed', error); return protocolJson({ok:false,errors:[{field:null,code:'options_unavailable',message:'Choices could not be checked. Please try again.'}]},503);}
   }
   const userData: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(data)) {
@@ -659,7 +660,8 @@ async function stepsMode(ctx: StepsCtx): Promise<Response> {
     let results: Array<{type:string;result:Record<string,unknown>}> = [];
     if(hasRequiredActions(form)) {
       try {results=await completeRequiredActions(orgId,siteId,formId,submissionId);}
-      catch {
+      catch (error) {
+        logSkipped('steps-pipeline/stepsMode/completeRequiredActions', error);
         const message='Your answers are saved, but the connected app has not completed your submission. Try again or contact the organizer.';
         if(ctx.wantsHtml&&!ctx.wantsProtocol)return respond(true,{error:message},409,ctx.backUrl,lang);
         return protocolJson({ok:false,retry:signFormState({orgId,siteId,formId,submissionId,step:'$actions'}),errors:[{field:null,code:'action_incomplete',message}]},409);
@@ -689,7 +691,7 @@ async function stepsMode(ctx: StepsCtx): Promise<Response> {
     try {
       const custom = await store.listDocs<BlockType>(paths.blockTypes(orgId, siteId, MAIN_VERSION_ID));
       for (const bt of custom) registry.set(bt.id, bt);
-    } catch { /* core-only */ }
+    } catch (error) { logSkipped('steps-pipeline/stepsMode/listDocs', error); /* core-only */ }
     // The page's render version arrives with the post (`_rv`): it decides
     // whether a step starting with a heading also shows its title and, from
     // 16, the version its blocks render at (a Yes / No answer then speaks

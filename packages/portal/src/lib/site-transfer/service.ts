@@ -22,6 +22,7 @@
 //     authority's decision, with a reason and evidence, audited in both
 //     Organizations (operator-api/site-transfers.ts).
 
+import { fallBack } from '../runtime/error-log';
 import {
   SITE_TRANSFER_TTL_DAYS, isSiteTransferSubmissions, paths, roleCanManageOrganization, siteTransferPaths,
   type Site, type SiteTransfer, type SiteTransferActor, type SiteTransferExecution, type SiteTransferHold,
@@ -160,7 +161,7 @@ export async function createSiteTransfer(input: {
   await recordTransferAudit([input.orgId, targetOrgId], { transfer_id: transferId, event: 'created', actor: input.actor, detail: reason || null }, now);
   const stored = { ...record, id: transferId };
   // The target is told either way: an operator's proposal still waits for its acceptance.
-  stored.notification = await notifyTarget(stored).catch(() => ({ sent: 0, status: 'failed' as const }));
+  stored.notification = await notifyTarget(stored).catch(fallBack('service/createSiteTransfer/notifyTarget', { sent: 0, status: 'failed' as const }));
   await getStore().updateDoc(siteTransferPaths.transfer(transferId), { notification: stored.notification });
   return {
     status: 201,
@@ -209,7 +210,7 @@ export async function getSiteTransfer(transferId: string, orgId: string, options
 
 async function describeTransfer(transfer: StoredTransfer, orgId: string | null, now = Date.now()) {
   const view = transferView(transfer, orgId, now);
-  const audit = await listTransferAudit(orgId ?? transfer.source_org_id, transfer.id).catch(() => []);
+  const audit = await listTransferAudit(orgId ?? transfer.source_org_id, transfer.id).catch(fallBack('service/describeTransfer/listTransferAudit', []));
   if (view.status !== 'pending') return { ...view, audit };
   const site = await getStore().getDoc<Site>(paths.site(transfer.source_org_id, transfer.source_site_id));
   if (!site) return { ...view, audit, current_digest: null, inventory_changed: true };
@@ -220,7 +221,7 @@ async function describeTransfer(transfer: StoredTransfer, orgId: string | null, 
   if (orgId === transfer.target_org_id) {
     const owner = await getStore().getDoc<{ uid?: string }>(ownerPath(transfer.source_org_id, transfer.source_site_id));
     const requirements = await targetRequirements(transfer, transfer.source_site_id, owner?.uid ?? null);
-    const groups = await listHostingGroups(transfer.target_org_id).catch(() => []);
+    const groups = await listHostingGroups(transfer.target_org_id).catch(fallBack('service/describeTransfer/listHostingGroups', []));
     out.requirements = {
       site_id: transfer.source_site_id,
       site_id_available: !requirements.idTaken,

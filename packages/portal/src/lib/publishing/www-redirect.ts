@@ -1,3 +1,4 @@
+import { logSkipped } from '../runtime/error-log';
 import { createHash } from 'node:crypto';
 import { domainToASCII } from 'node:url';
 import { getStore } from '../datastore';
@@ -342,7 +343,7 @@ export async function maintainImplicitRedirects(ctx: ImplicitRedirectContext): P
         const access = await hostingDns(ctx.org, ctx.group, ctx.target);
         const zone = await findZone(access.provider, access.accountId, ctx.target);
         candidates = eligible([wwwCounterpart(ctx.target, zone?.name)], hosts, ctx.exclude);
-      } catch { candidates = []; }
+      } catch (error) { logSkipped('www-redirect/maintainImplicitRedirects/hostingDns', error); candidates = []; }
     }
     const entries: ImplicitRedirect[] = [];
     for (const host of candidates) {

@@ -1,3 +1,4 @@
+import { fallBack, logSkipped } from '../runtime/error-log';
 import { preflightBulkRedirects } from './bulk-redirects';
 import { cloudflareClient } from './cloudflare-oauth';
 import { pagesBulkRedirects } from '@typeroll/shared';
@@ -75,7 +76,7 @@ export async function readDomainGuide(org: string, site: string) {
     const permissions = await cloudflarePermissionReport(org, group.id);
     const relevant = permissions.capabilities.filter(item => item.capability === 'redirect_rules' && config.desired.redirect_hosts?.length);
     checks.push({ id: 'permissions', status: relevant.some(item => ['approval_required', 'not_offered', 'connection_required'].includes(item.status)) ? 'action_required' : 'ready', message: relevant.find(item => item.next_step)?.next_step ?? 'The connected account is used for all provider operations. Provider checks report missing permissions before traffic changes.', details: permissions });
-  } catch { checks.push({ id: 'permissions', status: 'waiting', message: 'Connection permissions could not be checked. Retry from Organization → Publishing.' }); }
+  } catch (error) { logSkipped('domain-guide/readDomainGuide/cloudflarePermissionReport', error); checks.push({ id: 'permissions', status: 'waiting', message: 'Connection permissions could not be checked. Retry from Organization → Publishing.' }); }
   try {
     const readiness = await publishingReadiness(org, site);
     checks.push({ id: 'publishing_ready', status: readiness.ready ? 'ready' : 'action_required', message: readiness.ready ? 'Publishing setup is ready.' : readiness.required.map(item => item.message).join(' '), details: readiness });
@@ -94,7 +95,7 @@ export async function readDomainGuide(org: string, site: string) {
   } catch (error) { checks.push({ id: 'redirect_capacity', status: 'action_required', message: error instanceof Error ? error.message : 'The publication could not be exported.' }); }
   // Authored noindex would hide the site once it moves to its real host. The platform already blocks
   // indexing of the temporary address, so this is almost always left over from the migration.
-  const robotsFindings = await launchRobotsFindings(org, site, config, { settings: mainSettings }).catch(() => []);
+  const robotsFindings = await launchRobotsFindings(org, site, config, { settings: mainSettings }).catch(fallBack('domain-guide/readDomainGuide/launchRobotsFindings', []));
   const hiddenOnPurpose = robotsFindings.length > 0 && await hiddenLaunchAccepted(org, site, config);
   const noindex = hiddenOnPurpose ? [] : robotsFindings;
   if (noindex.length) checks.push({ id: 'candidate_noindex', status: 'action_required', message: launchRobotsMessage(noindex), details: { findings: noindex, override: 'allow_noindex_launch' } });
@@ -107,7 +108,7 @@ export async function readDomainGuide(org: string, site: string) {
       const ready = launch.launch_ready && !noindex.length;
       const issues = [...noindex.length ? ['The site is set to noindex; see candidate_noindex.'] : [], ...launch.issues.map(issue => issue.detail)];
       checks.push({ id: 'launch_ready', status: ready ? 'ready' : 'action_required', message: ready ? 'Migration launch checks passed.' : issues.join(' '), details: launch });
-    } catch { checks.push({ id: 'launch_ready', status: 'waiting', message: 'Migration launch evidence could not be checked. Open Migration and refresh its launch report.' }); }
+    } catch (error) { logSkipped('domain-guide/readDomainGuide/getDoc', error); checks.push({ id: 'launch_ready', status: 'waiting', message: 'Migration launch evidence could not be checked. Open Migration and refresh its launch report.' }); }
   }
   const lastPublication = (await getStore().getDoc<any>(`${paths.site(org, site)}/publishing_targets/main`))?.last_publication;
   const currentJobId = config.published?.job_id ?? (config.published?.publication_id === lastPublication?.publication_id

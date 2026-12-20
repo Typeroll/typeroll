@@ -19,6 +19,7 @@ import { setAccessProviderRuntime } from './lib/access-provider';
 import type { AccessProviderMethods } from './lib/access-provider/contract';
 import { setLoopbackDispatch } from './lib/runtime/loopback';
 import { isPreviewHost, previewHostAllows } from './lib/preview-origin';
+import { logError, withMethodErrorLog } from './lib/runtime/error-log';
 import { withBackgroundTasks } from './lib/runtime/background-tasks';
 import { advanceGithubClaimsBackfill, GITHUB_BACKFILL_SCHEDULED_STEPS } from './lib/publishing/connections';
 import { registerSiteTransferHook, serviceSiteTransferHook, type SiteTransferHookService } from './lib/site-transfer/hooks';
@@ -121,7 +122,10 @@ export class DocumentStore extends DurableObject<PortalEnv> {
  */
 export class Scheduler extends WorkerEntrypoint<PortalEnv> {
   deliver(delivery: ScheduledDelivery) { return deliverScheduledWork(delivery); }
-  drainOutbox(object: string) { return drainObjectOutbox(object); }
+  async drainOutbox(object: string) {
+    try { return await drainObjectOutbox(object); }
+    catch (error) { logError('outbox_drain_failed', error, { object }); throw error; }
+  }
   fetch(request: Request) { return withBackgroundTasks(task => this.ctx.waitUntil(task), () => handle(request, this.env as never, this.ctx as never)); }
 }
 
@@ -131,12 +135,12 @@ export class Scheduler extends WorkerEntrypoint<PortalEnv> {
  * has no route on the internet.
  */
 export class OperatorApi extends WorkerEntrypoint<PortalEnv> implements OperatorApiMethods {
-  readonly #api = createOperatorApi({
+  readonly #api = withMethodErrorLog(createOperatorApi({
     migration: this.env.MIGRATION ? request => runMigrationStep({
       bucket: this.env.MIGRATION!, target: cloudflareMigrationTarget(this.env), auth: () => getPortalAuth(),
       enabled: this.env.TYPEROLL_MIGRATION === 'allow',
     }, request) : undefined,
-  });
+  }), 'operator_api_failed');
   describe() { return this.#api.describe(); }
   getDocument(...args: Parameters<OperatorApiMethods['getDocument']>) { return this.#api.getDocument(...args); }
   getDocuments(...args: Parameters<OperatorApiMethods['getDocuments']>) { return this.#api.getDocuments(...args); }
@@ -181,8 +185,9 @@ export default {
   },
   /** Safety net every 5 minutes: wake objects whose alarm is overdue, and finish the GitHub claim backfill. */
   async scheduled(_controller, workerEnv, ctx) {
-    ctx.waitUntil(sweepScheduledObjects(object => (storeObject(workerEnv as unknown as StoreEnv, object) as unknown as { wake(): Promise<unknown> }).wake()));
+    ctx.waitUntil(sweepScheduledObjects(object => (storeObject(workerEnv as unknown as StoreEnv, object) as unknown as { wake(): Promise<unknown> }).wake())
+      .catch(error => logError('scheduling_sweep_failed', error)));
     // One read once it is complete. Bounded steps; requests that need an unclaimed account advance it too.
-    ctx.waitUntil(advanceGithubClaimsBackfill(GITHUB_BACKFILL_SCHEDULED_STEPS).catch(error => console.error('GitHub claim backfill step failed', error instanceof Error ? error.message : error)));
+    ctx.waitUntil(advanceGithubClaimsBackfill(GITHUB_BACKFILL_SCHEDULED_STEPS).catch(error => logError('github_claim_backfill_failed', error)));
   },
 } satisfies ExportedHandler<PortalEnv>;

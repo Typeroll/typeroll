@@ -1,3 +1,4 @@
+import { logSkipped } from '../runtime/error-log';
 import { canReplaceOrganizationMediaHost, getOrganizationDomains, publicationHostname } from './domain-config';
 import { getConnection, connectionSummary } from './connections';
 import { cloudflareClient } from './cloudflare-oauth';
@@ -63,7 +64,7 @@ export async function getOrganizationDomainStatus(orgId: string) {
           status.zone_check = 'found'; break;
         }
       }
-    } catch { status.zone_check = 'unavailable'; }
+    } catch (error) { logSkipped('organization-domain-status/getOrganizationDomainStatus/split', error); status.zone_check = 'unavailable'; }
     status.ownership = ownershipStates.has(domain?.status?.ownership) ? domain.status.ownership : 'unknown';
     status.certificate = certificateStates.has(domain?.status?.ssl) ? domain.status.ssl : 'unknown';
     if (domain?.enabled === true && status.ownership === 'active' && status.certificate === 'active') {

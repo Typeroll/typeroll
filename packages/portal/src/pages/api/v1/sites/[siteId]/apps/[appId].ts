@@ -9,6 +9,7 @@ import { getStore } from '../../../../../../lib/datastore';
 import { maskAppState } from '../../../../../../lib/apps/config';
 import { AppManagementError, incompleteSetupError, saveAppState } from '../../../../../../lib/apps/manage';
 import { appDefFor } from '../../../../../../lib/apps/registry';
+import { logError } from '../../../../../../lib/runtime/error-log';
 
 export const GET: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -88,6 +89,7 @@ const save = (partial: boolean): APIRoute => async ({ request, params }) => {
     if (error instanceof AppManagementError) {
       return apiError(error.message, error.status, ctx, error.code ? { code: error.code, details: { ...error.details, app_id: appId, saved: false } } : undefined);
     }
+    logError('request_error', error);
     return apiError('Failed to save app config', 500);
   }
 };

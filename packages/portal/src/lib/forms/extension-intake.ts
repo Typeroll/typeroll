@@ -1,3 +1,4 @@
+import { ignoreError } from '../runtime/error-log';
 import { createHash, randomUUID } from 'node:crypto';
 import { collectStepFields, validateFieldValues, defaultErrorMessage, paths, type Form, type FormField, type Block } from '@typeroll/shared';
 import type { ReadWriteStore } from '../datastore';
@@ -151,7 +152,7 @@ export async function extensionIntake(store: ReadWriteStore, org: string, site: 
   if (!committed) throw new IntakeError('Answers are busy. Retry the same request_id.', 409);
   // The durable answer and outbox commit precede delivery. Failure to send must
   // never roll back an interest answer or make a saved answer look unsaved.
-  if (committed.intake.notifications) await (options.notify ?? dispatchIntakeNotifications)(store, { orgId: org, siteId: site, installationId: installation }, id).catch(() => {});
+  if (committed.intake.notifications) await (options.notify ?? dispatchIntakeNotifications)(store, { orgId: org, siteId: site, installationId: installation }, id).catch(ignoreError('extension-intake/extensionIntake'));
   return response(committed);
 }
 

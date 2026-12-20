@@ -23,6 +23,7 @@
 // a change (`fresh`, e.g. moving a Site to another access group) ask the
 // provider again whatever is kept, and keep the new answer.
 
+import { fallBack, logSkipped } from '../runtime/error-log';
 import { randomUUID } from 'node:crypto';
 import { isOrganizationRole, paths, type MemberRole, type Organization, type Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
@@ -180,7 +181,8 @@ export async function keptAccessBefore(userId: string): Promise<KeptAccess> {
   if (!ID.test(userId)) return { mark, doc: null, readable: false };
   try {
     return { mark, doc: (await readShared(userId)).doc, readable: true };
-  } catch {
+  } catch (error) {
+    logSkipped('external/keptAccessBefore/readShared', error);
     return { mark, doc: null, readable: false };
   }
 }
@@ -196,7 +198,8 @@ export async function keepSignedInAccess(userId: string, access: unknown, askedA
   let value: Known;
   try {
     value = { organizations: await knownOrganizations(access as PersonAccess) };
-  } catch {
+  } catch (error) {
+    logSkipped('external/keepSignedInAccess/knownOrganizations', error);
     return false;
   }
   const expires = askedAt + ACCESS_CACHE_MS;
@@ -348,7 +351,7 @@ function manageUrlField(value: unknown): { manage_url?: string } {
  * Organization's; null when the provider names neither or cannot answer (the general address applies).
  */
 export async function organizationManageUrl(service: AccessProviderMethods, userId: string, orgId: string, site?: Pick<Site, 'access_group'> | null): Promise<string | null> {
-  const organization = await providerOrganization(service, userId, orgId).catch(() => null);
+  const organization = await providerOrganization(service, userId, orgId).catch(fallBack('external/organizationManageUrl/providerOrganization', null));
   if (!organization) return null;
   return safeManageUrl(site ? groupOf(organization, site)?.manage_url : null) ?? safeManageUrl(organization.manage_url);
 }
@@ -388,7 +391,7 @@ export function externalAccessDescription(service: AccessProviderMethods): Promi
       value: Promise.resolve().then(() => service.describe()).then(result =>
         result?.ok === true && result.value?.api === ACCESS_PROVIDER_API && result.value.version === ACCESS_PROVIDER_VERSION
           ? checkedDescription(result.value) : null)
-        .catch(() => null)
+        .catch(fallBack('external/externalAccessDescription/then', null))
         .then(value => {
           if (value === null && description === entry) description = null;
           return value;

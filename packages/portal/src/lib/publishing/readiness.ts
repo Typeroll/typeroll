@@ -1,3 +1,4 @@
+import { fallBack } from '../runtime/error-log';
 import { readOrganizationAccess } from '../organization-access';
 import { resolvePublicationVersion } from './publication-version';
 import { readBuildSelection, engineRunsCurrentRuntime, engineRuntime, engineRuntimeMessage } from '../builds/selection';
@@ -37,7 +38,7 @@ export interface ReadinessOptions {
 export async function publishingReadiness(orgId: string, siteId: string, versionId = 'main', options: ReadinessOptions = {}) {
   const store = getStore();
   // Handled before the first await: a read that fails meanwhile means only that the content is read here.
-  const contentRead = options.contentRead?.catch(() => false);
+  const contentRead = options.contentRead?.catch(fallBack('readiness/publishingReadiness/catch', false));
   const site = await store.getDoc<Site>(paths.site(orgId, siteId));
   if (!site) throw new ConnectionError('Site not found.', 404);
   const access = await readOrganizationAccess(orgId);

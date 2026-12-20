@@ -23,6 +23,7 @@
 //   site added and pages that reference it, and deleting user content on a
 //   settings toggle is not a thing a settings toggle should do.
 
+import { logSkipped } from '../runtime/error-log';
 import { fieldsToSteps, paths } from '@typeroll/shared';
 import type { BlockType, Form, FormField } from '@typeroll/shared';
 import { getStore } from '../datastore';
@@ -106,7 +107,7 @@ export async function provisionApp(
       try {
         await store.deleteDoc(paths.blockType(orgId, siteId, bt.id, versionId));
         out.blocks_removed.push(bt.id);
-      } catch { /* absent is the desired state either way */ }
+      } catch (error) { logSkipped('provision/provisionApp/deleteDoc', error); /* absent is the desired state either way */ }
     }
     return out;
   }

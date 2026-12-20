@@ -1,6 +1,8 @@
+import { fallBack } from '../runtime/error-log';
 import { freezeMediaPreparation } from '../../../../../scripts/fixtures/static-publication/media-preparation.mjs';
 import { freezeMediaRedirects } from './media-redirect-policy';
 import { mediaPathRedirects } from './media-path-redirects';
+import { freezeRemovedPageRedirects, publishedPagePaths } from './removed-page-redirects';
 import { pagesRedirectsFile, pagesBulkRedirects } from '@typeroll/shared';
 import { preflightBulkRedirects, prepareBulkRedirects, publicationBulkRedirects, saveBulkPlan, readBulkPlan, inspectBulkRedirects, rollbackBulkRedirects, releaseStagedBulkRedirects, type BulkPlanReference } from './bulk-redirects';
 import { previousHostHolders, previousWebsiteHosts, preparePreviousHosts, retirePreviousHosts } from './previous-hosts';
@@ -554,6 +556,8 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       let previousSnapshot: Record<string, any> | null = priorPublication?.snapshot_job_id
         ? await measurePublicationStep('snapshot_read', () => readSnapshot({ ...args, jobId: priorPublication.snapshot_job_id! }, priorPublication)) : null;
       const prior = priorPublicationView(previousSnapshot);
+      // A domain change publishes the same pages again, so only a content publication can remove any.
+      const previousPaths = publishedPagePaths(job.publication_intent === 'domain_prepare' ? null : previousSnapshot);
       // A domain change republishes the previous content: it starts from that snapshot, copying only what is also read from `prior`.
       let republished = job.publication_intent === 'domain_prepare' && previousSnapshot ? republicationCopy(previousSnapshot) : null;
       previousSnapshot = null;
@@ -587,6 +591,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         }
         frozen.settings.sitewide_noindex = frozen.robots_blocked || frozen.authored_noindex === true;
       } else {
+        if (job.content_limit) await (await import('./content-limit')).assertRequestedContentLimit(job.content_limit, args);
         const resolved = await measurePublicationStep('source_resolve', () => resolvePublicationVersion(args.orgId, args.siteId, args.versionId));
         const publicRuntime = await measurePublicationStep('runtime_resolve', () => publicationRuntime(args.orgId, args.siteId, args.versionId));
         // Derived data is computed from the frozen content, before rendering,
@@ -699,6 +704,9 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       frozen.redirects = mediaRedirects.redirects;
       if (mediaRedirects.omitted.length) frozen.media_redirect_omissions = mediaRedirects.omitted;
       else delete frozen.media_redirect_omissions;
+      // Addresses that stopped being published forward at once, also where Cloudflare keeps an old copy of the page.
+      const unforwarded = freezeRemovedPageRedirects(frozen, { previousPaths, previous: prior?.removed_page_redirects, now: contentCutoff });
+      if (unforwarded.length) { warnings.push(...unforwarded); await store.updateDoc(jobPath, { warnings }); }
       frozen.previous_website_hosts = args.versionId === 'main'
         ? previousWebsiteHosts(savedDomains, host, prior?.site_url ? new URL(prior.site_url).hostname : undefined) : [];
       // Compressed HTML only on the active website host, and only with Typeroll's verified Configuration Rule in its zone.
@@ -1021,7 +1029,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         const queued = await measurePublicationStep('build_enqueue', () => enqueueBuild(engine, { org_id: args.orgId, site_id: args.siteId, version_id: args.versionId, job_id: args.jobId,
           publication_id: publication!.publication_id, commit: publication!.commit!, branch: publication!.branch }, source, 'publication', { requeueFailed: retry }));
         // A stopped background preparation means this build encodes the images itself: say why it takes longer (SE-07).
-        const preparation = await measurePublicationStep('media_status', () => mediaPreparationStatus(args.orgId, args.siteId)).catch(() => null);
+        const preparation = await measurePublicationStep('media_status', () => mediaPreparationStatus(args.orgId, args.siteId)).catch(fallBack('customer-runner/executePublicationAttempt/measurePublicationStep', null));
         if (preparation?.state === 'failed' || (preparation?.state === 'queued' && preparation.error_code)) {
           const current = await store.getDoc<GitJob>(jobPath);
           await store.updateDoc(jobPath, { media_preparation: { state: preparation.state, error_code: preparation.error_code, error: preparation.error,
@@ -1382,7 +1390,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     }
     // External iframes: whether each one may be shown on this host, read once. Never fails the publication.
     if (!(await store.getDoc<GitJob>(jobPath))?.embed_checks) {
-      const embeds = await measurePublicationStep('compression_prepare', () => checkPublicationEmbeds(frozen, publication!.website_host).catch(() => null));
+      const embeds = await measurePublicationStep('compression_prepare', () => checkPublicationEmbeds(frozen, publication!.website_host).catch(fallBack('customer-runner/executePublicationAttempt/checkPublicationEmbeds', null)));
       if (embeds) { await assertLease(); await store.updateDoc(jobPath, { embed_checks: embeds }); }
     }
     return await finishPublication(publication, domains, frozen);
@@ -1519,7 +1527,7 @@ function unprotectedPreviousMessage(hosts: Array<{ host: string; message: string
  * shows on the job at once. An inconclusive read reports nothing.
  */
 async function afterPublicationMediaCheck(host: string): Promise<{ failing: boolean; message: string; fields: Record<string, unknown> }> {
-  const result = await checkLiveMedia(host).catch(() => null);
+  const result = await checkLiveMedia(host).catch(fallBack('customer-runner/afterPublicationMediaCheck/checkLiveMedia', null));
   if (!result || result.status === 'inconclusive') return { failing: false, message: '', fields: {} };
   const first = result.failing[0];
   const fields = { media_check: { status: result.status, checked: result.checked, failing: result.failing, checked_at: new Date().toISOString() } };

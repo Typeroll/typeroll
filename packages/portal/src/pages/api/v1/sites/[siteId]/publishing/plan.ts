@@ -1,3 +1,4 @@
+import { logSkipped } from '../../../../../../lib/runtime/error-log';
 import type { APIRoute } from 'astro';
 import { requireApiKey, apiResponse, apiError, isApiSiteOwner } from '../../../../../../lib/api-auth';
 import { publicationPlan } from '../../../../../../lib/publishing/publication-plan';
@@ -10,5 +11,5 @@ export const GET: APIRoute = async ({ request, params }) => {
   // Other sites' builds and the owner's change actors are only for the owning organization.
   const owner = await isApiSiteOwner(guard.value);
   try { return apiResponse(guard.value, await publicationPlan(orgId, siteId, versionId, { owner })); }
-  catch { return apiError('The publication plan could not be prepared. Check publishing setup and content, then try again.', 409); }
+  catch (error) { logSkipped('plan/GET/apiResponse', error); return apiError('The publication plan could not be prepared. Check publishing setup and content, then try again.', 409); }
 };

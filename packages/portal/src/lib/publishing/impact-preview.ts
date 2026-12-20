@@ -1,3 +1,4 @@
+import { ignoreError } from '../runtime/error-log';
 import { paths, CORE_BLOCK_TYPES, type Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { projectStaticPublication } from '../../../../../scripts/lib/static-publication.mjs';
@@ -19,7 +20,7 @@ export const publicationImpactOrigins = (siteUrl: string, domains: DomainConfigu
   ({ website: siteUrl, media: domains.desired.media_host ?? organization.media_host ?? null, media_path_prefix: domains.desired.media_path_prefix });
 
 export async function capturePublicationImpact(frozen: any, orgId: string, siteId: string, domains: DomainConfiguration, organization: OrganizationDomains, media: any[]) {
-  const rendererDigest = await publicationRendererDigest(frozen.core_commit).catch(() => undefined);
+  const rendererDigest = await publicationRendererDigest(frozen.core_commit).catch(ignoreError('impact-preview/capturePublicationImpact/publicationRendererDigest'));
   return captureImpact({ ...frozen, ...(rendererDigest ? { renderer_digest: rendererDigest } : {}), impact_origins: publicationImpactOrigins(frozen.site_url, domains, organization) }, orgId, siteId, media);
 }
 

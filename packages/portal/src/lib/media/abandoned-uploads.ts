@@ -1,3 +1,4 @@
+import { fallBack } from '../runtime/error-log';
 import { paths, type Media } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { unfinishedUpload } from './readiness';
@@ -37,7 +38,7 @@ export async function removeAbandonedUploads(orgId: string, siteId: string, now 
     const path = `${collection}/${candidate.id}`;
     const current = await store.getDoc<Media>(path);
     if (!current || !abandonedUpload(current, now)) continue;
-    const objects = await deleteMediaObjects(orgId, { ...current, id: candidate.id }).catch(() => null);
+    const objects = await deleteMediaObjects(orgId, { ...current, id: candidate.id }).catch(fallBack('abandoned-uploads/removeAbandonedUploads/deleteMediaObjects', null));
     if (!objects || objects.failed.length) continue;
     const latest = await store.getDoc<Media>(path);
     if (!latest || !abandonedUpload(latest, now)) continue;

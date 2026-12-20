@@ -384,6 +384,18 @@ intentional. An explicitly authored `cols.mobile` is also respected;
 apply. This listing-specific threshold does not change the general responsive
 breakpoints used by other blocks. Masonry remains an explicit layout choice.
 
+#### Lines between cards on a phone
+
+From render version 39, plain Post cards with images that stand in one column on
+a phone get a thin line between them, so a reader sees which text an image
+belongs to. The line takes the text colour at low strength and stands in the
+middle of the gap, which is at least 2rem there unless the list sets its own
+**Gap (px)**. It applies to grids and lists of `core/repeater` and
+`core/page_list`. Cards with a panel, border, shadow or card style already show
+where they end and get no line, and neither do lists without images or lists
+with their own `min_item_width_px`. Set **Between cards on a phone**
+(`mobile_dividers`) to **Only space** (`none`) to leave the line out.
+
 The default content gutter is **1.25 rem** below 768 px and **1.75 rem** above it.
 Full-width section backgrounds still reach the viewport edges, while their
 content has the same gutter. Site CSS can customize `--content-gutter`.

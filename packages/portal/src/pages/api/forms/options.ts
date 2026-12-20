@@ -10,6 +10,7 @@ import {
   readBoundedBody,
   parseJsonBody,
 } from "../../../lib/forms/request-body";
+import { logError } from '../../../lib/runtime/error-log';
 const headers = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
@@ -75,7 +76,8 @@ export const POST: APIRoute = async (ctx) => {
     return json({
       options: await liveOptions(orgId, siteId, form),
     });
-  } catch {
+  } catch (error) {
+    logError('request_error', error);
     return json({ error: "Live choices are temporarily unavailable" }, 503);
   }
 };

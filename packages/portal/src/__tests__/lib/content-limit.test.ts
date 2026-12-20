@@ -18,7 +18,7 @@ import { requireApiKey } from '../../lib/api-auth';
 import { withAccessRequest } from '../../lib/organization-access';
 import { resolvePersonalSite } from '../../lib/personal-site-access';
 import { personalToolAccess } from '../../lib/personal-tool-access';
-import { changesOutsideLimit, contentLimitPublication } from '../../lib/publishing/content-limit';
+import { assertRequestedContentLimit, changesOutsideLimit, contentLimitPublication } from '../../lib/publishing/content-limit';
 import { canPublishSite } from '../../lib/site-authority';
 import { acceptSiteInvite, createSiteInvite, siteInviteToken, updateSiteMember } from '../../lib/site-members';
 import { POST as v1Create } from '../../pages/api/v1/sites/[siteId]/pages/index';
@@ -214,6 +214,18 @@ describe('publishing', () => {
     expect(await v1(v1Deploy as Handler, '/deploy', { method: 'POST', body: {} })).toMatchObject({ status: 409, body: { code: 'publishing_setup_required' } });
     expect(await v1(v1Deploy as Handler, '/deploy', { method: 'POST', body: { retry_upload_job_id: 'job' } })).toMatchObject({ status: 403 });
     expect(await getStore().listDocs(paths.deploys(OWNER, SITE))).toEqual([]);
+  });
+
+  it('checks a publication that waited again when it starts, and only a limited one', async () => {
+    const target = { orgId: OWNER, siteId: SITE, versionId: 'main' }, limit = { content_types: ['news'], uploaders: [WRITER.userId] };
+    mocks.compare.mockClear();
+    await assertRequestedContentLimit(null, target);
+    await assertRequestedContentLimit(undefined, target);
+    expect(mocks.compare).not.toHaveBeenCalled();
+    mocks.compare.mockResolvedValueOnce({ impact: { changes: [] }, baseline: {}, current: {} });
+    await assertRequestedContentLimit(limit, target);
+    mocks.compare.mockResolvedValueOnce({ impact: { changes: [change('page', 'about')] }, baseline: { contentTypes, pages: [doc('about', 'page')] }, current: { contentTypes, pages: [doc('about', 'page')] } });
+    await expect(assertRequestedContentLimit(limit, target)).rejects.toMatchObject({ code: 'publication_outside_content_types' });
   });
 
   it('needs the publish capability, and never opens the routes that publish everything', async () => {

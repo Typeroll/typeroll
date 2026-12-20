@@ -1,3 +1,4 @@
+import { logSkipped } from '../runtime/error-log';
 import { randomUUID } from 'node:crypto';
 import { paths, type Extension, type ExtensionInstallation, type ExtensionVersion } from '@typeroll/shared';
 import { getStore } from '../datastore';
@@ -23,7 +24,8 @@ export async function readInstallationGuide(installation: ExtensionInstallation,
     const markdown = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     if (!markdown.trim()) return { status: 'unavailable' };
     return { status: 'available', markdown };
-  } catch {
+  } catch (error) {
+    logSkipped('documentation/readInstallationGuide/getDoc', error);
     return { status: 'unavailable' };
   }
 }

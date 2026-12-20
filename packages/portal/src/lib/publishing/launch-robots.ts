@@ -1,3 +1,4 @@
+import { fallBack, logSkipped } from '../runtime/error-log';
 import { paths } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { resolvePublicationVersion } from './publication-version';
@@ -82,7 +83,7 @@ export const blocksLaunch = (robots: AuthoredRobots) => robots.noindex || robots
 async function realWebsiteHost(orgId: string, siteId: string, config: DomainConfiguration) {
   const host = config.desired.website_host;
   if (!host) return false;
-  const group = await siteHostingGroup(orgId, siteId).catch(() => null);
+  const group = await siteHostingGroup(orgId, siteId).catch(fallBack('launch-robots/realWebsiteHost/siteHostingGroup', null));
   const label = generatedCloudflareNames(orgId, siteId).site_label;
   return !(group?.sites_domain && host.toLowerCase() === `${label}.${group.sites_domain}`.toLowerCase());
 }
@@ -99,7 +100,7 @@ async function publicationRobots(orgId: string, siteId: string, publication: Pub
       : frozen?.robots_blocked === true ? undefined : frozen?.settings?.sitewide_noindex === true;
     const robots = authoredRobots(frozen?.settings ?? {}, authored ?? false);
     return { robots, scripts_head: typeof frozen?.settings?.scripts_head === 'string' ? frozen.settings.scripts_head as string : undefined };
-  } catch { return null; }
+  } catch (error) { logSkipped('launch-robots/publicationRobots/readSnapshot', error); return null; }
 }
 
 /**
@@ -117,9 +118,9 @@ export async function launchRobotsFindings(orgId: string, siteId: string, config
     const robots = authoredRobots(settings);
     if (blocksLaunch(robots)) findings.push({ source: 'site_settings', robots, ...robots.head_noindex ? { scripts_head: String(settings.scripts_head) } : {} });
   }
-  const target = await getStore().getDoc<{ last_publication?: PublicationReference }>(`${paths.site(orgId, siteId)}/publishing_targets/main`).catch(() => null);
+  const target = await getStore().getDoc<{ last_publication?: PublicationReference }>(`${paths.site(orgId, siteId)}/publishing_targets/main`).catch(fallBack('launch-robots/launchRobotsFindings/getDoc', null));
   // A preparation that is already clearing authored noindex replaces the last publication and the candidate.
-  const clearing = (await getStore().listDocs<{ status?: string; clear_authored_noindex?: boolean; source_publication?: { publication_id?: string } }>(paths.deploys(orgId, siteId)).catch(() => []))
+  const clearing = (await getStore().listDocs<{ status?: string; clear_authored_noindex?: boolean; source_publication?: { publication_id?: string } }>(paths.deploys(orgId, siteId)).catch(fallBack('launch-robots/launchRobotsFindings/listDocs', [])))
     .some(job => job.clear_authored_noindex === true && ['queued', 'running'].includes(String(job.status)) && job.source_publication?.publication_id === target?.last_publication?.publication_id);
   if (clearing) return findings;
   const published = await publicationRobots(orgId, siteId, target?.last_publication);
@@ -136,7 +137,7 @@ export async function launchRobotsFindings(orgId: string, siteId: string, config
  * The choice is stored on the preparation job, so the check and the approval honour it.
  */
 export async function hiddenLaunchAccepted(orgId: string, siteId: string, config: DomainConfiguration) {
-  const jobs = await getStore().listDocs<{ id?: string; status?: string; allow_noindex_launch?: boolean; publication_intent?: string }>(paths.deploys(orgId, siteId)).catch(() => []);
+  const jobs = await getStore().listDocs<{ id?: string; status?: string; allow_noindex_launch?: boolean; publication_intent?: string }>(paths.deploys(orgId, siteId)).catch(fallBack('launch-robots/hiddenLaunchAccepted/listDocs', []));
   return jobs.some(job => job.allow_noindex_launch === true && job.publication_intent === 'domain_prepare' &&
     (job.id === config.candidate?.job_id || ['queued', 'running'].includes(String(job.status))));
 }

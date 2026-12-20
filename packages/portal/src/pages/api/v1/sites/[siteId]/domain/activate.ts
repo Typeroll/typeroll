@@ -6,12 +6,12 @@
 // capability with or without the deploy.
 
 import type { APIRoute } from 'astro';
-import { MAIN_VERSION_ID, paths } from '@typeroll/shared';
+import { MAIN_VERSION_ID } from '@typeroll/shared';
 import { requireApiKey, apiResponse, apiError } from '../../../../../../lib/api-auth';
 import { DOMAIN_LAUNCH_REFUSAL, apiPublishRequired } from '../../../../../../lib/site-authority';
 import { activateDomain, DomainServiceError } from '../../../../../../lib/site-domain';
-import { getStore } from '../../../../../../lib/datastore';
-import { getDeployQueue } from '../../../../../../lib/deploy/queue';
+import { requestPublication } from '../../../../../../lib/deploy/request-publication';
+import { logError } from '../../../../../../lib/runtime/error-log';
 
 export const POST: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -33,22 +33,9 @@ export const POST: APIRoute = async ({ request, params }) => {
     let deployJobId: string | undefined;
     if (autoDeploy) {
       try {
-        const store = getStore();
-        deployJobId = await store.addDoc(paths.deploys(ctx.orgId, ctx.siteId), {
-          version_id: MAIN_VERSION_ID,
-          environment: 'production',
-          status: 'queued',
-          started_at: new Date().toISOString(),
-          triggered_by: `api-key:${ctx.keyPrefix}`,
-          source: 'domain-activate',
-        });
-        await getDeployQueue().enqueue({
-          jobId: deployJobId,
-          orgId: ctx.orgId,
-          siteId: ctx.siteId,
-          versionId: MAIN_VERSION_ID,
-          environment: 'production',
-        });
+        deployJobId = (await requestPublication({
+          orgId: ctx.orgId, siteId: ctx.siteId, versionId: MAIN_VERSION_ID, environment: 'production', triggeredBy: `api-key:${ctx.keyPrefix}`, fields: { source: 'domain-activate' },
+        })).job_id;
       } catch (e) {
         return apiResponse(ctx, {
           domain: state,
@@ -63,6 +50,7 @@ export const POST: APIRoute = async ({ request, params }) => {
     });
   } catch (e) {
     if (e instanceof DomainServiceError) return apiError(e.message, e.status);
+    logError('request_error', e);
     return apiError(e instanceof Error ? e.message : String(e), 500);
   }
 };

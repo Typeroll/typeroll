@@ -18,6 +18,7 @@
 // on purpose: the "Check your email" page and its endpoints, /login and the
 // middleware redirect.
 
+import { fallBack, identifyRequest } from './runtime/error-log';
 import type { AstroCookies } from 'astro';
 import { resolveOrganizationSession, clearOrganization } from './organization-session';
 import { readE2ESessionCookie } from './e2e-auth';
@@ -108,6 +109,7 @@ export async function getSessionIdentity(cookies: AstroCookies): Promise<Session
   if (!cookieHeader) return isDevAuthEnabled() ? confirmedIdentity(cookies, DEV_USER) : null;
   const account = await accountSession(cookies, cookieHeader);
   if (!account) return null;
+  identifyRequest({ user_id: account.user.id });
   const session: Session = {
     userId: account.user.id,
     email: account.user.email,
@@ -227,7 +229,7 @@ export async function revokeCurrentSession(cookies: AstroCookies): Promise<Ended
   if (!current) return null;
   const signInProvider = typeof current.session.signInProvider === 'string' ? current.session.signInProvider : null;
   // The ID token is never part of a session answer: read it from the row before the row goes.
-  const oidcIdToken = signInProvider ? await sessionIdToken(auth, current.session.id).catch(() => null) : null;
+  const oidcIdToken = signInProvider ? await sessionIdToken(auth, current.session.id).catch(fallBack('auth/revokeCurrentSession/sessionIdToken', null)) : null;
   await auth.api.signOut({ headers: new Headers({ cookie: cookieHeader }) });
   return { signInProvider, oidcIdToken };
 }

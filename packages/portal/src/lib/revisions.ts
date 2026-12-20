@@ -9,6 +9,7 @@
  * main to see main's history.
  */
 
+import { ignoreError } from './runtime/error-log';
 import { paths } from '@typeroll/shared';
 import type { Menu, Page, Partial as PartialDoc, Revision, RevisionKind, SiteFields } from '@typeroll/shared';
 import { getStore } from './datastore';
@@ -71,7 +72,7 @@ export async function pruneRevisions(args: SnapshotArgs): Promise<void> {
       all.sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''));
       const toDelete = all.slice(CAP);
       for (const r of toDelete) {
-        await store.deleteDoc(`${collPath}/${r.id}`).catch(() => {});
+        await store.deleteDoc(`${collPath}/${r.id}`).catch(ignoreError('revisions/pruneRevisions/deleteDoc'));
       }
     }
   });

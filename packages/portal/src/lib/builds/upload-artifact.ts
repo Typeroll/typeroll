@@ -9,6 +9,7 @@
 // (net/s3-batch.ts). Objects live under the attempt's task prefix, so the
 // seven-day lifecycle of temporary build objects removes anything missed.
 
+import { logSkipped } from '../runtime/error-log';
 import { getStore } from '../datastore';
 import { sha256, type BuildIdentity } from './contract.mjs';
 import { buildStorage } from './storage';
@@ -75,5 +76,5 @@ export async function releaseCompletedUploadArtifact(org: string, key: string, t
     const path = uploadArtifactPointerPath(task.identity);
     const pointer = await store.getDoc<UploadArtifactPointer>(path);
     if (pointer?.key === key) await store.deleteDoc(path);
-  } catch { /* The objects are gone; a stale record only names them. */ }
+  } catch (error) { logSkipped('upload-artifact/releaseCompletedUploadArtifact/getStore', error); /* The objects are gone; a stale record only names them. */ }
 }

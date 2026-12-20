@@ -1,3 +1,4 @@
+import { fallBack, ignoreError } from './runtime/error-log';
 import { pageFooterSpacingWarnings } from './footer-spacing-warnings';
 import type { FooterSpacingWarning } from '@typeroll/shared';
 import { customCssWriteError } from './custom-css-write';
@@ -316,10 +317,10 @@ async function sanitizeSiteHtml(ctx: WcCtx, html: string): Promise<string> {
 export async function discardWorkingCopy(ctx: WcCtx, target: WcTarget, ifUpdatedAt?: string): Promise<boolean> {
   const path = paths.workingCopy(ctx.orgId, ctx.siteId, wcKey(target), ctx.versionId);
   if (ifUpdatedAt) {
-    const current = await getStore().getDoc<WorkingCopy>(path).catch(() => null);
+    const current = await getStore().getDoc<WorkingCopy>(path).catch(fallBack('working-copy/discardWorkingCopy/getDoc', null));
     if (current && current.updated_at !== ifUpdatedAt) return false;
   }
-  await getStore().deleteDoc(path).catch(() => {});
+  await getStore().deleteDoc(path).catch(ignoreError('working-copy/discardWorkingCopy/deleteDoc'));
   return true;
 }
 

@@ -1,3 +1,4 @@
+import { logSkipped } from './runtime/error-log';
 import { getStore, storeBackend, type StoreBackend } from './datastore';
 import { requireCurrentDataSchema } from './data-schema';
 import { serviceRole, type ServiceRole } from './release';
@@ -140,7 +141,8 @@ export async function readinessReport(
   try {
     await probe();
     checks.push({ name: 'datastore', state: 'pass', required: true, detail: 'reachable' });
-  } catch {
+  } catch (error) {
+    logSkipped('readiness/readinessReport/probe', error);
     checks.push({ name: 'datastore', state: 'fail', required: true, detail: 'unreachable' });
   }
   return {

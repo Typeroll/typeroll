@@ -226,6 +226,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta name="apple-mobile-web-app-title" content="Typeroll" />
     <link rel="manifest" href="/site.webmanifest" />
+    <script is:inline src="/error-report.js" data-route={Astro.routePattern} data-site={siteId ?? accessSiteId}></script>
     <script is:inline src="/form-guard.js"></script>
     <link rel="preload" href="/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/fonts/fonts.css" />
@@ -432,6 +433,17 @@ const initials = (session.displayName ?? session.email ?? 'U')
       }
       .app-shared-nav nav a {
         color: inherit;
+      }
+      /* On a phone the page scrolls underneath the status bar, and a bar that
+         scrolls along passes through the clock. One that stays does not, and
+         iOS gives the status bar its colour. The menu bar stays below it
+         (--app-shared-nav-height: script below). */
+      @media (max-width: 960px) {
+        .app-shared-nav {
+          position: sticky;
+          top: 0;
+          z-index: 26;
+        }
       }
 
       .app-shell {
@@ -1174,6 +1186,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
         }
         .app-shell__mobile-bar-toggle {
           display: flex;
+          top: var(--app-shared-nav-height, 0px);
           grid-row: 1;
           min-height: 56px;
           align-self: start;
@@ -1284,6 +1297,14 @@ const initials = (session.displayName ?? session.email ?? 'U')
         viewport.addEventListener('resize', sync);
         viewport.addEventListener('scroll', sync);
         sync();
+      })();
+    </script>
+    <script>
+      // The shared bar draws itself, so its height is measured: the menu bar stays below it on a phone.
+      (() => {
+        const bar = document.querySelector<HTMLElement>('.app-shared-nav');
+        if (!bar) return;
+        new ResizeObserver(() => document.documentElement.style.setProperty('--app-shared-nav-height', `${bar.offsetHeight}px`)).observe(bar);
       })();
     </script>
     <script>

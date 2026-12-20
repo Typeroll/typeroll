@@ -1239,15 +1239,18 @@ immutable media-proof policy; it does not promise a fresh download of every
 remote object on every publication. Current-origin probes, explicit exhaustive
 verification, candidate checks and complete file inventories remain in effect.
 
-Before a publication goes live, the build engine requests published addresses at
-the exact new deployment and compares them with the built files. From Core
+The build engine requests published addresses at the exact new deployment and
+compares them with the built files. Cloudflare serves an ordinary publication to
+visitors as soon as it is uploaded, so this check finishes some seconds after the
+change is visible: it reports a fault, it does not hold the publication back.
+When a domain is prepared, the check finishes before traffic is switched. From Core
 0.3.146 it compares everything only for the first publication and after a change
 of domain, hosting project or Cloudflare account. Other publications compare what
 changed, up to about 100 addresses; when more changed, a sample spread over
 pages, files and removed addresses. The publication marker, the home page,
 `robots.txt`, the sitemap and every address a redirect rule captures are always
-compared, so a redirect that would hide a page stops the publication and names
-the address. Cloudflare stores each uploaded file by its content, and the
+compared, so a redirect that hides a page fails the publication and names the
+address. Cloudflare stores each uploaded file by its content, and the
 publication hands over the complete list, so comparing thousands of files again
 added minutes and no further certainty.
 `metadata_reused` can increase while `reused_files` stays zero when the images

@@ -18,6 +18,7 @@ import type { SiteApps } from '@typeroll/shared';
 import { appDefFor } from '../../../../../lib/apps/registry';
 import { maskAppState } from '../../../../../lib/apps/config';
 import { AppManagementError, incompleteSetupError, saveAppState } from '../../../../../lib/apps/manage';
+import { logError } from '../../../../../lib/runtime/error-log';
 
 export const GET: APIRoute = async ({ cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -79,6 +80,7 @@ export const PUT: APIRoute = async ({ request, cookies, params, locals }) => {
     if (error instanceof AppManagementError) {
       return json({ error: error.message, ...(error.code ? { code: error.code, details: error.details, saved: false } : {}) }, error.status);
     }
+    logError('request_error', error);
     return json({ error: 'Failed to save app config' }, 500);
   }
 };

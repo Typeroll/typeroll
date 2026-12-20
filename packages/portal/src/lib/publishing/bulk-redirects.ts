@@ -1,3 +1,4 @@
+import { fallBack } from '../runtime/error-log';
 import { publicationAddressLabel, SITE_PREVIEW_TARGET } from './site-preview';
 // Exact redirect overflow stays static. Two account-wide lists stage immutable
 // contents, then one owned rule switches them. Build engines never receive
@@ -303,7 +304,7 @@ async function stageBulkRedirects(ctx: BulkRedirectContext, rules: JournalRedire
     if (!list?.id) return;
     const active_state: ActiveListState = { id: digest(JSON.stringify([ctx.account, list.id, list.name, list.modified_on ?? null, hash, rule?.id ?? null, rule?.version ?? null])),
       list_id: String(list.id), list: String(list.name), modified_on: list.modified_on ?? null, hash, rule_id: rule?.id ?? null, rule_version: rule?.version ?? null, recorded_at: Date.now() };
-    await store.compareAndUpdateDoc<State>(stateKey, current => current.lease === lease && current.until > Date.now() && !current.pending, { active_state }).catch(() => null);
+    await store.compareAndUpdateDoc<State>(stateKey, current => current.lease === lease && current.until > Date.now() && !current.pending, { active_state }).catch(fallBack('bulk-redirects/recordActive/compareAndUpdateDoc', null));
   };
   const call: ProviderClient = async (route, options) => {
     if (!await store.compareAndUpdateDoc<State>(stateKey, current => current.lease === lease && current.until > Date.now(), { until: Date.now() + 120000 })) throw new ConnectionError('Bulk Redirect ownership changed.', 409, 'bulk_redirect_conflict');
@@ -577,7 +578,7 @@ async function planBulkRedirectChecks(ctx: BulkRedirectContext, rules: PagesPath
   await Promise.all(hosts.map(async host => {
     let receipt: BulkRedirectReceipt | null = null;
     // A receipt that cannot be read grants no reuse.
-    if (identity && ctx.site) receipt = await store.getDoc<BulkRedirectReceipt>(bulkRedirectReceiptPath(ctx.org, ctx.site, host)).catch(() => null);
+    if (identity && ctx.site) receipt = await store.getDoc<BulkRedirectReceipt>(bulkRedirectReceiptPath(ctx.org, ctx.site, host)).catch(fallBack('bulk-redirects/planBulkRedirectChecks/getDoc', null));
     receipts.set(host, receipt?.format === 1 && receipt.host === host && receipt.active_state === identity && receipt.rules && typeof receipt.rules === 'object' ? receipt : null);
   }));
   const fresh: Plan['checks'] = [], reusable: Plan['checks'] = [];
@@ -645,7 +646,7 @@ async function saveBulkRedirectReceipts(ctx: BulkRedirectContext, plan: Plan, ve
   if (!ctx.site) return;
   const store = getStore();
   // Only a list and rule state that held for the whole check is vouched for; otherwise the next publication checks again.
-  const current = /^[a-f0-9]{32}$/.test(ctx.account) ? (await store.getDoc<State>(statePath(ctx.org, ctx.account)).catch(() => null))?.active_state?.id ?? null : null;
+  const current = /^[a-f0-9]{32}$/.test(ctx.account) ? (await store.getDoc<State>(statePath(ctx.org, ctx.account)).catch(fallBack('bulk-redirects/saveBulkRedirectReceipts/getDoc', null)))?.active_state?.id ?? null : null;
   const identity = current === plan.identity ? plan.identity : null;
   const byHost = new Map<string, Record<string, number>>();
   for (const [host, entries] of plan.reused) byHost.set(host, Object.fromEntries(entries));

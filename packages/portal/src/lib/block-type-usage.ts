@@ -1,3 +1,4 @@
+import { fallBack } from './runtime/error-log';
 import {
   buildCoreBlockRegistry,
   type Block,
@@ -151,8 +152,8 @@ export async function getBlockTypeUsage(
     vstore.pageTemplates(orgId, siteId, versionId) as Promise<PageTemplate[]>,
     vstore.partials(orgId, siteId, versionId) as Promise<PartialDoc[]>,
     vstore.blockTypes(orgId, siteId, versionId),
-    listWorkingCopies(ctx).catch(() => [] as WorkingCopy[]),
-    listBlockTemplates(ctx).catch(() => [] as BlockTemplate[]),
+    listWorkingCopies(ctx).catch(fallBack('block-type-usage/getBlockTypeUsage/listWorkingCopies', [] as WorkingCopy[])),
+    listBlockTemplates(ctx).catch(fallBack('block-type-usage/getBlockTypeUsage/listBlockTemplates', [] as BlockTemplate[])),
   ]);
   const resolve = blockTypeResolver(siteTypes);
   const dependents = dependentBlockTypes(typeId, siteTypes, resolve);

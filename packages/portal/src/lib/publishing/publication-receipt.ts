@@ -124,12 +124,12 @@ function filesCheck(job: ReceiptJob): ReceiptCheck {
   }
   const total = files.pages + files.files;
   const engine = files.candidate_checks;
-  const candidatePart = !candidateVerified ? 'The exact deployment was not verified before it went live.'
-    : engine !== null && files.candidate_sampled ? `Before it went live, the build engine compared ${plural(engine, 'address', 'addresses')} byte for byte at the exact deployment: the home page, the sitemap, every address a redirect rule could hide and a sample of the other new, changed and removed ones.`
-    : engine !== null ? `Before it went live, the build engine compared ${plural(engine, 'new, changed or removed entry', 'new, changed or removed entries')} byte for byte at the exact deployment${engine < total ? `; the other ${plural(Math.max(0, total - engine), 'file')} were unchanged and verified by an earlier publication on the same hosting` : ''}.`
-      : `Before it went live, ${plural(candidate.reduce((sum, item) => sum + item.checked, 0), 'entry', 'entries')} were compared byte for byte at the exact deployment.`;
+  const candidatePart = !candidateVerified ? 'The exact deployment was not verified.'
+    : engine !== null && files.candidate_sampled ? `The build engine compared ${plural(engine, 'address', 'addresses')} byte for byte at the exact deployment: the home page, the sitemap, every address a redirect rule could hide and a sample of the other new, changed and removed ones.`
+    : engine !== null ? `The build engine compared ${plural(engine, 'new, changed or removed entry', 'new, changed or removed entries')} byte for byte at the exact deployment${engine < total ? `; the other ${plural(Math.max(0, total - engine), 'file')} were unchanged and verified by an earlier publication on the same hosting` : ''}.`
+      : `${plural(candidate.reduce((sum, item) => sum + item.checked, 0), 'entry', 'entries')} were compared byte for byte at the exact deployment.`;
   const websiteCheck = publicChecks.find(item => item.origin === website);
-  const publicPart = publicChecks.length ? ` After the switch, ${publicChecks.map(item => `${plural(item.checked, 'file')} at ${item.origin}`).join(' and ')} matched again (always the publication marker and the home page).` : ' No check at the public address was recorded.';
+  const publicPart = publicChecks.length ? ` At the public address, ${publicChecks.map(item => `${plural(item.checked, 'file')} at ${item.origin}`).join(' and ')} matched again (always the publication marker and the home page).` : ' No check at the public address was recorded.';
   return {
     status: !candidateVerified ? 'not_checked' : websiteCheck || !website ? 'passed' : 'partial',
     count: total,

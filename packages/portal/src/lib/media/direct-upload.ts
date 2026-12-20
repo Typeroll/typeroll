@@ -7,6 +7,7 @@
 // an SVG privately until finalize has sanitized it. The v1 upload-url and
 // finalize routes and upload links (upload-links.ts) all come through here.
 
+import { fallBack, ignoreError, logSkipped } from '../runtime/error-log';
 import crypto from 'node:crypto';
 import { canonicalMediaType, paths, unsupportedUploadReason, uploadTooLargeReason, type Media, type Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
@@ -163,10 +164,10 @@ export async function storeMediaBytes(input: Omit<UploadRequest, 'size'> & { byt
     throw new ConnectionError(`The file Typeroll received does not match the sha256 that was sent (received ${sha256}). Send it again.`, 422, 'media_integrity_failed');
   }
   const minted = await mintMediaUpload({ ...input, contentType, size: bytes.byteLength });
-  const put = await fetch(minted.uploadUrl, { method: 'PUT', headers: { 'Content-Type': contentType }, body: bytes as BodyInit }).catch(() => null);
+  const put = await fetch(minted.uploadUrl, { method: 'PUT', headers: { 'Content-Type': contentType }, body: bytes as BodyInit }).catch(fallBack('direct-upload/storeMediaBytes/fetch', null));
   if (!put?.ok) {
     // A retry mints a new record: remove this one so no "Pending" item is left behind.
-    await discardRefusedUpload(input.orgId, input.siteId, minted.mediaId).catch(() => {});
+    await discardRefusedUpload(input.orgId, input.siteId, minted.mediaId).catch(ignoreError('direct-upload/storeMediaBytes/discardRefusedUpload'));
     throw new ConnectionError(put ? `Storage refused the file (${put.status}). Try again.` : 'Storage could not be reached. Try again.', 502, 'media_storage_failed');
   }
   let finalize: unknown;
@@ -216,7 +217,7 @@ async function discardRefusedUpload(orgId: string, siteId: string, mediaId: stri
       const staging = await storageClient(orgId, { provider: 'draft_r2', account_id: process.env.R2_ACCOUNT_ID ?? '', bucket: process.env.R2_PRIVATE_BUCKET ?? '' });
       try { await staging.send(new DeleteObjectCommand({ Bucket: process.env.R2_PRIVATE_BUCKET!, Key: media.svg_staging_key }), { abortSignal: AbortSignal.timeout(20_000) }); }
       finally { staging.destroy(); }
-    } catch { failed.push(media.svg_staging_key); }
+    } catch (error) { logSkipped('direct-upload/discardRefusedUpload/storageClient', error); failed.push(media.svg_staging_key); }
   }
   if (failed.length) console.warn(`[direct-upload] refused upload ${mediaId} of site ${siteId}: record removed, ${failed.length} stored object(s) could not be deleted`);
 }

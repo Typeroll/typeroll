@@ -4,6 +4,7 @@ import { applicationEmailQueues } from './queue-runtime';
 import { EmailQueueError, publicEmailQueue } from './queue';
 import { siteEmailQueuePolicy } from './configuration';
 import { ConnectionError } from '../publishing/connections';
+import { logError } from '../runtime/error-log';
 
 export async function emailQueueApi(request: Request, siteId: string | undefined, queueId?: string) {
   const guard = await requireApiKey(request, siteId);
@@ -28,6 +29,7 @@ export async function emailQueueApi(request: Request, siteId: string | undefined
     return apiResponse(ctx, { queue: publicEmailQueue(q) });
   } catch (error) {
     const known = error instanceof EmailQueueError || error instanceof ConnectionError;
+    logError('email_queue_request_error', error);
     return apiError(known ? error.message : 'The email queue operation could not be confirmed', known ? error.status : 503, ctx);
   }
 }

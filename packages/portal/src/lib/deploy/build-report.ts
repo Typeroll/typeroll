@@ -18,6 +18,7 @@
  * summaries rather than a fan-out read.
  */
 
+import { logSkipped } from '../runtime/error-log';
 import { paths } from '@typeroll/shared';
 import type { DeployCost, DeployJob, Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
@@ -172,7 +173,8 @@ async function collectSiteBuilds(orgId: string, site: Site): Promise<BuildRow[]>
   let jobs: DeployJob[] = [];
   try {
     jobs = await store.listDocs<DeployJob>(paths.deploys(orgId, site.id));
-  } catch {
+  } catch (error) {
+    logSkipped('build-report/collectSiteBuilds/listDocs', error);
     // A site with no deploys yet has no collection. Not an error.
     return [];
   }

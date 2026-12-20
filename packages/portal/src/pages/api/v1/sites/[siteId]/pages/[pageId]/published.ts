@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../../lib/api-auth';
 import { publishedBodyOptions, readPublishedPage } from '../../../../../../../lib/publishing/published-page';
+import { logError } from '../../../../../../../lib/runtime/error-log';
 
 export const GET: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -12,5 +13,5 @@ export const GET: APIRoute = async ({ request, params }) => {
   try {
     const result = await readPublishedPage(orgId, siteId, versionId, params.pageId, options);
     return result ? apiResponse(guard.value, result) : apiError('This page has no readable verified publication', 404);
-  } catch { return apiError('Published content could not be read; draft content was not substituted', 503); }
+  } catch (error) { logError('request_error', error); return apiError('Published content could not be read; draft content was not substituted', 503); }
 };

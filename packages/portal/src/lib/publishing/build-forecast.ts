@@ -1,3 +1,4 @@
+import { logSkipped } from '../runtime/error-log';
 import { getStore } from '../datastore';
 import { renderCachePath, type RenderCachePointer } from '../builds/state';
 import { matchesRenderCacheStorage } from '../builds/storage';
@@ -62,7 +63,8 @@ async function readForecast(orgId: string, siteId: string, versionId: string, im
     if (bytes === 0 || receipt.retained_routes === 0) return result('full', 'not_checked', ['cache_empty'], bytes);
     if (bytes > MAX_RENDER_CACHE_BYTES) return result('full', 'too_large', ['cache_too_large'], bytes);
     return completePublicationBuildForecast(result('automatic', 'not_checked', ['cache_receipt_available', 'route_dependencies_checked_during_build'], bytes), impact);
-  } catch {
+  } catch (error) {
+    logSkipped('build-forecast/readForecast/getDoc', error);
     return result('unknown', 'unavailable', ['cache_check_unavailable']);
   }
 }

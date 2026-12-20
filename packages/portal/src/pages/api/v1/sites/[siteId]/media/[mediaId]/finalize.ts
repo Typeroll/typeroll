@@ -14,6 +14,7 @@ import { requestMediaMigration } from '../../../../../../../lib/publishing/media
 import { finalizeOrganizationMedia } from '../../../../../../../lib/media/svg-media';
 import { connectionFailure } from '../../../../../../../lib/publishing/http';
 import { ConnectionError } from '../../../../../../../lib/publishing/connections';
+import { logError } from '../../../../../../../lib/runtime/error-log';
 
 export const POST: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -52,6 +53,7 @@ export const POST: APIRoute = async ({ request, params }) => {
     if (e instanceof MediaIntegrityError) return apiError(e.message, 422, ctx, { code: e.code });
     // An SVG that cannot be made inert is the caller's to fix — 400.
     if (e instanceof ConnectionError) return connectionFailure(e);
+    logError('request_error', e);
     return apiError(
       `Finalize failed: ${e instanceof Error ? e.message : String(e)}`,
       500,

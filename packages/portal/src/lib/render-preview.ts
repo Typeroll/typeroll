@@ -1,3 +1,4 @@
+import { fallBack, logSkipped } from './runtime/error-log';
 import { previewEmbedHelpScript } from './preview-embed-help';
 import { withPreviewReadCache } from './datastore';
 import { measureRequestStep } from './runtime/request-timing';
@@ -993,7 +994,7 @@ async function resolvePreviewMediaDocument(html: string, orgId: string, siteId: 
   // Images without alt text of their own take the media library's (render version 31), as published.
   if (html.includes(LIBRARY_ALT_MARKER)) {
     const { buildMediaLookup, resolveLibraryAltMarkers } = await import('@typeroll/shared');
-    const media = await getStore().listDocs<import('@typeroll/shared').Media>(paths.media(orgId, siteId)).catch(() => []);
+    const media = await getStore().listDocs<import('@typeroll/shared').Media>(paths.media(orgId, siteId)).catch(fallBack('render-preview/resolvePreviewMediaDocument/listDocs', []));
     html = resolveLibraryAltMarkers(html, buildMediaLookup(media));
   }
   if (/<a\b[^>]*href\s*=\s*["'][^"']*(?:\.(?:pdf|docx?|xlsx|pptx)(?:[?#"'])|\/api\/sites\/[^/]+\/media\/)/i.test(html)) {
@@ -1018,7 +1019,7 @@ async function previewFormSource(orgId: string, siteId: string, blockRegistry: R
     const { resolveAppFormEndpoint } = await import('./apps/form-endpoint');
     type F = import('@typeroll/shared').Form;
     let forms: F[] = [];
-    try { forms = await getStore().listDocs<F>(paths.forms(orgId, siteId)); } catch { forms = []; }
+    try { forms = await getStore().listDocs<F>(paths.forms(orgId, siteId)); } catch (error) { logSkipped('render-preview/previewFormSource/listDocs', error); forms = []; }
     const byId = new Map(forms.map((f) => [f.id, f]));
     const endpoints = new Map<string, Awaited<ReturnType<typeof resolveAppFormEndpoint>> | Error>(await Promise.all(forms.map(async form => {
       try { return [form.id, await resolveAppFormEndpoint(form, { orgId, siteId, portalUrl: (process.env.PORTAL_PUBLIC_URL ?? '').replace(/\/$/, '') })] as const; }

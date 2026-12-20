@@ -1,3 +1,4 @@
+import { logSkipped } from '../runtime/error-log';
 import { randomUUID } from 'node:crypto';
 import { paths, usesCustomerPublishing, type Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
@@ -91,7 +92,7 @@ export async function resumeStoppedPreviousHostVerification(org: string, site: s
   if (job.status !== 'failed' || job.verification_retry || job.failure?.stage !== PREVIOUS_HOSTS_PHASE || !VERIFICATION_RETRY_CODES.includes(job.failure?.code ?? '') ||
     job.serving?.state !== 'live_unverified' || !job.id) return false;
   try { await retryPublicationVerification(org, site, job.id, job.version_id); }
-  catch { return false; }
+  catch (error) { logSkipped('verification-retry/resumeStoppedPreviousHostVerification/retryPublicationVerification', error); return false; }
   console.info(JSON.stringify({ event: 'previous_host_verification_resumed', org_id: org, site_id: site, job_id: job.id }));
   return true;
 }

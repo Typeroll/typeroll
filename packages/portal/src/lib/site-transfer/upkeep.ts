@@ -45,6 +45,7 @@
 // (SITE_TRANSFER_UPKEEP_INTERVAL_HOURS), and whenever either party continues
 // the transfer.
 
+import { fallBack, ignoreError } from '../runtime/error-log';
 import { randomUUID } from 'node:crypto';
 import {
   SITE_TRANSFER_FORWARDING_GRACE_DAYS, SITE_TRANSFER_FORWARDING_RELEASE_MARGIN_DAYS, SITE_TRANSFER_UPKEEP_INTERVAL_HOURS, paths, siteTransferPaths,
@@ -148,9 +149,9 @@ export async function planSourceCleanup(transfer: Pick<SiteTransfer, 'source_sto
   let pagesProject: SiteTransferCleanup['plan']['pages_project'] = null;
   let pagesRecheck: SiteTransferCleanup['plan']['pages_recheck'] = null;
   const hostingGroupId = source.hosting_group_id ?? 'default';
-  const hosting = published ? await store.getDoc<Connection>(connectionPath(ids.fromOrg, 'cloudflare', hostingGroupId)).catch(() => null) : null;
+  const hosting = published ? await store.getDoc<Connection>(connectionPath(ids.fromOrg, 'cloudflare', hostingGroupId)).catch(fallBack('upkeep/planSourceCleanup/getDoc', null)) : null;
   let decision: Awaited<ReturnType<typeof sitePagesProject>> | undefined;
-  if (published) decision = await sitePagesProject(ids.fromOrg, source).catch(() => undefined);
+  if (published) decision = await sitePagesProject(ids.fromOrg, source).catch(ignoreError('upkeep/planSourceCleanup/sitePagesProject'));
   if (published && decision === null && hosting?.cloudflare?.account_id) {
     // Typeroll's record of the projects it created names none for this site.
     items.push(item('pages_project', 'after_target_serves', 'not_applicable', 'Typeroll created no Cloudflare Pages project for the site in this Organization\'s hosting account.', at));
@@ -208,7 +209,7 @@ export async function planSourceCleanup(transfer: Pick<SiteTransfer, 'source_sto
   // What a later live check of the move needs. A site published before domain configurations existed has none: its hosts then come from the site document.
   const fallback = served.size ? { desired: null, active: { website_host: liveHost ?? [...served][0]!, redirect_hosts: [...served].filter(host => host !== (liveHost ?? [...served][0])) }, media_aliases: [] } as unknown as DomainConfiguration : null;
   const releaseConfig = domains ?? fallback;
-  const releaseSnapshot = published && releaseConfig ? await snapshotDomainRelease(ids.fromOrg, ids.fromSite, source, releaseConfig).catch(() => null) : null;
+  const releaseSnapshot = published && releaseConfig ? await snapshotDomainRelease(ids.fromOrg, ids.fromSite, source, releaseConfig).catch(fallBack('upkeep/planSourceCleanup/snapshotDomainRelease', null)) : null;
   return {
     status: 'in_progress',
     items,
@@ -303,7 +304,7 @@ async function servingReleased(run: UpkeepRun): Promise<SiteTransferCleanup['ser
 async function removePagesProject(run: UpkeepRun, entry: SiteTransferCleanupItem): Promise<void> {
   if (!run.cleanup.plan.pages_project && run.cleanup.plan.pages_recheck) {
     // Disconnected at verification: once reconnected, Typeroll's record decides again.
-    const decision = await sitePagesProject(run.ids.fromOrg, { id: run.ids.fromSite, hosting_group_id: run.cleanup.plan.pages_recheck.hosting_group_id } as Site & { id: string }).catch(() => undefined);
+    const decision = await sitePagesProject(run.ids.fromOrg, { id: run.ids.fromSite, hosting_group_id: run.cleanup.plan.pages_recheck.hosting_group_id } as Site & { id: string }).catch(ignoreError('upkeep/removePagesProject/sitePagesProject'));
     if (decision === null) { update(run, entry, 'removed', 'Typeroll\'s record names no Pages project for the site any more.'); return; }
     if (decision?.removable) { run.cleanup.plan.pages_project = decision.target; run.cleanup.plan.pages_recheck = null; }
   }
@@ -406,7 +407,7 @@ async function expireBackup(run: UpkeepRun, entry: SiteTransferCleanupItem): Pro
 
 async function deliverLateHeldPosts(run: UpkeepRun): Promise<void> {
   const { replayHeldFormPosts } = await import('./held-posts');
-  const result = await replayHeldFormPosts(run.transfer.id, { orgId: run.ids.toOrg, siteId: run.ids.toSite }, { now: run.now }).catch(() => null);
+  const result = await replayHeldFormPosts(run.transfer.id, { orgId: run.ids.toOrg, siteId: run.ids.toSite }, { now: run.now }).catch(fallBack('upkeep/deliverLateHeldPosts/replayHeldFormPosts', null));
   if (result && (result.delivered || result.failed)) {
     const counts = run.transfer.held_posts ?? { held: 0, delivered: 0, failed: 0 };
     await getStore().updateDoc(siteTransferPaths.transfer(run.transfer.id), { held_posts: { ...counts, delivered: counts.delivered + result.delivered, failed: counts.failed + result.failed } });
@@ -442,24 +443,24 @@ async function heldPostsLeft(transfer: StoredTransfer, destination: { orgId: str
 async function cancelledUpkeep(transfer: StoredTransfer, now: number, schedule: boolean): Promise<StoredTransfer> {
   const store = getStore();
   const { replayHeldFormPosts } = await import('./held-posts');
-  const replayed = await replayHeldFormPosts(transfer.id, { orgId: transfer.source_org_id, siteId: transfer.source_site_id }, { now }).catch(() => null);
+  const replayed = await replayHeldFormPosts(transfer.id, { orgId: transfer.source_org_id, siteId: transfer.source_site_id }, { now }).catch(fallBack('upkeep/cancelledUpkeep/replayHeldFormPosts', null));
   if (replayed && (replayed.delivered || replayed.failed)) {
     const counts = transfer.held_posts ?? { held: 0, delivered: 0, failed: 0 };
     await store.updateDoc(siteTransferPaths.transfer(transfer.id), { held_posts: { ...counts, delivered: counts.delivered + replayed.delivered, failed: counts.failed + replayed.failed } });
   }
   // Until no post waits, the upkeep comes back soon, whether or not there is a backup.
-  const waiting = replayed?.done ? 0 : await heldPostsLeft(transfer, { orgId: transfer.source_org_id, siteId: transfer.source_site_id }, now).catch(() => 1);
-  if (schedule && waiting) await scheduleSiteTransferUpkeep(transfer, now + SOON).catch(() => {});
+  const waiting = replayed?.done ? 0 : await heldPostsLeft(transfer, { orgId: transfer.source_org_id, siteId: transfer.source_site_id }, now).catch(fallBack('upkeep/cancelledUpkeep/heldPostsLeft', 1));
+  if (schedule && waiting) await scheduleSiteTransferUpkeep(transfer, now + SOON).catch(ignoreError('upkeep/cancelledUpkeep/scheduleSiteTransferUpkeep'));
   const backup = transfer.backup;
   if (!backup || backup.status === 'deleted') return transfer;
   const expiry = Date.parse(backup.expires_at);
   if (expiry > now || storageDeletesHeld()) {
-    if (schedule && !waiting) await scheduleSiteTransferUpkeep(transfer, Math.max(expiry, now + SITE_TRANSFER_UPKEEP_INTERVAL_HOURS * HOUR)).catch(() => {});
+    if (schedule && !waiting) await scheduleSiteTransferUpkeep(transfer, Math.max(expiry, now + SITE_TRANSFER_UPKEEP_INTERVAL_HOURS * HOUR)).catch(ignoreError('upkeep/cancelledUpkeep/scheduleSiteTransferUpkeep'));
     return transfer;
   }
-  const done = await deleteBackupParts(transfer.source_org_id, transfer.id).catch(() => false);
+  const done = await deleteBackupParts(transfer.source_org_id, transfer.id).catch(fallBack('upkeep/cancelledUpkeep/deleteBackupParts', false));
   if (!done) {
-    if (schedule) await scheduleSiteTransferUpkeep(transfer, now + SOON).catch(() => {});
+    if (schedule) await scheduleSiteTransferUpkeep(transfer, now + SOON).catch(ignoreError('upkeep/cancelledUpkeep/scheduleSiteTransferUpkeep'));
     return transfer;
   }
   await store.compareAndUpdateDoc<StoredTransfer>(siteTransferPaths.transfer(transfer.id), current => current.status === 'cancelled',
@@ -581,7 +582,7 @@ export async function runSiteTransferUpkeep(transferId: string, options: { now?:
     const open = run.cleanup.items.some(entry => entry.status !== 'removed' && entry.status !== 'not_applicable');
     const expiry = transfer.backup && transfer.backup.status !== 'deleted' ? Date.parse(transfer.backup.expires_at) : Infinity;
     // Form posts still held (one a request held after the unfreeze, or one whose claim was busy) are delivered soon.
-    const heldLeft = await heldPostsLeft(transfer, { orgId: run.ids.toOrg, siteId: run.ids.toSite }, now).catch(() => 0);
+    const heldLeft = await heldPostsLeft(transfer, { orgId: run.ids.toOrg, siteId: run.ids.toSite }, now).catch(fallBack('upkeep/runSiteTransferUpkeep/heldPostsLeft', 0));
     let next: number | null = !open ? null : Math.min(busy ? now + SOON : now + SITE_TRANSFER_UPKEEP_INTERVAL_HOURS * HOUR, backupItem?.status === 'waiting' && Number.isFinite(expiry) ? Math.max(expiry, now + 60_000) : Infinity);
     if (heldLeft) next = Math.min(next ?? Infinity, now + SOON);
     run.cleanup.updated_at = new Date(now).toISOString();
@@ -616,7 +617,7 @@ export async function runScheduledSiteTransferUpkeep(transferId: string, now = D
   const held = (transfer as StoredTransfer & { upkeep_lease?: { until: number } | null }).upkeep_lease;
   if (held && held.until > now) return held.until + 1000;
   if (transfer.status === 'cancelled') {
-    if (await heldPostsLeft(transfer, { orgId: transfer.source_org_id, siteId: transfer.source_site_id }, now).catch(() => 0)) return now + SOON;
+    if (await heldPostsLeft(transfer, { orgId: transfer.source_org_id, siteId: transfer.source_site_id }, now).catch(fallBack('upkeep/runScheduledSiteTransferUpkeep/heldPostsLeft', 0))) return now + SOON;
     if (!transfer.backup || transfer.backup.status === 'deleted') return null;
     return Math.max(Date.parse(transfer.backup.expires_at), now + (storageDeletesHeld() ? SITE_TRANSFER_UPKEEP_INTERVAL_HOURS * HOUR : 60_000));
   }

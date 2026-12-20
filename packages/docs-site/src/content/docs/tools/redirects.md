@@ -307,6 +307,27 @@ Rename the "services" page to "what-we-do" and set up a redirect from /services.
 
 The AI agent handles both steps automatically when you phrase it this way.
 
+## After a page is removed
+
+When a page is deleted, unpublished or moved without a redirect, Cloudflare can
+keep showing the old copy at its direct address for up to a week. From **Core
+0.3.147**, the publication that removes the page therefore forwards its address
+at once to the nearest published page above it: `/news/summer-camp/` goes to
+`/news/`, or to the home page when there is nothing closer.
+
+- The forward is temporary (302) and ends after 8 days. The address then
+  answers 404.
+- Your own redirect for the address always wins. Add a 301 when the content has
+  a lasting new address.
+- Publishing a page at the address again ends the forward.
+- Typeroll forwards at most the 250 newest removed addresses, and fewer when the
+  site's own redirects leave no room. The publication warns when some are left
+  out.
+- Images and other media files are not covered. See
+  [replace and remove files](../../guides/media-for-editors/#rename-replace-and-remove).
+
+These forwards are not listed among the site's redirects.
+
 ## Redirect limits
 
 Cloudflare Pages allows **2,000 static rules and 100 dynamic rules per Site**.

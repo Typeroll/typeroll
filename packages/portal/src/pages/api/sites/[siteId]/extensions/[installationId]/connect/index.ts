@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { json, requireOwnerPermission, requireSiteAccess } from '../../../../../../../lib/access';
 import { provisionInstallationCredential } from '../../../../../../../lib/extensions/credential-provisioning';
 import { ExtensionRegistryError } from '../../../../../../../lib/extensions/registry';
+import { logError } from '../../../../../../../lib/runtime/error-log';
 
 export const POST: APIRoute = async ({ cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -19,6 +20,7 @@ export const POST: APIRoute = async ({ cookies, params, locals }) => {
     return json({ status: 'connected', ...result });
   } catch (error) {
     if (error instanceof ExtensionRegistryError) return json({ error: error.message }, error.status);
+    logError('request_error', error);
     return json({ error: 'Connecting the Extension failed' }, 500);
   }
 };

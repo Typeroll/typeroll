@@ -10,6 +10,7 @@
 // (Site.kind); without it every site is listed, as before. Each entry
 // carries its `kind`.
 
+import { ignoreError } from '../../../../lib/runtime/error-log';
 import type { APIRoute } from 'astro';
 import type { SiteMemberGrant } from '../../../../lib/site-authority';
 import { requireAnyApiKey, listAllowedSites, apiResponse, apiError } from '../../../../lib/api-auth';
@@ -151,7 +152,7 @@ export const POST: APIRoute = async ({ request }) => {
     if (error instanceof SiteIdTakenError) return apiError(error.message, 409, undefined, { code: error.code });
     return packageApiFailure(error, ctx);
   } finally {
-    if (parsedFrom?.kind === 'package') await parsedFrom.discard?.().catch(() => undefined);
+    if (parsedFrom?.kind === 'package') await parsedFrom.discard?.().catch(ignoreError('api/v1/sites/POST/discard'));
   }
   return apiResponse(
     ctx,

@@ -1,3 +1,4 @@
+import { logSkipped } from '../runtime/error-log';
 import { dependencyCacheKey } from './dependency-cache-key.mjs';
 import { mediaPreparationScope, type MediaPreparationScope } from '../../../../../scripts/fixtures/static-publication/media-preparation.mjs';
 import { DIRECT_RECEIPT, validateDirectReceipt } from './direct-upload.mjs';
@@ -177,7 +178,7 @@ export interface MediaReuseHold { held: boolean; failed_task: string | null; fai
 /** Unreadable state never grants reuse: a full preparation is always correct, only slower. */
 async function mediaReuseHeld(org: string, site: string) {
   try { return (await getStore().getDoc<MediaReuseHold>(mediaReuseHoldPath(org, site)))?.held === true; }
-  catch { return true; }
+  catch (error) { logSkipped('jobs/mediaReuseHeld/getDoc', error); return true; }
 }
 
 /**
@@ -197,7 +198,7 @@ async function mediaPreparationProven(org: string, site: string, scope: MediaPre
   try {
     const proof = await getStore().getDoc<MediaPreparationProof>(mediaPreparationProofPath(org, site));
     return proof?.scope === scope.scope && proof.recipe === scope.recipe && proof.total === scope.total;
-  } catch { return false; }
+  } catch (error) { logSkipped('jobs/mediaPreparationProven/getDoc', error); return false; }
 }
 
 async function recordMediaPreparationProof(org: string, key: string, task: BuildTask) {
@@ -318,7 +319,7 @@ export async function dispatchPendingBuild(org: string, key: string, config: Eng
   try {
     const id = await dispatchCloudflareBuild(client, { account_id: config.account_id, trigger_uuid: config.trigger_uuid, runner_commit: config.runner_commit });
     await store.updateDoc(inputPath, { dispatch_id: id, dispatch_uncertain: false, dispatch_lease_until: now + 120000 });
-  } catch { /* Preserve uncertainty until provider history or a claimed task establishes the outcome. */ }
+  } catch (error) { logSkipped('jobs/dispatchPendingBuild/dispatchCloudflareBuild', error); /* Preserve uncertainty until provider history or a claimed task establishes the outcome. */ }
 }
 
 const heldForAgent = (input: BuildInput | null, now: number) => (input?.agent_hold_until ?? 0) > now;
@@ -392,10 +393,10 @@ export async function prewarmBuildRunner(org: string, config?: EngineConfigurati
     if (!(previous ? await store.compareAndReplaceDoc(path, previous, intent) : await store.createDocIfMissing(path, intent))) return { started: false, reason: 'prewarm_pending' };
     let id: string;
     try { id = await dispatchCloudflareBuild(client, { account_id: engine.account_id, trigger_uuid: engine.trigger_uuid, runner_commit: engine.runner_commit }); }
-    catch { return { started: false, reason: 'dispatch_uncertain' }; }
+    catch (error) { logSkipped('jobs/prewarmBuildRunner/dispatchCloudflareBuild', error); return { started: false, reason: 'dispatch_uncertain' }; }
     await store.compareAndUpdateDoc<BuildRunnerPrewarm>(path, current => current.nonce === intent.nonce && current.status === 'dispatching', { status: 'dispatched', build_uuid: id });
     return { started: true, build_uuid: id };
-  } catch { return { started: false, reason: 'prewarm_failed' }; }
+  } catch (error) { logSkipped('jobs/prewarmBuildRunner/readEngineConfiguration', error); return { started: false, reason: 'prewarm_failed' }; }
 }
 
 /** Consume the organization's fresh prewarm exactly once and make it this step's dispatch, without counting an attempt. */

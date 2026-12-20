@@ -1,3 +1,4 @@
+import { fallBack, logSkipped } from '../runtime/error-log';
 import { createHash, randomBytes } from 'node:crypto';
 import { githubUserGrant, type GithubUserGrant } from './github-user';
 import type { FullSession } from '../access';
@@ -253,7 +254,7 @@ async function failed(session: FullSession, attempt: Attempt, error: unknown): P
     : new GithubFlowError(blockerFromError(error, { retry: 'sign_in', user: attempt.githubUser }), error instanceof ConnectionError ? error.status : 502);
   if (!flow.diagnosis && !flow.unrecorded) {
     try { flow.diagnosis = await recordAttempt(session, attempt, { blockers: [flow.blocker] }); }
-    catch { /* The flow result is still returned; the card falls back to the connection state. */ }
+    catch (error) { logSkipped('github-connection/failed/recordAttempt', error); /* The flow result is still returned; the card falls back to the connection state. */ }
   }
   throw flow;
 }
@@ -411,7 +412,7 @@ export async function evaluateInstallations(input: {
       result.owned.push(installationId);
       try {
         const client = input.installationClient;
-        blockers.push(...await installationConfigurationBlockers(installation, context(), () => requested ??= input.appPermissions().catch(() => null),
+        blockers.push(...await installationConfigurationBlockers(installation, context(), () => requested ??= input.appPermissions().catch(fallBack('github-connection/evaluateInstallations/appPermissions', null)),
           client && dependentRepositoryCheck(input.orgId, input.current, account, installation, () => client(installation))));
         // Any Organization's saved connection holds its account, also one saved before claims existed.
         const holder = await githubAccountHolder(account.id, input.orgId);

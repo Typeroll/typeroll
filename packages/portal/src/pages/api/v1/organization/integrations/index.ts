@@ -8,6 +8,7 @@ import type { APIRoute } from 'astro';
 import { apiError, apiResponse } from '../../../../../lib/api-auth';
 import { checkConnector, ConnectorError, installConnector } from '../../../../../lib/connectors/registry';
 import { requireApiMemberActor } from '../../../../../lib/member-api';
+import { logError } from '../../../../../lib/runtime/error-log';
 
 export const POST: APIRoute = async ({ request }) => {
   const guard = await requireApiMemberActor(request);
@@ -22,6 +23,7 @@ export const POST: APIRoute = async ({ request }) => {
     return apiResponse(ctx, result, 200, { id: result.connector.id });
   } catch (error) {
     if (error instanceof ConnectorError) return apiError(error.message, error.status, ctx);
+    logError('request_error', error);
     return apiError('The tool could not be added', 500, ctx);
   }
 };

@@ -17,6 +17,7 @@
 // own; `applyBlockTypeChange` does the IO through the version chain and
 // snapshots a revision of each page and global block it changes.
 
+import { fallBack } from './runtime/error-log';
 import type { Block, BlockTemplate, BlockType, BlockTypeProblem, FieldDefinition, FieldType, Page, Partial as PartialDoc, PageTemplate, WorkingCopy } from '@typeroll/shared';
 import { vstore } from './version-store';
 import { listWorkingCopies, mergeWorkingCopy } from './working-copy';
@@ -319,8 +320,8 @@ export async function applyBlockTypeChange(
     vstore.pageTemplates(orgId, siteId, versionId) as Promise<PageTemplate[]>,
     vstore.partials(orgId, siteId, versionId) as Promise<PartialDoc[]>,
     vstore.blockTypes(orgId, siteId, versionId),
-    listWorkingCopies(ctx).catch(() => [] as WorkingCopy[]),
-    listBlockTemplates(ctx).catch(() => [] as BlockTemplate[]),
+    listWorkingCopies(ctx).catch(fallBack('block-type-migration/applyBlockTypeChange/listWorkingCopies', [] as WorkingCopy[])),
+    listBlockTemplates(ctx).catch(fallBack('block-type-migration/applyBlockTypeChange/listBlockTemplates', [] as BlockTemplate[])),
   ]);
   const resolve = blockTypeResolver(siteTypes);
   const migrate = (blocks: Block[] | undefined) => migrateTree(blocks ?? [], type.id, type.schema ?? [], plan, resolve);

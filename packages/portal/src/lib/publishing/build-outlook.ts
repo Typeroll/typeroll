@@ -1,3 +1,4 @@
+import { fallBack } from '../runtime/error-log';
 import { publishingReadiness, type PublishingRequirement } from './readiness';
 import { buildEngineRuntime } from '../builds/selection';
 import { readEngineConfiguration } from '../builds/state';
@@ -36,7 +37,7 @@ async function lastRenderMeasurement(orgId: string, siteId: string, versionId: s
 
 /** The publication's build time budget; `pageCount` is the frozen publication's when known. */
 export async function publicationBuildBudget(orgId: string, siteId: string, versionId: string, provider: string | null | undefined, pageCount?: number | null, mediaTotal = 0) {
-  const last = await lastRenderMeasurement(orgId, siteId, versionId).catch(() => null);
+  const last = await lastRenderMeasurement(orgId, siteId, versionId).catch(fallBack('build-outlook/publicationBuildBudget/lastRenderMeasurement', null));
   const pages = Number.isSafeInteger(pageCount) ? pageCount! : last?.routes ?? null;
   // A measurement of a much smaller or partial render is not trusted below the default (renderRate); prepared media still costs every run time before rendering.
   const budget = buildTimeBudget({ provider: provider ?? 'cloudflare', pages, rate: renderRate(last?.rate, { pages }), mediaTotal, preRenderMs: last?.preRenderMs ?? null });
@@ -46,8 +47,8 @@ export async function publicationBuildBudget(orgId: string, siteId: string, vers
 export async function publicationBuildOutlook(orgId: string, siteId: string, versionId: string, { pageCount, contentRead }: { pageCount?: number | null; contentRead?: Promise<boolean> } = {}): Promise<BuildOutlook> {
   const [readiness, engine, media] = await Promise.all([
     publishingReadiness(orgId, siteId, versionId, { contentRead }),
-    buildEngineRuntime(orgId).catch(() => null),
-    mediaPreparationStatus(orgId, siteId).catch(() => null),
+    buildEngineRuntime(orgId).catch(fallBack('build-outlook/publicationBuildOutlook/buildEngineRuntime', null)),
+    mediaPreparationStatus(orgId, siteId).catch(fallBack('build-outlook/publicationBuildOutlook/mediaPreparationStatus', null)),
   ]);
   const notes: BuildOutlookNote[] = [];
   const config = engine ? await readEngineConfiguration(orgId, engine.provider) : null;
@@ -61,7 +62,7 @@ export async function publicationBuildOutlook(orgId: string, siteId: string, ver
   } else if (media?.state === 'failed') {
     notes.push({ code: 'media_preparation_stopped', message: `Background image preparation stopped (${media.error_code ?? 'unknown'}); the publication prepares the remaining images itself, which takes longer.` });
   }
-  const budget = await publicationBuildBudget(orgId, siteId, versionId, engine?.provider, pageCount, media?.total ?? 0).catch(() => null);
+  const budget = await publicationBuildBudget(orgId, siteId, versionId, engine?.provider, pageCount, media?.total ?? 0).catch(fallBack('build-outlook/publicationBuildOutlook/publicationBuildBudget', null));
   if (budget?.fits === false) notes.push({ code: 'render_time_exceeds_run', message: budget.message });
   return { would_fail: !readiness.ready, blockers: readiness.required, notes, build_engine: engine, build_budget: budget };
 }

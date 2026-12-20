@@ -13,6 +13,7 @@
 // the zip carry every cdn_url + variant URL, listed flat in the manifest so
 // a mirror script is a one-liner per file.
 
+import { logSkipped } from './runtime/error-log';
 import JSZip from 'jszip';
 import { DEFAULT_CONTENT_TYPE, MAIN_VERSION_ID, paths, publicContentPage } from '@typeroll/shared';
 import type { Form, Media, Site, SiteApps, SiteVersion } from '@typeroll/shared';
@@ -199,7 +200,8 @@ export async function buildContentExport(
       ...(m.cdn_url ? [m.cdn_url] : []),
       ...(m.variants ?? []).map((v) => v.cdn_url).filter((u): u is string => !!u),
     ]);
-  } catch {
+  } catch (error) {
+    logSkipped('export/buildContentExport/listDocs', error);
     /* media listing is optional */
   }
 

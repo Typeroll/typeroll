@@ -8,7 +8,7 @@
 // Lifecycle docs in docs/domain-lifecycle-plan.md.
 
 import type { APIRoute } from 'astro';
-import { MAIN_VERSION_ID, paths } from '@typeroll/shared';
+import { MAIN_VERSION_ID } from '@typeroll/shared';
 import { requireApiKey, apiResponse, apiError, withApiIdentity } from '../../../../../../lib/api-auth';
 import { json } from '../../../../../../lib/access';
 import { DOMAIN_AUTO_DEPLOY_REFUSAL, DOMAIN_REMOVAL_REFUSAL, apiPublishRequired, apiSiteAuthority, canPublishSite, publishRequiredRefusal } from '../../../../../../lib/site-authority';
@@ -18,8 +18,7 @@ import {
   getDomainState,
   DomainServiceError,
 } from '../../../../../../lib/site-domain';
-import { getStore } from '../../../../../../lib/datastore';
-import { getDeployQueue } from '../../../../../../lib/deploy/queue';
+import { requestPublication } from '../../../../../../lib/deploy/request-publication';
 
 function fail(e: unknown): Response {
   if (e instanceof DomainServiceError) return apiError(e.message, e.status);
@@ -64,22 +63,9 @@ export const POST: APIRoute = async ({ request, params }) => {
     let deployJobId: string | undefined;
     if (body.auto_deploy !== false) {
       try {
-        const store = getStore();
-        deployJobId = await store.addDoc(paths.deploys(ctx.orgId, ctx.siteId), {
-          version_id: MAIN_VERSION_ID,
-          environment: 'production',
-          status: 'queued',
-          started_at: new Date().toISOString(),
-          triggered_by: `api-key:${ctx.keyPrefix}`,
-          source: 'domain-declare',
-        });
-        await getDeployQueue().enqueue({
-          jobId: deployJobId,
-          orgId: ctx.orgId,
-          siteId: ctx.siteId,
-          versionId: MAIN_VERSION_ID,
-          environment: 'production',
-        });
+        deployJobId = (await requestPublication({
+          orgId: ctx.orgId, siteId: ctx.siteId, versionId: MAIN_VERSION_ID, environment: 'production', triggeredBy: `api-key:${ctx.keyPrefix}`, fields: { source: 'domain-declare' },
+        })).job_id;
       } catch (error) {
         return apiResponse(ctx, {
           domain: state,

@@ -17,6 +17,7 @@ import { mapPublicationParts } from './parallel';
 import { createProviderClient, ProviderError, type ProviderClient } from './providers.mjs';
 import { withoutRedirects } from '../net/no-redirect.mjs';
 import { CLOUDFLARE_REFRESH_LEASE_MS, cloudflareRefreshAttempt, persistCloudflareRefresh, releaseCloudflareRefresh, safeCloudflareOAuthError, type CloudflareRefreshAttempt } from './cloudflare-refresh';
+import { ignoreError, logError, logSkipped } from '../runtime/error-log';
 
 export { CLOUDFLARE_BUILD_SCOPES, CLOUDFLARE_CALLBACK, CLOUDFLARE_MEDIA_SCOPES, CLOUDFLARE_OPTIONAL_DNS_SCOPES, CLOUDFLARE_SCOPES, cloudflareOAuthConfiguration, cloudflareSetup, CloudflareFlowError };
 export const CLOUDFLARE_COOKIE = 'typeroll_publishing_cloudflare';
@@ -109,7 +110,7 @@ async function exchange(parameters: Record<string, string>, fetchImpl: typeof fe
     // A client registered for client_secret_post rejects HTTP Basic as invalid_client before it reads the code or
     // refresh token, so the same request can be sent once with the credentials in the body.
     if (response.status === 401 && data?.error === 'invalid_client') { response = await send('post'); data = await read(response); }
-  } catch { return fail('provider_unavailable', {}, 502); }
+  } catch (error) { logError('cloudflare_connect_failed', error); return fail('provider_unavailable', {}, 502); }
   if (!response.ok) {
     const error = typeof data?.error === 'string' ? data.error : '';
     if (error === 'invalid_grant') return fail(refreshing ? 'authorization_revoked' : 'state_expired', {}, 409, true, response, error);
@@ -263,7 +264,7 @@ async function failed(session: Actor, attempt: Attempt, error: unknown, rechecke
       const inRow = Boolean(row) || (ACCOUNT_REASONS.includes(blocker.code) && Boolean(blocker.account));
       flowError.diagnosis = await recordAttempt(session, attempt, { blockers: inRow ? [] : [blocker],
         choose: Boolean(expiry), ...(expiry ? { selectionExpiresAt: expiry } : {}), recheckedAt });
-    } catch { /* The flow result is still returned; the card falls back to the connection state. */ }
+    } catch (error) { logSkipped('cloudflare-oauth/failed/keepsConsent', error); /* The flow result is still returned; the card falls back to the connection state. */ }
   }
   throw flowError;
 }
@@ -530,7 +531,7 @@ async function saveAccount(session: Actor, accountId: string, tokens: Cloudflare
         ...(previous.access_key_id && previous.secret_access_key ? { access_key_id: previous.access_key_id, secret_access_key: previous.secret_access_key } : {}) }, groupId) }, groupId);
   } catch (error) {
     // A connection that was not saved must not keep a membership this attempt added.
-    if (joined.added) await leaveCloudflareAccount(session.orgId, accountId, groupId).catch(() => undefined);
+    if (joined.added) await leaveCloudflareAccount(session.orgId, accountId, groupId).catch(ignoreError('cloudflare-oauth/saveAccount/leaveCloudflareAccount'));
     throw error;
   }
 }
@@ -578,7 +579,7 @@ export async function recheckCloudflareDiagnosis(actor: Actor, groupId: string, 
     }
     await evaluateConsent(actor, attempt, tokens, connection, fetchImpl, { automatic: false, recheckedAt: now });
   } catch (error) {
-    try { await failed(actor, attempt, error, now); } catch { /* Recorded; the current diagnosis below carries it. */ }
+    try { await failed(actor, attempt, error, now); } catch (error) { logSkipped('cloudflare-oauth/recheckCloudflareDiagnosis/failed', error); /* Recorded; the current diagnosis below carries it. */ }
   }
   return currentCloudflareDiagnosis(actor.orgId, groupId, viewer);
 }

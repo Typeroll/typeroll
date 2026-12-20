@@ -8,6 +8,7 @@ import { ExtensionRegistryError, installExtension } from '../../../../../lib/ext
 import { getStore } from '../../../../../lib/datastore';
 import { resolveExtensionVersion } from '../../../../../lib/extensions/resolution';
 import { apiSiteAuthority, granterCapabilities } from '../../../../../lib/site-authority';
+import { logError } from '../../../../../lib/runtime/error-log';
 
 function canAdmin(permission: string): boolean {
   return permission === 'admin';
@@ -67,6 +68,7 @@ export const POST: APIRoute = async ({ request, params }) => {
     return withApiIdentity(guard.value, json({ installation: { ...installation, private_config: undefined, secret_config_enc: undefined } }, 201));
   } catch (error) {
     if (error instanceof ExtensionRegistryError) return withApiIdentity(guard.value, json({ error: error.message, ...(error.code ? { code: error.code } : {}), ...error.details }, error.status));
+    logError('request_error', error);
     return withApiIdentity(guard.value, json({ error: 'Failed to install Extension' }, 500));
   }
 };

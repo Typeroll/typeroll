@@ -14,6 +14,7 @@
 // was read, in the same write, so two owners demoting each other at the same
 // moment cannot leave the organization without one.
 
+import { ignoreError } from './runtime/error-log';
 import {
   ORGANIZATION_ROLES, isOrganizationRole, paths, roleCanManageOrganization,
   type Member, type MemberRole,
@@ -142,7 +143,7 @@ export async function removeMember(orgId: string, actor: MemberActor, memberId: 
   }
   await store.deleteDoc(memberPath(orgId, memberId));
   // The index only discovers organizations; membership was the member document.
-  await store.deleteDoc(organizationIndex(memberId, orgId)).catch(() => {});
+  await store.deleteDoc(organizationIndex(memberId, orgId)).catch(ignoreError('members/removeMember/deleteDoc'));
   // Preview links, API keys and invites the member created for others stay
   // valid: they belong to the organization, not to the person who made them.
   return { removed: true, id: memberId };

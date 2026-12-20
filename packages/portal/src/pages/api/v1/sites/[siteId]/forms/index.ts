@@ -1,3 +1,4 @@
+import { logSkipped } from '../../../../../../lib/runtime/error-log';
 import { resolveAppFormEndpoint, installedFormEmbedInfo, validInstallationFormTarget } from '../../../../../../lib/apps/form-endpoint';
 // GET  /api/v1/sites/{siteId}/forms      list forms (full shape)
 // POST /api/v1/sites/{siteId}/forms      create a new form
@@ -80,7 +81,7 @@ export const POST: APIRoute = async ({ request, params }) => {
     if (!validInstallationFormTarget(body.target)) return apiError('Invalid form target');
     if (ctx.extensionIdentity && body.target.installation_id !== ctx.extensionIdentity.installationId) return apiError('A provider may bind only its own forms', 403);
     try { await resolveAppFormEndpoint({ target: body.target }, { orgId: ctx.orgId, siteId: ctx.siteId, portalUrl: extensionIssuer() }); }
-    catch { return apiError('The target must be a declared endpoint on an enabled installation'); }
+    catch (error) { logSkipped('api/v1/sites/[siteId]/forms/POST/resolveAppFormEndpoint', error); return apiError('The target must be a declared endpoint on an enabled installation'); }
   }
   const redirect = body.success_redirect_url ? safeFormRedirectUrl(body.success_redirect_url) : '';
   if (body.success_redirect_url && !redirect) return apiError('success_redirect_url must be an http(s) URL or a path starting with /');

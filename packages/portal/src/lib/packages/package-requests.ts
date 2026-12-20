@@ -8,6 +8,7 @@
 // package_too_large by its Content-Length, or as soon as more bytes arrive
 // than it may have.
 
+import { ignoreError } from '../runtime/error-log';
 import { PACKAGE_LIMITS, type SharePermission } from '@typeroll/shared';
 import { ConnectionError } from '../publishing/connections';
 import { FontLibraryError } from '../fonts/font-library';
@@ -55,7 +56,7 @@ const staged = (file: StagedPackage): ReceivedPackage => ({ source: file.source,
 
 /** Remove the packages a request received. Never throws. */
 export async function discardPackages(...packages: Array<ReceivedPackage | null | undefined>): Promise<void> {
-  for (const received of packages) await received?.discard().catch(() => undefined);
+  for (const received of packages) await received?.discard().catch(ignoreError('package-requests/discardPackages/discard'));
 }
 
 /**
@@ -143,7 +144,7 @@ export async function packageMultipart(request: Request, staging: PackageStaging
     return { fields, package: file ? staged(file) : null };
   } catch (error) {
     await (writer as PackageUploadWriter | null)?.abort().catch(() => undefined);
-    await (file as StagedPackage | null)?.discard().catch(() => undefined);
+    await (file as StagedPackage | null)?.discard().catch(ignoreError('package-requests/packageMultipart/discard'));
     if (error instanceof PackageError) throw error;
     if (size > maxBody) throw packageFileTooLarge();
     if (error instanceof MultipartError || error instanceof TypeError) throw invalid();

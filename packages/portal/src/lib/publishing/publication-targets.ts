@@ -6,6 +6,7 @@
 // release. Every deploy entry point reports these targets, and a real deploy
 // of a cut-over site requires an explicit acknowledgement naming them.
 
+import { fallBack } from '../runtime/error-log';
 import { MAIN_VERSION_ID, paths } from '@typeroll/shared';
 import type { DeployEnvironment, Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
@@ -51,7 +52,7 @@ export async function publicationTargets(orgId: string, siteId: string, versionI
     // One live site per hosted site: only main publishes, to the serving host.
     // It is production once launched (indexable), on the primary custom
     // hostname or, without one, on the platform address.
-    const state = await hostedDomains(orgId, siteId).catch(() => null);
+    const state = await hostedDomains(orgId, siteId).catch(fallBack('publication-targets/publicationTargets/hostedDomains', null));
     const serving = hostedServingHost(state);
     if (!main || environment === 'staging' || !serving) return result([], [], false);
     const platform = state?.platform_host ? url(state.platform_host) : null;
@@ -62,8 +63,8 @@ export async function publicationTargets(orgId: string, siteId: string, versionI
   // The site's Hosting Group (from the site document just read) and its domain configuration are
   // independent: read them together. Only main publications need the domains.
   const [group, domains] = await Promise.all([
-    getHostingGroup(orgId, site.hosting_group_id ?? 'default').catch(() => null),
-    main ? getSiteDomains(orgId, siteId).catch(() => null) : null,
+    getHostingGroup(orgId, site.hosting_group_id ?? 'default').catch(fallBack('publication-targets/publicationTargets/getHostingGroup', null)),
+    main ? getSiteDomains(orgId, siteId).catch(fallBack('publication-targets/publicationTargets/getSiteDomains', null)) : null,
   ]);
   const temporaryHost = group?.sites_domain ? `${publicationAddressLabel(label, versionId)}.${group.sites_domain}` : null;
   const temporary = temporaryHost ? url(temporaryHost) : null;

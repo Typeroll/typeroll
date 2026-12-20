@@ -1,3 +1,4 @@
+import { logSkipped } from '../runtime/error-log';
 import { readPreviousHosts } from './previous-hosts';
 import { retainedSourceProjects } from './hosting-migration-guard';
 import { refreshServingAlarm } from './serving-check';
@@ -68,7 +69,7 @@ export async function checkPublicationHosts(hosts: PublicationHosts, dnsMode: Do
       try {
         const zone = await findZone(source.provider, source.accountId, host);
         if (zone) { found = { zone, source }; break; }
-      } catch { unavailable = true; }
+      } catch (error) { logSkipped('host-checks/checkPublicationHosts/findZone', error); unavailable = true; }
     }
     const zone = found ? { name: found.zone.name, status: found.zone.status, account: found.source.account, name_servers: found.zone.name_servers ?? [] } : null;
     const kind: HostCheck['kind'] = zone ? (zone.name === host ? 'apex' : 'subdomain') : classifyHostname(host).kind === 'apex' ? 'apex' : 'subdomain';
@@ -169,7 +170,7 @@ export async function siteZoneSources(orgId: string, siteId: string): Promise<Zo
     try {
       sources.push({ account: id === group.id ? 'hosting' : 'organization', accountId: connection.cloudflare.account_id,
         provider: await cloudflareClient(orgId, fetch, undefined, id) });
-    } catch { /* An expired grant must not hide the saved settings; checks report "unavailable". */ }
+    } catch (error) { logSkipped('host-checks/siteZoneSources/push', error); /* An expired grant must not hide the saved settings; checks report "unavailable". */ }
   }
   return sources;
 }

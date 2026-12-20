@@ -40,6 +40,14 @@ describe('page paths', () => {
 });
 
 describe('summarizePublishedFiles', () => {
+  it('counts a removed page whose address a redirect answers, and lists it as removed', () => {
+    const forwarded = current.filter(check => check.route !== '/old-page/');
+    expect(summarizePublishedFiles(forwarded, previous).changed_pages).toEqual(summarizePublishedFiles(current, previous).changed_pages);
+    expect(summarizePublishedFiles(forwarded, previous).published_files.removed).toBe(2);
+    expect(publishedFilesPage(forwarded, previous, { kind: 'removed' }).files.map(file => file.path)).toEqual(['/media/gone.webp', '/old-page/']);
+    expect(publishedFilesPage(forwarded, null).files.some(file => file.path === '/old-page/')).toBe(false);
+  });
+
   it('counts the files and marks the pages added, changed and removed since the previous publication', () => {
     const { published_files, changed_pages } = summarizePublishedFiles(current, previous, { previousPublicationId: 'pub-1', redirectRules: 3, candidateChecks: 6, publicProbes: 4, now: '2026-12-16T10:00:00.000Z' });
     expect(published_files).toEqual({ format: 1, recorded_at: '2026-12-16T10:00:00.000Z', pages: 3, files: 3, bytes: 100 + 210 + 70 + 4000 + 800 + 61, file_redirects: 1, redirect_rules: 3, removed: 2,
