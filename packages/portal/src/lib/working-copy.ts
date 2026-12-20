@@ -27,12 +27,13 @@ import { pageContentType, routePageExcerpt, validatePageFields, validatePagePres
 // fields the copy carries — same last-write-wins we already accept between
 // two humans; the editors surface the unsaved state so it's visible.
 
-import { paths, type Media, type Page, type Partial as PartialDoc, type WorkingCopy, type WorkingCopyKind } from '@typeroll/shared';
+import { paths, type Page, type Partial as PartialDoc, type WorkingCopy, type WorkingCopyKind } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { clearedUndefinedFields, vstore } from './version-store';
 import { snapshotRevision, revisionEffect, pruneRevisions } from './revisions';
 import { assertStructureChange, structureLockApplies, StructureLockedError } from './structure-lock';
 import { sanitizeBody } from './sanitize';
+import { mediaSummaries } from './media/media-list';
 import { mediaReferenceIssue } from './media/write-readiness';
 import { resolveContentMedia } from './media/media-field-writes';
 import { privateMediaReferences } from './media/readiness';
@@ -463,7 +464,7 @@ export async function commitWorkingCopy(
     }
     let warnings: string[] = [];
     if (typeof update.html_content === 'string' && update.html_content) {
-      const media = await store.listDocs<Media>(paths.media(ctx.orgId, ctx.siteId));
+      const media = await mediaSummaries(ctx.orgId, ctx.siteId);
       const settings = await vstore.settings(ctx.orgId, ctx.siteId, ctx.versionId);
       const defaultSizes =
         (update.image_sizes_default as string | undefined) ||

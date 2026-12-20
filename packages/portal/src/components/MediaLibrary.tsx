@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Media } from '@typeroll/shared';
 import { mediaReadiness } from '../lib/media/readiness';
 import { filterMedia, mediaKind, MediaKindFilter, MediaThumb, mediaThumbStyles, type MediaFilter } from './MediaThumb';
@@ -10,7 +10,7 @@ import { openMediaDetail } from '../lib/media/media-detail-dialog';
 import { openDeletedFiles } from '../lib/media/deleted-files-dialog';
 import { heicWarning } from '../lib/media/image-content';
 import { prepareImageUpload } from '../lib/media/heic-conversion';
-import { libraryFiles, mediaCountLabel, preparationSummary, type PreparationStatus } from '../lib/media/library-status';
+import { libraryFiles, mediaCountLabel, mediaCounts, preparationSummary, withCounted, type MediaCounts, type PreparationStatus } from '../lib/media/library-status';
 
 interface UploadState {
   id: string;
@@ -29,7 +29,12 @@ interface UploadState {
 
 interface Props {
   siteId: string;
+  /** The library's newest files; all of them without `initialCursor`. */
   initialItems: Media[];
+  /** Where the next files start (GET media/search), when there are more than `initialItems`. */
+  initialCursor?: string | null;
+  /** What the whole library holds. Counted from `initialItems` when left out. */
+  initialCounts?: MediaCounts;
   /** When true, clicking an item copies its URL to the clipboard. */
   selectable?: boolean;
   /** Called when an item is selected (used by MediaPicker). */
@@ -39,8 +44,10 @@ interface Props {
 }
 
 const MAX_CONCURRENT_UPLOADS = 4;
+/** A pause in typing before the library is searched. */
+const SEARCH_DELAY = 250;
 
-export default function MediaLibrary({ siteId, initialItems, selectable, onSelect, canPublishFiles = false }: Props) {
+export default function MediaLibrary({ siteId, initialItems, initialCursor = null, initialCounts, selectable, onSelect, canPublishFiles = false }: Props) {
   const [items, setItems] = useState<Media[]>(initialItems);
   const [uploads, setUploads] = useState<UploadState[]>([]);
   const [dragOver, setDragOver] = useState(false);
@@ -54,7 +61,16 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
   // A file shown as another one was removed with a replacement; it is only the forwarding entry.
   const files = libraryFiles(items);
   const shown = filterMedia(files, filter, query);
-  const demoCount = items.filter((m) => m.demo).length;
+  const [counts, setCounts] = useState<MediaCounts>(() => initialCounts ?? mediaCounts(files));
+  const demoCount = counts.demo;
+  const [cursor, setCursor] = useState(initialCursor);
+  const [listing, setListing] = useState<'idle' | 'loading' | 'failed'>('idle');
+  // With the whole library here the browser filters it; otherwise the server searches and gives a page at a time.
+  const whole = useRef(initialCursor === null);
+  const request = useRef(0);
+  // Changes made here, which an answer that was already on its way does not know about.
+  const addedIds = useRef(new Set<string>()), removedIds = useRef(new Set<string>());
+  const more = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const queuedUploads = useRef<Array<{ id: string; file: File; siteId: string }>>([]);
   const activeUploads = useRef(0);
@@ -63,9 +79,66 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
   // The page header counts the files too (media.astro); keep it in step with uploads and deletions.
   useEffect(() => {
     for (const count of document.querySelectorAll<HTMLElement>('[data-media-count]')) {
-      if (count.dataset.mediaCount === siteId) count.textContent = mediaCountLabel(files.length);
+      if (count.dataset.mediaCount === siteId) count.textContent = mediaCountLabel(counts.total);
     }
-  }, [siteId, files.length]);
+  }, [siteId, counts.total]);
+
+  const add = (item: Media) => {
+    if (!addedIds.current.has(item.id) && !items.some((m) => m.id === item.id)) setCounts((cur) => withCounted(cur, item, 1));
+    addedIds.current.add(item.id);
+    setItems((cur) => [item, ...cur.filter((m) => m.id !== item.id)]);
+  };
+  const remove = (item: Media) => {
+    if (!removedIds.current.has(item.id)) setCounts((cur) => withCounted(cur, item, -1));
+    removedIds.current.add(item.id);
+    setItems((cur) => cur.filter((m) => m.id !== item.id));
+  };
+
+  /** The first page of what is asked for, or the page after `after`. */
+  const load = useCallback(async (after: string | null) => {
+    const mine = ++request.current;
+    setListing('loading');
+    const params = new URLSearchParams();
+    if (query.trim()) params.set('q', query.trim());
+    if (filter !== 'all') params.set('type', filter);
+    if (after) params.set('cursor', after);
+    try {
+      const response = await fetch(`/api/sites/${encodeURIComponent(siteId)}/media/search${params.size ? `?${params}` : ''}`);
+      if (!response.ok) throw Error(String(response.status));
+      const page = await response.json() as { media: Media[]; next_cursor: string | null };
+      if (mine !== request.current) return;
+      const found = page.media.filter((item) => !removedIds.current.has(item.id));
+      setItems((cur) => {
+        // A file changed or added here is newer than the answer.
+        const kept = after ? cur : cur.filter((item) => addedIds.current.has(item.id));
+        const have = new Set(kept.map((item) => item.id));
+        return [...kept, ...found.filter((item) => !have.has(item.id))];
+      });
+      setCursor(page.next_cursor);
+      if (!params.has('q') && !params.has('type') && !page.next_cursor) whole.current = true;
+      setListing('idle');
+    } catch { if (mine === request.current) setListing('failed'); }
+  }, [siteId, filter, query]);
+
+  // Another filter or search asks the server, unless the whole library is already here.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!opened.current) { opened.current = true; return; }
+    if (whole.current) return;
+    request.current++;
+    setListing('loading'); setCursor(null);
+    const timer = setTimeout(() => void load(null), SEARCH_DELAY);
+    return () => clearTimeout(timer);
+  }, [filter, query, load]);
+
+  // The next files load as the end of the list comes near; the button does the same.
+  useEffect(() => {
+    const button = more.current;
+    if (!button || !cursor || listing !== 'idle' || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) void load(cursor); }, { rootMargin: '600px' });
+    observer.observe(button);
+    return () => observer.disconnect();
+  }, [cursor, listing, load]);
 
   // A file's details open over the library; a variant made there opens next.
   async function openDetails(start: Media) {
@@ -76,9 +149,9 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
       const current: Media = item;
       item = null;
       if (outcome.action === 'closed' || outcome.action === 'chosen') setItems((cur) => cur.map((m) => (m.id === outcome.item.id ? outcome.item : m)));
-      else if (outcome.action === 'created') { setItems((cur) => [outcome.item, ...cur.filter((m) => m.id !== outcome.item.id)]); item = outcome.item; }
+      else if (outcome.action === 'created') { add(outcome.item); item = outcome.item; }
       else {
-        setItems((cur) => cur.filter((m) => m.id !== current.id));
+        remove(current);
         setDeleted(outcome.action === 'deleted' && outcome.warnings.length ? { filename: current.filename, warnings: outcome.warnings } : null);
       }
     }
@@ -167,7 +240,7 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
 
   async function uploadDescribed(file: File) {
     const uploaded = await openMediaUpload({ siteId, file, title: 'Upload to the media library' });
-    if (uploaded) { setItems((cur) => [uploaded, ...cur.filter(item => item.id !== uploaded.id)]); refreshPreparation.current(); }
+    if (uploaded) { add(uploaded); refreshPreparation.current(); }
   }
 
   function drainUploads() {
@@ -200,7 +273,7 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
 
   /** `keepFor`: how long a finished row stays (longer when it says something, such as a conversion). */
   function completeUpload(id: string, uploaded: Media, keepFor = 1200) {
-    setItems((cur) => [uploaded, ...cur.filter(item => item.id !== uploaded.id)]);
+    add(uploaded);
     // A HEIC picture is kept, but its row stays with the warning until it is dismissed.
     const warning = heicWarning(uploaded) ?? undefined;
     setUploads((u) => u.map((x) => x.id === id ? { ...x, phase: 'complete', progress: 100, cdnUrl: uploaded.cdn_url, error: undefined, retryable: false, warning } : x));
@@ -331,7 +404,7 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
         </div>
       )}
 
-      {files.length === 0 ? (
+      {counts.total === 0 ? (
         <div className="card" style={{ textAlign: 'center', padding: '3rem 2rem' }}>
           <div style={{ fontSize: 36 }}>🖼️</div>
           <p className="muted" style={{ marginTop: '0.75rem' }}>No media yet. Drop files anywhere or click upload.</p>
@@ -344,10 +417,10 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
           </p>
         )}
         <div className="media__filters">
-          <MediaKindFilter items={files} value={filter} onChange={setFilter} />
+          <MediaKindFilter counts={counts} value={filter} onChange={setFilter} />
           <input type="search" className="media__search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search by name or description" aria-label="Search the media library" />
         </div>
-        {shown.length === 0 && <p className="muted">Nothing matches. Clear the search or choose another type.</p>}
+        {shown.length === 0 && listing === 'idle' && !cursor && <p className="muted">Nothing matches. Clear the search or choose another type.</p>}
         <div className="media__grid">
           {shown.map((m) => (
             <div key={m.id} className="media__item">
@@ -376,10 +449,16 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
             </div>
           ))}
         </div>
+        <div className="media__more" role="status">
+          {listing === 'loading' && <span className="muted">Loading files…</span>}
+          {listing === 'failed' && <>The files could not be loaded. <button type="button" className="btn btn--secondary btn--sm" onClick={() => void load(cursor)}>Try again</button></>}
+          {listing === 'idle' && cursor && <button ref={more} type="button" className="btn btn--secondary" onClick={() => void load(cursor)}>Show more files</button>}
+        </div>
         </>
       )}
 
       <style>{`${styles}
+.media__more { display:flex; gap:.75rem; align-items:center; justify-content:center; min-height:2.5rem; margin-top:1rem; }
 .media__filters { display:flex; flex-wrap:wrap; gap:.75rem; align-items:center; margin-bottom:1rem; }
 .media__demo { display:inline-block; margin-top:3px; padding:0 .4rem; border-radius:999px; border:1px solid color-mix(in srgb, var(--color-accent) 50%, var(--color-border)); color:var(--color-accent); font-size:.7rem; font-weight:600; line-height:1.6; }
 .media__demo-notice { margin:0 0 1rem; font-size:.9rem; }

@@ -5,7 +5,6 @@ import type { APIRoute } from 'astro';
 import { requireSiteAccess, json, requirePermission } from '../../../../../lib/access';
 import { vstore } from '../../../../../lib/version-store';
 import { snapshotRevision } from '../../../../../lib/revisions';
-import { getStore } from '../../../../../lib/datastore';
 import { buildMediaLookup, transformBodyForSeo, lintBodyForSeo } from '../../../../../lib/seo-transform';
 import { sanitizeBody } from '../../../../../lib/sanitize';
 import {
@@ -13,9 +12,9 @@ import {
   removeAutoRedirectsTargeting,
   retireRedirectsShadowingUrl,
 } from '../../../../../lib/redirect-hygiene';
-import { paths } from '@typeroll/shared';
 import { structureLockRefusal } from '../../../../../lib/structure-lock';
-import type { Media, Page } from '@typeroll/shared';
+import type { Page } from '@typeroll/shared';
+import { mediaSummaries } from '../../../../../lib/media/media-list';
 import { mediaReferenceIssue } from '../../../../../lib/media/write-readiness';
 import { resolveContentMedia } from '../../../../../lib/media/media-field-writes';
 import { siteBlockRegistry } from '../../../../../lib/block-write-warnings';
@@ -110,7 +109,7 @@ export const PUT: APIRoute = async ({ request, cookies, params, locals }) => {
   // when CF_IMAGE_ORIGIN is set. Idempotent.
   let warnings: string[] = [];
   if (typeof update.html_content === 'string' && update.html_content) {
-    const media = await getStore().listDocs<Media>(paths.media(owner_org_id, site.id));
+    const media = await mediaSummaries(owner_org_id, site.id);
     const lookup = buildMediaLookup(media);
     // Responsive-image `sizes` default: page-level (incoming PUT or stored)
     // overrides the site-wide setting; a per-<img> `sizes` still wins inside

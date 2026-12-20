@@ -2,6 +2,7 @@
 // Browser-safe; media.astro renders the first count, MediaLibrary keeps it live.
 
 import type { Media } from '@typeroll/shared';
+import { mediaKind, type MediaKind } from './media-search';
 import { listedMedia } from './readiness';
 
 /** "1 item", "17 items". */
@@ -12,6 +13,19 @@ export function mediaCountLabel(count: number): string {
 /** The files the library shows: neither a deleted file's forwarding entry nor an upload that was never finalized. */
 export function libraryFiles<T extends Media>(items: readonly T[]): T[] {
   return listedMedia(items).filter(item => !item.replacement_media_id);
+}
+
+/** How many files the library holds, of each kind, and how many are demo content. */
+export interface MediaCounts { total: number; demo: number; kinds: Partial<Record<MediaKind, number>> }
+
+export function mediaCounts(files: readonly Media[]): MediaCounts {
+  return files.reduce((counts, file) => withCounted(counts, file, 1), { total: 0, demo: 0, kinds: {} } as MediaCounts);
+}
+
+/** The counts with one file more (`change` 1) or fewer (-1). */
+export function withCounted(counts: MediaCounts, file: Media, change: 1 | -1): MediaCounts {
+  const kind = mediaKind(file);
+  return { total: counts.total + change, demo: counts.demo + (file.demo ? change : 0), kinds: { ...counts.kinds, [kind]: (counts.kinds[kind] ?? 0) + change } };
 }
 
 /** GET media/preparation, as the library reads it. */

@@ -52,6 +52,22 @@ describe('media search for the picker', () => {
     expect(rest.body.next_cursor).toBeNull();
   });
 
+  it('searches without reading every file\'s details, and gives whole records of the page it returns', async () => {
+    const { getStore } = await import('../../lib/datastore');
+    const store = getStore();
+    const prepared_image = { variants: [{ slot: 'w320', width: 320, format: 'webp' }] }, source_aliases = ['https://old.example/hall.jpg'];
+    await store.setDoc(`${paths.media(ORG, SITE)}/hall`, { filename: 'hall.jpg', cdn_url: '/x', created_at: '2026-01-01T00:00:00Z', storage: { state: 'ready' }, prepared_image, source_aliases });
+    await store.setDoc(`${paths.media(ORG, SITE)}/waiting`, { filename: 'waiting.jpg', cdn_url: '/y', created_at: '2026-01-02T00:00:00Z', storage: { state: 'uploading' } });
+    const lists = vi.spyOn(store, 'listDocs');
+    expect((await search('')).body.media).toEqual([expect.objectContaining({ id: 'hall', prepared_image, source_aliases })]);
+    const listed = await Promise.all(lists.mock.results.map(result => result.value));
+    expect(listed.flat().map(item => item.id).sort()).toEqual(['hall', 'waiting']);
+    expect(JSON.stringify(listed)).not.toMatch(/prepared_image|source_aliases/);
+
+    const { mediaLibraryStart } = await import('../../lib/media/media-list');
+    expect(await mediaLibraryStart(ORG, SITE)).toEqual({ items: [expect.objectContaining({ id: 'hall', prepared_image })], cursor: null, counts: { total: 1, demo: 0, kinds: { image: 1 } } });
+  });
+
   it('refuses an unknown kind, an overlong search and another site', async () => {
     expect((await search('?type=images')).status).toBe(400);
     expect((await search(`?q=${'a'.repeat(201)}`)).status).toBe(400);

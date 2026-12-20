@@ -10,9 +10,7 @@ import { validMediaId } from '../../../../../../lib/media/public-copies';
 import { mediaPreparationStatus } from '../../../../../../lib/media/preparation';
 import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
-import { getStore } from '../../../../../../lib/datastore';
-import { paths } from '@typeroll/shared';
-import type { Media } from '@typeroll/shared';
+import { mediaRecords, mediaSummaries } from '../../../../../../lib/media/media-list';
 import { importStatus, type ImportingMedia } from '../../../../../../lib/media/import-retry';
 import { mediaReadiness } from '../../../../../../lib/media/readiness';
 import { mediaPage, mediaSearch } from '../../../../../../lib/media/media-search';
@@ -29,8 +27,9 @@ export const GET: APIRoute = async ({ request, params }) => {
   const limit = Math.max(1, Math.min(MAX_LIMIT, Number.isFinite(limitRaw) ? limitRaw : DEFAULT_LIMIT));
   const search = mediaSearch(url.searchParams);
   if (!search.ok) return apiError(search.error, 400, ctx, { code: search.code });
-  const page = mediaPage(await getStore().listDocs<Media>(paths.media(ctx.orgId, ctx.siteId)), search, url.searchParams.get('cursor'), limit);
-  return apiResponse(ctx, { media: page.media.map(media => ({ ...media, import: importStatus(media as ImportingMedia), readiness: mediaReadiness(media) })),
+  const page = mediaPage(await mediaSummaries(ctx.orgId, ctx.siteId), search, url.searchParams.get('cursor'), limit);
+  const media = await mediaRecords(ctx.orgId, ctx.siteId, page.media);
+  return apiResponse(ctx, { media: media.map(media => ({ ...media, import: importStatus(media as ImportingMedia), readiness: mediaReadiness(media) })),
     next_cursor: page.next_cursor, preparation: await mediaPreparationStatus(ctx.orgId, ctx.siteId) });
 };
 
