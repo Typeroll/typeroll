@@ -25,8 +25,8 @@ import { canPublishSite, canPublishWithinLimit, requireSiteCapability } from '..
 import { limitedPublishRefusal } from '../../../../lib/publishing/content-limit';
 import { contentLimitRefusal } from '../../../../lib/content-limit';
 import { getStore } from '../../../../lib/datastore';
-import { getDeployQueue } from '../../../../lib/deploy/queue';
-import { findActiveDeploy, isDomainPreparation } from '../../../../lib/deploy/in-flight';
+import { requestPublication } from '../../../../lib/deploy/request-publication';
+import { isDomainPreparation } from '../../../../lib/deploy/in-flight';
 import { ARCHIVED_SITE_MESSAGE, isArchivedSite, paths } from '@typeroll/shared';
 import type { DeployEnvironment, DeployJob } from '@typeroll/shared';
 import { refreshDeploymentAvailability } from '../../../../lib/deploy/availability';
@@ -82,27 +82,8 @@ export const POST: APIRoute = async ({ cookies, params, request, locals }) => {
   if (body.approve_cache_zone_id !== undefined) return json({ error: 'Cache approval requires an existing failed deployment ID.' }, 400);
   const environment: DeployEnvironment = body.environment === 'staging' ? 'staging' : 'production';
 
-  const store = getStore();
   const readiness = await publishingReadiness(owner_org_id, site.id, versionId);
   if (!readiness.ready) return json({ error: 'Set up Publishing before deploying this site.', code: 'publishing_setup_required', required: readiness.required }, 409);
-
-  // Already building? Hand back the running job instead of starting a second
-  // one. Both builds would upload to the same Cloudflare Pages project, so the
-  // last to FINISH wins — which is not necessarily the newest content.
-  //
-  // 200 with the existing id rather than a 409: the client's next move is to
-  // poll the job either way, and a double-click should feel like one deploy,
-  // not like an error.
-  try {
-    const existing = findActiveDeploy(
-      await store.listDocs<DeployJob>(paths.deploys(owner_org_id, site.id), { filters: [ACTIVE_JOBS] }),
-    );
-    if (existing) {
-      return json({ job_id: existing.id, already_running: true });
-    }
-  } catch {
-    // A site with no deploys yet has no collection. Not a reason to refuse.
-  }
 
   // The Publish controls send confirm_live_domains only after a confirmation naming the live domains.
   const targets = await publicationTargets(owner_org_id, site.id, versionId, environment);
@@ -115,41 +96,18 @@ export const POST: APIRoute = async ({ cookies, params, request, locals }) => {
     unsaved, requires_confirmation: true,
   }, 409);
 
-  const jobId = await store.addDoc(paths.deploys(owner_org_id, site.id), {
-    version_id: versionId,
-    environment,
-    status: 'queued',
-    started_at: new Date().toISOString(),
-    triggered_by: session.email ?? session.userId ?? 'unknown',
-    targets: targets.targets,
-    production: targets.production,
-    ...(targets.production ? { live_domains_confirmed: true } : {}),
-    // Publish without referenced media whose copy failed; their references stay empty.
-    ...(body.accept_missing_media === true ? { accept_missing_media: true } : {}),
-  });
-
+  // A double-click, or a second person, joins the publication that has not started.
+  // Behind a running one at most one waits; it includes everything saved until it starts.
   try {
-    await getDeployQueue().enqueue({
-      jobId,
-      orgId: owner_org_id,
-      siteId: site.id,
-      versionId,
-      environment,
+    const job = await requestPublication({
+      orgId: owner_org_id, siteId: site.id, versionId, environment, triggeredBy: session.email ?? session.userId ?? 'unknown',
+      targets, acceptMissingMedia: body.accept_missing_media === true,
+      contentLimit: limited === null ? { content_types: [...guard.value.content_types!], uploaders: [session.userId] } : null,
     });
+    return json({ ok: true, jobId: job.job_id, joined: job.joined, waiting_for_job_id: job.waiting_for_job_id, production: targets.production, live_domains: targets.live_domains, targets: targets.targets });
   } catch (e) {
-    // If enqueueing itself fails (Cloud Tasks unreachable, misconfig), mark
-    // the job as failed so the poller surfaces it rather than spinning
-    // forever in 'queued'.
-    await store.updateDoc(paths.deploy(owner_org_id, site.id, jobId), {
-      status: 'failed',
-      phase: 'enqueue_failed',
-      finished_at: new Date().toISOString(),
-      error: e instanceof Error ? e.message : String(e),
-    });
     return json({ error: 'Failed to enqueue deploy', detail: e instanceof Error ? e.message : 'unknown' }, 500);
   }
-
-  return json({ ok: true, jobId, production: targets.production, live_domains: targets.live_domains, targets: targets.targets });
 };
 
 /** Most recent deploy jobs for the site, newest first. Lightweight — just

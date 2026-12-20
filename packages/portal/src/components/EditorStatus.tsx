@@ -21,6 +21,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useDeployProgress, type DeployProgress } from './useDeployProgress';
 import { BuildFailureDetails } from './BuildFailureDetails';
 import { startPublication } from './startPublication';
+import PublishNext from './PublishNext';
 import { customerDeployError, customerPhase, customerQueueNotice, customerVerificationNotice } from '../lib/publishing/customer-messages';
 import { DeployErrorView, VerificationNoticeView } from './DeployErrorView';
 import { DEPLOY_JOB_EVENT } from './DeployHistory';
@@ -139,7 +140,8 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
   // Set on the click itself: a second click while setup is checked or the question is open does nothing.
   const starting = useRef(false);
   async function go(event: { currentTarget: HTMLElement }) {
-    if (busy || starting.current) return;
+    // Behind a running publication the next one may wait; a queued one already includes everything saved.
+    if (job?.status === 'queued' || starting.current) return;
     starting.current = true;
     try { await start(event.currentTarget); } finally { starting.current = false; }
   }
@@ -147,14 +149,16 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
     const current = await refresh();
     if (!current?.ready) return;
     setErr(null);
+    // The running publication, which this page goes on showing when no new one starts.
+    const before = busy ? job : null;
     try {
       const started = await startPublication(siteId, current, { returnFocus: control, onConfirmed: () => setJob({ status: 'queued', phase: 'starting' }) });
-      if ('cancelled' in started) { setJob(null); return; }
-      if ('setupRequired' in started) { await refresh(); setJob(null); return; }
+      if ('cancelled' in started) { setJob(before); return; }
+      if ('setupRequired' in started) { await refresh(); setJob(before); return; }
       watch(started.jobId);
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Failed to start deploy');
-      setJob(null);
+      setJob(before);
     }
   }
 
@@ -183,6 +187,7 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
         >
           {!busy && setup?.ready !== true ? (setup ? 'Publishing setup required' : 'Checking setup…') : label}
         </button>
+        {!staticPreview && <PublishNext job={job} ready={setup?.ready === true} className="btn btn--secondary btn--sm" onPublish={control => void go({ currentTarget: control })} />}
         {retry && <button type="button" className={retry === 'upload' ? 'btn btn--sm' : 'btn btn--secondary btn--sm'} onClick={() => void retrying.retry(retry)} title={RETRY_TITLE[retry]}>{RETRY_LABEL[retry]}</button>}
       </div>}
       <div className="deploy-control__details">

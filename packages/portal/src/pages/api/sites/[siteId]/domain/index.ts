@@ -25,9 +25,7 @@ import {
   getDomainState,
   DomainServiceError,
 } from '../../../../../lib/site-domain';
-import { getStore } from '../../../../../lib/datastore';
-import { getDeployQueue } from '../../../../../lib/deploy/queue';
-import { paths } from '@typeroll/shared';
+import { requestPublication } from '../../../../../lib/deploy/request-publication';
 
 function fail(e: unknown): Response {
   if (e instanceof DomainServiceError) return json({ error: e.message }, e.status);
@@ -84,22 +82,9 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
     let deployJobId: string | undefined;
     if (autoDeploy) {
       try {
-        const store = getStore();
-        deployJobId = await store.addDoc(paths.deploys(owner_org_id, site.id), {
-          version_id: versionId,
-          environment: 'production',
-          status: 'queued',
-          started_at: new Date().toISOString(),
-          triggered_by: session.email ?? session.userId ?? 'domain-declare',
-          source: 'domain-declare',
-        });
-        await getDeployQueue().enqueue({
-          jobId: deployJobId,
-          orgId: owner_org_id,
-          siteId: site.id,
-          versionId,
-          environment: 'production',
-        });
+        deployJobId = (await requestPublication({
+          orgId: owner_org_id, siteId: site.id, versionId: versionId, environment: 'production', triggeredBy: session.email ?? session.userId ?? 'domain-declare', fields: { source: 'domain-declare' },
+        })).job_id;
       } catch (e) {
         // Domain was declared fine; only the republish failed. Surface it so
         // the UI can offer a manual deploy without losing the domain change.

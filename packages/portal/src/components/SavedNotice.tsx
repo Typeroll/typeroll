@@ -23,9 +23,10 @@ export default function SavedNotice({ siteId, canPublish, version }: Props) {
   const dismissed = useRef(false);
   const section = useRef<HTMLElement>(null);
   const pointed = useRef(false);
-  const running = useRef<{ id: string; at: string; earlier: boolean; detail: SavedDetail } | null>(null);
+  const running = useRef<{ id: string; at: string; detail: SavedDetail } | null>(null);
   /** Something was saved while a publication was running. */
   const later = useRef<SavedDetail | null>(null);
+  const [hasLater, setHasLater] = useState(false);
   const [jobId, setJobId] = useState<string | null>(null);
   const message = detail ? savedMessage(detail, { canPublish, liveTypes, version }) : null;
   const { setup, error: setupError, refresh } = usePublishingReadiness(siteId, Boolean(message?.publish) && phase !== 'published');
@@ -33,7 +34,7 @@ export default function SavedNotice({ siteId, canPublish, version }: Props) {
   useEffect(() => {
     const saved = (event: Event) => {
       const next = (event as CustomEvent<SavedDetail>).detail ?? {};
-      if (running.current) { later.current = next; return; }
+      if (running.current) { later.current = next; setHasLater(true); return; }
       if (!showsNotice(next, dismissed.current)) return;
       setError(null);
       setPhase('saved');
@@ -80,20 +81,22 @@ export default function SavedNotice({ siteId, canPublish, version }: Props) {
     const run = running.current;
     running.current = null;
     setJobId(null);
+    setHasLater(false);
     // A closed notice comes back: the person expects the change to be live.
     if (job.status === 'failed') { if (run) setDetail(current => current ?? later.current ?? run.detail); later.current = null; setError(job.error ?? 'The publication failed.'); setPhase('failed'); return; }
-    if (run && !run.earlier) window.dispatchEvent(new CustomEvent(PUBLISHED_EVENT, { detail: { at: run.at } }));
+    if (run) window.dispatchEvent(new CustomEvent(PUBLISHED_EVENT, { detail: { at: run.at } }));
     const next = later.current;
     later.current = null;
-    // Saved after this publication started, or it had started before the save: offer another.
-    if (next || run?.earlier) { if (next) setDetail(next); setPhase('saved'); return; }
+    // Saved after this publication started: offer another.
+    if (next) { setDetail(next); setPhase('saved'); return; }
     setPhase('published');
   }
 
   // Set on the click itself: a second click while setup is checked or the question is open does nothing.
   const starting = useRef(false);
   async function publish(control?: HTMLElement) {
-    if (running.current || starting.current) return;
+    // What was saved during a publication goes out with the next one, which waits for it.
+    if (running.current && !later.current || starting.current) return;
     starting.current = true;
     try { await startPublish(control); } finally { starting.current = false; }
   }
@@ -102,17 +105,21 @@ export default function SavedNotice({ siteId, canPublish, version }: Props) {
     const current = await refresh();
     if (!current?.ready) return;
     const at = new Date().toISOString();
+    const before = running.current;
+    const resume = () => setPhase(value => value !== 'starting' ? value : before ? 'publishing' : 'saved');
     try {
       const started = await startPublication(siteId, current, { returnFocus: control, onConfirmed: () => { setProgress(null); setPhase('starting'); } });
-      if ('cancelled' in started) { setPhase(value => value === 'starting' ? 'saved' : value); return; }
-      if ('setupRequired' in started) { setPhase('saved'); await refresh(); return; }
-      running.current = { id: started.jobId, at, earlier: started.alreadyRunning, detail: detail! };
+      if ('cancelled' in started) { resume(); return; }
+      if ('setupRequired' in started) { resume(); await refresh(); return; }
+      running.current = { id: started.jobId, at, detail: later.current ?? detail! };
+      later.current = null;
+      setHasLater(false);
       setProgress(null);
       setPhase('publishing');
       setJobId(started.jobId);
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : 'The publication could not start.');
-      setPhase('failed');
+      if (before) resume(); else setPhase('failed');
     }
   }
 
@@ -137,7 +144,6 @@ export default function SavedNotice({ siteId, canPublish, version }: Props) {
   }, [fades, detail, phase]);
 
   if (!detail || !message) return null;
-  const earlier = running.current?.earlier;
   const asks = message.publish && (phase === 'saved' || phase === 'failed');
   const step = phase === 'publishing' ? customerPhase(progress) : null;
   const queued = phase === 'publishing' ? customerQueueNotice(progress) : null;
@@ -147,7 +153,7 @@ export default function SavedNotice({ siteId, canPublish, version }: Props) {
       <div role="status">
         {phase === 'saved' && <p>{message.text}</p>}
         {phase === 'starting' && <p>Starting the publication…</p>}
-        {phase === 'publishing' && <p>{earlier ? 'A publication was already running and may not include this change.' : 'Publishing…'} You can keep working.{step && !queued ? ` (${step})` : ''}</p>}
+        {phase === 'publishing' && <p>{hasLater ? 'Publishing… Your latest change was saved after this publication started.' : 'Publishing…'} You can keep working.{step && !queued ? ` (${step})` : ''}</p>}
         {queued && <p className="saved-notice__progress">{queued}</p>}
         {phase === 'published' && <p>{progress?.warnings?.length ? 'Published with warnings. See Overview.' : 'Published. Visitors see the saved changes.'}</p>}
         {phase === 'failed' && <p>The changes are saved but not published.</p>}
@@ -160,6 +166,9 @@ export default function SavedNotice({ siteId, canPublish, version }: Props) {
         {asks && !(setup && !setup.ready) && (
           // Enabled while the setup check runs: the click waits for it (publish → refresh), so the button never looks unavailable.
           <button type="button" className="btn btn--sm" onClick={(event) => { void publish(event.currentTarget); }}>{phase === 'failed' ? 'Try again' : 'Publish now'}</button>
+        )}
+        {phase === 'publishing' && hasLater && message.publish && (
+          <button type="button" className="btn btn--sm" onClick={(event) => { void publish(event.currentTarget); }}>Publish it too</button>
         )}
         <button type="button" className="btn btn--secondary btn--sm" onClick={close}>{phase === 'saved' && message.publish ? 'Make more changes' : 'Close'}</button>
       </div>

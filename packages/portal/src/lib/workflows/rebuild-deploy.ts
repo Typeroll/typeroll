@@ -7,7 +7,7 @@
 // Starting a production run of a cut-over site already required
 // confirm_live_domains (workflows/service.ts).
 
-import { MAIN_VERSION_ID, paths } from '@typeroll/shared';
+import { MAIN_VERSION_ID } from '@typeroll/shared';
 import type { WorkflowDef } from './types';
 
 export const rebuildDeployWorkflow: WorkflowDef = {
@@ -22,29 +22,12 @@ export const rebuildDeployWorkflow: WorkflowDef = {
         const environment = ctx.config.environment === 'production' ? 'production' : 'staging';
         const versionId = typeof ctx.config.version === 'string' && ctx.config.version ? ctx.config.version : MAIN_VERSION_ID;
         const { publicationTargets } = await import('../publishing/publication-targets');
-        const { getDeployQueue } = await import('../deploy/queue');
+        const { requestPublication } = await import('../deploy/request-publication');
         const targets = await publicationTargets(ctx.orgId, ctx.siteId, versionId, environment);
-        const jobId = await ctx.store.addDoc(paths.deploys(ctx.orgId, ctx.siteId), {
-          version_id: versionId,
-          environment,
-          status: 'queued',
-          started_at: new Date().toISOString(),
-          triggered_by: `workflow:${ctx.workflowId}`,
-          dry_run: false,
-          targets: targets.targets,
-          production: targets.production,
-          ...(targets.production ? { live_domains_confirmed: true } : {}),
+        const { job_id: jobId, joined } = await requestPublication({
+          orgId: ctx.orgId, siteId: ctx.siteId, versionId, environment, triggeredBy: `workflow:${ctx.workflowId}`, targets, fields: { dry_run: false },
         });
-        try {
-          await getDeployQueue().enqueue({ jobId, orgId: ctx.orgId, siteId: ctx.siteId, versionId, environment });
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          await ctx.store.updateDoc(paths.deploy(ctx.orgId, ctx.siteId, jobId), {
-            status: 'failed', phase: 'enqueue_failed', finished_at: new Date().toISOString(), error: message,
-          });
-          throw error;
-        }
-        ctx.log(`Publication ${jobId} accepted for ${environment}; follow it with get_deploy_status.`);
+        ctx.log(`Publication ${jobId} ${joined ? 'was already waiting and covers this run' : 'accepted'} for ${environment}; follow it with get_deploy_status.`);
         return {
           results: {
             job_id: jobId,

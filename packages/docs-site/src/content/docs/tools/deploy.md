@@ -257,9 +257,9 @@ One read-only answer before publishing (Core 0.3.36; REST `GET
 
 - `verdict`: `ready`, `ready_with_notes` or `blocked`;
 - `blockers`: what refuses the publication now: setup, an engine whose Node.js
-  is too old, a publication of this site already running, or content that
-  cannot be compared;
-- `notes`: what only makes it slower: the engine is updated first, images
+  is too old, or content that cannot be compared;
+- `notes`: what only makes it slower: a publication of this site is already
+  running and this one waits for it, the engine is updated first, images
   are still being prepared, other builds in the organization go first, or every
   page is rebuilt;
 - `steps`: what is left, in order, each with the tool that does it;
@@ -733,6 +733,23 @@ Published and unlisted pages can be deployed. Draft and review pages are
 excluded. Unlisted pages use `noindex`; non-main versions and default-domain
 demos also remain out of search indexes. Build times depend on the content,
 provider queue, dependencies and media work.
+
+### Publishing again while a publication runs
+
+Publications of a version run one at a time, and at most one waits. A
+publication reads the saved content when it starts, so the waiting one includes
+everything saved until the running one has finished. A further request, from the
+portal, MCP, a schedule or a workflow, joins it:
+
+- `waiting_for_job_id`: the running publication this one waits for;
+- `joined: true`: the returned `job_id` already waited. `job.joined_by` lists who
+  joined.
+
+The waiting publication starts as soon as the running one has succeeded or
+failed. In the portal, **Publish later changes too** adds it. A person who may
+publish only some content types is checked again when it starts: if somebody
+saved other changes meanwhile, it fails with `publication_outside_content_types`
+and publishes nothing. Dry runs never join a publication.
 
 ### One publication at a time per Organization
 

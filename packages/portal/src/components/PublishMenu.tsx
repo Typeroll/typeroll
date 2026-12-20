@@ -23,6 +23,7 @@ import { useDeployProgress } from './useDeployProgress';
 import type { PublicationImpact } from '../lib/publishing/impact';
 import { cacheSummary, forecastSummary } from '../lib/publishing/cache-summary';
 import { startPublication } from './startPublication';
+import PublishNext from './PublishNext';
 import { customerDeployError, customerDeployWarnings, customerPhase, customerPlanNote, customerQueueNotice, customerVerificationNotice } from '../lib/publishing/customer-messages';
 import { DeployErrorView, VerificationNoticeView } from './DeployErrorView';
 import { NO_PUBLISH_TEXT, RETRY_LABEL, RETRY_TITLE, UPLOAD_MISMATCH_TEXT, UPLOAD_RETRY_TEXT, VERIFICATION_RETRY_TEXT, uploadMismatch, uploadRecoveryText, uploadedPartsText, usePublicationRetry } from './publicationRetry';
@@ -384,7 +385,8 @@ export default function PublishMenu({
   // Set on the click itself: a second click while setup is checked or the question is open does nothing.
   const starting = useRef(false);
   async function deploy(control?: HTMLElement) {
-    if (busy || starting.current) return;
+    // Behind a running publication the next one may wait; a queued one already includes everything saved.
+    if (job?.status === 'queued' || starting.current) return;
     starting.current = true;
     try { await startDeploy(control); } finally { starting.current = false; }
   }
@@ -392,14 +394,16 @@ export default function PublishMenu({
     const setup = await refreshSetup();
     if (!setup?.ready) return;
     setDeployErr(null);
+    // The running publication, which this page goes on showing when no new one starts.
+    const before = busy ? job : null;
     try {
       const started = await startPublication(siteId, setup, { returnFocus: control, onConfirmed: () => setJob({ status: 'queued', phase: 'starting' }) });
-      if ('cancelled' in started) { setJob(null); return; }
-      if ('setupRequired' in started) { await refreshSetup(); setJob(null); return; }
+      if ('cancelled' in started) { setJob(before); return; }
+      if ('setupRequired' in started) { await refreshSetup(); setJob(before); return; }
       watch(started.jobId);
     } catch (e) {
       setDeployErr(e instanceof Error ? e.message : 'Failed to start deploy');
-      setJob(null);
+      setJob(before);
     }
   }
 
@@ -635,6 +639,7 @@ export default function PublishMenu({
               >
                 {!busy && publishingSetup?.ready !== true ? (publishingSetup ? 'Publishing setup required' : 'Checking setup…') : deployLabel}
               </button>
+              <PublishNext job={job} ready={publishingSetup?.ready === true && !contentInvalid} className="pmenu__btn pmenu__btn--ghost" onPublish={control => void deploy(control)} />
               {retry && (
                 <button type="button" className="pmenu__btn pmenu__btn--ghost" onClick={() => void retrying.retry(retry)} title={RETRY_TITLE[retry]}>
                   {RETRY_LABEL[retry]}

@@ -587,6 +587,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         }
         frozen.settings.sitewide_noindex = frozen.robots_blocked || frozen.authored_noindex === true;
       } else {
+        if (job.content_limit) await (await import('./content-limit')).assertRequestedContentLimit(job.content_limit, args);
         const resolved = await measurePublicationStep('source_resolve', () => resolvePublicationVersion(args.orgId, args.siteId, args.versionId));
         const publicRuntime = await measurePublicationStep('runtime_resolve', () => publicationRuntime(args.orgId, args.siteId, args.versionId));
         // Derived data is computed from the frozen content, before rendering,

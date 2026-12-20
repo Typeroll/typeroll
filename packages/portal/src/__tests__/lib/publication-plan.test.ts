@@ -51,11 +51,13 @@ it('estimates from the site’s own recent publications and says what makes this
   expect((await publicationPlan('org', 'site', 'main')).estimate).toEqual({ typical_minutes: 6, based_on_publications: 3, longer_because: ['build_engine_update_first'] });
 });
 
-it('blocks while the site is already being published and when content cannot be compared, without leaking why', async () => {
+it('blocks when content cannot be compared, without leaking why, and only notes a running publication', async () => {
   mocks.activity.mockResolvedValue({ active_jobs: [{ job_id: 'mine', site_id: 'site', kind: 'publication', status: 'running' }], awaiting_approval: [] });
   mocks.impact.mockRejectedValue(Error('private source payload'));
   const plan = await publicationPlan('org', 'site', 'main');
-  expect(plan.blockers.map(blocker => blocker.code)).toEqual(['content_comparison_failed', 'publication_running']);
+  expect(plan.blockers.map(blocker => blocker.code)).toEqual(['content_comparison_failed']);
+  // A further publication waits its turn, so a running one blocks nothing.
+  expect(plan.notes.map(note => note.code)).toContain('publication_running');
   expect(plan.builds_ahead).toEqual([]);
   expect(JSON.stringify(plan)).not.toContain('private source');
 });

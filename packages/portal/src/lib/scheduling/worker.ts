@@ -194,7 +194,13 @@ export async function executeScheduledWork(id: string, generation?: string, now 
           .some(key => (site[key] ?? null) !== current.payload[key])) return result;
         const jobId = `scheduled-${digest(current.source + ':' + JSON.stringify(current.payload)).slice(0, 24)}`;
         const active = findActiveDeploy(await store.listDocs<DeployJob>(paths.deploys(org, siteId)));
-        if (active && active.id !== jobId) {
+        const clearPending = () => store.compareAndUpdateDoc<any>(current.source, saved => ['pending_deploy_at', 'scheduled_publish_pending_at', 'pending_deploy_revision', 'scheduled_publish_revision'].every(key => saved[key] === site[key]),
+          { pending_deploy_at: null, scheduled_publish_pending_at: null });
+        // A publication that waits has not read its content yet: it includes these changes.
+        const { joinWaitingPublication } = await import('../deploy/request-publication');
+        if (active && active.id !== jobId && await joinWaitingPublication({ orgId: org!, siteId: siteId!, versionId: 'main', environment: 'production', triggeredBy: 'scheduled-publish' })) {
+          await clearPending();
+        } else if (active && active.id !== jobId) {
           result.skipped_in_flight.push(`${org}/${siteId}`);
           // Completion of the active job wakes this exact pending publication.
           await work.compareAndUpdateDoc<ScheduledWork>(path, value => value.generation === current.generation,
@@ -203,16 +209,16 @@ export async function executeScheduledWork(id: string, generation?: string, now 
           const blocker = await store.getDoc<any>(paths.deploy(org, siteId, active.id));
           if (!blocker || ['succeeded', 'failed'].includes(blocker.status)) await wakePendingSite(org, siteId, active.id);
           return result;
+        } else {
+          const jobPath = paths.deploy(org, siteId, jobId);
+          await store.createDocIfMissing(jobPath, { version_id: 'main', environment: 'production', status: 'queued', started_at: now.toISOString(), triggered_by: 'scheduled-publish' });
+          const { getDeployQueue } = await import('../deploy/queue');
+          await getDeployQueue().enqueue({ orgId: org, siteId, jobId, versionId: 'main', environment: 'production' });
+          // Never erase an edit that arrived while dispatching this publication.
+          await clearPending();
+          result.deployed.push(`${org}/${siteId}`);
+          if (site.pending_deploy_at) result.auto_deployed.push(`${org}/${siteId}`);
         }
-        const jobPath = paths.deploy(org, siteId, jobId);
-        await store.createDocIfMissing(jobPath, { version_id: 'main', environment: 'production', status: 'queued', started_at: now.toISOString(), triggered_by: 'scheduled-publish' });
-        const { getDeployQueue } = await import('../deploy/queue');
-        await getDeployQueue().enqueue({ orgId: org, siteId, jobId, versionId: 'main', environment: 'production' });
-        // Never erase an edit that arrived while dispatching this publication.
-        await store.compareAndUpdateDoc<any>(current.source, saved => ['pending_deploy_at', 'scheduled_publish_pending_at', 'pending_deploy_revision', 'scheduled_publish_revision'].every(key => saved[key] === site[key]),
-          { pending_deploy_at: null, scheduled_publish_pending_at: null });
-        result.deployed.push(`${org}/${siteId}`);
-        if (site.pending_deploy_at) result.auto_deployed.push(`${org}/${siteId}`);
       }
     } else {
       const job = await store.getDoc<any>(current.source);
@@ -286,7 +292,19 @@ async function postpone(store: ReadWriteStore, path: string, generation: string,
   }
 }
 
+/** Start the publication that waited now, not at its next retry: those come ever further apart. */
+async function wakeWaitingPublications(org: string, siteId: string) {
+  const waiting = await getStore().listDocs<DeployJob>(paths.deploys(org, siteId), { filters: [{ field: 'status', op: '==', value: 'queued' }] });
+  for (const job of waiting.filter(item => item.waiting_for_job_id)) {
+    const source = paths.deploy(org, siteId, job.id), path = workPath(source, 'deploy_dispatch');
+    const { store } = await workLocation(source);
+    const work = await store.getDoc<ScheduledWork>(path);
+    if (work && work.due_at !== Number.MAX_SAFE_INTEGER) await postpone(store, path, work.generation, Date.now());
+  }
+}
+
 export async function wakePendingSite(org: string, siteId: string, completedJob?: string) {
+  await wakeWaitingPublications(org, siteId);
   const sitePath = paths.site(org, siteId), path = workPath(sitePath, 'site_publish');
   const { store } = await workLocation(sitePath);
   const work = await store.getDoc<ScheduledWork>(path);

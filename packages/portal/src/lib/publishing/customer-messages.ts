@@ -149,6 +149,8 @@ function waitedFor(seconds: number | undefined): string {
  */
 export function customerQueueNotice(job: CustomerJobView | null | undefined): string | null {
   if (!job || (job.status && job.status !== 'queued' && job.status !== 'running')) return null;
+  if (job.status === 'queued' && job.phase === 'waiting for the previous publication')
+    return 'This publication starts when the one before it has finished, and includes everything saved until then. You can keep working or leave this page.';
   const state = queueState(job);
   if (!state) return null;
   const queue = job.build_progress?.queue;

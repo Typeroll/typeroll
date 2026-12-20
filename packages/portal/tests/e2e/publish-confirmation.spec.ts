@@ -66,3 +66,34 @@ test('Escape closes the question without publishing', async ({ page }) => {
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(posts).toEqual([]);
 });
+
+for (const width of [390, 1280]) test(`a running publication lets one more wait, at ${width}px`, async ({ page }, info) => {
+  await page.route('**/api/sites/default/publishing*', route => route.fulfill({ json: { ready: true, mode: 'customer_git', required: [],
+    publication: { production: false, live_domains: [], targets: [TEST_ADDRESS] } } }));
+  const running = { id: 'first', status: 'running', phase: 'building' };
+  let posts = 0;
+  await page.route('**/api/sites/default/deploy', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: { latest_job: running, active_job: running } });
+    posts++;
+    return route.fulfill({ json: { ok: true, jobId: 'next', joined: false, waiting_for_job_id: 'first' } });
+  });
+  await page.route('**/api/sites/default/deploys/first', route => route.fulfill({ json: running }));
+  await page.route('**/api/sites/default/deploys/next', route => route.fulfill({ json: { id: 'next', status: 'queued', phase: 'waiting for the previous publication', waiting_for_job_id: 'first' } }));
+  await page.setViewportSize({ width, height: 844 });
+  await gotoReady(page, '/app/sites/default');
+
+  const banner = page.locator('.deploy-banner'), next = banner.getByRole('button', { name: 'Publish later changes too' });
+  await expect(next).toBeVisible();
+  const box = (await next.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(width);
+  await banner.screenshot({ path: info.outputPath(`running-${width}.png`) });
+
+  await next.click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect(banner).toContainText('starts when the one before it has finished');
+  await expect(next).toHaveCount(0);
+  expect(posts).toBe(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await banner.screenshot({ path: info.outputPath(`waiting-${width}.png`) });
+});

@@ -67,8 +67,8 @@ export async function publicationPlan(orgId: string, siteId: string, versionId: 
   const otherBuilds = activity.active_jobs.filter(job => job !== ownJob);
   const blockers = [...outlook.blockers.map(({ code, message }) => ({ code, message }))];
   if (!impact.ok) blockers.push({ code: 'content_comparison_failed', message: 'Saved content could not be compared with the verified publication. Check content and template validity before publishing.' });
-  if (ownJob) blockers.push({ code: 'publication_running', message: `This site is already being published (job ${ownJob.job_id}). Wait for it to finish.` });
   const notes = [...outlook.notes];
+  if (ownJob) notes.push({ code: 'publication_running', message: `This site is being published now (job ${ownJob.job_id}). Another publication starts when it has finished and includes everything saved until then.` });
   if (otherBuilds.length) notes.push({ code: 'other_builds_running', message: `${otherBuilds.length} other build${otherBuilds.length === 1 ? '' : 's'} in this organization run first.` });
   if (impact.ok && impact.value.classification === 'site_wide') notes.push({ code: 'site_wide_build', message: 'Every page is built again, not only the edited ones.' });
 
@@ -92,7 +92,7 @@ export async function publicationPlan(orgId: string, siteId: string, versionId: 
     version_id: versionId, verdict, ...targets, blockers, notes, steps,
     unsaved: unsaved.length,
     builds_ahead: otherBuilds.filter(job => owner || job.site_id === siteId).map(job => ({ job_id: job.job_id, site_id: job.site_id, kind: job.kind, status: job.status })),
-    estimate: duration ? { ...duration, longer_because: notes.filter(note => ['build_engine_update_first', 'build_engine_update_running', 'media_preparation_running', 'media_preparation_stopped', 'other_builds_running', 'render_time_exceeds_run'].includes(note.code)).map(note => note.code) } : null,
+    estimate: duration ? { ...duration, longer_because: notes.filter(note => ['build_engine_update_first', 'build_engine_update_running', 'media_preparation_running', 'media_preparation_stopped', 'publication_running', 'other_builds_running', 'render_time_exceeds_run'].includes(note.code)).map(note => note.code) } : null,
     build_engine: outlook.build_engine,
     build_budget: outlook.build_budget,
     impact: impact.ok ? impactForViewer(impact.value, owner) : null,

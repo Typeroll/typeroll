@@ -187,6 +187,7 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
     if (!publication) {
       await assertPublishingReady(args.orgId, args.siteId, args.versionId, { checkBuild: false });
       await store.updateDoc(jobPath, { status: 'running', phase: 'freezing source' });
+      if (job.content_limit) await (await import('./content-limit')).assertRequestedContentLimit(job.content_limit, args);
       const platformHost = await ensureHostedPlatformHost(args.orgId, args.siteId, site!.slug ?? args.siteId);
       const host = hostedWebsiteHost(await hostedDomains(args.orgId, args.siteId), site) ?? platformHost;
       const contentCutoff = new Date().toISOString();

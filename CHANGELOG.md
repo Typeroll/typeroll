@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+Publishing again while a publication runs:
+
+- At most one publication of a version waits behind the running one. It includes everything saved until it starts, and every further request joins it, whether it comes from the portal, MCP, a schedule or a workflow. Earlier each MCP call added a build of the same content, and the portal answered with the running publication, which did not contain the new change.
+- The portal offers **Publish later changes too** while a publication runs. The notice after a save offers the same.
+- A waiting publication starts as soon as the one before it has finished. It used to wait for its next retry, which could be minutes later.
+
+Other changes:
+
 - A new Core version makes fewer Sites render every page again at their next publication. Shared files that no page can depend on, such as types, member and handover code, no longer count as rendering code. A test follows the page renderer's imports and fails when it starts to use one of them. The first publication after this version still renders every page.
 - The publication receipt no longer says that published files were compared before the publication went live. Cloudflare serves an ordinary publication as soon as it is uploaded, and the comparison finishes some seconds later. Only a prepared domain change is compared before traffic is switched.
 - A **Field list** value shown without a label no longer sits slightly lower than the text beside it, such as a category link next to an article's date.

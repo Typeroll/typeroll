@@ -106,7 +106,7 @@ describe('startPublication', () => {
     await expect(startPublication('s', setup)).resolves.toEqual({ cancelled: true });
     expect(document.querySelectorAll('dialog').length).toBe(1);
     buttons()[1].click();
-    await expect(started).resolves.toEqual({ jobId: 'job', alreadyRunning: false });
+    await expect(started).resolves.toEqual({ jobId: 'job' });
     expect(onConfirmed).toHaveBeenCalledOnce();
     expect(posts).toEqual([{ environment: 'production' }]);
   });
@@ -125,7 +125,7 @@ describe('startPublication', () => {
     buttons()[1].click();
     await vi.waitFor(() => expect(open()?.querySelector('h2')?.textContent).toBe('Publish to your live website www.example.com?'));
     buttons()[1].click();
-    await expect(started).resolves.toEqual({ jobId: 'job', alreadyRunning: false });
+    await expect(started).resolves.toEqual({ jobId: 'job' });
     expect(posts).toEqual([{ environment: 'production' }, { environment: 'production', confirm_live_domains: true }]);
   });
 });
