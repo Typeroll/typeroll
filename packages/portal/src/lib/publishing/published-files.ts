@@ -58,6 +58,17 @@ function servedBefore(previous: StaticCheck[]) {
   return new Map(previous.filter(check => check.status === 200).map(check => [check.route, check]));
 }
 
+/**
+ * The list with the pages of the previous publication that are gone from it. The build's checks leave an address out
+ * when a redirect answers it, also the one a removed page gets (removed-page-redirects.ts); it is removed all the same.
+ */
+function withForwardedPages(checks: StaticCheck[], before: Map<string, StaticCheck> | null): StaticCheck[] {
+  if (!before) return checks;
+  const bare = (route: string) => route.replace(/\/$/, '');
+  const listed = new Set(checks.map(check => bare(check.route)));
+  return [...checks, ...[...before.values()].filter(check => !check.redirect_target && isPagePath(check.route) && !listed.has(bare(check.route))).map(check => ({ route: check.route, status: 404 as const }))];
+}
+
 function changeOf(check: StaticCheck, before: Map<string, StaticCheck>): PublishedFileChange {
   if (check.status === 404) return 'removed';
   const prior = before.get(check.route);
@@ -80,7 +91,7 @@ export function summarizePublishedFiles(checks: StaticCheck[], previous: StaticC
   let pages = 0, files = 0, fileRedirects = 0, removed = 0, bytes = 0, sized = true;
   const changes = { added_pages: 0, changed_pages: 0, removed_pages: 0, added_files: 0, changed_files: 0, removed_files: 0 };
   const changedPages: ChangedPagesRecord['pages'] = [];
-  for (const check of checks) {
+  for (const check of withForwardedPages(checks, before)) {
     const kind = kindOf(check);
     if (kind === 'removed') removed++;
     else if (kind === 'redirect') fileRedirects++;
@@ -151,7 +162,7 @@ export function publishedFilesPage(checks: StaticCheck[], previous: StaticCheck[
   const after = query.cursor ? decodeCursor(query.cursor) : null;
   const before = previous ? servedBefore(previous) : null;
   const kind = query.kind && query.kind !== 'all' ? query.kind : null;
-  const sorted = [...checks].sort((a, b) => a.route < b.route ? -1 : a.route > b.route ? 1 : 0);
+  const sorted = withForwardedPages(checks, before).slice().sort((a, b) => a.route < b.route ? -1 : a.route > b.route ? 1 : 0);
   const matching: PublishedFile[] = [];
   for (const check of sorted) {
     if (query.prefix && !check.route.startsWith(query.prefix)) continue;

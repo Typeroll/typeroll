@@ -757,6 +757,9 @@ verification, measured cache evidence and an uncached 404. The job may succeed
 with this warning, without claiming immediate public removal or starting another
 build. Each observation retains the actual public 200 and uncached 404. Current
 files, candidate checks, unknown responses and routing errors remain strict.
+From Core 0.3.147 the addresses of removed pages are forwarded for 8 days with a
+temporary redirect to the nearest published page above them, so the retained copy
+is not shown; `warnings` says when some could not be forwarded.
 Changed connections, newer deployments and incomplete build receipts still
 prevent verification-only recovery. The UI, REST and MCP expose the same result.
 

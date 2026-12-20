@@ -229,6 +229,13 @@ build. It does not confirm that the old public address has already stopped
 serving content. Immediate removal of sensitive content cannot be guaranteed by
 deleting it from a static deployment.
 
+From **Core 0.3.147**, the address of a removed page does not depend on that
+cache: the publication that removes the page forwards its address for 8 days,
+and Cloudflare applies redirects before it looks for a stored file. See
+[after a page is removed](../../tools/redirects/#after-a-page-is-removed). The
+warning can still concern other files, such as images, and removed pages beyond
+the limit for forwards.
+
 Current public files must still match the new bytes. The exact candidate must
 still pass all its checks, including removal checks. Missing proof, unexpected
 redirects, unknown cache responses or incorrect current content still block

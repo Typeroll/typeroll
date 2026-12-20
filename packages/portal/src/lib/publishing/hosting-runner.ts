@@ -4,6 +4,7 @@ import { freezeMediaPreparation } from '../../../../../scripts/fixtures/static-p
 import { freezeMediaRedirects } from './media-redirect-policy';
 import { mediaForwardRedirects } from '../media/forwarding';
 import { mediaPathRedirects } from './media-path-redirects';
+import { freezeRemovedPageRedirects, publishedPagePaths } from './removed-page-redirects';
 // Publication job for hosted sites (`publishing_mode: hosted`).
 //
 // A sibling of customer-runner.ts, not a branch inside it: there is no Git
@@ -194,8 +195,11 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       const contentCutoff = new Date().toISOString();
       const priorPublication = acquired.last_publication as HostedPublication | undefined;
       // Only the fields freezing reads are kept: a large site's previous pages are released before its new ones are projected.
-      const prior = priorPublicationView(priorPublication?.snapshot_job_id
-        ? await readSnapshot({ ...args, jobId: priorPublication.snapshot_job_id }, priorPublication).catch(fallBack('hosting-runner/executeHostedPublication/readSnapshot', null)) : null);
+      let previousSnapshot = priorPublication?.snapshot_job_id
+        ? await readSnapshot({ ...args, jobId: priorPublication.snapshot_job_id }, priorPublication).catch(fallBack('hosting-runner/executeHostedPublication/readSnapshot', null)) : null;
+      const prior = priorPublicationView(previousSnapshot);
+      const previousPaths = publishedPagePaths(previousSnapshot);
+      previousSnapshot = null;
       let resolved: Awaited<ReturnType<typeof resolvePublicationVersion>> | null = await resolvePublicationVersion(args.orgId, args.siteId, args.versionId);
       const publicRuntime = await publicationRuntime(args.orgId, args.siteId, args.versionId);
       // Indexing before launch is prevented by the hosting service (noindex on
@@ -270,6 +274,9 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       frozen.redirects = mediaRedirects.redirects;
       if (mediaRedirects.omitted.length) frozen.media_redirect_omissions = mediaRedirects.omitted;
       else delete frozen.media_redirect_omissions;
+      // Addresses that stopped being published forward at once, also where Cloudflare keeps an old copy of the page.
+      const unforwarded = freezeRemovedPageRedirects(frozen, { previousPaths, previous: prior?.removed_page_redirects, now: contentCutoff });
+      if (unforwarded.length) { warnings.push(...unforwarded); await store.updateDoc(jobPath, { warnings }); }
       // Earlier addresses are redirected by the hosting service, not by the site.
       frozen.previous_website_hosts = [];
       const siteFonts = await freezeSiteFonts(frozen, prior?.theme_fonts, { orgId: args.orgId, siteId: args.siteId });

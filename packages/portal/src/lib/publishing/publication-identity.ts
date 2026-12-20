@@ -130,7 +130,7 @@ function writeContainer(container: Container, depth: number, write: (text: strin
  */
 export const PRIOR_PUBLICATION_FIELDS = [
   'core_commit', 'extension_markup', 'extensions', 'site_url', 'reference_mapping', 'media_manifest', 'retained_media_manifests',
-  'media_replacement_redirects', 'media_preparation_scope', 'source_impact_snapshot', 'transport_compression', 'theme_fonts',
+  'media_replacement_redirects', 'removed_page_redirects', 'media_preparation_scope', 'source_impact_snapshot', 'transport_compression', 'theme_fonts',
 ] as const;
 export type PriorPublication = { readonly [K in typeof PRIOR_PUBLICATION_FIELDS[number]]?: any };
 

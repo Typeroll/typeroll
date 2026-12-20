@@ -197,6 +197,27 @@ it('reports removal and excludes new drafts using the last verified source', asy
   expect(await previewPublicationImpact('org', 'site', 'main')).toMatchObject({ total: 0, metadata_only: 1 });
 });
 
+it('forwards the address of a page that is no longer published, until it is published again', async () => {
+  const store = getStore(), notice = `${paths.pages('org', 'site')}/notice`;
+  const publish = async (jobId: string) => {
+    mocks.push.mockClear(); mocks.deployment = null; mocks.probe.mockResolvedValue(false);
+    await store.setDoc(paths.deploy('org', 'site', jobId), { version_id: 'main', status: 'queued', environment: 'production', started_at: new Date().toISOString() });
+    await executeCustomerPublication({ ...args, jobId });
+    const frozen = JSON.parse(mocks.push.mock.calls[0][1].files['publication.json']);
+    complete(); mocks.probe.mockResolvedValue(true);
+    expect(await executeCustomerPublication({ ...args, jobId })).toBe('ran');
+    return (frozen.redirects ?? []).map((rule: any) => [rule.from_path, rule.to_path, rule.status_code]);
+  };
+  await store.setDoc(notice, { title: 'Notice', slug: 'notice', content_mode: 'html', html_content: '<p>Short lived</p>', status: 'published' });
+  expect(await publish('first')).toEqual([]);
+  await store.updateDoc(notice, { status: 'draft' });
+  const forwards = [['/notice/', '/', 302], ['/notice/index.md', '/', 302]];
+  expect(await publish('second')).toEqual(forwards);
+  expect(await publish('third')).toEqual(forwards);
+  await store.updateDoc(notice, { status: 'published' });
+  expect(await publish('fourth')).toEqual([]);
+});
+
 it('does not treat a failed candidate as the verified comparison baseline', async () => {
   await executeCustomerPublication(args);
   const store = getStore(), job = await store.getDoc<any>(jobPath);

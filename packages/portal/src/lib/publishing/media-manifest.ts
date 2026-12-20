@@ -2,6 +2,7 @@ import { applyMediaReplacements } from '../media/replacement';
 import { deletedFileReferences, forwardedPrivateReferences, forwardTargetIds, removalPointers } from '../media/forwarding';
 import { findReferences, replaceReferences } from '../../../../../scripts/fixtures/static-publication/references.mjs';
 import { MEDIA_RECIPE_VERSION, mediaRecipe, legacyPreparedSource, registeredVariantAliases, generatedVariantSourcesFor, validPreparedImageReceipt, shareBackground } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
+import { withoutRemovedPageRedirects } from './removed-page-redirects';
 import { paths, type Media, type Redirect } from '@typeroll/shared';
 import { createHash } from 'node:crypto';
 import { getStore } from '../datastore';
@@ -353,9 +354,9 @@ export function authoredMediaContent(publication: Record<string, any>): Record<s
   const { media: _media, media_manifest: _manifest, retained_media_manifests: _retained,
     source_impact_snapshot: _impact, reference_mapping: _mapping, media_replacement_redirects: _replacement,
     media_host_redirects: _host, media_path_redirects: _paths, media_redirect_omissions: _omitted, media_forward_redirects: _forward,
-    media_forward_host_redirects: _forwardHosts, ...content } = publication;
+    media_forward_host_redirects: _forwardHosts, removed_page_redirects: _removed, ...content } = publication;
   const generated = new Set([...(_replacement ?? []), ...(_host ?? []), ...(_paths ?? []), ...(_forward ?? [])].map(rule => rule.id));
-  return { ...content, redirects: [...(content.redirects ?? []), ...(_omitted ?? [])].filter((rule: any) => !generated.has(rule.id)) };
+  return { ...content, redirects: withoutRemovedPageRedirects([...(content.redirects ?? []), ...(_omitted ?? [])]).filter((rule: any) => !generated.has(rule.id)) };
 }
 
 /**

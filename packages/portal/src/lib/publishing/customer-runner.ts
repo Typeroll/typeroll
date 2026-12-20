@@ -2,6 +2,7 @@ import { fallBack } from '../runtime/error-log';
 import { freezeMediaPreparation } from '../../../../../scripts/fixtures/static-publication/media-preparation.mjs';
 import { freezeMediaRedirects } from './media-redirect-policy';
 import { mediaPathRedirects } from './media-path-redirects';
+import { freezeRemovedPageRedirects, publishedPagePaths } from './removed-page-redirects';
 import { pagesRedirectsFile, pagesBulkRedirects } from '@typeroll/shared';
 import { preflightBulkRedirects, prepareBulkRedirects, publicationBulkRedirects, saveBulkPlan, readBulkPlan, inspectBulkRedirects, rollbackBulkRedirects, releaseStagedBulkRedirects, type BulkPlanReference } from './bulk-redirects';
 import { previousHostHolders, previousWebsiteHosts, preparePreviousHosts, retirePreviousHosts } from './previous-hosts';
@@ -555,6 +556,8 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       let previousSnapshot: Record<string, any> | null = priorPublication?.snapshot_job_id
         ? await measurePublicationStep('snapshot_read', () => readSnapshot({ ...args, jobId: priorPublication.snapshot_job_id! }, priorPublication)) : null;
       const prior = priorPublicationView(previousSnapshot);
+      // A domain change publishes the same pages again, so only a content publication can remove any.
+      const previousPaths = publishedPagePaths(job.publication_intent === 'domain_prepare' ? null : previousSnapshot);
       // A domain change republishes the previous content: it starts from that snapshot, copying only what is also read from `prior`.
       let republished = job.publication_intent === 'domain_prepare' && previousSnapshot ? republicationCopy(previousSnapshot) : null;
       previousSnapshot = null;
@@ -701,6 +704,9 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       frozen.redirects = mediaRedirects.redirects;
       if (mediaRedirects.omitted.length) frozen.media_redirect_omissions = mediaRedirects.omitted;
       else delete frozen.media_redirect_omissions;
+      // Addresses that stopped being published forward at once, also where Cloudflare keeps an old copy of the page.
+      const unforwarded = freezeRemovedPageRedirects(frozen, { previousPaths, previous: prior?.removed_page_redirects, now: contentCutoff });
+      if (unforwarded.length) { warnings.push(...unforwarded); await store.updateDoc(jobPath, { warnings }); }
       frozen.previous_website_hosts = args.versionId === 'main'
         ? previousWebsiteHosts(savedDomains, host, prior?.site_url ? new URL(prior.site_url).hostname : undefined) : [];
       // Compressed HTML only on the active website host, and only with Typeroll's verified Configuration Rule in its zone.

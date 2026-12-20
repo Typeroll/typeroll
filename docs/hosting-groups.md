@@ -201,7 +201,8 @@ does not prove that every removed URL is absent. Real lifecycle qualification
 found an old HTML response on a custom hostname even after both hostname and
 single-URL purges returned success. The corresponding Pages project URL and a
 fresh query returned 404. No custom cache rule explained the difference.
-This remains unresolved: do not treat a successful marker probe or purge API
+From Core 0.3.147 a temporary redirect covers removed page addresses, but not
+removed media. The cache itself remains unresolved: do not treat a successful marker probe or purge API
 response as evidence that page removal has passed. Do not purge unrelated
 customer hosts or switch traffic to bypass this failure. From Core 0.3.55, a
 verified static candidate plus cache evidence and an uncached 404 reports such a

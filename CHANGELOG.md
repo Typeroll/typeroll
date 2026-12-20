@@ -14,12 +14,21 @@ Every error leaves a trace in the log:
 - Failed publications, builds, scheduled work, webhooks, mail and media work are logged where they stop, and a step that the portal goes on without says why.
 - Errors in the portal's own pages are reported to the same log. Request bodies, email addresses and credentials are never written. See `docs/error-logging.md`.
 
+A removed page stops showing at once:
+
+- Cloudflare can keep serving a removed page at its direct address for up to a week. The publication that removes a page now forwards its address to the nearest published page above it, for 8 days and with a temporary redirect. The site's own redirects win, and publishing the page again ends the forward. Media files are not covered.
+
+A line between cards on a phone (render version 39):
+
+- In a list of plain Post cards with images, such as a news list, a thin line between the cards on a phone shows which text an image belongs to. Existing sites get it when they upgrade their render version. Set **Between cards on a phone** (`mobile_dividers`) to **Only space** (`none`) to leave it out.
+
 Other changes:
 
 - An AI assistant no longer gets stuck right after it has selected a Site. The `site_context` it sends with each call was almost 200 characters of random-looking text, and ChatGPT could copy it wrongly, so every call was refused. It is now short and readable, and a refusal says what to do. Contexts already issued keep working until they expire.
 - A new Core version makes fewer Sites render every page again at their next publication. Shared files that no page can depend on, such as types, member and handover code, no longer count as rendering code. A test follows the page renderer's imports and fails when it starts to use one of them. The first publication after this version still renders every page.
 - The publication receipt no longer says that published files were compared before the publication went live. Cloudflare serves an ordinary publication as soon as it is uploaded, and the comparison finishes some seconds later. Only a prepared domain change is compared before traffic is switched.
 - A **Field list** value shown without a label no longer sits slightly lower than the text beside it, such as a category link next to an article's date.
+- On a phone the portal's top bar stays in place when the page scrolls. It used to pass underneath the clock in the phone's status bar.
 
 ## 0.3.146
 

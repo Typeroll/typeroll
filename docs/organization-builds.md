@@ -300,7 +300,11 @@ official static Pages uploader. The executor receives no hosting token. Existing
 matching Git-connected Pages projects have automatic builds disabled before
 source pushes. Each publication retains its exact Git commit and version branch.
 The immutable deployment and public hosts must pass publication-marker and
-actual-file byte checks; removed routes must return 404 on the exact candidate.
+actual-file byte checks; removed routes must return 404 on the exact candidate,
+or a redirect. From Core 0.3.147 each removed page address gets a temporary
+redirect to the nearest published page above it for 8 days
+(`removed-page-redirects.ts`), because Cloudflare applies `_redirects` before it
+looks for a file and can otherwise serve the old copy for up to a week.
 From Core 0.3.146 the engine checks every entry at the candidate only on the
 first publication and when the account, project, website host or domain revision
 changed (`customerVerificationPlan`). Otherwise it checks the changes, as a

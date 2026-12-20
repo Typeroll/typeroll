@@ -914,6 +914,9 @@ Three cases follow:
   removal; Pages documents retention for up to one week. Do not rebuild or wait
   for provider support for this known state. Current public files, candidate
   checks, unknown responses and redirects remain strict.
+- **From Core 0.3.147, a removed page's address** is forwarded for 8 days to the
+  nearest published page above it, so an old copy in the Pages cache is not
+  shown. See [after a page is removed](../redirects/#after-a-page-is-removed).
 - **Anything else** that stays stale ends with `publication_cache_refresh_failed`.
   `cache_recovery.layer` says where: `upstream_cache` (the deployment is correct
   and a cache above the zone holds the old response), `origin` (the deployment
