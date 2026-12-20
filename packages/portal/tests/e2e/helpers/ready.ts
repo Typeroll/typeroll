@@ -42,3 +42,9 @@ export async function reloadReady(page: Page): Promise<Response | null> {
   await waitForHydration(page);
   return response;
 }
+
+/** Opens a closed group in the page editor's details form, such as "Search and sharing". */
+export async function openDetailsGroup(page: Page, name: 'Search and sharing' | 'Address, date and template'): Promise<void> {
+  const group = page.locator('details.block-field-settings').filter({ has: page.locator('summary', { hasText: name }) });
+  if (!await group.evaluate(element => (element as HTMLDetailsElement).open)) await group.locator('summary').first().click();
+}

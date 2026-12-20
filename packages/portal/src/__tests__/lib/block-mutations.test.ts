@@ -489,3 +489,11 @@ describe('moveBlock — into slot containers without slots', () => {
     expect(cols.slots![1][0].id).toBe('stray');
   });
 });
+
+describe('quotes', () => {
+  it('stores an added or changed quote as the element', () => {
+    const { blocks } = addBlock(sampleTree, { block: { type: 'core/prose', id: 'q', data: { html: '<p class="s-quote">Q</p>' } } as Block });
+    expect(findBlock(blocks, 'q')?.block.data).toEqual({ html: '<blockquote><p>Q</p></blockquote>' });
+    expect(findBlock(updateBlock(blocks, { block_id: 'p1', data: { style_id: 'quote' } }), 'p1')?.block.data).toEqual({ html: '<blockquote><p>One</p></blockquote>' });
+  });
+});

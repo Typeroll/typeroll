@@ -7,7 +7,7 @@ import { openMediaDetail } from '../lib/media/media-detail-dialog';
 import { replaceDeletedFile } from '../lib/media/media-actions';
 import { LIBRARY_ACCEPT, LIBRARY_ACCEPT_ALL } from '../lib/media/library-upload';
 import { heicWarning } from '../lib/media/image-content';
-import { rememberMedia } from '../lib/media/media-records';
+import { knownMedia, mediaChanged, onMediaChanged, rememberMedia } from '../lib/media/media-records';
 
 /** What a field takes: an image, a video, a sound, or any file. */
 export type PickerKind = 'image' | 'video' | 'audio' | 'any';
@@ -74,6 +74,8 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
     return () => { cancelled = true; };
   }, [value, siteId]);
 
+  useEffect(() => onMediaChanged(changed => setItems(current => current.map(other => other.id === changed.id ? changed : other))), []);
+
   // A deleted file: point its old address and the places that use it at a new file.
   async function replaceDeleted(item: NonNullable<typeof deleted>) {
     setOpen(true); setError(null);
@@ -104,9 +106,9 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
   async function edit(item: Media) {
     setOpen(true); setError(null);
     try {
-      const outcome = await openMediaDetail({ siteId, item, variantLabel: 'Save and use',
+      const outcome = await openMediaDetail({ siteId, item: knownMedia(item.cdn_url) ?? item, variantLabel: 'Save and use',
         pickReplacement: async (kind) => (await openMediaPicker({ siteId, kinds: [kind], title: 'Choose or upload the new file', manage: false }))?.[0] ?? null });
-      if (outcome.action === 'closed' && outcome.changed) { rememberMedia(outcome.item); setItems(current => current.map(other => other.id === outcome.item.id ? outcome.item : other)); }
+      if (outcome.action === 'closed' && outcome.changed) mediaChanged(outcome.item);
       else if (outcome.action === 'created') { rememberMedia(outcome.item); setItems(current => [outcome.item, ...current]); onChange(outcome.item.cdn_url); }
       else if (outcome.action === 'deleted') {
         const next = outcome.usages;

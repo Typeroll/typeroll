@@ -605,9 +605,9 @@ async function renderPreviewDocument(
     const { previewExtensionMarkup } = await import('./extensions/preview-markup');
     const appMarkup = await measureRequestStep('preview_extension_markup', () => previewExtensionMarkup({ orgId, siteId, versionId, html: documentHtml, rewriteMarkup: rewriteIf }));
     if (appMarkup.warnings.length) opts.onExtensionMarkupWarnings?.(appMarkup.warnings);
-    return resolvePreviewMedia(withPlannedRuntime(appMarkup.html), orgId, siteId, opts);
+    return resolvePreviewMedia(withPlannedRuntime(appMarkup.html), orgId, siteId, opts, renderVersion);
   }
-  return resolvePreviewMedia(withPlannedRuntime(documentHtml), orgId, siteId, opts);
+  return resolvePreviewMedia(withPlannedRuntime(documentHtml), orgId, siteId, opts, renderVersion);
 }
 
 export interface BlockTypePreviewInput {
@@ -697,9 +697,9 @@ export async function renderBlockTypePreview(
     blockCss: css, blockJs: '', allowScripts: false, robotsBlocked: true, banner: null,
   });
   return {
-    html: await resolvePreviewMedia(html, orgId, siteId, {}),
+    html: await resolvePreviewMedia(html, orgId, siteId, {}, renderVersion),
     css,
-    document: await resolvePreviewMedia(document, orgId, siteId, {}),
+    document: await resolvePreviewMedia(document, orgId, siteId, {}, renderVersion),
     render_version: renderVersion,
   };
 }
@@ -984,18 +984,23 @@ function escapeAttr(s: string): string {
   return escapeHtml(s).replaceAll('"', '&quot;');
 }
 
-function resolvePreviewMedia(html: string, orgId: string, siteId: string, opts: PreviewOptions) {
-  return measureRequestStep('preview_media', () => resolvePreviewMediaDocument(html, orgId, siteId, opts));
+function resolvePreviewMedia(html: string, orgId: string, siteId: string, opts: PreviewOptions, renderVersion: number) {
+  return measureRequestStep('preview_media', () => resolvePreviewMediaDocument(html, orgId, siteId, opts, renderVersion));
 }
 
-async function resolvePreviewMediaDocument(html: string, orgId: string, siteId: string, opts: PreviewOptions) {
+async function resolvePreviewMediaDocument(html: string, orgId: string, siteId: string, opts: PreviewOptions, renderVersion: number) {
   const { applySiteMediaReplacements } = await import('./media/replacement');
   html = await applySiteMediaReplacements(html, orgId, siteId);
-  // Images without alt text of their own take the media library's (render version 31), as published.
-  if (html.includes(LIBRARY_ALT_MARKER)) {
-    const { buildMediaLookup, resolveLibraryAltMarkers } = await import('@typeroll/shared');
-    const media = await getStore().listDocs<import('@typeroll/shared').Media>(paths.media(orgId, siteId)).catch(fallBack('render-preview/resolvePreviewMediaDocument/listDocs', []));
-    html = resolveLibraryAltMarkers(html, buildMediaLookup(media));
+  // Images without alt text of their own take the media library's (render version 31), and crops keep each
+  // picture's focal point, as published. A shared preview gets the focal points with its responsive images.
+  const needsAlt = html.includes(LIBRARY_ALT_MARKER), needsFocal = !opts.sharedMediaToken && /<img\b|--bg-image:url\(/i.test(html);
+  if (needsAlt || needsFocal) {
+    const { applyMediaFocalPoints, buildMediaLookup, resolveLibraryAltMarkers } = await import('@typeroll/shared');
+    const media = await getStore().listDocs<import('@typeroll/shared').Media>(paths.media(orgId, siteId), needsAlt ? undefined : { filters: [{ field: 'focal_point', op: '!=', value: null }] })
+      .catch(fallBack('render-preview/resolvePreviewMediaDocument/listDocs', []));
+    const lookup = buildMediaLookup(media);
+    if (needsFocal) html = applyMediaFocalPoints(html, lookup, { renderVersion });
+    if (needsAlt) html = resolveLibraryAltMarkers(html, lookup);
   }
   if (/<a\b[^>]*href\s*=\s*["'][^"']*(?:\.(?:pdf|docx?|xlsx|pptx)(?:[?#"'])|\/api\/sites\/[^/]+\/media\/)/i.test(html)) {
     const { rewritePreviewFileLinks } = await import('./preview-media');

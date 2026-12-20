@@ -258,8 +258,9 @@ the spacing of a container without it. Measure at 390 and 1280 px.
 ## Native image framing and body heading scales (Core 0.2.35+)
 
 Use `core/image.scale_percent` (100–200, responsive) for deliberate horizontal
-framing; 100 retains the uncropped original. `focal_x`/`focal_y` are percentage
-positions; Image `fit`/`aspect_ratio` and Post Card `image_fit`/`image_aspect` are
+framing; 100 retains the uncropped original. Crops keep the picture's own
+`focal_point` in view (`update_media`, see `tr-images`). `focal_x`/`focal_y` on
+a placed block are percentage positions that replace it there, per screen size; Image `fit`/`aspect_ratio` and Post Card `image_fit`/`image_aspect` are
 responsive. Keep intrinsic dimensions and original SVG/alt. A mobile 120% centered
 image uses scale_percent={mobile:120,tablet:100}, focal_x=50 and local
 responsive_breakpoints={tablet:577,laptop:769,desktop:1024,wide:1280}.

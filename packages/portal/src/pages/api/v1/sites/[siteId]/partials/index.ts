@@ -8,7 +8,7 @@ import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-
 import { apiStructureLockRefusal } from '../../../../../../lib/structure-lock';
 import { vstore } from '../../../../../../lib/version-store';
 import { sanitizeBody } from '../../../../../../lib/sanitize';
-import { ensureBlockIds, invalidFieldValuesBody, invalidSelectValues, type Partial as PartialDoc } from '@typeroll/shared';
+import { ensureBlockIds, invalidFieldValuesBody, invalidSelectValues, oneQuoteFormat, type Partial as PartialDoc } from '@typeroll/shared';
 import { siteBlockRegistry } from '../../../../../../lib/block-write-warnings';
 import { blockTreeInputError } from '../../../../../../lib/block-tree-input';
 import { resolveMediaBlocks } from '../../../../../../lib/media/media-field-writes';
@@ -79,7 +79,7 @@ export const POST: APIRoute = async ({ request, params }) => {
     status: (body.status as PartialDoc['status']) ?? 'published',
     date_updated: new Date().toISOString(),
     ...(body.blocks !== undefined
-      ? { content_mode: 'blocks' as const, blocks: ensureBlockIds(body.blocks) }
+      ? { content_mode: 'blocks' as const, blocks: oneQuoteFormat([], ensureBlockIds(body.blocks)) }
       : { content_mode: 'html' as const, html_content: sanitizeBody(String(body.html_content ?? ''), settings?.iframe_allowed_hosts) }),
   };
   await vstore.writePartial(ctx.orgId, ctx.siteId, ctx.versionId, id, doc);

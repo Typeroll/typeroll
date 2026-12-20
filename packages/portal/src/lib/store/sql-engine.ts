@@ -284,13 +284,15 @@ export class SqlDocumentEngine {
     });
   }
 
-  /** Whether any document under `root` changed or disappeared after `seq`. */
-  changedSince(seq: number, root: string): boolean {
+  /** Whether any document under `root` changed or disappeared after `seq`, apart from those in collections named `except`. */
+  changedSince(seq: number, root: string, except?: string): boolean {
     if ((this.sql.exec<{ value: number }>("SELECT value FROM meta WHERE key = 'expiry_seq'")[0]?.value ?? 0) > seq) return true;
     const prefix = `${root}/`;
-    const changed = this.sql.exec("SELECT 1 FROM documents WHERE seq > ? AND (path = ? OR substr(path, 1, ?) = ?) LIMIT 1", seq, root, prefix.length, prefix);
+    // No path contains a line break, so nothing is left out without a name.
+    const skipped = except ? `/${except}/` : '\n';
+    const changed = this.sql.exec("SELECT 1 FROM documents WHERE seq > ? AND (path = ? OR substr(path, 1, ?) = ?) AND instr(path, ?) = 0 LIMIT 1", seq, root, prefix.length, prefix, skipped);
     if (changed.length) return true;
-    return this.sql.exec("SELECT 1 FROM deletions WHERE seq > ? AND (path = ? OR substr(path, 1, ?) = ?) LIMIT 1", seq, root, prefix.length, prefix).length > 0;
+    return this.sql.exec("SELECT 1 FROM deletions WHERE seq > ? AND (path = ? OR substr(path, 1, ?) = ?) AND instr(path, ?) = 0 LIMIT 1", seq, root, prefix.length, prefix, skipped).length > 0;
   }
 
   /** Every document under a prefix, for exports and site transfers. */

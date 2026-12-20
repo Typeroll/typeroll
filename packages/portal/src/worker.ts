@@ -108,7 +108,7 @@ export class DocumentStore extends DurableObject<PortalEnv> {
   commit(preconditions: Parameters<ScheduledDocumentStore['commit']>[0], writes: Parameters<ScheduledDocumentStore['commit']>[1]) { return this.store.commit(preconditions, writes); }
   deleteTree(path: string) { return this.store.deleteTree(path); }
   sequence() { return this.store.sequence(); }
-  changedSince(seq: number, root: string) { return this.store.changedSince(seq, root); }
+  changedSince(seq: number, root: string, except?: string) { return this.store.changedSince(seq, root, except); }
   exportTree(root: string, afterPath?: string, limit?: number) { return this.store.exportTree(root, afterPath, limit); }
   paths(after?: string, limit?: number) { return this.store.paths(after, limit); }
   alarm() { return this.store.alarm(); }

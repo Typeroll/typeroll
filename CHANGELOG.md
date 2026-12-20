@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.3.148
+
+How a picture is shown is told where it is chosen:
+
+- Under an image field, the page editor says which shape and size work best, where the Site shows the picture, and whether lists crop it. With a picture chosen, it shows the crop. The text comes from the Site's own templates, lists and block types, per screen width. A block's own image field says the same for that block.
+- `read_content_type` and `GET /content-types/{name}` return the same as `image_guides`.
+- The **Excerpt** field says that it is a summary for lists and cards, and whether the page's template shows it on the page too.
+
+A picture's subject stays in view wherever it is cropped:
+
+- A picture has a **focal point**: mark the most important spot once, and every crop follows it, on the item's own page, in lists and cards, in backgrounds and on every screen size. Set it under an image field, in the file's details, or with `update_media` and `PATCH /media/{mediaId}` (`focal_point`). Pictures without one look as before.
+- A focal point that is set on a placed block still wins there, per screen size. In lists and on a template's featured image, where one setting covers many pictures, it now applies only to pictures without their own.
+- A Site's own block types are included: the editor reads the crop from their blocks or from `aspect-ratio` and `object-fit` in their CSS, and offers the picture's focal point in every image field. Earlier such a picture was described as shown whole, or not at all.
+- Shape, fit and focal point stand right under the picture in the block form instead of under Appearance and Advanced settings, on ordinary pages as well as in templates.
+- The skills tell agents to choose and store shape, crop and phone display when they create a template, a list or an image block, and to set each picture's focal point.
+
+The page editor works on a phone:
+
+- The preview scrolls in Safari on iPhone and iPad. Safari never scrolls a frame again after it has once ignored touches, and the editor made it do so while the preview loaded, at every update and while a block was dragged.
+- **Structure** starts with a row for what the page itself holds, such as a news item's title, picture and category. The template around it is one closed line at the bottom instead of rows above and below the page's own blocks.
+- The details form starts with the title, the content type's fields and the Excerpt. Search and sharing, and address, date and template, are closed groups below.
+- The panels are called **Content**, **Preview** and **Details** or **Edit block**. A block's name gets the width of its row, with its actions under `⋯`, and the phone preview uses the whole screen width.
+
+One kind of quote:
+
+- A quote in running text is always stored as `<blockquote><p>…</p></blockquote>`, whether the editor, an assistant, the API or an import writes it. Earlier the editor made a paragraph with the Quote style, so quotes made in different ways looked different and could not be changed in the other place.
+- A paragraph with the Quote style (`<p class="s-quote">`), or a Text block with that style, becomes the element when its text is added or changed. Published pages keep their look until someone edits that text, and a Text block no longer offers Quote among its styles.
+- To change the look of every quote in running text, give the Site's Quote style the block part `core/prose.quote`.
+
+Pasted text takes the Site's look:
+
+- Text pasted from Word, Google Docs, Apple Notes or a web page keeps its paragraphs, headings, links, bold, italics, lists, quotes, and raised or lowered characters. Fonts, sizes, colours, underlines, pictures and empty lines are left out. Earlier the colours stayed, and nobody could remove them in the editor.
+- Lists from Word, which it writes as paragraphs with a drawn bullet, become real lists. Bold from Google Docs is kept. A copied Heading 1 becomes Heading 2.
+- Plain text with empty lines becomes paragraphs, and lines that start with • a bullet list. A line that starts with a dash stays as it is, since it is often something that was said.
+
+Previews while others save:
+
+- A preview no longer ends in a server error when someone saves on the Site at the same time. It read the content correctly, but discarded it at every other write to the Site and gave up after five attempts. Drafts that are saved while someone types no longer make a preview or a publication read all content again.
+
 ## 0.3.147
 
 Publishing again while a publication runs:

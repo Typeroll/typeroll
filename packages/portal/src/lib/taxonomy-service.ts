@@ -15,7 +15,7 @@ import {
   archivePathError, archivePathKey, archiveRootPath, defaultArchivePath, isTaxonomyField, matchTerm, newTaxonomyId, newTermId, normalizeTerm, paths,
   pagesShadowedByRedirect, siteTaxonomies, suggestedArchivePath, taxonomyFromChoices, taxonomyIndex, taxonomyOptions, termArchiveRedirectPath, termIdsOf,
   uniqueTermSlug, validateTaxonomies, categorySlug, TERM_BLOCK_FIELDS, TERM_TEXT_FIELDS, TAXONOMY_LIMITS, TAXONOMY_ID_PATTERN,
-  ensureBlockIds, invalidFieldValuesBody, invalidSelectValues, contentPagePath,
+  ensureBlockIds, oneQuoteFormat, invalidFieldValuesBody, invalidSelectValues, contentPagePath,
   type Block, type ContentType, type FieldDefinition, type Redirect, type SiteTaxonomy, type TaxonomyLink, type TaxonomyTerm, type WorkingCopy,
 } from '@typeroll/shared';
 import { vstore } from './version-store';
@@ -482,7 +482,7 @@ async function termBlocksInput(ctx: ContentTypeContext, key: typeof TERM_BLOCK_F
   if (invalid.length) { const body = invalidFieldValuesBody(invalid); throw new TaxonomyError(body.error, 400, body.code, body.details); }
   const media = await resolveMediaBlocks(ctx, value as Block[], await siteBlockRegistry(ctx), stored, key);
   if ('issue' in media) throw new TaxonomyError(media.issue.message, media.issue.status, media.issue.code, media.issue.details);
-  return ensureBlockIds(structuredClone(media.value));
+  return oneQuoteFormat(stored, ensureBlockIds(structuredClone(media.value)));
 }
 
 /** Add a term. Its id and slug follow its label unless given; `position` (0-based) places it, default last. */

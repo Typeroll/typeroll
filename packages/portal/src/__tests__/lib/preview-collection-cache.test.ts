@@ -110,6 +110,40 @@ it('retries concurrent snapshot changes and never caches a failed projection', a
   expect(await store.readSnapshotCached('versions', 'failure', async () => 'Retried')).toBe('Retried');
 });
 
+it('answers while the rest of the Site is written to, without keeping the result', async () => {
+  const transport = localTransport(new SqlDocumentEngine(nodeSqliteDriver()));
+  const store = new SqlStore(transport, () => 'id');
+  await store.setDoc('versions/main/pages/a', { title: 'Saved' });
+  let projections = 0;
+  const read = (path: string) => store.readSnapshotCached('versions', 'key', async () => {
+    const docs = await store.listDocs('versions/main/pages');
+    await transport.commit([], [{ path, op: 'set', data: { n: ++projections } }]);
+    return docs;
+  });
+  expect(await read('deploys/job')).toEqual([{ id: 'a', title: 'Saved' }]);
+  expect(await read('versions/main/working_copies/page_a')).toEqual([{ id: 'a', title: 'Saved' }]);
+  expect(projections).toBe(2);
+  // Saved content that never stops changing has no coherent state to show.
+  await expect(read('versions/main/pages/b')).rejects.toThrow('Too many concurrent updates');
+});
+
+it('refuses drafts in a snapshot, and sees a removed page although drafts are skipped', async () => {
+  const { getStore, setRuntimeStore } = await import('../../lib/datastore');
+  const engine = new SqlDocumentEngine(nodeSqliteDriver());
+  const store = new SqlStore(localTransport(engine), () => 'id');
+  setRuntimeStore(() => store);
+  try {
+    await expect(store.readSnapshot('versions', () => getStore().listDocs('versions/main/working_copies'))).rejects.toThrow('Drafts are not part');
+  } finally { setRuntimeStore(null); }
+  await store.setDoc('versions/main/pages/a', {}); await store.setDoc('versions/main/working_copies/page_a', {});
+  let seq = engine.sequence();
+  await store.deleteDoc('versions/main/working_copies/page_a');
+  expect([engine.changedSince(seq, 'versions'), engine.changedSince(seq, 'versions', 'working_copies')]).toEqual([true, false]);
+  seq = engine.sequence();
+  await store.deleteDoc('versions/main/pages/a');
+  expect(engine.changedSince(seq, 'versions', 'working_copies')).toBe(true);
+});
+
 it('keeps snapshot projections read-only and within their root', async () => {
   const { getStore, setRuntimeStore } = await import('../../lib/datastore');
   const store = new SqlStore(localTransport(new SqlDocumentEngine(nodeSqliteDriver())), () => 'id');

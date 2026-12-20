@@ -76,7 +76,8 @@ export function cssRules(input: string): CssRule[] {
   return rules;
 }
 
-function declarations(body: string): Array<{ property: string; value: string }> {
+/** The declarations of a rule's body, with lower-case property names. */
+export function cssDeclarations(body: string): Array<{ property: string; value: string }> {
   return body.split(';').flatMap(part => {
     const colon = part.indexOf(':');
     if (colon < 0) return [];
@@ -143,7 +144,7 @@ function walkBlocks(blocks: Block[] | undefined, visit: (block: Block, path: str
 }
 
 function hasBackgroundImage(body: string): string | null {
-  for (const { property, value } of declarations(body)) {
+  for (const { property, value } of cssDeclarations(body)) {
     if ((property === 'background' || property === 'background-image') && /url\(/i.test(value)) return value.slice(0, 200);
   }
   return null;
@@ -186,7 +187,7 @@ export function lintSiteCss(settings: Pick<SiteSettings, 'fonts' | 'custom_css' 
     }
     for (const rule of rules) {
       if (rule.selector.startsWith('@')) continue;
-      for (const { property, value } of declarations(rule.body)) {
+      for (const { property, value } of cssDeclarations(rule.body)) {
         if (property !== 'font-family' && property !== 'font') continue;
         const family = primaryFontFamily(property, value);
         if (!family || theme.has(family.toLowerCase())) continue;

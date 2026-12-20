@@ -14,7 +14,7 @@
 // routes still work via the page-targeted shorthand.
 
 import { pageAddress } from './page-fields';
-import { paths, ensureBlockIds, type Block, type Page, type Partial as PartialDoc, type PageTemplate } from '@typeroll/shared';
+import { paths, ensureBlockIds, oneQuoteFormat, type Block, type Page, type Partial as PartialDoc, type PageTemplate } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { vstore } from './version-store';
 import { siteBlockRegistry } from './block-write-warnings';
@@ -170,7 +170,7 @@ export async function writeContainer(
   // Every container write funnels through here — normalise missing block
   // ids (hand-authored trees) so the renderer + per-block tools can
   // address every block.
-  blocks = ensureBlockIds(blocks);
+  blocks = oneQuoteFormat(raw.blocks, ensureBlockIds(blocks));
   const wcTarget = wcTargetFor(target);
   if (wcTarget) {
     // Buffer model: page/partial block trees land in the working copy;

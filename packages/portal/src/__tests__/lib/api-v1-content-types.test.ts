@@ -442,3 +442,22 @@ describe('Page excerpt through the public API', () => {
     expect((await vstore.page(ORG, SITE, 'main', page.id))?.fields?.excerpt).toBe('Explicit');
   });
 });
+
+describe('image guides', () => {
+  it('says with the content type how its pictures are shown', async () => {
+    const { token } = await setup();
+    const { getStore } = await import('../../lib/datastore');
+    const store = getStore();
+    const type = { name: 'news', label_singular: 'News item', label_plural: 'News', route_template: '/news/{slug}', template: 'article', created_at: '2026-12-01T00:00:00Z',
+      fields: [{ name: 'image', label: 'Image', type: 'image' }] };
+    await store.setDoc(paths.contentType(ORG, SITE, 'news', MAIN_VERSION_ID), type);
+    await store.setDoc(paths.pageTemplate(ORG, SITE, 'article', MAIN_VERSION_ID), { name: 'article', label: 'Article', blocks: [{ id: 'i', type: 'template/page_featured_image', data: { field: 'image' } }] });
+    await store.setDoc(paths.page(ORG, SITE, 'home', MAIN_VERSION_ID), { title: 'Home', slug: 'home', status: 'published', content_mode: 'blocks',
+      blocks: [{ id: 'l', type: 'core/repeater', data: { source_type: 'pages', content_type: 'news', item_block: 'core/post_card', item_overrides: { image_aspect: 'landscape', image_fit: 'cover' } } }] });
+    const read = async (name: string) => (await callRoute(detailRoute(), 'GET', `http://x/api/v1/sites/${SITE}/content-types/${name}`, { siteId: SITE, name }, { headers: bearer(token) })).json() as Promise<Record<string, any>>;
+    const { image_guides: guides } = await read('news');
+    expect(guides.image.uses.map((use: any) => [use.kind, use.places.map((place: any) => place.name), use.sizes[0].shown])).toEqual([['page', [], 'whole'], ['list', ['Home'], 'cropped']]);
+    expect(guides.image.recommended.ratio).toBe('16:9');
+    expect(await read('page')).not.toHaveProperty('image_guides');
+  });
+});

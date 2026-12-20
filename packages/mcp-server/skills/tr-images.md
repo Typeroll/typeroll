@@ -48,6 +48,42 @@ from those internal keys.
 
 ### 1. Get an image
 
+For a Page with an image field (a news item, a product), first call
+`read_content_type name=<type>`. Its `image_guides` says per field where the
+site shows the picture, whether lists crop it and to which shape, which part
+the crop keeps, and the recommended shape and width. Choose or make the
+picture for that, and tell the user when a crop would cut off the subject. The
+guide reads block settings; check the result in a preview on a phone and a
+desktop.
+
+### 1b. Decide shape, crop and focal point
+
+Decide these when you place the picture or build the template, not after
+someone reports a cut-off head. Two different things are stored:
+
+- **On the picture: the focal point.** Look at the picture and set the spot
+  that must stay in view, once:
+  `update_media media_id=<id> focal_point={"x":50,"y":25}` (percent from the
+  left and the top). Every crop follows it: the item's own page, every list
+  and card, backgrounds, and all screen sizes. Set it for each new picture that
+  a list or a template crops. Publication applies it.
+- **On the block or template: shape and crop per screen size.** Store them
+  explicitly, also when you keep the default, so later items look the same:
+  `core/image` has `aspect_ratio` and `fit`, `core/hero` `aspect_ratio` and
+  `image_fit`, `core/post_card` and a list's `item_overrides` `image_aspect`
+  and `image_fit`, `template/page_featured_image` `aspect_ratio`, `fit` and
+  `max_height_px`, a Gallery or list `image_shape`. A ratio crops only with
+  `cover`; `contain` shows the whole picture. Fields that the block type marks
+  `responsive` take a value per screen size, for example
+  `aspect_ratio={"mobile":"1:1","tablet":"16:9"}`.
+
+`focal_x` and `focal_y` on a block are for an exception: a placed block whose
+crop needs another spot than the picture's own. They win there, and can differ
+per screen size. The middle (50, 50) is the default and follows the picture. In
+a list's `item_overrides` and on `template/page_featured_image` they are only
+the fallback for pictures without a focal point. `mobile_src` on `core/image`
+shows another picture on phones; that picture has its own focal point.
+
 Options, in order of preference:
 
 a. **Reuse an existing one.** Search `list_media` before generating anything.
@@ -250,7 +286,8 @@ and retry only failed entries. Review any earlier unsaved draft before saving.
 When the same library file should change everywhere, prefer `replace_media`:
 upload the new file, run `dry_run:true`, review the site-wide/all-version scope,
 then apply `dry_run:false`. It changes the library relationship without saving
-each Page. Page-specific alt text and crop settings remain unchanged; review them.
+each Page. Page-specific alt text and crop settings remain unchanged; review them. The new
+file has its own focal point: set it.
 Preview before normal publication. Do not delete either original as part of the
 replacement. Clearing `replacement_media_id` restores the original for future
 previews/publications; existing live output changes only after publication.

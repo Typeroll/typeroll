@@ -73,7 +73,7 @@ export function timedStoreTransport(transport: StoreTransport): StoreTransport {
     }),
     deleteTree: path => measureRequestStep('store_deleteTree', () => transport.deleteTree(path)),
     sequence: () => measureRequestStep('store_sequence', () => transport.sequence()),
-    changedSince: (seq, root) => measureRequestStep('store_changedSince', () => transport.changedSince(seq, root)),
+    changedSince: (seq, root, except) => measureRequestStep('store_changedSince', () => transport.changedSince(seq, root, except)),
     ...(transport.paths ? { paths: (after?: string, limit?: number) => measureRequestStep('store_paths', () => transport.paths!(after, limit)) } : {}),
   };
 }

@@ -160,6 +160,7 @@ export default function BlockTypeCompositionEditor({ siteId, composition, schema
             flushRef={fieldFlush}
             siteId={siteId}
             block={selected.block}
+            registry={registry}
             blockType={registry.get(selected.block.type) ?? null}
             onChange={data => {
               const clean = { ...data };

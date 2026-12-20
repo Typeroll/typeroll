@@ -1,14 +1,14 @@
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, json, requirePermission } from '../../../../../lib/access';
 import { getStore } from '../../../../../lib/datastore';
-import { paths } from '@typeroll/shared';
+import { focalPointError, focalPointOf, paths } from '@typeroll/shared';
 import { publicMediaPath } from '../../../../../lib/publishing/domain-config';
 import { connectionFailure } from '../../../../../lib/publishing/http';
 import { assertMediaNameUpdate } from '../../../../../lib/media/file-types';
 import type { Media } from '@typeroll/shared';
 import { deleteMediaItem } from '../../../../../lib/media-deletion';
 
-const EDITABLE: Array<keyof Media> = ['filename', 'alt_text', 'title', 'caption', 'width', 'height', 'public_path'];
+const EDITABLE: Array<keyof Media> = ['filename', 'alt_text', 'title', 'caption', 'width', 'height', 'public_path', 'focal_point'];
 
 export const GET: APIRoute = async ({ cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -38,6 +38,12 @@ export const PUT: APIRoute = async ({ request, cookies, params, locals }) => {
   if ('demo' in body) {
     if (body.demo !== false) return json({ error: 'demo can only be set to false (keep the file as the site\'s own)', code: 'media_demo_invalid' }, 400);
     update.demo = false;
+  }
+
+  if ('focal_point' in update) {
+    const problem = focalPointError(update.focal_point);
+    if (problem) return json({ error: problem, code: 'media_focal_point_invalid' }, 400);
+    update.focal_point = focalPointOf(update.focal_point);
   }
 
   const docPath = `${paths.media(owner_org_id, site.id)}/${mediaId}`;

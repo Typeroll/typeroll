@@ -1,7 +1,8 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import { Bold, Italic, Link as LinkIcon, List, ListOrdered, Unlink } from 'lucide-react';
-import { STYLE_ID_PATTERN, styleClassName, stylesForTarget } from '@typeroll/shared';
+import { QUOTE_STYLE_IDS, quoteElements, STYLE_ID_PATTERN, styleClassName, stylesForTarget } from '@typeroll/shared';
 import { SiteStylesContext } from './editor-context';
+import { cleanPasted, insertClean, liftFromQuote, pastedPlainText, quoteSelection, unquoteSelection } from '../lib/rich-text-dom';
 
 const STYLED_TAGS = new Set(['P', 'H2', 'H3', 'H4', 'LI', 'UL', 'OL', 'BLOCKQUOTE']);
 const isStyleClass = (token: string) => token.startsWith('s-') && STYLE_ID_PATTERN.test(token.slice(2));
@@ -46,18 +47,23 @@ export default function RichTextInput({ id, label, required, value, onChange }: 
   const [href, setHref] = useState('');
   const [sourceMode, setSourceMode] = useState(false);
   const [blockStyle, setBlockStyle] = useState('p');
-  const textStyles = stylesForTarget(useContext(SiteStylesContext) ?? [], 'text');
+  const siteTextStyles = stylesForTarget(useContext(SiteStylesContext) ?? [], 'text');
+  // A quote is an element of its own in this list, not a style on a paragraph.
+  const textStyles = siteTextStyles.filter(style => style.role !== 'quote');
+  // Text saved before quotes were an element is shown, and at the next edit saved, as the element.
+  const quoteStyles = [...QUOTE_STYLE_IDS, ...siteTextStyles.filter(style => style.role === 'quote').map(style => style.id)].join(' ');
   const dirty = useRef(false);
   useEffect(() => {
     const original = document.createElement('template'), editable = document.createElement('template');
-    original.innerHTML = value; editable.innerHTML = editableHtml(value);
+    const text = quoteElements(value, quoteStyles.split(' '));
+    original.innerHTML = text; editable.innerHTML = editableHtml(text);
     // Existing media, tables or custom markup must never disappear on blur or
     // while changing a neighboring word. Preserve the original as source when
     // this lightweight text editor cannot round-trip it losslessly.
     const unsupported = !original.content.isEqualNode(editable.content);
     setSourceMode(unsupported);
     if (editor.current && document.activeElement !== editor.current) { editor.current.innerHTML = editable.innerHTML; dirty.current = false; }
-  }, [value, sourceMode]);
+  }, [value, sourceMode, quoteStyles]);
   const emit = () => { if (editor.current && dirty.current) { dirty.current = false; onChange(editableHtml(editor.current.innerHTML)); } };
   const command = (name: string, arg?: string) => {
     editor.current?.focus();
@@ -77,6 +83,7 @@ export default function RichTextInput({ id, label, required, value, onChange }: 
   };
   const describeBlock = (element: HTMLElement | null): string => {
     if (!element) return 'p';
+    if (element.closest('blockquote')) return 'quote';
     const style = [...element.classList].find(isStyleClass);
     if (style && element.tagName === 'P') return `style:${style.slice(2)}`;
     return /^H[234]$/.test(element.tagName) ? element.tagName.toLowerCase() : 'p';
@@ -85,11 +92,22 @@ export default function RichTextInput({ id, label, required, value, onChange }: 
     const update = () => { if (editor.current?.contains(window.getSelection()?.anchorNode ?? null)) setBlockStyle(describeBlock(currentBlock())); };
     document.addEventListener('selectionchange', update);
     return () => document.removeEventListener('selectionchange', update);
-  }, []);
+  });
   // Paragraph styles work like a word processor's: they apply to the whole
   // paragraph and use the site's named text styles.
   const applyBlockStyle = (choice: string) => {
-    editor.current?.focus();
+    const root = editor.current;
+    if (!root) return;
+    root.focus();
+    if (choice === 'quote') {
+      if (!currentBlock()) document.execCommand('formatBlock', false, 'p');
+      quoteSelection(root);
+      setBlockStyle(describeBlock(currentBlock()));
+      dirty.current = true;
+      emit();
+      return;
+    }
+    unquoteSelection(root);
     const tag = choice.startsWith('style:') ? 'p' : choice;
     let element = currentBlock();
     if (!element || element.tagName.toLowerCase() !== tag) {
@@ -123,6 +141,7 @@ export default function RichTextInput({ id, label, required, value, onChange }: 
         <option value="h2">Heading 2</option>
         <option value="h3">Heading 3</option>
         <option value="h4">Heading 4</option>
+        <option value="quote">Quote</option>
         {textStyles.length > 0 && <optgroup label="Text styles">
           {textStyles.map(style => <option key={style.id} value={`style:${style.id}`}>{style.name}</option>)}
         </optgroup>}
@@ -164,11 +183,29 @@ export default function RichTextInput({ id, label, required, value, onChange }: 
     }}><Unlink size={16} aria-hidden="true" /></button><button type="button" onClick={() => setLinkOpen(false)}>Cancel</button></div>}
 
     <div id={id} className="rich-text-editor" aria-label={label} aria-required={required || undefined} ref={editor} contentEditable suppressContentEditableWarning role="textbox" aria-multiline="true"
-      onInput={() => { dirty.current = true; emit(); }} onBlur={emit} onPaste={e => {
+      onInput={() => { dirty.current = true; emit(); }} onBlur={emit}
+      onFocus={() => { document.execCommand('defaultParagraphSeparator', false, 'p'); }}
+      onKeyDown={e => {
+        // Return on an empty line ends the quote, as it ends a list.
+        const block = e.key === 'Enter' && !e.shiftKey ? currentBlock() : null;
+        if (!block || block.tagName !== 'P' || block.textContent?.trim() || block.parentElement?.tagName !== 'BLOCKQUOTE') return;
         e.preventDefault();
-        const html = e.clipboardData.getData('text/html');
-        if (html) command('insertHTML', editableHtml(html));
-        else command('insertText', e.clipboardData.getData('text/plain'));
+        liftFromQuote(block);
+        window.getSelection()?.collapse(block, 0);
+        dirty.current = true;
+        emit();
+      }} onPaste={e => {
+        e.preventDefault();
+        const html = e.clipboardData.getData('text/html'), text = e.clipboardData.getData('text/plain');
+        const clean = html ? cleanPasted(quoteElements(html, quoteStyles.split(' ')), textStyles.map(style => styleClassName(style.id))) : '';
+        // A picture or an empty wrapper leaves nothing; take the plain text then, if there is any.
+        const root = editor.current;
+        if (!root || (!clean && !text)) return;
+        if (clean) insertClean(root, clean);
+        else if (/[\r\n]/.test(text.trim())) insertClean(root, pastedPlainText(text));
+        else document.execCommand('insertText', false, text);
+        dirty.current = true;
+        emit();
       }} />
     <style>{RICH_TEXT_INPUT_CSS}</style>
   </div>;
@@ -199,6 +236,7 @@ const RICH_TEXT_INPUT_CSS = `
 .rich-text-editor:focus { outline: 2px solid #818cf8; outline-offset: -2px; }
 .rich-text-editor :is(p, ul, ol, blockquote) { margin: 0 0 .6em; }
 .rich-text-editor :is(p, ul, ol, blockquote):last-child { margin-bottom: 0; }
+.rich-text-editor blockquote { padding-left: 10px; border-left: 3px solid #818cf8; font-style: italic; }
 @media (pointer: coarse), (max-width: 1000px) {
   .rich-text-input__style { height: 44px; font-size: 16px; }
   .rich-text-input__button { width: 44px; height: 44px; }

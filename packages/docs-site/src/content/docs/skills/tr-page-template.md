@@ -40,6 +40,14 @@ default template, and an individual Page can override it.
    `template/page_featured_image` takes its alt text from `alt_field` (for
    example `featured_image_alt`), `aspect_ratio` and `max_height_px` per screen
    width, `loading: "eager"` and a `mobile_field`; see the block library.
+   Decide how pictures are shown when you create the template, and store it:
+   `aspect_ratio` and `fit` (a ratio crops only with `cover`), `max_height_px`
+   and the phone display. Do the same for each list of the type: `image_aspect`
+   and `image_fit` in `item_overrides`, `cols` and `mobile_cols`. Ask the user
+   when the whole picture or a uniform crop matters to them. Then every later
+   item follows these settings, and editors only mark each picture's
+   `focal_point` (`update_media`; see `tr-images`). Check the resulting
+   `image_guides` with `read_content_type`.
 6. Use `{{page.title}}` or `{{page.custom_field}}` in template bindings.
    `template/page_excerpt` shows the Page's `excerpt`: set it per Page with
    `update_page page_id=... patch={excerpt:"…"} save=true` (any content type;

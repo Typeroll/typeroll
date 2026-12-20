@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { gotoReady, reloadReady } from './helpers/ready';
+import { gotoReady, openDetailsGroup, reloadReady } from './helpers/ready';
 import { DEFAULT_MAIN, e2eStore } from './helpers/store';
 
 for (const mode of ['blocks', 'html'] as const) {
@@ -16,6 +16,7 @@ for (const mode of ['blocks', 'html'] as const) {
           const more = page.getByRole('button', { name: 'More actions', exact: true });
           if (await more.isVisible()) await more.click();
           await page.getByRole('button', { name: 'Page settings', exact: true }).click();
+          await openDetailsGroup(page, 'Search and sharing');
         }
         else {
           if (width < 768) await page.getByRole('navigation', { name: 'Editor panels' }).getByRole('button', { name: 'Edit', exact: true }).click();

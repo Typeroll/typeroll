@@ -197,8 +197,23 @@ it. To make a section a menu target, set it on the section block:
 ### Text blocks: paragraph styles
 
 The text editor applies **paragraph styles** like a word processor: Paragraph,
-Heading 2–4 or any of the site's text styles (such as Lead or Small text). The
-style class (`s-<id>`) is stored on the paragraph.
+Heading 2–4, Quote or any of the site's text styles (such as Lead or Small text).
+The style class (`s-<id>`) is stored on the paragraph.
+
+A **quote** has one format, `<blockquote><p>…</p></blockquote>`, whether it is
+made in the editor, by an assistant or by an import. Text that uses the Quote
+style on a paragraph (`<p class="s-quote">`) or on a whole text block is stored
+as that element when it is added or changed. A published page keeps its look
+until someone edits that text. To change the look of quotes in running
+text, give the site's Quote style the block part **Text · Quotes**
+(`core/prose.quote`). Press Return on an empty line to leave a quote.
+
+**Pasted text** keeps its paragraphs, headings, links, bold, italics, bullet and
+numbered lists, quotes, and raised or lowered characters. Everything else is left
+out: fonts, sizes, colours, underlines, pictures, buttons and boxes, so the text
+takes the site's look. This works the same from Word, Google Docs, Apple Notes
+and web pages. A copied Heading 1 becomes Heading 2, because the page's title is
+its only Heading 1, and a table becomes paragraphs.
 
 Text that holds HTML the visual editor cannot keep (other classes, images,
 tables) opens in the source editor. To make such content editable, rebuild it

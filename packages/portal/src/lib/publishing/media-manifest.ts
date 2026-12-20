@@ -3,7 +3,7 @@ import { deletedFileReferences, forwardedPrivateReferences, forwardTargetIds, re
 import { findReferences, replaceReferences } from '../../../../../scripts/fixtures/static-publication/references.mjs';
 import { MEDIA_RECIPE_VERSION, mediaRecipe, legacyPreparedSource, registeredVariantAliases, generatedVariantSourcesFor, validPreparedImageReceipt, shareBackground } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
 import { withoutRemovedPageRedirects } from './removed-page-redirects';
-import { paths, type Media, type Redirect } from '@typeroll/shared';
+import { focalPointOf, paths, type Media, type Redirect } from '@typeroll/shared';
 import { createHash } from 'node:crypto';
 import { getStore } from '../datastore';
 import { getConnection, ConnectionError } from './connections';
@@ -312,6 +312,7 @@ export async function publicationMediaManifest<T extends Record<string, any>>(or
     // Existing responsive URLs remain valid aliases; the current build regenerates its own variant list.
     for (const variant of item.variants ?? []) if (generated.exec(variant.cdn_url)?.[1] !== item.sha256?.slice(0, 16)) replacements.set(variant.cdn_url, url);
     const entry: Record<string, any> = { id: item.id, filename: item.filename, mime_type: safe.mime_type, alt_text: item.alt_text, title: item.title, caption: item.caption,
+      ...(focalPointOf(item.focal_point) ? { focal_point: focalPointOf(item.focal_point) } : {}),
       cdn_url: url, variants: [], media_recipe: MEDIA_RECIPE_VERSION, generated_variant_sources: generatedVariantSources(item), registered_variant_aliases: registeredVariantAliases(item),
       ...(legacyPreparedSource(item) ? { legacy_prepared_source: legacyPreparedSource(item) } : {}), source_key: item.storage.key, source_generation: item.storage.generation,
       source_account_id: item.storage.account_id, source_bucket: item.storage.bucket, sha256: item.sha256, size_bytes: item.size_bytes,

@@ -218,6 +218,12 @@ Use the site's design values (`var(--color-primary)`) and
 [named styles](../styles/) instead of fixed colours, so the block follows the
 site's look.
 
+Pictures in a block of your own follow their [focal point](../../guides/media-for-editors/#control-the-crop)
+like everywhere else. Crop them with `aspect-ratio` and `object-fit: cover` on
+the image, or on the image and the box around it: the editor reads those two,
+tells which shape works best and shows the crop. `object-position` is then the
+point kept for pictures without a focal point; do not mark it `!important`.
+
 The prefix is `[data-block="<name>"]`. From render version 23 the root element
 of a template gets `data-block="<name>"` unless the template sets `data-block`
 itself. Before 23 the template has to write it on its root element, or none of

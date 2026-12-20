@@ -6,7 +6,7 @@
  *     changes nothing; confirming keeps the HTML on the page for a switch back
  */
 import { test, expect } from '@playwright/test';
-import { gotoReady } from './helpers/ready';
+import { gotoReady, openDetailsGroup } from './helpers/ready';
 import { DEFAULT_MAIN, e2eStore } from './helpers/store';
 
 const id = 'html-mode-editor-ux';
@@ -65,7 +65,9 @@ test('HTML mode labels its fields, fits its tabs, matches the block editor and a
     await page.getByRole('dialog').getByRole('button', { name: 'Switch to blocks' }).click();
     await expect.poll(async () => (await e2eStore.read(doc)).content_mode).toBe('blocks');
     // The page reloads itself in block mode; wait for it so the reload cannot cut into what follows.
-    await expect(page.getByRole('button', { name: 'Switch to HTML mode…' })).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('summary', { hasText: 'Address, date and template' })).toBeVisible({ timeout: 15_000 });
+    await openDetailsGroup(page, 'Address, date and template');
+    await expect(page.getByRole('button', { name: 'Switch to HTML mode…' })).toBeVisible();
     // The HTML stays with the page, unused, so switching back brings it back.
     expect((await e2eStore.read(doc)).html_content).toBe(body);
     expect(nativeDialogs).toEqual([]);

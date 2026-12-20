@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { gotoReady, reloadReady, waitForHydration } from './helpers/ready';
+import { gotoReady, openDetailsGroup, reloadReady, waitForHydration } from './helpers/ready';
 import { DEFAULT_MAIN, e2eStore } from './helpers/store';
 
 const version = DEFAULT_MAIN;
@@ -23,7 +23,8 @@ for (const width of [390, 1440]) test(`one Page list and editor support content 
     await page.getByRole('link', { name: 'Unified test article', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/pages/${id}(?:[?#]|$)`));
     await waitForHydration(page);
-    if (width < 800) await page.getByRole('navigation', { name: 'Editor panels' }).getByRole('button', { name: 'Settings', exact: true }).click();
+    if (width < 800) await page.getByRole('navigation', { name: 'Editor panels' }).getByRole('button', { name: 'Details', exact: true }).click();
+    await openDetailsGroup(page, 'Address, date and template');
     await expect(page.getByLabel('Content type', { exact: true })).toHaveValue(typeId);
     await page.getByLabel('Content type', { exact: true }).selectOption('page');
     await expect(page.getByRole('button', { name: 'Save content type', exact: true })).toBeVisible();
@@ -40,7 +41,8 @@ for (const width of [390, 1440]) test(`one Page list and editor support content 
     expect(saved.fields ?? {}).not.toHaveProperty('summary');
     await savedReload;
     await reloadReady(page);
-    if (width < 800) await page.getByRole('navigation', { name: 'Editor panels' }).getByRole('button', { name: 'Settings', exact: true }).click();
+    if (width < 800) await page.getByRole('navigation', { name: 'Editor panels' }).getByRole('button', { name: 'Details', exact: true }).click();
+    await openDetailsGroup(page, 'Address, date and template');
     await expect(page.getByLabel('Content type', { exact: true })).toHaveValue('page');
     await page.getByLabel('Content type', { exact: true }).selectOption(typeId);
     await page.getByRole('button', { name: 'Save content type', exact: true }).click();
@@ -64,7 +66,7 @@ for (const width of [390, 1440]) test(`Page template choices and manual order sa
   await e2eStore.setMany(templateIds.map(templateId => [templateFile(templateId), { id: templateId, name: templateId, label: templateId, status: 'published', applies_to: 'any', blocks: [{ id: 'label', type: 'core/heading', data: { text: templateId, level: 'h2' } }, { id: 'body', type: 'template_content_slot', data: {} }] }]));
   await e2eStore.set(typeFile, { id: typeId, name: typeId, label_singular: 'Example', label_plural: 'Examples', fields: [], route_template: '/examples/{slug}', template: templateIds[0], sort_field: 'date_published', sort_dir: 'desc' });
   await e2eStore.set(file, { id, title: 'Template example', slug: id, content_type: typeId, status: 'draft', sort_order: 10, content_mode: 'blocks', blocks: [{ id: 'text', type: 'core/prose', data: { html: '<p>Same editable body</p>' } }] });
-  const metadata = async () => { if (width < 800) await page.getByRole('navigation', { name: 'Editor panels' }).getByRole('button', { name: 'Settings', exact: true }).click(); };
+  const metadata = async () => { if (width < 800) await page.getByRole('navigation', { name: 'Editor panels' }).getByRole('button', { name: 'Details', exact: true }).click(); await openDetailsGroup(page, 'Address, date and template'); };
   const save = async () => {
     await page.locator('.pmenu__trigger').click();
     await page.getByRole('button', { name: 'Save', exact: true }).click();

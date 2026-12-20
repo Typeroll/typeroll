@@ -71,13 +71,13 @@ preview surfaces retain that sandbox too.
 
 The editor displays three panels when the screen is wide enough:
 
-| Panel  | What it holds                                                              |
-| ------ | -------------------------------------------------------------------------- |
-| Left   | **Add** for the block library and **Structure** for the page's block tree. |
-| Center | A live preview rendered from the page content.                             |
-| Right  | Fields for the selected block, or page metadata when no block is selected. |
+| Panel  | What it holds                                                               |
+| ------ | --------------------------------------------------------------------------- |
+| Left   | **Add** for the block library and **Structure** for the page's block tree.  |
+| Center | A live preview rendered from the page content.                              |
+| Right  | Fields for the selected block, or the page's details when none is selected. |
 
-The header provides undo/redo, preview devices, **Meta** for page settings and
+The header provides undo/redo, preview devices, **Page settings** for the page's details and
 **Publish** for saving, status and deployment.
 
 ## Records without their own page
@@ -90,14 +90,16 @@ page**, when offered, to get the full editor. See
 
 ## On a phone
 
-Narrow screens show one panel at a time. Use **Blocks**, **Preview** and
-**Edit block** or **Settings** to switch panels. Select a block from **Structure**
-to open its fields. **Publish** stays in the header, including the deploy control
+Narrow screens show one panel at a time. Use **Content**, **Preview** and
+**Edit block** or **Details** to switch panels. Select a block from **Structure**
+to open its fields, or `⋯` on its row to duplicate, copy, paste or delete it. The
+first row in **Structure** opens the page's details, such as a news item's title,
+picture and category. **Publish** stays in the header, including the deploy control
 when publishing setup and your permissions allow it.
 
 <img
   src="../../images/editor-mobile.png"
-  alt="Mobile editor showing the selected heading's editable fields and the Blocks, Preview and Edit block panel controls."
+  alt="Mobile editor showing the details of a news item, its title, category and Excerpt, and the Content, Preview and Details panel controls."
   width="390"
   height="844"
   loading="lazy"
@@ -292,17 +294,24 @@ genuinely needs something different.
   than the one you edited.
 </Aside>
 
-## Page metadata
+## Page details
 
-Click **Meta** in the header, or just deselect the current block, to get the
-page's own fields: page title, SEO title, meta description, sharing title,
-description and image, canonical URL, and the noindex toggle. Choose the
-**Sharing image** from the media library or upload one; **Use a URL instead**
-takes an image address from elsewhere. Without one, the site's default share
-image is used.
+Click **Page settings** in the header or the first row in **Structure**, or
+deselect the current block, to get the page's details. They start with what
+readers see: the page title, the content type's own fields and the **Excerpt**.
+The rest is in closed groups:
 
-The same panel holds the **Template** picker and the **Content mode** switch
-(blocks ↔ HTML).
+- **Search and sharing**: SEO title, meta description, sharing title, description
+  and image, canonical URL, and the noindex toggle. Choose the **Sharing image**
+  from the media library or upload one; **Use a URL instead** takes an image
+  address from elsewhere. Without one, the site's default share image is used.
+- **Address, date and template**: the content type, address, date and order, the
+  **Template** picker, the **Content mode** switch (blocks ↔ HTML), the
+  breadcrumb label and the space above the footer.
+
+A page with a template shows it as one closed line at the bottom of
+**Structure**. Open it to see which blocks the template puts above and below the
+page's own content. They are changed in the template, not on the page.
 
 New pages start with an empty Text block. The editor shows a placeholder in it;
 the website shows nothing there until you write.

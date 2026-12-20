@@ -20,7 +20,7 @@ export interface StoreTransport {
   commit(preconditions: Precondition[], writes: Write[]): Promise<CommitResult>;
   deleteTree(path: string): Promise<number>;
   sequence(): Promise<number>;
-  changedSince(seq: number, root: string): Promise<boolean>;
+  changedSince(seq: number, root: string, except?: string): Promise<boolean>;
   /** Every document path after `after`, in path order (the engine's `paths`). Optional for test transports. */
   paths?(after?: string, limit?: number): Promise<string[]>;
 }
@@ -28,6 +28,8 @@ export interface StoreTransport {
 /** Conflicts beyond this are a hot document, not ordinary contention. */
 const MAX_ATTEMPTS = 25;
 const SNAPSHOT_ATTEMPTS = 5;
+/** Unsaved drafts, written while someone types. A snapshot never contains them, so they never repeat one. */
+const DRAFTS = 'working_copies';
 
 const asValue = (doc: StoredDoc | null) => doc ? { id: doc.id, ...doc.data } : null;
 const condition = (path: string, doc: StoredDoc | null): Precondition => ({ path, revision: doc?.revision ?? null });
@@ -66,27 +68,27 @@ export class SqlStore implements ReadWriteStore {
   async readSnapshotCached<T>(root: string, key: string, work: () => Promise<T>): Promise<T> {
     if (!this.transport.listVersioned) return this.readSnapshot(root, work);
     const cacheKey = JSON.stringify([root, key]);
-    for (let attempt = 0; attempt < SNAPSHOT_ATTEMPTS; attempt++) {
-      const previous = this.previewSnapshots.get(cacheKey);
-      // The version collection contains small metadata, never Page bodies.
-      const { token } = await this.transport.listVersioned(root, { limit: 1 }, previous?.token);
-      if (previous?.token === token && Date.now() - previous.at < 15 * 60_000) return structuredClone(previous.value) as T;
-      forgetPreviewEntry(previous);
-      const value = await this.readSnapshot(root, work);
-      if ((await this.transport.listVersioned(root, { limit: 1 }, token)).token !== token) continue;
-      const bytes = JSON.stringify(value).length * 2;
-      if (bytes <= 8 * 1024 * 1024) {
-        while (this.previewSnapshots.size >= 16) forgetPreviewEntry(this.previewSnapshots.values().next().value);
-        while (previewListBudget.size && (previewListBudget.size >= 64 || previewListBytes + bytes > 16 * 1024 * 1024)) forgetPreviewEntry(previewListBudget.keys().next().value);
-        forgetPreviewEntry(this.previewSnapshots.get(cacheKey));
-        const entry = { token, value: structuredClone(value), at: Date.now() };
-        this.previewSnapshots.set(cacheKey, entry);
-        previewListBytes += bytes;
-        previewListBudget.set(entry, { bytes, evict: () => { if (this.previewSnapshots.get(cacheKey) === entry) this.previewSnapshots.delete(cacheKey); } });
-      }
-      return value;
+    const previous = this.previewSnapshots.get(cacheKey);
+    // The version collection contains small metadata, never Page bodies.
+    const { token } = await this.transport.listVersioned(root, { limit: 1 }, previous?.token);
+    if (previous?.token === token && Date.now() - previous.at < 15 * 60_000) return structuredClone(previous.value) as T;
+    forgetPreviewEntry(previous);
+    const value = await this.readSnapshot(root, work);
+    // readSnapshot has proved the value coherent. The token covers the whole
+    // object, so any write to the Site changes it: then the value is only not
+    // kept. Reading again would fail the preview of a Site that is being edited.
+    if ((await this.transport.listVersioned(root, { limit: 1 }, token)).token !== token) return value;
+    const bytes = JSON.stringify(value).length * 2;
+    if (bytes <= 8 * 1024 * 1024) {
+      while (this.previewSnapshots.size >= 16) forgetPreviewEntry(this.previewSnapshots.values().next().value);
+      while (previewListBudget.size && (previewListBudget.size >= 64 || previewListBytes + bytes > 16 * 1024 * 1024)) forgetPreviewEntry(previewListBudget.keys().next().value);
+      forgetPreviewEntry(this.previewSnapshots.get(cacheKey));
+      const entry = { token, value: structuredClone(value), at: Date.now() };
+      this.previewSnapshots.set(cacheKey, entry);
+      previewListBytes += bytes;
+      previewListBudget.set(entry, { bytes, evict: () => { if (this.previewSnapshots.get(cacheKey) === entry) this.previewSnapshots.delete(cacheKey); } });
     }
-    throw new ConflictError(root);
+    return value;
   }
   /** Bounded per-store cache of raw collections, not HTML or authorization.
    * Every hit is validated by the storage owner, never a time-based stale hit. */
@@ -294,17 +296,18 @@ export class SqlStore implements ReadWriteStore {
 
   /**
    * Coherent reads under `root`: run the work, then confirm nothing under the
-   * root changed since it started; otherwise run it again. Writes are refused.
+   * root changed since it started; otherwise run it again. Writes are refused,
+   * and so are reads of drafts, whose changes do not repeat the work.
    */
   async readSnapshot<T>(root: string, work: () => Promise<T>): Promise<T> {
-    const assertRoot = (path: string) => { if (path !== root && !path.startsWith(`${root}/`)) throw new Error('Read outside publication snapshot'); };
+    const assertRoot = (path: string) => { if (path !== root && !path.startsWith(`${root}/`)) throw new Error('Read outside publication snapshot'); if (path.slice(root.length).split('/').includes(DRAFTS)) throw new Error('Drafts are not part of a publication snapshot'); };
     for (let attempt = 0; attempt < SNAPSHOT_ATTEMPTS; attempt++) {
       const seq = await this.transport.sequence();
       const result = await runReadOnly({
         getDoc: async <D>(path: string) => { assertRoot(path); return this.getDoc<D>(path); },
         listDocs: async <D>(path: string, opts?: ListOptions) => { assertRoot(path); return this.listDocs<D>(path, opts); },
       }, work);
-      if (!await this.transport.changedSince(seq, root)) return result;
+      if (!await this.transport.changedSince(seq, root, DRAFTS)) return result;
     }
     throw new ConflictError(root);
   }
@@ -320,7 +323,7 @@ export function localTransport(engine: import('./sql-engine').SqlDocumentEngine)
     commit: async (preconditions, writes) => engine.commit(preconditions, writes),
     deleteTree: async path => engine.deleteTree(path),
     sequence: async () => engine.sequence(),
-    changedSince: async (seq, root) => engine.changedSince(seq, root),
+    changedSince: async (seq, root, except) => engine.changedSince(seq, root, except),
     paths: async (after, limit) => engine.paths(after, limit),
   };
 }
