@@ -103,9 +103,12 @@ export function liveListKey(data: Values, template: unknown, language: unknown):
   return textHash(JSON.stringify(canonical([settings, template ?? null, String(language ?? '')])));
 }
 
-/** Tells a page whether it already shows what the file holds. What only the clock changes is left out. */
+/**
+ * Tells a page whether it already shows what the file holds. Left out: what
+ * only the clock changes, and the block names that only the build adds.
+ */
 export function liveListHash(items: string[], choices: LiveListFile['choices']): string {
-  return textHash(JSON.stringify([items.map(item => item.replace(/^(\s*<[^>]*?)\shidden(?:="")?(?=[\s>])/, '$1')), choices]));
+  return textHash(JSON.stringify([items.map(item => item.replace(/^(\s*<[^>]*?)\shidden(?:="")?(?=[\s>])/, '$1').replace(/ data-source-block-(?:id|type)="[^"]*"/g, '')), choices]));
 }
 
 function textHash(text: string): string {
@@ -256,7 +259,7 @@ export const LIVE_LIST_RUNTIME = String.raw`(function () {
     each(document.querySelectorAll('[data-tr-live]'), function (root) { var src = root.getAttribute('data-tr-live'); (groups[src] = groups[src] || []).push(root); });
     Object.keys(groups).forEach(function (src) {
       var key = (/_list-([0-9a-f]{16})\.json$/.exec(src) || [])[1];
-      fetch(src, { credentials: 'omit' }).then(function (response) {
+      fetch(src, { credentials: 'omit', cache: 'no-cache' }).then(function (response) {
         if (!response.ok) throw new Error('unavailable');
         return response.json();
       }).then(function (file) {

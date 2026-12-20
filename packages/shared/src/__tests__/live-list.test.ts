@@ -114,6 +114,19 @@ describe('a live list', () => {
   });
 });
 
+describe('a page and its list file', () => {
+  it('agree on what the list holds when the build names the source of each block', () => {
+    const cards = { id: 'cards', type: 'core/repeater', data: { source_type: 'pages', content_type: 'event', live_updates: true }, children: [{ id: 'card', type: 'core/post_card', data: { title: '{{item.title}}' } }] } as unknown as Block;
+    const html = renderBlocks([cards], options(published, { provenance: true }));
+    expect(html).toContain('data-source-block-id="card');
+    expect(html).toContain(`data-tr-live-hash="${file(published, cards).file.hash}"`);
+  });
+  it('are compared with the current file at every visit, not with a copy the browser kept', async () => {
+    const page = await visit(renderBlocks([list()], options(published)), null);
+    expect(page.fetcher).toHaveBeenCalledWith(file(published).url, { credentials: 'omit', cache: 'no-cache' });
+  });
+});
+
 describe('a live list without the current page', () => {
   const more = (data: Record<string, unknown> = {}) => list({ date_condition: undefined, date_start_field: undefined, visitor_filters: undefined, exclude_current: true, limit: 2, sort_by: 'title', ...data });
   const records = ['a', 'b', 'c', 'd'].map(id => record(id, `Post ${id}`));

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.146
+
+A reload always shows the current lists and snippets:
+
+- Browsers ask for the files of lists, snippets and site fields that update without a publication at every visit, and get a short "unchanged" answer when they already have them. A browser could keep a copy for a minute, or for hours the answer that a new list's file did not exist yet.
+- A list of cards with **Update without publishing** was replaced by identical cards at every visit, because the build marks blocks with their names and the file does not. The page now recognizes that it already shows them.
+
 ## 0.3.145
 
 The media library opens faster on Sites with many files. Published Sites render byte for byte as before:
