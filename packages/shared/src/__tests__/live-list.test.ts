@@ -125,6 +125,17 @@ describe('a page and its list file', () => {
     const page = await visit(renderBlocks([list()], options(published)), null);
     expect(page.fetcher).toHaveBeenCalledWith(file(published).url, { credentials: 'omit', cache: 'no-cache' });
   });
+  it('are compared only when the page loads, not when the visitor returns to its tab', async () => {
+    const page = await visit(renderBlocks([list()], options(published)), null);
+    const show = (state: string, at: number) => {
+      vi.spyOn(Date, 'now').mockReturnValue(at);
+      Object.defineProperty(page.document, 'visibilityState', { value: state, configurable: true });
+      page.document.dispatchEvent(new (page.document.defaultView as unknown as typeof globalThis).Event('visibilitychange'));
+    };
+    show('hidden', now.getTime());
+    show('visible', now.getTime() + 3_600_000);
+    expect(page.fetcher).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('a live list without the current page', () => {

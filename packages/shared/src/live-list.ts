@@ -209,7 +209,6 @@ export const LIVE_LIST_SANITIZE_SOURCE = String.raw`function (html) {
  */
 export const LIVE_LIST_RUNTIME = String.raw`(function () {
   var sanitize = ${LIVE_LIST_SANITIZE_SOURCE};
-  var hiddenSince = 0;
   function each(nodes, run) { for (var i = 0; i < nodes.length; i++) run(nodes[i], i); }
   function strings(value) { return value instanceof Array && value.every(function (entry) { return typeof entry === 'string'; }); }
   function valid(file, key) {
@@ -267,9 +266,5 @@ export const LIVE_LIST_RUNTIME = String.raw`(function () {
       })['catch'](function () { /* the published items stay */ });
     });
   }
-  document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'hidden') hiddenSince = Date.now();
-    else if (hiddenSince && Date.now() - hiddenSince > 600000) { hiddenSince = 0; load(); }
-  });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', load); else load();
 })();`;
