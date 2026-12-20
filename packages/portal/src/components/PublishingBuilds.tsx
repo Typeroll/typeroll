@@ -65,6 +65,21 @@ export default function PublishingBuilds({ refreshAfterCloudflareReturn = false 
     window.addEventListener(BUILD_SETTINGS_EVENT, changed);
     return () => window.removeEventListener(BUILD_SETTINGS_EVENT, changed);
   }, []);
+  // The one step only a person can do is the build token in Cloudflare. Everything around it runs by itself:
+  // the build project is prepared, the page notices the token, and setup then finishes with a test build.
+  const autoPrepared = useRef(false), sawTokenStep = useRef(false), autoFinished = useRef(false);
+  useEffect(() => {
+    if (!engine || engine.provider === 'github' || engine.state !== 'build_token_required' || busy || error) return;
+    sawTokenStep.current = true;
+    if (!engine.worker_found && !autoPrepared.current) { autoPrepared.current = true; void setup(); return; }
+    if (!engine.worker_found) return;
+    const timer = window.setInterval(() => { if (!inFlight.current && document.visibilityState === 'visible') void check(); }, 10000);
+    return () => window.clearInterval(timer);
+  }, [engine, busy, error]);
+  useEffect(() => {
+    if (!engine || !sawTokenStep.current || autoFinished.current || busy || error) return;
+    if (engine.state === 'qualification_required' && engine.issue?.code !== 'build_verification_running') { autoFinished.current = true; void setup(); }
+  }, [engine, busy, error]);
   useEffect(() => {
     if (engine?.issue?.code !== 'build_verification_running' && !settings?.active_jobs.length) return;
     const timer = window.setInterval(() => { if (!inFlight.current && document.visibilityState === 'visible') void (engine?.issue?.code === 'build_verification_running' ? check() : load()); }, 15000);
@@ -188,39 +203,33 @@ export default function PublishingBuilds({ refreshAfterCloudflareReturn = false 
         ? 'Automatic updates are on: the next publication installs the new engine and runs a test build first.'
         : <>Select <strong>Update build engine</strong> when no build is running to get the newest fixes, including the cause of a failed build in the deploy status.</>}
     </p>}
-    {settings && engine && !['not_configured', 'approval_required'].includes(state ?? '') && <div className="field">
-      <label><input type="checkbox" checked={settings.selection.auto_update} disabled={busy} onChange={event => void autoUpdate(event.target.checked)} /> Keep the build engine updated automatically</label>
+    {settings && engine && (state === 'ready' || engine.update_available) && <div className="publishing-builds__option">
+      <label className="publishing-builds__check"><input type="checkbox" checked={settings.selection.auto_update} disabled={busy} onChange={event => void autoUpdate(event.target.checked)} /> Keep the build engine updated automatically</label>
       <p className="muted">When a newer engine is available, the next publication installs it and runs a test build before building the site. If the test build fails, the previous engine is put back and the publication continues on it. A build that fails in a way the newer engine fixes is updated and built once more.</p>
     </div>}
     {github && state !== 'ready' && <p>Set up once for this organization. Typeroll creates a private build repository and runs a verification build through the existing GitHub connection.</p>}
     {needsToken && <div className="publishing-builds__setup">
-      <h3>One-time setup in Cloudflare</h3>
-      <p>{chooseToken ? 'Cloudflare has several build tokens. Choose one for this project in' : 'Create a build token for this project in'} <strong>{engine?.account_name}</strong>. Open Cloudflare setup below and follow these steps.</p>
+      <h3>One step in Cloudflare</h3>
+      {settings?.github_connected ? <p>Your GitHub account is already connected. Choose <strong>GitHub Actions</strong> as build provider above to skip this step entirely.</p> : null}
       {projectUrl ? <>
-        <a className="btn" href={projectUrl} target="_blank" rel="noopener noreferrer" onClick={() => { awaitingReturn.current = true; }}>Open Cloudflare setup <ExternalLink size={16} aria-hidden="true" /></a>
-        <div>
-          <h3>In Cloudflare</h3>
-          <ol>
-            <li>Open the link above. Confirm that the Cloudflare account is <strong>{engine?.account_name}</strong> and the Worker project is <code>{engine?.worker_name}</code>.</li>
-            <li>In <strong>Settings → Builds</strong>, select <strong>Connect</strong>. Choose GitHub and the repository <code>{engine?.runner_repo}</code> from your connected GitHub account. Use branch <code>main</code>.</li>
-            <li>Use these commands for the initial connection test:
-              <div className="publishing-builds__commands">
-                {([['Build command', 'npm run build'], ['Deploy command', 'npm run qualify:artifact']] as const).map(([label, command]) => <div key={label}>
-                  <strong>{label}</strong><div><code>{command}</code><button type="button" className="btn btn--secondary" aria-label={`Copy ${label.toLowerCase()}`} onClick={() => void copy(command, label)}><Copy size={16} aria-hidden="true" /> Copy</button></div>
-                </div>)}
-              </div>
-            </li>
-            <li>In <strong>API token</strong>, choose <strong>Create new token</strong> if prompted. Save the connection with <strong>Save</strong> or <strong>Save and deploy</strong>. If the repository is already connected, open <strong>Settings → Builds → API token</strong> and create or select a token there.</li>
-            <li>Return here. Typeroll checks when you return from the Cloudflare tab. You can also select <strong>I’ve finished — check again</strong> below.</li>
-          </ol>
-          <p>The connection test creates a small test artifact. It does not publish a customer site. You do not need to configure each site or Hosting Group separately.</p>
-          <p>If the repository is missing, check the GitHub account selected in Cloudflare. If the controls differ, use <a href="https://developers.cloudflare.com/workers/ci-cd/builds/configuration/#api-token" target="_blank" rel="noopener noreferrer">Cloudflare’s build token instructions</a>.</p>
-        </div>
-      </> : <p>The build project has not been found in this account yet. Its preparation must finish before you can create the token here. Click Prepare build project below. Typeroll will create the project and repository, then show the Cloudflare setup link here.</p>}
-      <p className="muted">The token stays in Cloudflare. You do not need to paste it into Typeroll or reconnect your Cloudflare account.</p>
+        <p>{chooseToken ? 'Cloudflare has several build tokens. Choose one for this project' : 'Cloudflare only lets you create a build token in its own dashboard'}. It takes about a minute.</p>
+        <a className="btn" href={projectUrl} target="_blank" rel="noopener noreferrer" onClick={() => { awaitingReturn.current = true; }}>Open {engine?.account_name ? `${engine.account_name} in ` : ''}Cloudflare <ExternalLink size={16} aria-hidden="true" /></a>
+        <ol>
+          <li>Under <strong>Settings → Builds → Git repository</strong>, select <strong>GitHub</strong> (not <em>API token for external CI/CD</em>). If Cloudflare asks to install its GitHub app, choose the GitHub account that holds <code>{engine?.runner_repo}</code>. Select that repository and the branch <code>main</code>.</li>
+          <li>Enter the commands:
+            <div className="publishing-builds__commands">
+              {([['Build command', 'npm run build'], ['Deploy command', 'npm run qualify:artifact']] as const).map(([label, command]) => <div key={label}>
+                <strong>{label}</strong><div><code>{command}</code><button type="button" className="btn btn--secondary" aria-label={`Copy ${label.toLowerCase()}`} onClick={() => void copy(command, label)}><Copy size={16} aria-hidden="true" /> Copy</button></div>
+              </div>)}
+            </div>
+          </li>
+          <li>Under <strong>API token</strong>, select <strong>{chooseToken ? 'the token to use' : 'Create new token'}</strong>, then <strong>Save</strong>.</li>
+        </ol>
+        <p className="muted">This page notices the token by itself and then finishes the setup with a test build. No site is published.</p>
+      </> : <p>{busy ? `Preparing the build project in ${engine?.account_name ?? 'Cloudflare'}…` : 'The build project is being prepared.'}</p>}
     </div>}
-    {engine && state !== 'approval_required' && !verifying && <button className="btn" disabled={busy} onClick={() => void setup()}>{setupLabel}</button>}
-    <button className="btn btn--secondary" disabled={busy || !engine} onClick={() => void check()}>{busy ? 'Checking…' : needsToken && projectUrl ? 'I’ve finished — check again' : 'Refresh status'}</button>
+    {engine && state !== 'approval_required' && !verifying && !needsToken && <button className="btn" disabled={busy} onClick={() => void setup()}>{setupLabel}</button>}
+    {!needsToken && <button className="btn btn--secondary" disabled={busy || !engine} onClick={() => void check()}>{busy ? 'Checking…' : 'Refresh status'}</button>}
     {github && state === 'approval_required' && <a className="btn" href="#github">Review GitHub permissions</a>}
     {!github && state === 'approval_required' && engine?.issue?.next_action !== 'rotate_api_token' && <button className="btn" disabled={busy} onClick={() => void approve()}>Approve build permissions</button>}
     {/* An API token connection cannot be approved in Cloudflare: its token is replaced on the Cloudflare account card. */}
@@ -234,11 +243,10 @@ export default function PublishingBuilds({ refreshAfterCloudflareReturn = false 
       <div><strong>{job.site_name}</strong><span>{job.version_id} · Built and verified. Waiting for your DNS approval; other sites can publish meanwhile.</span></div>
     </li>)}</ul></section>}
     {error && <p role="alert">{error}</p>}
-    {notice && <p role="status" className="publishing-builds__notice">{notice}</p>}
+    {notice && !needsToken && <p role="status" className="publishing-builds__notice">{notice}</p>}
     {!notice && !error && engine?.issue && !needsToken && !readyToSetUp && !verifying && <p>{engine.issue.message}</p>}
     {needsToken && <details><summary>Why is this step needed?</summary>
-      <p>Cloudflare’s sign-in approval allows Typeroll to manage build settings, but cannot create the first build token. Cloudflare creates that token in its own dashboard. Once it exists, Typeroll can detect it through the existing connection.</p>
-      <p>Finding a token confirms this setup step. The shared engine must still finish its setup and verification before it can publish sites.</p>
+      <p>Cloudflare does not let an app create a build token through the sign-in you approved. Once you have created it in Cloudflare, Typeroll finds it through the same connection. You do this once per organization.</p>
     </details>}
   </PublishingCard>;
 }

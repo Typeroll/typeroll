@@ -35,15 +35,21 @@ Then find **Builds** and select **Build provider**.
 
 ### Cloudflare builds
 
-1. Select **Cloudflare**. Approve build permissions if requested, then select
-   **Finish build setup**.
-2. If Typeroll requests a build token, select **Open Cloudflare setup**. Confirm
-   the account and Worker project shown in Typeroll.
-3. Under the Worker's **Settings → Builds**, connect the generated builder
-   repository and branch `main`. The setup card shows the build and verification
-   commands to use. Create or select the build API token in Cloudflare and save.
-4. Return to Typeroll and select **I’ve finished — check again** if the automatic
-   check has not completed. Wait for **Shared build engine ready**.
+Cloudflare builds need one build token that only Cloudflare can create, in its
+own dashboard. If GitHub is already connected, select **GitHub Actions**
+instead: it needs no build token.
+
+1. Select **Cloudflare**. The first Cloudflare sign-in already includes the
+   build permissions. Typeroll prepares the build project by itself.
+2. Select **Open … in Cloudflare** on the Builds card. Confirm the account.
+3. Under **Settings → Builds → Git repository**, select **GitHub**, then
+   **Connect**. If Cloudflare asks to install its GitHub app, choose the GitHub
+   account that holds the generated builder repository. Select that repository
+   and branch `main`. Enter the build and deploy commands the card shows. Under
+   **API token**, select **Create new token**, then **Save**. Do not use **API
+   token for external CI/CD**.
+4. Return to Typeroll. The card notices the token by itself, runs a test build
+   and shows **Shared build engine ready**. No site is published by the test.
 
 This one-time Cloudflare step authorizes its build service. The token stays in
 Cloudflare. Site repositories and Hosting Groups reuse the shared build engine;

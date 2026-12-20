@@ -104,12 +104,15 @@ it('never enables an engine based solely on permission reads and rejects stale s
   await expect(checkBuildEngine('org', { revision: state.revision }, allowed)).rejects.toMatchObject({ status: 409, code: 'build_settings_changed', details: { current_revision: checked.revision, state: 'qualification_required' } });
   expect((await readBuildEngine('other')).account_id).toBeNull();
 });
-it('adds build consent only when explicitly requested on the organization connection', async () => {
+it('asks for build consent in the first sign-in, unless the organization builds on GitHub', async () => {
   vi.stubEnv('PORTAL_PUBLIC_URL', 'http://localhost'); vi.stubEnv('TYPEROLL_PUBLISH_CLOUDFLARE_CLIENT_ID', 'synthetic'); vi.stubEnv('TYPEROLL_PUBLISH_CLOUDFLARE_CLIENT_SECRET', 'synthetic');
   const session = { orgId: 'org', userId: 'user', email: 'test@example.invalid' };
-  const ordinary = new URL((await startCloudflareConnection(session)).url);
-  expect(ordinary.searchParams.get('scope')).not.toContain('workers-ci');
-  const builds = new URL((await startCloudflareConnection(session, 'default', true)).url);
+  const first = new URL((await startCloudflareConnection(session)).url);
+  for (const scope of CLOUDFLARE_BUILD_SCOPES) expect(first.searchParams.get('scope')?.split(' ')).toContain(scope);
+  await getStore().setDoc(enginePath('github-org'), { provider: 'github', enabled: true });
+  const github = new URL((await startCloudflareConnection({ ...session, orgId: 'github-org' })).url);
+  expect(github.searchParams.get('scope')).not.toContain('workers-ci');
+  const builds = new URL((await startCloudflareConnection({ ...session, orgId: 'github-org' }, 'default', true)).url);
   for (const scope of CLOUDFLARE_BUILD_SCOPES) expect(builds.searchParams.get('scope')?.split(' ')).toContain(scope);
 });
 it('dispatches the pinned shared runner commit, never a site branch as the engine revision', async () => {
@@ -130,8 +133,8 @@ it('keeps build scopes on a reconnect while the organization builds on Cloudflar
   await getStore().setDoc(enginePath('org'), { provider: 'cloudflare', enabled: true });
   const scopes = new URL((await startCloudflareConnection(session)).url).searchParams.get('scope')?.split(' ');
   for (const scope of CLOUDFLARE_BUILD_SCOPES) expect(scopes).toContain(scope);
-  // A Hosting Group connection never carries build access.
-  await getStore().setDoc(enginePath('other'), { provider: 'cloudflare', enabled: false });
+  // An organization that builds on GitHub is not asked for build access.
+  await getStore().setDoc(enginePath('other'), { provider: 'github', enabled: true });
   expect(new URL((await startCloudflareConnection({ ...session, orgId: 'other' })).url).searchParams.get('scope')).not.toContain('workers-ci');
 });
 

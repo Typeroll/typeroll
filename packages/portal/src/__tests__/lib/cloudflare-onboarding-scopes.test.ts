@@ -8,8 +8,7 @@ import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { getStore } from '../../lib/datastore';
 import { connectionPath, getConnection, openCredentials, sealCredentials } from '../../lib/publishing/connections';
 import {
-  cloudflareUpdateContinuation, finishCloudflareConnection, startCloudflareConnection, startCloudflarePermissionUpdate, type CloudflareStoredCredentials,
-} from '../../lib/publishing/cloudflare-oauth';
+  cloudflareUpdateContinuation, finishCloudflareConnection, startCloudflareConnection, startCloudflarePermissionUpdate, type CloudflareStoredCredentials, CLOUDFLARE_BUILD_SCOPES } from '../../lib/publishing/cloudflare-oauth';
 import { cloudflarePermissionReport, cloudflarePermissionReports } from '../../lib/publishing/cloudflare-capabilities';
 import { saveHostingGroup } from '../../lib/publishing/hosting-groups';
 
@@ -58,7 +57,8 @@ function cloudflare(granted: () => string, accounts = [ACCOUNT]) {
 
 describe('scopes requested by Connect Cloudflare', () => {
   it('requests exactly what it did before when the deployment enables no optional scopes', async () => {
-    expect(requested((await startCloudflareConnection(session)).url).sort()).toEqual([...TODAY_DEFAULT].sort());
+    // The first sign-in of the default connection also asks for Workers Builds, Cloudflare being the default build provider.
+    expect(requested((await startCloudflareConnection(session)).url).sort()).toEqual([...new Set([...TODAY_DEFAULT, ...CLOUDFLARE_BUILD_SCOPES])].sort());
     const group = await saveHostingGroup(ORG, { name: 'Second', dns_mode: 'automatic' });
     const second = requested((await startCloudflareConnection(session, group.id)).url);
     for (const scope of NEW_SCOPES) expect(second).not.toContain(scope);
