@@ -15,6 +15,7 @@
 // organization id like publishing credentials), and only its last four
 // characters ever leave the server. Errors and logs never carry it.
 
+import { logSkipped } from '../runtime/error-log';
 import Anthropic from '@anthropic-ai/sdk';
 import { paths } from '@typeroll/shared';
 import type { AiSiteAccess, OrganizationAiSettings, Site } from '@typeroll/shared';
@@ -183,7 +184,8 @@ export async function verifyAnthropicKey(apiKey: string, fetchImpl: typeof fetch
       headers: { 'x-api-key': apiKey, 'anthropic-version': ANTHROPIC_VERSION, accept: 'application/json' },
       signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS),
     });
-  } catch {
+  } catch (error) {
+    logSkipped('organization-ai/verifyAnthropicKey/fetchImpl', error);
     return { ok: false, reason: 'unreachable' };
   }
   // The body is not needed and may be large; never echo it either.

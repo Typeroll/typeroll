@@ -1,4 +1,5 @@
 ---
+import { fallBack } from '../../../lib/runtime/error-log';
 import AppLayout from '../../../layouts/AppLayout.astro';
 import { importStorageStatus } from '../../../lib/media/import-policy';
 import { getSession } from '../../../lib/auth';
@@ -35,7 +36,7 @@ const sourceSites = (await accessDecisions().visibleOrganizationSites(session.us
 // A new site starts in the language the organization's sites already use
 // (or the browser's); the forms show it so it is a visible choice.
 const siteLanguages = await Promise.all(activeSites.slice(0, 50).map(async site =>
-  (await getStore().getDoc<SiteSettings>(paths.settings(orgId, site.id)).catch(() => null))?.language ?? site.language));
+  (await getStore().getDoc<SiteSettings>(paths.settings(orgId, site.id)).catch(fallBack('new/getDoc', null)))?.language ?? site.language));
 const suggestedLanguage = suggestedSiteLanguage({ siteLanguages, acceptLanguage: Astro.request.headers.get('accept-language') });
 const languageChoices = siteLanguageChoices(suggestedLanguage);
 const languageHelp = 'The language of the cookie banner, the 404 page, form messages and other texts Typeroll writes on the site. You can change it later in Site settings › General.';
@@ -44,7 +45,7 @@ const languageHelp = 'The language of the cookie banner, the 404 page, form mess
 // the default group, else the first. A provider that cannot answer leaves the choice out; creating asks again.
 let creationGroups: AccessGroupOption[] = [];
 if (linkedAccessProvider()) {
-  creationGroups = (await organizationAccessGroups(session.userId, orgId).catch(() => null))?.groups.filter(group => group.can_create_sites && group.id) ?? [];
+  creationGroups = (await organizationAccessGroups(session.userId, orgId).catch(fallBack('new/organizationAccessGroups', null)))?.groups.filter(group => group.can_create_sites && group.id) ?? [];
 }
 const chosenGroup = creationGroups.find(group => group.default)?.id ?? creationGroups[0]?.id ?? '';
 const access = await resolveOwnerOrgAccess(session.orgId, session.userId);

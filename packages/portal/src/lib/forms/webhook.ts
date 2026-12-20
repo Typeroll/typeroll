@@ -15,6 +15,7 @@
 // signs with a fresh timestamp. The body is kept on the delivery record only
 // while it is pending and removed once it is delivered or given up.
 
+import { logFailure } from '../runtime/error-log';
 import crypto from 'node:crypto';
 import { paths } from '@typeroll/shared';
 import type { Connector, Form, FormAction, FormWebhookDelivery } from '@typeroll/shared';
@@ -155,6 +156,7 @@ async function recordOutcome(path: string, owner: string, attempts: number, outc
     patch = { status: 'pending', attempts, last_error: outcome.error, next_attempt_at: new Date(next).toISOString(),
       ...(outcome.status !== undefined ? { response_status: outcome.status } : {}) };
   }
+  if (outcome.kind !== 'delivered') logFailure('form_webhook_failed', outcome.error, { delivery: path, attempt: attempts, status: outcome.status, will_retry: next !== null });
   // A deleted submission removes its delivery record; never recreate it.
   const written = await getStore().compareAndUpdateDoc<StoredDelivery>(path,
     (saved) => saved.lease_owner === owner, { ...patch, ...release, updated_at: at });

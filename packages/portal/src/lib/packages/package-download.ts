@@ -15,6 +15,7 @@
 // the stored file. Expired downloads are removed when the site next exports;
 // nothing runs in the background.
 
+import { fallBack, ignoreError } from '../runtime/error-log';
 import crypto, { randomUUID } from 'node:crypto';
 import { DeleteObjectCommand, GetObjectCommand } from '../net/s3';
 import { paths } from '@typeroll/shared';
@@ -102,7 +103,7 @@ async function removeDownload(orgId: string, siteId: string, id: string, record:
   // A single object (downloads stored before chunks).
   if (record.storage.provider !== 'datastore') {
     const storage = record.storage;
-    const r2 = await storageClient(orgId, storage).catch(() => null);
+    const r2 = await storageClient(orgId, storage).catch(fallBack('package-download/removeDownload/storageClient', null));
     if (r2) try { await r2.send(new DeleteObjectCommand({ Bucket: storage.bucket, Key: record.key }), { abortSignal: AbortSignal.timeout(TIMEOUT_MS) }).catch(() => {}); } finally { r2.destroy(); }
   }
   await getStore().deleteTree(downloadPath(orgId, siteId, id));
@@ -111,8 +112,8 @@ async function removeDownload(orgId: string, siteId: string, id: string, record:
 /** Remove this site's expired downloads. Best effort. */
 async function sweepExpired(orgId: string, siteId: string): Promise<void> {
   const now = Date.now();
-  for (const record of await getStore().listDocs<DownloadRecord>(downloadsPath(orgId, siteId)).catch(() => [])) {
-    if (Date.parse(record.expires_at) < now) await removeDownload(orgId, siteId, record.id, record).catch(() => {});
+  for (const record of await getStore().listDocs<DownloadRecord>(downloadsPath(orgId, siteId)).catch(fallBack('package-download/sweepExpired/listDocs', []))) {
+    if (Date.parse(record.expires_at) < now) await removeDownload(orgId, siteId, record.id, record).catch(ignoreError('package-download/sweepExpired/removeDownload'));
   }
 }
 

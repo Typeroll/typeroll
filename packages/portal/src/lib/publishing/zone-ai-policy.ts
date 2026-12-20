@@ -3,6 +3,7 @@
 // security settings, and it never asks for a permission just for this check.
 // Without `Bot Management Read`, the caller reports how to check the dashboard.
 
+import { logSkipped } from '../runtime/error-log';
 import { findZone } from './domain-provider';
 import type { ZoneSource } from './host-checks';
 
@@ -33,7 +34,7 @@ export async function readZoneAiPolicy(host: string | null | undefined, sources:
   for (const source of sources) {
     let zone;
     try { zone = await findZone(source.provider, source.accountId, host); }
-    catch { unavailable = true; continue; }
+    catch (error) { logSkipped('zone-ai-policy/readZoneAiPolicy/findZone', error); unavailable = true; continue; }
     if (!zone) continue;
     try {
       const settings = await source.provider(`/zones/${encodeURIComponent(zone.id)}/bot_management`);

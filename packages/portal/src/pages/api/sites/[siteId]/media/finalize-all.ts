@@ -9,6 +9,7 @@ import type { APIRoute } from 'astro';
 import { usesCustomerPublishing } from '@typeroll/shared';
 import { requireSiteAccess, requirePermission, json } from '../../../../../lib/access';
 import { finalizeAllMedia } from '../../../../../lib/media-finalize';
+import { logError } from '../../../../../lib/runtime/error-log';
 
 export const POST: APIRoute = async ({ cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -34,6 +35,7 @@ export const POST: APIRoute = async ({ cookies, params, locals }) => {
     });
     return json({ ok: true, ...result });
   } catch (e) {
+    logError('request_error', e);
     return json(
       { error: `Bulk finalize failed: ${e instanceof Error ? e.message : String(e)}` },
       500,

@@ -25,6 +25,7 @@
 //     or once a valid answer has arrived from its pages.
 // A missing answer keeps the submission as spam; an invalid one is refused.
 
+import { logSkipped } from '../runtime/error-log';
 import { MAIN_VERSION_ID, paths, type Site, type SiteVersion } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { decryptSecret, encryptSecret, isSecretCryptoConfigured } from '../secret-crypto';
@@ -151,7 +152,8 @@ export async function verifyTurnstileResponse(secret: string, response: string, 
     // Cloudflare's own failure says nothing about the visitor.
     if (codes.includes('internal-error')) return { result: 'unavailable', codes };
     return { result: 'invalid', codes, ...details };
-  } catch {
+  } catch (error) {
+    logSkipped('turnstile/verifyTurnstileResponse/withoutRedirects', error);
     return { result: 'unavailable', codes: ['network'] };
   }
 }

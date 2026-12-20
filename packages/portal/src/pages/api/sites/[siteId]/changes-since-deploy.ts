@@ -9,6 +9,7 @@
 // it usually takes. Both come from one comparison, which reads the whole site.
 // The plan is best effort: null when it could not be prepared.
 
+import { logSkipped } from '../../../../lib/runtime/error-log';
 import type { APIRoute } from 'astro';
 import { previewPublicationImpact } from '../../../../lib/publishing/impact-preview';
 import { impactForViewer, publicationPlan } from '../../../../lib/publishing/publication-plan';
@@ -49,7 +50,7 @@ export const GET: APIRoute = async ({ request, cookies, params, locals }) => {
   let impact;
   // changed_by names the owner organization's actors: a site shared in gets the changes without it.
   try { impact = impactForViewer(await comparison, owner); }
-  catch { return json({ error: 'Saved content could not be compared with the verified publication. Check content and template validity before deploying.', ...await pendingPlan }, 409); }
+  catch (error) { logSkipped('changes-since-deploy/GET/impactForViewer', error); return json({ error: 'Saved content could not be compared with the verified publication. Check content and template validity before deploying.', ...await pendingPlan }, 409); }
   if (impact.comparison === 'verified_snapshot') return json({ ...await pendingPlan, last_deployed_at: last, never_deployed: !last, total: impact.total, changes: impact.changes, impact });
   const changedSince = (stamp?: string) => !!stamp && (!cutoff || stamp > cutoff);
 

@@ -1,3 +1,4 @@
+import { logSkipped } from '../runtime/error-log';
 import { paths, type ExtensionInstallation, type ExtensionManifest, type Form } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { formEmbedInfo } from '../forms-signing';
@@ -63,5 +64,5 @@ export async function installedFormEmbedInfo(orgId: string, siteId: string, form
   try {
     const endpoint = await resolveAppFormEndpoint(form, { orgId, siteId, portalUrl: extensionIssuer() });
     return endpoint ?? formEmbedInfo(orgId, siteId, form.id);
-  } catch { return { submit_url: null, submit_token: null, pow_bits: 0, unavailable: 'The form app must be installed, enabled and configured before use.' }; }
+  } catch (error) { logSkipped('form-endpoint/installedFormEmbedInfo/resolveAppFormEndpoint', error); return { submit_url: null, submit_token: null, pow_bits: 0, unavailable: 'The form app must be installed, enabled and configured before use.' }; }
 }

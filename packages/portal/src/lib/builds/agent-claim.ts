@@ -1,3 +1,4 @@
+import { logSkipped } from '../runtime/error-log';
 import { paths, type BuildRunner, type DeployJob } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { ConnectionError } from '../publishing/connections';
@@ -40,5 +41,5 @@ export async function recordJobRunner(identity: BuildIdentity, runner: BuildRunn
     await getStore().compareAndUpdateDoc<DeployJob>(paths.deploy(identity.org_id, identity.site_id, identity.job_id),
       job => ['queued', 'running'].includes(job.status) && job.version_id === identity.version_id && (runner !== null || !!job.runner),
       { runner });
-  } catch { /* The deployment history falls back to the engine that published it. */ }
+  } catch (error) { logSkipped('agent-claim/recordJobRunner/compareAndUpdateDoc', error); /* The deployment history falls back to the engine that published it. */ }
 }

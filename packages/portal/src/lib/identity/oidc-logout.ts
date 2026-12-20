@@ -24,6 +24,7 @@
 //
 // Imports no runtime code of portal-auth.ts, which uses this module.
 
+import { fallBack, ignoreError, logSkipped } from '../runtime/error-log';
 import { createHash, randomBytes } from 'node:crypto';
 import { symmetricDecrypt, symmetricEncrypt, type SecretConfig } from 'better-auth/crypto';
 import { decodeJwt, errors as joseErrors, jwtVerify, type JWTVerifyGetKey } from 'jose';
@@ -119,7 +120,8 @@ export async function openIdToken(secret: string | SecretConfig, sealed: unknown
   try {
     const idToken = await symmetricDecrypt({ key: secret, data: sealed });
     return idToken && idToken.length <= MAX_ID_TOKEN_HINT_LENGTH ? idToken : null;
-  } catch {
+  } catch (error) {
+    logSkipped('oidc-logout/openIdToken/symmetricDecrypt', error);
     return null;
   }
 }
@@ -253,14 +255,14 @@ export async function receiveBackchannelLogout(request: Request, { auth, oidc, s
   if (!endpoints) return invalid('The provider\'s keys are not available right now.');
   const claims = await verifyLogoutToken(token.value, { issuer: oidc.issuer, clientId: oidc.clientId, endpoints, now: now() });
   if (typeof claims === 'string') return invalid(`The logout token is not valid: ${claims}.`);
-  const seen = await claimLogoutToken(store, oidc.issuer, claims.jti, now()).catch(() => null);
+  const seen = await claimLogoutToken(store, oidc.issuer, claims.jti, now()).catch(fallBack('oidc-logout/receiveBackchannelLogout/claimLogoutToken', null));
   if (seen === null) return invalid('The logout token cannot be recorded right now.');
   if (!seen) return invalid('The logout token was used before.');
   try {
     await endProviderSessions(context, oidc.providerId, claims);
   } catch (error) {
     // Let the provider send it again.
-    await store().deleteDoc(logoutTokenPath(oidc.issuer, claims.jti)).catch(() => {});
+    await store().deleteDoc(logoutTokenPath(oidc.issuer, claims.jti)).catch(ignoreError('oidc-logout/receiveBackchannelLogout/deleteDoc'));
     console.error(JSON.stringify({ event: 'backchannel_logout_failed', error: error instanceof Error ? error.message.slice(0, 200) : 'unknown' }));
     return invalid('The sessions could not be ended right now.');
   }

@@ -9,6 +9,7 @@
 import type { APIRoute } from 'astro';
 import { json, requireSiteAccess } from '../../../../../../lib/access';
 import { ContractCallError, listExtensionVariants } from '../../../../../../lib/extensions/contract-calls';
+import { logError } from '../../../../../../lib/runtime/error-log';
 
 export const GET: APIRoute = async ({ request, cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -19,6 +20,7 @@ export const GET: APIRoute = async ({ request, cookies, params, locals }) => {
     return json(await listExtensionVariants(guard.value.owner_org_id, guard.value.site.id, params.installationId, componentId));
   } catch (error) {
     if (error instanceof ContractCallError) return json({ error: error.message, code: error.code }, error.status);
+    logError('request_error', error);
     return json({ error: 'The app did not list its variants', code: 'contract_app_unavailable' }, 502);
   }
 };

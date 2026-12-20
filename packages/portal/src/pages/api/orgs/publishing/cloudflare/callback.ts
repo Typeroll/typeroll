@@ -1,3 +1,4 @@
+import { logSkipped } from '../../../../../lib/runtime/error-log';
 import type { APIRoute } from 'astro';
 import {
   CLOUDFLARE_COOKIE, cloudflareCallbackGroup, CloudflareFlowError, cloudflareUpdateContinuation, finishCloudflareConnection, recordCloudflareCallbackError,
@@ -59,7 +60,7 @@ export const GET: APIRoute = async (context) => {
           secure: portalCookiesSecure() || context.url.protocol === 'https:', sameSite: 'lax', maxAge: next.maxAge });
         return redirect(next.url);
       }
-    } catch { /* The finished connection is saved; the other card still offers Approve update. */ }
+    } catch (error) { logSkipped('callback/GET/cloudflareUpdateContinuation', error); /* The finished connection is saved; the other card still offers Approve update. */ }
   }
   return redirect(card(result, groupId));
 };

@@ -1,3 +1,4 @@
+import { fallBack } from '../runtime/error-log';
 import { freezeMediaPreparation } from '../../../../../scripts/fixtures/static-publication/media-preparation.mjs';
 import { freezeMediaRedirects } from './media-redirect-policy';
 import { mediaPathRedirects } from './media-path-redirects';
@@ -1022,7 +1023,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         const queued = await measurePublicationStep('build_enqueue', () => enqueueBuild(engine, { org_id: args.orgId, site_id: args.siteId, version_id: args.versionId, job_id: args.jobId,
           publication_id: publication!.publication_id, commit: publication!.commit!, branch: publication!.branch }, source, 'publication', { requeueFailed: retry }));
         // A stopped background preparation means this build encodes the images itself: say why it takes longer (SE-07).
-        const preparation = await measurePublicationStep('media_status', () => mediaPreparationStatus(args.orgId, args.siteId)).catch(() => null);
+        const preparation = await measurePublicationStep('media_status', () => mediaPreparationStatus(args.orgId, args.siteId)).catch(fallBack('customer-runner/executePublicationAttempt/measurePublicationStep', null));
         if (preparation?.state === 'failed' || (preparation?.state === 'queued' && preparation.error_code)) {
           const current = await store.getDoc<GitJob>(jobPath);
           await store.updateDoc(jobPath, { media_preparation: { state: preparation.state, error_code: preparation.error_code, error: preparation.error,
@@ -1383,7 +1384,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     }
     // External iframes: whether each one may be shown on this host, read once. Never fails the publication.
     if (!(await store.getDoc<GitJob>(jobPath))?.embed_checks) {
-      const embeds = await measurePublicationStep('compression_prepare', () => checkPublicationEmbeds(frozen, publication!.website_host).catch(() => null));
+      const embeds = await measurePublicationStep('compression_prepare', () => checkPublicationEmbeds(frozen, publication!.website_host).catch(fallBack('customer-runner/executePublicationAttempt/checkPublicationEmbeds', null)));
       if (embeds) { await assertLease(); await store.updateDoc(jobPath, { embed_checks: embeds }); }
     }
     return await finishPublication(publication, domains, frozen);
@@ -1520,7 +1521,7 @@ function unprotectedPreviousMessage(hosts: Array<{ host: string; message: string
  * shows on the job at once. An inconclusive read reports nothing.
  */
 async function afterPublicationMediaCheck(host: string): Promise<{ failing: boolean; message: string; fields: Record<string, unknown> }> {
-  const result = await checkLiveMedia(host).catch(() => null);
+  const result = await checkLiveMedia(host).catch(fallBack('customer-runner/afterPublicationMediaCheck/checkLiveMedia', null));
   if (!result || result.status === 'inconclusive') return { failing: false, message: '', fields: {} };
   const first = result.failing[0];
   const fields = { media_check: { status: result.status, checked: result.checked, failing: result.failing, checked_at: new Date().toISOString() } };

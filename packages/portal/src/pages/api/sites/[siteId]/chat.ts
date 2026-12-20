@@ -17,6 +17,7 @@ import { vstore } from '../../../../lib/version-store';
 import { AI_NOT_ENABLED_CODE, AI_NOT_ENABLED_MESSAGE, isAiEnabledForSite } from '../../../../lib/ai/organization-ai';
 import { paths } from '@typeroll/shared';
 import type { ChatAttachment, ChatMessage, SiteVersion } from '@typeroll/shared';
+import { logError } from '../../../../lib/runtime/error-log';
 
 const HISTORY_TURNS = 20;
 
@@ -130,6 +131,7 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
       duration_ms: Date.now() - startedAt,
       created_at: new Date().toISOString(),
     });
+    logError('request_error', e);
     return json({ error: e instanceof Error ? e.message : 'Chat failed' }, 500);
   }
 };

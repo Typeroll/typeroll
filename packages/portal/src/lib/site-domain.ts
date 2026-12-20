@@ -25,6 +25,7 @@
 // `requirePermission(ctx, 'admin')` — these mutations aren't an
 // editor-level action.
 
+import { ignoreError } from './runtime/error-log';
 import { paths, type Site, type SiteDomainDnsRecord } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { classifyHostname, isValidHostname, normalizeHostname, pickCanonical } from './domain-pair';
@@ -301,7 +302,7 @@ async function hostedRequestDomain(orgId: string, site: HostedDomainSite, rawHos
       try { aliasStatus = await domains.addCustomDomain(ref, pick.alias); }
       catch (error) {
         // Never leave half a pair: the missing variant would not answer.
-        if (!existingPairMatches) await domains.removeCustomDomain(ref, pick.canonical).catch(() => undefined);
+        if (!existingPairMatches) await domains.removeCustomDomain(ref, pick.canonical).catch(ignoreError('site-domain/hostedRequestDomain/removeCustomDomain'));
         throw error;
       }
     }

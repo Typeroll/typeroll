@@ -6,6 +6,7 @@
  * or tombstoned to classify the changes and to apply or roll them back.
  */
 
+import { ignoreError } from './runtime/error-log';
 import { paths, MAIN_VERSION_ID, pageAuthorityFields, pageContentValues, DEFAULT_CONTENT_TYPE } from '@typeroll/shared';
 import type {
   Page,
@@ -254,7 +255,7 @@ export async function promoteBranch(
     // Merged live fields reach the live site at once, as a save on main would.
     if (previous) {
       const { publishLiveSiteFields } = await import('./live-site-fields');
-      await publishLiveSiteFields({ orgId, siteId, versionId: baseId }, await vstore.siteFields(orgId, siteId, baseId), previous).catch(() => undefined);
+      await publishLiveSiteFields({ orgId, siteId, versionId: baseId }, await vstore.siteFields(orgId, siteId, baseId), previous).catch(ignoreError('version-promote/promoteBranch/publishLiveSiteFields'));
     }
   }
 
@@ -275,7 +276,7 @@ export async function resetBranch(
   const diff = await diffVersion(orgId, siteId, branchId);
 
   async function deleteAll(ids: string[], toPath: (id: string) => string): Promise<void> {
-    for (const id of ids) await store.deleteDoc(toPath(id)).catch(() => {});
+    for (const id of ids) await store.deleteDoc(toPath(id)).catch(ignoreError('version-promote/deleteAll/deleteDoc'));
   }
 
   // Override files
@@ -299,10 +300,10 @@ export async function resetBranch(
   await deleteAll([...diff.blockTypes.added, ...diff.blockTypes.modified], id => paths.blockType(orgId, siteId, id, branchId));
   await deleteAll([...diff.menus.added, ...diff.menus.modified], id => paths.menu(orgId, siteId, id, branchId));
   if (diff.settings === 'modified') {
-    await store.deleteDoc(paths.settings(orgId, siteId, branchId)).catch(() => {});
+    await store.deleteDoc(paths.settings(orgId, siteId, branchId)).catch(ignoreError('version-promote/resetBranch/deleteDoc'));
   }
   if (diff.siteFields === 'modified') {
-    await store.deleteDoc(paths.siteFields(orgId, siteId, branchId)).catch(() => {});
+    await store.deleteDoc(paths.siteFields(orgId, siteId, branchId)).catch(ignoreError('version-promote/resetBranch/deleteDoc'));
   }
 
   // Tombstones

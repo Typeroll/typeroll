@@ -4,6 +4,7 @@ import { json, requireSiteAccess } from '../../../../../../lib/access';
 import { getStore } from '../../../../../../lib/datastore';
 import { ExtensionAuthError, issueExtensionLaunchGrant } from '../../../../../../lib/extensions/auth';
 import { resolveExtensionVersion } from '../../../../../../lib/extensions/resolution';
+import { logError } from '../../../../../../lib/runtime/error-log';
 
 export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -30,6 +31,7 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
     return json({ ...launch, launch_url: page.launch_url });
   } catch (error) {
     if (error instanceof ExtensionAuthError) return json({ error: error.message }, error.status);
+    logError('request_error', error);
     return json({ error: 'Failed to create launch grant' }, 500);
   }
 };

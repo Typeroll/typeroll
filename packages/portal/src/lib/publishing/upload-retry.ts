@@ -1,3 +1,4 @@
+import { ignoreError } from '../runtime/error-log';
 import { randomUUID } from 'node:crypto';
 import { paths, type DeployFailureRetry } from '@typeroll/shared';
 import { getStore } from '../datastore';
@@ -76,7 +77,7 @@ export async function retryPublicationUpload(org: string, site: string, jobId: s
   if (!requeued) throw new ConnectionError('The build changed. Read the deployment status before retrying.', 409, 'upload_retry_conflict');
   await store.updateDoc(buildInputPath(org, key), { dispatch_id: null, dispatch_uncertain: false, dispatch_attempt: 0, dispatch_lease_until: 0, dispatch_nonce: null, provider_status: null, provider_status_at: null });
   // The publication's continuation dispatches it too; starting the runner now saves a round trip.
-  await dispatchPendingBuild(org, key, engine).catch(() => {});
+  await dispatchPendingBuild(org, key, engine).catch(ignoreError('upload-retry/retryPublicationUpload/dispatchPendingBuild'));
   console.info(JSON.stringify({ event: 'publication_upload_retry', org_id: org, site_id: site, job_id: jobId, task: key, parts: task.upload_artifact.parts }));
   return { job_id: jobId, upload_only: true, publication_id: publication.publication_id, commit: publication.commit,
     files: task.upload_artifact.files, parts: task.upload_artifact.parts, uploaded_parts: Object.keys(task.upload_artifact.uploaded ?? {}).length };

@@ -1,3 +1,4 @@
+import { logSkipped } from './runtime/error-log';
 import { organizationRequestRefusal } from './organization-access';
 import { authorizeRequestTiming, measureRequestStep, measureRequestSync, withoutRequestTiming } from './runtime/request-timing';
 // Auth guard for the public REST API at /api/v1/*. Mirrors the shape of
@@ -302,7 +303,8 @@ async function requireExtensionApiCredential(
       installationId,
       credential: token,
     });
-  } catch {
+  } catch (error) {
+    logSkipped('api-auth/requireExtensionApiCredential/authenticateInstallationCredential', error);
     return { ok: false, response: json({ error: 'Invalid or revoked token' }, 401) };
   }
   const pathname = new URL(request.url).pathname;

@@ -8,6 +8,7 @@
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, requirePermission, json } from '../../../../../lib/access';
 import { pollDomainStatus, DomainServiceError } from '../../../../../lib/site-domain';
+import { logError } from '../../../../../lib/runtime/error-log';
 
 export const POST: APIRoute = async ({ cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -20,6 +21,7 @@ export const POST: APIRoute = async ({ cookies, params, locals }) => {
     return json({ domain: state });
   } catch (e) {
     if (e instanceof DomainServiceError) return json({ error: e.message }, e.status);
+    logError('request_error', e);
     return json({ error: e instanceof Error ? e.message : String(e) }, 500);
   }
 };

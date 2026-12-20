@@ -8,6 +8,12 @@ Publishing again while a publication runs:
 - The portal offers **Publish later changes too** while a publication runs. The notice after a save offers the same.
 - A waiting publication starts as soon as the one before it has finished. It used to wait for its next retry, which could be minutes later.
 
+Every error leaves a trace in the log:
+
+- Each request that fails is logged with its route, status, reason, Site and the person or key, and each 5xx also with its cause. Failed assistant tool calls are logged too; they answer HTTP 200, so nothing showed them before.
+- Failed publications, builds, scheduled work, webhooks, mail and media work are logged where they stop, and a step that the portal goes on without says why.
+- Errors in the portal's own pages are reported to the same log. Request bodies, email addresses and credentials are never written. See `docs/error-logging.md`.
+
 Other changes:
 
 - An AI assistant no longer gets stuck right after it has selected a Site. The `site_context` it sends with each call was almost 200 characters of random-looking text, and ChatGPT could copy it wrongly, so every call was refused. It is now short and readable, and a refusal says what to do. Contexts already issued keep working until they expire.

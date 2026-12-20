@@ -1,3 +1,4 @@
+import { logSkipped } from '../runtime/error-log';
 import { createHash, randomUUID } from 'node:crypto';
 import { domainToASCII } from 'node:url';
 import { paths } from '@typeroll/shared';
@@ -214,7 +215,7 @@ export async function canReplaceOrganizationMediaHost(orgId: string, current: Or
       let snapshot: string;
       try {
         snapshot = JSON.stringify(await readSnapshot({ orgId, siteId: site.id, jobId: job.id }, publication));
-      } catch { return false; }
+      } catch (error) { logSkipped('domain-config/canReplaceOrganizationMediaHost/stringify', error); return false; }
       if (snapshot.includes(`https://${current.media_host}/`) || snapshot.includes(`http://${current.media_host}/`)) return false;
     }
   }

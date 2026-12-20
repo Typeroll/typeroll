@@ -327,3 +327,19 @@ it('limits a personal API token to chosen organizations, to reads and to its exp
   expect(await verifyApiToken(limitedToken)).toBeNull();
 });
 
+it('logs a tool call that the hosted server refuses, although it answers 200', async () => {
+  const lines: Record<string, unknown>[] = [];
+  const spy = vi.spyOn(console, 'error').mockImplementation((text: string) => { lines.push(JSON.parse(text)); });
+  const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const good = issueSiteContext({ organizationId: 'alpha', siteId: 'same-id', version: 'main' }, token);
+    expect((await callTool('list_pages', { site_context: `${good.slice(0, -1)}!` })).isError).toBe(true);
+    expect((await callTool('list_pages', { site_context: good, invented: 'private value' })).isError).toBe(true);
+  } finally { spy.mockRestore(); quiet.mockRestore(); }
+  const refused = lines.filter(line => line.event === 'mcp_call_failed');
+  expect(refused).toHaveLength(2);
+  expect(refused[0]).toMatchObject({ tool: 'list_pages', site_context: 'refused' });
+  expect(String(refused[0]!.message)).toMatch(/miscopied site_context/);
+  expect(refused[1]).toMatchObject({ tool: 'list_pages', org_id: 'alpha', site_id: 'same-id', arguments: ['site_context', 'invented'] });
+  expect(JSON.stringify(refused)).not.toContain('private value');
+});

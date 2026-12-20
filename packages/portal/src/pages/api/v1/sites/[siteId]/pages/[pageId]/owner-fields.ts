@@ -1,3 +1,4 @@
+import { fallBack } from '../../../../../../../lib/runtime/error-log';
 import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../../lib/api-auth';
 import { ownerFieldDescriptor, ownerEditorFields, ownerReviewReady, ownerReviewGroups, submitOwnerProposal, ProposalError } from '../../../../../../../lib/owner-proposals';
@@ -23,7 +24,7 @@ const handle: APIRoute = async ({ request, params }) => {
     const subject = request.headers.get('X-Typeroll-Owner-Subject') ?? '';
     const result = await submitOwnerProposal(ctx, params.pageId, { installationId: ctx.extensionIdentity.installationId, subjectId: subject }, input);
     // The proposal is durable before delivery. Notification failure never loses it.
-    const notification = result.status === 'pending' ? await notifyOwnerReviewer(ctx, result.proposal_id, process.env.PORTAL_PUBLIC_URL || new URL(request.url).origin).catch(() => ({ status: 'failed' })) : { status: 'not_required' };
+    const notification = result.status === 'pending' ? await notifyOwnerReviewer(ctx, result.proposal_id, process.env.PORTAL_PUBLIC_URL || new URL(request.url).origin).catch(fallBack('owner-fields/handle/notifyOwnerReviewer', { status: 'failed' })) : { status: 'not_required' };
     return apiResponse(ctx, { ok: true, ...result, notification: notification.status,
       message: result.status === 'revoked' ? 'Saved. No pending changes remain in this review group.' : 'Your changes are awaiting review. The public profile has not changed.' }, 202);
   } catch (error) {

@@ -30,6 +30,7 @@
 // administrator or builder). An app installation writes it only with the
 // `site:handover` scope, which reads the settings and writes that key alone.
 
+import { logSkipped } from '../../../../../lib/runtime/error-log';
 import { footerSpacingError, styleFontWeightWarnings } from '@typeroll/shared';
 import type { APIRoute } from 'astro';
 import { apiCanDesign, apiError, apiResponse, requireApiKey } from '../../../../../lib/api-auth';
@@ -433,7 +434,8 @@ async function cookieReopenLinkWarningFor(ctx: { orgId: string; siteId: string; 
       vstore.menus(ctx.orgId, ctx.siteId, ctx.versionId),
     ]);
     return cookieReopenLinkWarning(consent, [...partials, ...menus]);
-  } catch {
+  } catch (error) {
+    logSkipped('settings/cookieReopenLinkWarningFor/all', error);
     // Unknown partials or menus: no warning rather than a false one.
     return null;
   }

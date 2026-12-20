@@ -11,6 +11,7 @@
 // Reading uses the record's private storage location. A legacy public file
 // without one is fetched from its public address over HTTPS.
 
+import { fallBack, ignoreError } from '../runtime/error-log';
 import { GetObjectCommand, PutObjectCommand } from '../net/s3';
 import { paths, type Media } from '@typeroll/shared';
 import { getStore } from '../datastore';
@@ -103,9 +104,9 @@ export const defaultPackageMediaIO: PackageMediaIO = {
       // A file that never became ready leaves no half-written record behind:
       // the import reports it as not written. The record stays only when its
       // objects could not be removed, so the bytes are never orphaned.
-      const reserved = await store.getDoc<Media>(path).catch(() => null);
-      const removed = reserved ? await deleteMediaObjects(orgId, reserved).catch(() => ({ failed: [{}] })) : { failed: [] };
-      if (!removed.failed.length) await store.deleteDoc(path).catch(() => {});
+      const reserved = await store.getDoc<Media>(path).catch(fallBack('package-media/store/getDoc', null));
+      const removed = reserved ? await deleteMediaObjects(orgId, reserved).catch(fallBack('package-media/store/deleteMediaObjects', { failed: [{}] })) : { failed: [] };
+      if (!removed.failed.length) await store.deleteDoc(path).catch(ignoreError('package-media/store/deleteDoc'));
       throw error;
     }
     await store.updateDoc(path, {

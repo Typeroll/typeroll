@@ -5,6 +5,7 @@ import { getStore } from '../../../../lib/datastore';
 import { createExtension, ExtensionRegistryError } from '../../../../lib/extensions/registry';
 import { requireDeveloperAccess } from '../../../../lib/extensions/developer-access';
 import { parseAllowedSiteIds } from '../../../../lib/extensions/allowed-site-ids';
+import { logError } from '../../../../lib/runtime/error-log';
 
 export const GET: APIRoute = async ({ request, cookies }) => {
   const access = await requireDeveloperAccess(request, cookies);
@@ -32,6 +33,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     return json(result, 201);
   } catch (error) {
     if (error instanceof ExtensionRegistryError) return json({ error: error.message }, error.status);
+    logError('request_error', error);
     return json({ error: 'Failed to create Extension' }, 500);
   }
 };

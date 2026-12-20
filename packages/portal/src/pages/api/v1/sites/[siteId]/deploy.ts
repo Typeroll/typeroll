@@ -41,6 +41,7 @@ import { privateJson } from '../../../../../lib/publishing/http';
 import { limitedPublishRefusal } from '../../../../../lib/publishing/content-limit';
 import { contentLimitRefusal } from '../../../../../lib/content-limit';
 import { apiSiteAuthority, canPublishSite, requireApiSiteCapability } from '../../../../../lib/site-authority';
+import { logError } from '../../../../../lib/runtime/error-log';
 
 export const POST: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId, { capability: 'publish' });
@@ -75,6 +76,7 @@ export const POST: APIRoute = async ({ request, params }) => {
       response.headers.set('Cache-Control', 'private, no-store');
       return response;
     } catch (error) {
+      logError('request_error', error);
       return privateJson({ error: error instanceof ConnectionError ? error.message : 'Could not retry the publication upload.', code: error instanceof ConnectionError ? error.code : 'upload_retry_failed' }, error instanceof ConnectionError ? error.status : 500);
     }
   }
@@ -92,6 +94,7 @@ export const POST: APIRoute = async ({ request, params }) => {
       response.headers.set('Cache-Control', 'private, no-store');
       return response;
     } catch (error) {
+      logError('request_error', error);
       return privateJson({ error: error instanceof ConnectionError ? error.message : 'Could not retry publication verification.', code: error instanceof ConnectionError ? error.code : 'verification_retry_failed' }, error instanceof ConnectionError ? error.status : 500);
     }
   }
@@ -125,7 +128,7 @@ export const POST: APIRoute = async ({ request, params }) => {
       targets, acceptMissingMedia, contentLimit: limited === null ? { content_types: [...ctx.contentTypes!], uploaders } : null,
       fields: { dry_run: false },
     });
-  } catch { return apiError('Failed to enqueue deploy', 500); }
+  } catch (error) { logError('request_error', error); return apiError('Failed to enqueue deploy', 500); }
 
   async function startDryRun(): Promise<RequestedPublication> {
     const jobId = await store.addDoc(paths.deploys(ctx.orgId, ctx.siteId), {

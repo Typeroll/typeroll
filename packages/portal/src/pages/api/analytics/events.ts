@@ -3,6 +3,7 @@
 // match an enabled Analytics event rule; arbitrary event names, fields,
 // destinations, and personal data never reach storage.
 
+import { fallBack } from '../../../lib/runtime/error-log';
 import { analyticsEventRules } from "../../../lib/apps/analytics-event-policy";
 import type { APIRoute } from "astro";
 import { paths, siteTransferFrozen } from "@typeroll/shared";
@@ -194,7 +195,7 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
     ).toISOString(),
   };
   // Under a write fence, so a transfer that froze the site after the check above either waits for this write or refuses it.
-  const fence = await openFormWriteFence(token.orgId, token.siteId).catch(() => null);
+  const fence = await openFormWriteFence(token.orgId, token.siteId).catch(fallBack('events/POST/openFormWriteFence', null));
   if (!fence || !fence.open) return response(503);
   try { await store.addDoc(paths.analyticsEvents(token.orgId, token.siteId), stored); }
   finally { await closeFormWriteFence(fence.path); }

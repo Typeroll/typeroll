@@ -15,6 +15,7 @@ import { extensionIssuer } from '../../../../../lib/extensions/auth';
 import { trustedExtensionIssuerId } from '../../../../../lib/extensions/trust-pairing';
 import { resolveExtensionVersion } from '../../../../../lib/extensions/resolution';
 import { granterCapabilities } from '../../../../../lib/site-authority';
+import { logError, logSkipped } from '../../../../../lib/runtime/error-log';
 
 export const GET: APIRoute = async ({ request, cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -32,7 +33,8 @@ export const GET: APIRoute = async ({ request, cookies, params, locals }) => {
     if (version && installation.status === 'enabled') {
       try {
         await provisionExtensionBlocks(owner_org_id, site.id, installation, version.manifest, true);
-      } catch {
+      } catch (error) {
+        logSkipped('api/sites/[siteId]/extensions/GET/provisionExtensionBlocks', error);
         // Installation diagnostics remain available even if derived editor
         // block definitions could not be reconciled during this request.
       }
@@ -107,6 +109,7 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
     return json({ installation: { ...installation, private_config: undefined, secret_config_enc: undefined } }, 201);
   } catch (error) {
     if (error instanceof ExtensionRegistryError) return json({ error: error.message, ...(error.code ? { code: error.code } : {}), ...error.details }, error.status);
+    logError('request_error', error);
     return json({ error: 'Failed to install Extension' }, 500);
   }
 };

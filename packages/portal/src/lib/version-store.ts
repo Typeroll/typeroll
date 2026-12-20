@@ -16,6 +16,7 @@
  * use vstore.X(...) instead of store.getDoc(paths.X(...)).
  */
 
+import { ignoreError } from './runtime/error-log';
 import { pageAuthorityFields, pageContentValues, PAGE_BUILTIN_FIELDS, contentPagePath, DEFAULT_CONTENT_TYPE, PAGE_BODY_FIELDS, paths, MAIN_VERSION_ID } from '@typeroll/shared';
 import type {
   BlockType,
@@ -249,7 +250,7 @@ async function deleteChain(
     return;
   }
   // Drop the local override if any, then tombstone so base remains shadowed.
-  await store.deleteDoc(literalPath).catch(() => {});
+  await store.deleteDoc(literalPath).catch(ignoreError('version-store/deleteChain/deleteDoc'));
   await writeTombstone(orgId, siteId, versionId, kind, id);
 }
 

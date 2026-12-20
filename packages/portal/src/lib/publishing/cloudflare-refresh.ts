@@ -1,6 +1,7 @@
 // Saved OAuth grants rotate remotely before the new credentials can be saved
 // locally. Retry the save, never the successful exchange. An uncertain exchange
 // remains fenced so another instance cannot replay the old refresh token.
+import { logSkipped } from '../runtime/error-log';
 import { getStore } from '../datastore';
 import { ConnectionError, connectionPath, type Connection } from './connections';
 
@@ -46,9 +47,9 @@ export async function persistCloudflareRefresh(attempt: CloudflareRefreshAttempt
         && value.refresh_lease?.id === attempt.id,
       { encrypted_credentials: encrypted, revision, refresh_lease: null });
       if (changed) { attempt.log('save_succeeded', { save_attempt: n, new_revision: revision, recovered_ack: false }); return; }
-    } catch { /* A failed RPC may already have committed. Read back before deciding to retry. */ }
+    } catch (error) { logSkipped('cloudflare-refresh/persistCloudflareRefresh/compareAndUpdateDoc', error); /* A failed RPC may already have committed. Read back before deciding to retry. */ }
     let current: Connection | null | undefined;
-    try { current = await store.getDoc<Connection>(path); } catch { /* The next fenced save/read may recover storage. */ }
+    try { current = await store.getDoc<Connection>(path); } catch (error) { logSkipped('cloudflare-refresh/persistCloudflareRefresh/getDoc', error); /* The next fenced save/read may recover storage. */ }
     if (current?.status === 'connected' && current.revision === revision && current.encrypted_credentials === encrypted && !current.refresh_lease) {
       attempt.log('save_succeeded', { save_attempt: n, new_revision: revision, recovered_ack: true }); return;
     }
@@ -75,7 +76,7 @@ export async function releaseCloudflareRefresh(attempt: CloudflareRefreshAttempt
     try {
       await store.compareAndUpdateDoc<Connection>(path, value => value.revision === attempt.revision && value.refresh_lease?.id === attempt.id, { refresh_lease: null });
       attempt.log('lease_released'); return;
-    } catch { if (n < SAVE_ATTEMPTS) await new Promise(resolve => setTimeout(resolve, n * 100)); }
+    } catch (error) { logSkipped('cloudflare-refresh/releaseCloudflareRefresh/compareAndUpdateDoc', error); if (n < SAVE_ATTEMPTS) await new Promise(resolve => setTimeout(resolve, n * 100)); }
   }
   attempt.log('lease_release_failed');
 }

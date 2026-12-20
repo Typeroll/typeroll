@@ -1,4 +1,5 @@
 ---
+import { fallBack } from '../../../../lib/runtime/error-log';
 import { checkRedirectWrite, redirectChainWarnings } from '../../../../lib/redirect-write';
 import AppLayout from '../../../../layouts/AppLayout.astro';
 import { vstore } from '../../../../lib/version-store';
@@ -26,7 +27,7 @@ const entered = query.has('refused') ? { from: param('from'), to: param('to'), s
 // Checked again here, so the page shows the current reason and never text taken from the address.
 const refusal = entered
   ? (!entered.from || !entered.to ? 'Enter both the old address (From) and where it goes (To).'
-    : await checkRedirectWrite({ orgId, siteId, versionId, from_path: entered.from, to_path: entered.to }).then(check => check.ok ? null : check.error.replace(/^Invalid redirect:\s*/, '')).catch(() => null))
+    : await checkRedirectWrite({ orgId, siteId, versionId, from_path: entered.from, to_path: entered.to }).then(check => check.ok ? null : check.error.replace(/^Invalid redirect:\s*/, '')).catch(fallBack('redirects/then', null)))
   : null;
 const added = param('added') ? redirects.find(rule => rule.from_path === param('added')) ?? null : null;
 // A deleted rule is offered back only while no rule has that address.

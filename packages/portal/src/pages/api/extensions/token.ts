@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { json } from '../../../lib/access';
 import { exchangeExtensionLaunchCode, ExtensionAuthError } from '../../../lib/extensions/auth';
+import { logError } from '../../../lib/runtime/error-log';
 
 export const POST: APIRoute = async ({ request }) => {
   const contentType = request.headers.get('content-type') ?? '';
@@ -20,6 +21,7 @@ export const POST: APIRoute = async ({ request }) => {
     }));
   } catch (error) {
     if (error instanceof ExtensionAuthError) return json({ error: error.message }, error.status);
+    logError('request_error', error);
     return json({ error: 'Token exchange failed' }, 500);
   }
 };

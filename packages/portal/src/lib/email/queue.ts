@@ -1,5 +1,6 @@
 // Application email queues share Core's durable scheduler and sender. Apps
 // retain their domain records; only an explicit start authorizes delivery.
+import { logError, logSkipped } from '../runtime/error-log';
 import { createHash, randomUUID } from 'node:crypto';
 import { paths } from '@typeroll/shared';
 import type { ReadWriteStore } from '../datastore';
@@ -178,7 +179,7 @@ export class ApplicationEmailQueues {
             const next = [...latest.entries]; next[index] = { ...current, acknowledged_status: status };
             if (await this.deps.store.compareAndReplaceDoc(emailQueuePath(scope, id), latest, { ...latest, entries: next })) break;
           }
-        } catch { /* A durable receipt remains available for explicit reconciliation. */ }
+        } catch (error) { logSkipped('queue/settle/acknowledge', error); /* A durable receipt remains available for explicit reconciliation. */ }
       }
       return;
     }
@@ -295,6 +296,7 @@ export class ApplicationEmailQueues {
           await this.updateEntry(scope, id, entry.id, current => current.status === 'sending' ? { ...current, status: error.code === 'suppressed' ? 'suppressed' : 'queued', error: error.message } : current);
           await this.wake(scope, id, error.code === 'quota' ? tomorrow(now) : error.code === 'pacing' ? this.deps.now() + (error.retry_after ?? 60) * 1000 : reserved.next_at); return;
         }
+        logError('mail_queue_send_failed', error, { org_id: scope.orgId, site_id: scope.siteId, queue_id: id, entry_id: entry.id });
         await this.updateEntry(scope, id, entry.id, current => current.status === 'sending' ? { ...current, status: 'delivery_unknown', error: 'Delivery could not be confirmed. Reconcile this receipt; do not create a replacement message.' } : current);
       }
       await this.wake(scope, id, reserved.next_at);

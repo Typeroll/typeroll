@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { json, requireOwnerPermission, requireSiteAccess } from '../../../../../../lib/access';
 import { ExtensionAuthError, rotateInstallationCredential } from '../../../../../../lib/extensions/auth';
+import { logError } from '../../../../../../lib/runtime/error-log';
 
 export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -21,6 +22,7 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
     }));
   } catch (error) {
     if (error instanceof ExtensionAuthError) return json({ error: error.message }, error.status);
+    logError('request_error', error);
     return json({ error: 'Failed to rotate credential' }, 500);
   }
 };

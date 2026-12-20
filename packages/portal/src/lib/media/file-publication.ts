@@ -1,3 +1,4 @@
+import { ignoreError } from '../runtime/error-log';
 import { createHash, randomUUID } from 'node:crypto';
 import { isOfficeDocumentType, paths, type Media } from '@typeroll/shared';
 import { getStore } from '../datastore';
@@ -19,7 +20,7 @@ export async function withMediaFileOperation<T>(orgId: string, siteId: string, m
     throw new ConnectionError('This file is being published or removed. Wait for that operation to finish, then retry.', 409, 'media_file_busy');
   }
   const heartbeat = setInterval(() => { void store.compareAndUpdateDoc<Media>(path, value => value.file_operation?.lease === lease,
-    { file_operation: { lease, until: Date.now() + 120_000 } }).catch(() => {}); }, 30_000);
+    { file_operation: { lease, until: Date.now() + 120_000 } }).catch(ignoreError('file-publication/withMediaFileOperation/compareAndUpdateDoc')); }, 30_000);
   try { return await operation(); }
   finally {
     clearInterval(heartbeat);

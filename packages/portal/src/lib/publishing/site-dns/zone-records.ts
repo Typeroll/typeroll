@@ -7,6 +7,7 @@
 // No store access here: scripts/qualify-site-dns.mjs runs exactly this
 // module against a real test zone.
 
+import { logSkipped } from '../../runtime/error-log';
 import {
   derivedSiteDnsQuota, siteDnsQuotaLevel, SITE_DNS_QUOTA_RESERVE,
   type SiteDnsQuota, type SiteDnsRecord,
@@ -67,7 +68,7 @@ export async function zoneQuota(provider: ProviderClient, zone: DnsZoneRef, know
       limit = Number.isInteger(usage.record_quota) && usage.record_quota > 0 ? usage.record_quota : null;
       source = 'cloudflare';
     }
-  } catch { /* Older accounts or tokens without the endpoint fall back to the published quotas. */ }
+  } catch (error) { logSkipped('zone-records/zoneQuota/provider', error); /* Older accounts or tokens without the endpoint fall back to the published quotas. */ }
   if (used === null) {
     used = knownTotal ?? (await listZoneRecords(provider, zone.id)).total;
     limit = derivedSiteDnsQuota(zone.plan, zone.created_on);

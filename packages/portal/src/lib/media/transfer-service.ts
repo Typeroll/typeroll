@@ -1,3 +1,4 @@
+import { logSkipped } from '../runtime/error-log';
 import workerSource from './transfer-worker.mjs?raw';
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { getStore } from '../datastore';
@@ -39,7 +40,7 @@ export async function probeTransferService(service: TransferService): Promise<'h
     if (response.status === 404) return 'missing';
     const healthy = response.ok && text.length < 1024 && /^[a-f0-9]{64}$/.test(supplied ?? '') && timingSafeEqual(Buffer.from(supplied!, 'hex'), createHmac('sha256', service.secret).update(text).digest()) && JSON.parse(text).worker_sha === sourceHash && JSON.parse(text).id === JSON.parse(health).id;
     return healthy ? 'healthy' : 'unhealthy';
-  } catch { return 'unhealthy'; }
+  } catch (error) { logSkipped('transfer-service/probeTransferService/withoutRedirects', error); return 'unhealthy'; }
 }
 
 /** Repairs running in this process, by organization: concurrent copies that find the Worker missing share one. */

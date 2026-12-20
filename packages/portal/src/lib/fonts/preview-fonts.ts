@@ -1,3 +1,4 @@
+import { logSkipped } from '../runtime/error-log';
 import crypto from 'node:crypto';
 import {
   catalogFont, collectFontUsage, cssFontFaces, fontDelivery, fontPreloads, googleFontFileUrls, inlineFontFacesCss, matchFontWeight, resolveRenderVersion, rewriteGoogleFontCss,
@@ -243,12 +244,12 @@ const googleCssKey = (url: string) => { const base = portalBase(); return /^http
 async function edgeGet(key: string | null): Promise<Response | undefined> {
   const cache = edgeCache();
   if (!cache || !key) return undefined;
-  try { return await cache.match(key); } catch { return undefined; }
+  try { return await cache.match(key); } catch (error) { logSkipped('preview-fonts/edgeGet/match', error); return undefined; }
 }
 async function edgePut(key: string | null, response: Response): Promise<void> {
   const cache = edgeCache();
   if (!cache || !key) return;
-  try { await cache.put(key, response); } catch { /* the edge cache is an optimisation */ }
+  try { await cache.put(key, response); } catch (error) { logSkipped('preview-fonts/edgePut/put', error); /* the edge cache is an optimisation */ }
 }
 
 /** Google's stylesheet when this instance or the edge cache has it, without asking Google. */

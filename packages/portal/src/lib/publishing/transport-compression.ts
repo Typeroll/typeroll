@@ -21,6 +21,7 @@
 // Every Cloudflare problem is a non-blocking result: a publication never fails
 // or waits because of it. Losing the publication lease is not such a problem.
 
+import { logSkipped } from '../runtime/error-log';
 import { createHash } from 'node:crypto';
 import { getStore } from '../datastore';
 import { isValidHostname } from '../domain-pair';
@@ -318,7 +319,7 @@ export async function prepareTransportCompression(ctx: TransportCompressionConte
       try {
         const capability = (await cloudflarePermissionReport(ctx.orgId, groupId)).capabilities.find(item => item.capability === 'transport_compression');
         return { next_step: capability?.next_step ?? null, action: capability?.status === 'approval_required' ? 'approve_update' : null };
-      } catch { return { next_step: null, action: null }; }
+      } catch (error) { logSkipped('transport-compression/nextStep/find', error); return { next_step: null, action: null }; }
     };
     // No connection that could hold the zone has the permission: decide without calling Cloudflare.
     const groups = [...new Set(['default', ctx.groupId])];

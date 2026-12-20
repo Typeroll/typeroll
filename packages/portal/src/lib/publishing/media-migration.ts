@@ -1,3 +1,4 @@
+import { ignoreError, logError, logWarning } from '../runtime/error-log';
 import { getSignedUrl, S3Client, GetObjectCommand, CopyObjectCommand, DeleteObjectCommand } from '../net/s3';
 import { r2Endpoint } from '../r2-endpoint';
 import { copyWithTransferService } from '../media/remote-transfer';
@@ -338,7 +339,7 @@ export async function runMediaMigrationBatch(orgId: string, siteId: string, maxF
     await waitForTransfer(current => current.lease_id === lease);
     return;
   }
-  const heartbeat = setInterval(() => { void store.compareAndUpdateDoc<Migration>(path, value => value.lease_id === lease && value.lease_until > Date.now(), { lease_until: Date.now() + 120000 }).catch(() => {}); }, 20000);
+  const heartbeat = setInterval(() => { void store.compareAndUpdateDoc<Migration>(path, value => value.lease_id === lease && value.lease_until > Date.now(), { lease_until: Date.now() + 120000 }).catch(ignoreError('media-migration/runMediaMigrationBatch/compareAndUpdateDoc')); }, 20000);
   heartbeat.unref();
   const deadline = Date.now() + budgetMs;
   let cursor = acquired.cursor ?? null;
@@ -477,6 +478,7 @@ export async function runMediaMigrationBatch(orgId: string, siteId: string, maxF
                   return { media, copied: copiedNow };
                 } catch (error) {
                   const failure = fileError(error);
+                  logWarning('media_file_failed', error, { org_id: orgId, site_id: site.id, media_id: media.id, code: failure.code });
                   await store.updateDoc(recordPath, { state: 'failed', lease_until: 0, error_code: failure.code });
                   // A pending import that failed for a passing reason is tried
                   // again later (1, 5, 15, 30 and 60 minutes), not three times in
@@ -570,6 +572,7 @@ export async function runMediaMigrationBatch(orgId: string, siteId: string, maxF
       { state: 'queued', cursor: null, ...counters(), lease_id: null, lease_until: 0, retry_at: 0 });
   } catch (error) {
     if (error instanceof MigrationLeaseLost) return;
+    logError('media_migration_failed', error, { org_id: orgId, failures: (acquired.failures ?? 0) + 1 });
     const failures = (acquired.failures ?? 0) + 1;
     const terminal = error instanceof MediaIntegrityError || (error instanceof ConnectionError && error.status < 500) || failures >= 3;
     await store.compareAndUpdateDoc<Migration>(path, current => current.lease_id === lease && current.request_id === acquired.request_id,
@@ -628,6 +631,7 @@ async function runOrganizationMediaStep(orgId: string, budgetMs = 45_000) {
     if (!completed) await store.compareAndUpdateDoc<Migration>(path, current => current.lease_id === lease,
       { state: 'queued', cursor: null, lease_id: null, lease_until: 0, retry_at: 0 });
   } catch (error) {
+    logError('media_domain_setup_failed', error, { org_id: orgId, failures: (acquired.failures ?? 0) + 1 });
     const failures = (acquired.failures ?? 0) + 1;
     const terminal = (error instanceof ConnectionError && error.status < 500) || failures >= 3;
     await store.compareAndUpdateDoc<Migration>(path, current => current.lease_id === lease && current.request_id === acquired.request_id,

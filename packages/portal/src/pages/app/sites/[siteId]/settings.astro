@@ -1,4 +1,5 @@
 ---
+import { fallBack } from '../../../../lib/runtime/error-log';
 import { SITE_SETTINGS_SECTIONS, isDesignSettingsSection, isSiteSettingsSection, sectionHasSettings } from '../../../../lib/site-settings-sections';
 import AppLayout from '../../../../layouts/AppLayout.astro';
 import { vstore } from '../../../../lib/version-store';
@@ -74,8 +75,8 @@ let accessProviderName: string | null = null;
 // With an external access provider: whether this person invites people on the Site's People page.
 const invitesPeople = externalAccessActive() && ctx.access === 'organization' && !!await invitationRoles() && await canInvite(ctx.session.userId, ctx.owner_org_id);
 if (showAccessGroup) {
-  if (section === 'access') accessGroupView = await siteAccessGroupView({ orgId, site, userId: session.userId, siteAdmin: ctx.permission === 'admin' && !archived && !siteTransferFrozen(site) }).catch(() => null);
-  accessProviderName = (await accessProviderDescription().catch(() => null))?.name ?? null;
+  if (section === 'access') accessGroupView = await siteAccessGroupView({ orgId, site, userId: session.userId, siteAdmin: ctx.permission === 'admin' && !archived && !siteTransferFrozen(site) }).catch(fallBack('settings/siteAccessGroupView', null));
+  accessProviderName = (await accessProviderDescription().catch(fallBack('settings/accessProviderDescription', null)))?.name ?? null;
 }
 const siteImageFields = [
   { name: 'logo', label: 'Logo', help: 'Your logo as an image file, for example an SVG or PNG.' },

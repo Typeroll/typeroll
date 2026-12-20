@@ -19,6 +19,7 @@ import { requireSiteAccess, requirePermission, json } from '../../../../../lib/a
 import { DOMAIN_LAUNCH_REFUSAL, canPublishSite, publishRequiredRefusal } from '../../../../../lib/site-authority';
 import { activateDomain, DomainServiceError } from '../../../../../lib/site-domain';
 import { requestPublication } from '../../../../../lib/deploy/request-publication';
+import { logError } from '../../../../../lib/runtime/error-log';
 
 export const POST: APIRoute = async ({ cookies, params, request, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -60,6 +61,7 @@ export const POST: APIRoute = async ({ cookies, params, request, locals }) => {
     return json({ domain: state, ...(deployJobId ? { deploy: { job_id: deployJobId } } : {}) });
   } catch (e) {
     if (e instanceof DomainServiceError) return json({ error: e.message }, e.status);
+    logError('request_error', e);
     return json({ error: e instanceof Error ? e.message : String(e) }, 500);
   }
 };

@@ -7,6 +7,7 @@
 // saved change, or a site whose last publication cannot be compared, needs
 // somebody who may publish everything.
 
+import { fallBack } from '../runtime/error-log';
 import { contentPagePath, paths, type ContentType, type DeployJob, type Media, type Page, type Redirect } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { contentTypeAllowed } from '../content-limit';
@@ -86,7 +87,7 @@ export async function contentLimitPublication(input: { orgId: string; siteId: st
   const { orgId, siteId, versionId } = input;
   const unavailable: ContentLimitPublication = { allowed: false, reason: 'comparison_unavailable', blocking: [], blocking_total: 0 };
   // Content that cannot be projected cannot be published either; say that nothing could be compared.
-  const compared = await comparePublication(orgId, siteId, versionId).catch(() => null);
+  const compared = await comparePublication(orgId, siteId, versionId).catch(fallBack('content-limit/contentLimitPublication/comparePublication', null));
   if (!compared) return unavailable;
   const store = getStore();
   const kinds = new Set(compared.impact.changes.map(change => change.kind));

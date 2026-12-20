@@ -23,6 +23,7 @@
 // importSitePackageIntoVersion is the same import for a prepared package, so
 // "new site from a package" can import into a fresh site's version.
 
+import { ignoreError } from '../runtime/error-log';
 import {
   footerSpacingError, BLOCK_TEMPLATE_ID_PATTERN, buildCoreBlockRegistry, contentPagePath, countBlockH1s, DEFAULT_CONTENT_TYPE, designScalesError,
   ensureBlockIds, freeId, contentWidthsError, packageMediaRefs, packageMediaUrl, paths, planPackageImport, PACKAGE_LIMITS,
@@ -835,7 +836,7 @@ export async function importSitePackageIntoVersion(ctx: ImportCtx, prepared: Pre
     const reason = error instanceof Error ? error.message : String(error);
     finish(report);
     const written = Object.values(report.created).reduce((sum, list) => sum + list.length, 0) + report.replaced.styles.length + report.replaced.global_blocks.length + (report.design ? 1 : 0);
-    if (written) await markSiteDirty(orgId, siteId, versionId).catch(() => {});
+    if (written) await markSiteDirty(orgId, siteId, versionId).catch(ignoreError('package-import/importSitePackageIntoVersion/markSiteDirty'));
     const status = error instanceof PackageError ? error.status : (error as { status?: unknown })?.status;
     throw new PackageError(`The import stopped while adding ${step.replace(/_/g, ' ')}: ${reason}. ${written ? 'What was written before is listed in details.report and stays on the site.' : 'Nothing was written.'}`,
       typeof status === 'number' && status >= 400 && status < 600 ? status : 500, 'package_import_partial', { step, report });

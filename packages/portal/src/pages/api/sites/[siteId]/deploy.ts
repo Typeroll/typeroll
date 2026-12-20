@@ -33,6 +33,7 @@ import { refreshDeploymentAvailability } from '../../../../lib/deploy/availabili
 import { publishingReadiness } from '../../../../lib/publishing/readiness';
 import { withUploadRecovery } from '../../../../lib/builds/public-progress';
 import { withPublicationReceipt } from '../../../../lib/publishing/publication-receipt';
+import { logError } from '../../../../lib/runtime/error-log';
 
 /** Jobs that occupy or will occupy the site (in-flight.ts). */
 const ACTIVE_JOBS = { field: 'status', op: 'in' as const, value: ['queued', 'running'] };
@@ -62,6 +63,7 @@ export const POST: APIRoute = async ({ cookies, params, request, locals }) => {
         return json({ error: 'Provide one deployment ID.' }, 400);
       return json(await retryPublicationUpload(owner_org_id, site.id, body.retry_upload_job_id, versionId), 202);
     } catch (error) {
+      logError('request_error', error);
       return json({ error: error instanceof ConnectionError ? error.message : 'Could not retry the publication upload.', code: error instanceof ConnectionError ? error.code : 'upload_retry_failed' }, error instanceof ConnectionError ? error.status : 500);
     }
   }
@@ -76,6 +78,7 @@ export const POST: APIRoute = async ({ cookies, params, request, locals }) => {
       }
       return json(await retryPublicationVerification(owner_org_id, site.id, body.retry_verification_job_id, versionId, body.approve_cache_zone_id), 202);
     } catch (error) {
+      logError('request_error', error);
       return json({ error: error instanceof ConnectionError ? error.message : 'Could not retry publication verification.', code: error instanceof ConnectionError ? error.code : 'verification_retry_failed' }, error instanceof ConnectionError ? error.status : 500);
     }
   }
@@ -106,6 +109,7 @@ export const POST: APIRoute = async ({ cookies, params, request, locals }) => {
     });
     return json({ ok: true, jobId: job.job_id, joined: job.joined, waiting_for_job_id: job.waiting_for_job_id, production: targets.production, live_domains: targets.live_domains, targets: targets.targets });
   } catch (e) {
+    logError('request_error', e);
     return json({ error: 'Failed to enqueue deploy', detail: e instanceof Error ? e.message : 'unknown' }, 500);
   }
 };

@@ -1,3 +1,4 @@
+import { fallBack } from '../runtime/error-log';
 import { paths, type ExtensionAuditEvent, type ExtensionInstallation, type SiteApps } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { resolveExtensionVersion } from '../extensions/resolution';
@@ -26,14 +27,14 @@ export async function attributeConfigurationChanges(orgId: string, siteId: strin
   if (!changed.length || !since) return;
   const store = getStore();
   const [installations, audit, api, apps] = await Promise.all([
-    store.listDocs<ExtensionInstallation>(paths.extensionInstallations(orgId, siteId)).catch(() => []),
-    store.listDocs<ExtensionAuditEvent>(paths.extensionAudit(orgId, siteId), { filters: [{ field: 'created_at', op: '>', value: since }], limit: 50 }).catch(() => []),
-    store.listDocs<ApiAuditEntry>(paths.apiAudit(orgId, siteId), { filters: [{ field: 'ts', op: '>', value: since }], limit: 100 }).catch(() => []),
-    store.getDoc<SiteApps>(paths.apps(orgId, siteId)).catch(() => null),
+    store.listDocs<ExtensionInstallation>(paths.extensionInstallations(orgId, siteId)).catch(fallBack('impact-attribution/attributeConfigurationChanges/listDocs', [])),
+    store.listDocs<ExtensionAuditEvent>(paths.extensionAudit(orgId, siteId), { filters: [{ field: 'created_at', op: '>', value: since }], limit: 50 }).catch(fallBack('impact-attribution/attributeConfigurationChanges/listDocs', [])),
+    store.listDocs<ApiAuditEntry>(paths.apiAudit(orgId, siteId), { filters: [{ field: 'ts', op: '>', value: since }], limit: 100 }).catch(fallBack('impact-attribution/attributeConfigurationChanges/listDocs', [])),
+    store.getDoc<SiteApps>(paths.apps(orgId, siteId)).catch(fallBack('impact-attribution/attributeConfigurationChanges/getDoc', null)),
   ]);
   const releases = new Map<string, ConfigurationChangeSource>();
   for (const installation of installations) {
-    const resolution = await resolveExtensionVersion(installation).catch(() => null);
+    const resolution = await resolveExtensionVersion(installation).catch(fallBack('impact-attribution/attributeConfigurationChanges/resolveExtensionVersion', null));
     const published = (resolution?.version as { published_at?: string } | null | undefined)?.published_at;
     if (resolution?.automatically_updated && resolution.version && after(published, since)) {
       releases.set(installation.extension_id, { source: 'extension_release', at: published ?? null, extension_id: installation.extension_id, version: resolution.version.version,

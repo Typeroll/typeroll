@@ -10,6 +10,7 @@
 // debounce schedules one site publication. A revision distinguishes edits
 // arriving during dispatch even when the oldest pending timestamp is unchanged.
 
+import { logSkipped } from './runtime/error-log';
 import { randomUUID } from 'node:crypto';
 import { MAIN_VERSION_ID, paths } from '@typeroll/shared';
 import type { Site } from '@typeroll/shared';
@@ -40,7 +41,8 @@ export async function markSiteDirty(orgId: string, siteId: string, versionId: st
       pending_deploy_at: site.pending_deploy_at ?? new Date().toISOString(),
       pending_deploy_revision: randomUUID(),
     });
-  } catch {
+  } catch (error) {
+    logSkipped('auto-deploy/markSiteDirty/getStore', error);
     /* never break a content save over a deploy hint */
   }
 }
@@ -67,7 +69,8 @@ export function isDeployDue(site: Site, now: Date = new Date()): boolean {
 export async function clearDirtyMarker(orgId: string, siteId: string): Promise<void> {
   try {
     await getStore().updateDoc(paths.site(orgId, siteId), { pending_deploy_at: null });
-  } catch {
+  } catch (error) {
+    logSkipped('auto-deploy/clearDirtyMarker/updateDoc', error);
     /* a stale marker just means one redundant build next sweep */
   }
 }

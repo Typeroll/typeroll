@@ -1,3 +1,4 @@
+import { logSkipped } from '../runtime/error-log';
 import { ensureGithubMainBranch } from '../publishing/providers.mjs';
 import { createGithubRepository } from '../publishing/github-user';
 import { githubRepositoryPending, prepareGithubRepository } from '../publishing/github-repositories';
@@ -105,7 +106,7 @@ export async function refreshGithubRunnerState(org: string, engine: BuildEngine)
   try {
     await assertEngineConnections(org, config);
     issue = await githubRunnerIssue(await githubBuildClient(config), config);
-  } catch { return engine; }
+  } catch (error) { logSkipped('github/refreshGithubRunnerState/assertEngineConnections', error); return engine; }
   const store = getStore(), path = enginePath(org, 'github'), checked = Date.now();
   if (!issue || !(GITHUB_RUNNER_MISSING_CODES as readonly string[]).includes(issue.code)) {
     await store.compareAndUpdateDoc<BuildEngine>(path, value => value.revision === engine.revision, { runner_checked_at: checked });

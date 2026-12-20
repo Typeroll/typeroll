@@ -1,3 +1,4 @@
+import { logSkipped } from '../runtime/error-log';
 import type { DeployJob } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { buildTasksPath, buildAttemptLimit, type BuildTask } from './queue';
@@ -52,7 +53,7 @@ export async function withUploadRecovery<T extends DeployJob>(org: string, site:
     if (!task || task.identity.org_id !== org || task.identity.site_id !== site || task.identity.job_id !== job.id) return job;
     const recovery = uploadRecovery(task);
     return recovery ? { ...job, upload_recovery: recovery } : job;
-  } catch { return job; }
+  } catch (error) { logSkipped('public-progress/withUploadRecovery/test', error); return job; }
 }
 
 /**

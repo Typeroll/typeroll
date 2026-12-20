@@ -1,3 +1,4 @@
+import { logSkipped } from '../runtime/error-log';
 import { paths } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { putScheduledWork } from '../scheduling/index';
@@ -203,7 +204,8 @@ export async function refreshServingAlarm(org: string, site: string, config: Dom
   try {
     const refreshed = await recordServingCheck(org, site, { fetchImpl });
     return refreshed ? { ...config, serving_check: refreshed } : config;
-  } catch {
+  } catch (error) {
+    logSkipped('serving-check/refreshServingAlarm/recordServingCheck', error);
     return config;
   }
 }
@@ -219,7 +221,8 @@ async function ensureServingChecks(org: string, site: string, config: DomainConf
   try {
     await scheduleServingChecks(org, site, { publication_id: config.published.publication_id, website_host: host, job_id: config.published.job_id ?? null });
     return (await getStore().getDoc<DomainConfiguration>(siteDomainConfigPath(org, site))) ?? config;
-  } catch {
+  } catch (error) {
+    logSkipped('serving-check/ensureServingChecks/scheduleServingChecks', error);
     return config;
   }
 }

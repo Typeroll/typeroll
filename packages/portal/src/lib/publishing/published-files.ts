@@ -11,6 +11,7 @@
 //
 // Nothing here requests a published address.
 
+import { fallBack } from '../runtime/error-log';
 import type { ChangedPagesRecord, DeployJob, PublishedFilesSummary } from '@typeroll/shared';
 import type { StaticCheck } from '../builds/verification';
 import { ConnectionError } from './connections';
@@ -187,7 +188,7 @@ export async function readPublishedFiles(org: string, job: DeployJob & { git_pub
   const previousKey = publication.previous_static_checks_key && /^builds\/[^/]+\/checks\/[a-f0-9]{64}\.json$/.test(publication.previous_static_checks_key) ? publication.previous_static_checks_key : null;
   const { checks, previous } = await buildStorage(org, async storage => {
     const parse = async (key: string) => JSON.parse((await storage.read(key, 32 * 1024 * 1024)).toString('utf8')) as StaticCheck[];
-    return { checks: await parse(publication.static_checks_key!), previous: previousKey ? await parse(previousKey).catch(() => null) : null };
+    return { checks: await parse(publication.static_checks_key!), previous: previousKey ? await parse(previousKey).catch(fallBack('published-files/readPublishedFiles/parse', null)) : null };
   });
   if (!Array.isArray(checks)) throw new ConnectionError('The recorded file list could not be read.', 409, 'published_files_unavailable');
   const page = publishedFilesPage(checks, Array.isArray(previous) ? previous : null, query);

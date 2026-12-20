@@ -11,6 +11,7 @@ import { requireApiKey, apiResponse, apiError } from '../../../../../../lib/api-
 import { DOMAIN_LAUNCH_REFUSAL, apiPublishRequired } from '../../../../../../lib/site-authority';
 import { activateDomain, DomainServiceError } from '../../../../../../lib/site-domain';
 import { requestPublication } from '../../../../../../lib/deploy/request-publication';
+import { logError } from '../../../../../../lib/runtime/error-log';
 
 export const POST: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -49,6 +50,7 @@ export const POST: APIRoute = async ({ request, params }) => {
     });
   } catch (e) {
     if (e instanceof DomainServiceError) return apiError(e.message, e.status);
+    logError('request_error', e);
     return apiError(e instanceof Error ? e.message : String(e), 500);
   }
 };

@@ -1,3 +1,4 @@
+import { logError, logFailure, logWarning } from '../runtime/error-log';
 import crypto from 'node:crypto';
 import {
   paths,
@@ -40,9 +41,11 @@ export async function deliverExtensionLifecycleEvent(args: {
     updated_at: now,
   };
   await store.setDoc(deliveryPath, base);
+  const event = { installation_id: args.installation.id, extension_id: args.installation.extension_id, site_id: args.installation.site_id, type: args.eventType };
   const secretKey = events.secret_config_key ?? 'event_webhook_secret';
   const encryptedSecret = args.installation.secret_config_enc?.[secretKey];
   if (!encryptedSecret) {
+    logFailure('extension_event_failed', 'The installation has no webhook secret', event);
     await store.updateDoc(deliveryPath, { status: 'failed', response_class: 'missing_secret', updated_at: new Date().toISOString() });
     return;
   }
@@ -52,7 +55,8 @@ export async function deliverExtensionLifecycleEvent(args: {
     secret = decryptSecret(encryptedSecret);
     url = parsePublicHttpsUrl(events.webhook_url, 'Extension event webhook URL');
     await assertPublicDestination(url);
-  } catch {
+  } catch (error) {
+    logError('extension_event_failed', error, event);
     await store.updateDoc(deliveryPath, { status: 'failed', response_class: 'configuration_error', updated_at: new Date().toISOString() });
     return;
   }
@@ -95,7 +99,8 @@ export async function deliverExtensionLifecycleEvent(args: {
         return;
       }
       if (response.status < 500 && response.status !== 408 && response.status !== 429) break;
-    } catch {
+    } catch (error) {
+      logWarning('extension_event_attempt_failed', error, { ...event, attempt });
       responseClass = 'network_error';
     } finally {
       clearTimeout(timeout);
@@ -108,10 +113,11 @@ export async function deliverExtensionLifecycleEvent(args: {
       updated_at: new Date().toISOString(),
     });
   }
+  logFailure('extension_event_failed', `The app's webhook did not accept the event (${responseClass})`, event);
   await store.updateDoc(deliveryPath, { status: 'failed', response_class: responseClass, updated_at: new Date().toISOString() });
 }
 
 /** Event delivery is operationally best-effort and never rolls back control-plane state. */
 export async function notifyExtensionLifecycle(args: Parameters<typeof deliverExtensionLifecycleEvent>[0]): Promise<void> {
-  try { await deliverExtensionLifecycleEvent(args); } catch { /* delivery status is diagnostic, not transaction authority */ }
+  try { await deliverExtensionLifecycleEvent(args); } catch (error) { logError('extension_event_failed', error, { installation_id: args.installation.id, type: args.eventType }); /* delivery status is diagnostic, not transaction authority */ }
 }

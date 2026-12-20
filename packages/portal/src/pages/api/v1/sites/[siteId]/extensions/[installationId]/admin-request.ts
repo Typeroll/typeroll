@@ -7,6 +7,7 @@ import { approvedNativeAdmin } from '../../../../../../../lib/extensions/native-
 import { resolveExtensionVersion } from '../../../../../../../lib/extensions/resolution';
 import { adminProofBinding, extensionIssuer, signDelegatedExtensionToken } from '../../../../../../../lib/extensions/auth';
 import { adminDestination, adminRequestBody, requestApprovedAdmin, type AdminRequest } from '../../../../../../../lib/extensions/admin-request';
+import { logError } from '../../../../../../../lib/runtime/error-log';
 
 /** The app's own admin API, with the same approved release and identity as the portal. */
 export const POST: APIRoute = async ({ request, params }) => {
@@ -34,5 +35,5 @@ export const POST: APIRoute = async ({ request, params }) => {
     const result = await requestApprovedAdmin(url, appRequest, signed.token, extensionIssuer());
     const response = apiResponse(ctx, result.data, result.status);
     response.headers.set('Cache-Control', 'private, no-store'); return response;
-  } catch { return apiError('The approved app endpoint could not complete this request. Read its status before retrying a write.', 502); }
+  } catch (error) { logError('request_error', error); return apiError('The approved app endpoint could not complete this request. Read its status before retrying a write.', 502); }
 };

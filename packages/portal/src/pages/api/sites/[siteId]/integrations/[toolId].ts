@@ -4,6 +4,7 @@ import type { APIRoute } from 'astro';
 import { json, requirePermission, requireSiteAccess } from '../../../../../lib/access';
 import { AppManagementError } from '../../../../../lib/apps/manage';
 import { clearSiteIntegration, saveSiteIntegration, siteIntegrations } from '../../../../../lib/connectors/site';
+import { logError } from '../../../../../lib/runtime/error-log';
 
 const handle = (clear: boolean): APIRoute => async ({ request, cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -23,6 +24,7 @@ const handle = (clear: boolean): APIRoute => async ({ request, cookies, params, 
     return json({ integration: integrations.find((entry) => entry.id === toolId) });
   } catch (error) {
     if (error instanceof AppManagementError) return json({ error: error.message }, error.status);
+    logError('request_error', error);
     return json({ error: 'The integration could not be saved' }, 500);
   }
 };

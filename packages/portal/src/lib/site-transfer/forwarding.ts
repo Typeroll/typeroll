@@ -16,6 +16,7 @@
 // after the serving release: by then the target's own pages, with its own
 // tokens, serve the site. Until the target publishes, it does not end.
 
+import { ignoreError } from '../runtime/error-log';
 import { SITE_TRANSFER_FORWARDING_GRACE_DAYS, SITE_TRANSFER_FORWARDING_RELEASE_MARGIN_DAYS, paths, siteTransferPaths, type DeployJob, type SiteTransferHold } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { isIdSegment } from '../id-segment';
@@ -43,7 +44,7 @@ export async function resolveSiteForwarding(orgId: string, siteId: string, now =
     const published = await firstPublicationAfter(hold.to_org_id, hold.to_site_id, Date.parse(hold.completed_at ?? hold.created_at));
     const ends = forwardingEnds(hold, published);
     const retireAfter = ends === null ? null : new Date(ends).toISOString();
-    await store.updateDoc(path, { checked_at: now, ...(retireAfter ? { retire_after: retireAfter } : {}) }).catch(() => {});
+    await store.updateDoc(path, { checked_at: now, ...(retireAfter ? { retire_after: retireAfter } : {}) }).catch(ignoreError('forwarding/resolveSiteForwarding/updateDoc'));
     if (retireAfter && !(Date.parse(retireAfter) > now)) return null;
   }
   return forward;

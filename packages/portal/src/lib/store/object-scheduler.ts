@@ -21,6 +21,7 @@
 // `scheduled_objects` index (through its own outbox), so a Cron sweep can poke
 // objects whose alarm was lost without scanning every object.
 
+import { logSkipped } from '../runtime/error-log';
 import { documentStoreMethods, type DocumentStoreHousekeeping, type DocumentStoreRpc, type DurableSqlStorage } from './durable-object';
 import type { CommitResult, Precondition, Write } from './sql-engine';
 
@@ -229,7 +230,7 @@ export class ObjectScheduler {
     console.info(JSON.stringify({ event: 'scheduled_delivery', object: this.options.name, kind: row.kind, work: id, attempt: row.attempts, delay_ms: Math.max(0, now - row.due_at) }));
     let failed = false;
     try { await this.options.hooks.deliver({ object: this.options.name, id, kind: row.kind, generation: row.generation, due_at: row.due_at, attempt: row.attempts }); }
-    catch { failed = true; }
+    catch (error) { logSkipped('object-scheduler/deliver', error); failed = true; }
     // Still due with the same generation: failed, or not consumed. Back off so it cannot spin.
     // A lease still held (the delivery died while running) already sets the retry time: its expiry.
     const after = this.exec<Row>('SELECT * FROM scheduling_due WHERE path = ?', row.path)[0];

@@ -23,6 +23,7 @@
 // away is resumed from its cursor: by the queue's own retry once its lease
 // expires, or by the read that finds the run stale (run-lifecycle.ts).
 
+import { logError } from '../runtime/error-log';
 import { randomUUID } from 'node:crypto';
 import type { WorkflowType } from '@typeroll/shared';
 import { requireImportStorage } from '../media/import-policy';
@@ -345,6 +346,7 @@ export class WorkflowEngine {
           clearInterval(keepalive);
           const msg = e instanceof Error ? e.message : String(e);
           log.push(`[${step.name}] ERROR: ${msg}`);
+          logError('workflow_failed', e, { org_id: orgId, type: def.type, step: step.name });
           const failed = await commit({
             status: 'failed',
             failed_at: this.iso(),

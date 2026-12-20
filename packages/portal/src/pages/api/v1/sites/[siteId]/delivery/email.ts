@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
 import { DeliveryError, publicReceipt, sendApplicationEmail } from '../../../../../../lib/email/delivery';
 import { readDeliveryByKey } from '../../../../../../lib/email/delivery';
+import { logError } from '../../../../../../lib/runtime/error-log';
 
 /** Lookup without resending, including when the first POST response was lost. */
 export const GET: APIRoute = async ({ request, params }) => {
@@ -33,6 +34,7 @@ export const POST: APIRoute = async ({ request, params }) => {
     const receipt = await sendApplicationEmail({ orgId: ctx.orgId, siteId: ctx.siteId, installationId: ctx.extensionIdentity.installationId }, body, { category: body.category === 'bulk' ? 'bulk' : 'transactional', deliveryGroup: body.delivery_group });
     return apiResponse(ctx, publicReceipt(receipt), ['accepted', 'delivered'].includes(receipt.status) ? 202 : 409);
   } catch (error) {
+    logError('request_error', error);
     return apiError(error instanceof DeliveryError ? error.message : 'Site email delivery could not be completed', error instanceof DeliveryError ? error.status : 503);
   }
 };

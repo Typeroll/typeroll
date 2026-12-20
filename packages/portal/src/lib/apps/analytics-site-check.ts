@@ -7,6 +7,7 @@
 // Used on request by the launch readiness report. Bounded and best effort: a
 // provider or permission failure is reported as "could not check", never thrown.
 
+import { fallBack } from '../runtime/error-log';
 import type { Site, SiteApps } from '@typeroll/shared';
 import { analyticsHostForSite, AnalyticsSetupError, describeAccount, resolveAnalyticsAccount } from './analytics-account';
 import { providerSetupError, webAnalyticsSiteProblem } from './provision-analytics';
@@ -85,7 +86,7 @@ export async function checkAnalyticsSite(args: {
   });
   try {
     return await Promise.race([
-      work().catch(() => unknown('analytics_provider_error', 'The Web Analytics site check failed unexpectedly.')),
+      work().catch(fallBack('analytics-site-check/checkAnalyticsSite/work', unknown('analytics_provider_error', 'The Web Analytics site check failed unexpectedly.'))),
       timeout,
     ]);
   } finally {

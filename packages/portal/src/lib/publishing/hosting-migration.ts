@@ -40,6 +40,7 @@
 // migration without one and a migration stranded that way recovers on its
 // next read. There is no sweep over migrations.
 
+import { fallBack, ignoreError, logSkipped } from '../runtime/error-log';
 import { RENEWED_LEASE_MS, renewWhileRunning } from '../runtime/lease-renewal';
 import { createHash, randomUUID } from 'node:crypto';
 import { paths, type Site, type SiteApps } from '@typeroll/shared';
@@ -217,7 +218,7 @@ const defaultRuntime: HostingMigrationRuntime = {
     const task = await getStore().getDoc<{ status?: string }>(`organizations/${org}/build_tasks/${key}`);
     if (task?.status !== 'completed') return null;
     try { return (await completedBuild(org, key))?.direct ?? null; }
-    catch { return null; }
+    catch (error) { logSkipped('hosting-migration/liveReceipt/completedBuild', error); return null; }
   },
   storage: (org, work) => buildStorage(org, storage => work(storage)),
   verifyStatic: (org, path, key, origin) => verifyStaticBatch(org, path, key, origin),
@@ -305,7 +306,7 @@ async function withLease<T>(org: string, site: string, id: string, work: (record
   finally {
     await stopRenewing();
     await store.compareAndUpdateDoc<HostingMigration>(path, value => value.lease_id === lease, { lease_id: null, lease_until: 0 });
-    await syncMarker(await store.getDoc<HostingMigration>(path)).catch(() => {});
+    await syncMarker(await store.getDoc<HostingMigration>(path)).catch(ignoreError('hosting-migration/withLease/syncMarker'));
   }
 }
 
@@ -361,7 +362,7 @@ async function zoneSharers(org: string, site: string, zone: string, mediaHost: s
   for (const group of [organization, ...groups]) if (inZone(group.sites_domain, zone)) items.push({ code: 'zone_shared_with_other_sites', message: `${zone} also holds the sites domain ${group.sites_domain} of Hosting Group ${group.name ?? group.id}, so it cannot move with one site. Use the DNS switch mode.` });
   for (const other of await store.listDocs<Site & { id: string }>(paths.sites(org))) {
     if (other.id === site) continue;
-    const config = await store.getDoc<DomainConfiguration>(siteDomainConfigPath(org, other.id)).catch(() => null);
+    const config = await store.getDoc<DomainConfiguration>(siteDomainConfigPath(org, other.id)).catch(fallBack('hosting-migration/zoneSharers/getDoc', null));
     const hosts = [config?.active?.website_host, config?.active?.media_host, ...(config?.active?.redirect_hosts ?? []), config?.desired?.website_host];
     if (hosts.some(host => inZone(host, zone))) items.push({ code: 'zone_shared_with_other_sites', message: `${zone} also serves the site ${other.name ?? other.id}, so it cannot move with this site. Use the DNS switch mode.` });
   }
@@ -448,7 +449,7 @@ export async function checkHostingMigration(org: string, siteId: string, input: 
   const hosts = website ? [website, ...(config.active?.redirect_hosts ?? [])] : [];
   const hits = new Map<string, ZoneHit>();
   for (const host of hosts) {
-    const hit = await locateZone(org, host, ['default', sourceGroup, group.id]).catch(() => null);
+    const hit = await locateZone(org, host, ['default', sourceGroup, group.id]).catch(fallBack('hosting-migration/checkHostingMigration/locateZone', null));
     if (hit) hits.set(host, hit); else block('domain_zone_required', `${host} is not in a zone of a connected Cloudflare account. A guided migration needs its zone in Cloudflare.`);
   }
   const websiteHit = website ? hits.get(website) : undefined;
@@ -467,7 +468,7 @@ export async function checkHostingMigration(org: string, siteId: string, input: 
     if ([...hits.values()].some(hit => hit.zone.id !== websiteHit.zone.id)) block('hosts_in_several_zones', 'The website and redirect hosts are in several zones. Move such a site with mode dns_switch.');
     if (targetAccount) {
       const targetProvider = await runtime.cloudflare(org, group.id);
-      const existing = await findZone(targetProvider, targetAccount, websiteHit.zone.name).catch(() => null);
+      const existing = await findZone(targetProvider, targetAccount, websiteHit.zone.name).catch(fallBack('hosting-migration/checkHostingMigration/findZone', null));
       if (existing?.name === websiteHit.zone.name && existing.status === 'active') block('target_zone_already_active', `${websiteHit.zone.name} is already active in the target account. Use mode dns_switch.`);
     }
     for (const item of await zoneSharers(org, siteId, websiteHit.zone.name, config.active?.media_host ?? null)) block(item.code, item.message);
@@ -612,7 +613,7 @@ async function startMigration(org: string, siteId: string, input: Record<string,
   if (!await store.compareAndUpdateDoc<Site>(paths.site(org, siteId), site => !isOpenMigration(site.hosting_migration) && (site.hosting_group_id ?? 'default') === record.source.hosting_group_id
       && !(site as { transfer?: unknown }).transfer && !site.publishing_migration,
     { hosting_migration: { id, state: 'copying', updated_at: now } })) {
-    await runtime.storage(org, storage => storage.remove([record.receipt_key])).catch(() => {});
+    await runtime.storage(org, storage => storage.remove([record.receipt_key])).catch(ignoreError('hosting-migration/startMigration/storage'));
     throw new ConnectionError('The site changed or another hosting migration started. Read the status again.', 409, 'hosting_migration_in_progress');
   }
   // Checked again with the marker set: a publication or domain change that began
@@ -623,7 +624,7 @@ async function startMigration(org: string, siteId: string, input: Record<string,
       ? { code: 'publication_in_progress', message: 'A publication started while the migration started. Wait until it finishes, then check again.' } : null;
   if (raced) {
     await store.compareAndUpdateDoc<Site>(paths.site(org, siteId), site => site.hosting_migration?.id === id, { hosting_migration: previousMarker });
-    await runtime.storage(org, storage => storage.remove([record.receipt_key])).catch(() => {});
+    await runtime.storage(org, storage => storage.remove([record.receipt_key])).catch(ignoreError('hosting-migration/startMigration/storage'));
     throw new ConnectionError(raced.message, 409, raced.code);
   }
   await store.setDoc(hostingMigrationPath(org, siteId, id), record as unknown as Record<string, unknown>);
@@ -654,7 +655,7 @@ async function ensureTargetProject(record: HostingMigration): Promise<boolean> {
   }
   if (found.name !== project || found.production_branch !== 'main' || found.source) throw new ConnectionError(`The Pages project ${project} in the target account is not the static project Typeroll expects. Remove it in Cloudflare, then retry.`, 409, 'target_project_conflict');
   if (found.subdomain && normal(found.subdomain) !== pagesDev(project)) {
-    if (created) await client(root, { method: 'DELETE', missing: true }).catch(() => {});
+    if (created) await client(root, { method: 'DELETE', missing: true }).catch(ignoreError('hosting-migration/ensureTargetProject/client'));
     throw new ConnectionError(`Cloudflare gave the new project the address ${found.subdomain} instead of ${pagesDev(project)}. Typeroll removed it; retry later or contact support.`, 409, 'target_project_name_unavailable');
   }
   return created || record.target.project_created;
@@ -696,7 +697,7 @@ export async function hostingMigrationAction(org: string, siteId: string, input:
     });
   } catch (error) {
     // A refused action may have saved a step before it stopped; whatever state it left gets its run.
-    await readHostingMigration(org, siteId, marker.id).then(ensureRun).catch(() => {});
+    await readHostingMigration(org, siteId, marker.id).then(ensureRun).catch(ignoreError('hosting-migration/hostingMigrationAction/then'));
     throw error;
   }
   // Every action hands work to the scheduler the same way: approve (switching →
@@ -709,7 +710,7 @@ export async function hostingMigrationAction(org: string, siteId: string, input:
 async function resumeStoppedPublication(org: string, siteId: string) {
   const jobs = await getStore().listDocs<any>(paths.deploys(org, siteId));
   const latest = jobs.filter(job => job.version_id === 'main' && !job.dry_run).sort((a, b) => String(b.started_at ?? '').localeCompare(String(a.started_at ?? '')))[0];
-  if (latest) await resumeStoppedPreviousHostVerification(org, siteId, { ...latest, id: latest.id }).catch(() => false);
+  if (latest) await resumeStoppedPreviousHostVerification(org, siteId, { ...latest, id: latest.id }).catch(fallBack('hosting-migration/resumeStoppedPublication/resumeStoppedPreviousHostVerification', false));
 }
 
 function requireState(record: HostingMigration, states: HostingMigrationState[], action: string) {
@@ -726,7 +727,7 @@ async function createZone(record: HostingMigration) {
     // A refusal is recorded on the migration, so its status says what to do next.
     if (error instanceof ConnectionError && error.code) {
       const retryAfter = typeof error.details?.retry_after_seconds === 'number' ? error.details.retry_after_seconds : null;
-      await save(record, { zone: { ...record.zone, create_refusal: { code: error.code, message: error.message, at: nowIso(), retry_after_seconds: retryAfter } } }, `create_zone refused (${error.code}): ${error.message}`).catch(() => {});
+      await save(record, { zone: { ...record.zone, create_refusal: { code: error.code, message: error.message, at: nowIso(), retry_after_seconds: retryAfter } } }, `create_zone refused (${error.code}): ${error.message}`).catch(ignoreError('hosting-migration/createZone/save'));
     }
     throw error;
   }
@@ -937,9 +938,9 @@ async function step(record: HostingMigration, opts: { manual?: boolean } = {}): 
     if (['copying', 'preparing'].includes(record.state)) return save(record, { state: 'failed', error: stopped });
     if (record.state === 'switching' && record.mode === 'dns_switch' && !record.hosts.some(host => host.switched_at)) {
       // Only when the record demonstrably does not point at the new project did nothing change for visitors.
-      const switched = await websitePointsAtTarget(record).catch(() => null);
+      const switched = await websitePointsAtTarget(record).catch(fallBack('hosting-migration/step/websitePointsAtTarget', null));
       if (switched === false) {
-        const detached = await detachTargetDomain(record).catch(() => record);
+        const detached = await detachTargetDomain(record).catch(fallBack('hosting-migration/step/detachTargetDomain', record));
         return save(detached, { state: 'ready', step: null, approval: null, error: stopped }, 'The switch was refused; nothing changed for visitors.');
       }
       const hosts = switched ? record.hosts.map(host => host.role === 'website' ? { ...host, switched_at: host.switched_at ?? nowIso() } : host) : record.hosts;
@@ -1065,10 +1066,10 @@ async function registrarCheck(record: HostingMigration, target: ProviderClient):
   const zone = record.zone!;
   if (zone.registrar?.registrar !== 'cloudflare') return null;
   const expected = zone.target_name_servers;
-  let read = await readRegistrar(target, record.target.account_id, zone.name).catch(() => null);
+  let read = await readRegistrar(target, record.target.account_id, zone.name).catch(fallBack('hosting-migration/registrarCheck/readRegistrar', null));
   let account: RegistrarCheck['account'] = read?.registrar === 'cloudflare' ? 'target' : null;
   if (!account) {
-    read = await readRegistrar(await runtime.cloudflare(record.org_id, zone.source_group_id), zone.source_account_id, zone.name).catch(() => null);
+    read = await readRegistrar(await runtime.cloudflare(record.org_id, zone.source_group_id), zone.source_account_id, zone.name).catch(fallBack('hosting-migration/registrarCheck/readRegistrar', null));
     account = read?.registrar === 'cloudflare' ? 'source' : null;
   }
   if (!account || !read?.name_servers) return { account, name_servers: null, matches_target: null, message: `Typeroll could not read the Cloudflare Registrar registration of ${zone.name} in either account (the connections need Registrar read access), so it cannot confirm the nameservers there.` };
@@ -1146,7 +1147,7 @@ export async function whoServes(record: HostingMigration, opts: { requireNewDoma
   const pages = await observePagesDomain(target, { accountId: record.target.account_id, project: record.target.project, host: website, now: runtime.now(),
     lastRetryAt: websiteHost?.pages_domain?.retried_at ?? null, dnsPointsAtProject: () => hostPointsAtProject({ host: website, project: record.target.project, zone: dnsZone }) });
   items.push({ id: `pages_domain:${website}`, required: opts.requireNewDomain !== false, ok: pages.status === 'active', message: pages.status === 'active' ? `${website} is an active custom domain of ${record.target.project}.` : `The custom domain ${website} of ${record.target.project} is ${pages.status ?? 'unknown'}${pages.error_message ? ` (${pages.error_message})` : ''}.` });
-  const points = await hostPointsAtProject({ host: website, project: record.target.project, zone: dnsZone }).catch(() => null);
+  const points = await hostPointsAtProject({ host: website, project: record.target.project, zone: dnsZone }).catch(fallBack('hosting-migration/whoServes/hostPointsAtProject', null));
   items.push({ id: `dns:${website}`, required: true, ok: points === true, message: points ? `DNS sends ${website} to ${pagesDev(record.target.project)}.` : `DNS does not (yet) send ${website} to ${pagesDev(record.target.project)}.` });
   const served = await observeWebsiteHost(website, publication, runtime.servingFetch);
   items.push({ id: `serving:${website}`, required: true, ok: served.status === 'serving', message: served.status === 'serving' ? `${website} serves publication ${publication}.` : `${website} answered ${served.http_status ?? 'nothing'}${served.publication ? ` with publication ${served.publication}` : ''}.` });
@@ -1155,7 +1156,7 @@ export async function whoServes(record: HostingMigration, opts: { requireNewDoma
     items.push({ id: `redirect:${host}`, required: true, ok: observed.status === 'serving', message: observed.status === 'serving' ? `${host} redirects to ${website}.` : `${host} does not redirect to ${website} (HTTP ${observed.http_status ?? 'none'}).` });
   }
   if (record.mode === 'zone_moves') {
-    const zone = await findZone(target, record.target.account_id, record.zone!.name).catch(() => null);
+    const zone = await findZone(target, record.target.account_id, record.zone!.name).catch(fallBack('hosting-migration/whoServes/findZone', null));
     const ns = await runtime.nameServers(record.zone!.name);
     items.push({ id: 'zone_active', required: true, ok: zone?.id === record.zone!.target_zone_id && zone.status === 'active', message: `${record.zone!.name} is ${zone?.status ?? 'unknown'} in the target account.` });
     items.push({ id: 'nameservers', required: true, ok: sameNameServers(ns, zone?.name_servers ?? record.zone!.target_name_servers), message: `Public nameservers: ${ns?.join(', ') ?? 'unreadable'}.` });
@@ -1166,7 +1167,7 @@ export async function whoServes(record: HostingMigration, opts: { requireNewDoma
     items.push({ id: `old_project:${website}`, required: false, ok: true, message: old
       ? `The old project still lists ${website} (${old.status ?? 'unknown'}). Both projects serve the same bytes, so traffic cannot tell them apart; the new project's active custom domain and DNS decide. Cleanup detaches the old one first and proves serving again by traffic.`
       : `The old project no longer lists ${website}, so the traffic check shows the new project serving.` });
-  } catch { items.push({ id: `old_project:${website}`, required: false, ok: true, message: 'The old project could not be read; this is evidence only.' }); }
+  } catch (error) { logSkipped('hosting-migration/whoServes/cloudflare', error); items.push({ id: `old_project:${website}`, required: false, ok: true, message: 'The old project could not be read; this is evidence only.' }); }
   return { ok: items.every(item => !item.required || item.ok), items, pages };
 }
 
@@ -1200,7 +1201,7 @@ async function restoreAfterTimeout(record: HostingMigration): Promise<HostingMig
   if (live?.publication_id !== record.source.publication_id || live?.deployment_id !== record.source.deployment_id) {
     return save(record, { state: 'attention', error: { code: 'hosting_migration_outdated', message: `The validation deadline passed, but the site's live publication is no longer the one this migration copied, so Typeroll did not restore the previous record of ${record.source.website_host} automatically. Check which project should serve it, then roll back or finish.` } });
   }
-  const proof = await whoServes(record).catch(() => null);
+  const proof = await whoServes(record).catch(fallBack('hosting-migration/restoreAfterTimeout/whoServes', null));
   const restored = await detachTargetDomain(await restoreDns(record));
   const website = restored.hosts.find(host => host.role === 'website');
   const items: ProofItem[] = [...(proof?.items ?? [])];
@@ -1210,7 +1211,7 @@ async function restoreAfterTimeout(record: HostingMigration): Promise<HostingMig
       const [source, dns] = await Promise.all([runtime.cloudflare(record.org_id, record.source.hosting_group_id), runtime.cloudflare(record.org_id, website.zone_group_id)]);
       oldDomain = await observePagesDomain(source, { accountId: record.source.account_id, project: record.source.project, host: website.host, now: runtime.now(),
         dnsPointsAtProject: () => hostPointsAtProject({ host: website.host, project: record.source.project, zone: { provider: dns, zoneId: website.zone_id } }) });
-    } catch { oldDomain = null; }
+    } catch (error) { logSkipped('hosting-migration/restoreAfterTimeout/all', error); oldDomain = null; }
     items.push({ id: `restored:${website.host}`, required: false, ok: oldDomain?.status === 'active', message: oldDomain?.status === 'active'
       ? `${website.host} points at ${pagesDev(record.source.project)} again, whose custom domain is active.`
       : `${website.host} points at ${pagesDev(record.source.project)} again; its custom domain there is ${oldDomain?.status ?? 'unreadable'}${oldDomain?.retry === 'requested' ? ' and Typeroll asked Cloudflare to validate it again' : ''}. Check that ${website.host} answers; otherwise retry its validation in Cloudflare → Pages → ${record.source.project} → Custom domains.` });
@@ -1305,7 +1306,7 @@ async function commit(record: HostingMigration): Promise<HostingMigration> {
     throw new ConnectionError('The site’s Hosting Group changed during the migration. Check the site, then retry.', 409, 'hosting_group_revision_conflict');
   }
   const config = await getSiteDomains(org, site);
-  await scheduleServingChecks(org, site, { publication_id: record.source.publication_id, website_host: record.source.website_host, job_id: config.published?.job_id ?? null }).catch(() => {});
+  await scheduleServingChecks(org, site, { publication_id: record.source.publication_id, website_host: record.source.website_host, job_id: config.published?.job_id ?? null }).catch(ignoreError('hosting-migration/commit/scheduleServingChecks'));
   return save(record, { state: 'live', committed_at: nowIso(), error: null }, `${record.source.website_host} is served by the new account; the site now uses Hosting Group ${record.target.hosting_group_id}.`);
 }
 
@@ -1333,7 +1334,7 @@ async function rollback(record: HostingMigration, input: Record<string, unknown>
   if (record.state === 'armed') {
     // Withdrawing is harmless only while the old account still serves the zone.
     const [ns, targetZone] = await Promise.all([runtime.nameServers(record.zone!.name),
-      findZone(await runtime.cloudflare(org, record.target.hosting_group_id), record.target.account_id, record.zone!.name).catch(() => null)]);
+      findZone(await runtime.cloudflare(org, record.target.hosting_group_id), record.target.account_id, record.zone!.name).catch(fallBack('hosting-migration/rollback/findZone', null))]);
     if (!ns) throw new ConnectionError(`Typeroll could not read the public nameservers of ${record.zone!.name}, so it cannot tell whether the new zone already serves. Try again in a moment.`, 503, 'nameservers_unreadable');
     if (sameNameServers(ns, record.zone!.target_name_servers) || targetZone?.status === 'active') throw new ConnectionError(`${record.zone!.name} already uses the new account's nameservers, so withdrawing would leave it without a project. Let the move finish, or set the nameservers back to ${record.zone!.source_name_servers.join(', ')} first.`, 409, 'zone_move_back_required');
     const detached = await detachTargetDomain(record);
@@ -1342,7 +1343,7 @@ async function rollback(record: HostingMigration, input: Record<string, unknown>
   requireConfirmation(input, 'Rolling back the hosting migration');
   if (record.mode === 'zone_moves') {
     const ns = await runtime.nameServers(record.zone!.name);
-    const old = await findZone(await runtime.cloudflare(org, record.zone!.source_group_id), record.zone!.source_account_id, record.zone!.name).catch(() => null);
+    const old = await findZone(await runtime.cloudflare(org, record.zone!.source_group_id), record.zone!.source_account_id, record.zone!.name).catch(fallBack('hosting-migration/rollback/findZone', null));
     if (sameNameServers(ns, record.zone!.target_name_servers) || !sameNameServers(ns, record.zone!.source_name_servers) || old?.id !== record.zone!.source_zone_id || old.status !== 'active') {
       const error = { code: 'zone_move_back_required', message: `Rolling back needs ${record.zone!.name} served by the old account again: at the registrar, set its nameservers back to ${record.zone!.source_name_servers.join(', ')}, wait until public DNS shows them (now: ${ns?.join(', ') ?? 'unreadable'}) and the zone is active in the old account again (now: ${old?.status ?? 'not found'}; Cloudflare → the zone → Overview → Re-check nameservers), then roll back again. Cloudflare keeps a moved zone only for a limited time.` };
       await save(record, { state: 'attention', error });
@@ -1364,7 +1365,7 @@ async function rollback(record: HostingMigration, input: Record<string, unknown>
       await store.compareAndUpdateDoc<Site>(paths.site(org, site), value => value.hosting_migration?.id === record.id,
         { hosting_group_id: record.journal.previous_site.hosting_group_id ?? 'default', hosting_project: record.journal.previous_site.hosting_project ?? null });
       const config = await getSiteDomains(org, site);
-      await scheduleServingChecks(org, site, { publication_id: record.source.publication_id, website_host: record.source.website_host, job_id: config.published?.job_id ?? null }).catch(() => {});
+      await scheduleServingChecks(org, site, { publication_id: record.source.publication_id, website_host: record.source.website_host, job_id: config.published?.job_id ?? null }).catch(ignoreError('hosting-migration/rollback/scheduleServingChecks'));
     }
   } finally { await release?.(); }
   // The new project gives the host up again, so only the old project lists it.
@@ -1424,7 +1425,7 @@ async function cleanupStep(record: HostingMigration): Promise<HostingMigration> 
       leftovers.push(`The old Pages project ${record.source.project} was not created by Typeroll for this site, so it was left in the old account. Delete it in Cloudflare when you no longer need it.`);
       return save(record, { leftovers, cleanup: { ...cleanup, step: 'storage' } });
     }
-    const group = await getHostingGroup(record.org_id, record.source.hosting_group_id).catch(() => null);
+    const group = await getHostingGroup(record.org_id, record.source.hosting_group_id).catch(fallBack('hosting-migration/cleanupStep/getHostingGroup', null));
     const label = generatedCloudflareNames(record.org_id, record.site_id).site_label!;
     const labels = [publicationAddressLabel(label, 'main'), publicationAddressLabel(label, 'preview')];
     const old: SitePagesProject = { account_id: record.source.account_id, project: record.source.project, hosting_group_id: record.source.hosting_group_id, dns_mode: 'automatic',
@@ -1501,7 +1502,7 @@ async function assertTargetUnused(record: HostingMigration) {
   if (site.hosting_group_id === target.hosting_group_id || (site.hosting_project?.account_id === target.account_id && site.hosting_project?.project === target.project)) uses.push(`the site is assigned to it (Hosting Group ${target.hosting_group_id})`);
   if (live && ((live.account_id === target.account_id && live.project === target.project) || (target.deployment_id && live.deployment_id === target.deployment_id))) uses.push('the site\'s live publication is its deployment');
   let points: boolean | null;
-  try { points = await websitePointsAtTarget(record); } catch { points = null; }
+  try { points = await websitePointsAtTarget(record); } catch (error) { logSkipped('hosting-migration/assertTargetUnused/websitePointsAtTarget', error); points = null; }
   if (points !== false) uses.push(points ? `${record.source.website_host} points at it` : `Typeroll could not read the DNS record of ${record.source.website_host}`);
   if (!uses.length) return;
   const rollback = ['armed', 'switching', 'validating', 'live', 'attention'].includes(record.state);
@@ -1541,7 +1542,7 @@ async function cancel(record: HostingMigration): Promise<HostingMigration> {
   } catch (error) {
     leftovers.push(`The new Pages project ${record.target.project} could not be removed (${failure(error, 'cancel').message}). Delete it in the target account.`);
   }
-  const removed = await runtime.storage(record.org_id, storage => storage.remove([record.receipt_key])).catch(() => ({ failed: [{ key: record.receipt_key, reason: 'unavailable' }] }));
+  const removed = await runtime.storage(record.org_id, storage => storage.remove([record.receipt_key])).catch(fallBack('hosting-migration/cancel/storage', { failed: [{ key: record.receipt_key, reason: 'unavailable' }] }));
   if (removed.failed.length) leftovers.push(`The stored receipt copy ${record.receipt_key} could not be deleted; it is private and harmless.`);
   if (record.zone?.target_zone_id) leftovers.push(`${record.zone.name} stays pending in the target account${record.zone.applied ? ' with the copied records' : ''}. Delete it there if you do not need it; it serves nothing.`);
   return save(record, { state: 'cancelled', leftovers, step: null, target: { ...record.target, domain_attached: false } }, 'Cancelled; the live site never changed.');

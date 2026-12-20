@@ -1,3 +1,4 @@
+import { fallBack, ignoreError, logSkipped } from '../runtime/error-log';
 import { claimWarmVerification } from './warm-verification';
 import { preparationStillRunning } from '../media/preparation';
 import { paths, type DeployJob, type BuildRunner } from '@typeroll/shared';
@@ -439,7 +440,7 @@ export async function runnerRequest(request: Request, org: string, action: strin
         ...(preparedParts ? { prepared_parts: { key, lease: partsLease, refs: preparedParts } } : {}) };
       try {
         await saveCachePointer<PreparedPartsPointer>(assetCachePath(task.identity), pointer);
-      } catch { /* The completed artifact remains valid without an optional cache pointer. */ }
+      } catch (error) { logSkipped('runner-http/runnerRequest/saveCachePointer', error); /* The completed artifact remains valid without an optional cache pointer. */ }
     }
     if (metadata.kind === 'publication' && typeof input.render_cache_sha256 === 'string' && /^[a-f0-9]{64}$/.test(input.render_cache_sha256)) {
       // Publish only a completed attempt, scoped to its organization/site/version.
@@ -452,7 +453,7 @@ export async function runnerRequest(request: Request, org: string, action: strin
         await saveRenderCache(renderCachePath(task.identity), pointer);
       } catch {
         const report = renderReport(input.render_report);
-        if (report?.cache) await store.updateDoc(`${buildTasksPath(org)}/${key}`, { render_report: { ...report, cache: { ...report.cache, storage: 'pointer_failed' } } }).catch(() => {});
+        if (report?.cache) await store.updateDoc(`${buildTasksPath(org)}/${key}`, { render_report: { ...report, cache: { ...report.cache, storage: 'pointer_failed' } } }).catch(ignoreError('runner-http/runnerRequest/updateDoc'));
         console.warn('[render-cache] optional baseline pointer could not be saved');
       }
     }
@@ -542,14 +543,14 @@ async function claimedStep(org: string, engine: EngineConfiguration, claim: Buil
           else {
             if (!checkpoint) { renderCache = { url: await storage.grant(renderCacheObject(renderCachePath(claim.identity), cached)), sha256: cached.sha256 }; renderCacheState = 'available'; }
             // How fast the build that saved this baseline rendered: the next render plan starts from it.
-            const previous = await store.getDoc<BuildTask>(`${buildTasksPath(org)}/${cached.key}`).catch(() => null);
+            const previous = await store.getDoc<BuildTask>(`${buildTasksPath(org)}/${cached.key}`).catch(fallBack('runner-http/claimedStep/getDoc', null));
             if (previous?.identity?.site_id === claim.identity.site_id) renderRate = measuredRenderRate(previous.build_report, previous.render_report) ?? undefined;
           }
         }
         if (checkpoint && /^[a-f0-9]{64}$/.test(checkpoint.sha256) && /^[a-f0-9-]{36}$/.test(checkpoint.lease)) {
           renderCache = { url: await storage.grant(renderCheckpointObject(org, claim.key, checkpoint)), sha256: checkpoint.sha256 }; renderCacheState = 'available';
         }
-      } catch { renderCacheState = 'grant_failed'; }
+      } catch (error) { logSkipped('runner-http/claimedStep/getDoc', error); renderCacheState = 'grant_failed'; }
     }
     // After a render ran out of time (renderTimeoutRetry): every engine with checkpoints renders a portion, planned with at least the
     // rate floor, so the portion is about half of what the failed run planned. Older executors read only ms_per_page and mode.
@@ -573,7 +574,7 @@ async function claimedStep(org: string, engine: EngineConfiguration, claim: Buil
               parts.refs.every(ref => /^[a-f0-9]{64}$/.test(ref?.sha256 ?? '')))
             assetCache.prepared_parts = await Promise.all(parts.refs.map(async ref => ({ sha256: ref.sha256, url: await storage.grant(preparedPartKey(org, cached.key, parts.lease, ref.sha256)) })));
         }
-      } catch { /* Expired or unavailable receipts fall back to ordinary downloads. */ }
+      } catch (error) { logSkipped('runner-http/claimedStep/getDoc', error); /* Expired or unavailable receipts fall back to ordinary downloads. */ }
     }
     const dependencyScope = installScope ?? metadata.dependency_cache_scope;
     if (!agent && metadata.kind === 'publication' && input.dependency_cache === true && /^[a-f0-9]{64}$/.test(dependencyScope ?? '')) {
@@ -582,7 +583,7 @@ async function claimedStep(org: string, engine: EngineConfiguration, claim: Buil
         if (cached?.account === storage.account && cached.scope === dependencyScope && /^[a-f0-9]{64}$/.test(cached.key) &&
             /^[a-f0-9]{64}$/.test(cached.sha256) && /^[a-f0-9-]{36}$/.test(cached.lease))
           dependencyCache = { scope: cached.scope, sha256: cached.sha256, url: await storage.grant(`builds/${org}/tasks/${cached.key}/${cached.lease}/dependencies.bin`) };
-      } catch { /* Optional; npm ci is the authoritative fallback. */ }
+      } catch (error) { logSkipped('runner-http/claimedStep/getDoc', error); /* Optional; npm ci is the authoritative fallback. */ }
     }
     // The source can be tens of megabytes; opening it here exhausted the memory of the
     // process that answers claims. Steps queued before the format was stored keep full grants.

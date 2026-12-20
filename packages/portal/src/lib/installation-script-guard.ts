@@ -19,6 +19,7 @@
 // Extension's own bundled component scripts (lib/extensions/assets.ts) are
 // part of its reviewed package and are not affected.
 
+import { fallBack } from './runtime/error-log';
 import { buildCoreBlockRegistry, type BlockType } from '@typeroll/shared';
 import { vstore } from './version-store';
 import { readWorkingCopy } from './working-copy';
@@ -136,7 +137,7 @@ async function currentTargets(ctx: Ctx, rest: string, body: unknown): Promise<un
   }
   if (collection === 'block-templates' && first) {
     const { readBlockTemplate } = await import('./block-templates-store');
-    return [await readBlockTemplate(ctx, first).catch(() => null)];
+    return [await readBlockTemplate(ctx, first).catch(fallBack('installation-script-guard/currentTargets/readBlockTemplate', null))];
   }
   if (collection === 'content-types' && first) return [await vstore.contentType(ctx.orgId, ctx.siteId, ctx.versionId, first)];
   if (collection === 'block-types' && first) return [await vstore.blockType(ctx.orgId, ctx.siteId, ctx.versionId, first)];

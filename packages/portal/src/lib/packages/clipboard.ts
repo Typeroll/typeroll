@@ -25,6 +25,7 @@
 // the target. Creating the styles, block types and global blocks a paste
 // needs takes write permission, as the styles and block type routes do.
 
+import { fallBack, logSkipped } from '../runtime/error-log';
 import { createHash } from 'node:crypto';
 import {
   BLOCK_CLIPBOARD_MAX_BLOCKS, BLOCK_CLIPBOARD_MAX_BYTES, BlockClipboardError, buildBlockClipboard, buildCoreBlockRegistry, blockClipboardCount,
@@ -233,7 +234,7 @@ async function otherSitePackage(ctx: PasteCtx, clipboard: BlockClipboard, source
       // The site with this id that the person reaches must be the one copied from.
       if (result && siteId === clipboard.source.site_id && clipboard.source.site_key && siteKey(result.orgId, siteId) !== clipboard.source.site_key) return null;
       return result;
-    }).catch(() => null));
+    }).catch(fallBack('clipboard/readable/then', null)));
     return access.get(siteId)!;
   };
   const library = await getStore().listDocs<Media>(paths.media(ctx.orgId, ctx.siteId));
@@ -268,7 +269,7 @@ async function otherSitePackage(ctx: PasteCtx, clipboard: BlockClipboard, source
       continue;
     }
     let bytes: Uint8Array;
-    try { bytes = await io.read(owner.orgId, entry.site_id, record); } catch { unreadable(record.filename ?? entry.media_id); continue; }
+    try { bytes = await io.read(owner.orgId, entry.site_id, record); } catch (error) { logSkipped('clipboard/otherSitePackage/read', error); unreadable(record.filename ?? entry.media_id); continue; }
     const sha = sha256Hex(bytes);
     const id = `m-${sha.slice(0, 20)}`;
     if (!media.has(id)) {

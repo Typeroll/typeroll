@@ -1,3 +1,4 @@
+import { logSkipped } from '../runtime/error-log';
 import { randomUUID } from 'node:crypto';
 import { paths, type DeployJob } from '@typeroll/shared';
 import { getStore } from '../datastore';
@@ -88,7 +89,7 @@ export async function cancelGithubTask(org: string, key: string) {
     const client = await githubBuildClient(config);
     const run = await readGithubDispatch(client, config, input);
     if (run && run.status !== 'completed') await client(`${githubBuildRoot(config)}/actions/runs/${run.id}/cancel`, { method: 'POST' });
-  } catch { /* The revoked attempt cannot publish, even when GitHub cancellation is unavailable. */ }
+  } catch (error) { logSkipped('activity/cancelGithubTask/githubBuildClient', error); /* The revoked attempt cannot publish, even when GitHub cancellation is unavailable. */ }
 }
 
 /** Planned media windows, planned render continuations and retried runs that make up a build task's `attempt`. */

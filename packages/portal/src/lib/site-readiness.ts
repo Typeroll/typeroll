@@ -3,6 +3,7 @@
 // Every item is a warning or a suggestion with a one-line fix and a guide
 // link. Nothing here blocks a publication or changes content.
 
+import { fallBack, logSkipped } from './runtime/error-log';
 import {
   DEFAULT_CONTENT_TYPE, checkJsonLd, findMenu, lintSiteCss, locationConflicts, paths, resolveContentPage,
   type Block, type BlockType, type ContentType, type CssLintFinding, type Media, type Menu, type MenuItem, type Page,
@@ -527,9 +528,9 @@ export async function readSiteReadiness(args: {
     store.listDocs<Media>(paths.media(orgId, siteId)),
     store.getDoc<SiteApps>(paths.apps(orgId, siteId)),
     checkInternalLinks({ store, orgId, siteId, versionId, site: args.site, includeLinks: true, fragments: false }),
-    args.readZone().catch(() => ({ status: 'unavailable', host: args.site.domain ?? '' }) as ZoneAiPolicyRead),
+    args.readZone().catch(fallBack('site-readiness/readSiteReadiness/readZone', ({ status: 'unavailable', host: args.site.domain ?? '' }) as ZoneAiPolicyRead)),
     args.readAnalyticsSite
-      ? args.readAnalyticsSite().catch((): AnalyticsSiteCheck => ({ status: 'unknown', code: 'analytics_provider_error',
+      ? args.readAnalyticsSite().catch(fallBack<AnalyticsSiteCheck>('site-readiness/readSiteReadiness/readAnalyticsSite', { status: 'unknown', code: 'analytics_provider_error',
         message: 'The Web Analytics site check failed unexpectedly.', next_step: 'Run the report again.' }))
       : Promise.resolve(undefined),
   ]);
@@ -548,7 +549,7 @@ async function lastPublicationCompression(store: ReadWriteStore, orgId: string, 
     const jobId = target?.last_publication?.snapshot_job_id;
     if (!jobId) return null;
     return (await store.getDoc<DeployJob>(paths.deploy(orgId, siteId, jobId)))?.transport_compression ?? null;
-  } catch { return null; }
+  } catch (error) { logSkipped('site-readiness/lastPublicationCompression/getDoc', error); return null; }
 }
 
 /** What to do when Cloudflare refused or did not answer Typeroll's Configuration Rule change. */

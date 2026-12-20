@@ -1,3 +1,4 @@
+import { logSkipped } from '../runtime/error-log';
 // Signed site transfer hook events.
 //
 // A deployment's hook service (the portal's SITE_TRANSFER_HOOK binding) is
@@ -190,7 +191,8 @@ export async function verifySiteTransferHookEvent(
   try {
     const key = await crypto.subtle.importKey('jwk', { kty: 'OKP', crv: 'Ed25519', x: jwk!.x }, { name: 'Ed25519' }, false, ['verify']);
     valid = await crypto.subtle.verify({ name: 'Ed25519' }, key, Buffer.from(parts[2], 'base64url'), encoder.encode(`${parts[0]}.${parts[1]}`));
-  } catch {
+  } catch (error) {
+    logSkipped('hook-signature/verifySiteTransferHookEvent/importKey', error);
     // A malformed listed key verifies nothing.
     valid = false;
   }

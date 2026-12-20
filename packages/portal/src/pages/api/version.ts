@@ -1,3 +1,4 @@
+import { fallBack } from '../../lib/runtime/error-log';
 import type { APIRoute } from 'astro';
 import { releaseManifest } from '../../lib/release';
 import { siteTransferHookSigningPublicKey } from '../../lib/site-transfer/hook-signature';
@@ -14,7 +15,7 @@ import { signInMode } from '../../lib/identity/portal-auth';
  * provider without sign-in through it, otherwise `standard`.
  */
 export const GET: APIRoute = async () => {
-  const signingKey = await siteTransferHookSigningPublicKey().catch(() => 'invalid' as const);
+  const signingKey = await siteTransferHookSigningPublicKey().catch(fallBack('version/GET/siteTransferHookSigningPublicKey', 'invalid' as const));
   const mode = signInMode();
   const signIn = mode.kind === 'provider_only'
     ? { mode: 'provider_only', provider_id: mode.providerId, provider_name: mode.name }

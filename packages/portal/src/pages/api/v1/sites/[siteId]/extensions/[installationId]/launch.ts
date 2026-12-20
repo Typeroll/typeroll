@@ -16,6 +16,7 @@ import { apiError, apiResponse, requireApiKey } from '../../../../../../../lib/a
 import { getStore } from '../../../../../../../lib/datastore';
 import { ExtensionAuthError, extensionIssuer, issueExtensionLaunchGrant } from '../../../../../../../lib/extensions/auth';
 import { resolveExtensionVersion } from '../../../../../../../lib/extensions/resolution';
+import { logError } from '../../../../../../../lib/runtime/error-log';
 
 export const POST: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -53,6 +54,7 @@ export const POST: APIRoute = async ({ request, params }) => {
     return response;
   } catch (error) {
     if (error instanceof ExtensionAuthError) return apiError(error.message, error.status, ctx);
+    logError('request_error', error);
     return apiError('Failed to create launch grant', 500, ctx);
   }
 };

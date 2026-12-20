@@ -34,6 +34,7 @@
 // variants later without breaking parsers, and the all-hex body makes
 // leaked tokens trivially grep-able in logs.
 
+import { identifyRequest, logSkipped } from './runtime/error-log';
 import crypto from 'node:crypto';
 import { paths } from '@typeroll/shared';
 import { SITE_CAPABILITIES, type SiteApiKey, type SiteCapability } from '@typeroll/shared';
@@ -333,6 +334,7 @@ export async function verifyApiToken(token: string): Promise<VerifiedKey | null>
   if (!lookup) return null;
   if (lookup.revoked_at) return null;
   if (!constantTimeHexEquals(lookup.key_hash, hashSecret(parsed.secret))) return null;
+  identifyRequest({ key: parsed.prefix, ...(lookup.personal_user_id ? { user_id: lookup.personal_user_id } : {}) });
   if (lookup.personal_user_id) {
     // A connection has no fixed lifetime: it lasts until revoked, and the
     // checks below end it as soon as the person loses access.
@@ -383,7 +385,8 @@ export async function recordKeyUse(
       last_used_at: new Date().toISOString(),
       ...(ip ? { last_used_ip: ip } : {}),
     });
-  } catch {
+  } catch (error) {
+    logSkipped('api-keys/recordKeyUse/getStore', error);
     /* swallow */
   }
 }
@@ -483,7 +486,7 @@ async function recordPersonalUse(userId: string, prefix: string): Promise<void> 
   const now = Date.now();
   if (now - (personalUseWritten.get(prefix) ?? 0) < 5 * 60_000) return;
   personalUseWritten.set(prefix, now);
-  try { await getStore().updateDoc(`${personalConnectionsPath(userId)}/${prefix}`, { last_used_at: new Date(now).toISOString() }); } catch { /* telemetry only */ }
+  try { await getStore().updateDoc(`${personalConnectionsPath(userId)}/${prefix}`, { last_used_at: new Date(now).toISOString() }); } catch (error) { logSkipped('api-keys/recordPersonalUse/updateDoc', error); /* telemetry only */ }
 }
 
 export async function listPersonalConnections(userId: string) {

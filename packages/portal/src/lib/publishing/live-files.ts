@@ -27,6 +27,7 @@
 // The read-only rule for all media (public-media-cors.ts) stays first in the
 // policy and answers for every origin; these rules are kept beside it.
 
+import { fallBack, ignoreError, logSkipped } from '../runtime/error-log';
 import { createHash } from 'node:crypto';
 import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '../net/s3';
 import { MAIN_VERSION_ID, paths, usesCustomerPublishing, type Site, type SiteVersion } from '@typeroll/shared';
@@ -137,14 +138,14 @@ export async function publishLiveFile(orgId: string, siteId: string, name: strin
     console.warn(`[live-files] site ${siteId}: ${file}.json not written`, errorText(error));
     return { published: false, code: 'write_failed', reason: `The live file could not be written to the media bucket (${errorText(error)}). The saved content shows at the next publication; save again to retry.` };
   } finally { client.destroy(); }
-  await getStore().setDoc(liveStatePath(orgId, siteId, 'files'), { ...(await liveFiles(orgId, siteId)), [file]: new Date().toISOString() }).catch(() => {});
+  await getStore().setDoc(liveStatePath(orgId, siteId, 'files'), { ...(await liveFiles(orgId, siteId)), [file]: new Date().toISOString() }).catch(ignoreError('live-files/publishLiveFile/setDoc'));
   return { published: true, url: `${target.base_url}/${file}.json`, ...(warning ? { warning } : {}) };
 }
 
 /** Removes `<name>.json`; a missing file or unavailable storage is not an error. */
 export async function deleteLiveFile(orgId: string, siteId: string, name: string): Promise<{ deleted: boolean; reason?: string }> {
   const file = liveName(name);
-  const target = await liveFilesTarget(orgId, siteId).catch(() => null);
+  const target = await liveFilesTarget(orgId, siteId).catch(fallBack('live-files/deleteLiveFile/liveFilesTarget', null));
   if (!target?.available) return { deleted: false, reason: target ? target.message : 'The live file target could not be read.' };
   const client = r2Client(orgId, await getConnection(orgId, 'cloudflare'), target.bucket);
   if (!client) return { deleted: false, reason: MESSAGES.media_storage_not_ready };
@@ -154,7 +155,7 @@ export async function deleteLiveFile(orgId: string, siteId: string, name: string
     return { deleted: false, reason: `The live file could not be removed (${errorText(error)}).` };
   } finally { client.destroy(); }
   const { [file]: _removed, ...rest } = await liveFiles(orgId, siteId);
-  await getStore().setDoc(liveStatePath(orgId, siteId, 'files'), rest).catch(() => {});
+  await getStore().setDoc(liveStatePath(orgId, siteId, 'files'), rest).catch(ignoreError('live-files/deleteLiveFile/setDoc'));
   return { deleted: true };
 }
 
@@ -190,12 +191,12 @@ export async function publishLiveImage(orgId: string, siteId: string, name: stri
 /** Removes a live image; a missing file or unavailable storage is not an error. */
 export async function deleteLiveImage(orgId: string, siteId: string, name: string): Promise<boolean> {
   if (!IMAGE_NAME.test(name)) throw new Error('Invalid live image');
-  const target = await liveFilesTarget(orgId, siteId).catch(() => null);
+  const target = await liveFilesTarget(orgId, siteId).catch(fallBack('live-files/deleteLiveImage/liveFilesTarget', null));
   if (!target?.available) return false;
   const client = r2Client(orgId, await getConnection(orgId, 'cloudflare'), target.bucket);
   if (!client) return false;
   try { await client.send(new DeleteObjectCommand({ Bucket: target.bucket, Key: `${target.key_prefix}/images/${name}` }), { abortSignal: AbortSignal.timeout(15_000) }); return true; }
-  catch { return false; } finally { client.destroy(); }
+  catch (error) { logSkipped('live-files/deleteLiveImage/send', error); return false; } finally { client.destroy(); }
 }
 
 // ─── CORS ─────────────────────────────────────────────────────────────────

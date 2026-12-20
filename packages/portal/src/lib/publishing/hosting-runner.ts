@@ -1,3 +1,4 @@
+import { fallBack, logSkipped } from '../runtime/error-log';
 import { liveFormProtection, publicationFormProtection, type PublicationFormProtection } from '../forms/live-protection';
 import { freezeMediaPreparation } from '../../../../../scripts/fixtures/static-publication/media-preparation.mjs';
 import { freezeMediaRedirects } from './media-redirect-policy';
@@ -194,7 +195,7 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       const priorPublication = acquired.last_publication as HostedPublication | undefined;
       // Only the fields freezing reads are kept: a large site's previous pages are released before its new ones are projected.
       const prior = priorPublicationView(priorPublication?.snapshot_job_id
-        ? await readSnapshot({ ...args, jobId: priorPublication.snapshot_job_id }, priorPublication).catch(() => null) : null);
+        ? await readSnapshot({ ...args, jobId: priorPublication.snapshot_job_id }, priorPublication).catch(fallBack('hosting-runner/executeHostedPublication/readSnapshot', null)) : null);
       let resolved: Awaited<ReturnType<typeof resolvePublicationVersion>> | null = await resolvePublicationVersion(args.orgId, args.siteId, args.versionId);
       const publicRuntime = await publicationRuntime(args.orgId, args.siteId, args.versionId);
       // Indexing before launch is prevented by the hosting service (noindex on
@@ -509,5 +510,5 @@ async function storedArtifact(orgId: string, key: string): Promise<ArtifactFiles
   try {
     const result = await completedBuild(orgId, key);
     return result && !result.direct ? artifactFiles(result.files) : undefined;
-  } catch { return undefined; }
+  } catch (error) { logSkipped('hosting-runner/storedArtifact/completedBuild', error); return undefined; }
 }

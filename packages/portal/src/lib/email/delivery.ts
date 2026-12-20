@@ -1,3 +1,4 @@
+import { logError, logFailure } from '../runtime/error-log';
 import { createHash } from 'node:crypto';
 import { readOrganizationAccess } from '../organization-access';
 import { paths, type EmailConnector, type Site } from '@typeroll/shared';
@@ -164,12 +165,14 @@ export async function sendApplicationEmail(scope: MailScope,
     if (reserved) break;
   }
   if (!reserved) throw new DeliveryError('Mail reservation is busy; retry with the same idempotency_key', 409);
+  const mail = { org_id: scope.orgId, site_id: scope.siteId, delivery: id };
   const send = dependencies.send ?? sendViaConnector;
   for (let attempt = 1; attempt <= 3; attempt++) {
     await store.updateDoc(path, { attempts: attempt });
-    let result: SendResult;
+    let result: SendResult, threw = false;
     try { result = await send(connector, { from: '', to: input.to, subject: input.subject, text: linked ? linkedTextToPlain(input.text) : input.text, ...(linked ? { html: linkedTextToHtml(input.text) } : {}), ...(input.calendar?{calendar:input.calendar}:{}), deliveryId: id, ...(dependencies.forwarding ? { replyTo: dependencies.forwarding.replyTo, forwarded: true } : {}) }); }
-    catch { result = { ok: false, failure: 'unknown' }; }
+    catch (error) { logError('mail_send_failed', error, { ...mail, attempt }); threw = true; result = { ok: false, failure: 'unknown' }; }
+    if (!result.ok && !threw) logFailure('mail_send_failed', result.error ?? result.failure, { ...mail, attempt, failure: result.failure });
     if (!result.ok && result.failure === 'retryable_rejection' && attempt < 3) {
       await (dependencies.sleep ?? pause)(attempt * 250);
       continue;

@@ -15,6 +15,7 @@ import { personalToolAccess } from '../../../lib/personal-tool-access';
 import { issueSiteContext, verifySiteContext } from '../../../lib/mcp-site-context';
 import { resolveRequestedVersion } from '../../../lib/access';
 import { listAllowedSites } from '../../../lib/api-auth';
+import { logMcpErrors } from '../../../lib/mcp-error-log';
 import { portalFetch } from '../../../lib/runtime/loopback';
 
 export const prerender = false;
@@ -135,6 +136,7 @@ async function handle(request: Request): Promise<Response> {
     enableJsonResponse: true,
   });
   await server.connect(transport);
+  logMcpErrors(transport, context => personalUserId ? verifySiteContext(context, apiKey) : null);
   return transport.handleRequest(request);
 }
 

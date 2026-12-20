@@ -1,4 +1,5 @@
 ---
+import { fallBack, ignoreError } from '../../lib/runtime/error-log';
 import { accessDecisions } from '../../lib/access-provider';
 import AppLayout from '../../layouts/AppLayout.astro';
 import SiteDeletedNotice from '../../components/SiteDeletedNotice.astro';
@@ -21,7 +22,7 @@ const orgId = session.orgId ?? '';
 // provider answers while the Sites below are read. Only with an organization: without one the page may
 // still redirect, and the layout asks itself.
 const navigation = orgId ? pageNavigation(session.userId, { orgId, site: null }) : undefined;
-navigation?.catch(() => {});
+navigation?.catch(ignoreError('app/index/navigation'));
 // Independent reads, done together:
 // - Sites the person was invited to as a site member. A person without an
 //   organization sees only these (middleware lets them through).
@@ -65,7 +66,7 @@ const sharedSites = view === 'demos' ? [] : sharedIn.filter(({ site }) => !isDem
 async function addressLine(ownerOrgId: string, site: Site & { id: string }): Promise<string> {
   const host = siteDisplayHost(site);
   if (host) return host.host;
-  const targets = await publicationTargets(ownerOrgId, site.id).catch(() => null);
+  const targets = await publicationTargets(ownerOrgId, site.id).catch(fallBack('app/index/addressLine/publicationTargets', null));
   const test = targets && !targets.production ? targets.targets[0] : null;
   return test ? `Test address: ${test.replace(/^https?:\/\//, '')}` : 'No domain yet';
 }

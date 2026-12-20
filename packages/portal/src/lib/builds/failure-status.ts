@@ -1,3 +1,4 @@
+import { logSkipped } from '../runtime/error-log';
 import { paths, type DeployJob } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { buildTasksPath, queuedBuildExpired, expireQueuedBuild, uploadRetry, renderResume, type BuildTask } from './queue';
@@ -54,7 +55,7 @@ export async function refreshBuildFailure(org: string, site: string, job: Deploy
         const input = await store.getDoc<BuildInput>(buildInputPath(org, key));
         const engine = input && await readEngineConfiguration(org, input.provider ?? 'cloudflare');
         if (engine && engine.revision === task.engine_revision) await dispatchPendingBuild(org, key, engine);
-      } catch { /* The publication's own continuation dispatches the queued step. */ }
+      } catch (error) { logSkipped('failure-status/refreshBuildFailure/getDoc', error); /* The publication's own continuation dispatches the queued step. */ }
       return (await getStore().getDoc<DeployJob>(paths.deploy(org, site, job.id))) ?? job;
     }
     task = await store.getDoc<BuildTask>(taskPath);
@@ -97,7 +98,7 @@ export async function refreshBuildFailure(org: string, site: string, job: Deploy
           }
         }
       }
-    } catch { /* An unavailable provider is not evidence that a build failed. */ }
+    } catch (error) { logSkipped('failure-status/refreshBuildFailure/getDoc', error); /* An unavailable provider is not evidence that a build failed. */ }
   }
   if (!task || !['failed', 'cancelled'].includes(task.status)) return job;
   if (publication.deployment_id) await observePublicationServing(paths.deploy(org, site, job.id), publication);
