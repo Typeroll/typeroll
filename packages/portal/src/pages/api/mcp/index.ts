@@ -110,7 +110,7 @@ async function handle(request: Request): Promise<Response> {
     },
     resolve: async context => {
       const decoded = verifySiteContext(context, apiKey);
-      if (!decoded) throw new Error('Missing, expired or invalid site_context. Confirm the site and use select_site again.');
+      if (!decoded) throw new Error('Missing, expired or miscopied site_context. Use select_site again and send the site_context it returns exactly as it is.');
       const selected = await resolveSelection(decoded.organizationId, decoded.siteId, decoded.version);
       return { client: client.forOrganization(decoded.organizationId, decoded.siteId, decoded.version), siteId: decoded.siteId, permission: selected.permission,
         // A builder runs the design tools (DESIGN_TOOLS), and what the caller may do beyond the permission

@@ -98,11 +98,39 @@ describe('stateless site selection', () => {
     const context = issueSiteContext(site, token);
     expect(verifySiteContext(context, token)).toEqual(site);
     expect(verifySiteContext(context, 'another-connection')).toBeNull();
-    expect(verifySiteContext(context.split('.')[0] + '.' + 'é'.repeat(43), token)).toBeNull();
+    expect(verifySiteContext(context.slice(0, -12) + 'é'.repeat(12), token)).toBeNull();
+    expect(verifySiteContext(context.replace('/main/', '/other/'), token)).toBeNull();
+    expect(verifySiteContext('', token)).toBeNull();
     expect(verifySiteContext(context.replace(/^./, context[0] === 'a' ? 'b' : 'a'), token)).toBeNull();
     const now = Date.now();
     const spy = vi.spyOn(Date, 'now').mockReturnValue(now + 25 * 60 * 60 * 1000);
     expect(verifySiteContext(context, token)).toBeNull(); spy.mockRestore();
+  });
+
+  it('is short and readable, so an assistant copies it right, and survives quotes around it', () => {
+    const site = { organizationId: 'autopilot-sverige-ab-4', siteId: 'gif-sundsvall-demo', version: 'main' };
+    const context = issueSiteContext(site, token);
+    expect(context).toMatch(/^autopilot-sverige-ab-4\/gif-sundsvall-demo\/main\/[0-9a-z]+-[0-9a-f]{12}$/);
+    expect(context.length).toBeLessThan(80);
+    expect(verifySiteContext(` \`${context}\`\n`, token)).toEqual(site);
+    const odd = { organizationId: 'a/b', siteId: 'c d', version: 'é-1' };
+    expect(verifySiteContext(issueSiteContext(odd, token), token)).toEqual(odd);
+  });
+
+  it('still reads a context an older Core issued, and logs why one is refused without its content', () => {
+    const site = { organizationId: 'alpha', siteId: 'same-id', version: 'main' };
+    const legacy = (expires: number) => {
+      const body = Buffer.from(JSON.stringify({ ...site, expires })).toString('base64url');
+      return `${body}.${crypto.createHmac('sha256', token).update(`typeroll-site-context-v1:${body}`).digest('base64url')}`;
+    };
+    expect(verifySiteContext(legacy(Date.now() + 1000), token)).toEqual(site);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(verifySiteContext(legacy(Date.now() - 1), token)).toBeNull();
+    expect(verifySiteContext(`x${legacy(Date.now() + 1000)}`, token)).toBeNull();
+    expect(verifySiteContext('alpha/same-id', token)).toBeNull();
+    expect(warn.mock.calls.map(([line]) => JSON.parse(line).reason)).toEqual(['expired', 'signature', 'malformed']);
+    expect(warn.mock.calls.flat().join()).not.toContain('same-id');
+    warn.mockRestore();
   });
 
   it('requires selection in the real hosted route and keeps parallel conversations independent', async () => {
