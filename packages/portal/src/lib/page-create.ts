@@ -3,7 +3,7 @@ import { CONTENT_LIMIT_CODE, contentLimitMessage, contentTypeAllowed } from './c
 import { pageFooterSpacingWarnings } from './footer-spacing-warnings';
 import type { FooterSpacingWarning } from '@typeroll/shared';
 import { customCssWriteError } from './custom-css-write';
-import { paths, slugify, escapeHtml, pageAuthorityFields, ensureBlockIds, contentPagePath, DEFAULT_CONTENT_TYPE, MAIN_VERSION_ID, type ContentType, type Page, type PageRecord } from '@typeroll/shared';
+import { paths, slugify, escapeHtml, pageAuthorityFields, ensureBlockIds, oneQuoteFormat, contentPagePath, DEFAULT_CONTENT_TYPE, MAIN_VERSION_ID, type ContentType, type Page, type PageRecord } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { vstore } from './version-store';
 import { pageContentType, routePageExcerpt, validatePageFields, validatePagePresentation } from './page-fields';
@@ -177,11 +177,11 @@ export async function createPage(ctx: WcCtx, input: Partial<Page>, actor: WriteA
     requested: baseSlug, slug: page.slug, path: url, conflicting_page_id: conflict.id,
   }] : [];
   if (mode === 'blocks') {
-    page.blocks = ensureBlockIds(input.blocks ?? [
+    page.blocks = oneQuoteFormat([], ensureBlockIds(input.blocks ?? [
       ...((page.template || type.template) ? [] : [{ id: 'title', type: 'core/heading', data: { text: title, level: 'h1' } }]),
       // An empty Text block: the editor shows its placeholder, the site renders no text.
       { id: 'body', type: 'core/prose', data: { html: '' } },
-    ]);
+    ]));
   } else {
     const settings = await vstore.settings(ctx.orgId, ctx.siteId, ctx.versionId);
     const clean = sanitizeBody(input.html_content ?? `<h1>${escapeHtml(title)}</h1>`, settings?.iframe_allowed_hosts);

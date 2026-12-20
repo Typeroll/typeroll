@@ -28,7 +28,7 @@ for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
       await fits(page, '.pmenu__trigger');
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       const panels = page.getByRole('navigation', { name: 'Editor panels' });
-      await panels.getByRole('button', { name: 'Blocks', exact: true }).click();
+      await panels.getByRole('button', { name: 'Content', exact: true }).click();
       await page.getByRole('button', { name: 'Structure', exact: true }).click();
       await page.getByRole('button', { name: 'Edit Original heading', exact: true }).click();
       const field = page.getByLabel('Heading text', { exact: true });
@@ -36,7 +36,7 @@ for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
       await field.fill('Edited on mobile');
       await page.getByLabel('Level (semantic)', { exact: true }).selectOption('h2');
       await expect(page.locator('.block-editor__status')).toContainText('Unsaved changes');
-      await panels.getByRole('button', { name: 'Blocks', exact: true }).tap();
+      await panels.getByRole('button', { name: 'Content', exact: true }).tap();
       await page.getByRole('button', { name: 'Add', exact: true }).tap();
       await page.screenshot({ path: testInfo.outputPath(`mobile-library-${width}.png`) });
       await page.getByRole('button', { name: 'Text', exact: true }).tap();
@@ -99,6 +99,74 @@ for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
     } finally { await e2eStore.deleteTree(pageDoc); }
   });
 }
+
+test('a news item opens on its own content on a phone, with the template out of the way', async ({ page }, testInfo) => {
+  const id = `mobile-news-${testInfo.project.name}`;
+  const pageDoc = `${pagesCollection}/${id}`;
+  const typeDoc = `${DEFAULT_MAIN}/content_types/${id}`;
+  const templateDoc = `${DEFAULT_MAIN}/page_templates/${id}`;
+  await e2eStore.setMany([
+    [typeDoc, { id, name: id, label_singular: 'News item', label_plural: 'News', route_template: `/${id}/{slug}`, template: id, fields: [{ name: 'category', type: 'text', label: 'Category' }] }],
+    [templateDoc, { id, name: id, label: 'Article', status: 'published', applies_to: 'any', created_at: '2026-01-01T00:00:00Z', blocks: [
+      { id: 'title', type: 'core/heading', name: 'Template title', data: { text: 'Template title', level: 'h2' } },
+      { id: 'slot', type: 'template_content_slot', data: {} },
+    ] }],
+    [pageDoc, { id, title: 'New signing', slug: id, path: `/${id}/new-signing/`, status: 'draft', content_type: id, content_mode: 'blocks', fields: { category: 'Men' }, blocks: [
+      { id: 'body', type: 'core/prose', name: 'Article text', data: { html: '<p>Long article text.</p>'.repeat(60) } },
+    ] }],
+  ]);
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await gotoReady(page, `/app/sites/default/pages/${id}`);
+    const panels = page.getByRole('navigation', { name: 'Editor panels' });
+    await panels.getByRole('button', { name: 'Content', exact: true }).tap();
+    const content = page.locator('#block-editor-blocks');
+
+    // The template is one closed line below the page's own blocks.
+    await expect(content.getByText('Template “Article”', { exact: true })).toBeVisible();
+    await expect(content.getByText('Template title', { exact: true })).toBeHidden();
+
+    // A block's actions wait under its row menu, at touch size.
+    const duplicate = content.locator('.block-editor__tree-actions [data-label="Duplicate"]');
+    await expect(duplicate).toBeHidden();
+    await content.getByRole('button', { name: 'Actions for Article text', exact: true }).tap();
+    await expect(duplicate).toBeVisible();
+    expect((await duplicate.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await expect(content.getByTitle('Delete', { exact: true })).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('news-content.png') });
+
+    // The first row opens what the item itself holds; the rarely changed groups are closed.
+    await content.getByRole('button', { name: /^News item/ }).tap();
+    await expect(page.getByLabel('Page title', { exact: true })).toHaveValue('New signing');
+    await expect(page.getByLabel('Category', { exact: true })).toHaveValue('Men');
+    await expect(page.getByLabel('SEO title', { exact: true })).toBeHidden();
+    await expect(page.getByLabel('Page order', { exact: true })).toBeHidden();
+    await page.screenshot({ path: testInfo.outputPath('news-details.png') });
+
+    // WebKit on iOS never scrolls a frame again once it has had pointer-events: none,
+    // nor a frame that lies under one, so no preview frame may get it or cover the shown one.
+    await page.evaluate(() => {
+      const seen: string[] = [];
+      (window as unknown as { frameProblems: string[] }).frameProblems = seen;
+      const check = () => {
+        const frames = [...document.querySelectorAll<HTMLIFrameElement>('.block-editor__canvas iframe')];
+        for (const frame of frames) if (getComputedStyle(frame).pointerEvents === 'none') seen.push('pointer-events');
+        const shown = frames.find(frame => getComputedStyle(frame).opacity !== '0');
+        for (const frame of frames) if (shown && frame !== shown && Number(getComputedStyle(frame).zIndex) >= Number(getComputedStyle(shown).zIndex)) seen.push('covered');
+      };
+      new MutationObserver(check).observe(document.querySelector('.block-editor__canvas')!, { subtree: true, childList: true, attributes: true });
+      check();
+    });
+    await page.getByLabel('Category', { exact: true }).fill('Women');
+    await page.getByLabel('Page title', { exact: true }).fill('New signing confirmed');
+    await panels.getByRole('button', { name: 'Preview', exact: true }).tap();
+    await expect(page.locator('.block-editor__status')).toContainText('Unsaved changes');
+    await expect(page.locator('.block-editor__canvas-status')).toHaveCount(0);
+    expect(await page.evaluate(() => (window as unknown as { frameProblems: string[] }).frameProblems)).toEqual([]);
+    // The phone's own width, unscaled.
+    await expect.poll(async () => Math.round((await page.locator('iframe[title="Preview"]').first().boundingBox())!.width)).toBe(390);
+  } finally { await e2eStore.deleteTree(pageDoc, typeDoc, templateDoc); }
+});
 
 test('HTML editor fits a phone and switches between editing and preview', async ({ page }, testInfo) => {
   const pageDoc = `${pagesCollection}/mobile-html-editor`;

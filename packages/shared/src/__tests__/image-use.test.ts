@@ -55,6 +55,28 @@ describe('where a content type image is shown', () => {
     expect(shown([block('core/repeater', without, [block('core/image', { src: '{{item.image}}', aspect_ratio: '1:1', fit: 'cover' })])])).toMatchObject({ shown: 'cropped', ratio: '1:1' });
   });
 
+  it('reads the crop from the CSS of a site’s own block types', () => {
+    const image = { name: 'photo', label: 'Photo', type: 'image' };
+    // As made for a player card: an Image block cropped by the type's own CSS, beside blocks that only ask whether there is a picture.
+    const player = { id: 'player', name: 'player', label: 'Player', schema: [image], composition: [
+      block('core/image', { src: '{{props.photo}}', fit: 'cover', width: 'full' }), block('silhouette', { photo: '{{props.photo}}' }),
+    ], styles: '[data-block="image"] img, .outline { width: 100%; height: auto; aspect-ratio: 4 / 5; object-fit: cover; object-position: 50% 0; }\n[data-block="image"]:has(img:not([src])) { display: none; }' } as unknown as BlockType;
+    const silhouette = { id: 'silhouette', name: 'silhouette', label: 'Silhouette', schema: [{ name: 'photo', label: 'Photo', type: 'text' }], template: '{{^photo}}<svg class="outline"></svg>{{/photo}}' } as unknown as BlockType;
+    const { image: guide } = guides({ types: [player, silhouette], documents: [page('Squad', [list({ item_block: 'player', item_overrides: { photo: '{{item.image}}' } })])] });
+    expect(guide!.uses).toHaveLength(1);
+    expect(guide!.summary[0]).toBe('In lists (Squad): cropped to 4:5, around the picture’s focal point (the upper part when it has none), 3 side by side on a large screen and 1 on a phone.');
+    expect(guide!.recommended?.ratio).toBe('4:5');
+
+    const own = (template: string, styles: string) => guides({ types: [{ id: 'own', name: 'own', label: 'Own', schema: [image], template, styles } as unknown as BlockType], documents: [page('Home', [list({ item_block: 'own', item_overrides: { photo: '{{item.image}}' } })])] }).image!.uses[0]!.sizes[0];
+    const boxed = '<div class="box"><img class="pic" src="{{photo}}" alt=""></div>';
+    expect(own(boxed, '.box { aspect-ratio: 3/2 } .box img { width: 100%; height: 100%; object-fit: cover }')).toMatchObject({ shown: 'cropped', ratio: '3:2' });
+    expect(own(boxed, '.pic { aspect-ratio: 1; object-fit: cover }')).toMatchObject({ shown: 'cropped', ratio: '1:1' });
+    // Another shape on some screens, or a crop without a readable shape, names no ratio.
+    expect(own(boxed, '.pic { aspect-ratio: 1; object-fit: cover } @media (min-width: 800px) { .pic { aspect-ratio: 2 } }')).toEqual({ from_px: 0, shown: 'cropped', per_row: 1 });
+    expect(own(boxed, '.pic { height: 240px; object-fit: cover }')).toEqual({ from_px: 0, shown: 'cropped', per_row: 1 });
+    expect(own(boxed, '.other { aspect-ratio: 1; object-fit: cover }')).toMatchObject({ shown: 'custom' });
+  });
+
   it('counts only what visitors see', () => {
     const draft = page('Draft', [list({ item_overrides: { ...card, image_aspect: 'square' } })], false);
     expect(guides({ documents: [draft] }).image!.uses).toHaveLength(1);
@@ -73,6 +95,14 @@ describe('a block’s own picture', () => {
   });
   it('is silent about a block that decides it in its own markup', () => {
     expect(blockImageGuide(block('core/audio'), 'cover', registry, { renderVersion: 39 })).toBeNull();
+  });
+  it('describes a picture in a site’s own block, and offers its focal point even when the CSS does not say how it is cropped', () => {
+    const photo = { name: 'photo', label: 'Photo', type: 'image' };
+    const types = new Map(registry);
+    types.set('staff', { id: 'staff', name: 'staff', label: 'Staff', schema: [photo], composition: [block('core/image', { src: '{{props.photo}}', aspect_ratio: '1:1', fit: 'cover', focal_y: 20 })] } as unknown as BlockType);
+    types.set('plain', { id: 'plain', name: 'plain', label: 'Plain', schema: [photo], template: '<img src="{{photo}}" alt="">' } as unknown as BlockType);
+    expect(blockImageGuide(block('staff', { photo: '/a.jpg' }), 'photo', types, { renderVersion: 39 })!.summary[0]).toBe('Cropped to 1:1, around the picture’s focal point (the upper part when it has none).');
+    expect(blockImageGuide(block('plain', { photo: '/a.jpg' }), 'photo', types, { renderVersion: 39 })!.summary).toEqual(['Shaped by the site’s own block.']);
   });
 });
 

@@ -75,6 +75,11 @@ Fix every error. Read warnings: a binding inside other text
 `var(--color-primary)` and the site's spacing, not fixed colours, and keep text
 at WCAG AA contrast.
 
+Crop a picture with the Image block's `aspect_ratio` and `fit`, or with
+`aspect-ratio` and `object-fit: cover` in the CSS. The editor reads both to
+tell which picture works best, and the picture's own `focal_point` steers the
+crop. Never set `object-position` with `!important`.
+
 ## 5. Create, place, deploy
 
 ```

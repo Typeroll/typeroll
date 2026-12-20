@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { gotoReady } from './helpers/ready';
+import { gotoReady, openDetailsGroup } from './helpers/ready';
 import { DEFAULT_MAIN, e2eStore, PORTAL_ORIGIN } from './helpers/store';
 
 test('shared footer spacing persists and the editor explains a zero-space ending', async ({ page }, info) => {
@@ -26,6 +26,7 @@ test('shared footer spacing persists and the editor explains a zero-space ending
     await page.setViewportSize({ width: 1280, height: 900 });
     await gotoReady(page, `/app/sites/default/pages/${id}`);
     await page.getByRole('button', { name: 'Page settings', exact: true }).click();
+    await openDetailsGroup(page, 'Address, date and template');
     // An explicit auto choice is a layout edit and must reveal the accidental zero.
     const edge = page.getByLabel('Meet the footer edge to edge');
     await edge.check(); await edge.uncheck();

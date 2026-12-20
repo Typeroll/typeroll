@@ -8,7 +8,7 @@
 // updates and what the server ultimately persists.
 
 import { randomUUID } from 'node:crypto';
-import { buildCoreBlockRegistry, ensureBlockIds, preserveHeadingAnchors, type Block, type BlockType } from '@typeroll/shared';
+import { buildCoreBlockRegistry, ensureBlockIds, oneQuoteFormat, preserveHeadingAnchors, type Block, type BlockType } from '@typeroll/shared';
 
 let coreRegistry: Map<string, BlockType> | null = null;
 
@@ -107,7 +107,7 @@ export function addBlock(
     // authored without ids — normalise the full tree so every persisted
     // block stays addressable and the renderer never sees an id-less block.
     ensureBlockIds(tree);
-    return { blocks: tree, added_id: block.id };
+    return { blocks: oneQuoteFormat(blocks, tree), added_id: block.id };
   }
 
   const found = findBlock(tree, args.parent_id);
@@ -130,7 +130,7 @@ export function addBlock(
     found.block.children.splice(clampPos(args.position, found.block.children.length), 0, block);
   }
   ensureBlockIds(tree);
-  return { blocks: tree, added_id: block.id };
+  return { blocks: oneQuoteFormat(blocks, tree), added_id: block.id };
 }
 
 /**
@@ -173,7 +173,7 @@ export function updateBlock(
     if (n) found.block.name = n;
     else delete found.block.name;
   }
-  return preserveHeadingAnchors(blocks, tree);
+  return preserveHeadingAnchors(blocks, oneQuoteFormat(blocks, tree));
 }
 
 /**

@@ -53,14 +53,18 @@ Read the actual HTML of an existing page. Note:
 - Whether internal links use absolute or relative URLs
 
 `list_styles` too: use the site's named styles (`style_id` on heading, text,
-list, button and section blocks) for eyebrows, leads, quotes and buttons. If a
+list, button and section blocks) for eyebrows, leads and buttons. If a
 treatment you need could recur and no style fits, create one rather than
 setting one-off values; ask first when it changes the site's look.
 
 A small label above a heading is the heading block's `eyebrow`, and a line
 below it is its `subtitle` (render version 2), each with its own style field.
 Never write them as separate text blocks with classed HTML. In text blocks,
-style whole paragraphs with site text styles (`<p class="s-lead">`). Content
+style whole paragraphs with site text styles (`<p class="s-lead">`). Write a
+quote in running text as `<blockquote><p>…</p></blockquote>`, without a style
+class. It is the only format for quotes, in the editor too: a write that uses
+the Quote style on a paragraph or a text block is stored as that element. A
+style with the block part `core/prose.quote` changes their look everywhere. Content
 that needs headings with parts, images or buttons belongs in their own blocks,
 not in a text block's HTML.
 

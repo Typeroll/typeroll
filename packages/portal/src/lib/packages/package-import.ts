@@ -26,7 +26,7 @@
 import { ignoreError } from '../runtime/error-log';
 import {
   footerSpacingError, BLOCK_TEMPLATE_ID_PATTERN, buildCoreBlockRegistry, contentPagePath, countBlockH1s, DEFAULT_CONTENT_TYPE, designScalesError,
-  ensureBlockIds, freeId, contentWidthsError, packageMediaRefs, packageMediaUrl, paths, planPackageImport, PACKAGE_LIMITS,
+  ensureBlockIds, oneQuoteFormat, freeId, contentWidthsError, packageMediaRefs, packageMediaUrl, paths, planPackageImport, PACKAGE_LIMITS,
   rewriteBlockReferences, siteFontsErrors, siteStyleLibraryErrors, styleContrastReport, stylePartErrors, typographyError,
   validateBlockTemplateInput, validateBlockTypeDefinition, validateMenu, validateSiteFieldValues, validateSiteStyle, validColor,
   verifySitePackage, isOnColorValue, ON_COLOR_TOKENS, STYLE_ELEMENT_ROLES, localizedTemplate,
@@ -671,7 +671,7 @@ export async function importSitePackageIntoVersion(ctx: ImportCtx, prepared: Pre
   const tokens = new Map<string, string>();
   let step = 'media';
   const content = <T>(value: T): T => replaceReferences(value, tokens) as T;
-  const tree = (blocks: Block[] | undefined): Block[] => ensureBlockIds(content(rewriteBlockReferences(clone(blocks ?? []), maps)));
+  const tree = (blocks: Block[] | undefined): Block[] => oneQuoteFormat([], ensureBlockIds(content(rewriteBlockReferences(clone(blocks ?? []), maps))));
   const now = new Date().toISOString();
   const source = { package_id: pkg.id, package_name: pkg.name, version: pkg.version, ...(pkg.author ? { author: pkg.author.name } : {}), imported_at: now };
 

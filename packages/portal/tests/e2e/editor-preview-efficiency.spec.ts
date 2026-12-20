@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { gotoReady } from './helpers/ready';
+import { gotoReady, openDetailsGroup } from './helpers/ready';
 import { DEFAULT_MAIN, e2eStore, PORTAL_ORIGIN } from './helpers/store';
 
 test('metadata edits share a draft request and Save refreshes the canvas once', async ({ page }) => {
@@ -9,6 +9,7 @@ test('metadata edits share a draft request and Save refreshes the canvas once', 
   try {
     await gotoReady(page, `/app/sites/default/pages/${id}`);
     await page.getByRole('button', { name: 'Page settings', exact: true }).click();
+    await openDetailsGroup(page, 'Search and sharing');
     await expect(page.frameLocator('iframe').first().getByText('Visible content.', { exact: true })).toBeVisible();
     page.on('request', request => {
       if (request.url().endsWith(wc) && request.method() === 'PUT') drafts++;

@@ -19,6 +19,7 @@
 .block-editor__locked-note { margin: 0 0 10px; padding: 8px 10px; border: 1px solid #3f3f46; border-radius: 6px; background: #1f1f24; color: #d4d4d8; font-size: .8rem; }
 .block-editor__preview { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: #0a0a0d; }
 .block-editor__canvas { position: relative; flex: 1; min-height: 0; padding: 16px; overflow: hidden; }
+.block-editor__canvas-shield { position: absolute; inset: 0; z-index: 2; }
 /* The canvas keeps the previous render while the next loads (F007); after a
    moment without it, a small note says so. */
 .block-editor__canvas-status { position: absolute; top: 24px; left: 50%; z-index: 5; transform: translateX(-50%); margin: 0; padding: .3rem .75rem; border-radius: 999px; background: rgba(24, 24, 27, .9); color: #e4e4e7; font-size: .75rem; white-space: nowrap; pointer-events: none; animation: block-editor-status-in .2s ease-out .3s both; }
@@ -33,6 +34,7 @@
 .block-editor__tree-row:hover { --tree-row-bg: #18181d; background: var(--tree-row-bg); }
 .block-editor__tree-row[data-selected] { --tree-row-bg: #1f1f3d; background: var(--tree-row-bg); }
 .block-editor__tree-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.block-editor__row-more { display: none; }
 @media (min-width: 1001px) {
   .block-editor__tree-row { position: relative; }
   .block-editor__tree-actions { position: absolute; top: 0; right: 0; bottom: 0; padding: 0 .4rem 0 1rem; border-radius: 0 4px 4px 0; background: linear-gradient(to right, transparent, var(--tree-row-bg) .75rem); opacity: 0; }
@@ -74,14 +76,19 @@
 .block-editor__slot-add { display: inline-flex; align-items: center; gap: 4px; margin: 2px 0 2px .5rem; padding: .25rem .55rem; border: 1px dashed #4b4b57; border-radius: 6px; background: transparent; color: #a5b4fc; font: inherit; font-size: .75rem; cursor: pointer; }
 .block-editor__slot-add:hover, .block-editor__slot-add:focus-visible { border-color: #818cf8; color: #c7d2fe; }
 .block-editor__empty-badge { flex-shrink: 0; padding: 0 .4rem; border: 1px solid #3f3f46; border-radius: 999px; color: #a1a1aa; font-size: .65rem; line-height: 1.5; text-transform: uppercase; letter-spacing: .04em; }
-.block-editor__template-frame { margin: 0 0 6px; }
-.block-editor__template-frame[data-template-part="after"] { margin: 6px 0 0; }
-.block-editor__template-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; margin: 0 0 6px; font-size: .75rem; color: #a1a1aa; }
-.block-editor__template-head a { color: #a5b4fc; }
-.block-editor__template-rows { list-style: none; margin: 0; padding: 0; opacity: .55; }
+.block-editor__details-row { display: flex; align-items: center; gap: 8px; width: 100%; margin: 0 0 10px; padding: .5rem .6rem; border: 1px solid #2a2a30; border-radius: 6px; background: #18181b; color: #fafafa; font: inherit; text-align: left; cursor: pointer; }
+.block-editor__details-row:hover, .block-editor__details-row:focus-visible { border-color: #6366f1; }
+.block-editor__details-row > span { display: grid; flex: 1; min-width: 0; font-size: .85rem; }
+.block-editor__details-row strong { font-weight: 600; }
+.block-editor__details-row small { overflow: hidden; color: #a1a1aa; font-size: .75rem; text-overflow: ellipsis; white-space: nowrap; }
+.block-editor__details-row svg { flex-shrink: 0; color: #a1a1aa; }
+.block-editor__template { margin: 14px 0 0; padding-top: 6px; border-top: 1px solid #2a2a30; color: #a1a1aa; font-size: .8rem; }
+.block-editor__template > summary { padding: .35rem .1rem; cursor: pointer; }
+.block-editor__template > a { display: inline-block; padding: .35rem .4rem; color: #a5b4fc; }
+.block-editor__template-part { margin: 8px .4rem 2px; font-size: .75rem; }
+.block-editor__template-rows { list-style: none; margin: 0; padding: 0; }
 .block-editor__template-row { display: flex; align-items: center; gap: 6px; min-width: 0; padding: .3rem .4rem; font-size: .85rem; cursor: default; }
 .block-editor__template-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.block-editor__template-slot { margin: 6px 0; padding: 4px .4rem 0; border-top: 1px dashed #3f3f46; font-size: .7rem; text-transform: uppercase; letter-spacing: .05em; color: #a1a1aa; }
 .block-editor__type-id { margin: .75rem 0 0; font-size: .75rem; color: #a1a1aa; }
 .block-editor__type-id code { font-size: .75rem; }
 
@@ -115,8 +122,17 @@
   .block-editor textarea { min-height: 160px !important; }
   .block-editor__tree-row { min-height: 48px; }
   .block-editor__tree-row > button:not(.block-editor__block-name), .block-editor__tree-actions > button, .block-editor__tree-row > [title="Drag to move"] { min-width: 36px; min-height: 44px; justify-content: center; flex-shrink: 0; }
-  /* Delete keeps a distance from Paste, so a tap does not land on the wrong one. */
-  .block-editor__tree-actions > button[title="Delete"] { margin-left: 10px; }
+  .block-editor__tree-row { flex-wrap: wrap; }
+  .block-editor__row-more { display: inline-flex; align-items: center; min-width: 44px !important; border: 0; border-radius: 6px; background: transparent; color: #a1a1aa; cursor: pointer; }
+  .block-editor__row-more[aria-expanded="true"] { background: #2a2a30; color: #fafafa; }
+  .block-editor__tree-actions { display: none; flex: 1 0 100%; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: 6px; padding: 2px 0 8px; }
+  .block-editor__tree-actions[data-open] { display: grid; }
+  .block-editor__tree-actions > button { gap: 6px; padding: 0 .75rem !important; border: 1px solid #3a3a42 !important; border-radius: 6px; background: #1f1f23 !important; color: #fafafa !important; font: inherit; font-size: .8rem; opacity: 1 !important; }
+  .block-editor__tree-actions > button[title="Delete"] { color: #fca5a5 !important; }
+  .block-editor__tree-actions > button::after { content: attr(data-label); }
+  .block-editor__details-row { min-height: 56px; }
+  .block-editor__template > summary, .block-field-settings > summary { min-height: 44px; align-content: center; }
+  .block-editor__template > a { min-height: 44px; align-content: center; }
   .block-editor__slot-add { min-height: 44px; font-size: .85rem; }
   .block-editor__inspector-delete, .block-editor__notice-action { min-height: 44px; }
   .block-editor__canvas-selection { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding: 6px 12px; padding-bottom: max(6px, env(safe-area-inset-bottom)); border-top: 1px solid #2a2a30; background: #18181b; }
@@ -171,6 +187,8 @@
    More actions menu, highlighted while there is something to save. */
 @media (max-width: 599px) {
   .block-editor--page .block-editor__save { display: none; }
+  /* The preview uses the whole width: the page is shown as wide as on the phone itself. */
+  .block-editor--page .block-editor__canvas { padding: 0; }
   .block-editor--page .block-editor__more .block-editor__menu-save { display: inline-flex; align-items: center; font-weight: 600; }
   .block-editor--page .block-editor__more .block-editor__menu-save[data-unsaved]:not(:disabled) { color: #a5b4fc !important; }
   /* The menu holds Save: a dot on its button says there is something to save. */
@@ -199,6 +217,7 @@
 .block-field-settings > summary { cursor: pointer; font-size: .85rem; font-weight: 600; padding-block: .5rem; }
 .block-field-settings > p { font-size: .8rem; color: var(--color-text-muted); margin-block: .5rem 1rem; }
 .block-field-settings .block-field-reset { margin-bottom: .75rem; background: none; border: 0; color: var(--color-primary); font-size: .8rem; padding: .25rem 0; cursor: pointer; text-decoration: underline; }
+.block-editor .block-field-settings { border-top-color: #2a2a30; }
 .block-editor .block-field-settings .block-field-reset { color: #93c5fd; }
 .image-crop { display: grid; gap: .5rem; margin-top: .6rem; min-width: 0; color: #d4d4d8; }
 .image-crop__controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 0 .75rem; align-items: start; }

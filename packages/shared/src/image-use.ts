@@ -10,11 +10,13 @@
  * image field; the API and MCP return it with the content type.
  *
  * It reads settings, not rendered pixels. A site's own CSS can change a
- * picture further, and a block type with its own markup is reported as
- * `custom` rather than guessed at.
+ * picture further. A block type made for the site usually crops with CSS of its
+ * own (block-image-css.ts); one whose CSS does not say is reported as `custom`
+ * rather than guessed at.
  */
 import { BREAKPOINT_ORDER, resolveBreakpointWidths, resolveResponsive, type Breakpoint, type BreakpointWidths } from './breakpoints.js';
 import { isComposedBlockType, withFieldDefaults } from './composed-blocks.js';
+import { ownImageCrop, type OwnImageCrop } from './block-image-css.js';
 import { IMAGE_SHAPES, imageShapeOf } from './image-shape.js';
 import { listedContentTypes } from './page-source.js';
 import { blockFocalFields } from './media-focal.js';
@@ -54,6 +56,8 @@ export interface ImageUse {
    * `block`, not the middle) also goes before the picture's.
    */
   focal?: { x: number; y: number };
+  /** The point comes from the block type, so a picture's own focal point goes before it. */
+  type_focal?: true;
   /** What a missing image leaves: nothing, or a placeholder. */
   missing?: 'omit' | 'placeholder';
 }
@@ -71,6 +75,8 @@ export interface ImageUseSettings {
   responsiveBreakpoints?: unknown;
   contentWidths?: unknown;
 }
+
+const isCoreType = (type: Pick<BlockType, 'id'>): boolean => /^(?:core|template)\//.test(type.id);
 
 const ASPECT_NAMES: Readonly<Record<string, string>> = { landscape: '16:9', square: '1:1', portrait: '3:4' };
 const FULL_WIDTH = 1920;
@@ -183,6 +189,8 @@ class Reader {
   readonly steps: ReturnType<typeof steps>;
   readonly widths: Required<ContentWidths>;
   found: Found[] = [];
+  /** The crop that the CSS of the composed type around the current blocks gives its pictures. */
+  private around: OwnImageCrop | null = null;
 
   constructor(readonly registry: Registry, settings: ImageUseSettings, readonly typeId: string, readonly fields: ReadonlySet<string>, readonly partials: ReadonlyMap<string, readonly Block[]>) {
     this.version = resolveRenderVersion(settings.renderVersion);
@@ -193,8 +201,9 @@ class Reader {
 
   describe(block: Block, type: BlockType, imageField: string, columns?: (bp: Breakpoint, screen: number) => number | undefined, shape?: string): Omit<ImageUse, 'places' | 'kind'> | null {
     const sizes: ImageUseSize[] = [];
+    const own = isCoreType(type) ? (type.id === 'core/image' ? this.around : null) : ownImageCrop(type, imageField);
     for (const step of this.steps) {
-      const frame = shape && ['core/image', 'core/post_card'].includes(type.id)
+      const frame = own ? { shown: 'cropped' as const, ...(own.ratio ? { ratio: own.ratio } : {}) } : shape && ['core/image', 'core/post_card'].includes(type.id)
         ? { shown: 'cropped' as const, ratio: IMAGE_SHAPES[shape]!.includes('/') ? IMAGE_SHAPES[shape]!.replace('/', ':') : `${IMAGE_SHAPES[shape]}:1` }
         : frameOf(type, imageField, reader(block, type, this.version, step.bp), this.version);
       if (!frame) continue;
@@ -205,7 +214,8 @@ class Reader {
     const get = reader(block, type, this.version, 'desktop');
     return {
       sizes: mergeSizes(sizes),
-      ...(sizes.some(size => size.shown === 'cropped') ? { focal: focalOf(get) } : {}),
+      ...(sizes.some(size => size.shown === 'cropped') ? { focal: own?.position ?? focalOf(get) } : {}),
+      ...(own?.position ? { type_focal: true as const } : {}),
       ...(type.id === 'core/post_card' ? { missing: get('missing_image') === 'placeholder' ? 'placeholder' as const : 'omit' as const } : {}),
     };
   }
@@ -253,20 +263,29 @@ class Reader {
       }
       if (isComposedBlockType(type)) {
         const props = withFieldDefaults(type.schema, data);
-        this.tree(type.composition, path => path.startsWith('props.') ? this.bound(props[path.slice(6)], env) : env(path), kind, inner, columns, depth + 1);
+        this.composed(type, path => path.startsWith('props.') ? this.bound(props[path.slice(6)], env) : env(path), kind, inner, columns, depth + 1);
       } else {
         for (const [name, value] of Object.entries(data)) {
           if (typeof value !== 'string' || !value.includes('{{')) continue;
           const isImage = type.schema?.some(field => field.name === name && field.type === 'image');
           const field = this.bound(value, env);
           if (isImage && field) this.add(kind, field, this.describe(block, type, name, columns), inner, columns);
-          else if (!isImage) for (const match of value.matchAll(/\{\{\{?\s*[#&]?\s*([\w.]+)/g)) this.add(kind, env(match[1]!), this.custom(columns), inner, columns);
+          // HTML that shows the picture. A site's own block without an image only reads the field, to show or hide something.
+          else if (!isImage && (isCoreType(type) || /<img\b|background/i.test(type.template ?? ''))) for (const match of value.matchAll(/\{\{\{?\s*[#&]?\s*([\w.]+)/g)) this.add(kind, env(match[1]!), this.custom(columns), inner, columns);
         }
       }
       // A grid's children share its width; a column count set here is not per item of a list.
       this.tree(block.children, env, kind, inner, columns, depth + 1);
       for (const slot of block.slots ?? []) this.tree(slot, env, kind, inner, columns, depth + 1);
     }
+  }
+
+  /** The blocks of a composed type, whose own CSS can crop the pictures in them. */
+  composed(type: BlockType, env: Env, kind: 'page' | 'list', width: number, columns: ((bp: Breakpoint, screen: number) => number | undefined) | undefined, depth: number): void {
+    const before = this.around;
+    this.around = ownImageCrop(type) ?? before;
+    this.tree(type.composition, env, kind, width, columns, depth);
+    this.around = before;
   }
 
   bound(value: unknown, env: Env): string | undefined {
@@ -298,7 +317,7 @@ class Reader {
       const field = overrides.image === undefined ? String(reader(item, itemType.blockType, this.version, 'desktop')('image_field') || 'image') : this.bound(overrides.image, itemEnv);
       this.add('list', field, this.describe(item, itemType.blockType, 'image', columns, shape), width, columns);
     } else if (isComposedBlockType(itemType.blockType)) {
-      this.tree(itemType.blockType.composition, path => path.startsWith('props.') ? fieldFor(path.slice(6)) : itemEnv(path), 'list', width, columns, depth + 1);
+      this.composed(itemType.blockType, path => path.startsWith('props.') ? fieldFor(path.slice(6)) : itemEnv(path), 'list', width, columns, depth + 1);
     } else {
       for (const field of itemType.blockType.schema ?? []) if (field.type === 'image') this.add('list', fieldFor(field.name), this.describe(item, itemType.blockType, field.name, columns, shape), width, columns);
     }
@@ -325,8 +344,8 @@ function keptText(use: ImageUse): string {
   return `, around the picture’s focal point (the ${part} when it has none)`;
 }
 /** Whether a placed block has chosen its own point; the middle is the default, not a choice. */
-export function blockPointWins(use: Pick<ImageUse, 'kind' | 'focal'>): boolean {
-  return use.kind === 'block' && Boolean(use.focal && (use.focal.x !== 50 || use.focal.y !== 50));
+export function blockPointWins(use: Pick<ImageUse, 'kind' | 'focal' | 'type_focal'>): boolean {
+  return use.kind === 'block' && !use.type_focal && Boolean(use.focal && (use.focal.x !== 50 || use.focal.y !== 50));
 }
 function sizesText(use: ImageUse): string {
   const frames = use.sizes.filter((size, index) => index === 0 || frameText(size) !== frameText(use.sizes[index - 1]!));
@@ -413,16 +432,31 @@ export function contentTypeImageGuides(input: ImageUseInput): Record<string, Ima
   return guides;
 }
 
-/** How one placed block shows the picture in its own image field; null for a block type that decides it itself. */
+/**
+ * How one placed block shows the picture in its own image field; null for a
+ * core block that decides it itself. `registry` needs the types that a composed
+ * type is built from.
+ */
 export function blockImageGuide(block: Block, field: string, registry: Registry, settings: ImageUseSettings): ImageGuide | null {
   const expanded = expandBlockAlias(block, registry);
   // A logo is shown small and whole: there is nothing to prepare for.
   if (!expanded || expanded.blockType.container === 'repeater' || expanded.blockType.id === 'core/logo_item') return null;
   const walk = new Reader(registry, settings, '', new Set(), new Map());
-  const use = walk.describe(expanded.block, expanded.blockType, field);
-  if (!use || use.sizes.some(size => size.shown === 'custom')) return null;
+  let use = isComposedBlockType(expanded.blockType) ? composedUse(expanded.block, expanded.blockType, field, registry, settings) : walk.describe(expanded.block, expanded.blockType, field);
+  if (!use && !isCoreType(expanded.blockType)) use = walk.custom();
+  if (!use || (isCoreType(expanded.blockType) && use.sizes.some(size => size.shown === 'custom'))) return null;
   const { missing: _missing, ...shown } = use;
   return imageGuide([{ kind: 'block', places: [], ...shown }], walk.widthOf(expanded.block, expanded.blockType, walk.widths.normal), false);
+}
+
+/** A composed type shows its picture in one of the blocks it is built from. */
+function composedUse(block: Block, type: BlockType, field: string, registry: Registry, settings: ImageUseSettings): Omit<ImageUse, 'places' | 'kind'> | null {
+  const walk = new Reader(registry, settings, '', new Set([field]), new Map());
+  walk.tree([{ ...block, type: type.id, data: { ...block.data, [field]: `{{page.${field}}}` } }], path => path === `page.${field}` ? field : undefined, 'page', walk.widths.normal);
+  const uses = walk.found.filter(item => item.field === field).map(item => item.use);
+  const use = uses.find(item => item.sizes.some(size => size.shown !== 'custom')) ?? uses[0];
+  // The point of a block inside the type is the type's, not a choice made for this picture.
+  return use ? { ...use, ...(use.focal ? { type_focal: true as const } : {}) } : null;
 }
 
 export interface ImageLayoutFields {

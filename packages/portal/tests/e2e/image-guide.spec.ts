@@ -40,7 +40,7 @@ for (const width of [390, 1280]) {
       expect(box.width / box.height).toBeCloseTo(16 / 9, 1);
       await page.screenshot({ path: info.outputPath('image-guide.png') });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-      await expect(page.getByText('Lists never take it from the page’s own text.')).toBeVisible();
+      await expect(page.getByText('A short summary for lists and cards')).toBeVisible();
     } finally {
       for (const path of Object.keys(docs)) await e2eStore.delete(path).catch(() => {});
     }

@@ -340,7 +340,7 @@ test('the block editor stays one viewport tall on a phone when a control is scro
     await page.setViewportSize({ width: 390, height: 664 });
     await gotoReady(page, `/app/sites/default/pages/${id}`);
     const panels = page.getByRole('navigation', { name: 'Editor panels' });
-    await panels.getByRole('button', { name: 'Blocks', exact: true }).click();
+    await panels.getByRole('button', { name: 'Content', exact: true }).click();
     await page.getByRole('button', { name: 'Structure', exact: true }).click();
     await page.getByRole('button', { name: 'Edit Hero picture', exact: true }).click();
     const controls = page.locator('.block-editor__fields input, .block-editor__fields button');
@@ -376,7 +376,7 @@ for (const name of ['iPad Pro 11 landscape', 'iPhone 13'] as const) {
       const box = async (locator: ReturnType<typeof page.locator>) => { await expect(locator).toBeVisible({ timeout: 10_000 }); return (await locator.boundingBox())!; };
       const openBlock = async (blockName: string) => {
         const panels = page.getByRole('navigation', { name: 'Editor panels' });
-        if (await panels.isVisible()) await panels.getByRole('button', { name: 'Blocks', exact: true }).tap();
+        if (await panels.isVisible()) await panels.getByRole('button', { name: 'Content', exact: true }).tap();
         const structure = page.getByRole('button', { name: 'Structure', exact: true });
         if (await structure.isVisible() && await structure.getAttribute('aria-pressed') !== 'true') await structure.tap();
         await page.getByRole('button', { name: `Edit ${blockName}`, exact: true }).tap();

@@ -27,6 +27,7 @@ export * from './route-overrides.js';
 export * from './render-blocks.js';
 export * from './heading-outline.js';
 export * from './heading-anchors.js';
+export * from './quote-format.js';
 export * from './composition-review.js';
 export * from './icons.js';
 export * from './core-blocks.js';

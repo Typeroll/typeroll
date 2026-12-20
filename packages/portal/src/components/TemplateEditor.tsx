@@ -561,6 +561,7 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
                 key={selected.block.id}
                 siteId={siteId}
                 block={selected.block}
+                registry={registry}
                 blockType={registry.get(selected.block.type) ?? null}
                 activeBp={activeBp}
                 flushRef={fieldFlush}

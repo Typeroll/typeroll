@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { buildCoreBlockRegistry, collectBlockAssets, renderBlocks, type Block } from '@typeroll/shared';
 import { sanitizeBody } from '../../../site-template/src/lib/sanitize';
+import { openDetailsGroup } from './helpers/ready';
 import { DEFAULT_MAIN, e2eStore } from './helpers/store';
 const registry = buildCoreBlockRegistry();
 const widths = { tablet: 576, laptop: 769, desktop: 1024, wide: 1280 };
@@ -100,6 +101,7 @@ test('site settings and page metadata expose the new native controls', async ({p
     await e2eStore.set(settingsDoc,{...original,responsive_breakpoints:widths});
     await page.goto('/app/sites/default/pages/home');
     await page.getByRole('button',{name:'Page settings',exact:true}).click();
+    await openDetailsGroup(page, 'Address, date and template');
     await expect(page.getByLabel('Breadcrumb label',{exact:true})).toBeVisible();
     await expect(page.locator('button[title*="laptop starts at 769px"]').first()).toBeVisible();
   } finally { await e2eStore.set(settingsDoc,original); }

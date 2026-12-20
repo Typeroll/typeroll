@@ -23,7 +23,7 @@ import PageDraftRecovery from './PageDraftRecovery';
 import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { groupBlockTemplates, importedFromLabel, templateKindLabel } from './block-template-model';
 import type { Block, BlockTemplate, BlockType, Page, PageTemplate, Breakpoint, WorkingCopy, FieldDefinition, ContentType, SharePermission, SiteSettings, SiteStyle } from '@typeroll/shared';
-import { blockImageGuide, hasOwnFocal, hasOwnPage, imageLayoutFields, resolveTemplateH1Conflict, CORE_BLOCK_TYPES, GLOBAL_BLOCK_TYPE_ID, inlineEditableTextFields, videoSourceForAddress, fieldDefaultAt, resolveResponsive, isResponsiveValue, resolveBreakpointWidths, breakpointPreviewWidth, type ResponsiveBreakpoints } from '@typeroll/shared';
+import { blockImageGuide, quoteBlockData, hasOwnFocal, hasOwnPage, imageLayoutFields, resolveTemplateH1Conflict, CORE_BLOCK_TYPES, GLOBAL_BLOCK_TYPE_ID, inlineEditableTextFields, videoSourceForAddress, fieldDefaultAt, resolveResponsive, isResponsiveValue, resolveBreakpointWidths, breakpointPreviewWidth, type ResponsiveBreakpoints } from '@typeroll/shared';
 import {
   DndContext, DragOverlay, useDraggable, useDroppable, type Announcements, type UniqueIdentifier,
 } from '@dnd-kit/core';
@@ -40,7 +40,7 @@ import { acceptedCanvasEdit, canvasEditLockedNote } from '../lib/editor-canvas-e
 import {
   Monitor, Tablet, Smartphone, ChevronRight, ChevronDown,
   Trash2, Copy, GripVertical, Plus, Square, Columns, Type, Heading, Image as ImageIcon, MousePointerClick,
-  ArrowLeft, SlidersHorizontal, Undo2, Redo2, ClipboardCopy, ClipboardPaste, MoreHorizontal, Save, Check,
+  ArrowLeft, FileText, SlidersHorizontal, Undo2, Redo2, ClipboardCopy, ClipboardPaste, MoreHorizontal, Save, Check,
 } from 'lucide-react';
 import { DocStatus } from './EditorStatus';
 import PublishMenu, { PAGE_STATUS_OPTIONS } from './PublishMenu';
@@ -194,6 +194,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   // or own_page is off) is only shown in lists: the editor shows its fields,
   // without a canvas, address, template or SEO settings that would do nothing.
   const recordOnly = isRecordOnly(page, contentType);
+  const typedItem = isTypedItem(contentType);
   const [globalBlocks, setGlobalBlocks] = useState(initialGlobalBlocks);
   const [blockTemplates, setBlockTemplates] = useState(initialTemplates);
   // The organization collection; null when this person may not use it.
@@ -400,7 +401,10 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   useEffect(() => {
     const el = centerRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    const measure = () => setPanelSize({ w: el.clientWidth, h: el.clientHeight });
+    const measure = () => {
+      const style = getComputedStyle(el), px = (value: string) => parseFloat(value) || 0;
+      setPanelSize({ w: el.clientWidth - px(style.paddingLeft) - px(style.paddingRight), h: el.clientHeight - px(style.paddingTop) - px(style.paddingBottom) });
+    };
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     measure();
@@ -1390,9 +1394,10 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   // Scale-to-fit math: a numeric preset wider than the available panel is
   // shrunk with a CSS transform so its FULL width still renders (the iframe's
   // own @media queries then react to the real preset width, not the panel's).
-  const numericW = typeof deviceWidth === 'number' ? deviceWidth : null;
-  const availW = Math.max(1, panelSize.w - 32); // centerPanel has 1rem padding each side
-  const availH = Math.max(1, panelSize.h - 32);
+  const availW = Math.max(1, panelSize.w);
+  const availH = Math.max(1, panelSize.h);
+  // On a phone, the Phone width is the phone's own: nothing to scale.
+  const numericW = typeof deviceWidth !== 'number' ? null : activeBp === 'mobile' && availW >= 320 && availW <= 480 ? availW : deviceWidth;
   const previewScale = numericW ? Math.min(1, availW / numericW) : 1;
   scaleRef.current = previewScale;
   const frameW: number | string = numericW ?? '100%';
@@ -1538,7 +1543,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
                 type="button"
                 style={metaBtn(!selectedId)}
                 onClick={showPageSettings}
-                title="Page metadata — title & SEO"
+                title="Title, fields, search and sharing, address"
               >
                 <SlidersHorizontal size={14} aria-hidden="true" /> Page settings
               </button>
@@ -1588,7 +1593,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         {(['blocks', 'preview', 'fields'] as const).map((pane) => (
           <button type="button" key={pane} aria-pressed={mobilePane === pane}
             aria-controls={`block-editor-${pane}`} onClick={() => setMobilePane(pane)}>
-            {pane === 'blocks' ? 'Blocks' : pane === 'preview' ? 'Preview' : selectedId ? 'Edit block' : 'Settings'}
+            {pane === 'blocks' ? 'Content' : pane === 'preview' ? 'Preview' : selectedId ? 'Edit block' : 'Details'}
           </button>
         ))}
         {/* Phones: the preview width as a compact choice in this row instead of a bar of its own. */}
@@ -1636,7 +1641,13 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
                 }}
               />
             </>}
-            {(leftTab === 'structure' || structureLocked) && pageTemplate && <TemplateFrame part="before" siteId={siteId} template={pageTemplate} registry={registry} />}
+            {(leftTab === 'structure' || structureLocked) && (
+              <button type="button" className="block-editor__details-row" data-selected={selectedId ? undefined : ''} onClick={showPageSettings}>
+                <FileText size={14} aria-hidden="true" />
+                <span><strong>{typedItem ? contentType!.label_singular : 'Page'}</strong><small>{detailsSummary(typedItem ? contentType : undefined)}</small></span>
+                <ChevronRight size={14} aria-hidden="true" />
+              </button>
+            )}
             {(leftTab === 'structure' || structureLocked) && (
               <BlockTree
                 locked={structureLocked}
@@ -1653,7 +1664,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
                 dropTarget={dnd.dropTarget}
               />
             )}
-            {(leftTab === 'structure' || structureLocked) && pageTemplate && <TemplateFrame part="after" siteId={siteId} template={pageTemplate} registry={registry} />}
+            {(leftTab === 'structure' || structureLocked) && pageTemplate && <TemplateOutline siteId={siteId} template={pageTemplate} registry={registry} canEdit={canManageBlockTypes} />}
           </div>
         </aside>
 
@@ -1702,10 +1713,14 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
                   }}
                   style={{
                     position: 'absolute', inset: 0, width: '100%', height: '100%', border: 'none',
-                    ...(onScreen ? { pointerEvents: canvasLoading ? 'none' : undefined } : { opacity: 0, pointerEvents: 'none' }),
+                    // The next frame loads below the one on screen. Never `pointer-events: none` on a frame: on an iPhone
+                    // such a frame stays unscrollable after it is lifted, and one on top stops the frame below it.
+                    ...(onScreen ? { zIndex: 1 } : { zIndex: 0, opacity: 0 }),
                   }}
                 />;
               })}
+              {/* Until the frame answers, and while a block is dragged over it, taps and pointer moves stay in the editor. */}
+              {((canvasLoading && !canvasStalled) || dnd.activeDrag) && <div className="block-editor__canvas-shield" aria-hidden="true" />}
             </div>
           </div>
           </div>
@@ -1739,6 +1754,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
               onDirty={() => markWorkingCopy()}
               siteId={siteId}
               block={selected.block}
+              registry={registry}
               blockType={registry.get(selected.block.type) ?? null}
               activeBp={activeBp}
               onChange={(data) => handleUpdateData(selected.block.id, data)}
@@ -1754,6 +1770,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
               contentType={contentType}
               hasUnsaved={hasWc || status === 'saving'}
               draft={draft}
+              pageTemplate={pageTemplate}
               onChange={updateMeta}
               beforeLeave={flushPendingDraft}
               beforeModeSwitch={() => saveAll({ announce: false })}
@@ -2196,6 +2213,7 @@ function BlockNodeInner({
 }) {
   const { selectedId, onSelect, onRemove, onDuplicate, onCopy, onPaste, onRename, registry, locked } = ctx;
   const [open, setOpen] = useState(true);
+  const [actionsOpen, setActionsOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
   const bt = registry.get(block.type);
@@ -2272,11 +2290,17 @@ function BlockNodeInner({
           </button>
         )}
         {empty && !renaming && <span className="block-editor__empty-badge" title="Nothing to show yet: select it to add content">Empty</span>}
+        {/* Phones and tablets: the actions open on a line of their own, so the name gets the row's width. */}
+        <button type="button" className="block-editor__row-more" aria-label={`Actions for ${rowLabel}`} aria-expanded={actionsOpen}
+          onClick={(e) => { e.stopPropagation(); setActionsOpen((shown) => !shown); }}>
+          <MoreHorizontal size={16} aria-hidden="true" />
+        </button>
         {/* On a wide screen the actions show on the selected or hovered row, so the name gets the row's width. */}
-        <span className="block-editor__tree-actions">
+        <span className="block-editor__tree-actions" data-open={actionsOpen ? '' : undefined} onClick={() => setActionsOpen(false)}>
           {!locked && <button
             type="button"
             style={iconBtn}
+            data-label="Duplicate"
             onClick={(e) => { e.stopPropagation(); onDuplicate(block.id); }}
             title="Duplicate (⌘D)"
             aria-label={`Duplicate ${rowLabel}`}
@@ -2286,6 +2310,7 @@ function BlockNodeInner({
           {onCopy && <button
             type="button"
             style={iconBtn}
+            data-label="Copy"
             onClick={(e) => { e.stopPropagation(); onCopy(block.id); }}
             title="Copy (⌘C) — paste on any page or site"
             aria-label={`Copy ${rowLabel}`}
@@ -2295,6 +2320,7 @@ function BlockNodeInner({
           {onPaste && <button
             type="button"
             style={iconBtn}
+            data-label="Paste after"
             onClick={(e) => { e.stopPropagation(); onPaste(block.id); }}
             title="Paste after this block (⌘V)"
             aria-label={`Paste after ${rowLabel}`}
@@ -2304,6 +2330,7 @@ function BlockNodeInner({
           {!locked && <button
             type="button"
             style={iconBtn}
+            data-label="Delete"
             onClick={(e) => { e.stopPropagation(); onRemove(block.id); }}
             title="Delete"
             aria-label={`Delete ${rowLabel}`}
@@ -2364,34 +2391,48 @@ export function templateRows(blocks: readonly Block[]): { before: Array<{ block:
   return { before, after, hasSlot };
 }
 
-/** The template's blocks above or below the page's own: read-only, with a link to edit the template. */
-function TemplateFrame({ part, siteId, template, registry }: { part: 'before' | 'after'; siteId: string; template: PageTemplate; registry: Map<string, BlockType> }) {
+/** The template around the page's own blocks: one closed line, since a page is edited without it. Read-only, with a link for those who may edit it. */
+function TemplateOutline({ siteId, template, registry, canEdit }: { siteId: string; template: PageTemplate; registry: Map<string, BlockType>; canEdit: boolean }) {
   const rows = templateRows(template.blocks ?? []);
-  const list = part === 'before' ? rows.before : rows.after;
   const name = template.label || template.name || template.id;
-  const href = `/app/sites/${siteId}/templates/${encodeURIComponent(template.id)}`;
-  if (part === 'after' && !list.length) return null;
+  const list = (items: typeof rows.before, label: string) => items.length > 0 && <>
+    <p className="block-editor__template-part">{label}</p>
+    <ul className="block-editor__template-rows" aria-label={`Template blocks: ${label.toLowerCase()}`}>
+      {items.map(({ block, depth }, index) => {
+        const bt = registry.get(block.type);
+        const Icon = bt ? (ICONS[bt.name] ?? Square) : Square;
+        return <li key={`${block.id ?? 'block'}-${index}`} className="block-editor__template-row" style={{ paddingLeft: `${0.4 + depth * 0.5}rem` }}>
+          <Icon size={14} />
+          <span>{blockLabel(block, bt)}</span>
+        </li>;
+      })}
+    </ul>
+  </>;
   return (
-    <div className="block-editor__template-frame" data-template-part={part}>
-      {part === 'before' && <p className="block-editor__template-head">
-        <span>From template <strong>“{name}”</strong>{template.status !== 'published' && ' (draft)'}</span>
-        <a href={href}>Edit template</a>
-      </p>}
-      {part === 'after' && <p className="block-editor__template-slot">End of this page’s content</p>}
-      {list.length > 0 && <ul className="block-editor__template-rows" aria-label={part === 'before' ? 'Template blocks above this page’s content' : 'Template blocks below this page’s content'}>
-        {list.map(({ block, depth }, index) => {
-          const bt = registry.get(block.type);
-          const Icon = bt ? (ICONS[bt.name] ?? Square) : Square;
-          return <li key={`${block.id ?? 'block'}-${index}`} className="block-editor__template-row" style={{ paddingLeft: `${0.4 + depth * 0.5}rem` }}
-            title="From the template. Edit the template to change it.">
-            <Icon size={14} />
-            <span>{blockLabel(block, bt)}</span>
-          </li>;
-        })}
-      </ul>}
-      {part === 'before' && <p className="block-editor__template-slot">{rows.hasSlot ? 'This page’s content' : 'This page’s content (after the template)'}</p>}
-    </div>
+    <details className="block-editor__template">
+      <summary>Template “{name}”{template.status !== 'published' && ' (draft)'}</summary>
+      {list(rows.before, rows.hasSlot ? 'Above this page’s content' : 'Before this page’s content')}
+      {list(rows.after, 'Below this page’s content')}
+      {canEdit && <a href={`/app/sites/${siteId}/templates/${encodeURIComponent(template.id)}`}>Edit template</a>}
+    </details>
   );
+}
+
+/** An item of a content type of its own, such as a news item: its fields are its content. */
+function isTypedItem(contentType: ContentType | null | undefined): boolean {
+  return Boolean(contentType && contentType.id !== 'page');
+}
+
+/** What the Excerpt is for on this page: lists always, and the page itself when its template shows it. */
+export function excerptHelp(template: Pick<PageTemplate, 'blocks'> | null | undefined): string {
+  const onPage = /"template\/page_excerpt"|\{\{\{?\s*page\.(?:fields\.)?excerpt\b/.test(JSON.stringify(template?.blocks ?? []));
+  return `A short summary for lists and cards, such as the latest news on the start page. ${onPage ? 'The page’s template shows it on the page too.' : 'It is not shown on the page itself, so write the intro in the text as well.'}`;
+}
+
+/** What the details form holds, for its row in Structure. */
+export function detailsSummary(contentType: Pick<ContentType, 'fields'> | null | undefined): string {
+  const names = (contentType?.fields ?? []).map(field => field.label);
+  return contentType ? ['Title', ...names.slice(0, 3), ...(names.length > 3 ? ['…'] : [])].join(', ') : 'Title, search and sharing, address';
 }
 
 // ─── Field form ─────────────────────────────────────────────────────────
@@ -2433,8 +2474,10 @@ export function countAllBlocks(blocks: readonly Block[]): number {
 }
 
 function MetaPanel({
-  siteId, page, draft, onChange, onFixHeadings, beforeLeave, beforeModeSwitch, canWrite = true, permission = canWrite ? 'write' : 'read', contentType, hasUnsaved, structureLocked = false,
+  siteId, page, draft, onChange, onFixHeadings, beforeLeave, beforeModeSwitch, canWrite = true, permission = canWrite ? 'write' : 'read', contentType, hasUnsaved, structureLocked = false, pageTemplate,
 }: {
+  /** The template around the page, which can show the Excerpt on the page itself. */
+  pageTemplate?: PageTemplate | null;
   /** The person's permission on the Site, for the Page notes. */
   permission?: SharePermission;
   /** Commits the working copy before a mode switch, so the History copy includes it. */
@@ -2457,21 +2500,9 @@ function MetaPanel({
   const imageGuides = useImageGuides(siteId, contentType, draft.template);
   return (
     <div>
-      <h3 style={{ margin: '0 0 0.25rem', fontSize: '0.95rem', color: '#fafafa' }}>Page metadata</h3>
-      <p style={{ margin: '0 0 1rem', fontSize: '.8rem', color: '#a1a1aa' }}>
-        Title &amp; SEO for the whole page. Select a block to edit its content.
-      </p>
+      <h3 style={{ margin: '0 0 1rem', fontSize: '0.95rem', color: '#fafafa' }}>{isTypedItem(contentType) ? contentType!.label_singular : 'Page'}</h3>
 
-      <p style={{ margin: '0 0 1rem', fontSize: '.72rem', color: '#a1a1aa' }}>
-        Edits are kept as you work; <strong>Save changes</strong> makes them part of the page. Status and going live are under <strong>Publish</strong>.
-      </p>
-
-      {/* The Page's notes and open questions from the Site's notebook: read them before editing. */}
-      <details className="block-field-settings block-page-notes" open style={{ marginTop: 0, marginBottom: '1rem' }}>
-        <summary>Notes and questions</summary>
-        <PageNotesPanel siteId={siteId} pageId={page.id} permission={permission} dark />
-      </details>
-
+      {/* What the page says comes first: its title, its type's own fields and the intro text. */}
       <div style={fieldGroup}>
         <label htmlFor="block-page-title" style={fieldLabel}>Page title</label>
         <input id="block-page-title"
@@ -2482,107 +2513,109 @@ function MetaPanel({
         />
       </div>
 
-      <div style={fieldGroup}>
-        <label htmlFor="block-breadcrumb-label" style={fieldLabel}>Breadcrumb label</label>
-        <input id="block-breadcrumb-label" style={textInput} maxLength={200} value={draft.breadcrumb_label ?? ''} onChange={(e) => onChange('breadcrumb_label', e.target.value)} placeholder={draft.title || 'Uses the page title'} />
-      </div>
+      {contentType?.fields.map(field =>
+        <FieldInput key={field.name} siteId={siteId} triState field={field} imageGuide={imageGuides?.[field.name]} value={(draft.fields ?? {})[field.name]} onChange={value => onChange('fields', { ...draft.fields, [field.name]: value })} />)}
 
       {!contentType?.fields.some(field => field.name === 'excerpt') && (
         <div style={fieldGroup}>
           <label htmlFor="block-excerpt" style={fieldLabel}>Excerpt</label>
-          <p id="block-excerpt-help" className="field-help" style={{ margin: '0 0 6px', fontSize: '.78rem', lineHeight: 1.45, color: '#a1a1aa' }}>The intro text in lists and cards, such as the latest news on the start page. Lists never take it from the page’s own text.</p>
+          <p id="block-excerpt-help" className="field-help" style={{ margin: '0 0 6px', fontSize: '.78rem', lineHeight: 1.45, color: '#a1a1aa' }}>{excerptHelp(pageTemplate)}</p>
           <textarea id="block-excerpt" aria-describedby="block-excerpt-help" style={{ ...textInput, minHeight: 64, resize: 'vertical' }} maxLength={1000} value={draft.excerpt ?? ''} onChange={(e) => onChange('excerpt', e.target.value)} placeholder="Short summary for templates and listings" />
         </div>
       )}
 
-      <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', margin: '0 0 1rem', color: '#d4d4d8', fontSize: '.85rem', cursor: 'pointer' }}>
-        <input type="checkbox" checked={draft.footer_spacing === 'none'} onChange={e => onChange('footer_spacing', e.target.checked ? 'none' : 'auto')} />
-        Meet the footer edge to edge
-      </label>
-      <div style={fieldGroup}>
-        <label htmlFor="block-seo-title" style={fieldLabel}>SEO title</label>
-        <input id="block-seo-title"
-          style={textInput}
-          value={draft.seo_title ?? ''}
-          onChange={(e) => onChange('seo_title', e.target.value)}
-          placeholder={draft.title || 'Falls back to the page title'}
-        />
-      </div>
+      {/* The Page's notes and open questions from the Site's notebook: read them before editing. */}
+      <details className="block-field-settings block-page-notes" open>
+        <summary>Notes and questions</summary>
+        <PageNotesPanel siteId={siteId} pageId={page.id} permission={permission} dark />
+      </details>
 
-      <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', margin: '0.25rem 0 1rem', color: '#d4d4d8', fontSize: '.85rem', cursor: 'pointer' }}>
-        <input
-          type="checkbox"
-          checked={draft.append_seo_suffix !== false}
-          onChange={(e) => onChange('append_seo_suffix', e.target.checked)}
-        />
-        Append the site SEO suffix
-      </label>
+      <details className="block-field-settings">
+        <summary>Search and sharing</summary>
+        <div style={fieldGroup}>
+          <label htmlFor="block-seo-title" style={fieldLabel}>SEO title</label>
+          <input id="block-seo-title"
+            style={textInput}
+            value={draft.seo_title ?? ''}
+            onChange={(e) => onChange('seo_title', e.target.value)}
+            placeholder={draft.title || 'Falls back to the page title'}
+          />
+        </div>
 
-      <div style={fieldGroup}>
-        <label htmlFor="block-meta-description" style={fieldLabel}>Meta description</label>
-        <textarea id="block-meta-description"
-          style={{ ...textareaInput, minHeight: '4.5rem' }}
-          value={draft.seo_description ?? ''}
-          onChange={(e) => onChange('seo_description', e.target.value)}
-          placeholder="Short description for search results & sharing"
-        />
-      </div>
+        <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', margin: '0.25rem 0 1rem', color: '#d4d4d8', fontSize: '.85rem', cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={draft.append_seo_suffix !== false}
+            onChange={(e) => onChange('append_seo_suffix', e.target.checked)}
+          />
+          Append the site SEO suffix
+        </label>
 
-      <div style={fieldGroup}>
-        <label htmlFor="block-og-title" style={fieldLabel}>Sharing title</label>
-        <input id="block-og-title" style={textInput} value={draft.og_title ?? ''}
-          onChange={(e) => onChange('og_title', e.target.value)} placeholder="Uses the SEO title when empty" />
-      </div>
-      <div style={fieldGroup}>
-        <label htmlFor="block-og-description" style={fieldLabel}>Sharing description</label>
-        <textarea id="block-og-description" style={textareaInput} value={draft.og_description ?? ''}
-          onChange={(e) => onChange('og_description', e.target.value)} placeholder="Uses the meta description when empty" />
-      </div>
+        <div style={fieldGroup}>
+          <label htmlFor="block-meta-description" style={fieldLabel}>Meta description</label>
+          <textarea id="block-meta-description"
+            style={{ ...textareaInput, minHeight: '4.5rem' }}
+            value={draft.seo_description ?? ''}
+            onChange={(e) => onChange('seo_description', e.target.value)}
+            placeholder="Short description for search results & sharing"
+          />
+        </div>
 
-      <SharingImageField id="block-og-image" siteId={siteId} theme="dark" groupStyle={fieldGroup} labelStyle={fieldLabel}
-        value={draft.og_image} onChange={(value) => onChange('og_image', value)} />
+        <div style={fieldGroup}>
+          <label htmlFor="block-og-title" style={fieldLabel}>Sharing title</label>
+          <input id="block-og-title" style={textInput} value={draft.og_title ?? ''}
+            onChange={(e) => onChange('og_title', e.target.value)} placeholder="Uses the SEO title when empty" />
+        </div>
+        <div style={fieldGroup}>
+          <label htmlFor="block-og-description" style={fieldLabel}>Sharing description</label>
+          <textarea id="block-og-description" style={textareaInput} value={draft.og_description ?? ''}
+            onChange={(e) => onChange('og_description', e.target.value)} placeholder="Uses the meta description when empty" />
+        </div>
 
-      <div style={fieldGroup}>
-        <label htmlFor="block-og-alt" style={fieldLabel}>Sharing image alt text</label>
-        <input id="block-og-alt"
-          style={textInput}
-          value={draft.seo_image_alt ?? ''}
-          onChange={(e) => onChange('seo_image_alt', e.target.value)}
-          placeholder="Description of the sharing image"
-        />
-      </div>
+        <SharingImageField id="block-og-image" siteId={siteId} theme="dark" groupStyle={fieldGroup} labelStyle={fieldLabel}
+          value={draft.og_image} onChange={(value) => onChange('og_image', value)} />
 
-      <div style={fieldGroup}>
-        <label htmlFor="block-canonical" style={fieldLabel}>Canonical URL</label>
-        <input id="block-canonical"
-          style={textInput}
-          value={draft.canonical_url ?? ''}
-          onChange={(e) => onChange('canonical_url', e.target.value)}
-          placeholder="Leave empty for the default"
-        />
-      </div>
+        <div style={fieldGroup}>
+          <label htmlFor="block-og-alt" style={fieldLabel}>Sharing image alt text</label>
+          <input id="block-og-alt"
+            style={textInput}
+            value={draft.seo_image_alt ?? ''}
+            onChange={(e) => onChange('seo_image_alt', e.target.value)}
+            placeholder="Description of the sharing image"
+          />
+        </div>
 
-      <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', margin: '0.25rem 0 1rem', color: '#d4d4d8', fontSize: '.85rem', cursor: 'pointer' }}>
-        <input
-          type="checkbox"
-          checked={!!draft.noindex}
-          onChange={(e) => onChange('noindex', e.target.checked)}
-        />
-        Hide from search engines (noindex)
-      </label>
-      <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', marginBottom: '1rem', color: '#d4d4d8', fontSize: '.85rem' }}>
-        <input type="checkbox" checked={!!draft.nofollow} onChange={(e) => onChange('nofollow', e.target.checked)} />
-        Ask search engines not to follow links (nofollow)
-      </label>
+        <div style={fieldGroup}>
+          <label htmlFor="block-canonical" style={fieldLabel}>Canonical URL</label>
+          <input id="block-canonical"
+            style={textInput}
+            value={draft.canonical_url ?? ''}
+            onChange={(e) => onChange('canonical_url', e.target.value)}
+            placeholder="Leave empty for the default"
+          />
+        </div>
 
-      <div style={{ borderTop: '1px solid #2a2a30', paddingTop: '0.85rem' }}>
+        <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', margin: '0.25rem 0 1rem', color: '#d4d4d8', fontSize: '.85rem', cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={!!draft.noindex}
+            onChange={(e) => onChange('noindex', e.target.checked)}
+          />
+          Hide from search engines (noindex)
+        </label>
+        <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', marginBottom: '1rem', color: '#d4d4d8', fontSize: '.85rem' }}>
+          <input type="checkbox" checked={!!draft.nofollow} onChange={(e) => onChange('nofollow', e.target.checked)} />
+          Ask search engines not to follow links (nofollow)
+        </label>
+      </details>
+
+      <details className="block-field-settings">
+        <summary>Address, date and template</summary>
         <PageContentTypePicker siteId={siteId} page={page} disabled={hasUnsaved || structureLocked} />
         {!structureLocked && canWrite && <PageSettingsActions siteId={siteId} page={{ ...page, title: draft.title, status: draft.status, date_published: draft.date_published }} hasUnsaved={hasUnsaved} beforeLeave={beforeLeave} />}
         {contentType ? <>
           <p>Content type: <a style={{ color: '#a5b4fc' }} href={`/app/sites/${siteId}/content-types/${contentType.name}`}>{contentType.label_singular}</a></p>
           {contentType.id !== 'page' && contentType.route_template && <OwnPageField value={draft.own_page} onChange={value => onChange('own_page', value)} />}
-          {contentType.fields.map(field =>
-            <FieldInput key={field.name} siteId={siteId} triState field={field} imageGuide={imageGuides?.[field.name]} value={(draft.fields ?? {})[field.name]} onChange={value => onChange('fields', { ...draft.fields, [field.name]: value })} />)}
           {contentType.template && <a style={{ color: '#a5b4fc' }} href={`/app/sites/${siteId}/templates/${contentType.template}`}>Edit default template</a>}
         </> : null}
         <label style={fieldLabel} htmlFor="page-sort-order">Page order</label>
@@ -2591,7 +2624,15 @@ function MetaPanel({
         {!structureLocked && <TemplatePicker siteId={siteId} pageId={page.id} currentTemplate={draft.template} contentType={page.content_type} defaultTemplate={contentType?.template} onChange={value => onChange('template', value)} blocks={draft.blocks ?? []} pageTitle={draft.title ?? page.title} onFixHeadings={onFixHeadings} />}
         <ContentModeSwitcher siteId={siteId} pageId={page.id} currentMode="blocks" blockCount={countAllBlocks(draft.blocks ?? [])} hasUnsaved={hasUnsaved}
           beforeSwitch={beforeModeSwitch} />
-      </div>
+        <div style={fieldGroup}>
+          <label htmlFor="block-breadcrumb-label" style={fieldLabel}>Breadcrumb label</label>
+          <input id="block-breadcrumb-label" style={textInput} maxLength={200} value={draft.breadcrumb_label ?? ''} onChange={(e) => onChange('breadcrumb_label', e.target.value)} placeholder={draft.title || 'Uses the page title'} />
+        </div>
+        <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', margin: '0 0 1rem', color: '#d4d4d8', fontSize: '.85rem', cursor: 'pointer' }}>
+          <input type="checkbox" checked={draft.footer_spacing === 'none'} onChange={e => onChange('footer_spacing', e.target.checked ? 'none' : 'auto')} />
+          Meet the footer edge to edge
+        </label>
+      </details>
 
       <details className="block-field-settings" open={!!draft.custom_css}>
         <summary>Page CSS</summary>
@@ -2644,7 +2685,7 @@ function RecordForm({ siteId, page, draft, contentType, hasUnsaved, onChange, be
       {!contentType.fields.some(field => field.name === 'excerpt') && (
         <div style={fieldGroup}>
           <label htmlFor="block-excerpt" style={fieldLabel}>Excerpt</label>
-          <p id="block-excerpt-help" className="field-help" style={{ margin: '0 0 6px', fontSize: '.78rem', lineHeight: 1.45, color: '#a1a1aa' }}>The intro text in lists and cards, such as the latest news on the start page. Lists never take it from the page’s own text.</p>
+          <p id="block-excerpt-help" className="field-help" style={{ margin: '0 0 6px', fontSize: '.78rem', lineHeight: 1.45, color: '#a1a1aa' }}>A short summary for lists and cards. Lists never take it from the text itself.</p>
           <textarea id="block-excerpt" aria-describedby="block-excerpt-help" style={{ ...textInput, minHeight: 64, resize: 'vertical' }} maxLength={1000} value={draft.excerpt ?? ''} onChange={(e) => onChange('excerpt', e.target.value)} placeholder="Short summary for listings" />
         </div>
       )}
@@ -2690,8 +2731,10 @@ function cssClassHints(styles: SiteStyle[] | null, blocks: Block[]): Array<{ cla
 }
 
 export function BlockFieldForm({
-  siteId, block, blockType, activeBp = DEFAULT_BP, onChange, onStyleOverrides, reuse, flushRef, onDirty, responsiveBreakpoints, fieldDecorator, blockTypeHref, onRemove,
+  siteId, block, blockType, activeBp = DEFAULT_BP, onChange, onStyleOverrides, reuse, flushRef, onDirty, responsiveBreakpoints, fieldDecorator, blockTypeHref, onRemove, registry,
 }: {
+  /** Every block type, so a composed type's pictures can be described. */
+  registry?: Map<string, BlockType>;
   /** Delete the block (a Delete button beside its title). Omitted where it cannot be deleted. */
   onRemove?: () => void;
   /** Make global, detach, save as template. Omitted where the editor cannot. */
@@ -2714,7 +2757,7 @@ export function BlockFieldForm({
   flushRef?: React.MutableRefObject<(() => Promise<void>) | null>;
   onDirty?: () => void;
 }) {
-  const [local, setLocal] = useState<Record<string, unknown>>(block.data ?? {});
+  const [local, setLocal] = useState<Record<string, unknown>>(() => quoteBlockData(block.type, block.data ?? {}));
   const renderVersion = useContext(RenderVersionContext);
   const saveTimer = useRef<number | null>(null);
   const pending = useRef<Record<string, unknown>>({});
@@ -2745,13 +2788,15 @@ export function BlockFieldForm({
   }, [block.id, flushRef]);
 
   useEffect(() => {
-    setLocal(block.data ?? {});
+    setLocal(quoteBlockData(block.type, block.data ?? {}));
   }, [block.id]);
 
   function commit(field: string, storedValue: unknown) {
     setLocal((current) => ({ ...current, [field]: storedValue }));
     // Preserve every field edited within the debounce window.
     pending.current[field] = storedValue === undefined ? null : storedValue;
+    // A Text block that was styled as a quote is shown with the quote as an element; its text replaces the style.
+    if (field === 'html' && block.data?.style_id && local.style_id === undefined) pending.current.style_id = null;
     onDirty?.();
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => { void flush().catch(() => {}); }, 600);
@@ -2820,7 +2865,7 @@ export function BlockFieldForm({
       },
     } : undefined;
     // A second picture, such as the one for phones, needs its guide only once it is chosen.
-    const guide = layout || (f.type === 'image' && raw) ? blockImageGuide({ ...block, data: local }, f.type === 'image' ? f.name : 'image', new Map([[blockType.id, blockType]]), { renderVersion, responsiveBreakpoints }) : null;
+    const guide = layout || (f.type === 'image' && raw) ? blockImageGuide({ ...block, data: local }, f.type === 'image' ? f.name : 'image', registry?.has(blockType.id) ? registry : new Map([[blockType.id, blockType]]), { renderVersion, responsiveBreakpoints }) : null;
     // The input shows the value resolved at the active breakpoint; `hasOwn` marks whether THIS
     // breakpoint sets it explicitly (vs. inheriting a smaller breakpoint's value).
     const hasOwn = responsive && isResponsiveValue(raw) && (raw as Partial<Record<Breakpoint, unknown>>)[activeBp] !== undefined;

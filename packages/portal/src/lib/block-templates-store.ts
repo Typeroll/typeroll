@@ -7,6 +7,7 @@ import {
   blockTemplateId,
   copyBlocksWithNewIds,
   ensureBlockIds,
+  oneQuoteFormat,
   paths,
   validateBlockTemplateInput,
   type Block,
@@ -44,7 +45,7 @@ export async function createBlockTemplate(ctx: TemplateCtx, input: unknown): Pro
   const template: BlockTemplate = {
     id, name: value.name!, ...(value.description ? { description: value.description } : {}),
     ...(value.kind ? { kind: value.kind } : {}), ...(value.category ? { category: value.category } : {}), ...(value.preview ? { preview: value.preview } : {}),
-    blocks: ensureBlockIds(JSON.parse(JSON.stringify(value.blocks))), created_at: now, updated_at: now,
+    blocks: oneQuoteFormat([], ensureBlockIds(JSON.parse(JSON.stringify(value.blocks)))), created_at: now, updated_at: now,
   };
   const { id: _id, ...doc } = template;
   await getStore().setDoc(paths.blockTemplate(ctx.orgId, ctx.siteId, id), doc);
@@ -58,7 +59,7 @@ export async function updateBlockTemplate(ctx: TemplateCtx, id: string, input: u
   if ((input as { id?: unknown }).id !== undefined && (input as { id?: unknown }).id !== id) throw new BlockTemplateError('A block template id cannot change', 400);
   const next: BlockTemplate = {
     ...current, ...value,
-    ...(value.blocks ? { blocks: ensureBlockIds(JSON.parse(JSON.stringify(value.blocks))) } : {}),
+    ...(value.blocks ? { blocks: oneQuoteFormat(current.blocks, ensureBlockIds(JSON.parse(JSON.stringify(value.blocks)))) } : {}),
     updated_at: new Date().toISOString(),
   };
   if (value.description === '') delete next.description;

@@ -119,7 +119,7 @@ test('empty blocks show what to add, and inserts go where the editor says', asyn
   }
 });
 
-test('Structure shows the page template’s blocks around the page’s own', async ({ page }) => {
+test('Structure shows the page’s own blocks, with its template closed below them', async ({ page }) => {
   const id = 'canvas-template-tree';
   const templateFile = `${DEFAULT_MAIN}/page_templates/tree-frame`;
   await e2eStore.setMany([
@@ -137,15 +137,19 @@ test('Structure shows the page template’s blocks around the page’s own', asy
     await gotoReady(page, `/app/sites/default/pages/${id}`);
     await page.getByRole('button', { name: 'Structure', exact: true }).click();
     const blocks = page.locator('#block-editor-blocks');
-    await expect(blocks.getByText('From template')).toContainText('Campaign layout');
+    // Closed until asked for: the page is edited without its template.
+    const templateTitle = blocks.getByText('Campaign title', { exact: true });
+    await expect(templateTitle).toBeHidden();
+    await blocks.getByText('Template “Campaign layout”', { exact: true }).click();
+    await expect(templateTitle).toBeVisible();
     await expect(blocks.getByRole('link', { name: 'Edit template', exact: true })).toHaveAttribute('href', '/app/sites/default/templates/tree-frame');
-    await expect(page.getByRole('list', { name: 'Template blocks above this page’s content' })).toContainText('Campaign title');
-    await expect(page.getByRole('list', { name: 'Template blocks below this page’s content' })).toContainText('Campaign button');
+    await expect(page.getByRole('list', { name: 'Template blocks: above this page’s content' })).toContainText('Campaign title');
+    await expect(page.getByRole('list', { name: 'Template blocks: below this page’s content' })).toContainText('Campaign button');
     // Read-only: no edit button for the template's blocks; the page's own block keeps its own.
     await expect(page.getByRole('button', { name: 'Edit Campaign title', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Edit Own heading', exact: true })).toBeVisible();
     const order = await blocks.locator('.block-editor__template-row, .block-editor__block-name').allTextContents();
-    expect(order).toEqual(['Campaign title', 'Own heading', 'Campaign button']);
+    expect(order).toEqual(['Own heading', 'Campaign title', 'Campaign button']);
   } finally {
     await cleanup(page, id, templateFile);
   }

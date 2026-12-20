@@ -1,4 +1,4 @@
-import { countBlockH1s, ensureBlockIds, getPageTemplateStarter, slugify, templateMatchesContentType, type Block, type PageTemplate, type PageTemplateStarterKind } from '@typeroll/shared';
+import { countBlockH1s, ensureBlockIds, getPageTemplateStarter, oneQuoteFormat, slugify, templateMatchesContentType, type Block, type PageTemplate, type PageTemplateStarterKind } from '@typeroll/shared';
 import { assertStructureChange, StructureLockedError } from './structure-lock';
 import { vstore } from './version-store';
 import { blockTreeInputError } from './block-tree-input';
@@ -63,7 +63,7 @@ export async function savePageTemplate(ctx: ContentTypeContext, id: string, inpu
   if (countBlockH1s(next.blocks) > 1) throw new ContentTypeError('A Page template should provide only one H1. Change additional headings to H2.');
   const media = await resolveMediaBlocks(ctx, next.blocks, await siteBlockRegistry(ctx), existing?.blocks);
   if ('issue' in media) throw new ContentTypeError(media.issue.message, media.issue.status);
-  next.blocks = ensureBlockIds(media.value);
+  next.blocks = oneQuoteFormat(existing?.blocks, ensureBlockIds(media.value));
   if (existing && next.applies_to !== existing.applies_to) {
     const [pages, types] = await Promise.all([vstore.pageSummaries(ctx.orgId, ctx.siteId, ctx.versionId), vstore.contentTypes(ctx.orgId, ctx.siteId, ctx.versionId)]);
     const usedTypes = new Set([...pages.filter(page => page.template === id).map(page => page.content_type ?? 'page'), ...types.filter(type => type.template === id || type.allowed_templates?.includes(id)).map(type => type.id)]);

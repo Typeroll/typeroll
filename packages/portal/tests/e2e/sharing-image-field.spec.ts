@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { gotoReady, reloadReady } from './helpers/ready';
+import { gotoReady, openDetailsGroup, reloadReady } from './helpers/ready';
 import { DEFAULT_MAIN, DEFAULT_SITE, e2eStore, PORTAL_ORIGIN } from './helpers/store';
 
 // A page's sharing image (og_image) is chosen from the media library like a
@@ -32,6 +32,7 @@ for (const mode of ['blocks', 'html'] as const) {
           const more = target.getByRole('button', { name: 'More actions', exact: true });
           if (await more.isVisible()) await more.click();
           await target.getByRole('button', { name: 'Page settings', exact: true }).click();
+          await openDetailsGroup(target, 'Search and sharing');
         }
         else {
           if (width < 768) await target.getByRole('navigation', { name: 'Editor panels' }).getByRole('button', { name: 'Edit', exact: true }).click();

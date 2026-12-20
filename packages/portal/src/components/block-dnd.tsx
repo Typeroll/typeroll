@@ -194,7 +194,6 @@ export function useBlockDnd(opts: UseBlockDndOptions): UseBlockDnd {
 
   // The canvas is opaque-origin. Geometry and visual commands travel over
   // the editor bridge; only the iframe element itself is touched here.
-  const savedPointerEventsRef = useRef<string>('');
 
   function setTarget(containerId: string, index: number): void {
     setDropTarget((prev) =>
@@ -272,10 +271,6 @@ export function useBlockDnd(opts: UseBlockDndOptions): UseBlockDnd {
         : blockId;
       setActiveDrag({ kind: 'existing', blockId, label });
     }
-    // Make the preview pointer-transparent so events flow to dnd-kit in the
-    // parent while the pointer is over the canvas; we hit-test it ourselves.
-    const iframe = canvas?.getIframe();
-    if (iframe) { savedPointerEventsRef.current = iframe.style.pointerEvents; iframe.style.pointerEvents = 'none'; }
   }
 
   function onDragMove(e: DragMoveEvent): void {
@@ -315,8 +310,6 @@ export function useBlockDnd(opts: UseBlockDndOptions): UseBlockDnd {
     setActiveDrag(null);
     setDropTarget(null);
     hideIndicator();
-    const iframe = canvas?.getIframe();
-    if (iframe) iframe.style.pointerEvents = savedPointerEventsRef.current;
   }
 
   function onDragEnd(): void {

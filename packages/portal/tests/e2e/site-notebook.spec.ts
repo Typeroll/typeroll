@@ -95,10 +95,10 @@ test('editors keep the notebook, viewers read it, and a Page shows its notes bes
     await expect(panel).toContainText('No open questions on this Page.');
     await page.screenshot({ path: info.outputPath('page-editor-1440.png') });
 
-    // The phone: the Page's settings pane holds the same panel.
+    // The phone: the Page's details pane holds the same panel.
     await page.setViewportSize({ width: 390, height: 844 });
     await gotoReady(page, `/app/sites/${SITE}/pages/${PAGE}`);
-    await page.getByRole('navigation', { name: 'Editor panels' }).getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('navigation', { name: 'Editor panels' }).getByRole('button', { name: 'Details' }).click();
     await expect(page.locator(`[data-page-notes="${PAGE}"]`)).toBeVisible();
     await page.screenshot({ path: info.outputPath('page-notes-390.png') });
 

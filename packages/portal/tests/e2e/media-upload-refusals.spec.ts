@@ -92,7 +92,7 @@ for (const name of ['iPhone 13', 'iPad Pro 11'] as const) {
       try {
         await gotoReady(page, `/app/sites/default/pages/${id}`);
         const panels = page.getByRole('navigation', { name: 'Editor panels' });
-        if (await panels.isVisible()) await panels.getByRole('button', { name: 'Blocks', exact: true }).click();
+        if (await panels.isVisible()) await panels.getByRole('button', { name: 'Content', exact: true }).click();
         await page.getByRole('button', { name: 'Structure', exact: true }).click();
         await page.locator('.block-editor__blocks').getByRole('button', { name: /^Edit / }).first().click();
         const upload = page.getByLabel('Upload image', { exact: true }).first();

@@ -99,7 +99,8 @@ export default function FieldInput({
       );
     }
     case 'style': {
-      const options = stylesForTarget(siteStyles ?? [], field.style_target ?? 'text');
+      // A quote in running text is an element (Paragraph style: Quote), not a style for the whole Text block.
+      const options = stylesForTarget(siteStyles ?? [], field.style_target ?? 'text').filter(style => editedType?.id !== 'core/prose' || style.role !== 'quote' || style.id === v);
       const missing = v && !options.some(style => style.id === v);
       const roleDefault = field.style_default_role ? (siteStyles ?? []).find(style => style.role === field.style_default_role) : undefined;
       return (
