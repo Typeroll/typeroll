@@ -50,6 +50,10 @@ mobile columns are intentional. An explicit responsive `cols.mobile` is honored;
 Masonry is opt-in and also uses the explicit mobile count. Other blocks retain
 the five breakpoints above.
 
+From render version 39, plain Post cards with images get a thin line between
+them where they stack on a phone. Do not add borders or separators for this;
+set `mobile_dividers: "none"` on the list to leave the line out.
+
 Content gutters default to 1.25rem below 768px and 1.75rem at/above 768px.
 Full-bleed section backgrounds keep their padded inner content. Customize
 `--content-gutter` in site CSS if needed. Rebuild published sites after upgrading
