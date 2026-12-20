@@ -1453,6 +1453,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
             onSave={saveAll}
             onDiscard={discardWc}
             onStatusChange={changeStatus}
+            problem={error}
             docUpdatedAt={draft.date_updated ?? null}
             lastDeployedAt={lastDeployedAt}
             previewUrl={null}
@@ -1562,6 +1563,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
             onSave={saveAll}
             onDiscard={discardWc}
             onStatusChange={changeStatus}
+            problem={error}
             docUpdatedAt={draft.date_updated ?? null}
             lastDeployedAt={lastDeployedAt}
             previewUrl={previewUrl}

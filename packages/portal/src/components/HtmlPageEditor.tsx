@@ -405,6 +405,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
             onSave={saveAll}
             onDiscard={discardWc}
             onStatusChange={changeStatus}
+            problem={error}
             docUpdatedAt={draft.date_updated ?? null}
             lastDeployedAt={lastDeployedAt}
             previewUrl={previewUrl}

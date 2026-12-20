@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { ok, withErrorBoundary, versionParam, writeAuthority, type ToolDef } from './helpers.js';
-const schema = z.array(z.object({ name: z.string(), label: z.string(), type: z.enum(['text', 'textarea', 'richtext', 'image', 'file', 'color', 'select', 'multiselect', 'boolean', 'number', 'url', 'email', 'date', 'datetime', 'list', 'list_simple', 'array', 'object', 'page_ref', 'page_ref_list']) }).passthrough());
+const schema = z.array(z.object({ name: z.string(), label: z.string(), type: z.enum(['text', 'textarea', 'richtext', 'image', 'file', 'color', 'select', 'multiselect', 'boolean', 'number', 'url', 'email', 'date', 'datetime', 'list', 'list_simple', 'array', 'object', 'page_ref', 'page_ref_list']) }).extend({
+  required: z.boolean().optional().describe('No page of this type can be published, unlisted or scheduled without a value, through any surface. Pages already live without it keep working.'),
+  recommended: z.boolean().optional().describe('Remind whoever writes the page when the value is empty, without stopping anything. Not together with required.'),
+}).passthrough());
 const fields = {
   label_singular: z.string().optional(), label_plural: z.string().optional(), fields: schema.optional(),
   page_field_rules: z.record(z.string(), z.object({ label: z.string().optional(), writable_by: z.array(z.enum(['portal', 'owner', 'agent', 'app', 'import'])) })).optional(),

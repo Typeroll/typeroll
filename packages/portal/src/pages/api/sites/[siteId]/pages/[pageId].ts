@@ -1,6 +1,7 @@
 import { pageFooterSpacingWarnings } from '../../../../../lib/footer-spacing-warnings';
 import { customCssWriteError } from '../../../../../lib/custom-css-write';
 import { pageAddress, pageContentType, validatePagePresentation } from '../../../../../lib/page-fields';
+import { requiredFieldsRefusal } from '../../../../../lib/required-fields';
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, json, requirePermission } from '../../../../../lib/access';
 import { vstore } from '../../../../../lib/version-store';
@@ -101,6 +102,8 @@ export const PUT: APIRoute = async ({ request, cookies, params, locals }) => {
   if (type) {
     const error = await validatePagePresentation({ orgId: owner_org_id, siteId: site.id, versionId }, type, { ...existing, ...update });
     if (error) return json({ error }, 400);
+    const incomplete = requiredFieldsRefusal(type, { ...existing, ...update } as Page, existing, { actor: 'portal' });
+    if (incomplete) return json({ error: incomplete.message, code: incomplete.code, details: incomplete.details }, 400);
   }
 
   // SEO/Core Web Vitals transform: defaults loading="lazy"+decoding="async"

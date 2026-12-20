@@ -6,6 +6,7 @@ import { pageWriteSnapshot, contentTypeWriteSnapshot } from './version-store';
 import { applyFieldAuthority, conflictResponse, readProvenance } from './field-authority';
 import { answerRevision } from './owner-proposals';
 import { validatePageFields } from './page-fields';
+import { requiredFieldsRefusal } from './required-fields';
 import { sanitizeBody } from './sanitize';
 import { resolveMediaFields } from './media/media-field-writes';
 import { markSiteDirty } from './auto-deploy';
@@ -133,6 +134,8 @@ export async function importPageFields(scope: Scope, pageId: string, input: unkn
     actor: 'import', actorId, sourceUrl: input.source_url as string | undefined, importRunId: input.import_run_id as string | undefined });
   if (authority.rejected.length) throw new PageImportError(conflictResponse(authority.rejected).error, 409, { rejected_fields: authority.rejected });
   const next: Page = { ...page, fields: nextFields, _provenance: authority.provenance };
+  const incomplete = requiredFieldsRefusal(state.type, next, page, { actor: 'import' });
+  if (incomplete) throw new PageImportError(incomplete.message, 400, incomplete.details as unknown as Record<string, unknown>);
   if (contentPagePath(page, state.type) !== contentPagePath(next, state.type))
     throw new PageImportError('Import would change the Page URL. Use the normal route-editing flow.', 409);
   if (isDeepStrictEqual(page.fields ?? {}, nextFields)) return { page_id: pageId, changed: false, revision: state.revision };

@@ -92,6 +92,8 @@ interface PublishMenuProps {
   onSave: () => Promise<unknown> | void;
   onDiscard: () => Promise<void> | void;
   onStatusChange: (status: string) => Promise<void> | void;
+  /** Why the last save or status change was refused. On a phone this panel covers the editor's own message. */
+  problem?: string | null;
   docUpdatedAt?: string | null;
   lastDeployedAt?: string | null;
   /** Opens the SAVED version in a new tab (drafts visible, unsaved edits
@@ -297,6 +299,7 @@ export default function PublishMenu({
   onSave,
   onDiscard,
   onStatusChange,
+  problem,
   docUpdatedAt,
   lastDeployedAt,
   previewUrl,
@@ -514,6 +517,7 @@ export default function PublishMenu({
                 <option key={o.value} value={o.value}>{o.label}</option>
               ))}
             </select>
+            {problem && <p role="alert" className="pmenu__hint pmenu__hint--error">{problem}</p>}
             <p id={statusHintId} className="pmenu__hint">
               {statusOptions.find((option) => option.value === pubStatus)?.description ?? 'Only published and unlisted content is included in deploys.'}
             </p>

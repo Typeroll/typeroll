@@ -9,7 +9,7 @@
 // as the cookie-auth editor route — a human Save and an agent commit are
 // the same operation.
 
-import { pageRequiredFieldsWarnings } from '../../../../../../lib/required-fields';
+import { pageEmptyFieldsWarnings } from '../../../../../../lib/required-fields';
 import { writtenValidationIssues } from '../../../../../../lib/written-validation';
 import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
@@ -94,7 +94,7 @@ export const POST: APIRoute = async ({ request, params }) => {
     // A saved page reports its malformed links (stored as written), like page writes do.
     const saved = target.kind === 'page' ? await vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, target.id) : null;
     const written = saved ? writtenValidationIssues(saved, saved) : {};
-    const warnings = await pageRequiredFieldsWarnings(ctx, saved);
+    const warnings = await pageEmptyFieldsWarnings(ctx, saved);
     return apiResponse(ctx, { ok: true, ...result, ...(warnings.length ? { warnings } : {}), ...written }, 200, {});
   } catch (e) {
     if (e instanceof WorkingCopyError) return apiError(e.message, e.status, ctx, e);

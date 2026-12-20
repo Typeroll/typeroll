@@ -119,7 +119,31 @@ A content type write keeps a field's link: send the field without `taxonomy`
 `taxonomy_field_type`) or be removed (409 `taxonomy_field_removed`) until it is
 unlinked (`unlink_taxonomy_field`).
 
-`required` marks a completeness requirement. `rendered: false` prevents a custom
+### Required and recommended fields
+
+In the portal, choose **Optional**, **Recommended** or **Required** under
+**Must it be filled in?** on the field. In the API and MCP, set
+`required: true` or `recommended: true`, not both.
+
+|             | Empty on a draft                   | Empty when the page is published         |
+| ----------- | ---------------------------------- | ---------------------------------------- |
+| Required    | Warning `required_fields_empty`    | Refused with 400 `required_fields_empty` |
+| Recommended | Warning `recommended_fields_empty` | Warning `recommended_fields_empty`       |
+
+A required field holds for the portal, the API, MCP and the chat assistant. A
+page without the value cannot be published, unlisted or scheduled, and the value
+cannot be emptied on a page that is. A refused write changes nothing. The answer
+names the fields and their choices in `details.fields`. To publish a draft and
+set the value in one write, send both with `save: true`.
+
+Pages that were already live when the field became required keep working and can
+be edited; the warning says what they lack. Site copies and package imports keep
+their pages as they are. A field that only `owner`, `app` or `import` may write
+is not demanded of an editor.
+
+### Who may write a field
+
+`rendered: false` prevents a custom
 field from reaching public rendering. `writable_by` can restrict edits to
 `portal`, `owner`, `agent`, `app` or `import`. Rejected ownership conflicts return
 HTTP 409. `page_field_rules` configures write authority for supported common

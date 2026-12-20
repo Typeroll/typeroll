@@ -39,7 +39,7 @@ import { headingAnchorWarnings, pageDraftBody } from '../../../../../../lib/head
 import { checkAlternates } from '../../../../../../lib/page-alternates';
 import { blockTreeInputError } from '../../../../../../lib/block-tree-input';
 import { pickWritable, REPLACEABLE } from '../../../../../../lib/page-writable';
-import { pageRequiredFieldsWarnings } from '../../../../../../lib/required-fields';
+import { pageEmptyFieldsWarnings } from '../../../../../../lib/required-fields';
 import { contentModeMismatch } from '../../../../../../lib/content-mode-warning';
 import { pageExcerpt, type Page, type PageBody } from '@typeroll/shared';
 
@@ -196,7 +196,7 @@ export const PATCH: APIRoute = async ({ request, params }) => {
     // already spent the round trip. It has to travel in the body, because a
     // caller driving the API cannot read our logs.
     const mismatch = contentModeMismatch((payload.page as Page | null)?.content_mode, body, `/api/v1/sites/${ctx.siteId}/pages/${pageId}/mode`);
-    const warnings: unknown[] = [...await treeWriteWarnings(ctx, body.blocks), ...(mismatch ? [mismatch] : []), ...await anchorWarnings(ctx, existing, before, payload), ...await pageRequiredFieldsWarnings(ctx, payload.page as Page | null)];
+    const warnings: unknown[] = [...await treeWriteWarnings(ctx, body.blocks), ...(mismatch ? [mismatch] : []), ...await anchorWarnings(ctx, existing, before, payload), ...await pageEmptyFieldsWarnings(ctx, payload.page as Page | null)];
     const cssWarnings = customCssWarnings(body.custom_css).map(({ line, message }) => ({ line, message }));
     const written = writtenValidationIssues(existing, update);
     return apiResponse(ctx, { ...payload, ...(warnings.length ? { warnings } : {}), ...(cssWarnings.length ? { css_warnings: cssWarnings } : {}), ...written }, 200, body);
@@ -244,7 +244,7 @@ export const PUT: APIRoute = async ({ request, params }) => {
     // already spent the round trip. It has to travel in the body, because a
     // caller driving the API cannot read our logs.
     const mismatch = contentModeMismatch((payload.page as Page | null)?.content_mode, body, `/api/v1/sites/${ctx.siteId}/pages/${pageId}/mode`);
-    const warnings: unknown[] = [...await treeWriteWarnings(ctx, body.blocks), ...(mismatch ? [mismatch] : []), ...await anchorWarnings(ctx, existing, before, payload), ...await pageRequiredFieldsWarnings(ctx, payload.page as Page | null)];
+    const warnings: unknown[] = [...await treeWriteWarnings(ctx, body.blocks), ...(mismatch ? [mismatch] : []), ...await anchorWarnings(ctx, existing, before, payload), ...await pageEmptyFieldsWarnings(ctx, payload.page as Page | null)];
     const cssWarnings = customCssWarnings(body.custom_css).map(({ line, message }) => ({ line, message }));
     const written = writtenValidationIssues(existing, update);
     return apiResponse(ctx, { ...payload, ...(warnings.length ? { warnings } : {}), ...(cssWarnings.length ? { css_warnings: cssWarnings } : {}), ...written }, 200, body);

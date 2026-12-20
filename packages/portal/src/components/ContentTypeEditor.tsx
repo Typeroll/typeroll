@@ -152,7 +152,16 @@ export default function ContentTypeEditor({ siteId, contentType, templates: init
         if (!stored || stored.type !== field.type) return field.taxonomy ? null : <p className="muted text-sm">Save the content type to manage these choices as categories.</p>;
         return <FieldTaxonomyLink siteId={siteId} type={saved} field={stored} onChanged={() => { void refreshTaxonomy(field.name); }} />;
       })()}
-      <label><input type="checkbox" checked={!!field.required} onChange={e => editField(index, { required: e.target.checked })} /> Required</label>
+      <div className="content-type-editor__field">
+        <label htmlFor={`content-type-field-${index}-need`}>Must it be filled in?</label>
+        <select id={`content-type-field-${index}-need`} value={field.required ? 'required' : field.recommended ? 'recommended' : 'optional'} aria-describedby={`content-type-field-${index}-need-help`}
+          onChange={e => editField(index, { required: e.target.value === 'required' || undefined, recommended: e.target.value === 'recommended' || undefined })}>
+          <option value="optional">Optional</option>
+          <option value="recommended">Recommended</option>
+          <option value="required">Required</option>
+        </select>
+        <p id={`content-type-field-${index}-need-help`} className="muted text-sm">{field.required ? 'A page cannot be published without it.' : field.recommended ? 'The editor is reminded when it is empty.' : 'Nothing is said when it is empty.'}</p>
+      </div>
       <button type="button" className="btn btn--ghost btn--sm content-type-editor__remove" onClick={() => update({ fields: type.fields?.filter((_, i) => i !== index) })}>Remove field</button>
     </fieldset>)}
     <button type="button" className="btn btn--secondary" onClick={() => {

@@ -1,4 +1,4 @@
-import { pageRequiredFieldsWarnings, type RequiredFieldsWarning } from '../../../../../../lib/required-fields';
+import { pageEmptyFieldsWarnings, type EmptyFieldsWarning } from '../../../../../../lib/required-fields';
 import { validateAnswerSources } from '../../../../../../lib/answer-source-input';
 // POST /api/v1/sites/{siteId}/pages/batch-write
 //
@@ -85,7 +85,7 @@ export const POST: APIRoute = async ({ request, params }) => {
   const ids = body.flatMap(raw => raw && typeof raw === 'object' && typeof raw.page_id === 'string' ? [raw.page_id] : []);
   if (new Set(ids).size !== ids.length) return apiError('Each page_id may occur only once per batch');
 
-  const results = await mapWrites(body, async (raw): Promise<{ page_id: string; ok: boolean; saved?: boolean; staged?: string[]; applied_immediately?: string[]; error?: string; code?: string; details?: Record<string, unknown>; warnings?: Array<BlockTreeWarning | HeadingAnchorChangedWarning | RequiredFieldsWarning>; validation_issues?: WrittenValidationIssue[]; validation_issues_total?: number }> => {
+  const results = await mapWrites(body, async (raw): Promise<{ page_id: string; ok: boolean; saved?: boolean; staged?: string[]; applied_immediately?: string[]; error?: string; code?: string; details?: Record<string, unknown>; warnings?: Array<BlockTreeWarning | HeadingAnchorChangedWarning | EmptyFieldsWarning>; validation_issues?: WrittenValidationIssue[]; validation_issues_total?: number }> => {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { page_id: '', ok: false, error: 'Each entry must be an object' };
       const item = raw as Item;
       const pageId = typeof item.page_id === 'string' ? item.page_id : '';
@@ -127,13 +127,13 @@ export const POST: APIRoute = async ({ request, params }) => {
         );
         // Per entry, beside its own result: a sweep of 200 pages must say
         // which page carried the inert key, not that one of them did.
-        const warnings: Array<BlockTreeWarning | HeadingAnchorChangedWarning | RequiredFieldsWarning> = rawPatch.blocks === undefined ? [] : await treeWriteWarnings(ctx, rawPatch.blocks, await registry());
+        const warnings: Array<BlockTreeWarning | HeadingAnchorChangedWarning | EmptyFieldsWarning> = rawPatch.blocks === undefined ? [] : await treeWriteWarnings(ctx, rawPatch.blocks, await registry());
         const fresh = before ? await measureRequestStep('read_page', () => vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, pageId)) : null;
         if (before && fresh) warnings.push(...await headingAnchorWarnings(ctx, existing, before, await pageDraftBody(ctx, pageId, fresh)));
         // A saved entry is read back as saved; a staged one is the saved page with its draft.
         const draft = result.committed ? fresh ?? await vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, pageId)
           : overlayWorkingCopy(existing, await readWorkingCopy(ctx, { kind: 'page', id: pageId }));
-        warnings.push(...await pageRequiredFieldsWarnings(ctx, draft));
+        warnings.push(...await pageEmptyFieldsWarnings(ctx, draft));
         // Malformed links and linked images without a name in this entry, stored as written (P33: page, block and field).
         const written = writtenValidationIssues(existing, patch);
         return { ...(result.layout_warnings?.length ? { layout_warnings: result.layout_warnings } : {}), page_id: pageId, ok: true, saved: result.committed || (result.staged.length === 0 && result.applied_immediately.length > 0), staged: result.staged, applied_immediately: result.applied_immediately, ...(warnings.length ? { warnings } : {}), ...written };

@@ -1,5 +1,6 @@
 import { STRUCTURE_LOCKED_CODE, STRUCTURE_LOCKED_MESSAGE, structureLockApplies } from './structure-lock';
-import { pageRequiredFieldsWarnings } from './required-fields';
+import { pageEmptyFieldsWarnings, requiredFieldsRefusal } from './required-fields';
+import { pageContentType } from './page-fields';
 import { createPage } from './page-create';
 import { listContentTypes } from './content-type-service';
 import { DESIGN_SETTINGS_KEYS } from './site-settings-sections';
@@ -1518,6 +1519,9 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       const status = String(input.status) as Page['status'];
       const existing = await vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, id);
       if (!existing) return { result: { error: 'Page not found' } };
+      const type = await pageContentType(ctx, existing);
+      const incomplete = type ? requiredFieldsRefusal(type, { ...existing, status }, existing, { actor: 'agent', unsaved: overlayWorkingCopy(existing, await readWorkingCopy(wcCtx(ctx), { kind: 'page', id })) }) : null;
+      if (incomplete) return { result: { error: incomplete.message, code: incomplete.code, fields: incomplete.details.fields } };
       const update: Partial<Page> = { status, date_updated: new Date().toISOString() };
       if (status === 'published' && !existing.date_published) update.date_published = new Date().toISOString();
       await vstore.writePage(ctx.orgId, ctx.siteId, ctx.versionId, id, update);
@@ -1580,7 +1584,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       const permitted = Object.fromEntries(inputKeys.filter(key => key in input).map(key => [key, input[key]]));
       try {
         const { page, warnings: created } = await createPage(ctx, permitted, 'agent', 'chat-ai');
-        const warnings = [...created ?? [], ...await pageRequiredFieldsWarnings(ctx, page)];
+        const warnings = [...created ?? [], ...await pageEmptyFieldsWarnings(ctx, page)];
         return { result: { page, page_id: page.id, ...(warnings.length ? { warnings } : {}) }, action: { type: 'create_page', target: page.id, description: `Created "${page.title}".`, preview_url: absolutePreviewUrl(ctx, await addressed(ctx, page)), ...chatEditLink(ctx.siteId, 'page', page.id) } };
       } catch (error) {
         if (error instanceof WorkingCopyError) return { result: error.toBody() };

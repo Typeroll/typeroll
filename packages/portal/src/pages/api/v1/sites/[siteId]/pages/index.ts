@@ -10,7 +10,7 @@
 // (validation_issues: malformed links and linked images without a name, with
 // validation_issues_total beyond 100); the page is created regardless.
 
-import { pageRequiredFieldsWarnings } from '../../../../../../lib/required-fields';
+import { pageEmptyFieldsWarnings } from '../../../../../../lib/required-fields';
 import type { APIRoute } from 'astro';
 import { pageSort, comparePageValues, pageContentValues, contentPagePath, pageExcerpt, invalidFieldValuesBody, invalidSelectValues, DEFAULT_CONTENT_TYPE, PAGE_BODY_FIELDS, type Page, type PageRecord, type PageSummary } from '@typeroll/shared';
 import { siteBlockRegistry } from '../../../../../../lib/block-write-warnings';
@@ -161,7 +161,7 @@ export const POST: APIRoute = async ({ request, params }) => {
     const result = await createPage(ctx, input, body.write_mode === 'import' ? 'import' : authority.actor, `api-key:${ctx.keyPrefix}`);
     // Malformed links are stored as written and reported; an error-severity one will refuse publication until fixed.
     const written = writtenValidationIssues(result.page, input);
-    const warnings = [...result.warnings ?? [], ...await pageRequiredFieldsWarnings(ctx, result.page)];
+    const warnings = [...result.warnings ?? [], ...await pageEmptyFieldsWarnings(ctx, result.page)];
     return apiResponse(ctx, { ...result, ...(warnings.length ? { warnings } : {}), page: { ...projectPage(result.page, true), url: await pageAddress(ctx, result.page) }, ...written }, 201, body);
   } catch (error) {
     if (error instanceof WorkingCopyError) return apiError(error.message, error.status, ctx, error);

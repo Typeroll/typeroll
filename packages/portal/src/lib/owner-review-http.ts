@@ -4,6 +4,7 @@ import { decideOwnerProposal, ownerFieldDescriptor, ownerEditorFields, ownerRevi
 import { notifyOwnerReviewer, ownerNotificationStatus } from './owner-review-notifications';
 import { decryptSecret, encryptSecret } from './secret-crypto';
 import { vstore, PageWriteConflict } from './version-store';
+import { requiredFieldsRefusal } from './required-fields';
 import { randomBytes, createHash } from 'node:crypto';
 
 export const REVIEW_HEADERS = { 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow, noarchive',
@@ -47,6 +48,8 @@ export async function handleOwnerReviewAdmin(scope: ProposalScope, actorId: stri
       const { page, revision, type } = await ownerFieldDescriptor(scope, String(input.page_id ?? ''));
       if (revision !== input.base_revision) throw new ProposalError('The profile changed. Reload before overriding.', 409);
       const fields = checkedPatch(type, type.fields, input.fields);
+      const incomplete = requiredFieldsRefusal(type, { ...page, fields: { ...page.fields, ...fields } }, page, { actor: 'portal' });
+      if (incomplete) throw new ProposalError(incomplete.message);
       await vstore.writePage(scope.orgId, scope.siteId, scope.versionId, page.id, { fields },
         { actor: 'portal', actorId, expected: page, overrideReason: input.reason });
       return json({ updated: true });
