@@ -4,7 +4,7 @@
 
 - The first Cloudflare sign-in of an Organization also approves Workers Builds, as Cloudflare is the default build provider. Earlier the Builds card asked for a second approval. An Organization that builds on GitHub Actions is not asked.
 - Without a subscription, the publication plan still lists the rest of the setup, such as domains and the build engine, so everything can be done in one go. Earlier it named only the missing subscription.
-- The Builds card does its own steps around the Cloudflare build token: it prepares the build project, notices the token without **Refresh status** and then finishes the setup with a test build. The steps match Cloudflare's current dashboard, and when GitHub is already connected the card suggests GitHub Actions, which needs no build token.
+- The Builds card does its own steps around the Cloudflare build token: it prepares the build project, notices the token without **Refresh status** and then finishes the setup with a test build. The steps match Cloudflare's current dashboard and name the GitHub account to choose there, and when GitHub is already connected the card suggests GitHub Actions, which needs no build token.
 - A checkbox in a form, such as **Keep the build engine updated automatically**, sits beside its label instead of in the middle of a full-width row. The choice shows once the build engine exists.
 
 ## 0.3.154

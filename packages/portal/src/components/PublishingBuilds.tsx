@@ -170,6 +170,7 @@ export default function PublishingBuilds({ refreshAfterCloudflareReturn = false 
     catch { setError(`Could not copy ${label.toLowerCase()}. Select the text and copy it manually.`); }
   }
   const state = engine?.state;
+  const runnerOwner = engine?.runner_owner ?? null;
   const github = engine?.provider === 'github';
   const active = !settings || settings.selection.provider === engine?.provider;
   const needsToken = !github && state === 'build_token_required';
@@ -215,7 +216,7 @@ export default function PublishingBuilds({ refreshAfterCloudflareReturn = false 
         <p>{chooseToken ? 'Cloudflare has several build tokens. Choose one for this project' : 'Cloudflare only lets you create a build token in its own dashboard'}. It takes about a minute.</p>
         <a className="btn" href={projectUrl} target="_blank" rel="noopener noreferrer" onClick={() => { awaitingReturn.current = true; }}>Open {engine?.account_name ? `${engine.account_name} in ` : ''}Cloudflare <ExternalLink size={16} aria-hidden="true" /></a>
         <ol>
-          <li>Under <strong>Settings → Builds → Git repository</strong>, select <strong>GitHub</strong> (not <em>API token for external CI/CD</em>). If Cloudflare asks to install its GitHub app, choose the GitHub account that holds <code>{engine?.runner_repo}</code>. Select that repository and the branch <code>main</code>.</li>
+          <li>Under <strong>Settings → Builds → Git repository</strong>, select <strong>GitHub</strong>, then <strong>Connect</strong> (not <em>API token for external CI/CD</em>). As <strong>Git account</strong>, choose <strong>{runnerOwner ?? 'the GitHub account connected to Typeroll'}</strong>. If it is not listed, add it there and install Cloudflare’s GitHub app on it. Then select the repository <code>{engine?.runner_repo}</code> and the branch <code>main</code>.</li>
           <li>Enter the commands:
             <div className="publishing-builds__commands">
               {([['Build command', 'npm run build'], ['Deploy command', 'npm run qualify:artifact']] as const).map(([label, command]) => <div key={label}>

@@ -83,7 +83,9 @@ export async function readBuildSettings(org: string) {
     const reason = engineUpdateReason(config && { ...config, provider });
     // The saved engine document keeps the Node.js version of its first setup; the configuration is what builds run on.
     const node = runningRuntime(config) ?? engines[provider].node_version;
-    engines[provider] = { ...engines[provider], node_version: node, required_node_version: BUILD_RUNTIME, update_available: reason !== null, update_reason: reason };
+    // The GitHub account that holds the builder repository: Cloudflare's own setup asks for it by name.
+    engines[provider] = { ...engines[provider], node_version: node, required_node_version: BUILD_RUNTIME, update_available: reason !== null, update_reason: reason,
+      runner_owner: typeof config?.owner === 'string' ? config.owner : null };
     if (reason === 'capability_missing') {
       engines[provider] = { ...engines[provider], enabled: false, state: 'setup_required', issue: {
         code: 'build_engine_update_required', message: config && !engineRunsCurrentRuntime(config) ? engineRuntimeMessage(node, selection.auto_update)

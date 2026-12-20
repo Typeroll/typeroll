@@ -43,8 +43,9 @@ instead: it needs no build token.
    build permissions. Typeroll prepares the build project by itself.
 2. Select **Open … in Cloudflare** on the Builds card. Confirm the account.
 3. Under **Settings → Builds → Git repository**, select **GitHub**, then
-   **Connect**. If Cloudflare asks to install its GitHub app, choose the GitHub
-   account that holds the generated builder repository. Select that repository
+   **Connect**. As **Git account**, choose the GitHub account the card names,
+   the one connected to Typeroll. If it is not listed, add it and install
+   Cloudflare's GitHub app on it. Select the generated builder repository
    and branch `main`. Enter the build and deploy commands the card shows. Under
    **API token**, select **Create new token**, then **Save**. Do not use **API
    token for external CI/CD**.

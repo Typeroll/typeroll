@@ -4,7 +4,7 @@ import { authenticatePersona } from './helpers/auth';
 // The Builds card while Cloudflare waits for a build token: one link, the steps, no buttons to press.
 // Provider responses are synthetic; nothing reaches Cloudflare.
 const engine = { provider: 'cloudflare', state: 'build_token_required', revision: 'engine-1', enabled: false, account_id: 'a'.repeat(32), account_name: 'Pulsello',
-  worker_name: 'typeroll-builder-123', runner_repo: 'typeroll-builder-123', worker_found: true, update_available: false,
+  worker_name: 'typeroll-builder-123', runner_repo: 'typeroll-builder-123', runner_owner: 'Pulsello', worker_found: true, update_available: false,
   issue: { code: 'build_token_required', message: 'Build permissions are approved. Cloudflare has not reported a build token for this account yet.' } };
 const settings = (over: Record<string, unknown> = {}) => {
   const cloudflare = { ...engine, ...over };
@@ -26,6 +26,7 @@ test('the build token step asks for one visit to Cloudflare and checks by itself
   await expect(card.getByRole('heading', { name: 'One step in Cloudflare' })).toBeVisible();
   await expect(card.getByRole('link', { name: /Open Pulsello in Cloudflare/ })).toBeVisible();
   await expect(card).toContainText('Choose GitHub Actions as build provider above to skip this step entirely.');
+  await expect(card).toContainText('As Git account, choose Pulsello.');
   await expect(card.getByRole('button', { name: 'Refresh status' })).toHaveCount(0);
   await expect(card.getByRole('button', { name: 'Prepare build project' })).toHaveCount(0);
   await expect(card.getByText('Keep the build engine updated automatically')).toHaveCount(0);
