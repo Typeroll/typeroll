@@ -785,6 +785,7 @@ function PreviewList({ items }: { items: ResolvedMenuItem[] }) {
 const MENU_EDITOR_CSS = `
 .menu-editor { display: grid; gap: 1rem; max-width: 1200px; min-width: 0; }
 .menu-editor__bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; padding: .75rem 1rem; position: sticky; top: 0; z-index: 2; }
+@media (max-width: 960px) { .menu-editor__bar { top: calc(var(--app-shared-nav-height, 0px) + 56px); } }
 .menu-editor__status { font-size: .9rem; color: var(--color-text-muted); }
 .menu-editor__grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 380px); gap: 1rem; align-items: start; }
 .menu-editor__main, .menu-editor__side { display: grid; gap: 1rem; min-width: 0; }
