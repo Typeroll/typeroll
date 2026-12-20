@@ -182,6 +182,17 @@ test('listing grids use one mobile column unless explicitly overridden', async (
   }
 });
 
+test('a field value without a label lines up with the text beside it', async ({ page }) => {
+  const registry = buildCoreBlockRegistry();
+  const context = { page: { fields: { team: 'Men' } }, content_type: { fields: [{ name: 'team', label: 'Team', type: 'text' }] } };
+  const facts = (html?: string): Block => ({ id: 'facts', type: 'core/field_list', data: { fields: [{ field: 'team', ...(html ? { html } : {}) }] } });
+  const { css } = collectBlockAssets([facts()], registry);
+  await page.setContent(`<style>body{margin:0;font:16px/1.5 sans-serif}${css}</style><div style="display:flex;align-items:center;gap:8px"><time>18 December</time>${renderBlocks([facts('<dd>{{value}}</dd>')], { registry, context })}</div><main>${renderBlocks([facts()], { registry, context })}</main>`);
+  const date = (await page.locator('time').boundingBox())!, value = (await page.locator('div dd').first().boundingBox())!;
+  expect(value.y).toBeCloseTo(date.y, 1);
+  expect(await page.locator('main dd').evaluate(el => getComputedStyle(el).marginTop)).toBe('4px');
+});
+
 test('content gutters and field rows stay readable without overflow', async ({ page }, testInfo) => {
   const { CONTENT_WELL_CSS } = await import('@typeroll/shared');
   const registry = buildCoreBlockRegistry();

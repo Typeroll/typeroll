@@ -31,7 +31,8 @@
 [data-block="field_list"] > dl { display:grid; grid-template-columns:minmax(0,1fr); gap:.7rem 2rem; margin:0; }
 [data-block="field_list"] .field-list-row { min-width:0; overflow-wrap:anywhere; }
 [data-block="field_list"] dt { font-weight:600; }
-[data-block="field_list"] dd { margin:.25rem 0 0; white-space:pre-line; overflow-wrap:anywhere; }
+[data-block="field_list"] dd { margin:0; white-space:pre-line; overflow-wrap:anywhere; }
+[data-block="field_list"] dd:not(:first-child) { margin-top:.25rem; }
 [data-block="field_list"] ul { margin:0; padding-left:1.25em; }
 [data-block="field_list"] ul[data-custom-items="true"] { list-style:none; padding-inline-start:0; }
 @media (min-width:640px) { [data-block="field_list"][data-layout="two-column"] > dl { grid-template-columns:repeat(2,minmax(0,1fr)); } }

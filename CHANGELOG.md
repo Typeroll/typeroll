@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A **Field list** value shown without a label no longer sits slightly lower than the text beside it, such as a category link next to an article's date.
+
 ## 0.3.146
 
 A reload always shows the current lists and snippets:
