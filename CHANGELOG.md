@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.147
 
 Publishing again while a publication runs:
 
