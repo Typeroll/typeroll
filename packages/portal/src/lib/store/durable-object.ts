@@ -31,7 +31,7 @@ export interface DocumentStoreRpc {
   commit(preconditions: Precondition[], writes: Write[]): CommitResult;
   deleteTree(path: string): number;
   sequence(): number;
-  changedSince(seq: number, root: string): boolean;
+  changedSince(seq: number, root: string, except?: string): boolean;
   exportTree(root: string, afterPath?: string, limit?: number): StoredDoc[];
   paths(after?: string, limit?: number): string[];
 }
@@ -53,7 +53,7 @@ export function documentStoreMethods(storage: DurableSqlStorage): DocumentStoreR
     commit: (preconditions, writes) => engine.commit(preconditions, writes),
     deleteTree: path => engine.deleteTree(path),
     sequence: () => engine.sequence(),
-    changedSince: (seq, root) => engine.changedSince(seq, root),
+    changedSince: (seq, root, except) => engine.changedSince(seq, root, except),
     exportTree: (root, afterPath, limit) => engine.exportTree(root, afterPath, limit),
     paths: (after, limit) => engine.paths(after, limit),
     nextExpiry: () => engine.nextExpiry(),
@@ -71,7 +71,7 @@ export function durableObjectTransport(stub: { [K in keyof DocumentStoreRpc]: (.
     commit: async (preconditions, writes) => stub.commit(preconditions, writes),
     deleteTree: async path => stub.deleteTree(path),
     sequence: async () => stub.sequence(),
-    changedSince: async (seq, root) => stub.changedSince(seq, root),
+    changedSince: async (seq, root, except) => stub.changedSince(seq, root, except),
     paths: async (after, limit) => stub.paths(after, limit),
   };
 }

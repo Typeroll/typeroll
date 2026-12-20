@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A preview no longer ends in a server error when someone saves on the Site at the same time. It read the content correctly, but discarded it at every other write to the Site and gave up after five attempts. Drafts that are saved while someone types no longer make a preview or a publication read all content again.
+
 ## 0.3.147
 
 Publishing again while a publication runs:
