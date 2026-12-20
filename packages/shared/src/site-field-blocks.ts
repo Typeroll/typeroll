@@ -685,7 +685,7 @@ export const SITE_FIELD_LIVE_SCRIPT = `(function () {
       (groups[src] = groups[src] || []).push(nodes[i]);
     }
     Object.keys(groups).forEach(function (src) {
-      fetch(src, { credentials: 'omit' }).then(function (response) {
+      fetch(src, { credentials: 'omit', cache: 'no-cache' }).then(function (response) {
         if (!response.ok) throw new Error('unavailable');
         return response.json();
       }).then(function (file) {

@@ -14,12 +14,15 @@ vi.mock('../../lib/publishing/bulk-redirects', async importOriginal => ({
   pruneBulkRedirectsAfter: prune,
 }));
 
+const forget = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock('../../lib/builds/render-cache', async importOriginal => ({ ...await importOriginal<typeof import('../../lib/builds/render-cache')>(), forgetRenderCaches: forget }));
+
 const ORG = 'orgone';
 const SITE = 'mysite';
 async function store() { return (await import('../../lib/datastore')).getStore(); }
 
 beforeEach(async () => {
-  makeTmpFixtures(); await resetDatastore(); prune.mockClear();
+  makeTmpFixtures(); await resetDatastore(); prune.mockClear(); forget.mockClear();
   const s = await store();
   await s.setDoc(paths.site(ORG, SITE), { name: 'My Site', created_at: '2026-01-01T00:00:00Z' });
   await s.setDoc(paths.version(ORG, SITE, MAIN_VERSION_ID), { name: 'Main', kind: 'main', created_at: '2026-01-01' });
@@ -35,6 +38,7 @@ it('prunes after a Version is deleted through the public API', async () => {
     params: { siteId: SITE, versionId: 'feature' }, cookies: { get: () => undefined }, locals: {} } as any) as Response;
   expect(response.status).toBe(200);
   expect(prune).toHaveBeenCalledWith(ORG, 'version_deleted');
+  expect(forget).toHaveBeenCalledWith(ORG, SITE, 'feature');
 });
 
 it('prunes once the Site document is deleted and discloses it in the inventory', async () => {
@@ -55,4 +59,5 @@ it('prunes once the Site document is deleted and discloses it in the inventory',
   expect(outcome!.status).toBe(200);
   expect(await s.getDoc(paths.site(ORG, SITE))).toBeNull();
   expect(prune).toHaveBeenCalledWith(ORG, 'site_deleted');
+  expect(forget).toHaveBeenCalledWith(ORG, SITE);
 });

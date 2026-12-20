@@ -11,7 +11,11 @@ export interface RenderCachePointer { key: string; lease: string; sha256: string
    * repeats the id as a top-level field so revocation can find the pointers
    * with one equality query.
    */
-  writer?: CachePointerWriter; writer_agent_id?: string }
+  writer?: CachePointerWriter; writer_agent_id?: string;
+  /** The file has a copy that does not expire (render-cache.ts). Absent or false: it goes with its build after seven days. */
+  kept?: boolean;
+  /** Finds a deleted site's pointers. Absent before Core 0.3.146. */
+  site_id?: string }
 export interface CachePointerWriter { type: 'agent'; agent_id: string }
 /** Whether a claim may use this render or asset cache pointer: engines never use one an agent wrote. */
 export const cachePointerUsable = (pointer: Pick<RenderCachePointer, 'writer' | 'writer_agent_id'>, claimedByAgent: boolean) =>

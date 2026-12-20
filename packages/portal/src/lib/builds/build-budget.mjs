@@ -222,6 +222,25 @@ export function planRender({ pages, remaining = null, rate, now, deadline, runEn
     available_ms: finite(available), fresh_run_ms: finite(fresh), decision, portion, margin: factor, required_ms: required, fresh_overhead_ms: Math.round(overhead) };
 }
 
+/** A run that cannot finish the rest renders another portion only when it holds at least this many routes; otherwise the next run takes over. */
+export const MIN_CONTINUED_PORTION = 100;
+
+/**
+ * After a portion: the plan for another one in the same run, or null when the
+ * next run should take over. The rate is what this run just measured (the
+ * whole portion divided by its routes), so it fits this site, this machine and
+ * today; no earlier publication is used. The run continues when the remaining
+ * routes fit the time left with the usual margin, or when a worthwhile portion
+ * of them does.
+ */
+export function planNextPortion({ pages, remaining, rendered, elapsedMs, now, deadline, runEnd, limit, freshOverheadMs }) {
+  if (!Number.isSafeInteger(remaining) || remaining <= 0 || !Number.isSafeInteger(rendered) || rendered <= 0 || !positive(elapsedMs)) return null;
+  const rate = { ms_per_page: Math.min(60_000, Math.ceil(elapsedMs / rendered)), source: 'this_run' };
+  const plan = planRender({ pages, remaining, rate, now, deadline, runEnd, limit, freshOverheadMs, portions: true, batched: true });
+  const fits = plan.available_ms === null || plan.required_ms <= plan.available_ms;
+  return fits || (plan.portion ?? 0) >= MIN_CONTINUED_PORTION ? plan : null;
+}
+
 const minutes = ms => Math.max(1, Math.round(ms / 60_000));
 
 /**
@@ -254,7 +273,7 @@ export function buildTimeBudget({ provider, pages = null, rate = null, mediaTota
   let message;
   if (estimate === null) message = `${runText} The page count is not known yet, so rendering time was not estimated.${media}`;
   else if (fits) message = `${runText} Rendering ${count} pages takes about ${minutes(estimate)} minutes, which fits one run with a safety margin.${media}`;
-  else message = `${runText} Rendering ${count} pages takes about ${minutes(estimate)} minutes. One run leaves about ${minutes(Math.max(0, renderLimit))} minutes for rendering, and rendering everything in one run needs about ${minutes(required)} minutes with a ${Math.round((RENDER_ESTIMATE_MARGIN - 1) * 100)} % safety margin and the checks after rendering, so it is split over about ${runs} runs that each save the pages they rendered. This needs a build engine from Core 0.3.130 or later; an older engine renders in one run and may stop at the time limit. A local build agent has no such limit.${media}`;
+  else message = `${runText} Rendering ${count} pages takes about ${minutes(estimate)} minutes. One run leaves about ${minutes(Math.max(0, renderLimit))} minutes for rendering, and rendering everything in one run needs about ${minutes(required)} minutes with a ${Math.round((RENDER_ESTIMATE_MARGIN - 1) * 100)} % safety margin and the checks after rendering, so it renders in portions and saves each one. A run continues with the next portion while it has time left, so this takes about ${runs} runs at this rate and fewer when rendering is faster. This needs a build engine from Core 0.3.130 or later; an older engine renders in one run and may stop at the time limit. A local build agent has no such limit.${media}`;
   return { provider: limit.provider, run_limit_ms: limit.run_limit_ms, page_count: count, ms_per_page: Math.ceil(used.ms_per_page), rate_source: used.source ?? 'default',
     estimated_render_ms: estimate, render_limit_ms: renderLimit, fits, runs, message,
     margin: RENDER_ESTIMATE_MARGIN, required_render_ms: required, pre_render_ms: overhead.ms, pre_render_source: overhead.source };

@@ -172,6 +172,21 @@ complete) gives rendering to a fresh run when too little time is left;
 action with 404, which the executor treats as "render in this run". Protocol 1
 is unchanged.
 
+From Core 0.3.146 a run goes on by itself after a portion (`renderPortions` in
+`executor.mjs`), for a coordinator that answers the claim with
+`render_save_supported`. `planNextPortion` uses only the rate this run just
+measured (`rate_source: this_run`), never an earlier publication's: it continues
+when the rest fits the time left with the usual margin, or at least 100 routes
+do. The cache is then uploaded to an object named by its digest
+(`render-checkpoint-<sha256>.json`, `checkpoint_sha256` in the grant request) and
+recorded with `render-checkpoint` `mode: saved`: the lease stays, no continuation
+is counted and the deadline is extended as for a handover. A portion that cannot
+be saved does not stop the run. Otherwise the run hands over with `mode: portion`
+as before. A run that loses its connection after it saved a portion is queued
+again from there (`renderResume`), within the attempt limit; a portion that runs
+out of time keeps the saved ones. An engine never continues from a checkpoint a
+local build agent saved; it starts from the site's baseline.
+
 From Core 0.3.131 the plan keeps a margin. The rate is a whole-render-step
 rate and Astro gets the render deadline less `postRenderReserveMs(pages)`, so
 `render` needs `estimate × 1.25 + postRenderReserveMs(pages) ≤ available`
@@ -286,6 +301,11 @@ matching Git-connected Pages projects have automatic builds disabled before
 source pushes. Each publication retains its exact Git commit and version branch.
 The immutable deployment and public hosts must pass publication-marker and
 actual-file byte checks; removed routes must return 404 on the exact candidate.
+From Core 0.3.146 the engine checks every entry at the candidate only on the
+first publication and when the account, project, website host or domain revision
+changed (`customerVerificationPlan`). Otherwise it checks the changes, as a
+sample of about 100 when there are more (`sampleStaticChecks`), always with the
+coordinator's public probes and every route a `_redirects` rule captures.
 From Core 0.3.55, a verified static Pages candidate plus cache evidence and an
 uncached 404 permits a removed public URL's cached 200 as a non-blocking
 `pages_cache_retention` warning. It never claims immediate public removal.

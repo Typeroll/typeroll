@@ -44,12 +44,13 @@ export async function publicationBuildHarness(publication) {
   return {
     destination,
     cleanup: () => fs.rm(root, { recursive: true, force: true }),
-    async run(full = false, environment = {}) {
-      for (const [name, content] of Object.entries(publicationContentFiles(publication))) {
+    async run(full = false, environment = {}, { again = false } = {}) {
+      // `again`: the same build run goes on in its own directory, as the engine does after a portion.
+      if (!again) for (const [name, content] of Object.entries(publicationContentFiles(publication))) {
         await fs.mkdir(path.dirname(path.join(destination, name)), { recursive: true });
         await fs.writeFile(path.join(destination, name), content);
       }
-      await sealPublicationProject(destination);
+      if (!again) await sealPublicationProject(destination);
       const started = performance.now();
       const result = spawnSync(process.execPath, ['scripts/build.mjs'], { cwd: destination,
         env: { PATH: process.env.PATH, ...environment, ...(full ? { TYPEROLL_FULL_BUILD: '1' } : {}) }, encoding: 'utf8', timeout: 120000 });

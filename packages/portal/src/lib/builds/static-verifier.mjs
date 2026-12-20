@@ -20,6 +20,62 @@ export function changedStaticChecks(current, previous = [], reuse = false) {
     known.get(check.route)?.status !== 200 || known.get(check.route)?.sha256 !== check.sha256);
 }
 
+/** A candidate check after an ordinary publication reads about this many addresses: one engine batch. */
+export const SAMPLE_CHECKS = 100;
+/** Read at every publication: its own marker, the home page and what search engines read first. */
+const ALWAYS_CHECKED = ['/.well-known/typeroll/publication.json', '/', '/robots.txt', '/sitemap.xml'];
+
+/**
+ * The published addresses a `_redirects` rule captures. Pages answers with the
+ * rule before it looks for a file, so such a rule hides the page or file at
+ * that address. Only Pages' own syntax is read: a literal path, a trailing
+ * `*` and `:name` for one segment.
+ */
+export function redirectedChecks(checks, redirects = '') {
+  const literal = new Set(), patterns = [];
+  for (const line of redirects.split('\n')) {
+    const [from, to] = line.trim().split(/\s+/);
+    if (!to || !from.startsWith('/')) continue;
+    if (!/\*|\/:[A-Za-z]/.test(from)) { literal.add(from); continue; }
+    patterns.push(new RegExp('^' + from.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\/:[A-Za-z]\w*/g, '/[^/]+') + '$'));
+  }
+  // A retired address kept on purpose for a replacement file already names its rule.
+  return checks.filter(check => check.status === 200 && !check.redirect_target &&
+    (literal.has(check.route) || patterns.some(pattern => pattern.test(check.route))));
+}
+
+const spread = (list, count) => list.length <= count ? list : Array.from({ length: Math.max(0, count) }, (_, index) => list[Math.floor(index * list.length / count)]);
+
+/**
+ * What the engine reads at the exact candidate when the previous publication
+ * was checked on the same hosting. Pages stores every file by its content
+ * hash and the engine hands it the complete list, so reading each changed
+ * address again finds no more than a sample does. Always read: the addresses
+ * above, every address a redirect rule captures and those the coordinator reads
+ * at the public address afterwards (`probes`: an old copy in Cloudflare's cache
+ * is accepted there only because the candidate answered correctly). Then every
+ * other change while the total stays within SAMPLE_CHECKS, else changes spread
+ * evenly over removed addresses, pages and other files.
+ */
+export function sampleStaticChecks(current, changed, redirects = '', probes = []) {
+  const selected = new Set([...current.filter(check => ALWAYS_CHECKED.includes(check.route)), ...redirectedChecks(current, redirects), ...probes].map(check => check.route));
+  const rest = changed.filter(check => !selected.has(check.route));
+  const room = SAMPLE_CHECKS - selected.size;
+  if (rest.length <= room) for (const check of rest) selected.add(check.route);
+  else if (room > 0) {
+    const removed = rest.filter(check => check.status === 404);
+    const pages = rest.filter(check => check.status === 200 && !/\.[a-z0-9]+$/i.test(check.route));
+    const files = rest.filter(check => check.status === 200 && /\.[a-z0-9]+$/i.test(check.route));
+    const share = Math.floor(room / 5);
+    const few = [...spread(removed, share), ...spread(files, share)];
+    const chosen = [...few, ...spread(pages, room - few.length)];
+    for (const check of chosen) selected.add(check.route);
+    // A site whose changes are mostly files or removals still gets a whole sample.
+    for (const check of spread(rest.filter(check => !selected.has(check.route)), room - chosen.length)) selected.add(check.route);
+  }
+  return current.filter(check => selected.has(check.route));
+}
+
 const nativeMediaVariant = route => /^(\/[^?#]+)\.v[1-9]\d*\.(?:w[1-9]\d*|original)\.([a-f0-9]{16})\.(?:avif|webp)$/.exec(route);
 const publicDataset = route => /^\/_typeroll\/derived\/([a-f0-9]{64})\.json$/.exec(route);
 
@@ -57,8 +113,7 @@ export function publicStaticChecks(checks, current = checks) {
 /** Coordinator probes have a fixed response-byte budget, independent of library size. */
 export function selectStaticProbes(checks, changed = checks) {
   const byRoute = new Map(checks.map(check => [check.route, check]));
-  const preferred = ['/.well-known/typeroll/publication.json', '/', '/robots.txt', '/sitemap.xml']
-    .map(route => byRoute.get(route)).filter(Boolean);
+  const preferred = ALWAYS_CHECKED.map(route => byRoute.get(route)).filter(Boolean);
   const rest = publicStaticChecks(changed, checks).sort((a, b) => Number(b.status === 404) - Number(a.status === 404) || Number(!!b.redirect_target) - Number(!!a.redirect_target) || a.route.localeCompare(b.route));
   const selected = [], seen = new Set(); let bytes = 0;
   for (const check of [...preferred, ...rest]) {

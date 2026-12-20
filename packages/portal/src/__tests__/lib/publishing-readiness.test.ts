@@ -257,6 +257,6 @@ describe('the build outlook a dry run reports', () => {
     const large = await publicationBuildOutlook('org', 'site', 'main', { pageCount: 6000 });
     expect(large.would_fail).toBe(false);
     expect(large.build_budget).toMatchObject({ page_count: 6000, page_count_source: 'publication', fits: false, rate_source: 'measured_smaller', estimated_render_ms: 6000 * 400 });
-    expect(large.notes).toEqual([{ code: 'render_time_exceeds_run', message: expect.stringMatching(/split over about \d+ runs/) }]);
+    expect(large.notes).toEqual([{ code: 'render_time_exceeds_run', message: expect.stringMatching(/about \d+ runs at this rate/) }]);
   });
 });

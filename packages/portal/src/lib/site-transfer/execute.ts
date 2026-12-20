@@ -72,6 +72,7 @@ import { findActiveDeploy } from '../deploy/in-flight';
 import { forgetSiteMembers, resendSiteInvite, siteInviteState, type SiteMemberActor } from '../site-members';
 import { ownerPath } from '../store/sharded-store';
 import { buildTasksPath } from '../builds/queue';
+import { forgetRenderCaches } from '../builds/render-cache';
 import { generatedCloudflareNames } from '../publishing/cloudflare-account-claims';
 import { getHostingGroup } from '../publishing/hosting-groups';
 import { SiteTransferError, accessProviderRefusal, organizationPeopleIndex, readTransfer, recordTransferAudit, transferView, type StoredTransfer } from './core';
@@ -750,7 +751,9 @@ async function finalize(run: Run): Promise<boolean> {
   const owner = await store.getDoc(ownerPath(fromOrg, fromSite));
   if (owner) await store.updateDoc(ownerPath(fromOrg, fromSite), { moved_to: { org: toOrg, site: toSite }, transfer_id: run.transfer.id });
   await store.deleteDoc(siteTransferPaths.hold(toOrg, toSite));
-  run.ops += 6;
+  // The source never publishes this site again; the target builds its own.
+  await forgetRenderCaches(fromOrg, fromSite);
+  run.ops += 7;
   return true;
 }
 

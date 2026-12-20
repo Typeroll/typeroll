@@ -24,6 +24,8 @@ export interface RenderPlan { pages: number; remaining: number; ms_per_page: num
   decision: 'render' | 'batch' | 'checkpoint' | 'over_budget'; portion: number | null; margin: number; required_ms: number; fresh_overhead_ms: number }
 export function planRender(args: { pages: number; remaining?: number | null; rate?: RenderRate | null; now: number; deadline: number; runEnd?: number; limit?: RunLimit | null;
   portions?: boolean; batched?: boolean; freshOverheadMs?: number; reserveMs?: number; margin?: number }): RenderPlan;
+export const MIN_CONTINUED_PORTION: number;
+export function planNextPortion(args: { pages: number; remaining: number; rendered: number; elapsedMs: number; now: number; deadline: number; runEnd?: number; limit?: RunLimit | null; freshOverheadMs?: number }): RenderPlan | null;
 export interface BuildTimeBudget { provider: RunLimit['provider']; run_limit_ms: number | null; page_count: number | null; ms_per_page: number; rate_source: string;
   estimated_render_ms: number | null; render_limit_ms: number | null; fits: boolean | null; runs: number | null; message: string;
   margin: number; required_render_ms: number | null; pre_render_ms: number; pre_render_source: 'measured' | 'media_estimate' | 'default' }

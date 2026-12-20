@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { staticControlsHash, changedStaticChecks, selectStaticProbes, publicStaticChecks, verifyCandidateBatch, verifyCandidateCheck, verifyResponseBody, PROBE_BYTES, PROBE_FILES } from '../../lib/builds/static-verifier.mjs';
+import { staticControlsHash, changedStaticChecks, sampleStaticChecks, redirectedChecks, SAMPLE_CHECKS, selectStaticProbes, publicStaticChecks, verifyCandidateBatch, verifyCandidateCheck, verifyResponseBody, PROBE_BYTES, PROBE_FILES } from '../../lib/builds/static-verifier.mjs';
 import { sha256, BUILD_PROTOCOL, BUILD_RUNTIME } from '../../lib/builds/contract.mjs';
 import { OrganizationBuildQueue } from '../../lib/builds/queue';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
@@ -14,7 +14,7 @@ const origin = 'https://abc123.fixture.pages.dev';
 const check = (route: string, body = 'verified') => ({ route, status: 200 as const, sha256: sha256(body), size: Buffer.byteLength(body) });
 beforeEach(async () => { makeTmpFixtures(); await resetDatastore(); });
 
-it('reuses verified checks only with unchanged account, project, domains and control files', async () => {
+it('reuses verified checks only with unchanged account, project and domains, also when the control files changed', async () => {
   const before = [check('/media/image.jpg'), check('/', 'old')];
   const current = [...before.slice(0, 1), check('/', 'new'), check('/.well-known/typeroll/publication.json')];
   storage.set('previous', Buffer.from(JSON.stringify(before)));
@@ -30,10 +30,53 @@ it('reuses verified checks only with unchanged account, project, domains and con
     const changed = await saveCustomerVerification('org', { ...baseline, [field]: 'changed' }, direct, previous);
     expect(JSON.parse(storage.get(changed.verification_checks_key)!.toString())).toHaveLength(3);
   }
-  for (const prior of [undefined, { ...previous, static_controls_sha256: 'changed' }]) {
-    const changed = await saveCustomerVerification('org', baseline, direct, prior);
-    expect(JSON.parse(storage.get(changed.verification_checks_key)!.toString())).toHaveLength(3);
+  // The first publication, and one after a publication the engine never checked.
+  for (const prior of [undefined, { ...previous, static_controls_sha256: null }]) {
+    const first = await saveCustomerVerification('org', baseline, direct, prior);
+    expect(JSON.parse(storage.get(first.verification_checks_key)!.toString())).toHaveLength(3);
   }
+  const controlsChanged = await saveCustomerVerification('org', baseline, direct, { ...previous, static_controls_sha256: 'changed' });
+  expect(JSON.parse(storage.get(controlsChanged.verification_checks_key)!.toString()).map((c: any) => c.route)).toEqual(['/', '/.well-known/typeroll/publication.json']);
+});
+
+it('reads a bounded sample after a change to every page, always with the home page, the sitemap and the probes', () => {
+  const pages = Array.from({ length: 2000 }, (_, i) => check(`/nyheter/${String(i).padStart(4, '0')}/`, `new ${i}`));
+  const files = Array.from({ length: 1800 }, (_, i) => check(`/pagefind/${i}.js`, `new ${i}`));
+  const removed = Array.from({ length: 1600 }, (_, i) => ({ route: `/old/${i}.js`, status: 404 as const }));
+  const fixed = [check('/.well-known/typeroll/publication.json'), check('/'), check('/robots.txt'), check('/sitemap.xml')];
+  const current = [...fixed, ...pages, ...files, ...removed], changed = [...fixed.slice(0, 2), ...pages, ...files, ...removed];
+  const probes = selectStaticProbes(current, changed), sample = sampleStaticChecks(current, changed, '', probes);
+  expect(sample).toHaveLength(SAMPLE_CHECKS);
+  const routes = new Set(sample.map(c => c.route));
+  for (const c of [...fixed, ...probes]) expect(routes.has(c.route)).toBe(true);
+  expect(sample.filter(c => c.route.startsWith('/old/')).length).toBeGreaterThanOrEqual(15);
+  expect(sample.filter(c => c.route.startsWith('/pagefind/')).length).toBeGreaterThanOrEqual(15);
+  const picked = sample.filter(c => c.route.startsWith('/nyheter/')).map(c => Number(c.route.slice(9, 13)));
+  expect(picked.length).toBeGreaterThanOrEqual(40);
+  // Spread over the whole site, not its first pages.
+  expect(Math.max(...picked)).toBeGreaterThan(1900);
+  expect(sampleStaticChecks(current, changed, '', probes)).toEqual(sample);
+  // Few changes: all of them.
+  const few = [...fixed, ...pages.slice(0, 50)];
+  expect(sampleStaticChecks(current, few)).toEqual(few);
+  // Only files changed: the sample is filled with them.
+  expect(sampleStaticChecks([...fixed, ...files], files)).toHaveLength(SAMPLE_CHECKS);
+});
+
+it('always reads every published address a redirect rule captures, so a hidden page stops the publication', async () => {
+  const pages = ['/', '/om/', '/om/styrelsen/', '/kontakt/', '/nyheter/a/', '/omoss/'].map(route => check(route, route));
+  const routes = (redirects: string) => redirectedChecks(pages, redirects).map(c => c.route);
+  expect(routes('/kontakt/ /om/ 301\n/gammal/ /om/ 301')).toEqual(['/kontakt/']);
+  expect(routes('/om/* /start/:splat 301')).toEqual(['/om/', '/om/styrelsen/']);
+  expect(routes('/nyheter/:slug/ /artiklar/:slug/ 301')).toEqual(['/nyheter/a/']);
+  expect(routes('# /om/ is a comment\n\nhttps://example.com/om/ /x 301\n/kontakt/')).toEqual([]);
+  expect(redirectedChecks([{ ...check('/old.jpg'), redirect_target: '/new.jpg' }, { route: '/gone/', status: 404 }], '/old.jpg /new.jpg 301\n/gone/ / 301')).toEqual([]);
+  // Nothing changed except the rule.
+  const sample = sampleStaticChecks(pages, [], '/kontakt/ /om/ 301');
+  expect(sample.map(c => c.route)).toEqual(['/', '/kontakt/']);
+  const fetchImpl = vi.fn(async (url: URL | RequestInfo) => { const path = new URL(String(url)).pathname;
+    return path === '/kontakt/' ? new Response(null, { status: 301, headers: { location: '/om/' } }) : new Response(path); });
+  await expect(verifyCandidateBatch({ origin, checks: sample }, 0, { fetchImpl })).rejects.toMatchObject({ output: expect.stringContaining('/kontakt/') });
 });
 
 it('keeps a thousand unchanged images out of both worker downloads and coordinator probes', async () => {

@@ -2444,6 +2444,8 @@ export interface PublishedFilesSummary {
    * compares byte for byte at the exact deployment before it goes live. Null for an engine without that check.
    */
   candidate_checks: number | null;
+  /** True when `candidate_checks` is a sample of the changes: an ordinary publication with many changes on unchanged hosting. */
+  candidate_sampled?: boolean;
   /** Files compared again at the public address after the switch (at most 16, always the publication marker and the home page). */
   public_probes: number | null;
   /** Against the previous publication's file list; null without one. */

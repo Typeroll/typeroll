@@ -57,7 +57,11 @@ export interface BuildTask {
    * routes rendered so far. It belongs to this publication only; the site's
    * baseline (renderCachePath) changes only when a build completes.
    */
-  render_checkpoint?: { lease: string; sha256: string } | null;
+  render_checkpoint?: { lease: string; sha256: string;
+    /** Its object is named by its digest (renderCheckpointObject), so a later checkpoint or the finished cache of the same run never replaces it. */
+    by_digest?: boolean;
+    /** A local build agent saved it: an engine that takes the step over starts from the site's baseline instead, as for other agent-written caches. */
+    from_agent?: boolean } | null;
   /** Changed routes still to render after the last portion, and all routes of the publication. */
   render_remaining?: number | null;
   render_routes?: number | null;
@@ -159,7 +163,7 @@ export function renderPlanRecord(value: unknown, now = Date.now()): RenderPlanRe
   if (!plan || typeof plan !== 'object' || count('pages') === null || count('ms_per_page', 60_000) === null || ms('estimate_ms') === null ||
       !['render', 'batch', 'checkpoint', 'over_budget'].includes(String(plan.decision))) return null;
   return { pages: count('pages')!, remaining: count('remaining') ?? count('pages')!, ms_per_page: count('ms_per_page', 60_000)!,
-    rate_source: ['measured', 'measured_partial', 'measured_smaller', 'render_timeout', 'default'].includes(String(plan.rate_source)) ? String(plan.rate_source) : 'default',
+    rate_source: ['measured', 'measured_partial', 'measured_smaller', 'render_timeout', 'this_run', 'default'].includes(String(plan.rate_source)) ? String(plan.rate_source) : 'default',
     estimate_ms: ms('estimate_ms')!, available_ms: ms('available_ms'), fresh_run_ms: ms('fresh_run_ms'), decision: String(plan.decision), portion: count('portion'), at: now };
 }
 /** At most this many renders of one step that ran out of time are queued again (the first one in portions, each later one with half the portion). */
@@ -192,6 +196,20 @@ export function renderTimeoutRetry(task: BuildTask, now = Date.now()): Partial<B
   return { render_batching_forced: true, render_timeouts: (task.render_timeouts ?? 0) + 1, render_rate_floor: Math.min(60_000, planned * 2),
     // Like a render checkpoint: the working deadline is at least RENDER_CONTINUATION_DEADLINE_MS ahead, within 6 hours of creation.
     deadline: Math.max(task.deadline, Math.min(now + RENDER_CONTINUATION_DEADLINE_MS, task.created_at + MEDIA_BUILD_DEADLINE_MS)) };
+}
+/** The private object of a render checkpoint. */
+export const renderCheckpointObject = (org: string, key: string, checkpoint: { lease: string; sha256: string; by_digest?: boolean }) =>
+  `builds/${org}/tasks/${key}/${checkpoint.lease}/${checkpoint.by_digest ? `render-checkpoint-${checkpoint.sha256}` : 'render-cache'}.json`;
+/**
+ * A run that lost its connection after it saved a portion and went on
+ * rendering: the step is queued again from that checkpoint, so only the
+ * portion it was rendering is lost. Null for any other lost run, which fails
+ * as before. The attempt limit bounds it.
+ */
+export function renderResume(task: BuildTask, now = Date.now()): Partial<BuildTask> | null {
+  if (task.status !== 'running' || !task.render_checkpoint?.by_digest || task.render_checkpoint.lease !== task.lease_id || task.render_batching_disabled ||
+      task.upload_artifact || task.attempt >= buildAttemptLimit(task) || task.deadline <= now) return null;
+  return { status: 'queued', queued_at: now, token_hash: null, lease_id: null, lease_until: 0, provider_dispatch_id: null, runner: null, error_code: 'rendering_build_connection_lost' };
 }
 /**
  * A local build agent's claim: only queued steps of these Sites and kinds.
@@ -339,6 +357,15 @@ export class OrganizationBuildQueue {
         }
         continue;
       }
+      const resumeRender = renderResume(task, this.clock());
+      if (resumeRender) {
+        const requeued = await this.store.compareAndUpdateDoc<BuildTask>(path, current => current.status === 'running' && current.lease_id === task.lease_id && current.lease_until <= this.clock(), resumeRender);
+        if (requeued) {
+          console.warn(JSON.stringify({ event: 'build_render_resume', org_id: org, task: task.id, attempt: task.attempt, remaining: task.render_remaining ?? null }));
+          return this.claim(org, engineRevision, protocol, expected, agent);
+        }
+        continue;
+      }
       if (task.status === 'running' || buildDeadline(task, this.clock()) <= this.clock() || task.attempt >= buildAttemptLimit(task)) {
         await this.store.compareAndUpdateDoc<BuildTask>(path, current => ['queued', 'running'].includes(current.status) && current.lease_until <= this.clock(),
           { status: 'failed', token_hash: null, error_code: task.status === 'running' ? 'build_connection_lost' : 'build_timeout', completed_at: this.clock() });
@@ -352,6 +379,7 @@ export class OrganizationBuildQueue {
         current.status === 'queued' && !queuedBuildExpired(current, now) && current.lease_until <= now && current.deadline === task.deadline && queuedSince(current) === queuedSince(task) &&
         deadline > now && current.attempt === task.attempt && (!expected || current.provider_dispatch_id !== expected.dispatch_id),
         { status: 'running', lease_id: lease, token_hash: sha256(token), lease_until: now + LEASE_MS, attempt: task.attempt + 1, claimed_at: now, deadline, provider_dispatch_id: expected?.dispatch_id ?? null,
+          ...(!agent && task.render_checkpoint?.from_agent ? { render_checkpoint: null, render_remaining: null, render_routes: null } : {}),
           ...(agent ? { runner: { type: 'agent' as const, agent_id: agent.agent_id, name: agent.name } } : task.runner ? { runner: null } : {}) });
       if (won) return { key: task.id, identity: task.identity, lease_id: lease, token, expires_at: now + LEASE_MS, deadline, media_cursor: task.media_cursor ?? 0, media_total: task.media_total ?? 0 };
     }
@@ -406,7 +434,7 @@ export class OrganizationBuildQueue {
    * progress extends the working deadline (RENDER_CONTINUATION_DEADLINE_MS).
    */
   async checkpointRender(org: string, key: string, lease: string, token: string, checkpoint:
-    { mode: 'restart' | 'portion'; cache_sha256?: string | null; remaining?: number; routes?: number; plan: RenderPlanRecord | null }) {
+    { mode: 'restart' | 'portion'; cache_sha256?: string | null; by_digest?: boolean; remaining?: number; routes?: number; plan: RenderPlanRecord | null }) {
     const task = await this.authorize(org, key, lease, token), now = this.clock();
     if ((task.media_cursor ?? 0) !== (task.media_total ?? 0)) throw new ConnectionError('Media preparation is not complete.', 409);
     const continuations = task.render_continuations ?? 0;
@@ -419,8 +447,9 @@ export class OrganizationBuildQueue {
     else {
       const remaining = checkpoint.remaining!, sha = checkpoint.cache_sha256 ?? null;
       progressed = sha !== null && (task.render_remaining === null || task.render_remaining === undefined || remaining < task.render_remaining);
-      patch = progressed ? { render_checkpoint: { lease, sha256: sha! }, render_remaining: remaining, render_routes: checkpoint.routes ?? null }
-        : { render_batching_disabled: true, ...(!task.render_checkpoint && sha ? { render_checkpoint: { lease, sha256: sha } } : {}) };
+      const saved = { lease, sha256: sha!, ...(checkpoint.by_digest ? { by_digest: true } : {}), ...(task.runner?.type === 'agent' ? { from_agent: true } : {}) };
+      patch = progressed ? { render_checkpoint: saved, render_remaining: remaining, render_routes: checkpoint.routes ?? null }
+        : { render_batching_disabled: true, ...(!task.render_checkpoint && sha ? { render_checkpoint: saved } : {}) };
     }
     const deadline = progressed ? Math.max(task.deadline, Math.min(now + RENDER_CONTINUATION_DEADLINE_MS, task.created_at + MEDIA_BUILD_DEADLINE_MS)) : task.deadline;
     const won = await this.store.compareAndUpdateDoc<BuildTask>(`${buildTasksPath(org)}/${pathPart(key)}`, current =>
@@ -431,6 +460,25 @@ export class OrganizationBuildQueue {
         error_code: null, error_detail: null });
     if (!won) throw rejected();
     return { checkpointed: true, batching: progressed && !task.render_batching_disabled };
+  }
+  /**
+   * Save a portion while the run goes on with the next one: the checkpoint is
+   * recorded as for a handover, but the lease stays and no continuation is
+   * counted. `saved: false` when batching is off or the portion made no
+   * progress; the run then hands over (checkpointRender).
+   */
+  async saveRender(org: string, key: string, lease: string, token: string, checkpoint: { cache_sha256: string; remaining: number; routes: number; plan: RenderPlanRecord }) {
+    const task = await this.authorize(org, key, lease, token), now = this.clock();
+    if ((task.media_cursor ?? 0) !== (task.media_total ?? 0)) throw new ConnectionError('Media preparation is not complete.', 409);
+    if (task.render_batching_disabled || checkpoint.remaining >= (task.render_remaining ?? Infinity)) return { saved: false, deadline: task.deadline };
+    const deadline = Math.max(task.deadline, Math.min(now + RENDER_CONTINUATION_DEADLINE_MS, task.created_at + MEDIA_BUILD_DEADLINE_MS));
+    const won = await this.store.compareAndUpdateDoc<BuildTask>(`${buildTasksPath(org)}/${pathPart(key)}`, current =>
+      current.status === 'running' && current.identity.org_id === org && current.lease_id === lease && current.deadline > now &&
+      current.lease_until > now && equalToken(token, current.token_hash) && (current.render_remaining ?? null) === (task.render_remaining ?? null),
+      { render_checkpoint: { lease, sha256: checkpoint.cache_sha256, by_digest: true, ...(task.runner?.type === 'agent' ? { from_agent: true } : {}) }, render_remaining: checkpoint.remaining, render_routes: checkpoint.routes,
+        render_plan: checkpoint.plan, deadline, lease_until: now + LEASE_MS });
+    if (!won) throw rejected();
+    return { saved: true, deadline };
   }
   /** Record the upload artifact this attempt kept, once per step, with the validation it passed. */
   async recordUploadArtifact(org: string, key: string, lease: string, token: string, record: UploadArtifactRecord, validation: SeoReport) {

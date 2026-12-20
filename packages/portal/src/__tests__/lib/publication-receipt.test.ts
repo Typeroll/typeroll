@@ -47,6 +47,13 @@ describe('publicationReceipt', () => {
     expect(receipt.all_verified).toBe(true);
   });
 
+  it('says when the engine compared a sample of the changes', () => {
+    const job = recordedJob();
+    expect(publicationReceipt(job)!.checks.published_files.summary).toMatch(/compared 60 new, changed or removed entries byte for byte/);
+    job.published_files = { ...job.published_files!, candidate_checks: 100, candidate_sampled: true };
+    expect(publicationReceipt(job)!.checks.published_files.summary).toMatch(/compared 100 addresses byte for byte at the exact deployment: .* and a sample of the other new, changed and removed ones\./);
+  });
+
   it('marks the changed pages, sampling only pages that still exist', () => {
     const receipt = publicationReceipt(recordedJob())!;
     expect(receipt.changed_pages).toMatchObject({ compared: true, total: 41, added: 2, changed: 38, removed: 1, truncated: true });

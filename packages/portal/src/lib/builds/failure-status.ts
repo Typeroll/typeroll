@@ -1,6 +1,6 @@
 import { paths, type DeployJob } from '@typeroll/shared';
 import { getStore } from '../datastore';
-import { buildTasksPath, queuedBuildExpired, expireQueuedBuild, uploadRetry, type BuildTask } from './queue';
+import { buildTasksPath, queuedBuildExpired, expireQueuedBuild, uploadRetry, renderResume, type BuildTask } from './queue';
 import { failureRetry } from '../publishing/upload-retry';
 import { buildInputPath, readEngineConfiguration, type BuildInput } from './state';
 import { cloudflareClient } from '../publishing/cloudflare-oauth';
@@ -39,13 +39,17 @@ export async function refreshBuildFailure(org: string, site: string, job: Deploy
   // A running attempt whose heartbeat lease expired cannot authorize another
   // upload or result. Surface that loss; elapsed build duration is irrelevant.
   // A run that ended while it uploaded a retained artifact is queued to upload it again, without building.
-  const resumeUpload = task.status === 'running' && task.lease_until <= now ? uploadRetry(task, 'artifact', 'build_connection_lost', now) : null;
-  if (resumeUpload) {
+  // A run that ended after it saved a rendered portion is queued to continue from that portion.
+  const lost = task.status === 'running' && task.lease_until <= now;
+  const resumeUpload = lost ? uploadRetry(task, 'artifact', 'build_connection_lost', now) : null;
+  const resume = resumeUpload ? { ...resumeUpload, status: 'queued' as const, queued_at: now, token_hash: null, lease_id: null, lease_until: 0, provider_dispatch_id: null, error_code: 'artifact_build_connection_lost' }
+    : lost ? renderResume(task, now) : null;
+  if (resume) {
     const leaseId = task.lease_id;
-    const requeued = await store.compareAndUpdateDoc<BuildTask>(taskPath, current => current.status === 'running' && current.lease_id === leaseId && current.lease_until <= now,
-      { ...resumeUpload, status: 'queued', queued_at: now, token_hash: null, lease_id: null, lease_until: 0, provider_dispatch_id: null, error_code: 'artifact_build_connection_lost' });
+    const requeued = await store.compareAndUpdateDoc<BuildTask>(taskPath, current => current.status === 'running' && current.lease_id === leaseId && current.lease_until <= now, resume);
     if (requeued) {
-      console.warn(JSON.stringify({ event: 'build_upload_retry', org_id: org, task: key, reason: 'lease_expired', attempt: task.attempt, upload_retries: resumeUpload.upload_retries }));
+      console.warn(JSON.stringify(resumeUpload ? { event: 'build_upload_retry', org_id: org, task: key, reason: 'lease_expired', attempt: task.attempt, upload_retries: resumeUpload.upload_retries }
+        : { event: 'build_render_resume', org_id: org, task: key, attempt: task.attempt, remaining: task.render_remaining ?? null }));
       try {
         const input = await store.getDoc<BuildInput>(buildInputPath(org, key));
         const engine = input && await readEngineConfiguration(org, input.provider ?? 'cloudflare');
