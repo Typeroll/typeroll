@@ -47,15 +47,34 @@ it('prepares identical changed/removal/redirect proofs with one prior read and o
   expect(changed.some((check: any) => check.route === '/media/0.jpg')).toBe(false);
 });
 
-it.each(['account_id', 'project', 'website_host', 'domain_revision', 'controls'])('retains full checks and removals when %s prohibits prior-proof reuse', async field => {
+it.each(['account_id', 'project', 'website_host', 'domain_revision'])('retains full checks and removals when %s prohibits prior-proof reuse', async field => {
   const { previous, direct } = fixture();
-  const current = field === 'controls' ? scope : { ...scope, [field]: 'changed' };
-  if (field === 'controls') direct.controls._headers = Buffer.from('/*\n X-Robots-Tag: noindex').toString('base64');
+  const current = { ...scope, [field]: 'changed' };
   const result = await saveStaticPublicationVerification('org', current, {}, previous, direct, true);
   const checks = JSON.parse(io.objects.get(result.verification_checks_key!)!.toString());
   expect(checks).toContainEqual({ route: '/removed/', status: 404 });
   expect(checks.some((check: any) => check.route === '/media/0.jpg')).toBe(true);
   expect(io.read).toHaveBeenCalledTimes(1);
+});
+
+it('checks the changes and every page a redirect rule hides when only the control files changed', async () => {
+  const { previous, direct } = fixture();
+  direct.controls._redirects = Buffer.from('/old-image.jpg /new-image.jpg 301\n/media/7.jpg /new-image.jpg 301\n').toString('base64');
+  const observe = vi.fn();
+  const result = await saveStaticPublicationVerification('org', scope, {}, previous, direct, true, observe);
+  const checks = JSON.parse(io.objects.get(result.verification_checks_key!)!.toString());
+  expect(checks.map((check: any) => check.route)).toEqual(expect.arrayContaining(['/', '/removed/', '/old-image.jpg', '/media/7.jpg']));
+  expect(checks.some((check: any) => check.route === '/media/0.jpg')).toBe(false);
+  expect(observe.mock.calls[0]![0]).toMatchObject({ candidate_checks: checks.length, candidate_sampled: false });
+});
+
+it('records that a publication with many changes was checked by sample', async () => {
+  const { previous, direct } = fixture();
+  for (let i = 0; i < 1000; i++) direct.files[`media/${i}.jpg`] = file(`changed ${i}`);
+  const observe = vi.fn();
+  const result = await saveStaticPublicationVerification('org', scope, {}, previous, direct, true, observe);
+  expect(JSON.parse(io.objects.get(result.verification_checks_key!)!.toString())).toHaveLength(100);
+  expect(observe.mock.calls[0]![0]).toMatchObject({ candidate_checks: 100, candidate_sampled: true });
 });
 
 it('deduplicates full/changed/probe writes when they have identical content addresses', async () => {

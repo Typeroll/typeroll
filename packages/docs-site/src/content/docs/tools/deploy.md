@@ -439,10 +439,13 @@ sentence (`summary`) and the recorded numbers (`details`):
 - `internal_links`: the links the pre-build check read in the published
   content (`job.link_check`). Links to other websites are not requested.
 - `published_files`: the built files and how they were verified: the build
-  engine compares every new, changed or removed file byte for byte at the exact
-  deployment before it goes live (unchanged files were verified by an earlier
-  publication on the same hosting), and a few files, always the publication
-  marker and the home page, are compared again at the public address.
+  engine compares files byte for byte at the exact deployment before it goes
+  live, and a few files, always the publication marker and the home page, are
+  compared again at the public address. The first publication, and one after a
+  change of domain or Cloudflare account, compares every file. Any other
+  publication compares what changed: all of it up to about 100 addresses, else a
+  sample (`candidate_sampled`) with the home page, the sitemap and every address
+  a redirect rule could hide.
 - `media`: every media file at its public media address, downloaded and
   compared with its SHA-256 before the deployment went live, or reused from a
   check of the same file within 24 hours; and the home page images requested

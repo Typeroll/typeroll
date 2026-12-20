@@ -74,7 +74,7 @@ export function redirectRuleCount(text: string | undefined | null): number {
  * (`changed_pages`), from the list the publication saved and the previous
  * publication's list. `previous` is null when there was none to compare with.
  */
-export function summarizePublishedFiles(checks: StaticCheck[], previous: StaticCheck[] | null, options: { previousPublicationId?: string | null; redirectRules?: number; candidateChecks?: number | null; publicProbes?: number | null; now?: string } = {}): { published_files: PublishedFilesSummary; changed_pages: ChangedPagesRecord } {
+export function summarizePublishedFiles(checks: StaticCheck[], previous: StaticCheck[] | null, options: { previousPublicationId?: string | null; redirectRules?: number; candidateChecks?: number | null; candidateSampled?: boolean; publicProbes?: number | null; now?: string } = {}): { published_files: PublishedFilesSummary; changed_pages: ChangedPagesRecord } {
   const before = previous ? servedBefore(previous) : null;
   let pages = 0, files = 0, fileRedirects = 0, removed = 0, bytes = 0, sized = true;
   const changes = { added_pages: 0, changed_pages: 0, removed_pages: 0, added_files: 0, changed_files: 0, removed_files: 0 };
@@ -102,7 +102,7 @@ export function summarizePublishedFiles(checks: StaticCheck[], previous: StaticC
   return {
     published_files: { format: 1, recorded_at: options.now ?? new Date().toISOString(), pages, files, bytes: sized ? bytes : null, file_redirects: fileRedirects,
       redirect_rules: options.redirectRules ?? 0, removed, previous_publication_id: previousPublicationId,
-      candidate_checks: options.candidateChecks ?? null, public_probes: options.publicProbes ?? null, changes: before ? changes : null },
+      candidate_checks: options.candidateChecks ?? null, ...(options.candidateSampled ? { candidate_sampled: true } : {}), public_probes: options.publicProbes ?? null, changes: before ? changes : null },
     changed_pages: { compared: !!before, previous_publication_id: previousPublicationId, total: changedPages.length,
       added: changes.added_pages, changed: changes.changed_pages, removed: changes.removed_pages,
       pages: changedPages.slice(0, MAX_CHANGED_PAGES), truncated: changedPages.length > MAX_CHANGED_PAGES },

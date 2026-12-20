@@ -6,7 +6,7 @@ import { measurePublicationStep } from '../publishing/coordinator-timing';
 import { sha256 } from './contract.mjs';
 import type { DirectReceipt } from './direct-upload.mjs';
 import { staticManifestChecks, staticChecks, verifyStaticResponse, ProbeByteBudgetError, type RetainedImmutable, type RetainedRemoval, type StaticCheck, type StaticObservation } from './verification';
-import { staticControlsHash, changedStaticChecks, selectStaticProbes, publicStaticChecks, needsArtifactRetentionEvidence, PROBE_FILE_BYTES, PROBE_BYTES, PROBE_FILES } from './static-verifier.mjs';
+import { staticControlsHash, changedStaticChecks, sampleStaticChecks, selectStaticProbes, publicStaticChecks, needsArtifactRetentionEvidence, PROBE_FILE_BYTES, PROBE_BYTES, PROBE_FILES } from './static-verifier.mjs';
 import { enqueueBuild, completedBuild } from './jobs';
 import { readEngineConfiguration, type BuildProvider } from './state';
 import { buildTasksPath, type BuildTask } from './queue';
@@ -19,14 +19,23 @@ export interface CustomerVerification {
   verification_task_key?: string | null; build_task_key?: string | null; build_provider?: BuildProvider;
 }
 
+/**
+ * What the engine checks at the exact candidate. Everything, on the first
+ * publication the engine checks and when the account, project or a domain
+ * changed: then nothing proves that this hosting serves the site. Otherwise a
+ * sample of the changes (sampleStaticChecks). Changed redirects or headers do
+ * not need a full check: every address a redirect rule captures is in the sample.
+ */
 function customerVerificationPlan(current: CustomerVerification, direct: DirectReceipt, checks: StaticCheck[], old: StaticCheck[], previous?: CustomerVerification | null) {
   const controls = staticControlsHash(direct.controls);
-  const reuse = !!previous && previous.static_controls_sha256 === controls &&
+  const sameHosting = !!previous?.static_checks_key && !!previous.static_controls_sha256 &&
     ['account_id', 'project', 'website_host', 'domain_revision'].every(key => current[key as keyof CustomerVerification] === previous[key as keyof CustomerVerification]);
-  const changed = changedStaticChecks(checks, old, reuse);
+  const changed = changedStaticChecks(checks, old, sameHosting);
   const probes = selectStaticProbes(checks, changed);
   if (!probes.some(check => check.route === '/.well-known/typeroll/publication.json')) throw new ConnectionError('The publication marker exceeds the coordinator probe budget.', 409);
-  return { controls, changed, probes };
+  const checked = sameHosting ? sampleStaticChecks(checks, changed, Buffer.from(direct.controls._redirects ?? '', 'base64').toString('utf8'), probes) : changed;
+  const routes = new Set(checked.map(check => check.route));
+  return { controls, checked, probes, sampled: changed.some(check => !routes.has(check.route)) };
 }
 
 function staticCheckObject(org: string, value: StaticCheck[]) {
@@ -48,14 +57,14 @@ export async function saveCustomerVerification(org: string, current: CustomerVer
     const checks = JSON.parse((await storage.read(current.static_checks_key!, 32 * 1024 * 1024)).toString('utf8')) as StaticCheck[];
     const old = previous?.static_checks_key ? JSON.parse((await storage.read(previous.static_checks_key, 32 * 1024 * 1024)).toString('utf8')) as StaticCheck[] : [];
     const plan = customerVerificationPlan(current, direct, checks, old, previous);
-    const changed = staticCheckObject(org, plan.changed), probes = staticCheckObject(org, plan.probes);
+    const changed = staticCheckObject(org, plan.checked), probes = staticCheckObject(org, plan.probes);
     await persistCheckObjects(storage, [changed, probes]);
     return { static_controls_sha256: plan.controls, verification_checks_key: changed.key, probe_checks_key: probes.key };
   });
 }
 
 /** What the saved lists hold, for the job's file summary: the full list, the previous one and the checked shares. */
-export interface StaticListsObserved { checks: StaticCheck[]; previous: StaticCheck[] | null; candidate_checks: number | null; public_probes: number | null }
+export interface StaticListsObserved { checks: StaticCheck[]; previous: StaticCheck[] | null; candidate_checks: number | null; candidate_sampled: boolean; public_probes: number | null }
 
 /**
  * Compute all lists from the same authoritative prior read before publishing any checkpoint.
@@ -70,7 +79,7 @@ export async function saveStaticPublicationVerification(org: string, current: Cu
     const checks = direct ? staticManifestChecks(direct.files, Buffer.from(direct.controls._redirects ?? '', 'base64').toString('utf8'), old) : staticChecks(files, old);
     const full = staticCheckObject(org, checks);
     const plan = direct && verify ? customerVerificationPlan(current, direct, checks, old, previous) : null;
-    const changed = plan ? staticCheckObject(org, plan.changed) : null, probes = plan ? staticCheckObject(org, plan.probes) : null;
+    const changed = plan ? staticCheckObject(org, plan.checked) : null, probes = plan ? staticCheckObject(org, plan.probes) : null;
     const others = [changed, probes].filter((value): value is NonNullable<typeof value> => !!value && value.key !== full.key);
     const results = await Promise.allSettled([
       measurePublicationStep('static_checks_save', () => storage.put(full.key, full.bytes)),
@@ -78,7 +87,7 @@ export async function saveStaticPublicationVerification(org: string, current: Cu
     ]);
     const failure = results.find(result => result.status === 'rejected');
     if (failure?.status === 'rejected') throw failure.reason;
-    observe?.({ checks, previous: previous?.static_checks_key ? old : null, candidate_checks: plan ? plan.changed.length : null, public_probes: plan ? plan.probes.length : null });
+    observe?.({ checks, previous: previous?.static_checks_key ? old : null, candidate_checks: plan ? plan.checked.length : null, candidate_sampled: plan?.sampled ?? false, public_probes: plan ? plan.probes.length : null });
     return { static_checks_key: full.key, ...(plan ? { static_controls_sha256: plan.controls, verification_checks_key: changed!.key, probe_checks_key: probes!.key } : {}) };
   });
 }

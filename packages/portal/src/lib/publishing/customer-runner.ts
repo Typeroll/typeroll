@@ -1055,7 +1055,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         const verification = await measurePublicationStep('static_verification_prepare', () => saveStaticPublicationVerification(
           args.orgId, publication!, result.files, acquired.last_publication, result.direct, engine.static_verification === true, lists => {
             recorded.files = summarizePublishedFiles(lists.checks, lists.previous, { previousPublicationId: acquired.last_publication?.publication_id ?? null,
-              redirectRules: redirectRuleCount(Buffer.from(result.direct?.controls._redirects ?? '', 'base64').toString('utf8')), candidateChecks: lists.candidate_checks, publicProbes: lists.public_probes });
+              redirectRules: redirectRuleCount(Buffer.from(result.direct?.controls._redirects ?? '', 'base64').toString('utf8')), candidateChecks: lists.candidate_checks, candidateSampled: lists.candidate_sampled, publicProbes: lists.public_probes });
           }));
         publication = { ...publication, ...verification, previous_static_checks_key: acquired.last_publication?.static_checks_key ?? null };
         await store.updateDoc(jobPath, { git_publication: publication, phase: 'uploading static files to the Hosting Group', build_receipt_at: new Date().toISOString(), ...recorded.files,
