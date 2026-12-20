@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A database read whose connection is lost is asked again instead of failing the request. Starting a publication could answer with HTTP 500 for this reason. Writes are not repeated, since the first one may have been saved.
+
 ## 0.3.149
 
 - A required field on a content type is now required. A page without the value cannot be published, unlisted or scheduled, and the value cannot be emptied on such a page, in the portal, the API, MCP and the chat assistant alike (400 `required_fields_empty`, with the fields and their choices). Drafts may be incomplete, and pages that were already live without the value can still be edited.
