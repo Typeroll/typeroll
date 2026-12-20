@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.149
 
 - A required field on a content type is now required. A page without the value cannot be published, unlisted or scheduled, and the value cannot be emptied on such a page, in the portal, the API, MCP and the chat assistant alike (400 `required_fields_empty`, with the fields and their choices). Drafts may be incomplete, and pages that were already live without the value can still be edited.
 - Content type fields can be **Recommended**: an empty value is pointed out after saving in the editor, and as the warning `recommended_fields_empty` through MCP and the API, but stops nothing.
