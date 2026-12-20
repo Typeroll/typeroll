@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { describeStaticOutput, validateDirectReceipt, availablePagesAssets, mediaAvailabilityReceipt, retainPagesAssets, reusedMediaReceipt, mergeDirectReceipt, planUploadChunks, withUploadChunk, DIRECT_RECEIPT, retainUploadArtifact, recordUploadedPart, uploadRetainedArtifact,
   PREPARED_INLINE_BYTES, preparedEntryParts, joinPreparedEntryParts } from './direct-upload.mjs';
 import { buildDiagnostic, redactDiagnosticLine, secretValues, transientFailureCode, fileRule, unsafeFileError, DIAGNOSTIC_CAUSE_LENGTH } from './diagnostics.mjs';
-import { RUN_LIMITS, RENDER_DEADLINE_ENV, runSafeEnd, renderStepBudget, renderRate, planRender } from './build-budget.mjs';
+import { RUN_LIMITS, RENDER_DEADLINE_ENV, runSafeEnd, renderStepBudget, renderRate, planRender, planNextPortion } from './build-budget.mjs';
 import { prepareUploader } from './uploader-install.mjs';
 import { BUILD_RUNTIME, CLAIM_WAIT_MS, CLAIM_WAIT_INTERVAL_MS, MAX_LARGE_SOURCE_BYTES, MAX_ARTIFACT_BYTES, MAX_RENDER_CACHE_BYTES, MAX_SEO_REPORT_BYTES, MAX_SOURCE_INDEX_BYTES, decodeSource, decodeSourceIndex, decodeSourcePart, decodeArtifact, encodeArtifact, sha256, assertFilePath, renderReport, seoReport, outputDigest } from './contract.mjs';
 
@@ -618,6 +618,51 @@ export async function claimNextBuild(claim, { waitMs = CLAIM_WAIT_MS, now = Date
  * source keeps in pages outside publication.json (sourcePublication, publicationLoader).
  */
 export const CLAIM_CAPABILITIES = Object.freeze({ protocol: 1, media_batch_access: true, media_access_subset: true, static_verification: true, render_cache: true, asset_cache: true, dependency_cache: true, dependency_cache_format: 3, diagnostics: true, render_checkpoint: true, upload_retry: true, source_bytes: MAX_LARGE_SOURCE_BYTES, prepared_parts: true, source_parts: true });
+
+/**
+ * Render a publication in portions. After each one the render cache, with every
+ * route rendered so far, is saved as the publication's checkpoint, never as the
+ * site's baseline. While time is left (`planNext`, from the rate this run just
+ * measured) the same run goes on with the next portion from its local cache;
+ * otherwise the step is handed to a fresh run that starts from the checkpoint.
+ * A checkpoint that could not be saved costs nothing while this run goes on.
+ * Returns null when every route is rendered, else the last portion and the
+ * coordinator's answer to the handover.
+ * @param {any} plan the plan of the first portion
+ * @param {{ remaining?: number | null, render: (portion: number | null) => Promise<void>, readResult: () => Promise<any>, readCache: () => Promise<Buffer | null>,
+ *   upload: (bytes: Buffer, sha256: string) => Promise<void>, checkpoint: (body: Record<string, unknown>) => Promise<any>, planNext?: ((result: any, elapsedMs: number) => any) | null,
+ *   setStage?: (stage: string) => void, log?: (line: string) => void, now?: () => number }} io `planNext` is null for a coordinator that cannot save while a run continues
+ */
+export async function renderPortions(plan, { remaining = null, render, readResult, readCache, upload, checkpoint, planNext = null, setStage = () => {}, log = line => console.log(line), now = Date.now }) {
+  let left = remaining;
+  for (;;) {
+    const started = now();
+    await render(plan.portion);
+    const result = await readResult();
+    if (!(Number.isSafeInteger(result?.deferred) && result.deferred > 0)) return null;
+    const elapsed = now() - started;
+    setStage('artifact');
+    const bytes = await readCache(), digest = bytes ? sha256(bytes) : null;
+    const portion = { cache_sha256: digest, rendered: result.rendered, remaining: result.deferred, routes: result.routes };
+    // A portion that left as many routes as before, or whose cache cannot be kept, never continues here.
+    const next = planNext && bytes && (left === null || result.deferred < left) ? planNext(result, elapsed) : null;
+    let uploaded = false;
+    if (next) {
+      let saved = true;
+      try {
+        await upload(bytes, digest); uploaded = true;
+        saved = (await checkpoint({ mode: 'saved', ...portion, plan: next }))?.saved === true;
+      } catch (error) { log(`TYPEROLL_RENDER_CACHE portion not saved (${transferFailureReason(error)}); this run continues from its own copy`); }
+      if (saved) {
+        log('TYPEROLL_BUILD_BUDGET ' + JSON.stringify({ continues: true, ...next }));
+        plan = next; left = result.deferred; setStage('rendering');
+        continue;
+      }
+    }
+    if (bytes && !uploaded) await upload(bytes, digest);
+    return { ...portion, answer: await checkpoint({ mode: 'portion', ...portion, plan }) };
+  }
+}
 
 /**
  * Keep prepared media metadata too large to travel inline in a receipt as content-addressed
@@ -1361,23 +1406,31 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
           ...(limit ? { TYPEROLL_RENDER_PORTION: String(limit) } : {}) }, budget.timeout_ms ?? undefined);
         mediaReport.rendering_ms += Date.now() - renderingStarted;
       };
-      await renderPublication(portion);
-      if (portion) {
-        let result = null;
-        try { result = JSON.parse(await readWorkFile(work, '.publication-work/render-portion.json', 64 * 1024)); } catch { /* Rendered completely. */ }
-        if (Number.isSafeInteger(result?.deferred) && result.deferred > 0) {
-          // Save what this run rendered as the publication's checkpoint, never as the site's baseline.
-          setStage('artifact');
-          let cached = null;
-          try { cached = await readWorkFile(work, '.publication-cache.json', MAX_RENDER_CACHE_BYTES, null); } catch { console.log('TYPEROLL_RENDER_CACHE no checkpoint could be written; the next run renders the rest in one go'); }
-          if (cached) {
-            const grant = await request('render-cache-upload', job.token, attempt);
-            await putArtifact(fetchImpl, storageUrl(grant.url), { contentType: 'application/json', body: cached, timeout: 60000 });
-          }
-          const answer = await request('render-checkpoint', job.token, { ...attempt, mode: 'portion', cache_sha256: cached ? sha256(cached) : null,
-            rendered: result.rendered, remaining: result.deferred, routes: result.routes, plan });
+      if (!portion) await renderPublication(null);
+      else {
+        // A coordinator from Core 0.3.146 keeps a checkpoint while the run goes on, one object per checkpoint.
+        const saves = job.render_save_supported === true;
+        const handover = await renderPortions(plan, {
+          remaining: progress?.remaining ?? null, render: renderPublication, setStage,
+          readResult: async () => { try { return JSON.parse(await readWorkFile(work, '.publication-work/render-portion.json', 64 * 1024)); } catch { return null; /* Rendered completely. */ } },
+          readCache: async () => { try { return /** @type {Buffer} */ (await readWorkFile(work, '.publication-cache.json', MAX_RENDER_CACHE_BYTES, null)); }
+            catch { console.log('TYPEROLL_RENDER_CACHE no checkpoint could be written; the next run renders the rest in one go'); return null; } },
+          upload: async (bytes, digest) => {
+            const grant = await request('render-cache-upload', job.token, { ...attempt, ...(saves ? { checkpoint_sha256: digest } : {}) });
+            await putArtifact(fetchImpl, storageUrl(grant.url), { contentType: 'application/json', body: bytes, timeout: 60000 });
+          },
+          checkpoint: async body => {
+            const answer = await request('render-checkpoint', job.token, { ...attempt, ...body, ...(saves ? { by_digest: true } : {}) });
+            // Progress extends the step's working time, as a handover does.
+            if (body.mode === 'saved' && Number.isSafeInteger(answer?.deadline)) job.deadline = Math.max(job.deadline, answer.deadline);
+            return answer;
+          },
+          planNext: saves ? (result, elapsedMs) => planNextPortion({ pages, remaining: result.deferred, rendered: result.rendered, elapsedMs, now: Date.now(),
+            deadline: job.deadline, runEnd, limit: runLimit, freshOverheadMs: plan.fresh_overhead_ms }) : null,
+        });
+        if (handover) {
           console.log('TYPEROLL_BUILD_RESULT ' + JSON.stringify({ status: 'render_continuation', mode: 'portion', job: job.identity.job_id, branch: job.identity.branch,
-            rendered: result.rendered, remaining: result.deferred, routes: result.routes, batching: answer?.batching !== false }));
+            rendered: handover.rendered, remaining: handover.remaining, routes: handover.routes, batching: handover.answer?.batching !== false }));
           return;
         }
       }

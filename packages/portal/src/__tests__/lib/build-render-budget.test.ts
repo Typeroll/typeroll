@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RUN_LIMITS, ARTIFACT_RESERVE_MS, DEFAULT_RENDER_MS_PER_PAGE, MIN_RENDER_PORTION, RENDER_STEP_GRACE_MS, RENDER_ESTIMATE_MARGIN, FRESH_RUN_OVERHEAD_MS, MEDIA_MATERIALIZATION_MS,
-  runSafeEnd, renderStepBudget, measuredRenderRate, renderRate, measuredPreRenderMs, freshRunOverheadMs, planRender, postRenderReserveMs, buildTimeBudget } from '../../lib/builds/build-budget.mjs';
-import { runStep, stepFailureCode, publicationPageCount, claimedRenderRate, renderBudgetWarning, artifactFailureCode, CLAIM_CAPABILITIES } from '../../lib/builds/executor.mjs';
+  runSafeEnd, renderStepBudget, measuredRenderRate, renderRate, measuredPreRenderMs, freshRunOverheadMs, planRender, planNextPortion, MIN_CONTINUED_PORTION, postRenderReserveMs, buildTimeBudget } from '../../lib/builds/build-budget.mjs';
+import { runStep, stepFailureCode, publicationPageCount, claimedRenderRate, renderBudgetWarning, renderPortions, artifactFailureCode, CLAIM_CAPABILITIES } from '../../lib/builds/executor.mjs';
 import { buildFailureMessage } from '../../lib/builds/failure-message';
+import { sha256 } from '../../lib/builds/contract.mjs';
 import { cloudflareBuildFiles } from '../../lib/builds/setup';
 import { githubBuildFiles } from '../../lib/builds/github-source';
 
@@ -135,6 +136,25 @@ describe('budget arithmetic', () => {
     expect(planRender({ ...base, batched: true, rate: renderRate({ ms_per_page: 670, mode: 'full', after_timeout: true }) })).toMatchObject({ decision: 'batch', portion: 700 });
   });
 
+  it('goes on in the same run at the rate it just measured, until the time is up', () => {
+    const limit = RUN_LIMITS.cloudflare, runEnd = runSafeEnd(limit, 0), base = { pages: 2017, deadline: 6 * 60 * minute, runEnd, limit };
+    // 1,509 pages took 3 minutes: the other 508 fit the same run.
+    const next = planNextPortion({ ...base, remaining: 508, rendered: 1509, elapsedMs: 181_000, now: 5 * minute })!;
+    expect(next).toMatchObject({ ms_per_page: 120, rate_source: 'this_run', decision: 'batch', remaining: 508 });
+    expect(next.portion).toBeGreaterThanOrEqual(508);
+    // A slow day: the rest does not fit, but a worthwhile part does.
+    const slow = planNextPortion({ ...base, remaining: 1000, rendered: 400, elapsedMs: 400 * 900, now: 8 * minute })!;
+    expect(slow.portion).toBeGreaterThanOrEqual(MIN_CONTINUED_PORTION);
+    expect(slow.portion).toBeLessThan(1000);
+    // Too little time for either: the next run takes over.
+    expect(planNextPortion({ ...base, remaining: 1000, rendered: 400, elapsedMs: 400 * 900, now: 13 * minute })).toBeNull();
+    // A few last pages continue even when they are fewer than a worthwhile portion.
+    expect(planNextPortion({ ...base, remaining: 30, rendered: 400, elapsedMs: 400 * 900, now: 10 * minute })).not.toBeNull();
+    expect(planNextPortion({ ...base, remaining: 30, rendered: 0, elapsedMs: 1000, now: 0 })).toBeNull();
+    // A local agent has only the step's deadline.
+    expect(planNextPortion({ ...base, deadline: 45 * minute, runEnd: Infinity, limit: RUN_LIMITS.agent, remaining: 508, rendered: 1509, elapsedMs: 181_000, now: 5 * minute })).not.toBeNull();
+  });
+
   it('estimates what a fresh run spends before rendering', () => {
     expect(freshRunOverheadMs()).toEqual({ ms: FRESH_RUN_OVERHEAD_MS, source: 'default' });
     expect(freshRunOverheadMs({ mediaTotal: 1680 })).toEqual({ ms: FRESH_RUN_OVERHEAD_MS + 1680 * MEDIA_MATERIALIZATION_MS, source: 'media_estimate' });
@@ -150,7 +170,7 @@ describe('budget arithmetic', () => {
     const large = buildTimeBudget({ provider: 'cloudflare', pages: 5000, rate: { ms_per_page: 320, source: 'measured' } });
     expect(large).toMatchObject({ fits: false, rate_source: 'measured', estimated_render_ms: 1_600_000 });
     expect(large.runs).toBeGreaterThan(1);
-    expect(large.message).toMatch(/split over about \d+ runs/);
+    expect(large.message).toMatch(/in portions and saves each one\. .* about \d+ runs at this rate/);
     expect(buildTimeBudget({ provider: 'agent', pages: 5000 })).toMatchObject({ run_limit_ms: null, fits: true });
     expect(buildTimeBudget({ provider: 'github', pages: null })).toMatchObject({ run_limit_ms: 15 * minute, fits: null, estimated_render_ms: null });
   });
@@ -162,7 +182,7 @@ describe('budget arithmetic', () => {
     expect(budget).toMatchObject({ fits: false, runs: 2, pre_render_ms: 204_000, pre_render_source: 'media_estimate', render_limit_ms: 756_000, estimated_render_ms: 817_200,
       required_render_ms: Math.ceil(817_200 * RENDER_ESTIMATE_MARGIN) + postRenderReserveMs(2043) });
     expect(budget.message).not.toMatch(/fits one run/);
-    expect(budget.message).toMatch(/split over about 2 runs/);
+    expect(budget.message).toMatch(/about 2 runs at this rate/);
     expect(budget.message).toMatch(/copies the 1680 prepared files/);
     // Even at the rate the smaller build measured, it does not fit with the margin.
     expect(buildTimeBudget({ provider: 'cloudflare', pages: 2043, rate: { ms_per_page: 335, source: 'measured' }, mediaTotal: 1680 }).fits).toBe(false);
@@ -181,5 +201,65 @@ describe('budget arithmetic', () => {
     expect(githubBuildFiles('', '', '')['build-budget.mjs']).toContain('export function planRender');
     expect(githubBuildFiles('', '', '')['github-runner.mjs']).toContain('RUN_LIMITS.github');
     expect(CLAIM_CAPABILITIES).toMatchObject({ protocol: 1, render_checkpoint: true });
+  });
+});
+
+describe('rendering in portions', () => {
+  const first = { portion: 1500, decision: 'batch' };
+  /** A renderer that renders `portion` routes of `total` and keeps them in its local cache. */
+  function run(total: number, options: Record<string, any> = {}) {
+    let rendered = 0, clock = 0;
+    const calls: string[] = [], bodies: any[] = [];
+    const io = {
+      render: async (portion: number | null) => { const count = Math.min(portion ?? Infinity, total - rendered); rendered += count; clock += count * 100; calls.push(`render ${count}`); io.last = count; },
+      last: 0,
+      readResult: async () => ({ rendered: io.last, deferred: total - rendered, routes: total }),
+      readCache: async (): Promise<Buffer | null> => Buffer.from(`cache ${rendered}`),
+      upload: async (_bytes: Buffer, digest: string) => { calls.push('upload'); expect(digest).toBe(sha256(`cache ${rendered}`)); },
+      checkpoint: async (body: any): Promise<any> => { calls.push(body.mode); bodies.push(body); return body.mode === 'saved' ? { saved: true } : { batching: true }; },
+      planNext: (() => ({ portion: 300, decision: 'batch' })) as any, log: () => {}, now: () => clock, setStage: (stage: string) => calls.push(stage),
+    };
+    Object.assign(io, options);
+    return { io, calls, bodies };
+  }
+
+  it('saves each portion and finishes in the same run when time allows', async () => {
+    const { io, calls, bodies } = run(2000);
+    expect(await renderPortions(first, io)).toBeNull();
+    expect(calls).toEqual(['render 1500', 'artifact', 'upload', 'saved', 'rendering', 'render 300', 'artifact', 'upload', 'saved', 'rendering', 'render 200']);
+    expect(bodies[0]).toEqual({ mode: 'saved', cache_sha256: sha256('cache 1500'), rendered: 1500, remaining: 500, routes: 2000, plan: { portion: 300, decision: 'batch' } });
+  });
+
+  it('gives the planner what this portion measured', async () => {
+    const planNext = vi.fn(() => null);
+    await renderPortions(first, run(2000, { planNext }).io);
+    expect(planNext).toHaveBeenCalledWith({ rendered: 1500, deferred: 500, routes: 2000 }, 150_000);
+  });
+
+  it('hands over to the next run when time is up, or the coordinator cannot save while a run goes on', async () => {
+    for (const planNext of [() => null, null]) {
+      const { io, calls } = run(2000, { planNext });
+      expect(await renderPortions(first, io)).toMatchObject({ rendered: 1500, remaining: 500, answer: { batching: true } });
+      expect(calls).toEqual(['render 1500', 'artifact', 'upload', 'portion']);
+    }
+    const refused = run(2000, { checkpoint: async (body: any) => { refused.calls.push(body.mode); return body.mode === 'saved' ? { saved: false } : { batching: false }; } });
+    expect(await renderPortions(first, refused.io)).toMatchObject({ answer: { batching: false } });
+    expect(refused.calls).toEqual(['render 1500', 'artifact', 'upload', 'saved', 'portion']);
+  });
+
+  it('never goes on without progress or without a cache to go on from', async () => {
+    const stuck = run(2000, { remaining: 500 });
+    expect(await renderPortions(first, stuck.io)).toMatchObject({ remaining: 500 });
+    expect(stuck.calls).not.toContain('saved');
+    const large = run(2000, { readCache: async () => null });
+    expect(await renderPortions(first, large.io)).toMatchObject({ cache_sha256: null });
+    expect(large.calls).toEqual(['render 1500', 'artifact', 'portion']);
+  });
+
+  it('goes on when a portion could not be saved, but a failed handover fails the run', async () => {
+    const offline = run(2000, { upload: async () => { throw Error('HTTP 503'); } });
+    expect(await renderPortions(first, offline.io)).toBeNull();
+    expect(offline.calls).not.toContain('portion');
+    await expect(renderPortions(first, run(2000, { planNext: null, upload: async () => { throw Error('HTTP 503'); } }).io)).rejects.toThrow('HTTP 503');
   });
 });

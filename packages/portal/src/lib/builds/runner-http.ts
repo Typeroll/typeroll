@@ -11,7 +11,7 @@ import { ConnectionError } from '../publishing/connections';
 import { privateJson, publishingJsonBody, connectionFailure } from '../publishing/http';
 import { customerBuildMediaAccess } from '../publishing/r2-build-credentials';
 import { rateLimit } from '../rate-limit';
-import { OrganizationBuildQueue, buildTasksPath, buildAttemptLimit, equalToken, renderPlanRecord, renderTimeoutRetry, uploadRetry, uploadArtifactKey, MAX_RENDER_CONTINUATIONS, type BuildTask, type BuildClaim, type UploadArtifactRecord } from './queue';
+import { OrganizationBuildQueue, buildTasksPath, buildAttemptLimit, equalToken, renderPlanRecord, renderTimeoutRetry, renderCheckpointObject, uploadRetry, uploadArtifactKey, MAX_RENDER_CONTINUATIONS, type BuildTask, type BuildClaim, type UploadArtifactRecord } from './queue';
 import { recordUploadArtifactPointer, releaseCompletedUploadArtifact } from './upload-artifact';
 import { measuredRenderRate } from './build-budget.mjs';
 import { authorizeEngine, assertEngineConnections, readEngineConfiguration, buildInputPath, engineConfigurationPath, renderCachePath, assetCachePath, dependencyCachePath, cachePointerUsable, type CachePointerWriter, type DependencyCacheLease, type DependencyCachePointer, type AssetCachePointer, type RenderCachePointer, type BuildInput, type EngineConfiguration } from './state';
@@ -160,11 +160,18 @@ export async function runnerRequest(request: Request, org: string, action: strin
         return privateJson({ ok: true, checkpointed: false });
       }
       const count = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= 20000;
-      if (input.mode === 'portion' && (!count(input.remaining) || !(input.remaining as number) || !count(input.rendered) || !count(input.routes) ||
+      if (['portion', 'saved'].includes(String(input.mode)) && (!count(input.remaining) || !(input.remaining as number) || !count(input.rendered) || !count(input.routes) ||
           (input.cache_sha256 !== null && !(typeof input.cache_sha256 === 'string' && /^[a-f0-9]{64}$/.test(input.cache_sha256))))) throw new ConnectionError('Invalid render checkpoint.', 400);
+      if (input.mode === 'saved') {
+        // The run goes on with the next portion; this one is safe if the run stops.
+        if (!plan || input.cache_sha256 === null) throw new ConnectionError('Invalid render checkpoint.', 400);
+        const result = await queue.saveRender(org, key, lease, token, { cache_sha256: input.cache_sha256 as string, remaining: input.remaining as number, routes: input.routes as number, plan });
+        console.info(JSON.stringify({ event: 'build_render_portion_saved', org_id: org, task: key, saved: result.saved, rendered: input.rendered, remaining: input.remaining, routes: input.routes, ms_per_page: plan.ms_per_page }));
+        return privateJson({ ok: true, ...result });
+      }
       if (input.mode !== 'portion' && input.mode !== 'restart') throw new ConnectionError('Invalid render checkpoint.', 400);
       const result = await queue.checkpointRender(org, key, lease, token, { mode: input.mode, plan,
-        ...(input.mode === 'portion' ? { cache_sha256: input.cache_sha256 as string | null, remaining: input.remaining as number, routes: input.routes as number } : {}) });
+        ...(input.mode === 'portion' ? { cache_sha256: input.cache_sha256 as string | null, by_digest: input.by_digest === true, remaining: input.remaining as number, routes: input.routes as number } : {}) });
       if (result.checkpointed) {
         console.info(JSON.stringify({ event: 'build_render_checkpoint', org_id: org, task: key, mode: input.mode, remaining: input.remaining ?? null, routes: input.routes ?? null, batching: result.batching }));
         await recordCheckpointPhase(org, key).catch(error =>
@@ -291,9 +298,11 @@ export async function runnerRequest(request: Request, org: string, action: strin
     }
     if (action === 'render-cache-upload') {
       if (metadata.kind !== 'publication') throw new ConnectionError('This task has no render cache.', 409);
+      const checkpoint = input.checkpoint_sha256;
+      if (checkpoint !== undefined && !(typeof checkpoint === 'string' && /^[a-f0-9]{64}$/.test(checkpoint))) throw new ConnectionError('Invalid render checkpoint.', 400);
       return await buildStorage(org, async storage => {
         if (storage.account !== metadata.storage_account_id) throw new ConnectionError('Build storage changed.', 409);
-        return privateJson({ url: await storage.grant(`builds/${org}/tasks/${key}/${lease}/render-cache.json`, true) });
+        return privateJson({ url: await storage.grant(checkpoint ? renderCheckpointObject(org, key, { lease, sha256: checkpoint, by_digest: true }) : `builds/${org}/tasks/${key}/${lease}/render-cache.json`, true) });
       });
     }
     if (action === 'upload') return await buildStorage(org, async storage => {
@@ -538,7 +547,7 @@ async function claimedStep(org: string, engine: EngineConfiguration, claim: Buil
           }
         }
         if (checkpoint && /^[a-f0-9]{64}$/.test(checkpoint.sha256) && /^[a-f0-9-]{36}$/.test(checkpoint.lease)) {
-          renderCache = { url: await storage.grant(`builds/${org}/tasks/${claim.key}/${checkpoint.lease}/render-cache.json`), sha256: checkpoint.sha256 }; renderCacheState = 'available';
+          renderCache = { url: await storage.grant(renderCheckpointObject(org, claim.key, checkpoint)), sha256: checkpoint.sha256 }; renderCacheState = 'available';
         }
       } catch { renderCacheState = 'grant_failed'; }
     }
@@ -546,7 +555,7 @@ async function claimedStep(org: string, engine: EngineConfiguration, claim: Buil
     // rate floor, so the portion is about half of what the failed run planned. Older executors read only ms_per_page and mode.
     const rateFloor = metadata.kind === 'publication' && input.render_checkpoint === true && Number.isSafeInteger(task.render_rate_floor) && task.render_rate_floor! > 0 ? task.render_rate_floor! : null;
     if (rateFloor) renderRate = { ms_per_page: Math.max(rateFloor, renderRate?.ms_per_page ?? 0), mode: 'full' as const, after_timeout: true };
-    const renderCheckpoints = metadata.kind === 'publication' && input.render_checkpoint === true ? { render_checkpoint_supported: true,
+    const renderCheckpoints = metadata.kind === 'publication' && input.render_checkpoint === true ? { render_checkpoint_supported: true, render_save_supported: true,
       ...(task.render_checkpoint && Number.isSafeInteger(task.render_remaining) ? { render_progress: { remaining: task.render_remaining, routes: task.render_routes ?? null } }
         // Forced before the first checkpoint: the routes the failed run planned for, from the site's baseline cache.
         : task.render_batching_forced ? { render_progress: { remaining: task.render_plan?.remaining ?? task.render_plan?.pages ?? 0, routes: task.render_routes ?? null } } : {}),

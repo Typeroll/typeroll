@@ -38,6 +38,23 @@ test('a publication rendered in portions over several runs has exactly the outpu
   assert.deepEqual(await harness.output(), single);
 });
 
+test('a run that goes on with the next portions in its own directory has exactly the output of one full build', async t => {
+  const harness = await publicationBuildHarness(publication()); t.after(harness.cleanup);
+  await harness.run(true);
+  const single = await harness.output();
+  await fs.rm(path.join(harness.destination, '.publication-cache.json'), { force: true });
+  const first = await harness.run(false, { TYPEROLL_RENDER_PORTION: '3' });
+  assert.equal(first.portion.rendered, 3);
+  const second = await harness.run(false, { TYPEROLL_RENDER_PORTION: '2' }, { again: true });
+  assert.equal(second.portion.rendered, 2);
+  assert.equal(second.portion.deferred, first.portion.deferred - 2);
+  const last = await harness.run(false, { TYPEROLL_RENDER_PORTION: '1000' }, { again: true });
+  assert.equal(last.portion.deferred, 0);
+  // Only the rest is rendered; the earlier portions come from the run's own cache.
+  assert.equal(last.report.rendered, second.portion.deferred);
+  assert.deepEqual(await harness.output(), single);
+});
+
 test('a portion at least as large as the changed routes is an ordinary complete build', async t => {
   const harness = await publicationBuildHarness(publication()); t.after(harness.cleanup);
   await harness.run(true);

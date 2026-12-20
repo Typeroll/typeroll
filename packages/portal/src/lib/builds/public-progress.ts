@@ -66,7 +66,8 @@ export function buildTimeProgress(task: Pick<BuildTask, 'render_plan' | 'runner'
   const limit = task.runner?.type === 'agent' ? RUN_LIMITS.agent : provider === 'github' ? RUN_LIMITS.github : RUN_LIMITS.cloudflare;
   const minutes = (ms: number) => Math.max(1, Math.round(ms / 60_000));
   const message = plan.decision === 'render' ? `Rendering ${plan.remaining} pages takes about ${minutes(plan.estimate_ms)} minutes and fits this build run.`
-    : plan.decision === 'batch' ? `Rendering ${plan.remaining} pages takes about ${minutes(plan.estimate_ms)} minutes, more than this build run has left, so this run renders up to ${plan.portion} of them and saves them; the next run continues.`
+    : plan.decision === 'batch' && plan.portion !== null && plan.portion >= plan.remaining ? `The remaining ${plan.remaining} pages take about ${minutes(plan.estimate_ms)} minutes and fit this build run.`
+    : plan.decision === 'batch' ? `Rendering ${plan.remaining} pages takes about ${minutes(plan.estimate_ms)} minutes, more than this build run has left, so it renders up to ${plan.portion} of them, saves them and continues in the same run while time is left; after that the next run takes over.`
       : plan.decision === 'checkpoint' ? 'Too little time was left in the build run to render, so a fresh run renders the pages.'
         : `Rendering ${plan.remaining} pages takes about ${minutes(plan.estimate_ms)} minutes, more than a build run has; it renders anyway and may stop at the time limit.`;
   return { provider: limit.provider, run_limit_ms: limit.run_limit_ms, page_count: plan.pages, remaining_pages: plan.remaining, ms_per_page: plan.ms_per_page,
@@ -125,7 +126,7 @@ async function buildProgressOf(org: string, job: DeployJob, key: string, task: B
     step: task.status === 'queued' ? 'waiting_for_runner' : publication?.verification_task_key ? 'verifying_static_files' : task.media_total && (task.media_cursor ?? 0) < task.media_total ? 'preparing_media' : 'building_site',
     queued_since: task.status === 'queued' ? new Date(task.queued_at ?? task.created_at).toISOString() : null,
     retry_behavior: 'A queued step is normal: the build provider starts it when the account has build capacity, and its working time starts only then. Keep waiting and do not trigger another publication; a new one does not cancel this job and waits behind it. Retry only after a terminal failure.',
-    attempt_note: 'attempt counts build runs. Large media sets are prepared in windows of about 12 minutes, and a site with more pages than one run can render is rendered in portions; each window or portion saves its position and the next run continues from it. media_continuations and render_continuations count those planned runs; retries counts runs that failed and were started again.',
+    attempt_note: 'attempt counts build runs. Large media sets are prepared in windows of about 12 minutes, and a site with more pages than one run can render is rendered in portions. Each window or portion saves its position; a run goes on with the next portion while it has time, and then the next run continues from there. media_continuations and render_continuations count those planned runs; retries counts runs that failed and were started again.',
     prepared_reused: task.media_reused ?? 0, completed: task.media_cursor ?? 0, total: task.media_total ?? 0,
     rendering: renderProgress(task), build_time: buildTimeProgress(task, input?.provider ?? null), render_recovery: renderRecovery(task), upload_recovery: uploadRecovery(task) };
 }

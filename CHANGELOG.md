@@ -13,6 +13,11 @@ A Site that is published rarely no longer starts over:
 - The file that lets a publication reuse unchanged pages is kept until the next publication replaces it. It expired after seven days, so the first publication after a quiet week built every page again. Each Site and branch keeps one file in the Organization's private storage, and it is deleted with the branch or the Site. Files saved by an earlier Core still expire; the next publication saves one that stays.
 - A Site that had been built once by a local build agent could not reuse unchanged pages in later cloud builds, because the saved file was still marked as the agent's.
 
+Publishing a change to every page of a large Site takes less time:
+
+- Before a publication goes live, published addresses are compared with the built files. A publication with many changes now compares a sample of about 100 instead of every changed address, which took about three minutes for 5,700. The first publication, and one after a change of domain or Cloudflare account, still compares everything. The home page, the sitemap and every address that a redirect could hide are always compared.
+- A build that renders in portions goes on with the next portion in the same run while there is time, using the speed it has just measured. Earlier it always started a new run. A run that stops without an answer continues from its last saved portion.
+
 ## 0.3.145
 
 The media library opens faster on Sites with many files. Published Sites render byte for byte as before:

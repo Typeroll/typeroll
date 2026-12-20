@@ -3,7 +3,7 @@ import { paths } from '@typeroll/shared';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { getStore } from '../../lib/datastore';
 import { connectionPath } from '../../lib/publishing/connections';
-import { OrganizationBuildQueue, buildTasksPath, buildAttemptLimit, MAX_RENDER_CONTINUATIONS, type BuildTask } from '../../lib/builds/queue';
+import { OrganizationBuildQueue, buildTasksPath, buildAttemptLimit, MAX_RENDER_CONTINUATIONS, MAX_ATTEMPTS, type BuildTask } from '../../lib/builds/queue';
 import { engineConfigurationPath, buildInputPath, renderCachePath } from '../../lib/builds/state';
 import { enginePath } from '../../lib/builds/cloudflare';
 import { runnerRequest } from '../../lib/builds/runner-http';
@@ -12,6 +12,7 @@ import { buildTimeProgress, renderProgress, renderRecovery } from '../../lib/bui
 import { buildFailureMessage } from '../../lib/builds/failure-message';
 import { rendererFailureCode } from '../../lib/builds/diagnostics.mjs';
 import { buildAttemptParts } from '../../lib/builds/activity';
+import { refreshBuildFailure } from '../../lib/builds/failure-status';
 
 const storage = vi.hoisted(() => ({ objects: new Map<string, Buffer>(), grants: vi.fn(async (key: string, write = false) => `https://storage.invalid/${key}?write=${write}`) }));
 vi.mock('../../lib/builds/storage', () => ({ buildStorage: async (_org: string, fn: any) => fn({ account: 'a'.repeat(32), read: async (key: string) => { const bytes = storage.objects.get(key); if (!bytes) throw Error('missing'); return bytes; },
@@ -91,6 +92,78 @@ it('continues a batched render from its own checkpoint in a fresh run, never fro
   expect(third.render_cache.sha256).toBe('2'.repeat(64));
 });
 
+const nextPlan = { ...plan, remaining: 1009, ms_per_page: 120, rate_source: 'this_run', estimate_ms: 121080, portion: 2400 };
+const expireLease = (key: string) => getStore().updateDoc(`${buildTasksPath(org)}/${key}`, { lease_until: Date.now() - 1 });
+
+it('saves a portion while the same run goes on, and a lost run continues from it', async () => {
+  const { frozen, key } = await prepare();
+  const first = await claim();
+  expect(first.render_save_supported).toBe(true);
+  const attempt = { key, lease_id: first.lease_id }, sha = '2'.repeat(64);
+  const grant = await (await request('render-cache-upload', first.token, { ...attempt, checkpoint_sha256: sha })).json();
+  expect(grant.url).toContain(`builds/org/tasks/${key}/${first.lease_id}/render-checkpoint-${sha}.json?write=true`);
+  // The finished render cache of the same run keeps its own object.
+  expect((await (await request('render-cache-upload', first.token, attempt)).json()).url).toContain(`/${first.lease_id}/render-cache.json?write=true`);
+  expect((await request('render-cache-upload', first.token, { ...attempt, checkpoint_sha256: '../x' })).status).toBe(400);
+  const answer = await (await request('render-checkpoint', first.token, { ...attempt, mode: 'saved', by_digest: true, cache_sha256: sha, rendered: 1042, remaining: 1009, routes: 2060, plan: nextPlan })).json();
+  expect(answer).toMatchObject({ ok: true, saved: true, deadline: expect.any(Number) });
+  const running = await taskOf(key);
+  expect(running).toMatchObject({ status: 'running', lease_id: first.lease_id, render_remaining: 1009, render_routes: 2060,
+    render_checkpoint: { lease: first.lease_id, sha256: sha, by_digest: true }, render_plan: { rate_source: 'this_run', ms_per_page: 120 } });
+  expect(running.render_continuations ?? 0).toBe(0);
+  expect(await getStore().getDoc(renderCachePath(frozen))).toBeNull();
+  // No progress since the last one: the run must hand over instead.
+  expect(await (await request('render-checkpoint', first.token, { ...attempt, mode: 'saved', by_digest: true, cache_sha256: '3'.repeat(64), rendered: 5, remaining: 1009, routes: 2060, plan: nextPlan })).json()).toMatchObject({ saved: false });
+  expect((await taskOf(key)).render_checkpoint).toMatchObject({ sha256: sha });
+
+  // The run disappears while it renders the next portion.
+  await expireLease(key);
+  const second = await claim();
+  expect(second).toMatchObject({ key, render_progress: { remaining: 1009, routes: 2060 }, render_cache: { sha256: sha } });
+  expect(second.render_cache.url).toContain(`/${first.lease_id}/render-checkpoint-${sha}.json`);
+  expect(buildAttemptParts(await taskOf(key))).toEqual({ media_continuations: 0, retries: 1 });
+  // A run that is lost before it saved anything itself fails as before.
+  await expireLease(key);
+  expect(await claim()).toBeNull();
+  expect(await taskOf(key)).toMatchObject({ status: 'failed', error_code: 'build_connection_lost' });
+});
+
+it('an engine never continues from a portion a local build agent saved', async () => {
+  const { key } = await prepare();
+  const first = await claim();
+  await getStore().updateDoc(`${buildTasksPath(org)}/${key}`, { runner: { type: 'agent', agent_id: 'agent', name: 'Mac' } });
+  await new OrganizationBuildQueue().saveRender(org, key, first.lease_id, first.token, { cache_sha256: '2'.repeat(64), remaining: 90, routes: 200, plan: { ...nextPlan, at: Date.now() } });
+  expect((await taskOf(key)).render_checkpoint).toMatchObject({ from_agent: true });
+  await expireLease(key);
+  const engine = await claim();
+  expect(engine.key).toBe(key);
+  expect(engine.render_progress).toBeUndefined();
+  expect(engine.render_cache).toBeFalsy();
+  expect(await taskOf(key)).toMatchObject({ render_checkpoint: null, render_remaining: null });
+});
+
+it('a status read queues a lost run again from its saved portion, within the attempt limit', async () => {
+  const { key } = await prepare();
+  const job = { id: 'job', version_id: 'main', environment: 'production', started_at: '', ...(await getStore().getDoc<any>(paths.deploy(org, 'site', 'job'))) };
+  for (let run = 1; run <= MAX_ATTEMPTS; run++) {
+    const current = await claim();
+    expect(await (await request('render-checkpoint', current.token, { key, lease_id: current.lease_id, mode: 'saved', by_digest: true, cache_sha256: String(run).repeat(64), rendered: 10, remaining: 100 - run, routes: 200, plan: nextPlan })).json()).toMatchObject({ saved: true });
+    await expireLease(key);
+    const read = await refreshBuildFailure(org, 'site', job);
+    if (run < MAX_ATTEMPTS) { expect(read.status).toBe('running'); expect(await taskOf(key)).toMatchObject({ status: 'queued', render_remaining: 100 - run, error_code: 'rendering_build_connection_lost' }); }
+    else { expect(read.status).toBe('failed'); expect(await taskOf(key)).toMatchObject({ status: 'failed', error_code: 'build_connection_lost' }); }
+  }
+});
+
+it('a portion after a saved one that ran out of time keeps the saved pages and halves the next portion', async () => {
+  const { key } = await prepare();
+  const first = await claim(), attempt = { key, lease_id: first.lease_id };
+  await request('render-checkpoint', first.token, { ...attempt, mode: 'saved', by_digest: true, cache_sha256: '2'.repeat(64), rendered: 1042, remaining: 1009, routes: 2060, plan: nextPlan });
+  expect((await request('fail', first.token, { ...attempt, ...timeout })).status).toBe(200);
+  expect(await taskOf(key)).toMatchObject({ status: 'queued', render_rate_floor: 240, render_remaining: 1009 });
+  expect(await claim()).toMatchObject({ render_progress: { remaining: 1009 }, render_cache: { sha256: '2'.repeat(64) }, render_rate: { ms_per_page: 240, after_timeout: true } });
+});
+
 it('gives rendering to a fresh run at most once, and only once media is complete', async () => {
   const { key } = await prepare(3);
   const first = await claim();
@@ -110,7 +183,7 @@ it('refuses malformed render checkpoints and other kinds of steps', async () => 
   const first = await claim();
   const attempt = { key, lease_id: first.lease_id };
   for (const body of [{ mode: 'portion', cache_sha256: 'x', rendered: 1, remaining: 2, routes: 3 }, { mode: 'portion', cache_sha256: '2'.repeat(64), rendered: 1, remaining: 0, routes: 3 },
-    { mode: 'portion', cache_sha256: '2'.repeat(64), rendered: 1, remaining: 20001, routes: 3 }, { mode: 'later' }, { mode: 'plan', plan: { decision: 'render' } }])
+    { mode: 'portion', cache_sha256: '2'.repeat(64), rendered: 1, remaining: 20001, routes: 3 }, { mode: 'saved', cache_sha256: null, rendered: 1, remaining: 2, routes: 3, plan }, { mode: 'saved', cache_sha256: '2'.repeat(64), rendered: 1, remaining: 2, routes: 3 }, { mode: 'later' }, { mode: 'plan', plan: { decision: 'render' } }])
     expect((await request('render-checkpoint', first.token, { ...attempt, ...body })).status).toBe(400);
   expect((await taskOf(key)).status).toBe('running');
 });
@@ -135,7 +208,7 @@ it('shows the run limit and the last render plan in progress', () => {
   expect(buildTimeProgress({ render_plan: null }, 'cloudflare')).toBeNull();
   const progress = buildTimeProgress({ render_plan: { ...plan, available_ms: 600000, fresh_run_ms: 840000, portion: 1042, at } }, 'cloudflare')!;
   expect(progress).toMatchObject({ provider: 'cloudflare', run_limit_ms: 20 * 60_000, page_count: 2051, estimated_render_ms: 820400, fits: false, decision: 'batch', planned_at: '2026-12-15T10:00:00.000Z' });
-  expect(progress.message).toMatch(/renders up to 1042 of them and saves them/);
+  expect(progress.message).toMatch(/renders up to 1042 of them, saves them and continues in the same run while time is left/);
   expect(buildTimeProgress({ render_plan: { ...plan, decision: 'render', portion: null, at }, runner: { type: 'agent', agent_id: 'a', name: 'Mac' } }, 'cloudflare')).toMatchObject({ provider: 'agent', run_limit_ms: null, fits: true });
   expect(buildTimeProgress({ render_plan: { ...plan, decision: 'render', portion: null, at } }, 'github')).toMatchObject({ provider: 'github', run_limit_ms: 15 * 60_000 });
   expect(renderProgress({})).toBeNull();
