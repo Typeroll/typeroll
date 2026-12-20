@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.151
+
+- A link to the Typeroll portal, such as a **Start free** button to its sign-up page, no longer stops a publication as a broken link. Since 0.3.130 the check before a publication counted the portal's address as part of every Site, so such links were looked for among the Site's own pages.
+
 ## 0.3.150
 
 - A database read whose connection is lost is asked again instead of failing the request. Starting a publication could answer with HTTP 500 for this reason. Writes are not repeated, since the first one may have been saved.

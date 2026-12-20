@@ -3,7 +3,7 @@
 // the same blocking answer for the same content. A pre-build pass implies the
 // post-build link validation passes.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Page, Partial as PartialDoc, Redirect, Site, SiteSettings } from '@typeroll/shared';
 // @ts-ignore -- the validator is plain JavaScript shared with the frozen publication build.
 import { validatePublication as validateArtifact } from '../../../../site-template/src/lib/publication-validation.mjs';
@@ -113,6 +113,18 @@ describe('link checks agree before and after the build', () => {
     const before = preBuild(pages);
     expect(before.errors).toEqual([]);
     expect(before.gate.errors).toEqual([]);
+  });
+
+  it('a link to the portal, such as its sign-up page, leaves the site and passes', () => {
+    vi.stubEnv('PORTAL_PUBLIC_URL', 'https://app.example.net');
+    try {
+      const pages = [page('home', '/', '<h1>Home</h1><a href="https://app.example.net/login?mode=signup">Start free</a>'), page('history', '/history', '<h1>History</h1>')];
+      const before = preBuild(pages);
+      expect(before.errors).toEqual([]);
+      expect(before.gate.errors).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('a demo site publishes links to pages not built yet, before and after the build', () => {

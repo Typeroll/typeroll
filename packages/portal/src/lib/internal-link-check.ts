@@ -454,8 +454,11 @@ function siteRoutes(input: { pages: Page[]; contentTypes: ContentType[]; media: 
       .map(page => ({ ...pageContentValues(page), id: page.id }));
     for (const route of facetRoutes(type, published)) routes.add(normalizeRoute(route.path));
   }
+  // The site's own addresses. The preview lives on the portal, whose other
+  // addresses (sign-in, sign-up) are not the site's: links to them leave the site.
+  const { preview_base: _preview, ...siteUrls } = publicUrlsFor(input.site);
   const origins = new Set(
-    Object.values(publicUrlsFor(input.site))
+    Object.values(siteUrls)
       .filter((value): value is string => Boolean(value))
       .flatMap((value) => { try { return [new URL(value).origin]; } catch { return []; } }),
   );
