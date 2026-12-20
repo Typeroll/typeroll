@@ -5,7 +5,7 @@ import { getConnection, ConnectionError } from '../publishing/connections';
 import { generatedCloudflareNames, isSharedCloudflareAccount } from '../publishing/cloudflare-account-claims';
 import { ProviderError, type ProviderClient } from '../publishing/providers.mjs';
 import { BUILD_PROTOCOL, BUILD_RUNTIME } from './contract.mjs';
-import { ACCOUNT_OWNED_TOKEN_STEP, isAccountOwnedTokenRefusal, recordWorkersScriptsDenied, workersScriptsStep } from '../publishing/cloudflare-permission-issue';
+import { ACCOUNT_OWNED_TOKEN_STEP, approvesInCloudflare, isAccountOwnedTokenRefusal, recordWorkersScriptsDenied, workersScriptsStep } from '../publishing/cloudflare-permission-issue';
 import type { Connection } from '../publishing/connections';
 
 export const enginePath = (org: string, provider: 'cloudflare' | 'github' = 'cloudflare') => `organizations/${org}/publishing/${provider === 'github' ? 'github_build_engine' : 'build_engine'}`;
@@ -81,13 +81,13 @@ export async function inspectCloudflareBuildAccess(client: ProviderClient, accou
 }
 
 /**
- * The message for a Cloudflare denial at Workers Scripts or Workers Builds, by how the connection was made:
- * an OAuth grant is approved again in Cloudflare; an API token is replaced with Rotate API and R2 keys.
+ * The message for a Cloudflare denial at Workers Scripts or Workers Builds: approved with one Cloudflare sign-in, which
+ * replaces an API token too, or, where this installation has no sign-in, with a new token (Rotate API and R2 keys).
  */
 export function buildPermissionDenial(connection: Pick<Connection, 'auth_method' | 'cloudflare'>, resource: 'Workers Scripts' | 'Workers Builds', denial: { http_status: number; provider_codes: number[] }, kind: 'access to' | 'changes to' = 'access to') {
   const detail = `HTTP ${denial.http_status}${denial.provider_codes.length ? `, code ${denial.provider_codes.join(', ')}` : ''}`;
   const account = connection.cloudflare?.account_name ?? 'the Cloudflare account';
-  if ((connection.auth_method ?? 'api_token') === 'oauth') return { next_action: 'approve_permissions' as const,
+  if (approvesInCloudflare(connection.auth_method)) return { next_action: 'approve_permissions' as const,
     message: `Cloudflare denied ${kind} ${resource} in ${account} (${detail}). Click Approve build permissions, approve access in Cloudflare, then return and finish build setup. Your hosting and media connections stay connected.` };
   if (resource === 'Workers Builds' && isAccountOwnedTokenRefusal('api_token', denial.http_status, denial.provider_codes)) return { next_action: 'rotate_api_token' as const,
     message: `Cloudflare refused the API token at Workers Builds in ${account} (${detail}). ${ACCOUNT_OWNED_TOKEN_STEP} Then return and finish build setup.` };

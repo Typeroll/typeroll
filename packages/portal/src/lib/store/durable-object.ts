@@ -61,17 +61,40 @@ export function documentStoreMethods(storage: DurableSqlStorage): DocumentStoreR
   };
 }
 
+/** Waits before a read is asked again, after its connection to the object was lost. */
+const READ_RETRY_MS = [50, 250];
+
+/** Cloudflare marks a lost connection or a moved object as retryable. An overloaded object must not get more calls. */
+function connectionLost(error: unknown): boolean {
+  const { retryable, overloaded, message } = (error ?? {}) as { retryable?: unknown; overloaded?: unknown; message?: unknown };
+  return overloaded !== true && (retryable === true || message === 'Network connection lost.');
+}
+
+/**
+ * A read may be repeated, so a lost connection need not fail the request. A
+ * commit or a delete may have been applied before the connection was lost;
+ * those still fail, and the caller decides.
+ */
+async function read<T>(call: () => Promise<T> | T): Promise<T> {
+  for (const wait of READ_RETRY_MS) {
+    try { return await call(); }
+    catch (error) { if (!connectionLost(error)) throw error; }
+    await new Promise(resolve => setTimeout(resolve, wait));
+  }
+  return call();
+}
+
 /** A stub (Workers RPC, or any object with the same async methods) as a store transport. */
 export function durableObjectTransport(stub: { [K in keyof DocumentStoreRpc]: (...args: Parameters<DocumentStoreRpc[K]>) => Promise<ReturnType<DocumentStoreRpc[K]>> | ReturnType<DocumentStoreRpc[K]> }): StoreTransport {
   return {
-    get: async path => stub.get(path),
-    getMany: async paths => stub.getMany(paths),
-    list: async (collection, opts) => stub.list(collection, opts),
-    listVersioned: async (collection, opts, known) => stub.listVersioned(collection, opts, known),
+    get: async path => read(() => stub.get(path)),
+    getMany: async paths => read(() => stub.getMany(paths)),
+    list: async (collection, opts) => read(() => stub.list(collection, opts)),
+    listVersioned: async (collection, opts, known) => read(() => stub.listVersioned(collection, opts, known)),
     commit: async (preconditions, writes) => stub.commit(preconditions, writes),
     deleteTree: async path => stub.deleteTree(path),
-    sequence: async () => stub.sequence(),
-    changedSince: async (seq, root, except) => stub.changedSince(seq, root, except),
-    paths: async (after, limit) => stub.paths(after, limit),
+    sequence: async () => read(() => stub.sequence()),
+    changedSince: async (seq, root, except) => read(() => stub.changedSince(seq, root, except)),
+    paths: async (after, limit) => read(() => stub.paths(after, limit)),
   };
 }

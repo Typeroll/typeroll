@@ -152,6 +152,17 @@ describe('Workers Builds refusing an account-owned API token', () => {
     expect(await readCloudflarePermissionIssue(org)).toBeNull();
   });
 
+  it('replaces the token with one approval where the installation offers the Cloudflare sign-in', async () => {
+    vi.stubEnv('TYPEROLL_PUBLISH_CLOUDFLARE_CLIENT_ID', 'synthetic-client');
+    vi.stubEnv('TYPEROLL_PUBLISH_CLOUDFLARE_CLIENT_SECRET', 'synthetic-secret');
+    await connect('api_token');
+    provider(accountToken);
+    const checked = await configureBuildEngine(org, { action: 'check', revision: 'doc' });
+    expect(checked).toMatchObject({ state: 'approval_required', issue: { next_action: 'approve_permissions' } });
+    expect(checked.issue?.message).toContain('Approve build permissions');
+    expect(checked.issue?.message).not.toContain('Rotate API');
+  });
+
   it('keeps the approval step for an OAuth connection', async () => {
     await connect('oauth');
     provider(accountToken);

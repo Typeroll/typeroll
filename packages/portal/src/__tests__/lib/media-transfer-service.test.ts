@@ -106,9 +106,22 @@ describe('a connection without Workers Scripts: Edit', () => {
     expect(refusal).toMatchObject({ code: 'media_transfer_permission_required' });
     expect(refusal.message).toContain('lacks Workers Scripts: Edit');
     expect(refusal.message).toContain('Rotate API and R2 keys');
-    expect(refusal.message).not.toContain('Allow media transfers');
+    expect(refusal.message).not.toContain('Approve in Cloudflare');
     expect(await transferServiceStatus('org')).toMatchObject({ state: 'error', code: 'media_transfer_permission_required' });
     expect(await readCloudflarePermissionIssue('org')).toMatchObject({ missing_permissions: ['workers_scripts_write'], source: 'media_transfer', http_status: 403, action: { kind: 'rotate_api_token' } });
+  });
+
+  it('approves an API token connection with one Cloudflare sign-in where the installation offers it', async () => {
+    vi.stubEnv('TYPEROLL_PUBLISH_CLOUDFLARE_CLIENT_ID', 'synthetic-client');
+    vi.stubEnv('TYPEROLL_PUBLISH_CLOUDFLARE_CLIENT_SECRET', 'synthetic-secret');
+    await connect({ api_token: 'synthetic-token' }, 'api_token');
+    denyWorkerUpload();
+    const refusal = await customerTransferService('org').catch(error => error);
+    expect(refusal).toMatchObject({ code: 'media_transfer_approval_required' });
+    expect(refusal.message).toContain('Approve in Cloudflare');
+    const issue = await readCloudflarePermissionIssue('org');
+    expect(issue).toMatchObject({ auth_method: 'api_token', action: { kind: 'approve_permissions', label: 'Approve in Cloudflare' } });
+    expect(issue!.message).not.toContain('Rotate API');
   });
 
   it('keeps the Cloudflare approval wording for an OAuth connection', async () => {
@@ -116,7 +129,7 @@ describe('a connection without Workers Scripts: Edit', () => {
     denyWorkerUpload();
     const refusal = await customerTransferService('org').catch(error => error);
     expect(refusal).toMatchObject({ code: 'media_transfer_approval_required' });
-    expect(refusal.message).toContain('Allow media transfers in Publishing → Media storage');
+    expect(refusal.message).toContain('Approve in Cloudflare');
     expect(await readCloudflarePermissionIssue('org')).toMatchObject({ auth_method: 'oauth', action: { kind: 'approve_permissions' } });
   });
 

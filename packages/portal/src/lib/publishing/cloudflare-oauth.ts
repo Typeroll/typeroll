@@ -168,14 +168,18 @@ export async function startCloudflareConnection(session: FullSession, groupId = 
 }
 
 /**
- * Approve update: renew the consent of this Hosting Group's connection with every optional scope the deployment
+ * Approve update (and Approve in Cloudflare on an API token connection): renew the consent of this Hosting Group's connection with every optional scope the deployment
  * requests, then of each other connection of this Organization that uses the same Cloudflare account. Grants are
  * never copied between connections: refresh tokens rotate, so a shared grant would break the other connection.
  */
 export async function startCloudflarePermissionUpdate(session: FullSession, groupId = 'default') {
   const connection = await getConnection(session.orgId, 'cloudflare', groupId);
   if (connection.status !== 'connected' || !connection.cloudflare) throw new ConnectionError('Connect Cloudflare for this Hosting Group first.', 409, 'cloudflare_required');
-  if (connection.auth_method !== 'oauth') throw new ConnectionError('This connection uses an API token. Add the permissions to the token in Cloudflare instead.', 409, 'api_token_connection');
+  if (connection.auth_method !== 'oauth') {
+    if (!cloudflareSetup().available) throw new ConnectionError('This connection uses an API token. Add the permissions to the token in Cloudflare instead.', 409, 'api_token_connection');
+    // The sign-in replaces the token of this connection only; the account, hosting, buckets and R2 keys are kept.
+    return { ...await startCloudflareConnection(session, groupId), hosting_group_ids: [groupId] };
+  }
   const { groupsSharingAccount } = await import('./cloudflare-capabilities');
   const groups = await groupsSharingAccount(session.orgId, connection.cloudflare.account_id, groupId);
   const result = await startCloudflareConnection(session, groupId, false, false, { then: groups.filter(id => id !== groupId) });

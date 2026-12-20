@@ -401,9 +401,9 @@ automatically the next time it copies a file after a release. File bodies do not
 server. This is independent of whether GitHub or Cloudflare builds your site.
 
 The **Media storage** card shows transfer setup status. If an existing Cloudflare
-connection needs an additional permission, select **Allow media transfers in
-Cloudflare**, approve, and return. Your R2 keys remain in place. Advanced token
-connections need **Workers Scripts: Edit** as well as the documented R2 access.
+connection needs an additional permission, select **Approve in Cloudflare**,
+approve, and return. Your R2 keys remain in place. On an installation without
+Cloudflare sign-in, the token needs **Workers Scripts: Edit** as well as the documented R2 access.
 
 Progress is saved per source file. Interrupted copies retain their media identity
 and can be retried from Publishing without duplicating completed imports. Typeroll

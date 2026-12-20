@@ -141,7 +141,28 @@ describe('Approve update for an existing connection', () => {
     expect((await cloudflarePermissionReport(ORG, other.id)).permission_update).toMatchObject({ required: true, hosting_group_ids: [other.id] });
   });
 
-  it('refuses an API token connection, which gets its permissions in Cloudflare instead', async () => {
+  it('lets one sign-in replace an API token and keeps the account, buckets and R2 keys', async () => {
+    await getStore().setDoc(connectionPath(ORG, 'cloudflare'), { status: 'connected', revision: 'r', auth_method: 'api_token', media_ready: true,
+      cloudflare: { account_id: ACCOUNT.id, account_name: ACCOUNT.name, bucket: 'private', public_bucket: 'public', endpoint: '' },
+      encrypted_credentials: sealCredentials(ORG, 'cloudflare', { api_token: 't', access_key_id: 'key', secret_access_key: 'secret' }) });
+    vi.stubEnv('TYPEROLL_PUBLISH_CLOUDFLARE_OPTIONAL_SCOPES', `${ENABLE_ALL} config-settings.read config-settings.write`);
+    const before = await cloudflarePermissionReport(ORG, 'default');
+    expect(before.capabilities.find(item => item.capability === 'transport_compression')).toMatchObject({ status: 'unknown', next_step: expect.stringContaining('Approve in Cloudflare') });
+    const started = await startCloudflarePermissionUpdate(session, 'default');
+    expect(started.hosting_group_ids).toEqual(['default']);
+    expect(requested(started.url)).toEqual(expect.arrayContaining(['workers-scripts.write', 'config-settings.write', ...NEW_SCOPES]));
+    const state = new URL(started.url).searchParams.get('state')!;
+    await finishCloudflareConnection(session, { state, browser: started.browser, code: 'synthetic-code' }, cloudflare(() => requested(started.url).join(' ')));
+    const saved = await getConnection(ORG, 'cloudflare');
+    expect(saved).toMatchObject({ status: 'connected', auth_method: 'oauth', media_ready: true, cloudflare: { account_id: ACCOUNT.id, bucket: 'private', public_bucket: 'public' } });
+    const credentials = openCredentials<Record<string, unknown>>(ORG, 'cloudflare', saved.encrypted_credentials!);
+    expect(credentials).toMatchObject({ access_key_id: 'key', secret_access_key: 'secret' });
+    expect(credentials).not.toHaveProperty('api_token');
+    expect((await cloudflarePermissionReport(ORG, 'default')).permission_update.required).toBe(false);
+  });
+
+  it('refuses an API token connection where the installation has no Cloudflare sign-in', async () => {
+    vi.stubEnv('TYPEROLL_PUBLISH_CLOUDFLARE_CLIENT_ID', '');
     await getStore().setDoc(connectionPath(ORG, 'cloudflare'), { status: 'connected', revision: 'r', auth_method: 'api_token',
       cloudflare: { account_id: ACCOUNT.id, account_name: ACCOUNT.name, bucket: '', endpoint: '' }, encrypted_credentials: sealCredentials(ORG, 'cloudflare', { api_token: 't' }) });
     await expect(startCloudflarePermissionUpdate(session, 'default')).rejects.toMatchObject({ code: 'api_token_connection' });
@@ -182,7 +203,9 @@ describe('optional capabilities in diagnostics', () => {
     expect(reports.map(item => item.hosting_group_id)).toEqual(['default', group.id]);
     expect(reports[0].capabilities.every(item => item.status === 'connection_required')).toBe(true);
     expect(reports[1].capabilities.every(item => item.status === 'unknown')).toBe(true);
-    expect(reports[1].capabilities.find(item => item.capability === 'redirect_rules')!.next_step).toContain('Zone → Single Redirect → Edit');
+    expect(reports[1].capabilities.find(item => item.capability === 'redirect_rules')!.next_step).toContain('Approve in Cloudflare');
+    // The sign-in does not ask for this one here, so only the token can get it.
+    expect(reports[1].capabilities.find(item => item.capability === 'bulk_redirects')!.next_step).toContain('Account → Bulk URL Redirects → Edit');
     expect(reports[1].permission_update.connect_url).toBe(`http://localhost/app/settings/publishing#hosting-${group.id}`);
   });
 

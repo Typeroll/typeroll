@@ -12,6 +12,7 @@
 
 import { getStore } from '../datastore';
 import { getConnection, type Connection } from './connections';
+import { cloudflareSetup } from './cloudflare-config';
 import { ProviderError } from './providers.mjs';
 
 export type CloudflareMissingPermission = 'workers_scripts_write';
@@ -38,7 +39,10 @@ export interface CloudflarePermissionIssue {
   source: CloudflarePermissionSource;
   http_status: number | null;
   auth_method: 'api_token' | 'oauth';
-  /** rotate_api_token: Rotate API and R2 keys on the card. approve_permissions: the Cloudflare sign-in that approves them. */
+  /**
+   * approve_permissions: one Cloudflare sign-in approves them; it replaces an API token too. rotate_api_token: only where
+   * this installation has no Cloudflare sign-in, Rotate API and R2 keys on the card.
+   */
   action: { kind: 'rotate_api_token'; label: 'Rotate API and R2 keys' } | { kind: 'approve_permissions'; label: 'Approve in Cloudflare' };
   message: string;
 }
@@ -46,6 +50,13 @@ export interface CloudflarePermissionIssue {
 const issuePath = (org: string) => `organizations/${org}/publishing/cloudflare_permission_issue`;
 
 const authMethod = (connection: Pick<Connection, 'auth_method'>) => connection.auth_method ?? 'api_token';
+
+/**
+ * Whether one Cloudflare sign-in gives this connection the permission: always for an OAuth grant, and for an API token
+ * wherever this installation offers the sign-in. Signing in keeps the account, hosting, buckets and R2 keys
+ * (cloudflare-oauth.ts saveAccount) and replaces only the token.
+ */
+export const approvesInCloudflare = (method: 'api_token' | 'oauth' | undefined) => method === 'oauth' || cloudflareSetup().available;
 
 /** Whether a provider refusal is a Cloudflare permission denial (HTTP 401 or 403). */
 export function isCloudflareDenial(error: unknown): error is ProviderError {
@@ -62,10 +73,10 @@ export function isAccountOwnedTokenRefusal(authMethodValue: string | undefined, 
 
 export const ACCOUNT_OWNED_TOKEN_STEP = 'Cloudflare Workers Builds does not accept account-owned API tokens. Create a user API token under My Profile → API Tokens with the same permissions, then replace the token in Publishing → Cloudflare account → Rotate API and R2 keys. Your hosting and media stay connected.';
 
-/** The one step that adds Workers Scripts: Edit to a connection, by how it was connected. */
+/** The one step that adds Workers Scripts: Edit to a connection: the Cloudflare sign-in, or a new token where there is none. */
 export function workersScriptsStep(method: 'api_token' | 'oauth'): string {
-  return method === 'oauth'
-    ? 'Approve the Workers Scripts permission in Cloudflare: select Approve in Cloudflare on the Cloudflare account card in Publishing (or Approve build permissions in Publishing → Builds). Your hosting and media stay connected.'
+  return approvesInCloudflare(method)
+    ? 'Select Approve in Cloudflare on the Cloudflare account card in Publishing and sign in to Cloudflare once. Your hosting, media and R2 keys stay connected.'
     : 'The Cloudflare API token of this connection lacks Workers Scripts: Edit. Create a token that includes Workers Scripts: Edit, then replace it in Publishing → Cloudflare account → Rotate API and R2 keys. Your hosting and media stay connected.';
 }
 
@@ -96,7 +107,7 @@ export async function readCloudflarePermissionIssue(org: string, connection?: Co
     missing_permissions: stored.missing_permissions,
     missing_permission_labels: stored.missing_permissions.map(permission => CLOUDFLARE_PERMISSION_LABELS[permission]),
     checked_at: stored.checked_at, source: stored.source, http_status: stored.http_status, auth_method: method,
-    action: method === 'oauth' ? { kind: 'approve_permissions', label: 'Approve in Cloudflare' } : { kind: 'rotate_api_token', label: 'Rotate API and R2 keys' },
+    action: approvesInCloudflare(method) ? { kind: 'approve_permissions', label: 'Approve in Cloudflare' } : { kind: 'rotate_api_token', label: 'Rotate API and R2 keys' },
     message: `Cloudflare denied ${stored.source === 'media_transfer' ? 'media transfer setup' : 'build engine setup'} at Workers Scripts${stored.http_status ? ` (HTTP ${stored.http_status})` : ''}. ${workersScriptsStep(method)}`,
   };
 }

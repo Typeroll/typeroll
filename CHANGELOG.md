@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.150
+
+- A database read whose connection is lost is asked again instead of failing the request. Starting a publication could answer with HTTP 500 for this reason. Writes are not repeated, since the first one may have been saved.
+- A missing Cloudflare permission is approved with one button, **Approve in Cloudflare**, also when the account was connected with an API token. The sign-in replaces the token and keeps the account, hosting, media and R2 keys. Earlier such a connection had to create a new token and paste it with both R2 keys. `permission_issue.action` and the build engine's `issue.next_action` are now `approve_permissions` there too; `rotate_api_token` remains where the installation has no Cloudflare sign-in.
+- On a phone, the portal's top bar stays in place all the way down a long page. Earlier it let go after one screen, and the page showed through above the menu bar.
+
 ## 0.3.149
 
 - A required field on a content type is now required. A page without the value cannot be published, unlisted or scheduled, and the value cannot be emptied on such a page, in the portal, the API, MCP and the chat assistant alike (400 `required_fields_empty`, with the fields and their choices). Drafts may be incomplete, and pages that were already live without the value can still be edited.

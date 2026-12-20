@@ -15,7 +15,7 @@
 // one capability a publication uses on its own: the next publication of a
 // Site keeps Typeroll's Configuration Rule for its website host.
 
-import { CLOUDFLARE_ANALYTICS_PROVISION_SCOPE, CLOUDFLARE_ANALYTICS_READ_SCOPE, CLOUDFLARE_REDIRECT_SCOPES, CLOUDFLARE_BULK_REDIRECT_SCOPES, CLOUDFLARE_TRANSPORT_SCOPES, enabledCloudflareOptionalScopes } from './cloudflare-config';
+import { CLOUDFLARE_ANALYTICS_PROVISION_SCOPE, CLOUDFLARE_ANALYTICS_READ_SCOPE, CLOUDFLARE_REDIRECT_SCOPES, CLOUDFLARE_BULK_REDIRECT_SCOPES, CLOUDFLARE_TRANSPORT_SCOPES, cloudflareSetup, enabledCloudflareOptionalScopes } from './cloudflare-config';
 import { getConnection, openCredentials, type Connection } from './connections';
 import { getHostingGroup, listHostingGroups } from './hosting-groups';
 import type { CloudflareStoredCredentials } from './cloudflare-oauth';
@@ -122,6 +122,13 @@ function notOfferedStep(capability: CloudflareCapabilityId, missing: string[]): 
   return `${operator} Until then “Approve Analytics access” on a Site’s Analytics module requests it separately${capability === 'analytics_provisioning' ? ', or you can paste the token of a Web Analytics site created in that account as beacon_token' : ''}.`;
 }
 
+/** Whether the Cloudflare sign-in this deployment offers asks for all of `scopes`, so it gives them to an API token connection. */
+const signInAdds = (scopes: string[], enabled: string[]) => cloudflareSetup().available && scopes.every(scope => enabled.includes(scope));
+
+/** Whether one approval on the Publishing card gives the connection this capability (the button differs by how it was connected). */
+export const approvedOnCard = (report: Pick<CloudflarePermissionReport, 'auth_method' | 'requested_optional_scopes'>, capability: Pick<CloudflareCapabilityStatus, 'status' | 'required_scopes'>) =>
+  capability.status === 'approval_required' || (capability.status === 'unknown' && report.auth_method === 'api_token' && signInAdds(capability.required_scopes, report.requested_optional_scopes));
+
 function capabilityStatus(id: CloudflareCapabilityId, granted: string[] | null | 'unreadable' | undefined, enabled: string[], groupName: string, groupId: string): CloudflareCapabilityStatus {
   const definition = CLOUDFLARE_CAPABILITIES[id];
   const base = { capability: id, enables: definition.enables, required_scopes: definition.scopes };
@@ -131,7 +138,9 @@ function capabilityStatus(id: CloudflareCapabilityId, granted: string[] | null |
   }
   if (granted === null) {
     return { ...base, status: 'unknown', missing_scopes: [],
-      next_step: `This connection uses an API token; Cloudflare checks it when used. The token needs ${definition.token_permission}.` };
+      next_step: signInAdds(definition.scopes, enabled)
+        ? `Select “Approve in Cloudflare” on ${cardName(groupId, groupName)} in Account → Publishing and sign in once. It replaces the API token of this connection and includes this permission; the account, Sites, media and R2 keys stay connected.`
+        : `This connection uses an API token; Cloudflare checks it when used. The token needs ${definition.token_permission}.` };
   }
   if (granted === 'unreadable') {
     return { ...base, status: 'unknown', missing_scopes: [], next_step: `The stored authorization cannot be read on this server. Reconnect Cloudflare on ${cardName(groupId, groupName)} in Account → Publishing.` };

@@ -196,6 +196,10 @@ export default function PublishingConnections() {
   const [checkingTransfer, setCheckingTransfer] = useState(false);
   const permissionIssue = data?.cloudflare.status === 'connected' ? data.cloudflare.permission_issue ?? null : null;
   const missingPermissions = permissionIssue?.missing_permission_labels.join(', ');
+  // One Cloudflare sign-in approves what is missing, for an API token connection too; a new token is needed only without it.
+  const approveInCloudflare = Boolean(data?.cloudflare_setup?.available);
+  const approvesTransfers = approveInCloudflare && data?.media_transfer?.state === 'error'
+    && ['media_transfer_approval_required', 'media_transfer_permission_required'].includes(data.media_transfer.code ?? '');
   async function prepareTransfer(recheck = false) {
     setCheckingTransfer(true);
     try { await request('/media-migration', 'POST', { action: 'prepare_transfer', recheck }); }
@@ -236,23 +240,29 @@ export default function PublishingConnections() {
         returnedInstallation={githubInstallation}
         onRefresh={refresh} onDisconnect={() => void disconnect('github')}
         feedback={connectionFeedback?.provider === 'github' && <p ref={feedbackRef} tabIndex={-1} role={connectionFeedback.error ? 'alert' : 'status'}>{connectionFeedback.message}</p>} />
-      <PublishingCard id="cloudflare" title="Cloudflare account" state={disconnecting === 'cloudflare' ? 'waiting' : connectionFeedback?.provider === 'cloudflare' && connectionFeedback.error ? 'error' : cloudflareView.outcome === 'connected' && permissionIssue ? 'error' : cloudflareCardState(cloudflareView)} status={disconnecting === 'cloudflare' ? 'Disconnecting…' : connectionFeedback?.provider === 'cloudflare' && connectionFeedback.error ? 'Needs attention' : cloudflareView.outcome === 'connected' && permissionIssue ? <>Connected to <strong>{cloudflareAccount?.account_name ?? 'Cloudflare'}</strong> — missing {missingPermissions}</> : cloudflareView.outcome === 'connected' ? <>Connected to <strong>{cloudflareAccount?.account_name ?? 'Cloudflare'}</strong>{'\u00a0'}<span className="publishing-card__check" aria-hidden="true">✓</span></>
+      <PublishingCard id="cloudflare" title="Cloudflare account" state={disconnecting === 'cloudflare' ? 'waiting' : connectionFeedback?.provider === 'cloudflare' && connectionFeedback.error ? 'error' : cloudflareView.outcome === 'connected' && permissionIssue ? 'error' : cloudflareCardState(cloudflareView)} status={disconnecting === 'cloudflare' ? 'Disconnecting…' : connectionFeedback?.provider === 'cloudflare' && connectionFeedback.error ? 'Needs attention' : cloudflareView.outcome === 'connected' && permissionIssue ? <>Connected to <strong>{cloudflareAccount?.account_name ?? 'Cloudflare'}</strong> — {approveInCloudflare ? 'needs your approval' : <>missing {missingPermissions}</>}</> : cloudflareView.outcome === 'connected' ? <>Connected to <strong>{cloudflareAccount?.account_name ?? 'Cloudflare'}</strong>{'\u00a0'}<span className="publishing-card__check" aria-hidden="true">✓</span></>
           : cloudflareView.outcome === 'needs_attention' ? `Connected to ${cloudflareAccount?.account_name ?? 'Cloudflare'} · Needs attention` : CLOUDFLARE_STATUS[cloudflareView.outcome]}
         actions={data.cloudflare.status === 'connected' ? <ConnectionMenu label="Cloudflare" disabled={busy || checkingMedia} busy={disconnecting === 'cloudflare'}
           items={data.cloudflare_setup?.available ? [{ label: 'Reconnect Cloudflare', onSelect: () => void reconnectCloudflare() }] : []}
           consequence="Sites can no longer publish and media uploads stop until Cloudflare is connected again. Deployments, media and other Organizations using the account are kept."
           onDisconnect={() => void disconnect('cloudflare')} /> : undefined}>
-        <PublishingCloudflareConnection groupId="default" connection={data.cloudflare} diagnosis={data.cloudflare_diagnosis} choices={data.cloudflare_choices} permissions={data.cloudflare_permissions}
+        <PublishingCloudflareConnection groupId="default" connection={data.cloudflare} diagnosis={data.cloudflare_diagnosis} choices={data.cloudflare_choices} permissions={permissionIssue ? undefined : data.cloudflare_permissions}
           available={Boolean(data.cloudflare_setup?.available)} returned={cloudflareReturn} disabled={busy || checkingMedia || disconnecting === 'cloudflare'}
           onRefresh={async () => { await refresh(); window.dispatchEvent(new Event('typeroll:publishing-connection-changed')); }} />
-        {permissionIssue && <div role="alert" className="stack" data-cloudflare-permission-issue={permissionIssue.missing_permissions.join(' ')}>
+        {permissionIssue && approveInCloudflare && <div role="alert" className="stack" data-cloudflare-permission-issue={permissionIssue.missing_permissions.join(' ')}>
+          <p>{permissionIssue.source === 'media_transfer' ? 'New images cannot be uploaded' : 'Builds cannot be set up or updated'} until you approve it in Cloudflare. Your sites and media stay as they are.</p>
+          <div><button type="button" className="btn" disabled={busy} onClick={() => void reconnectCloudflare()}>{busy ? 'Opening Cloudflare…' : 'Approve in Cloudflare'}</button></div>
+          <details><summary>Details</summary><div className="stack">
+            <p>Missing {missingPermissions}. Observed {new Date(permissionIssue.checked_at).toLocaleString()}{permissionIssue.http_status ? ` (HTTP ${permissionIssue.http_status})` : ''}.</p>
+            {mediaReady && <div><button type="button" className="btn btn--secondary" disabled={checkingTransfer} onClick={() => void prepareTransfer(true)}>{checkingTransfer ? 'Checking…' : 'Check again'}</button></div>}
+          </div></details>
+        </div>}
+        {permissionIssue && !approveInCloudflare && <div role="alert" className="stack" data-cloudflare-permission-issue={permissionIssue.missing_permissions.join(' ')}>
           <strong>Missing {missingPermissions}</strong>
           <p style={{ overflowWrap: 'anywhere' }}>{permissionIssue.message}</p>
           <p className="muted">Observed {new Date(permissionIssue.checked_at).toLocaleString()}. It clears when a later build engine or media transfer setup can change Workers Scripts.</p>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {permissionIssue.action.kind === 'approve_permissions'
-              ? <form onSubmit={event => void submit('cloudflare', event)}><input type="hidden" name="action" value="start" /><button className="btn btn-primary" disabled={busy}>{permissionIssue.action.label}</button></form>
-              : <button type="button" className="btn btn-primary" onClick={openRotateKeys}>Rotate API and R2 keys with a token that includes {missingPermissions}</button>}
+            <button type="button" className="btn btn-primary" onClick={openRotateKeys}>Rotate API and R2 keys with a token that includes {missingPermissions}</button>
             {mediaReady && <button type="button" className="btn" disabled={checkingTransfer} onClick={() => void prepareTransfer(true)}>{checkingTransfer ? 'Checking…' : 'Check again'}</button>}
           </div>
         </div>}
@@ -307,9 +317,9 @@ export default function PublishingConnections() {
             <p>Upload access verified. Your R2 credentials are saved securely and reused for this organization’s sites.</p>
             {data.media_transfer && <div className="stack" role={data.media_transfer.state === 'error' ? 'alert' : 'status'}>
               <strong>Media transfers · {checkingTransfer ? 'Setting up…' : data.media_transfer.state === 'ready' ? 'Ready' : data.media_transfer.state === 'error' ? 'Needs attention' : 'Automatic setup'}</strong>
-              <p>{data.media_transfer.message}</p>
-              {data.media_transfer.state === 'error' && (data.media_transfer.code === 'media_transfer_approval_required' && data.cloudflare.auth_method === 'oauth'
-                ? <form onSubmit={event => void submit('cloudflare', event)}><input type="hidden" name="action" value="start" /><button className="btn btn-primary" disabled={busy}>Allow media transfers in Cloudflare</button></form>
+              <p>{approvesTransfers ? 'New images cannot be uploaded until you approve it in Cloudflare.' : data.media_transfer.message}</p>
+              {data.media_transfer.state === 'error' && (approvesTransfers
+                ? <form onSubmit={event => void submit('cloudflare', event)}><input type="hidden" name="action" value="start" /><button className="btn" disabled={busy}>Approve in Cloudflare</button></form>
                 : <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   {data.media_transfer.code === 'media_transfer_permission_required' && <button type="button" className="btn btn-primary" onClick={openRotateKeys}>Rotate API and R2 keys</button>}
                   <button className="btn" disabled={checkingTransfer} onClick={() => void prepareTransfer(true)}>Retry media transfer setup</button>
