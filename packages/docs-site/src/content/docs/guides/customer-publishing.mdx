@@ -77,28 +77,27 @@ to the operator’s draft bucket. GitHub and website domains can be connected la
 
 Typeroll automatically provisions a media transfer Worker in the organization’s
 Cloudflare account. The **Media transfers** status shows readiness or an actionable
-setup error. Existing OAuth connections may show **Allow media transfers in
-Cloudflare**; approve that permission once. No replacement R2 keys or GitHub build
+setup error. An existing connection may show **Approve in Cloudflare**; approve
+that permission once. No replacement R2 keys or GitHub build
 connection is needed. Source files travel directly to customer storage and are
 verified there, regardless of the selected build provider.
 
 If the Worker is deleted in Cloudflare, Typeroll recreates it the next time an
 upload, import or migration needs it (Core 0.3.122). When Cloudflare does not
-allow that, the request answers `media_transfer_worker_missing`: select **Allow
-media transfers in Cloudflare** or **Retry media transfer setup** under
+allow that, the request answers `media_transfer_worker_missing`: select **Approve
+in Cloudflare** or **Retry media transfer setup** under
 **Publishing → Media storage** (API:
 `POST /api/v1/publishing/media-migration` with
 `{"action":"prepare_transfer","recheck":true}`; MCP:
 `retry_organization_media_migration` with `prepare_transfer: true`), then retry.
 
-From Core 0.3.130, media transfer setup says when Cloudflare denied Workers
-Scripts. On a connection made with an API token, the message says that the
-token lacks **Workers Scripts: Edit** (code
-`media_transfer_permission_required`) and offers **Rotate API and R2 keys**:
-replace the token with one that includes that permission. **Allow media
-transfers in Cloudflare** applies only to connections made with Cloudflare
-sign-in (OAuth). The **Cloudflare account** card shows the same missing
-permission; see [Missing Workers Scripts: Edit](../cloudflare-troubleshooting/#missing-workers-scripts-edit).
+When Cloudflare denies media transfer setup, select **Approve in Cloudflare**
+and sign in once. From Core 0.3.150 this also works for a connection made with
+an API token: the sign-in replaces the token and keeps hosting, media and R2
+keys. Only an installation without Cloudflare sign-in asks for a token that
+includes **Workers Scripts: Edit** instead (code
+`media_transfer_permission_required`). The **Cloudflare account** card shows
+the same step; see [Missing Workers Scripts: Edit](../cloudflare-troubleshooting/#missing-workers-scripts-edit).
 
 ## Organization setup
 
@@ -175,10 +174,10 @@ and **Workers Builds**. If the Builds card says **Build permissions required**,
 select **Approve build permissions**, approve in Cloudflare, then return and
 select **Finish build setup**. Hosting and media remain connected.
 
-From Core 0.3.130, a connection made with an API token cannot be approved in
-Cloudflare: its token is replaced instead. The Builds card then names the
-missing token permission and links to **Rotate API and R2 keys** on the
-**Cloudflare account** card instead of **Approve build permissions**. Cloudflare
+From Core 0.3.150, **Approve build permissions** also works for a connection
+made with an API token: one Cloudflare sign-in replaces the token. On an
+installation without Cloudflare sign-in, the Builds card names the missing token
+permission and links to **Rotate API and R2 keys** instead. Cloudflare
 Workers Builds does not accept account-owned API tokens (HTTP 401, code 12006,
 "Invalid token"), even with Workers CI permission. Use a user API token created
 under **My Profile → API Tokens** for shared builds on Cloudflare.

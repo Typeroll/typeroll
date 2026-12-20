@@ -439,6 +439,11 @@ const initials = (session.displayName ?? session.email ?? 'U')
          iOS gives the status bar its colour. The menu bar stays below it
          (--app-shared-nav-height: script below). */
       @media (max-width: 960px) {
+        /* Sticky holds only inside its parent: a body one screen high lets go of the bar further down the page. */
+        body:not(.app-body--bare) {
+          height: auto;
+          min-height: 100%;
+        }
         .app-shared-nav {
           position: sticky;
           top: 0;

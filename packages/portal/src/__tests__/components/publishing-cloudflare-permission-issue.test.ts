@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // A Cloudflare connection whose credentials cannot write Workers Scripts is not shown as a plain
-// "Connected ✓": the card names the missing permission and the one step for its auth method.
+// "Connected ✓": the card offers one Cloudflare sign-in, or, where there is none, names the missing permission and a new token.
 import { afterEach, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -9,13 +9,13 @@ import PublishingConnections from '../../components/PublishingConnections';
 let root: Root | undefined;
 afterEach(async () => { if (root) await act(async () => root!.unmount()); root = undefined; document.body.innerHTML = ''; vi.unstubAllGlobals(); });
 
-function status(authMethod: 'api_token' | 'oauth', permissionIssue: boolean) {
-  return { github: { status: 'disconnected' }, github_choices: [], github_setup: { available: false }, cloudflare_setup: { available: true },
+function status(authMethod: 'api_token' | 'oauth', permissionIssue: boolean, signIn = true) {
+  return { github: { status: 'disconnected' }, github_choices: [], github_setup: { available: false }, cloudflare_setup: { available: signIn },
     cloudflare: { status: 'connected', revision: 'one', credentials_saved: true, auth_method: authMethod, media_ready: true,
       cloudflare: { account_id: 'a'.repeat(32), account_name: 'Test account', bucket: 'private', public_bucket: 'public' },
       permission_issue: permissionIssue ? { missing_permissions: ['workers_scripts_write'], missing_permission_labels: ['Workers Scripts: Edit'], checked_at: '2026-12-15T10:00:00.000Z',
         source: 'build_engine', http_status: 403, auth_method: authMethod,
-        action: authMethod === 'oauth' ? { kind: 'approve_permissions', label: 'Approve in Cloudflare' } : { kind: 'rotate_api_token', label: 'Rotate API and R2 keys' },
+        action: authMethod === 'oauth' || signIn ? { kind: 'approve_permissions', label: 'Approve in Cloudflare' } : { kind: 'rotate_api_token', label: 'Rotate API and R2 keys' },
         message: 'Cloudflare denied build engine setup at Workers Scripts (HTTP 403).' } : null },
     media_transfer: permissionIssue && authMethod === 'api_token'
       ? { state: 'error', code: 'media_transfer_permission_required', message: 'Cloudflare denied media transfer setup at Workers Scripts (HTTP 403). The Cloudflare API token of this connection lacks Workers Scripts: Edit.' }
@@ -32,8 +32,8 @@ async function render(data: ReturnType<typeof status>) {
   return { container, card, request, button: (label: string) => [...container.querySelectorAll('button')].find(node => node.textContent === label) };
 }
 
-it('shows an API token connection without Workers Scripts: Edit as connected with the missing permission and opens key rotation', async () => {
-  const { card, button } = await render(status('api_token', true));
+it('asks for a new token only where the installation has no Cloudflare sign-in', async () => {
+  const { card, button } = await render(status('api_token', true, false));
   expect(card.dataset.state).toBe('error');
   expect(card.querySelector('.publishing-card__status')?.textContent).toBe('Connected to Test account — missing Workers Scripts: Edit');
   expect(card.querySelector('.publishing-card__check')).toBeNull();
@@ -49,10 +49,13 @@ it('shows an API token connection without Workers Scripts: Edit as connected wit
   expect(button('Rotate API and R2 keys')).toBeDefined();
 });
 
-it('offers the Cloudflare approval for an OAuth connection without Workers Scripts', async () => {
-  const { card, request, button } = await render(status('oauth', true));
-  expect(card.querySelector('.publishing-card__status')?.textContent).toBe('Connected to Test account — missing Workers Scripts: Edit');
+it.each(['api_token', 'oauth'] as const)('approves a missing permission with one button on a connection made with %s', async method => {
+  const { card, request, button } = await render(status(method, true));
+  expect(card.querySelector('.publishing-card__status')?.textContent).toBe('Connected to Test account — needs your approval');
   expect(button('Rotate API and R2 keys with a token that includes Workers Scripts: Edit')).toBeUndefined();
+  expect(button('Rotate API and R2 keys')).toBeUndefined();
+  // Each card has one such button, never two for the same approval.
+  expect([...card.querySelectorAll('button')].filter(node => node.textContent === 'Approve in Cloudflare')).toHaveLength(1);
   await act(async () => button('Approve in Cloudflare')!.click());
   const post = request.mock.calls.find(([url, init]) => url === '/api/orgs/publishing/cloudflare' && init?.method === 'POST');
   expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({ action: 'start' });

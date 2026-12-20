@@ -51,13 +51,14 @@ you do not connect each site's repository to Pages' built-in Git builder.
 If Cloudflare changes its interface, use the linked
 [build token documentation](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/#api-token).
 
-An Organization connected with an API token instead of Cloudflare sign-in needs
-that token to include Workers Scripts: Edit and Workers CI: Edit, and to be a
+An Organization connected with an API token can approve build access like any
+other from Core 0.3.150: **Approve build permissions** signs in to Cloudflare
+once and replaces the token, while hosting, media and R2 keys stay connected.
+Only an installation without Cloudflare sign-in keeps the token. It must then include Workers Scripts: Edit and Workers CI: Edit, and to be a
 user API token created under **My Profile → API Tokens**. Cloudflare Workers
 Builds refuses account-owned API tokens with HTTP 401, code 12006, even when
-they have the permission. From Core 0.3.130 the Builds card says so and links to
-**Rotate API and R2 keys** instead of **Approve build permissions**, and a
-denied Workers Scripts change is shown on the **Cloudflare account** card (see
+they have the permission. The Builds card then says so and links to
+**Rotate API and R2 keys**. A denied Workers Scripts change is shown on the **Cloudflare account** card (see
 [Missing Workers Scripts: Edit](../../guides/cloudflare-troubleshooting/#missing-workers-scripts-edit)).
 
 ### GitHub Actions builds
@@ -305,7 +306,7 @@ Verification still compares the decoded bytes of every checked file.
 
 The deployment history, the API and MCP (`get_deploy_status`) report the result
 in `job.transport_compression`: `enabled`, `permission_required` (with the
-**Approve update** step), `unavailable`, `not_applicable` or `degraded` (code
+**Approve update** or **Approve in Cloudflare** step), `unavailable`, `not_applicable` or `degraded` (code
 `rule_changed`: the rule changed between the check and the deployment going
 live), with a reason `code`. When the rule was verified, Typeroll reads the home page once right after the
 publication goes live and records the answer's `Content-Encoding` in

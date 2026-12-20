@@ -48,7 +48,7 @@ export function fallbackCloudflareDiagnosis(input: { groupId: string; available:
   const connected = input.connection.status === 'connected' && Boolean(input.connection.cloudflare);
   const choose = !connected && (input.choices ?? []).length > 0;
   return { version: 1, checked_at: '', hosting_group_id: input.groupId, revision: input.connection.revision, attempted_by: null,
-    outcome: !input.available ? 'unavailable' : connected ? 'connected' : choose ? 'choose' : 'sign_in_required',
+    outcome: connected ? 'connected' : !input.available ? 'unavailable' : choose ? 'choose' : 'sign_in_required',
     primary_action: connected || choose || !input.available ? null : { kind: 'sign_in', label: 'Connect Cloudflare' }, blockers: [],
     accounts: connected ? [{ id: input.connection.cloudflare!.account_id ?? '', name: input.connection.cloudflare!.account_name, usable: true, blockers: [] }]
       : choose ? input.choices!.map(choice => ({ ...choice, usable: true, blockers: [] })) : [],

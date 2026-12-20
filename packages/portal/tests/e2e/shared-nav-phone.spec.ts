@@ -15,7 +15,8 @@ test('the shared bar and the menu bar stay in place when a page scrolls on a pho
   await expect(bar).toBeVisible();
   await page.addStyleTag({ content: '.app-main { min-height: 2400px }' });
   const top = async (locator: typeof bar) => Math.round((await locator.boundingBox())!.y);
-  for (const scroll of [0, 20, 400]) {
+  // 1500 is past one screen height, where a bar held only inside a screen-high body lets go.
+  for (const scroll of [0, 20, 400, 1500]) {
     await page.evaluate(y => window.scrollTo(0, y), scroll);
     await expect.poll(() => page.evaluate(() => Math.round(scrollY))).toBe(scroll);
     expect([await top(bar), await top(menu)]).toEqual([0, 48]);

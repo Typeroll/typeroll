@@ -6,7 +6,7 @@ import { ConnectionError, getConnection, openCredentials, sealCredentials } from
 import { cloudflareClient, type CloudflareStoredCredentials } from '../publishing/cloudflare-oauth';
 import { claimCloudflareResource, mediaTransferWorkerName } from '../publishing/cloudflare-account-claims';
 import { ProviderError } from '../publishing/providers.mjs';
-import { clearWorkersScriptsDenied, isCloudflareDenial, recordWorkersScriptsDenied, workersScriptsStep } from '../publishing/cloudflare-permission-issue';
+import { approvesInCloudflare, clearWorkersScriptsDenied, isCloudflareDenial, recordWorkersScriptsDenied, workersScriptsStep } from '../publishing/cloudflare-permission-issue';
 import { withoutRedirects } from '../net/no-redirect.mjs';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -93,14 +93,15 @@ export async function remoteTransfersEnabled(org: string) {
   const connection = await getConnection(org, 'cloudflare');
   return Boolean(connection.media_ready);
 }
-const OAUTH_APPROVAL = 'Allow media transfers in Publishing → Media storage. Cloudflare needs permission to create the transfer worker; your R2 keys do not need to be replaced.';
+const OAUTH_APPROVAL = 'Select Approve in Cloudflare in Publishing. Cloudflare needs permission to create the transfer worker; your R2 keys do not need to be replaced.';
 /**
  * The refusal for a failed setup step. A denial at Workers Scripts is the connection lacking Workers Scripts: Edit,
- * recorded on the connection: an OAuth grant is approved again, an API token is replaced (Rotate API and R2 keys).
+ * recorded on the connection. One Cloudflare sign-in approves it and replaces an API token too; only an installation
+ * without that sign-in asks for a new token (Rotate API and R2 keys).
  */
 async function transferSetupFailure(org: string, connection: Awaited<ReturnType<typeof getConnection>>, phase: 'R2 lifecycle rules' | 'Workers Scripts', error: unknown): Promise<ConnectionError> {
   if (!isCloudflareDenial(error)) return new ConnectionError('Cloudflare could not prepare media transfers. Retry from Publishing → Media storage.', 503, 'media_transfer_setup_failed');
-  const oauth = connection.auth_method === 'oauth';
+  const oauth = approvesInCloudflare(connection.auth_method);
   if (phase === 'Workers Scripts') {
     await recordWorkersScriptsDenied(org, 'media_transfer', error.status, connection);
     return oauth ? new ConnectionError(`Cloudflare denied media transfer setup at Workers Scripts (HTTP ${error.status}). ${OAUTH_APPROVAL}`, 409, 'media_transfer_approval_required')

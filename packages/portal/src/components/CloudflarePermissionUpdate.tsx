@@ -19,7 +19,8 @@ export default function CloudflarePermissionUpdate({ groupId, report, disabled }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const update = report.permission_update;
-  if (!report.connected || !update.required) return null;
+  const token = report.auth_method === 'api_token';
+  if (!report.connected || (!update.required && !token)) return null;
   const missing = report.capabilities.filter(item => item.status === 'approval_required');
   const others = update.hosting_group_ids.length - 1;
   const account = report.account_name ?? 'this Cloudflare account';
@@ -38,6 +39,15 @@ export default function CloudflarePermissionUpdate({ groupId, report, disabled }
   }
 
   const titleId = `cloudflare-permission-update-${groupId}`;
+  // Nobody can read what an API token may do, so the sign-in that replaces it is offered as it is.
+  if (token) return <section className="cloudflare-connection__update" aria-labelledby={titleId} data-cloudflare-token-upgrade>
+    <h3 id={titleId}>Connected with an API token</h3>
+    <p>Approve once in Cloudflare instead, and Typeroll gets every permission it uses. Your sites and media stay as they are.</p>
+    <div className="cloudflare-connection__actions">
+      <button type="button" className="btn btn--secondary" disabled={disabled || busy} onClick={() => void approve()}>{busy ? 'Opening Cloudflare…' : 'Approve in Cloudflare'}</button>
+    </div>
+    {error && <p role="alert" className="cloudflare-connection__error">{error}</p>}
+  </section>;
   return <section className="cloudflare-connection__update" aria-labelledby={titleId} data-cloudflare-permission-update>
     <h3 id={titleId}>Permission update available</h3>
     <p>Typeroll can do more with {account} after one approval:</p>

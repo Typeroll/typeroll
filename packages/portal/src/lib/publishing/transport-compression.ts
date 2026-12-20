@@ -62,7 +62,7 @@ export interface TransportCompressionReport {
   zone_id?: string;
   rule_ref?: string;
   next_step?: string | null;
-  /** `approve_update`: one Approve update on the connection's Cloudflare card adds the permission. */
+  /** `approve_update`: one approval on the connection's Cloudflare card adds the permission. */
   action?: 'approve_update' | null;
   /** With code provider_error: what Cloudflare answered (HTTP status, numeric error codes, operation), when it answered. */
   provider_error?: TransportProviderFailure;
@@ -314,11 +314,12 @@ export async function prepareTransportCompression(ctx: TransportCompressionConte
   if (ctx.dryRun) return report('not_applicable', 'dry_run', 'A dry run changes no Cloudflare rule.');
   const hosts = [ctx.host];
   try {
-    const { cloudflareCapabilityAccess, cloudflarePermissionReport } = await import('./cloudflare-capabilities');
+    const { approvedOnCard, cloudflareCapabilityAccess, cloudflarePermissionReport } = await import('./cloudflare-capabilities');
     const nextStep = async (groupId: string): Promise<Pick<TransportCompressionReport, 'next_step' | 'action'>> => {
       try {
-        const capability = (await cloudflarePermissionReport(ctx.orgId, groupId)).capabilities.find(item => item.capability === 'transport_compression');
-        return { next_step: capability?.next_step ?? null, action: capability?.status === 'approval_required' ? 'approve_update' : null };
+        const permissions = await cloudflarePermissionReport(ctx.orgId, groupId);
+        const capability = permissions.capabilities.find(item => item.capability === 'transport_compression');
+        return { next_step: capability?.next_step ?? null, action: capability && approvedOnCard(permissions, capability) ? 'approve_update' : null };
       } catch (error) { logSkipped('transport-compression/nextStep/find', error); return { next_step: null, action: null }; }
     };
     // No connection that could hold the zone has the permission: decide without calling Cloudflare.

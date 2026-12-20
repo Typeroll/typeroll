@@ -45,29 +45,30 @@ or update and media transfer setup are the steps that do. From Core 0.3.130,
 when Cloudflare denies one of them at Workers Scripts (HTTP 401 or 403), or an
 OAuth approval lacks the Workers Scripts permission, the **Cloudflare account**
 card no longer shows a plain **Connected ✓**. It shows **Connected to
-_account_ — missing Workers Scripts: Edit**, when that was observed, and one
-action:
+_account_ — needs your approval** and one button:
 
-- **Connected with an API token:** select **Rotate API and R2 keys with a token
+- **Approve in Cloudflare:** sign in to Cloudflare and approve. From Core 0.3.150
+  this also works when the account was connected with an API token. The sign-in
+  replaces the token; the account, hosting, media and R2 keys stay connected.
+- **On an installation without Cloudflare sign-in:** the card says **missing
+  Workers Scripts: Edit**. Select **Rotate API and R2 keys with a token
   that includes Workers Scripts: Edit**. Create a token with Cloudflare Pages:
   Edit, Account Settings: Read, Workers R2 Storage: Edit and Workers Scripts:
   Edit, and paste it with the R2 keys. For shared builds on Cloudflare, also add
   Workers CI: Edit and create it as a user API token under **My Profile → API
   Tokens**: Cloudflare Workers Builds refuses account-owned API tokens with HTTP
   401, code 12006.
-- **Connected with Cloudflare sign-in (OAuth):** select **Approve in
-  Cloudflare** and approve the requested permissions.
 
 The message clears when a later build engine or media transfer setup changes
 Workers Scripts successfully, or when the keys are rotated or the connection is
-approved again. **Check again** runs media transfer setup once more. Typeroll
+approved again. **Check again**, under **Details**, runs media transfer setup once more. Typeroll
 does not check this on a schedule; only these operations record or clear it.
 
 `GET /api/v1/publishing/connections` returns it as `cloudflare.permission_issue`
 with `missing_permissions` (`workers_scripts_write`),
 `missing_permission_labels`, `checked_at`, `source` (`build_engine` or
-`media_transfer`), `http_status`, `auth_method`, `action` (`rotate_api_token` or
-`approve_permissions`) and `message`, or `null`. `GET /api/v1/publishing/builds`
+`media_transfer`), `http_status`, `auth_method`, `action` (`approve_permissions`,
+or `rotate_api_token` without Cloudflare sign-in) and `message`, or `null`. `GET /api/v1/publishing/builds`
 (MCP `read_organization_build_engine`) returns the same object as
 `cloudflare_permission_issue`.
 
