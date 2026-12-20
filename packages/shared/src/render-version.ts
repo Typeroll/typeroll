@@ -442,7 +442,16 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A list of records in a page template, header or footer that 50 pages or more share, such as "More news" below every article, no longer makes every one of those pages be built again when a record is published. The browser reads the current records from a small public file that each publication writes. The page holds the list as it was when the page was last built, for search engines and visitors without JavaScript, and is built again when a record it shows is unpublished or moves. This needs a site with a media host. Lists on fewer pages, and lists with pages, groups, categories, several content types or a carousel, work as before.',
     ],
   },
+  {
+    version: 39, core_version: '0.3.147', title: 'A line between cards stacked on a phone',
+    changes: [
+      'In a grid or list of plain Post cards with images, a thin line between the cards on a phone shows which text an image belongs to. The cards stand at least 2rem apart there, or as far apart as a Gap (px) says, with the line in the middle. Cards with a panel, border, shadow or card style, lists without images and wider screens are unchanged. Set mobile_dividers to none on the list to leave the line out.',
+    ],
+  },
 ];
+
+/** Render version from which stacked plain post cards with images have a line between them on a phone (BLOCK_TYPE_DEFAULTS_V39 in block-defaults.ts). */
+export const MOBILE_DIVIDERS_RENDER_VERSION = 39;
 
 /** Render version from which lists in shared templates, headers and footers are read by the browser and do not rebuild their pages (live-list.ts shareRecordLists). */
 export const DYNAMIC_TEMPLATE_LISTS_RENDER_VERSION = 38;

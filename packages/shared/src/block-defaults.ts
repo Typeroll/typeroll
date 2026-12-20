@@ -348,3 +348,23 @@ export const BLOCK_TYPE_DEFAULTS_V37: Record<string, string> = {
   [data-block="hero"] .block-hero-inner { gap:var(--hero-gap, 1rem); }
 }`,
 };
+
+/** Plain post cards: nothing but space separates them. A panel, border, shadow or card style already does. */
+const PLAIN_CARD = '[data-block="post_card"][data-appearance="plain"]:not([data-shadow="subtle"],[style*="--border_width_px:"],[class^="s-"],[class*=" s-"])';
+/** A grid or list whose cards are in one column on a phone: an own minimum item width can fit two. */
+const DIVIDED_LIST = `[data-block="repeater"]:is([data-layout="grid"],[data-layout="list"]):not([data-mobile-dividers="none"],[style*="--min_item_width_px:"]):has(> ${PLAIN_CARD}[data-img="true"])`;
+
+/**
+ * Render version 39 type defaults (MOBILE_DIVIDERS_RENDER_VERSION): applied
+ * after the version 37 defaults, like them per block type.
+ */
+export const BLOCK_TYPE_DEFAULTS_V39: Record<string, string> = {
+  'core/repeater': `/* Plain cards with images, stacked on a phone, have a thin line between them, so it is clear which text an image
+   belongs to. Below 29rem a grid of cards (at least 14rem each) has one column; the width is in rem because the
+   site's own breakpoints replace widths in px, and at those two cards can fit. A hidden card before the first
+   visible one adds no line. */
+@media (max-width: 29rem) {
+  ${DIVIDED_LIST} { --mobile-divider-gap:var(--gap_px, max(var(--rep-gap, 1rem), 2rem)); row-gap:var(--mobile-divider-gap); }
+  ${DIVIDED_LIST} > ${PLAIN_CARD}:not([hidden]) ~ ${PLAIN_CARD}::before { content:""; position:absolute; inset-inline:0; inset-block-start:calc(var(--mobile-divider-gap) / -2); border-block-start:1px solid color-mix(in srgb, currentColor 20%, transparent); pointer-events:none; }
+}`,
+};

@@ -8,7 +8,7 @@ import { pixels } from './presentation-fields.js';
 // with curated defaults — see `BlockType.expand_to`.
 
 import type { BlockType, FieldDefinition } from './types.js';
-import { blockOutputForVersion, CATEGORY_PAGES_RENDER_VERSION, MULTI_TYPE_LIST_RENDER_VERSION, EMPTY_BLOCKS_HIDDEN_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, LIST_MIN_ITEM_WIDTH_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, CATEGORY_PAGES_RENDER_VERSION, MULTI_TYPE_LIST_RENDER_VERSION, EMPTY_BLOCKS_HIDDEN_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, LIST_MIN_ITEM_WIDTH_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, MOBILE_DIVIDERS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION } from './render-version.js';
 import { LIST_LIVE_FIELD } from './live-list.js';
 import { LIST_DATE_FIELDS, LIST_FILTER_FIELDS } from './list-view.js';
 import { CAROUSEL_RUNTIME, CAROUSEL_RUNTIME_V14 } from './block-media.js';
@@ -20,6 +20,10 @@ const EMPTY_STATE_ALIGN_FIELD: FieldDefinition = { name: 'empty_state_align', ty
 const REPEATER_EMPTY_ALIGN_CSS = `[data-block="repeater"] > .tr-repeater-empty { grid-column:1 / -1; flex-basis:100%; }
 .tr-repeater-empty--center { text-align:center; }
 .tr-repeater-empty--right { text-align:right; }`;
+
+/** Render version 39: the line between plain cards with images that are stacked on a phone (block-defaults.ts). */
+const MOBILE_DIVIDERS_FIELD: FieldDefinition = { name: 'mobile_dividers', type: 'select', label: 'Between cards on a phone', options: ['line', 'none'], option_labels: ['A thin line', 'Only space'], default: 'line', min_render_version: MOBILE_DIVIDERS_RENDER_VERSION,
+  help: 'A grid or list of plain Post cards with images has a thin line between the cards on a phone, so it is clear which text an image belongs to. Cards with a panel, border or shadow never have it.' };
 
 const ISO_EPOCH = '1970-01-01T00:00:00Z';
 
@@ -152,6 +156,7 @@ const repeater: BlockType = {
     { name: 'cols', type: 'number', label: 'Columns', default: 3, min: 1, max: 6, responsive: true },
     pixels('gap_px', 'Gap (px)', 0, 240),
     { name: 'mobile_cols', type: 'number', label: 'Mobile columns (below 768px)', min: 1, max: 6 },
+    MOBILE_DIVIDERS_FIELD,
     { name: 'gap', type: 'select', label: 'Gap', options: ['auto', 'none', 'xs', 'sm', 'md', 'lg', 'xl'], default: 'auto', responsive: true },
     { name: 'align', type: 'select', label: 'Item alignment', options: ['start', 'center', 'end', 'stretch'], default: 'stretch', responsive: true },
     // Render version 16. Unset keeps the version 16 default: logos centre a
@@ -552,6 +557,7 @@ const collectionList: BlockType = {
     { name: 'cols', type: 'number', label: 'Columns', default: 3, min: 1, max: 4, responsive: true },
     pixels('gap_px', 'Gap (px)', 0, 240),
     { name: 'mobile_cols', type: 'number', label: 'Mobile columns (below 768px)', min: 1, max: 6 },
+    MOBILE_DIVIDERS_FIELD,
     { name: 'gap', type: 'select', label: 'Gap', options: ['sm', 'md', 'lg'], default: 'md' },
     { name: 'empty_state', type: 'richtext', label: 'Empty-state message' },
     EMPTY_STATE_ALIGN_FIELD,

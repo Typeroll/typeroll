@@ -241,6 +241,12 @@ const EXTRA_SAMPLES: Array<{ name: string; block: Block; from?: number; options?
     options: { pageSource: () => [{ id: 'one', title: 'One', url: '/news/one/', image: '/media/portrait.jpg' }, { id: 'two', title: 'Two', url: '/news/two/', image: '/media/landscape.jpg' }] },
     block: { id: 'ref', type: 'core/page_list', data: { content_type: 'news', image_shape: 'wide' } },
   },
+  // Render version 39: plain cards with images have a line between them on a phone, unless the list says none.
+  {
+    name: 'core__page_list--no-mobile-dividers', from: 39,
+    options: { pageSource: () => [{ id: 'one', title: 'One', url: '/news/one/', image: '/media/portrait.jpg' }, { id: 'two', title: 'Two', url: '/news/two/', image: '/media/landscape.jpg' }] },
+    block: { id: 'ref', type: 'core/page_list', data: { content_type: 'news', mobile_dividers: 'none' } },
+  },
   // Render version 31: a Block menu without a chosen width folds by its number of links.
   {
     name: 'core__navigation_menu--six-links', from: 31,
