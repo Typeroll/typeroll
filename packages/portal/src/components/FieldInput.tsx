@@ -46,7 +46,7 @@ export default function FieldInput({
   const describedBy = field.help ? helpId : undefined;
   const labelOnly = (
     <label htmlFor={fieldId} style={fieldLabel}>
-      {field.label}{field.required && <span aria-hidden="true"> *</span>}
+      {field.label}{field.required && <span aria-hidden="true"> *</span>}{!field.required && field.recommended && <span> Recommended</span>}
       {responsive && activeBp && (
         <ResponsiveBadge activeBp={activeBp} hasOwn={!!hasOwn} onReset={() => onChange('')} />
       )}
@@ -166,8 +166,9 @@ export default function FieldInput({
       return (
         <div style={fieldGroup}>
           {label}
-          <select id={fieldId} aria-label={field.label} aria-required={field.required || undefined} aria-describedby={describedBy} value={v} onChange={(e) => onChange(e.target.value)} style={selectInput}>
-            {!field.required && field.default == null && !choices.some(choice => choice.value === '') && <option value="">{field.editor_group ? 'Default' : 'Choose…'}</option>}
+          <select id={fieldId} aria-label={field.label} aria-required={field.required || undefined} aria-describedby={describedBy} value={v} onChange={(e) => onChange(triState && !e.target.value ? null : e.target.value)} style={selectInput}>
+            {/* An empty required choice says so; without this option the browser shows the first choice as if it were chosen. */}
+            {(triState ? !field.required || !v : !field.required && field.default == null) && !choices.some(choice => choice.value === '') && <option value="" disabled={triState && field.required}>{field.editor_group ? 'Default' : 'Choose…'}</option>}
             {choices.map(choice => (
               <option key={choice.value} value={choice.value}>{choice.label}</option>
             ))}
@@ -189,7 +190,7 @@ export default function FieldInput({
     }
     case 'boolean':
       if (triState) return <fieldset style={{ ...fieldGroup, border: 0, padding: 0 }}>
-        <legend style={fieldLabel}>{field.label}</legend>
+        <legend style={fieldLabel}>{field.label}{field.required && <span aria-hidden="true"> *</span>}{!field.required && field.recommended && <span> Recommended</span>}</legend>
         {[true, false].map(answer => <label key={String(answer)} style={{ display: 'flex', gap: 8, alignItems: 'center', minHeight: 44 }}>
           <input type="radio" name={fieldId} checked={value === answer} onChange={() => onChange(answer)} />{answer ? 'Yes' : 'No'}
         </label>)}
@@ -217,7 +218,7 @@ export default function FieldInput({
         ? <ScaleField id={fieldId} field={field} scale={scale} value={value} onChange={onChange} />
         : <input id={fieldId} aria-label={field.label} aria-required={field.required || undefined} aria-describedby={describedBy}
             type="number" min={field.min} max={field.max} step="any" value={(value as number) ?? ''}
-            onChange={e => onChange(e.target.value === '' ? '' : Number(e.target.value))} style={textInput} />}
+            onChange={e => onChange(e.target.value === '' ? triState ? null : '' : Number(e.target.value))} style={textInput} />}
       </div>;
     }
     case 'list':

@@ -7,6 +7,7 @@ import { paths, slugify, escapeHtml, pageAuthorityFields, ensureBlockIds, oneQuo
 import { getStore } from './datastore';
 import { vstore } from './version-store';
 import { pageContentType, routePageExcerpt, validatePageFields, validatePagePresentation } from './page-fields';
+import { requiredFieldsRefusal } from './required-fields';
 import { applyFieldAuthority, conflictResponse, type WriteActor } from './field-authority';
 import { WorkingCopyError, listWorkingCopies, overlayWorkingCopy, refuseLockedStructure, type WcCtx } from './working-copy';
 import { validatePathField, makeSafePageId } from './page-paths';
@@ -121,6 +122,9 @@ export async function createPage(ctx: WcCtx, input: Partial<Page>, actor: WriteA
   if (!alternate.ok) throw new WorkingCopyError(alternate.error, 400);
   const status = input.status ?? 'draft';
   if (!['draft', 'review', 'unlisted', 'published'].includes(status)) throw new WorkingCopyError('Invalid publication status', 400);
+  // Existing content that is copied here keeps what it lacked; a new page is complete when it goes live.
+  const incomplete = copiedFrom === undefined ? requiredFieldsRefusal(type, { fields, status, publish_at: input.publish_at }, null, { actor }) : null;
+  if (incomplete) throw new WorkingCopyError(incomplete.message, 400, incomplete.code, incomplete.details as unknown as Record<string, unknown>);
   if (input.content_mode !== undefined && !['blocks', 'html'].includes(input.content_mode)) throw new WorkingCopyError('Invalid content mode', 400);
   const mode = input.content_mode ?? (typeof input.html_content === 'string' ? 'html' : 'blocks');
   const slug = input.slug === undefined ? slugify(title) || 'page' : String(input.slug).replace(/^\/+|\/+$/g, '');

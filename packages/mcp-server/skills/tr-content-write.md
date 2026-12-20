@@ -101,6 +101,13 @@ in step 1:
 
 ### 4. Create or update
 
+A page of a content type, such as a news item, has fields of its own. Read them
+with `read_content_type` and set the `required` and `recommended` ones, for
+example the category that decides which list shows it. A page cannot be
+published without a required value (400 `required_fields_empty`); an empty
+recommended one only answers with the warning `recommended_fields_empty`. Both
+list the choices. Choose from the content; ask the person when it is not clear.
+
 ```
 # New page:
 create_page title="..." slug="..." html_content="<full body>"

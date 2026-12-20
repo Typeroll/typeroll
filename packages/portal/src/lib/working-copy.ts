@@ -9,6 +9,7 @@ import { blockTreeInputError } from './block-tree-input';
 import { contentPagePath, pageAuthorityFields } from '@typeroll/shared';
 import { measureRequestStep } from './runtime/request-timing';
 import { pageContentType, routePageExcerpt, validatePageFields, validatePagePresentation } from './page-fields';
+import { requiredFieldsRefusal } from './required-fields';
 // Editor working copies — server-side scratch state for unsaved edits.
 //
 // The editors autosave here instead of writing straight to the canonical
@@ -463,6 +464,8 @@ export async function commitWorkingCopy(
       if (update.fields) update.fields = { ...existing.fields, ...Object.fromEntries(Object.entries(authority.update).filter(([name]) => type.fields.some(field => field.name === name))),
         ...Object.fromEntries(clearedUndefinedFields(update.fields as Record<string, unknown>, type).map(name => [name, null])) };
       update[PROVENANCE_KEY] = authority.provenance;
+      const incomplete = requiredFieldsRefusal(type, { ...existing, ...update } as Page, existing, { actor: actor ?? 'portal' });
+      if (incomplete) throw new WorkingCopyError(incomplete.message, 400, incomplete.code, incomplete.details as unknown as Record<string, unknown>);
     }
     let warnings: string[] = [];
     if (typeof update.html_content === 'string' && update.html_content) {

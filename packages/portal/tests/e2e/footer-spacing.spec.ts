@@ -32,7 +32,7 @@ test('shared footer spacing persists and the editor explains a zero-space ending
     await edge.check(); await edge.uncheck();
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
     await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(page.locator('[data-layout-warnings]')).toContainText('Saved — check page spacing');
+    await expect(page.locator('[data-layout-warnings]')).toContainText('Saved. Check this:');
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
     await page.setViewportSize({ width: 375, height: 844 });
     await page.locator('[data-layout-warnings]').screenshot({ path: info.outputPath('footer-warning-mobile.png') });

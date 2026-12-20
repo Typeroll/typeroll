@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.149
+
+- A required field on a content type is now required. A page without the value cannot be published, unlisted or scheduled, and the value cannot be emptied on such a page, in the portal, the API, MCP and the chat assistant alike (400 `required_fields_empty`, with the fields and their choices). Drafts may be incomplete, and pages that were already live without the value can still be edited.
+- Content type fields can be **Recommended**: an empty value is pointed out after saving in the editor, and as the warning `recommended_fields_empty` through MCP and the API, but stops nothing.
+- The editor no longer shows the first choice of an empty required list, such as a news item's category, as if it were chosen: it says **Choose…** until one is. An optional choice or number can be cleared again.
+- Publishing a page and setting its content in the same write (`save: true`) now saves the content first, so the page is never live without it.
+
 ## 0.3.148
 
 How a picture is shown is told where it is chosen:

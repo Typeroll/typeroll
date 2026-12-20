@@ -17,7 +17,8 @@ import { vstore } from './version-store';
 import { withWriteReadCache } from './datastore';
 import { measureRequestStep } from './runtime/request-timing';
 import { apiConflictMessage, applyFieldAuthority, type WriteActor } from './field-authority';
-import { pageAddress, pageContentType } from './page-fields';
+import { pageAddress, pageContentType, routePageExcerpt } from './page-fields';
+import { requiredFieldsRefusal } from './required-fields';
 import { markSiteDirty } from './auto-deploy';
 import { sanitizeBody } from './sanitize';
 import { diffSanitizationDetails, type SanitizationWarningDetail } from './sanitize-warnings';
@@ -26,6 +27,7 @@ import { isLivePageStatus, retireRedirectsShadowingUrl } from './redirect-hygien
 import {
   commitWorkingCopy,
   filterWcFields,
+  mergePageDraftFields,
   mergeWorkingCopy,
   overlayWorkingCopy,
   readWorkingCopy,
@@ -129,6 +131,7 @@ async function applyContentWriteUncached(
     }
   }
 
+  let goesLive = false;
   if (target.kind === 'page') {
     const page = await vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, target.id);
     if (!page) throw new WorkingCopyError('Page not found', 404);
@@ -148,6 +151,14 @@ async function applyContentWriteUncached(
         if (owner) throw new WorkingCopyError(`${next} is already used by page ${owner.id} (“${owner.title || owner.id}”). Choose another ${fields.path ? 'path' : 'slug'}, or edit the existing page.`, 409, fields.path ? 'path_in_use' : 'slug_in_use', { page_id: owner.id, path: next });
       }
     }
+    // Checked before anything is stored, so a refused publication leaves no half-applied write.
+    if (opts.save || 'status' in immediate || 'publish_at' in immediate) {
+      const drafted = mergePageDraftFields(overlayWorkingCopy(page, await readWorkingCopy(ctx, target)) as unknown as Record<string, unknown>, routePageExcerpt(type, fields), true) as unknown as Page;
+      const next = { ...(opts.save ? drafted : page), ...immediate } as Page;
+      const incomplete = requiredFieldsRefusal(type, next, page, { actor: opts.actor ?? 'agent', ...(opts.save ? {} : { unsaved: drafted }) });
+      if (incomplete) throw new WorkingCopyError(incomplete.message, 400, incomplete.code, incomplete.details as unknown as Record<string, unknown>);
+      goesLive = (isLivePageStatus(next.status) && !isLivePageStatus(page.status)) || (!!next.publish_at && !page.publish_at);
+    }
   }
 
   // Content → working copy (whitelisted per kind).
@@ -157,11 +168,14 @@ async function applyContentWriteUncached(
     result.staged = Object.keys(content);
   }
 
-  // Publish state → saved doc, right away.
-  if (Object.keys(immediate).length > 0) {
+  // Publish state → saved doc, right away. A page that goes live with this
+  // write gets its content first, so it is never live without it.
+  const applyPublishState = async () => {
+    if (Object.keys(immediate).length === 0) return;
     await applyImmediate(ctx, target, immediate, result, content);
     result.applied_immediately = Object.keys(immediate);
-  }
+  };
+  if (!goesLive) await applyPublishState();
 
   if (opts.save) {
     const commit = await measureRequestStep('commit', () => commitWorkingCopy(ctx, target, opts.updatedBy, opts.actor ?? 'agent', opts.overrideReason));
@@ -171,6 +185,7 @@ async function applyContentWriteUncached(
     result.auto_redirects = [...result.auto_redirects, ...commit.auto_redirects];
     result.retired_redirects = [...result.retired_redirects, ...commit.retired_redirects];
   }
+  if (goesLive) await applyPublishState();
   return result;
 }
 
@@ -200,9 +215,9 @@ async function applyImmediate(
       const fresh = await vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, target.id);
       const address = fresh ? await pageAddress(ctx, fresh) : null;
       if (fresh && address && isLivePageStatus(fresh.status)) {
-        result.retired_redirects = (
+        result.retired_redirects.push(...(
           await retireRedirectsShadowingUrl(ctx.orgId, ctx.siteId, ctx.versionId, address)
-        ).map((r) => ({ from_path: r.from_path, to_path: r.to_path }));
+        ).map((r) => ({ from_path: r.from_path, to_path: r.to_path })));
       }
     }
     return;

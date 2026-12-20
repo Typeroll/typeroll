@@ -1330,7 +1330,10 @@ export interface FieldDefinition {
   name: string;
   type: FieldType;
   label: string;
+  /** On a content type: no page may be published, scheduled or kept live without the value. */
   required?: boolean;
+  /** Content type fields only: an empty value is reported when the page is written, never refused. */
+  recommended?: boolean;
   default?: unknown;
   placeholder?: string;
   options?: string[];

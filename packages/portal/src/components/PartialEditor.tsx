@@ -181,6 +181,7 @@ export default function PartialEditor({ siteId, partial, workingCopy, lastDeploy
               onSave={saveAll}
               onDiscard={discardWc}
               onStatusChange={changeStatus}
+              problem={error}
               docUpdatedAt={draft.date_updated ?? null}
               lastDeployedAt={lastDeployedAt}
             />

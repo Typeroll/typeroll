@@ -144,6 +144,10 @@ export const pageTools: ToolDef[] = [
       'fails with 409 { code: "slug_in_use" | "path_in_use", details: { page_id, path } } — edit that page or choose another slug; ' +
       'the address is never changed silently. Only a title-derived slug is numbered (e.g. "tack" → "tack-2"), and the response then ' +
       'carries warnings: [{ code: "slug_adjusted", requested, slug, path, conflicting_page_id }]. ' +
+      'A field the content type marks required must have a value before a page is published, unlisted or scheduled, and cannot be emptied on such a page: ' +
+      'the write fails with 400 { code: "required_fields_empty", details: { fields } } and changes nothing. On a draft it is only a warning. ' +
+      'Warning recommended_fields_empty lists fields that should be set but stop nothing. Both name the choices: set them, ' +
+      'or ask the person when the content does not make the value clear. Every page write reports them until they are set. ' +
       'Warnings repeated_page_without_type and repeated_layout_without_template mean the page looks like one of a series ' +
       '(articles, events, staff, products): decide on a content type and template before you create more. ' +
       'Homepage convention: pass slug="" (empty string) or omit slug and set title to "Home"; ' +

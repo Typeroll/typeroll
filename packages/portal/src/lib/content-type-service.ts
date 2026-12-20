@@ -49,6 +49,8 @@ export async function saveContentType(ctx: ContentTypeContext, name: string, inp
       if (field.options !== undefined && (!Array.isArray(field.options) || field.options.some(option => typeof option !== 'string'))) throw new ContentTypeError(`${field.name}: choices must be strings`);
       if (field.type === 'multiselect' && new Set(field.options).size !== field.options?.length) throw new ContentTypeError(`${field.name}: choices must be unique`);
       if (field.writable_by !== undefined && (!Array.isArray(field.writable_by) || field.writable_by.some(actor => !['portal', 'agent', 'owner', 'app', 'import'].includes(actor)))) throw new ContentTypeError(`${field.name}: invalid write authority`);
+      for (const key of ['required', 'recommended'] as const) if (field[key] !== undefined && typeof field[key] !== 'boolean') throw new ContentTypeError(`${field.name}: ${key} must be a boolean`);
+      if (field.required && field.recommended) throw new ContentTypeError(`${field.name}: choose required or recommended, not both`);
       if (field.rendered !== undefined && typeof field.rendered !== 'boolean') throw new ContentTypeError(`${field.name}: rendered must be a boolean`);
       if (field.fields !== undefined) validateSchema(field.fields, false, depth + 1);
       if (field.item_key !== undefined && (!['array', 'list'].includes(field.type) ||

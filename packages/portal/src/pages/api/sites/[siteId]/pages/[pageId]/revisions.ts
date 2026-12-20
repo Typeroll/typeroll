@@ -5,6 +5,8 @@ import { listRevisions, getRevision, snapshotRevision } from '../../../../../../
 import type { Page } from '@typeroll/shared';
 import { contentLimitRefusal, contentTypeAllowed } from '../../../../../../lib/content-limit';
 import { structureLockRefusal } from '../../../../../../lib/structure-lock';
+import { pageContentType } from '../../../../../../lib/page-fields';
+import { requiredFieldsRefusal } from '../../../../../../lib/required-fields';
 
 export const GET: APIRoute = async ({ cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -56,6 +58,9 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
     String(restoredDoc.template ?? '') !== String(current?.template ?? '') || (restoredDoc.content_mode ?? current?.content_mode) !== current?.content_mode
       ? undefined : { before: current?.blocks, after: restoredDoc.blocks ?? current?.blocks });
   if (locked) return locked;
+  const type = current ? await pageContentType({ orgId: owner_org_id, siteId: site.id, versionId }, current) : null;
+  const incomplete = current && type ? requiredFieldsRefusal(type, { ...current, ...restoredDoc, fields: { ...current.fields, ...restoredDoc.fields } }, current, { actor: 'portal' }) : null;
+  if (incomplete) return json({ error: incomplete.message, code: incomplete.code, details: incomplete.details }, 400);
   if (current) {
     await snapshotRevision({
       orgId: owner_org_id,
