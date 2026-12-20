@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A new Core version makes fewer Sites render every page again at their next publication. Shared files that no page can depend on, such as types, member and handover code, no longer count as rendering code. A test follows the page renderer's imports and fails when it starts to use one of them. The first publication after this version still renders every page.
 - The publication receipt no longer says that published files were compared before the publication went live. Cloudflare serves an ordinary publication as soon as it is uploaded, and the comparison finishes some seconds later. Only a prepared domain change is compared before traffic is switched.
 - A **Field list** value shown without a label no longer sits slightly lower than the text beside it, such as a category link next to an article's date.
 
