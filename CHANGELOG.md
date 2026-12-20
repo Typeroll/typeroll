@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The publication receipt no longer says that published files were compared before the publication went live. Cloudflare serves an ordinary publication as soon as it is uploaded, and the comparison finishes some seconds later. Only a prepared domain change is compared before traffic is switched.
 - A **Field list** value shown without a label no longer sits slightly lower than the text beside it, such as a category link next to an article's date.
 
 ## 0.3.146

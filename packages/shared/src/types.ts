@@ -2357,7 +2357,7 @@ export interface DeployJob {
   changed_pages?: ChangedPagesRecord;
   /**
    * Byte checks of the published files at an address, once each completed: the address, how many files were requested
-   * and compared, and when. `scope` is `candidate` (the exact deployment before it goes live) or `public`.
+   * and compared, and when. `scope` is `candidate` (the exact deployment) or `public`.
    */
   static_verifications?: Array<{ origin: string; scope: 'candidate' | 'public'; checked: number; checked_at: string }>;
   /**
@@ -2441,7 +2441,7 @@ export interface PublishedFilesSummary {
   previous_publication_id: string | null;
   /**
    * Entries (new or changed files, redirects and removals; every entry when nothing could be reused) the build engine
-   * compares byte for byte at the exact deployment before it goes live. Null for an engine without that check.
+   * compares byte for byte at the exact deployment. Null for an engine without that check.
    */
   candidate_checks: number | null;
   /** True when `candidate_checks` is a sample of the changes: an ordinary publication with many changes on unchanged hosting. */
