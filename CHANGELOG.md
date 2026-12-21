@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- After a domain change is prepared and before it is switched, the domain guide no longer reports `redirect_capacity` and `bulk_redirects_need_proxied_record` as blocking because the future website host is not proxied yet. The switch still proxies the record, as the preparation recorded (`proxied_at_cutover`). Preparing the domain change again during that wait is no longer refused with `bulk_redirect_hostname_required` for the same reason.
+- The address that still carries the site until the switch is shown as waiting for the switch, which adds its 301, instead of as a previous address that needs repair.
+
 ## 0.3.153
 
 - Preparing a move to a new domain no longer fails with `publication_observation_timeout` on a site with thousands of media files. Its media check started over in every run and stopped near the same file each time, reported as a media host that `did not answer`. The preparation still downloads every file itself, but now saves its own progress, apart from the live site's receipt, and resumes from it.

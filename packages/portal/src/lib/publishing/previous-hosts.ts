@@ -379,7 +379,15 @@ export async function readPreviousHosts(config: DomainConfiguration, fetchImpl?:
   const hosts = previousHostSummary(config);
   if (!config.published?.publication_id) return hosts;
   return Promise.all(hosts.map(async host => {
-    try { return withIssue(await checkPreviousHost(host.host, host.target_host, config.published!.publication_id, fetchImpl, retained), host.issue); }
+    try {
+      const checked = withIssue(await checkPreviousHost(host.host, host.target_host, config.published!.publication_id, fetchImpl, retained), host.issue);
+      // Before the switch the active address still carries the site; the approved switch adds its 301.
+      if (config.state !== 'live' && host.host === config.active?.website_host && checked.mode !== 'redirect' && !checked.issue) {
+        return { ...checked, status: 'pending' as const, next_action: null,
+          message: `Serves the prepared publication with noindex until the switch. The approved switch adds its 301 to ${host.target_host}.` };
+      }
+      return checked;
+    }
     catch (error) {
       return { ...host, status: 'pending' as const, checked_at: new Date().toISOString(),
         message: error instanceof Error ? error.message : 'The previous address could not be checked. Retry the status check.' };

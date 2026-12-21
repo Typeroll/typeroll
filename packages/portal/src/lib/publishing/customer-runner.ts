@@ -760,7 +760,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         // A domain preparation's future website host carries no traffic yet: its record stays DNS only on the old
         // website until the approved switch, which makes it proxied. Every other host must be proxied now.
         const cutover = args.versionId === 'main' && (preparingDomain || job.publication_intent === 'domain_prepare') && host !== fallbackHost &&
-          host !== activePublicationDomains(savedDomains, site?.publishing_migration?.website_host).desired.website_host;
+          host !== (savedDomains.active?.website_host ?? activePublicationDomains(savedDomains, site?.publishing_migration?.website_host).desired.website_host);
         const record = await measurePublicationStep('redirect_prepare', async () => preflightBulkRedirects(args.orgId, group.id, cfConnection.cloudflare!.account_id, host,
           await cloudflareClient(args.orgId, fetch, undefined, group.id), { cutover }));
         await store.updateDoc(jobPath, { bulk_redirect_record: { ...record, count: overflowCount, dns_mode: domains.dns_mode } });
