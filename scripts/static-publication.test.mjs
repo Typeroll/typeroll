@@ -224,6 +224,7 @@ test('publishes explicit text colours on theme colours and drops invalid ones', 
 // never reach a published page (fonts.smoothing nearly did).
 const NOT_PUBLISHED = {
   agent_instructions: 'guidance for agents, read live through the API; never rendered',
+  allow_html_block: 'a write rule for editors and agents (whether HTML blocks may be added); never rendered',
   extension_public_config: 'resolved into each Extension installation\'s public config (extensions/version-config.ts), which the publication carries in its runtime snapshot',
   font_plan: 'computed from the frozen content when the publication is frozen (publishing/theme-font-freeze.ts), never projected from stored settings',
   handover: 'the portal\'s checklist, start page and structure lock for the people who edit the site; never rendered',
