@@ -30,16 +30,16 @@ vi.mock('../../lib/publishing/cloudflare-oauth', () => ({ cloudflareClient: vi.f
   throw new Error(`unexpected ${path}`);
 }) }));
 vi.mock('../../lib/extensions/public-http', () => ({ parsePublicHttpsUrl: (url: string) => new URL(url) }));
-vi.mock('../../lib/net/safe-fetch', () => ({ safeFetch: vi.fn(async (url: URL) => {
+vi.mock('../../lib/net/safe-fetch', async original => ({ ...await original<object>(), safeFetch: vi.fn(async (url: URL) => {
   const respond = state.responses.get(url.href);
   if (!respond) return new Response('missing', { status: 404 });
   return respond();
 }) }));
 
-import { preparePublicMediaDelivery, verifyPublicMediaDelivery, mediaDeliveryScope, MEDIA_CHECK_PROGRESS_EVERY } from '../../lib/publishing/media-domain';
+import { checkPublicMediaDelivery, preparePublicMediaDelivery, verifyPublicMediaDelivery, mediaDeliveryScope, MEDIA_CHECK_FETCH_BUDGET, MEDIA_CHECK_PROGRESS_EVERY } from '../../lib/publishing/media-domain';
 import { ConnectionError, getConnection, type Connection } from '../../lib/publishing/connections';
 import { cloudflareClient } from '../../lib/publishing/cloudflare-oauth';
-import { invalidateMediaDeliveryReceipts, mediaDeliveryReceiptPath, MEDIA_DELIVERY_RECEIPT_TTL_MS, type MediaDeliveryReceipt } from '../../lib/publishing/media-delivery-receipt';
+import { invalidateMediaDeliveryReceipts, mediaDeliveryReceiptPath, mediaFreshCheckPath, MEDIA_DELIVERY_RECEIPT_TTL_MS, type MediaDeliveryReceipt } from '../../lib/publishing/media-delivery-receipt';
 import { getStore } from '../../lib/datastore';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { safeFetch } from '../../lib/net/safe-fetch';
@@ -422,11 +422,19 @@ it('reports progress while it checks and saves what it verified, so a retry afte
   expect(progress).toEqual([0, 252, 504, 756].map(done => ({ done, total: 2000 })));
   const saved = (await getStore().getDoc<MediaDeliveryReceipt>(path))!;
   expect(saved.checks).toHaveLength(756);
-  // The retry downloads only the origin probe and the files the crashed attempt did not reach.
+  // The retry downloads only the origin probe and the files the crashed attempt did not reach,
+  // at most MEDIA_CHECK_FETCH_BUDGET (in whole groups of six) per run: 1 + 167 × 6 = 1003.
+  vi.mocked(safeFetch).mockClear();
+  expect(MEDIA_CHECK_FETCH_BUDGET).toBe(1000);
+  expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ ready: false, checked: 1003,
+    pending: { issue: 'checking', progress: { done: 1758, total: 2000 }, message: 'Checked 1758 of 2000 media files; the check continues in a new run.' } });
+  expect(safeFetch).toHaveBeenCalledTimes(1003);
+  expect((await getStore().getDoc<MediaDeliveryReceipt>(path))!.checks).toHaveLength(1758);
+  // The next run probes the origin once more and checks the remaining 242.
   vi.mocked(safeFetch).mockClear();
   const resumed = await preparePublicMediaDelivery('org', current, { reuseVerified: true });
-  expect(resumed).toMatchObject({ ready: true, checked: 1245, reused: 755 });
-  expect(safeFetch).toHaveBeenCalledTimes(1245);
+  expect(resumed).toMatchObject({ ready: true, checked: 243, reused: 1757 });
+  expect(safeFetch).toHaveBeenCalledTimes(243);
   if (!resumed.ready) return;
   expect(resumed.receipt!.checks.find(check => check.url === current.entries[5].cdn_url)!.verified_at).toBe(saved.checks.find(check => check.url === current.entries[5].cdn_url)!.verified_at);
   expect((await getStore().getDoc<MediaDeliveryReceipt>(path))!.checks).toHaveLength(2000);
@@ -469,4 +477,77 @@ it('reports progress without saving receipts when reuse is off', async () => {
   expect(await preparePublicMediaDelivery('org', current, { onProgress: async ({ done }) => { progress.push(done); } })).toMatchObject({ ready: true, checked: 300 });
   expect(progress).toEqual([0, 252]);
   expect(await getStore().getDoc(mediaDeliveryReceiptPath('org', current.site_prefix))).toBeNull();
+});
+
+it('stops a check at its per-run budget with its progress saved, and the next call with that progress finishes it', async () => {
+  const entries = Array.from({ length: 20 }, (_, index) => ({ ...manifest().entries[0], cdn_url: `https://${host}/${index}.png` }));
+  for (const entry of entries) serve(entry.cdn_url, bytes);
+  const context = 'storage-and-routing-revision', now = Date.now();
+  let saved: MediaDeliveryReceipt | null = null;
+  const progress = async ({ checks }: { checks: Array<{ url: string; sha256: string; verified_at: number }> }) => { saved = { format: 1, context, checks: [...checks] }; };
+  // Ten downloads end the second group of six.
+  expect(await verifyPublicMediaDelivery(manifest({ entries }), null, { context, now, progress, budget: 10 })).toMatchObject({ ready: false, checked: 12,
+    pending: { host, issue: 'checking', progress: { done: 12, total: 20 }, message: 'Checked 12 of 20 media files; the check continues in a new run.' } });
+  expect(saved!.checks.map(check => check.url)).toEqual(entries.slice(0, 12).map(entry => entry.cdn_url));
+  vi.mocked(safeFetch).mockClear();
+  // One probe of the origin, then the eight files the first call did not reach.
+  expect(await verifyPublicMediaDelivery(manifest({ entries }), null, { context, now, progress, budget: 10, previous: saved })).toMatchObject({ ready: true, checked: 9, reused: 11 });
+  expect(safeFetch).toHaveBeenCalledTimes(9);
+});
+
+it('resolves each media host once per check, never across checks', async () => {
+  const entries = Array.from({ length: 13 }, (_, index) => ({ ...manifest().entries[0], cdn_url: `https://${host}/${index}.png` }));
+  for (const entry of entries) serve(entry.cdn_url, bytes);
+  await verifyPublicMediaDelivery(manifest({ entries }));
+  await verifyPublicMediaDelivery(manifest({ entries }));
+  const caches = vi.mocked(safeFetch).mock.calls.map(([, , policy]) => policy?.addressCache);
+  expect(caches).toHaveLength(26);
+  expect(caches[0]).toBeDefined();
+  // One cache for every request of a check (net-safe-fetch.test.ts: one lookup per host per cache), a new one for the next check.
+  expect(new Set(caches.slice(0, 13)).size).toBe(1); expect(new Set(caches.slice(13)).size).toBe(1);
+  expect(caches[13]).not.toBe(caches[0]);
+});
+
+it('names the thrown request error, and tells a reached request limit from a host that did not answer', async () => {
+  const url = `https://${host}/photo.png`;
+  state.responses.set(url, () => { throw new TypeError('fetch failed', { cause: Object.assign(new Error('connect ECONNRESET'), { code: 'ECONNRESET' }) }); });
+  const failed = await verifyPublicMediaDelivery(manifest());
+  expect(failed).toMatchObject({ ready: false, pending: { issue: 'unreachable', url, error: 'TypeError: fetch failed <- Error [ECONNRESET]: connect ECONNRESET' } });
+  expect(failed.ready === false && failed.pending.message).toBe(`${host} did not answer ${url} (TypeError: fetch failed <- Error [ECONNRESET]: connect ECONNRESET).`);
+  state.responses.set(url, () => { throw new Error('Too many subrequests.'); });
+  const limited = await verifyPublicMediaDelivery(manifest());
+  expect(limited).toMatchObject({ ready: false, pending: { issue: 'request_limit', error: 'Error: Too many subrequests.', progress: { done: 0, total: 1 } } });
+  expect(limited.ready === false && limited.pending.message).toContain('the check continues in a new run');
+});
+
+it('resumes a domain preparation from its own progress only, never from the live receipt', async () => {
+  const current = largeFixture(1500);
+  const live = mediaDeliveryReceiptPath('org', current.site_prefix);
+  // The live publication proved every file in two runs.
+  expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true, domainRevision: 'd1' })).toMatchObject({ ready: false, pending: { issue: 'checking' } });
+  expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true, domainRevision: 'd1' })).toMatchObject({ ready: true });
+  const liveReceipt = await getStore().getDoc<MediaDeliveryReceipt>(live);
+  expect(liveReceipt!.checks).toHaveLength(1500);
+  // The preparation downloads every file itself: 167 groups of six in its first run.
+  vi.mocked(safeFetch).mockClear();
+  const prepare = (preparation: string) => preparePublicMediaDelivery('org', current, { reuseVerified: false, preparation, domainRevision: 'd2' });
+  expect(await prepare('publication-1')).toMatchObject({ ready: false, checked: 1002, pending: { issue: 'checking', progress: { done: 1002, total: 1500 } } });
+  expect(safeFetch).toHaveBeenCalledTimes(1002);
+  expect((await getStore().getDoc<MediaDeliveryReceipt>(mediaFreshCheckPath('org', current.site_prefix, 'publication-1')))!.checks).toHaveLength(1002);
+  // Another preparation does not reuse it either.
+  vi.mocked(safeFetch).mockClear();
+  expect(await prepare('publication-2')).toMatchObject({ ready: false, checked: 1002 });
+  expect(safeFetch).toHaveBeenCalledTimes(1002);
+  // Its next run continues from its own progress: one probe and the 498 files it did not reach.
+  vi.mocked(safeFetch).mockClear();
+  expect(await prepare('publication-1')).toMatchObject({ ready: true, checked: 499, reused: 1001 });
+  expect(safeFetch).toHaveBeenCalledTimes(499);
+  // A finished preparation keeps no progress, and the live receipt was never touched.
+  expect(await getStore().getDoc(mediaFreshCheckPath('org', current.site_prefix, 'publication-1'))).toBeNull();
+  expect(await getStore().getDoc<MediaDeliveryReceipt>(live)).toEqual(liveReceipt);
+  // A recovery check of the same publication also proves every file itself, without provisioning.
+  state.writes.length = 0; vi.mocked(safeFetch).mockClear();
+  expect(await checkPublicMediaDelivery('org', current, { preparation: 'publication-3', domainRevision: 'd2' })).toMatchObject({ ready: false, checked: 1002 });
+  expect(await checkPublicMediaDelivery('org', current, { preparation: 'publication-3', domainRevision: 'd2' })).toMatchObject({ ready: true, checked: 499, reused: 1001 });
+  expect(state.writes).toEqual([]); expect(safeFetch).toHaveBeenCalledTimes(1501);
 });

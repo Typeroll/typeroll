@@ -68,7 +68,7 @@ import { DerivationError, runBuildDerivations } from './build-derivation';
 import { indexableSettings } from './launch-robots';
 import { derivationApps, derivationReceipt } from './preview-derivation';
 import { derivationProvidersFor, publicationConfigDigest, publicationContentDigest } from './derivation-providers';
-import { preparePublicMediaDelivery, verifyPublicMediaDelivery, type MediaDeliveryResult, type PublicMediaManifest } from './media-domain';
+import { checkPublicMediaDelivery, preparePublicMediaDelivery, type MediaDeliveryResult, type PublicMediaManifest } from './media-domain';
 import { checkLiveMedia } from './media-serving';
 import { pagesBranchHost } from './pages-alias';
 import { recordPublishingOrigin } from './runtime-origins';
@@ -319,14 +319,19 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
   };
   /**
    * Record the outcome of a media delivery check. Ready returns the publication
-   * with its receipt; otherwise the job names what remains, and the caller waits.
+   * with its receipt; otherwise the job names what remains, and the caller waits
+   * (continueMediaCheck). A check that stopped at its per-run budget is still
+   * checking: the job shows how far it is, not a failure to retry.
    */
   const recordMediaDelivery = async (publication: GitPublication, result: MediaDeliveryResult, phase?: string): Promise<GitPublication | null> => {
     const current = await store.getDoc<GitJob>(jobPath);
     if (!result.ready) {
-      await store.updateDoc(jobPath, { phase: 'distributing media', media_delivery: { ...result.pending, checked_at: new Date().toISOString() },
-        verification_message: `${result.pending.message} Public verification will retry automatically.` });
-      console.info(JSON.stringify({ event: 'publication_media_pending', site_id: args.siteId, job_id: args.jobId, host: result.pending.host, issue: result.pending.issue, http_status: result.pending.http_status ?? null }));
+      const { pending } = result, checking = pending.issue === 'checking';
+      await store.updateDoc(jobPath, { phase: pending.progress ? mediaCheckPhase(pending.progress.done, pending.progress.total) : 'distributing media',
+        media_delivery: { ...pending, checked_at: new Date().toISOString() },
+        verification_message: checking ? null : `${pending.message} Public verification will retry automatically.` });
+      console.info(JSON.stringify({ event: 'publication_media_pending', site_id: args.siteId, job_id: args.jobId, host: pending.host, issue: pending.issue, http_status: pending.http_status ?? null,
+        error: pending.error ?? null, ...(pending.progress ? { done: pending.progress.done, total: pending.progress.total } : {}), checked: result.checked }));
       return null;
     }
     const next = { ...publication, public_media_prepared: true, public_media_receipt: { scope: result.scope, verified_at: new Date().toISOString(), checked: result.checked, ...(result.reused !== undefined ? { reused: result.reused } : {}),
@@ -334,6 +339,17 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     await assertLease();
     await store.updateDoc(jobPath, { git_publication: next, ...(phase ? { phase } : {}), ...(current?.media_delivery ? { media_delivery: null, verification_message: null } : {}) });
     return next;
+  };
+  /**
+   * After an unfinished media check: one that stopped at its per-run budget
+   * saved its progress, so it continues at once as progress. Any other
+   * pending issue waits on the bounded backoff.
+   */
+  const continueMediaCheck = async (result: MediaDeliveryResult) => {
+    const reason = (await store.getDoc<GitJob>(jobPath))?.phase ?? 'provider';
+    return !result.ready && result.pending.issue === 'checking'
+      ? measurePublicationStep('continuation_schedule', () => schedulePublication(jobPath, reason))
+      : waitForPublicationCondition(jobPath, reason);
   };
   /**
    * The job names how far the public media check is while it runs. A lost
@@ -508,7 +524,11 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     if (!preparingBuild && Number.isFinite(observationStart) && Date.now() - observationStart > 45 * 60_000 && proxyIssue) {
       throw new ConnectionError(`Publication verification stopped after 45 minutes: ${proxyIssue.message} ${proxyIssue.next_step}`, 409, 'bulk_redirect_record_not_proxied', proxyIssue);
     }
-    if (!preparingBuild && Number.isFinite(observationStart) && Date.now() - observationStart > 45 * 60_000) throw new ConnectionError(job.verification_message ? `Publication verification stopped after 45 minutes. ${job.verification_message.replace('Public verification will retry automatically.', '').trim()} Contact support with deployment ${args.jobId}.` : 'Publication verification did not finish within 45 minutes. Check the Cloudflare build and domain status, then retry.', 409, 'publication_observation_timeout');
+    // A media check that stopped at its per-run budget clears the message: say how far it got instead.
+    const mediaChecking = job.media_delivery?.issue === 'checking' && job.media_delivery.progress;
+    if (!preparingBuild && Number.isFinite(observationStart) && Date.now() - observationStart > 45 * 60_000) throw new ConnectionError(job.verification_message ? `Publication verification stopped after 45 minutes. ${job.verification_message.replace('Public verification will retry automatically.', '').trim()} Contact support with deployment ${args.jobId}.`
+      : mediaChecking ? `Publication verification stopped after 45 minutes while it checked published media (${mediaChecking.done} of ${mediaChecking.total} files). Retry the publication; contact support with deployment ${args.jobId} if it stops again.`
+      : 'Publication verification did not finish within 45 minutes. Check the Cloudflare build and domain status, then retry.', 409, 'publication_observation_timeout');
     if (buildTask && ['queued', 'running'].includes(buildTask.status)) {
       if (buildTask.lease_until > Date.now()) return await waitForBuild(jobPath, args.orgId, job.git_publication!.build_task_key!);
       if (!await measurePublicationStep('build_status', () => completedBuild(args.orgId, job.git_publication!.build_task_key!))) {
@@ -865,8 +885,9 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       if (await pendingRedirect(jobPath, publication)) return await waitForPublicationCondition(jobPath, 'retrying public verification');
       // Recovery never provisions media hosts; it only proves that they serve this publication's files.
       if (!publication.public_media_receipt && frozen.media_manifest?.entries?.length) {
-        const verified = await recordMediaDelivery(publication, await verifyPublicMediaDelivery(frozen.media_manifest, organization.media_host));
-        if (!verified) return await waitForPublicationCondition(jobPath, 'retrying public verification');
+        const delivery = await checkPublicMediaDelivery(args.orgId, frozen.media_manifest, { preparation: publication.publication_id, domainRevision: publication.domain_revision, onProgress: mediaCheckProgress });
+        const verified = await recordMediaDelivery(publication, delivery);
+        if (!verified) return await continueMediaCheck(delivery);
         publication = verified;
       }
       const pages = becomesLive(publication) ? await pagesDomainGate(publication, cloudflare) : null;
@@ -1105,9 +1126,9 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
           // Attach and verify every public media host before the deployment
           // replaces the live site: a published page must never reference a
           // media host that does not serve its files yet, share copies included.
-          const delivery = await measurePublicationStep('media_prepare', () => preparePublicMediaDelivery(args.orgId, mediaManifest, { reuseVerified: !preparingDomain, domainRevision: publication!.domain_revision, onProgress: mediaCheckProgress }));
+          const delivery = await measurePublicationStep('media_prepare', () => preparePublicMediaDelivery(args.orgId, mediaManifest, { reuseVerified: !preparingDomain, preparation: publication!.publication_id, domainRevision: publication!.domain_revision, onProgress: mediaCheckProgress }));
           const prepared = await measurePublicationStep('media_receipt_record', () => recordMediaDelivery(publication!, delivery, 'uploading static files to the Hosting Group'));
-          if (!prepared) return await waitForPublicationCondition(jobPath, (await store.getDoc<GitJob>(jobPath))?.phase ?? 'provider');
+          if (!prepared) return await continueMediaCheck(delivery);
           publication = prepared;
         }
         const bulk = await measurePublicationStep('redirect_plan', () => readBulkPlan(jobPath, publication!.bulk_redirects));
@@ -1189,9 +1210,9 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     // build stores its media while it deploys; a job resumed from before media
     // receipts existed, or whose preparation never finished, is checked now.
     if (!publication.public_media_receipt && frozen.media_manifest?.entries?.length) {
-      const delivery = await measurePublicationStep('media_prepare', () => preparePublicMediaDelivery(args.orgId, frozen.media_manifest, { reuseVerified: !preparingDomain, domainRevision: publication!.domain_revision, onProgress: mediaCheckProgress }));
+      const delivery = await measurePublicationStep('media_prepare', () => preparePublicMediaDelivery(args.orgId, frozen.media_manifest, { reuseVerified: !preparingDomain, preparation: publication!.publication_id, domainRevision: publication!.domain_revision, onProgress: mediaCheckProgress }));
       const prepared = await measurePublicationStep('media_receipt_record', () => recordMediaDelivery(publication!, delivery));
-      if (!prepared) return await waitForPublicationCondition(jobPath, (await store.getDoc<GitJob>(jobPath))?.phase ?? 'provider');
+      if (!prepared) return await continueMediaCheck(delivery);
       publication = prepared;
     }
     publication = { ...publication, deployment_id: deployment.id, public_media_prepared: true };

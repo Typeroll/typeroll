@@ -121,7 +121,8 @@ export async function readDomainGuide(org: string, site: string) {
   const mediaPending = job?.media_delivery;
   const mediaReceipt = job?.git_publication?.public_media_receipt;
   if (mediaPending) checks.push({ id: 'media_delivery', status: job.status === 'failed' ? 'action_required' : 'waiting', message: mediaPending.message,
-    details: { host: mediaPending.host, issue: mediaPending.issue, url: mediaPending.url ?? null, http_status: mediaPending.http_status ?? null, checked_at: mediaPending.checked_at } });
+    details: { host: mediaPending.host, issue: mediaPending.issue, url: mediaPending.url ?? null, http_status: mediaPending.http_status ?? null, error: mediaPending.error ?? null,
+      progress: mediaPending.progress ?? null, checked_at: mediaPending.checked_at } });
   else if (mediaReceipt) checks.push({ id: 'media_delivery', status: 'ready', message: `Media hosts served all ${mediaReceipt.checked} checked files with the published bytes (verified ${mediaReceipt.verified_at}).` });
   const cutover = config.candidate ? await readDomainCutover(org, site, config.candidate.id) : null;
   const ended = await endedDistribution(org, site, config);

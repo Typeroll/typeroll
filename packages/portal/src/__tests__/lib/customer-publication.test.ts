@@ -52,7 +52,7 @@ const mediaDomains = vi.hoisted(() => vi.fn(async (..._args: any[]): Promise<any
 const mediaVerify = vi.hoisted(() => vi.fn(async (..._args: any[]): Promise<any> => ({ ready: true, scope: 'scope', checked: 1 })));
 // A Pages Git build receives exact R2 grants; their signing is covered by the grant tests.
 vi.mock('../../lib/publishing/r2-build-credentials', () => ({ customerBuildMediaAccess: vi.fn(async () => ({ grant_url: 'https://grants.invalid/grant', sha256: 'd'.repeat(64) })) }));
-vi.mock('../../lib/publishing/media-domain', () => ({ preparePublicMediaDelivery: mediaDomains, verifyPublicMediaDelivery: mediaVerify }));
+vi.mock('../../lib/publishing/media-domain', () => ({ preparePublicMediaDelivery: mediaDomains, checkPublicMediaDelivery: mediaVerify }));
 const resanitize = vi.hoisted(() => vi.fn());
 vi.mock('../../lib/media/svg-media', async original => ({ ...await original<object>(), resanitizeStoredSvgMedia: resanitize }));
 const redirectProbe = vi.hoisted(() => vi.fn(async () => ({ ok: true, status: 301, location: null as string | null })));
@@ -1440,7 +1440,7 @@ it('attaches and verifies the media host before the deployment replaces the live
   // The new media host does not serve the files yet: the live site must stay as it is.
   mediaDomains.mockResolvedValue(mediaPending('dns_missing'));
   expect(await executeCustomerPublication(args)).toBe('waiting');
-  expect(mediaDomains).toHaveBeenCalledWith('org', expect.objectContaining({ media_host: 'media.example.org', delivery: 'r2' }), { reuseVerified: true, domainRevision: expect.any(String), onProgress: expect.any(Function) });
+  expect(mediaDomains).toHaveBeenCalledWith('org', expect.objectContaining({ media_host: 'media.example.org', delivery: 'r2' }), { reuseVerified: true, preparation: expect.stringMatching(/^[a-f0-9]{64}$/), domainRevision: expect.any(String), onProgress: expect.any(Function) });
   expect(mocks.direct).not.toHaveBeenCalled();
   const waiting = await store.getDoc<any>(jobPath);
   // The job names what remains instead of a bare phase.
@@ -1576,6 +1576,48 @@ it('names the public media check on the job, saves the redirect plan first and r
   expect(mediaDomains).toHaveBeenCalledTimes(1);
   expect(mocks.direct).toHaveBeenCalledTimes(1);
   expect((await store.getDoc<any>(jobPath)).git_publication.public_media_receipt).toMatchObject({ checked: 1683 });
+});
+
+it('continues a media check that stopped at its per-run budget at once, and shows how far it is', async () => {
+  await engineJobWithMedia();
+  const info = vi.spyOn(console, 'info');
+  mediaDomains.mockResolvedValue({ ready: false, scope: 'scope', checked: 1002, pending: { host: 'media.example.org', issue: 'checking', progress: { done: 1002, total: 3384 },
+    message: 'Checked 1002 of 3384 media files; the check continues in a new run.' } });
+  expect(await executeCustomerPublication(args)).toBe('waiting');
+  expect(mocks.direct).not.toHaveBeenCalled();
+  const job = await getStore().getDoc<any>(jobPath);
+  // Progress, not a failure: no retry message, and the next run is due now without counting a poll.
+  expect(job).toMatchObject({ status: 'running', phase: 'checking published media (1002 of 3384)', verification_message: null,
+    media_delivery: { issue: 'checking', progress: { done: 1002, total: 3384 } }, continuation: { polls: 0 } });
+  expect(job.continuation.due_at).toBeLessThanOrEqual(Date.now());
+  const logged = info.mock.calls.map(([line]) => String(line)).find(line => line.includes('publication_media_pending'));
+  expect(JSON.parse(logged!)).toMatchObject({ issue: 'checking', done: 1002, total: 3384, checked: 1002, error: null });
+  info.mockRestore();
+});
+
+it('logs the request error of a media host that did not answer', async () => {
+  await engineJobWithMedia();
+  const info = vi.spyOn(console, 'info');
+  mediaDomains.mockResolvedValue({ ready: false, scope: 'scope', checked: 0, pending: { host: 'media.example.org', issue: 'unreachable', url: 'https://media.example.org/photo.png',
+    error: 'TimeoutError: The operation was aborted due to timeout', message: 'media.example.org did not answer https://media.example.org/photo.png (TimeoutError: The operation was aborted due to timeout).' } });
+  expect(await executeCustomerPublication(args)).toBe('waiting');
+  const logged = info.mock.calls.map(([line]) => String(line)).find(line => line.includes('publication_media_pending'));
+  expect(JSON.parse(logged!)).toMatchObject({ host: 'media.example.org', issue: 'unreachable', http_status: null, error: 'TimeoutError: The operation was aborted due to timeout' });
+  const job = await getStore().getDoc<any>(jobPath);
+  expect(job).toMatchObject({ phase: 'distributing media', verification_message: expect.stringContaining('(TimeoutError: The operation was aborted due to timeout). Public verification will retry automatically.') });
+  expect(job.continuation.polls).toBe(1);
+  info.mockRestore();
+});
+
+it('stops a media check that keeps continuing after 45 minutes and says how far it got', async () => {
+  await engineJobWithMedia();
+  mediaDomains.mockResolvedValue({ ready: false, scope: 'scope', checked: 1002, pending: { host: 'media.example.org', issue: 'checking', progress: { done: 2004, total: 3384 },
+    message: 'Checked 2004 of 3384 media files; the check continues in a new run.' } });
+  expect(await executeCustomerPublication(args)).toBe('waiting');
+  await getStore().updateDoc(jobPath, { observation_started_at: new Date(Date.now() - 46 * 60_000).toISOString() });
+  await getStore().setDoc('organizations/org/build_tasks/task', { status: 'completed', completed_at: Date.now() - 46 * 60_000 });
+  expect(await executeCustomerPublication(args)).toBe('ran');
+  expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'failed', error: expect.stringContaining('while it checked published media (2004 of 3384 files)') });
 });
 
 it('stops the media check of an attempt that lost its lease', async () => {
