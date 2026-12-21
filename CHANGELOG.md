@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.153
 
 - Preparing a move to a new domain no longer fails with `publication_observation_timeout` on a site with thousands of media files. Its media check started over in every run and stopped near the same file each time, reported as a media host that `did not answer`. The preparation still downloads every file itself, but now saves its own progress, apart from the live site's receipt, and resumes from it.
 - A media check downloads at most 1,000 files per run, then saves its progress and continues in a new run at once. Meanwhile `media_delivery.issue` is `checking`, with `progress` (`done` of `total`), and the job shows `checking published media (n of N)`. Each media host is looked up once per check instead of before every file.
