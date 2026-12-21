@@ -3,8 +3,7 @@ import { freezeMediaPreparation } from '../../../../../scripts/fixtures/static-p
 import { freezeMediaRedirects } from './media-redirect-policy';
 import { mediaPathRedirects } from './media-path-redirects';
 import { freezeRemovedPageRedirects, publishedPagePaths } from './removed-page-redirects';
-import { pagesRedirectsFile, pagesBulkRedirects } from '@typeroll/shared';
-import { preflightBulkRedirects, prepareBulkRedirects, publicationBulkRedirects, saveBulkPlan, readBulkPlan, inspectBulkRedirects, rollbackBulkRedirects, releaseStagedBulkRedirects, type BulkPlanReference } from './bulk-redirects';
+import { preflightBulkRedirects, bulkRedirectCutoverIssue, publicationRedirectOverflow, prepareBulkRedirects, publicationBulkRedirects, saveBulkPlan, readBulkPlan, inspectBulkRedirects, rollbackBulkRedirects, releaseStagedBulkRedirects, type BulkPlanReference } from './bulk-redirects';
 import { previousHostHolders, previousWebsiteHosts, preparePreviousHosts, retirePreviousHosts } from './previous-hosts';
 import { refreshBuildFailure } from '../builds/failure-status';
 import { buildTaskPhase, buildingPhase } from '../builds/progress-phase';
@@ -33,7 +32,7 @@ import { recoverPublicationCache, type CacheRecovery } from './cache-recovery';
 import { randomUUID } from 'node:crypto';
 import { paths, CORE_BLOCK_TYPES, type DeployJob, type Site, type SiteVersion } from '@typeroll/shared';
 import { getStore } from '../datastore';
-import { getConnection, ConnectionError } from './connections';
+import { getConnection, ConnectionError, connectionErrorGuidance } from './connections';
 import { githubConfiguration } from './github-connection';
 import { cloudflareClient } from './cloudflare-oauth';
 import { githubInstallationClient, publishTree, pagesProjectBody, matchingDeployment, findPublicationDeployment, setPagesBuildMediaAccess, clearPagesBuildMediaAccess, setPagesNodeVersion, setPagesBuildCommand, isPagesBuildCommand, LEGACY_PAGES_BUILD_COMMAND, assertSuccessfulStaticDeployment, ProviderError, githubFailureHint, ProviderTransportError, PublicationFileTooLargeError, type ProviderClient } from './providers.mjs';
@@ -152,7 +151,9 @@ async function pendingRedirect(jobPath: string, publication: GitPublication, pre
 }
 
 interface Target { job_id: string | null; lease_id: string | null; lease_until: number; last_publication?: GitPublication; preview_version_id?: string }
-export type GitJob = DeployJob & { redirect_checks?: Array<{ host: string } & Awaited<ReturnType<typeof verifyRedirectHost>>>; bulk_rollback_required?: boolean; bulk_rollback_error?: string; media_delivery?: (import('./media-domain').MediaDeliveryPending & { checked_at: string }) | null; pages_domain?: PagesDomainObservation | null; cache_recovery?: CacheRecovery; failure?: { code: string; stage?: string } | null; verification_retry?: { request_id: string; requested_at: string; failure: any; candidate?: boolean; candidate_requeued?: boolean }; coordinator_retries?: number; observation_started_at?: string; git_publication?: GitPublication; publication_intent?: 'domain_prepare'; domain_revision?: string; engine_update?: EngineUpdateRecord; source_publication?: GitPublication; clear_authored_noindex?: boolean; transport_compression?: TransportCompressionReport;
+export type GitJob = DeployJob & { redirect_checks?: Array<{ host: string } & Awaited<ReturnType<typeof verifyRedirectHost>>>; bulk_rollback_required?: boolean; bulk_rollback_error?: string; media_delivery?: (import('./media-domain').MediaDeliveryPending & { checked_at: string }) | null; pages_domain?: PagesDomainObservation | null; cache_recovery?: CacheRecovery; failure?: { code: string; stage?: string; message?: string; next_step?: string; retry_after_fix?: boolean; details?: Record<string, unknown> } | null;
+  /** The website record Bulk Redirects act on, as the freeze-time preflight found it, and its check after the switch. */
+  bulk_redirect_record?: import('./bulk-redirects').BulkRedirectRecordState & { count: number; dns_mode: 'automatic' | 'external'; verified_at?: string; issue?: Awaited<ReturnType<typeof import('./bulk-redirects').bulkRedirectCutoverIssue>> }; verification_retry?: { request_id: string; requested_at: string; failure: any; candidate?: boolean; candidate_requeued?: boolean }; coordinator_retries?: number; observation_started_at?: string; git_publication?: GitPublication; publication_intent?: 'domain_prepare'; domain_revision?: string; engine_update?: EngineUpdateRecord; source_publication?: GitPublication; clear_authored_noindex?: boolean; transport_compression?: TransportCompressionReport;
   /** When maintenance after go-live first found a previous address unprotected. */
   previous_hosts_waiting_since?: string };
 // These spans measure scheduling RPCs, never time sleeping for a remote build.
@@ -502,6 +503,11 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       const pages = pagesDomainIssue(job.pages_domain)!;
       throw new ConnectionError(`Publication verification stopped after 45 minutes: the Cloudflare Pages custom domain ${pages.host} is still ${pages.status}, not active, so the website host was not marked live. ${pages.remedy}`, 409, 'pages_domain_not_active', { pages_domain: job.pages_domain });
     }
+    // The switched website record never became proxied: the static redirect overflow would silently do nothing.
+    const proxyIssue = job.bulk_redirect_record?.issue;
+    if (!preparingBuild && Number.isFinite(observationStart) && Date.now() - observationStart > 45 * 60_000 && proxyIssue) {
+      throw new ConnectionError(`Publication verification stopped after 45 minutes: ${proxyIssue.message} ${proxyIssue.next_step}`, 409, 'bulk_redirect_record_not_proxied', proxyIssue);
+    }
     if (!preparingBuild && Number.isFinite(observationStart) && Date.now() - observationStart > 45 * 60_000) throw new ConnectionError(job.verification_message ? `Publication verification stopped after 45 minutes. ${job.verification_message.replace('Public verification will retry automatically.', '').trim()} Contact support with deployment ${args.jobId}.` : 'Publication verification did not finish within 45 minutes. Check the Cloudflare build and domain status, then retry.', 409, 'publication_observation_timeout');
     if (buildTask && ['queued', 'running'].includes(buildTask.status)) {
       if (buildTask.lease_until > Date.now()) return await waitForBuild(jobPath, args.orgId, job.git_publication!.build_task_key!);
@@ -728,10 +734,17 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       const usable = engine?.status === 'ready' || (!!engine?.previous && (engine.status === 'preparing' || engine.status === 'qualifying'));
       frozen.bulk_redirects_enabled = usable;
       freezeShareMediaFallback(frozen);
-      const redirectText = pagesRedirectsFile(frozen.redirects ?? [], frozen.settings, frozen.site, { bulkOverflow: true });
-      if (pagesBulkRedirects(redirectText).length && !usable) throw new ConnectionError('Finish shared build setup in Publishing → Builds before publishing static redirect overflow.', 409, 'bulk_redirect_build_engine_required');
-      if (pagesBulkRedirects(redirectText).length) await measurePublicationStep('redirect_prepare', async () => preflightBulkRedirects(args.orgId, group.id, cfConnection.cloudflare!.account_id, host,
-        await cloudflareClient(args.orgId, fetch, undefined, group.id)));
+      const overflowCount = publicationRedirectOverflow(frozen).length;
+      if (overflowCount && !usable) throw new ConnectionError('Finish shared build setup in Publishing → Builds before publishing static redirect overflow.', 409, 'bulk_redirect_build_engine_required');
+      if (overflowCount) {
+        // A domain preparation's future website host carries no traffic yet: its record stays DNS only on the old
+        // website until the approved switch, which makes it proxied. Every other host must be proxied now.
+        const cutover = args.versionId === 'main' && (preparingDomain || job.publication_intent === 'domain_prepare') && host !== fallbackHost &&
+          host !== activePublicationDomains(savedDomains, site?.publishing_migration?.website_host).desired.website_host;
+        const record = await measurePublicationStep('redirect_prepare', async () => preflightBulkRedirects(args.orgId, group.id, cfConnection.cloudflare!.account_id, host,
+          await cloudflareClient(args.orgId, fetch, undefined, group.id), { cutover }));
+        await store.updateDoc(jobPath, { bulk_redirect_record: { ...record, count: overflowCount, dns_mode: domains.dns_mode } });
+      }
       // Fonts are planned and copied now, so no build engine needs network access, Google or the Fonts library to render them.
       // A domain-only republication keeps the fonts its content was frozen with.
       if (!(job.publication_intent === 'domain_prepare' && frozen.settings?.font_plan)) {
@@ -1273,7 +1286,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       parkedCandidate = matchesDesired;
       return 'ran';
     }
-    if (!publication.bulk_redirects && pagesBulkRedirects(pagesRedirectsFile(frozen.redirects ?? [], frozen.settings, frozen.site, { bulkOverflow: true })).length) {
+    if (!publication.bulk_redirects && publicationRedirectOverflow(frozen).length) {
       throw new ConnectionError('The publication is missing its verified static redirect overflow plan. Retry the full publication.', 409, 'bulk_redirect_plan_missing');
     }
     if (preparingDomain && !publication.traffic_applied && publication.bulk_redirects && !await prepareBulkRedirects({ org: args.orgId, account: publication.account_id,
@@ -1367,6 +1380,17 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       }
     }
     if (await measurePublicationStep('redirect_verify', () => pendingRedirect(jobPath, publication!, redirectPreparations))) return await waitForPublicationCondition(jobPath, (await store.getDoc<GitJob>(jobPath))?.phase ?? 'provider');
+    // A preflight that deferred the proxy requirement to the cutover is enforced once traffic switched: a DNS-only
+    // website record leaves every Bulk Redirect silently inactive, so the host is not marked live like that.
+    const deferredProxy = (await store.getDoc<GitJob>(jobPath))?.bulk_redirect_record;
+    if (bulkRules.length && deferredProxy?.status === 'proxied_at_cutover' && !deferredProxy.verified_at) {
+      const issue = await measurePublicationStep('redirect_verify', () => bulkRedirectCutoverIssue(cloudflare, publication!.account_id, publication!.website_host, deferredProxy.count, dnsMode));
+      if (issue) {
+        await store.updateDoc(jobPath, { phase: BULK_PROXY_PHASE, verification_message: `${issue.message} ${issue.next_step}`, bulk_redirect_record: { ...deferredProxy, issue } });
+        return await waitForPublicationCondition(jobPath, BULK_PROXY_PHASE);
+      }
+      await store.updateDoc(jobPath, { bulk_redirect_record: { ...deferredProxy, issue: null, verified_at: new Date().toISOString() }, ...(deferredProxy.issue ? { verification_message: null } : {}) });
+    }
     const overflow = bulkRules.length ? await measurePublicationStep('redirect_verify', () => inspectBulkRedirects(bulkContext, bulkRules)) : null;
     const redirects = overflow?.status ?? 'verified';
     // Counts of new or changed rules checked and of rules reused from the last verified publication's receipt.
@@ -1441,6 +1465,8 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       ...(error instanceof ConnectionError && Array.isArray(error.details?.missing_extension_markup) ? { missing_extension_markup: error.details.missing_extension_markup } : {}),
       // Every finding that stopped validation, with page, block and field: the message names only the first.
       ...(error instanceof ConnectionError && error.code === 'publication_validation_failed' ? failureValidationIssues(error.details, failedReport) : {}),
+      // What to do, and the facts behind it, for agents that read failure rather than job.error.
+      ...(error instanceof ConnectionError ? connectionErrorGuidance(error) : {}),
       ...(failedJob?.git_publication ? { hosting_group_id: failedJob.git_publication.hosting_group_id ?? 'default', hosting_account_id: failedJob.git_publication.account_id, project: failedJob.git_publication.project } : {}) };
     // An unclassified error reaches the job only as publication_internal_error: log what it was (ECH7F4UqvST8aaG2uMrB).
     const errorCode = (error as { code?: unknown } | null)?.code;
@@ -1454,6 +1480,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       : error instanceof ConnectionError ? error.message : error instanceof ProviderError
       ? `${error.provider} returned HTTP ${error.status}${error.codes.length ? ` (code ${error.codes.join(', ')})` : ''} during ${failure.stage}. ${githubFailureHint(error) || 'Open Publishing to check the connection and retry.'}${providerRequestNote(error)}`
       : `Publishing stopped during ${failure.stage}. Retry the deployment. If it fails again, contact support with deployment ${args.jobId}.`;
+    Object.assign(failure, { message });
     let rollbackMessage = '';
     if (failedJob?.git_publication) {
       const cutover = await readDomainCutover(args.orgId, args.siteId, failedJob.git_publication.publication_id);
@@ -1473,6 +1500,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     const finalMessage = live ? `${withoutUnchangedClaim(message)} ${failedJob!.git_publication!.website_host} already serves this publication, but Typeroll stopped before recording it as live. ${
       VERIFICATION_RETRY_CODES.includes(failure.code ?? '') ? 'Retry verification to finish it.' : 'Publish again to record it.'}`
       : failure.code === 'continuation_budget_exceeded' ? `${message} The website does not serve this publication; publish again.` : message;
+    Object.assign(failure, { message: finalMessage + rollbackMessage });
     await store.updateDoc(jobPath, { status: 'failed', phase: failedJob?.bulk_rollback_required ? 'rollback needs attention' : 'failed', finished_at: new Date().toISOString(),
       error: finalMessage + rollbackMessage, verification_message: failedJob?.verification_message ? finalMessage : null, failure });
     terminal = true;
@@ -1510,6 +1538,8 @@ function providerRequestNote(error: ProviderError): string {
 }
 
 export const MEDIA_NOT_SERVED_PHASE = 'images not served';
+/** After a switch, while Bulk Redirects wait for the website record to be proxied (bulk_redirect_record.issue). */
+export const BULK_PROXY_PHASE = 'waiting for the website record to be proxied';
 /** A finished publication whose previous address is neither redirected nor blocked from indexing. */
 export const PREVIOUS_HOST_UNPROTECTED_PHASE = 'previous address unprotected';
 /** How long maintenance after go-live waits for a previous address to show its 301 or noindex (caches, rule propagation). */

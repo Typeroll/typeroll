@@ -41,7 +41,7 @@ import {
   ContainerError,
   type BlockContainerTarget,
 } from './block-containers';
-import { AUTOMATIC_CONVERSION_REFUSAL } from './html-mode';
+import { AUTOMATIC_CONVERSION_REFUSAL, HTML_MODE_REMOVED, htmlModeRemovedMessage } from './html-mode';
 import { AI_NOT_ENABLED_MESSAGE, getAnthropicForSite } from './ai/organization-ai';
 import { snapshotRevision } from './revisions';
 import { mediaSummaries } from './media/media-list';
@@ -248,7 +248,7 @@ const tools: Anthropic.Tool[] = [
   },
   {
     name: 'create_page',
-    description: 'Create a Page of any content type. Blocks are the default body format. Slug is derived from the title if omitted; a derived slug whose address is taken gets a number (e.g. tack-2) and the result carries a slug_adjusted warning. An explicit slug or path that is already in use is refused (code slug_in_use or path_in_use, with the existing page id and path) — edit that page or choose another slug.',
+    description: 'Create a Page of any content type. Every new page is built with blocks in its content type\'s template; never choose a format. Send the body as blocks, or as body_html (HTML that becomes one Text block). Whole-page HTML is refused (code html_mode_removed). A new core/html block needs approval: { approved_by, reason } on the block. When the template shows the title, an H1 in body_html is removed (warning duplicate_h1). Slug is derived from the title if omitted; a derived slug whose address is taken gets a number (e.g. tack-2) and the result carries a slug_adjusted warning. An explicit slug or path that is already in use is refused (code slug_in_use or path_in_use, with the existing page id and path) — edit that page or choose another slug.',
     input_schema: {
       type: 'object',
       properties: {
@@ -256,10 +256,9 @@ const tools: Anthropic.Tool[] = [
         content_type: { type: 'string' },
         fields: { type: 'object', additionalProperties: true },
         path: { type: 'string' },
-        content_mode: { type: 'string', enum: ['blocks', 'html'] },
         blocks: { type: 'array', items: { type: 'object' } },
+        body_html: { type: 'string', description: 'The body as HTML, without the title. Becomes one Text block inside the template\'s content area. Send blocks or body_html, not both.' },
         slug: { type: 'string' },
-        html_content: { type: 'string' },
         seo_title: { type: 'string' },
         seo_description: { type: 'string' },
         status: { type: 'string', enum: ['draft', 'review', 'unlisted', 'published'] },
@@ -438,12 +437,12 @@ const tools: Anthropic.Tool[] = [
   {
     name: 'set_page_mode',
     description:
-      "Switch a page's content_mode between 'blocks' and 'html'. Snapshots a revision first, so the previous state is restorable from /pages/{id}/revisions. Going html→blocks does not convert or rewrite the body. Blocks→html drops the tree (revision retains it). Do not pass convert; automatic HTML-to-blocks conversion does not write.",
+      "Switch an existing HTML page to blocks. Snapshots a revision first, so the previous state is restorable from /pages/{id}/revisions. It does not convert or rewrite the body: build the content with blocks afterwards. A page cannot be switched to HTML (code html_mode_removed). Do not pass convert; automatic HTML-to-blocks conversion does not write.",
     input_schema: {
       type: 'object',
       properties: {
         page_id: { type: 'string' },
-        to: { type: 'string', enum: ['blocks', 'html'] },
+        to: { type: 'string', enum: ['blocks'] },
       },
       required: ['page_id', 'to'],
     },
@@ -914,9 +913,10 @@ Workflow: make the edits → point the user at the preview link → on approval,
 
 Every page has:
 - title, slug, status (draft | review | unlisted | published)
-- content_mode: "blocks" (default for newly-created pages) or "html"
-- For blocks-mode: \`blocks\` is a Block[] tree edited via add_block / update_block / move_block / remove_block
-- For html-mode: \`html_content\` is the body HTML, edited via update_page_html
+- content_mode: "blocks" for every new page. Pages are built with blocks inside their content type's template; the user never has to name a format. Some existing (imported) pages are "html".
+- For blocks-mode: \`blocks\` is a Block[] tree edited via add_block / update_block / move_block / remove_block. To create a page from written HTML, pass it as \`body_html\` to create_page: it becomes one Text block, and the template shows the title, date and featured image from the page's fields.
+- For existing html-mode pages: \`html_content\` is the body HTML, edited via update_page_html
+- A raw HTML block (core/html) is an exception for specially designed pages: add one only when the user approved it, with \`approval: { approved_by, reason }\` on the block.
 - seo_title, seo_description, og_image, canonical_url, noindex, json_ld
 - template: optional PageTemplate id that wraps the body at render time
 
@@ -1050,7 +1050,7 @@ When you edit an HTML-mode page, you must provide the FULL new HTML body via \`u
 
 ### Switching modes
 
-\`set_page_mode page_id=foo to=blocks\` flips content_mode and does not convert or rewrite the HTML body. It snapshots a revision first. Typeroll never converts HTML into blocks: to move a page to blocks, build its content with blocks.
+\`set_page_mode page_id=foo to=blocks\` flips an existing HTML page to blocks and does not convert or rewrite the HTML body. It snapshots a revision first. Typeroll never converts HTML into blocks: to move a page to blocks, build its content with blocks. No page can be switched to HTML.
 
 ### Templates
 
@@ -1580,7 +1580,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
 
     case 'create_page': {
       // Chat cannot author scriptable page metadata through extra input keys.
-      const inputKeys = ['title', 'slug', 'path', 'content_type', 'fields', 'content_mode', 'html_content', 'blocks', 'seo_title', 'seo_description', 'status'];
+      const inputKeys = ['title', 'slug', 'path', 'content_type', 'fields', 'content_mode', 'html_content', 'body_html', 'blocks', 'seo_title', 'seo_description', 'status'];
       const permitted = Object.fromEntries(inputKeys.filter(key => key in input).map(key => [key, input[key]]));
       try {
         const { page, warnings: created } = await createPage(ctx, permitted, 'agent', 'chat-ai');
@@ -1776,8 +1776,9 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     case 'set_page_mode': {
       const pageId = String(input.page_id ?? '');
       const to = String(input.to ?? '');
-      if (to !== 'blocks' && to !== 'html') {
-        return { result: { error: 'to must be "blocks" or "html"' } };
+      if (to === 'html') return { result: { error: htmlModeRemovedMessage('switch'), code: HTML_MODE_REMOVED } };
+      if (to !== 'blocks') {
+        return { result: { error: 'to must be "blocks"' } };
       }
       const page = await vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, pageId);
       if (!page) return { result: { error: 'Page not found' } };
@@ -1794,13 +1795,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
         createdBy: 'chat',
         note: `Pre-mode-switch: ${page.content_mode} → ${to}`,
       });
-      const update: Partial<Page> = { content_mode: to };
-      if (to === 'blocks') {
-        update.blocks = page.blocks ?? [];
-      } else {
-        update.blocks = [];
-        update.html_content = page.html_content ?? '';
-      }
+      const update: Partial<Page> = { content_mode: 'blocks', blocks: page.blocks ?? [] };
       await vstore.writePage(ctx.orgId, ctx.siteId, ctx.versionId, pageId, update);
       return {
         result: { ok: true, content_mode: to, converted: false },

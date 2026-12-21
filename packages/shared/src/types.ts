@@ -513,6 +513,12 @@ export interface SiteSettings {
   trailing_slash?: 'always' | 'never' | 'ignore';
   /** Additional exact HTTPS iframe hostnames allowed for this site. */
   iframe_allowed_hosts?: string[];
+  /**
+   * False turns the raw HTML block (`core/html`) off for this site's Pages:
+   * new ones are refused (`html_block_disabled`). Existing ones keep
+   * rendering and stay editable. Unset or true allows approved ones.
+   */
+  allow_html_block?: boolean;
   colors: {
     primary: string;
     secondary: string;
@@ -1244,6 +1250,25 @@ export interface Block {
   route_overrides?: { [K in RouteKind]?: RouteOverride };
 
   style_overrides?: StyleOverrides;
+
+  /**
+   * Who approved a raw HTML block (`core/html`) on a Page, and why. A write
+   * that adds a new `core/html` block to a Page must carry it; the server
+   * records when and by which writer it arrived. The renderer ignores it.
+   */
+  approval?: HtmlBlockApproval;
+}
+
+/** The editor's approval of one raw HTML block (Block.approval). */
+export interface HtmlBlockApproval {
+  /** The person who approved the block (name or email). */
+  approved_by: string;
+  /** Why the page needs raw HTML here instead of a native block. */
+  reason: string;
+  /** Set by the server when the block was added. */
+  approved_at?: string;
+  /** The writer that added the block (portal user or API key), set by the server. */
+  recorded_by?: string;
 }
 
 /** One route's settings for a block (Block.route_overrides). */

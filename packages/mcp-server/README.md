@@ -137,7 +137,7 @@ log.
    The agent can call `get_site`, `get_site_capabilities`, `list_pages`,
    `list_partials`, `list_content_types`, and `list_block_types` in sequence and
    report back. The capabilities + block palette are mandatory before it
-   chooses HTML mode or reports a missing site-building feature.
+   reaches for a raw HTML block or reports a missing site-building feature.
 
 ## Environment variables (stdio)
 
@@ -247,7 +247,8 @@ the full reference + concrete operation recipes.
   Organization key only.
 - **Pages** — list, read, batch-read, create, update (PATCH), replace
   (PUT), batch-update, delete, clone, get-preview, `set_page_mode`
-  (flip between blocks/html; HTML is never converted into blocks).
+  (switches an existing HTML page to blocks; HTML is never converted into
+  blocks). New pages are always built with blocks (`blocks` or `body_html`).
 - **Blocks (instances)** — `get_page_blocks`, `add_block`,
   `update_block`, `move_block`, `remove_block`, `duplicate_block`,
   `set_block_responsive`. All take a `target` (page, partial, page
@@ -307,8 +308,8 @@ the full reference + concrete operation recipes.
 - **Redirects** — list, create, update, bulk upsert (`upsert_redirects`), delete.
   Plus automatic 301 on slug change.
 - **Forms** — list, read, create, update, delete, list submissions.
-  Place forms with `core/form` blocks or an HTML-mode `<x-form id="…" />`
-  reference; preview/build expands both server-side to the same complete,
+  Place forms with `core/form` blocks (existing HTML pages use an
+  `<x-form id="…" />` reference); preview/build expands both server-side to the same complete,
   signed form shell. With an admin key, `read_form` returns the form's email
   notifications and allowlisted, signed webhooks (`actions`, secrets masked)
   and `create_form`/`update_form` set them, as the portal's Forms editor does.

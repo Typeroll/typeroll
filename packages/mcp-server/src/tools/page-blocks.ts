@@ -5,7 +5,7 @@
 // not convert HTML into blocks; block pages are built with blocks.
 
 import { z } from 'zod';
-import { ok, withErrorBoundary, versionParam, type ToolDef } from './helpers.js';
+import { ok, withErrorBoundary, versionParam, COMMIT_WHEN_ASKED, type ToolDef } from './helpers.js';
 
 /**
  * Per-route settings (Block.route_overrides). Strict, so a misspelled route
@@ -43,6 +43,10 @@ const blockSchema = z.object({
     html_id: z.string().optional().describe(HTML_ID_DESCRIPTION),
   }).optional(),
   route_overrides: routeOverridesSchema.optional(),
+  approval: z.object({
+    approved_by: z.string().max(200).describe('Who approved the raw HTML block (name or email).'),
+    reason: z.string().max(1000).describe('Why this page needs raw HTML instead of a native block.'),
+  }).optional().describe('Required on a new core/html block on a Page: the editor\'s approval. A raw HTML block is an exception for specially designed pages; without it the write is refused (html_block_requires_approval). The server records when and by whom it was added.'),
 }).passthrough();
 
 /**
@@ -78,7 +82,7 @@ function writeQuery(version: string | undefined, response: 'summary' | 'tree' | 
 const PART_STYLES =
   ' `data.part_styles` ({ "<part>": "<style id>" }) gives named parts of the block a style on this block only, replacing a site-wide part style; read_block_type lists the type\'s `parts` and their targets (parts with a style_field, such as core/heading eyebrow → eyebrow_style_id, use that field instead). The map is replaced whole on update; null removes it. A part the block cannot style is 400 `unknown_field` at data.part_styles.<part> with suggestions; a value that is not a style id is `field_type_mismatch`; a style the site lacks (`unknown_style`) or of the wrong kind (`style_target_mismatch`) is refused with the styles that fit, as is text that fails both APCA and WCAG 2 AA on the part\'s background (`part_style_contrast`; an APCA-only miss is a warning). Below render version 37 part styles of template/page_breadcrumbs, page_author, site_logo and page_featured_image match nothing; such a choice is saved with a `part_style_needs_render_version` warning.';
 
-const COMPACT_ANSWER = ' Answers with the changed block, `parent_id`, `slot_index`, `position` and `has_unsaved_changes` (the working copy differs from the saved content); pass `response: "tree"` for the whole tree, or call get_page_blocks.';
+const COMPACT_ANSWER = ' Answers with the changed block, `parent_id`, `slot_index`, `position` and `has_unsaved_changes` (the working copy differs from the saved content); pass `response: "tree"` for the whole tree, or call get_page_blocks.' + COMMIT_WHEN_ASKED;
 
 
 /**
@@ -116,7 +120,7 @@ export const pageBlockTools: ToolDef[] = [
   {
     name: 'add_block',
     description:
-      'Insert a block into a container (page, partial, or page template). BUFFER MODEL: block mutations on pages/partials edit the unsaved DRAFT — commit_working_copy is the explicit save. With no parent_id, inserts at the top level of the container. Otherwise inserts as a child (or into a slot for slot-containers). Position defaults to "end". Slot containers (core/columns, core/tabs — container: "slots"): slot_index picks the slot (0-based; defaults to 0) and works even if the parent instance has no slots array yet; a freshly added slot container gets its slots initialised to the type\'s arity. You can also pass the whole subtree inline via block.slots: [[...],[...]]. Pass `target: { kind: "partial", id: "header" }` to drop a block into the header on every page, etc. `page_id` is the legacy shorthand. A `data` key that no field of the block\'s type declares (read_block_type) is rejected with 400 `unknown_field`, for the block and every child; nothing is written, and `unknown_fields[].suggestions` says where it belongs (e.g. `item_overrides.<key>` for an item-block field on a repeater or its aliases, or the closest field names). A select value outside the field\'s options is rejected with 400 `invalid_field_value` (`details.invalid_fields[]`: block_id, path, field, value, allowed). For a block with a picture, choose its shape and crop now and store them, per screen size where the field is responsive (aspect_ratio or image_aspect; fit or image_fit: cover crops, contain shows all of it), and mark the picture\'s subject once with update_media focal_point.' + PART_STYLES + ROUTE_OVERRIDES + COMPACT_ANSWER + ' `added_id` is the new block\'s id.',
+      'Insert a block into a container (page, partial, or page template). BUFFER MODEL: block mutations on pages/partials edit the unsaved DRAFT — commit_working_copy is the explicit save. With no parent_id, inserts at the top level of the container. Otherwise inserts as a child (or into a slot for slot-containers). Position defaults to "end". Slot containers (core/columns, core/tabs — container: "slots"): slot_index picks the slot (0-based; defaults to 0) and works even if the parent instance has no slots array yet; a freshly added slot container gets its slots initialised to the type\'s arity. You can also pass the whole subtree inline via block.slots: [[...],[...]]. Pass `target: { kind: "partial", id: "header" }` to drop a block into the header on every page, etc. `page_id` is the legacy shorthand. A `data` key that no field of the block\'s type declares (read_block_type) is rejected with 400 `unknown_field`, for the block and every child; nothing is written, and `unknown_fields[].suggestions` says where it belongs (e.g. `item_overrides.<key>` for an item-block field on a repeater or its aliases, or the closest field names). A select value outside the field\'s options is rejected with 400 `invalid_field_value` (`details.invalid_fields[]`: block_id, path, field, value, allowed). For a block with a picture, choose its shape and crop now and store them, per screen size where the field is responsive (aspect_ratio or image_aspect; fit or image_fit: cover crops, contain shows all of it), and mark the picture\'s subject once with update_media focal_point. A new core/html (raw HTML) block on a Page needs block.approval { approved_by, reason }: 400 html_block_requires_approval without it, html_block_disabled when the site turned the block off (allow_html_block: false), and html_block_not_in_template when the page\'s template does not allow it (its Page content block\'s allow_html_block). Prefer native blocks.' + PART_STYLES + ROUTE_OVERRIDES + COMPACT_ANSWER + ' `added_id` is the new block\'s id.',
     inputSchema: {
       target: targetSchema.optional(),
       page_id: z.string().optional(),
@@ -197,7 +201,7 @@ export const pageBlockTools: ToolDef[] = [
   {
     name: 'remove_block',
     description:
-      'Remove a block and everything inside it from its container. Works for pages, partials, and templates. Answers with `removed_id`, the `parent_id`, `slot_index` and `position` it was removed from and `has_unsaved_changes`; pass `response: "tree"` for the whole remaining tree.',
+      'Remove a block and everything inside it from its container. Works for pages, partials, and templates. Answers with `removed_id`, the `parent_id`, `slot_index` and `position` it was removed from and `has_unsaved_changes`; pass `response: "tree"` for the whole remaining tree.' + COMMIT_WHEN_ASKED,
     inputSchema: {
       target: targetSchema.optional(),
       page_id: z.string().optional(),
@@ -254,10 +258,10 @@ export const pageBlockTools: ToolDef[] = [
   {
     name: 'set_page_mode',
     description:
-      'Safely switch a page\'s content_mode between "blocks" and "html". Always snapshots a revision before the flip so the previous state is restorable. HTML → blocks does not convert or rewrite the body. Blocks → HTML drops the block tree (the revision retains it). Prefer this over `update_page patch={content_mode}` because that bypasses snapshotting. Typeroll does not convert HTML into blocks: after switching to blocks, build the content with blocks.',
+      'Switch an existing (imported) HTML page to blocks. Always snapshots a revision before the flip so the previous state is restorable. It does not convert or rewrite the body: the HTML stays with the page, unused. Typeroll does not convert HTML into blocks: after switching, build the content with blocks or send body_html with update_page. No page can be switched to HTML: to "html" is refused with 400 html_mode_removed.',
     inputSchema: {
       page_id: z.string(),
-      to: z.enum(['blocks', 'html']).describe('Target mode.'),
+      to: z.enum(['blocks']).describe('Target mode: always "blocks".'),
       version: versionParam,
     },
     handler: withErrorBoundary(async (args, { client, siteId }) => {

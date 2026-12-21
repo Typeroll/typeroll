@@ -10,7 +10,7 @@ const routeKinds = new Set(PUBLICATION_ROUTE_KINDS);
  */
 export const PUBLICATION_BLOCK_FIELDS = Object.freeze({
   projected: Object.freeze(['id', 'type', 'data', 'children', 'slots', 'hidden_on', 'responsive', 'route_overrides', 'style_overrides']),
-  editorial: Object.freeze(['name']),
+  editorial: Object.freeze(['name', 'approval']),
 });
 
 function object(value) {

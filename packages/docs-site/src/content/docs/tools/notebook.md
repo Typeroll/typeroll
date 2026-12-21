@@ -165,6 +165,9 @@ the sensitive fields your role may not read in `hidden_fields`.
 Not new, but extended: after `select_site`, it returns the Site's agent
 instructions and editorial constraints together with the active rules, the
 `voice` document and an index of the notebook with sizes and last changes.
+`page_building` is the platform's short rule for Page bodies: blocks in the
+content type's template, `body_html` for plain HTML, no whole-page HTML for new
+pages, and whether this site allows approved raw HTML blocks.
 
 ## Over REST
 

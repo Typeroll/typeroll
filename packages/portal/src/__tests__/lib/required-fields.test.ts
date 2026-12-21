@@ -90,7 +90,7 @@ describe('page writes through the API', () => {
     const id = created.page.id;
     expect(codes(await patch(id, { excerpt: 'A' }))).toContain('required_fields_empty');
     expect(codes(await commit(id))).toContain('required_fields_empty');
-    expect(codes(await batch(id, { fields: { category: 'Herr' } }, false))).toEqual(['recommended_fields_empty']);
+    expect(codes(await batch(id, { fields: { category: 'Herr' } }, false))).toEqual(['recommended_fields_empty', 'working_copy_unsaved']);
     expect(codes(await commit(id))).toEqual(['recommended_fields_empty']);
     expect(codes(await patch(id, { fields: { byline: 'Red.' }, save: true }))).toEqual([]);
   });

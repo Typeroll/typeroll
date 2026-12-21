@@ -395,15 +395,27 @@ The full playbook ships with this server — use it:
    unsaved per-doc DRAFT — deploys and plain
    previews see saved content only. Iterate freely, view your drafts with
    include_working_copy on the preview tools, then SAVE explicitly:
-   commit_working_copy (or save:true on the write call) when the user
-   approves. Status changes and structural ops apply immediately, including
-   Content type and Page template definitions and change_page_content_type.
+   commit_working_copy (or save:true on the write call). When an editor asks
+   you to make a change, that request is the approval: save it in the same
+   turn and tell them it is saved but not published (publishing is a
+   separate, authorized deploy). A write that leaves an unsaved draft answers
+   with the warning working_copy_unsaved; never end a turn with it unresolved
+   unless the editor asked for a draft to review. Status changes and
+   structural ops apply immediately, including Content type and Page template
+   definitions and change_page_content_type. A create that leaves only a
+   title answers page_looks_empty: finish the page or delete_page it.
 4. Branch first for anything larger than a small edit: create_branch, pass
    version=<id> on every subsequent call, merge_branch once approved. Nothing
    touches the live site until then.
-5. Pages default to block mode. Build with add_block/update_block; make layouts
-   responsive per breakpoint with set_block_responsive (grid columns, icon-box
-   layout, … take { mobile, tablet, laptop, desktop, wide } values).
+5. Pages are built with blocks inside their content type's template; editors
+   never have to name a format. Send a body as blocks or as body_html (one Text
+   block); the template shows the title, date and featured image from the
+   page's fields. Whole-page HTML is not available for new pages
+   (html_mode_removed). A raw core/html block needs the editor's approval on
+   the block: approval { approved_by, reason }. Build with add_block/update_block;
+   make layouts responsive per breakpoint with set_block_responsive (grid
+   columns, icon-box layout, … take { mobile, tablet, laptop, desktop, wide }
+   values).
 6. Appearance lives in named styles: list_styles before styling, reuse a
    style through a block's style_id, and create_style for any look that could
    recur. Use one-off block values only for something clearly unique, never

@@ -7,6 +7,8 @@ adapts them to the specific job.
 
 **The buffer model:** every content write is an unsaved per-doc draft until
 explicitly saved (`commit_working_copy` or `save: true` on the write call).
+When an editor asks for a change, save it and say it is saved but not
+published; an unsaved write answers with the warning `working_copy_unsaved`.
 Deploys ship saved content only — recipes that end in `trigger_deploy` must
 save first.
 

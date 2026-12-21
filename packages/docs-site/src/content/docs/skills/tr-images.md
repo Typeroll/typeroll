@@ -214,13 +214,17 @@ run vision on your behalf — your model does, your usage.
 
 ### 5. Embed in a page
 
-Read the target Page. In block mode, prefer a native Image, Hero or Gallery
-block and set its image field to the verified `cdn_url`. Do not switch a block
-Page to HTML mode to add an image. Typeroll chooses responsive formats, widths
+Read the target Page. For the page's main picture (an article's or news
+item's featured image), set the field the template's Page featured image block
+reads (default `og_image`, or the type's image field) — not an image in the
+body; warning `featured_image_not_rendered` means the template will not show
+it. In the body, prefer a native Image, Hero or Gallery block and set its image
+field to the verified `cdn_url`. Typeroll chooses responsive formats, widths
 and loading priority after the whole Page is composed; ordinary images need
 no hand-authored `srcset`, `sizes` or `fetchpriority`.
 
-For a Page already in HTML mode, insert the image in its body:
+For an existing (imported) Page still in HTML mode, insert the image in its
+body:
 
 ```html
 <img
@@ -230,9 +234,8 @@ For a Page already in HTML mode, insert the image in its body:
 />
 ```
 
-Then `update_page` with the new HTML. Or, if you're generating a hero
-for a brand-new page, include the `<img>` directly in `create_page`'s
-`html_content`.
+Then `update_page` with the new `html_content`. A brand-new page is never
+an HTML page: send its picture in the featured image field or an Image block.
 
 ## Pitfalls
 

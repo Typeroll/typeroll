@@ -274,7 +274,7 @@ describe('create_page slug validation (regression — docs/page-slug-audit.md)',
     const { ctx, runTool } = await setup();
     const out = await runTool(
       'create_page',
-      { title: 'My Post', slug: 'blog/my-post', html_content: '<p>hi</p>' },
+      { title: 'My Post', slug: 'blog/my-post', body_html: '<p>hi</p>' },
       ctx,
     );
     // runTool returns { result: ... } where result is the tool's own
@@ -297,7 +297,7 @@ describe('create_page slug validation (regression — docs/page-slug-audit.md)',
     const { ctx, runTool } = await setup();
     const out = await runTool(
       'create_page',
-      { title: 'About', slug: '/about/', html_content: '<p>hi</p>' },
+      { title: 'About', slug: '/about/', body_html: '<p>hi</p>' },
       ctx,
     );
     // Leading/trailing slashes get normalised away, only internal slashes

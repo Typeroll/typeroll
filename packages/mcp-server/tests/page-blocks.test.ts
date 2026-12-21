@@ -123,3 +123,20 @@ describe('block write tools', () => {
     expect(JSON.parse(calls[2]!.body!)).not.toHaveProperty('route_overrides');
   });
 });
+
+describe('page bodies are blocks (html_mode_removed)', () => {
+  it('set_page_mode only switches to blocks', () => {
+    const schema = z.object(tool('set_page_mode').inputSchema as z.ZodRawShape);
+    expect(schema.safeParse({ page_id: 'home', to: 'blocks' }).success).toBe(true);
+    expect(schema.safeParse({ page_id: 'home', to: 'html' }).success).toBe(false);
+  });
+
+  it('add_block passes an HTML block approval through to the API', async () => {
+    const { deps, calls } = setup();
+    const approval = { approved_by: 'Anna', reason: 'Map embed the editor asked for' };
+    await tool('add_block').handler({ page_id: 'home', block: { type: 'core/html', data: { html: '<p>x</p>' }, approval } } as never, deps);
+    expect(JSON.parse(calls[0].body!).block.approval).toEqual(approval);
+    const schema = z.object(tool('add_block').inputSchema as z.ZodRawShape);
+    expect(schema.safeParse({ page_id: 'home', block: { type: 'core/html', approval } }).success).toBe(true);
+  });
+});

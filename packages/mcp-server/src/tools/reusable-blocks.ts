@@ -3,7 +3,7 @@
 // partials; see partials.ts for list/read/update/delete.
 
 import { z } from 'zod';
-import { ok, withErrorBoundary, versionParam, type ToolDef } from './helpers.js';
+import { ok, withErrorBoundary, versionParam, COMMIT_WHEN_ASKED, type ToolDef } from './helpers.js';
 
 function v(version?: string): Record<string, string | undefined> | undefined {
   return version ? { version } : undefined;
@@ -13,7 +13,7 @@ export const reusableBlockTools: ToolDef[] = [
   {
     name: 'make_block_global',
     description:
-      'Turn a block on a page (with everything inside it) into a global block and put a reference in its place. Other pages then add the same block with add_block type "core/global_block" data { global_block_id }. Editing the global block (update_partial / update_block with target { kind: "partial", id }) changes every page that uses it. Use for content that must stay identical everywhere, such as a shared call to action. Writes the page draft.',
+      'Turn a block on a page (with everything inside it) into a global block and put a reference in its place. Other pages then add the same block with add_block type "core/global_block" data { global_block_id }. Editing the global block (update_partial / update_block with target { kind: "partial", id }) changes every page that uses it. Use for content that must stay identical everywhere, such as a shared call to action. Writes the page draft.' + COMMIT_WHEN_ASKED,
     inputSchema: {
       page_id: z.string(),
       block_id: z.string(),
@@ -29,7 +29,7 @@ export const reusableBlockTools: ToolDef[] = [
   {
     name: 'detach_global_block',
     description:
-      'Replace a core/global_block reference on a page with an editable copy of the global block\'s blocks. Copies the global block\'s unsaved draft on this version when it has one (what the editors show), otherwise the saved global block; `copied_from` says which. Later edits to the global block no longer reach this page. Writes the page draft.',
+      'Replace a core/global_block reference on a page with an editable copy of the global block\'s blocks. Copies the global block\'s unsaved draft on this version when it has one (what the editors show), otherwise the saved global block; `copied_from` says which. Later edits to the global block no longer reach this page. Writes the page draft.' + COMMIT_WHEN_ASKED,
     inputSchema: {
       page_id: z.string(),
       block_id: z.string().describe('The id of the core/global_block reference block.'),
@@ -89,7 +89,7 @@ export const reusableBlockTools: ToolDef[] = [
   {
     name: 'insert_block_template',
     description:
-      'Insert a copy of a block template into a page (new block ids), at the top level or inside parent_id (slot_index for column slots), at `position` (default: end). Returns added_ids. Writes the page draft.',
+      'Insert a copy of a block template into a page (new block ids), at the top level or inside parent_id (slot_index for column slots), at `position` (default: end). Returns added_ids. Writes the page draft.' + COMMIT_WHEN_ASKED,
     inputSchema: {
       page_id: z.string(),
       template_id: z.string(),

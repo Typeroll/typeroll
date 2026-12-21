@@ -17,7 +17,12 @@ export type WrittenValidationIssue = Omit<WrittenLinkIssue, 'code'> & { code: Wr
  * the page until it is fixed. At most 100 are listed; `validation_issues_total`
  * appears when there are more. Nothing when the written content passes.
  */
-export function writtenValidationIssues(page: { id: string; title?: string | null; path?: string | null }, written: { html_content?: unknown; blocks?: unknown; fields?: unknown }): { validation_issues?: WrittenValidationIssue[]; validation_issues_total?: number } {
+export function writtenValidationIssues(page: { id: string; title?: string | null; path?: string | null }, supplied: { html_content?: unknown; blocks?: unknown; fields?: unknown; body_html?: unknown }): { validation_issues?: WrittenValidationIssue[]; validation_issues_total?: number } {
+  // body_html is stored as one Text block with id "body" (page-body-policy.ts).
+  const { body_html: bodyHtml, ...rest } = supplied;
+  const written = typeof bodyHtml === 'string' && !Array.isArray(rest.blocks)
+    ? { ...rest, blocks: [{ id: 'body', type: 'core/prose', data: { html: bodyHtml } }] }
+    : rest;
   const content = dryRunValidationIssues([{ id: page.id, path: page.path ?? page.id,
     ...(typeof written.html_content === 'string' ? { html_content: written.html_content } : {}),
     ...(Array.isArray(written.blocks) ? { blocks: written.blocks } : {}),

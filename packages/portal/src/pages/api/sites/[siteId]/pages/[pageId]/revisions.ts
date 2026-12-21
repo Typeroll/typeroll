@@ -7,6 +7,7 @@ import { contentLimitRefusal, contentTypeAllowed } from '../../../../../../lib/c
 import { structureLockRefusal } from '../../../../../../lib/structure-lock';
 import { pageContentType } from '../../../../../../lib/page-fields';
 import { requiredFieldsRefusal } from '../../../../../../lib/required-fields';
+import { BLOCKS_INSTEAD, HTML_MODE_REMOVED } from '../../../../../../lib/html-mode';
 
 export const GET: APIRoute = async ({ cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -52,6 +53,12 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   const current = await vstore.page(owner_org_id, site.id, versionId, pageId);
   // Restoring an older version may bring back other blocks: a structural change on a locked site.
   const restoredDoc = rev.doc as Partial<Page>;
+  // A blocks page does not go back to HTML mode, also not through its history.
+  const restoredMode = restoredDoc.content_mode
+    ?? (Array.isArray(restoredDoc.blocks) ? 'blocks' : typeof restoredDoc.html_content === 'string' ? 'html' : undefined);
+  if (current?.content_mode === 'blocks' && restoredMode === 'html') {
+    return json({ error: `This revision was saved in HTML mode, and a page cannot be switched back to HTML. ${BLOCKS_INSTEAD} Copy what you need from the revision into blocks.`, code: HTML_MODE_REMOVED }, 409);
+  }
   const limit = guard.value.content_types;
   if (limit && !contentTypeAllowed(limit, restoredDoc.content_type)) return json(contentLimitRefusal(limit), 403);
   const locked = await structureLockRefusal({ orgId: owner_org_id, siteId: site.id, versionId, canDesign: guard.value.design },

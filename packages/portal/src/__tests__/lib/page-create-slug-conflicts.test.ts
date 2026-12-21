@@ -57,16 +57,19 @@ interface CreateBody {
 
 describe('create_page slug conflicts', () => {
   it('keeps automatic image priority out of a saved body until its page template is composed', async () => {
-    const response = await create({ title: 'Image body', content_mode: 'html', html_content: '<h1>Image body</h1><img src="https://media.example/body.jpg">' });
-    expect(response.status).toBe(201);
-    const body = await response.json() as CreateBody;
+    // New pages are blocks; an existing HTML page's body still goes through the image pass on Save.
+    await seedPage('image-body', { title: 'Image body' });
+    const { commitWorkingCopy, mergeWorkingCopy } = await import('../../lib/working-copy');
+    const ctx = { orgId: ORG, siteId: SITE, versionId: MAIN_VERSION_ID };
+    await mergeWorkingCopy(ctx, { kind: 'page', id: 'image-body' }, { html_content: '<h1>Image body</h1><img src="https://media.example/body.jpg">' });
+    await commitWorkingCopy(ctx, { kind: 'page', id: 'image-body' }, 'synthetic');
     const { getStore } = await import('../../lib/datastore');
-    const page = await getStore().getDoc<{ html_content: string }>(paths.page(ORG, SITE, body.page.id, MAIN_VERSION_ID));
+    const page = await getStore().getDoc<{ html_content: string }>(paths.page(ORG, SITE, 'image-body', MAIN_VERSION_ID));
     expect(page?.html_content).toContain('decoding="async"');
     expect(page?.html_content).not.toMatch(/loading="eager"|fetchpriority=/);
   });
   it('creates the requested slug unchanged, without warnings, when it is free', async () => {
-    const response = await create({ title: 'Thanks', slug: 'tack' });
+    const response = await create({ title: 'Thanks', slug: 'tack', body_html: '<p>We will answer soon.</p>' });
     expect(response.status).toBe(201);
     const body = await response.json() as CreateBody;
     expect(body.page).toMatchObject({ id: 'tack', slug: 'tack', url: '/tack' });
@@ -109,7 +112,7 @@ describe('create_page slug conflicts', () => {
 
   it('numbers a title-derived slug and reports the adjustment', async () => {
     await seedPage('tack', { title: 'Tack' });
-    const response = await create({ title: 'Tack' });
+    const response = await create({ title: 'Tack', body_html: '<p>We will answer soon.</p>' });
     expect(response.status).toBe(201);
     const body = await response.json() as CreateBody;
     expect(body.page).toMatchObject({ id: 'tack-2', slug: 'tack-2', url: '/tack-2' });
@@ -120,8 +123,8 @@ describe('create_page slug conflicts', () => {
   });
 
   it('asks whether a series of pages should be structured content', async () => {
-    for (const name of ['one', 'two']) expect((await (await create({ title: name, slug: name, path: `/events/${name}` })).json() as CreateBody).warnings).toBeUndefined();
-    const third = await create({ title: 'three', slug: 'three', path: '/events/three', date_published: '2021-02-03' });
+    for (const name of ['one', 'two']) expect((await (await create({ title: name, slug: name, path: `/events/${name}`, body_html: `<p>Event ${name}</p>` })).json() as CreateBody).warnings).toBeUndefined();
+    const third = await create({ title: 'three', slug: 'three', path: '/events/three', date_published: '2021-02-03', body_html: '<p>Event three</p>' });
     expect(third.status).toBe(201);
     expect((await third.json() as CreateBody).warnings).toEqual([expect.objectContaining({ code: 'repeated_page_without_type' })]);
   });
@@ -129,7 +132,7 @@ describe('create_page slug conflicts', () => {
   it('keeps an explicit slug when only an unrelated page holds the derived id', async () => {
     // The page stored as "tack" moved to /thanks, so /tack itself is free.
     await seedPage('tack', { title: 'Thanks', slug: 'thanks' });
-    const response = await create({ title: 'Tack', slug: 'tack' });
+    const response = await create({ title: 'Tack', slug: 'tack', body_html: '<p>We will answer soon.</p>' });
     expect(response.status).toBe(201);
     const body = await response.json() as CreateBody;
     expect(body.page).toMatchObject({ slug: 'tack', url: '/tack', id: 'tack-2' });

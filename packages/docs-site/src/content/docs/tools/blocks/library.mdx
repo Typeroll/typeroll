@@ -66,7 +66,7 @@ versions render their cards as before.
     [FAQ from accordions](../../../technical/seo-and-indexing/#faq-from-accordions).
 - `core/share_buttons` — see [Share buttons](#share-buttons) below
 - `core/search` — see [Site search](#site-search) below
-- `core/html` — the raw-HTML escape hatch for one-offs no block covers. Output is sanitised the same way HTML-mode pages are, so it isn't a script vector.
+- `core/html` — raw HTML, an exception for very specially designed pages. Output is sanitised, so it isn't a script vector. A new one on a Page needs the editor's approval on the block (`approval: { approved_by, reason }`), a site that allows it (`allow_html_block`) and, on a templated Page, a Page content block that allows it. See [Raw HTML blocks](../../pages/#page-bodies-blocks-in-the-template).
 
 ### Video, hero video and ratings (render version 7)
 
@@ -345,8 +345,10 @@ order** setting controls this order independently of the desktop layout.
 A Page template that provides an H1 (usually **Page title**)
 owns the Page's main heading. Use H2 for headings in the Page body. The editor's
 Save action and API writes reject a body H1 that duplicates the template title,
-with an explanation of how to fix it. A Page without a template H1 can keep its
-own body H1. HTML-mode Pages also allow only one H1.
+with an explanation of how to fix it. A body sent as `body_html` is fixed
+instead: an H1 repeating the title is removed and other H1s become H2 (warning
+`duplicate_h1`). A Page without a template H1 can keep its own body H1. Existing
+HTML-mode Pages also allow only one H1.
 
 Existing content remains editable: preview and static builds render additional
 body H1 headings as H2, preserving their text and anchors. A known template H1

@@ -58,7 +58,10 @@ unreviewed content removal or domain cutover. Protect existing target edits.
    in static output. Do not store a whole page as an opaque HTML field.
 3. Raw HTML is a last resort for a small, exceptional fragment. Record the exact
    block/Page, why neither standard nor custom types fit, editing limitations and
-   verification. Keep the surrounding page block-based whenever possible.
+   verification. Keep the surrounding page block-based whenever possible. A new
+   `core/html` block needs the editor's approval on the block
+   (`approval: { approved_by, reason }`), a site that allows it, and a template
+   whose Page content block allows it.
 
 A justified HTML exception is a unique art-directed hero: layered imagery,
 animation and text placed precisely over a background at different breakpoints.
@@ -78,8 +81,9 @@ still needs a platform fix, not a disguised HTML/CSS workaround.
 
 ## Import is not block reconstruction
 
-The managed WordPress importer deterministically stores cleaned HTML and shared
-references, without AI rewriting. That is a source-preserving intermediate step.
+The managed WordPress importer deterministically stores cleaned HTML (as HTML
+pages) and shared references, without AI rewriting. That is a source-preserving
+intermediate step; new pages cannot be HTML pages.
 The external agent rebuilds it into reviewed blocks/templates for all four combinations;
 `set_page_mode` does not perform conversion. Keep the complete source, map every
 in-scope content element, and do not silently truncate long pages. When text_intent is preserve retain wording; when it is renew track approved

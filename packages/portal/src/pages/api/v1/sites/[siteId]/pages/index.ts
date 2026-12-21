@@ -18,6 +18,7 @@ import { writtenValidationIssues } from '../../../../../../lib/written-validatio
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
 import { vstore } from '../../../../../../lib/version-store';
 import { createPage } from '../../../../../../lib/page-create';
+import { pageLooksEmptyWarnings } from '../../../../../../lib/page-body-policy';
 import { apiWriteAuthority } from '../../../../../../lib/field-authority';
 import { pageAddress, pageContentType } from '../../../../../../lib/page-fields';
 import { listWorkingCopies, WorkingCopyError } from '../../../../../../lib/working-copy';
@@ -161,7 +162,7 @@ export const POST: APIRoute = async ({ request, params }) => {
     const result = await createPage(ctx, input, body.write_mode === 'import' ? 'import' : authority.actor, `api-key:${ctx.keyPrefix}`);
     // Malformed links are stored as written and reported; an error-severity one will refuse publication until fixed.
     const written = writtenValidationIssues(result.page, input);
-    const warnings = [...result.warnings ?? [], ...await pageEmptyFieldsWarnings(ctx, result.page)];
+    const warnings = [...result.warnings ?? [], ...await pageEmptyFieldsWarnings(ctx, result.page), ...await pageLooksEmptyWarnings(ctx, result.page)];
     return apiResponse(ctx, { ...result, ...(warnings.length ? { warnings } : {}), page: { ...projectPage(result.page, true), url: await pageAddress(ctx, result.page) }, ...written }, 201, body);
   } catch (error) {
     if (error instanceof WorkingCopyError) return apiError(error.message, error.status, ctx, error);

@@ -1,7 +1,7 @@
 // Partials (global blocks) tools.
 
 import { z } from 'zod';
-import { ok, withErrorBoundary, versionParam, type ToolDef } from './helpers.js';
+import { ok, withErrorBoundary, versionParam, SAVE_PARAM_DESCRIPTION, SAVE_WHEN_ASKED, type ToolDef } from './helpers.js';
 
 function v(version?: string): Record<string, string | undefined> | undefined {
   return version ? { version } : undefined;
@@ -43,7 +43,7 @@ export const partialTools: ToolDef[] = [
   {
     name: 'update_partial',
     description:
-      'Shallow-merge update on a global block. Use partial_id "header" or "footer" for the auto-injected layout blocks, or a kebab-case id for a free block. HTML is sanitized server-side. This tool does not accept content_mode; switch it with set_partial_mode. BUFFER MODEL: content lands in the partial\'s unsaved DRAFT (status applies immediately); pass save:true to commit in the same call, or commit_working_copy later.',
+      'Shallow-merge update on a global block. Use partial_id "header" or "footer" for the auto-injected layout blocks, or a kebab-case id for a free block. HTML is sanitized server-side. This tool does not accept content_mode; switch it with set_partial_mode. BUFFER MODEL: content lands in the partial\'s unsaved DRAFT (status applies immediately); pass save:true to commit in the same call, or commit_working_copy later.' + SAVE_WHEN_ASKED,
     inputSchema: {
       partial_id: z.string(),
       patch: z
@@ -55,7 +55,7 @@ export const partialTools: ToolDef[] = [
           kind: z.enum(['header', 'footer', 'free']).optional(),
         })
         .passthrough(),
-      save: z.boolean().optional().describe('Also SAVE (commit) the draft in the same call.'),
+      save: z.boolean().optional().describe(SAVE_PARAM_DESCRIPTION),
       version: versionParam,
     },
     handler: withErrorBoundary(async (args, { client, siteId }) => {
@@ -93,13 +93,13 @@ export const partialTools: ToolDef[] = [
       'Full replace of a global block (PUT). Pass html_content (and optionally name/status) directly — no wrapper object needed. ' +
       'kind is auto-inferred from partial_id ("header" → header, "footer" → footer, anything else → free). ' +
       'For incremental edits (changing one field without replacing the whole block) use update_partial instead. ' +
-      'BUFFER MODEL: content lands in the partial\'s unsaved DRAFT; pass save:true to commit in the same call.',
+      'BUFFER MODEL: content lands in the partial\'s unsaved DRAFT; pass save:true to commit in the same call.' + SAVE_WHEN_ASKED,
     inputSchema: {
       partial_id: z.string().describe('"header", "footer", or a free-block kebab-id.'),
       html_content: z.string().describe('Full HTML for the block. Replaces any existing content.'),
       name: z.string().optional().describe('Human-readable label shown in the UI.'),
       status: z.enum(['draft', 'published']).optional(),
-      save: z.boolean().optional().describe('Also SAVE (commit) the draft in the same call.'),
+      save: z.boolean().optional().describe(SAVE_PARAM_DESCRIPTION),
       version: versionParam,
     },
     handler: withErrorBoundary(async (args, { client, siteId }) => {

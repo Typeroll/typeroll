@@ -213,7 +213,7 @@ describe('POST /api/v1/sites/{siteId}/pages', () => {
       'POST',
       `http://localhost/api/v1/sites/${SITE}/pages`,
       { siteId: SITE },
-      { headers: bearer(token), body: { title: 'New About', html_content: '<h1>hi</h1>' } },
+      { headers: bearer(token), body: { title: 'New About', body_html: '<p>hi</p>' } },
     );
     expect(res.status).toBe(201);
     const body = await res.json() as { page: { id: string; slug: string; status: string } };
@@ -256,7 +256,7 @@ describe('POST /api/v1/sites/{siteId}/pages', () => {
       'POST',
       `http://localhost/api/v1/sites/${SITE}/pages`,
       { siteId: SITE },
-      { headers: bearer(token), body: { title: 'Sub Path', slug: 'blog/foo', html_content: '<p>hi</p>' } },
+      { headers: bearer(token), body: { title: 'Sub Path', slug: 'blog/foo', body_html: '<p>hi</p>' } },
     );
     expect(res.status).toBe(400);
     const body = await res.json() as { error: string };
@@ -281,7 +281,7 @@ describe('POST /api/v1/sites/{siteId}/pages', () => {
       'POST',
       `http://localhost/api/v1/sites/${SITE}/pages`,
       { siteId: SITE },
-      { headers: bearer(token), body: { title: 'About', slug: '/about/', html_content: '<p>hi</p>' } },
+      { headers: bearer(token), body: { title: 'About', slug: '/about/', body_html: '<p>hi</p>' } },
     );
     expect(res.status).toBe(201);
     const body = await res.json() as { page: { slug: string } };
@@ -301,7 +301,7 @@ describe('POST /api/v1/sites/{siteId}/pages', () => {
           title: 'Summer offer',
           slug: 'sommar',
           path: '/erbjudanden/sommar',
-          html_content: '<p>Sun!</p>',
+          body_html: '<p>Sun!</p>',
         } },
       );
       expect(res.status).toBe(201);
@@ -412,7 +412,7 @@ describe('POST /api/v1/sites/{siteId}/pages', () => {
     expect(body.page.blocks?.[1]?.type).toBe('core/prose');
   });
 
-  it('opts into html-mode when html_content is provided without an explicit content_mode', async () => {
+  it('refuses html_content on create with html_mode_removed and writes nothing', async () => {
     const { token } = await setup();
     const res = await callRoute(
       import('../../pages/api/v1/sites/[siteId]/pages/index'),
@@ -421,13 +421,15 @@ describe('POST /api/v1/sites/{siteId}/pages', () => {
       { siteId: SITE },
       { headers: bearer(token), body: { title: 'HTML via body', html_content: '<p>hi</p>' } },
     );
-    expect(res.status).toBe(201);
-    const body = await res.json() as { page: { content_mode: string; html_content?: string } };
-    expect(body.page.content_mode).toBe('html');
-    expect(body.page.html_content).toBe('<p>hi</p>');
+    expect(res.status).toBe(400);
+    const body = await res.json() as { code?: string; error: string };
+    expect(body.code).toBe('html_mode_removed');
+    expect(body.error).toContain('body_html');
+    const { vstore } = await import('../../lib/version-store');
+    expect(await vstore.pages(ORG, SITE, MAIN_VERSION_ID)).toHaveLength(0);
   });
 
-  it('opts into html-mode when content_mode="html" is passed explicitly', async () => {
+  it('refuses content_mode="html" on create with html_mode_removed', async () => {
     const { token } = await setup();
     const res = await callRoute(
       import('../../pages/api/v1/sites/[siteId]/pages/index'),
@@ -436,10 +438,25 @@ describe('POST /api/v1/sites/{siteId}/pages', () => {
       { siteId: SITE },
       { headers: bearer(token), body: { title: 'HTML explicit', content_mode: 'html' } },
     );
+    expect(res.status).toBe(400);
+    expect((await res.json() as { code?: string }).code).toBe('html_mode_removed');
+  });
+
+  it('turns body_html into one Text block inside the template content area', async () => {
+    const { token } = await setup();
+    const res = await callRoute(
+      import('../../pages/api/v1/sites/[siteId]/pages/index'),
+      'POST',
+      `http://localhost/api/v1/sites/${SITE}/pages`,
+      { siteId: SITE },
+      { headers: bearer(token), body: { title: 'Body HTML', body_html: '<h2>Intro</h2><p>hi</p>' } },
+    );
     expect(res.status).toBe(201);
-    const body = await res.json() as { page: { content_mode: string; html_content?: string } };
-    expect(body.page.content_mode).toBe('html');
-    expect(body.page.html_content).toContain('<h1>HTML explicit</h1>');
+    const body = await res.json() as { page: { content_mode: string; html_content?: string; blocks: Array<{ type: string; data: Record<string, unknown> }> } };
+    expect(body.page.content_mode).toBe('blocks');
+    expect(body.page.html_content ?? '').toBe('');
+    expect(body.page.blocks.map((b) => b.type)).toEqual(['core/heading', 'core/prose']);
+    expect(body.page.blocks[1].data.html).toBe('<h2>Intro</h2><p>hi</p>');
   });
 
   it('uses blocks-mode when content_mode="blocks" is explicitly passed', async () => {
@@ -457,21 +474,6 @@ describe('POST /api/v1/sites/{siteId}/pages', () => {
     expect(body.page.blocks?.length).toBe(2);
   });
 
-  it('accepts html_content in html-mode create', async () => {
-    const { token } = await setup();
-    const res = await callRoute(
-      import('../../pages/api/v1/sites/[siteId]/pages/index'),
-      'POST',
-      `http://localhost/api/v1/sites/${SITE}/pages`,
-      { siteId: SITE },
-      { headers: bearer(token), body: { title: 'HTML with content', html_content: '<p>hi</p>' } },
-    );
-    expect(res.status).toBe(201);
-    const body = await res.json() as { page: { content_mode: string; html_content: string } };
-    expect(body.page.content_mode).toBe('html');
-    expect(body.page.html_content).toBe('<p>hi</p>');
-  });
-
   it('reports malformed links of an imported page as validation_issues and stores them as written', async () => {
     const { token } = await setup();
     const html = '<p><a href="http:// www.example.com">Partner</a><a href="http://Http://shop.example">Shop</a><a href="/ok/">Ok</a></p>';
@@ -480,14 +482,14 @@ describe('POST /api/v1/sites/{siteId}/pages', () => {
       'POST',
       `http://localhost/api/v1/sites/${SITE}/pages`,
       { siteId: SITE },
-      { headers: bearer(token), body: { title: 'Old news', html_content: html, write_mode: 'import' } },
+      { headers: bearer(token), body: { title: 'Old news', body_html: html, write_mode: 'import' } },
     );
     expect(res.status).toBe(201);
-    const body = await res.json() as { page: { id: string; html_content: string }; validation_issues: Array<Record<string, unknown>> };
-    expect(body.page.html_content).toBe(html);
+    const body = await res.json() as { page: { id: string; blocks: Array<{ id: string; data: { html?: string } }> }; validation_issues: Array<Record<string, unknown>> };
+    expect(body.page.blocks.find((b) => b.id === 'body')?.data.html).toBe(html);
     expect(body.validation_issues).toEqual([
-      expect.objectContaining({ code: 'link_invalid', severity: 'error', href: 'http:// www.example.com', page_id: body.page.id, page_title: 'Old news', block_id: null, field: 'html_content' }),
-      expect.objectContaining({ code: 'link_scheme_doubled', severity: 'warning', href: 'http://Http://shop.example', field: 'html_content' }),
+      expect.objectContaining({ code: 'link_invalid', severity: 'error', href: 'http:// www.example.com', page_id: body.page.id, page_title: 'Old news', block_id: 'body', field: 'html' }),
+      expect.objectContaining({ code: 'link_scheme_doubled', severity: 'warning', href: 'http://Http://shop.example', block_id: 'body', field: 'html' }),
     ]);
   });
 
@@ -552,12 +554,33 @@ describe('GET/PATCH/PUT/DELETE /api/v1/sites/{siteId}/pages/{pageId}', () => {
     expect(patched.page.title).toBe('Home'); // untouched
   });
 
-  it('warns when html_content is sent to a blocks-mode page', async () => {
+  it('refuses new html_content on a blocks-mode page and leaves the page as it was', async () => {
+    const { token } = await setup();
+    await seedPage('home', { title: 'Home', content_mode: 'blocks', blocks: [], html_content: '' });
+    const res = await callRoute(import('../../pages/api/v1/sites/[siteId]/pages/[pageId]'), 'PATCH', `http://localhost/api/v1/sites/${SITE}/pages/home`, { siteId: SITE, pageId: 'home' }, { headers: bearer(token), body: { html_content: '<p>x</p>' } });
+    expect(res.status).toBe(400);
+    expect((await res.json() as { code?: string }).code).toBe('html_mode_removed');
+    const { vstore } = await import('../../lib/version-store');
+    const page = await vstore.page(ORG, SITE, MAIN_VERSION_ID, 'home');
+    expect(page?.html_content ?? '').toBe('');
+  });
+
+  it('turns body_html into a Text block on an existing blocks page', async () => {
     const { token } = await setup();
     await seedPage('home', { title: 'Home', content_mode: 'blocks', blocks: [] });
-    const res = await callRoute(import('../../pages/api/v1/sites/[siteId]/pages/[pageId]'), 'PATCH', `http://localhost/api/v1/sites/${SITE}/pages/home`, { siteId: SITE, pageId: 'home' }, { headers: bearer(token), body: { html_content: '<p>x</p>' } });
+    const res = await callRoute(import('../../pages/api/v1/sites/[siteId]/pages/[pageId]'), 'PATCH', `http://localhost/api/v1/sites/${SITE}/pages/home`, { siteId: SITE, pageId: 'home' }, { headers: bearer(token), body: { body_html: '<p>x</p>' } });
     expect(res.status).toBe(200);
-    expect((await res.json() as { warnings?: unknown[] }).warnings).toContainEqual(expect.objectContaining({ code: 'content_mode_mismatch', content_mode: 'blocks', ignored_field: 'html_content' }));
+    const body = await res.json() as { page: { content_mode: string; blocks: Array<{ type: string; data: { html?: string } }> } };
+    expect(body.page.content_mode).toBe('blocks');
+    expect(body.page.blocks.find((b) => b.type === 'core/prose')?.data.html).toBe('<p>x</p>');
+  });
+
+  it('refuses body_html on an existing HTML page (switch it to blocks first)', async () => {
+    const { token } = await setup();
+    await seedPage('home', { title: 'Home', html_content: '<p>old</p>' });
+    const res = await callRoute(import('../../pages/api/v1/sites/[siteId]/pages/[pageId]'), 'PATCH', `http://localhost/api/v1/sites/${SITE}/pages/home`, { siteId: SITE, pageId: 'home' }, { headers: bearer(token), body: { body_html: '<p>x</p>' } });
+    expect(res.status).toBe(409);
+    expect((await res.json() as { code?: string }).code).toBe('page_in_html_mode');
   });
 
   it('writes and returns sort_order through PATCH alone', async () => {

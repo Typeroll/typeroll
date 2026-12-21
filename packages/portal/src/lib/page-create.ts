@@ -23,6 +23,8 @@ import { mediaSummaries } from './media/media-list';
 import { mediaReferenceIssue } from './media/write-readiness';
 import { resolveContentMedia } from './media/media-field-writes';
 import { siteBlockRegistry } from './block-write-warnings';
+import { HTML_MODE_REMOVED, htmlModeRemovedMessage } from './html-mode';
+import { bodyHtmlBlocks, bodyHtmlInputError, effectiveTemplateBlocks, enforcePageHtmlBlocks, featuredImageWarnings, PageBodyPolicyError, type DuplicateH1Warning, type FeaturedImageNotRenderedWarning } from './page-body-policy';
 
 const CREATE_FIELDS = ['path', 'parent', 'sort_order', 'template', 'kind', 'author', 'language',
   'breadcrumb_label', 'excerpt', 'seo_title', 'seo_description', 'og_title', 'og_description', 'og_image', 'seo_image_alt', 'canonical_url', 'append_seo_suffix', 'footer_spacing',
@@ -47,7 +49,7 @@ export interface CreatePageResult {
   layout_warnings?: FooterSpacingWarning[];
   page: Page;
   retired_redirects: Array<{ from_path: string; to_path: string }>;
-  warnings?: Array<SlugAdjustedWarning | RepeatedPageWarning>;
+  warnings?: Array<SlugAdjustedWarning | RepeatedPageWarning | DuplicateH1Warning | FeaturedImageNotRenderedWarning>;
 }
 
 /**
@@ -90,14 +92,40 @@ function addressInUse(owner: PageRecord, url: string | null, requested: { slug: 
  * numeric suffix, and the result then carries a `slug_adjusted` warning.
  *
  * `copiedFrom` is existing content the page repeats (a duplicated page, a
- * package): values it already held are not refused as new ones.
+ * copied site, a package): values it already held are not refused as new ones.
+ *
+ * Body rule: a new page is always built with blocks in its content type's
+ * template. `content_mode: "html"` and a non-empty `html_content` are refused
+ * (`html_mode_removed`); `body_html` becomes one Text block. Only existing
+ * content copied here (`copiedFrom`, e.g. a site copy) keeps HTML mode, and
+ * its HTML blocks need no new approval.
  */
-export async function createPage(ctx: WcCtx, input: Partial<Page>, actor: WriteActor, actorId: string, copiedFrom?: unknown): Promise<CreatePageResult> {
+export async function createPage(ctx: WcCtx, input: Partial<Page> & { body_html?: unknown }, actor: WriteActor, actorId: string, copiedFrom?: unknown, approver?: string): Promise<CreatePageResult> {
   await refuseLockedStructure(ctx);
   const title = String(input.title ?? '').trim();
   if (!title) throw new WorkingCopyError('title required', 400);
+  if (input.content_mode !== undefined && !['blocks', 'html'].includes(input.content_mode)) throw new WorkingCopyError('Invalid content mode', 400);
+  const copied = copiedFrom !== undefined;
+  if (!copied && (input.content_mode === 'html' || (typeof input.html_content === 'string' && input.html_content.trim()))) {
+    throw new WorkingCopyError(htmlModeRemovedMessage('create'), 400, HTML_MODE_REMOVED, { content_mode: 'blocks', accepted_body_fields: ['blocks', 'body_html'] });
+  }
+  const bodyError = bodyHtmlInputError(input);
+  if (bodyError) throw new WorkingCopyError(bodyError, 400);
   const type = await pageContentType(ctx, input);
   if (!type) throw new WorkingCopyError('Content type not found', 400);
+  const bodyWarnings: DuplicateH1Warning[] = [];
+  if (typeof input.body_html === 'string') {
+    const template = await effectiveTemplateBlocks(ctx, { template: typeof input.template === 'string' ? input.template : undefined, content_type: type.id }, type);
+    const body = bodyHtmlBlocks(input.body_html, { title, templateBlocks: template?.blocks ?? null });
+    bodyWarnings.push(...body.warnings);
+    const { body_html: _body, ...rest } = input;
+    input = { ...rest, blocks: body.blocks };
+  }
+  if (!copied) {
+    // A blocks page never shows html_content; an empty one is just dropped.
+    const { html_content: _html, ...rest } = input;
+    input = rest;
+  }
   if (!contentTypeAllowed(ctx.contentTypes, type.id)) throw new WorkingCopyError(contentLimitMessage(ctx.contentTypes!), 403, CONTENT_LIMIT_CODE, { content_types: [...ctx.contentTypes!] });
   input = routePageExcerpt(type, input as Record<string, unknown>) as Partial<Page>;
   if (input.fields !== undefined) {
@@ -125,8 +153,7 @@ export async function createPage(ctx: WcCtx, input: Partial<Page>, actor: WriteA
   // Existing content that is copied here keeps what it lacked; a new page is complete when it goes live.
   const incomplete = copiedFrom === undefined ? requiredFieldsRefusal(type, { fields, status, publish_at: input.publish_at }, null, { actor }) : null;
   if (incomplete) throw new WorkingCopyError(incomplete.message, 400, incomplete.code, incomplete.details as unknown as Record<string, unknown>);
-  if (input.content_mode !== undefined && !['blocks', 'html'].includes(input.content_mode)) throw new WorkingCopyError('Invalid content mode', 400);
-  const mode = input.content_mode ?? (typeof input.html_content === 'string' ? 'html' : 'blocks');
+  const mode = copied && (input.content_mode === 'html' || (input.content_mode === undefined && typeof input.html_content === 'string')) ? 'html' : 'blocks';
   const slug = input.slug === undefined ? slugify(title) || 'page' : String(input.slug).replace(/^\/+|\/+$/g, '');
   if (slug.includes('/')) throw new WorkingCopyError('Page slugs must be a single path segment without slashes. Use the path field for a nested URL.', 400);
   const page: Page = { id: '', title, slug, content_type: type.id, fields, content_mode: mode, status, date_updated: new Date().toISOString() };
@@ -175,17 +202,27 @@ export async function createPage(ctx: WcCtx, input: Partial<Page>, actor: WriteA
     page.id = baseId;
     for (let n = 2; usedIds.has(page.id); n++) page.id = `${baseId.slice(0, 94)}-${n}`;
   }
-  const warnings: Array<SlugAdjustedWarning | RepeatedPageWarning> = conflict ? [{
+  const warnings: NonNullable<CreatePageResult['warnings']> = conflict ? [{
     code: 'slug_adjusted',
     message: `The slug "${baseSlug}" derived from the title is already in use by page ${conflict.id}, so the page was created as "${page.slug}"${url ? ` at ${url}` : ''}. Pass an explicit slug to be told about a conflict instead.`,
     requested: baseSlug, slug: page.slug, path: url, conflicting_page_id: conflict.id,
   }] : [];
+  warnings.push(...bodyWarnings);
   if (mode === 'blocks') {
     page.blocks = oneQuoteFormat([], ensureBlockIds(input.blocks ?? [
       ...((page.template || type.template) ? [] : [{ id: 'title', type: 'core/heading', data: { text: title, level: 'h1' } }]),
       // An empty Text block: the editor shows its placeholder, the site renders no text.
       { id: 'body', type: 'core/prose', data: { html: '' } },
     ]));
+    // A copy repeats blocks that already exist; a new page's raw HTML blocks need approval.
+    if (!copied) {
+      try {
+        page.blocks = await enforcePageHtmlBlocks(ctx, page, page.blocks, [], { writer: actorId, approver });
+      } catch (error) {
+        if (error instanceof PageBodyPolicyError) throw new WorkingCopyError(error.message, error.status, error.code, error.details);
+        throw error;
+      }
+    }
   } else {
     const settings = await vstore.settings(ctx.orgId, ctx.siteId, ctx.versionId);
     const clean = sanitizeBody(input.html_content ?? `<h1>${escapeHtml(title)}</h1>`, settings?.iframe_allowed_hosts);
@@ -203,6 +240,7 @@ export async function createPage(ctx: WcCtx, input: Partial<Page>, actor: WriteA
     return definition ? contentPagePath(other, definition) : null;
   });
   if (repeated) warnings.push(repeated);
+  warnings.push(...await featuredImageWarnings(ctx, page));
   const layout_warnings = await pageFooterSpacingWarnings(ctx, page, input as Record<string, unknown>, type.template);
   const created = await getStore().createDocIfMissing(paths.page(ctx.orgId, ctx.siteId, page.id, ctx.versionId), { ...page, _provenance: authority.provenance });
   if (!created) throw new WorkingCopyError('A page with this address was just created. Reload and try again.', 409);

@@ -31,6 +31,8 @@ type GuardOk = {
   pageId: string;
   page: import('@typeroll/shared').Page;
   canDesign: boolean;
+  /** The signed-in person: they approve a raw HTML block they add. */
+  approver?: string;
 };
 type GuardErr = { error: Response };
 
@@ -43,7 +45,7 @@ async function guardPage(cookies: any, params: any, locals: any, write = false):
   if (!pageId) return { error: json({ error: 'Missing pageId' }, 400) };
   const page = await vstore.page(owner_org_id, site.id, versionId, pageId);
   if (!page) return { error: json({ error: 'Page not found' }, 404) };
-  return { error: null, orgId: owner_org_id, siteId: site.id, versionId, pageId, page, canDesign: guard.value.design };
+  return { error: null, orgId: owner_org_id, siteId: site.id, versionId, pageId, page, canDesign: guard.value.design, approver: guard.value.session.email ?? guard.value.session.userId ?? undefined };
 }
 
 /**
@@ -52,7 +54,7 @@ async function guardPage(cookies: any, params: any, locals: any, write = false):
  * ships until the deliberate Save (the Publish menu / commit) promotes it.
  */
 async function loadTree(g: GuardOk): Promise<{ tree: Block[]; ctx: WcCtx }> {
-  const ctx: WcCtx = { orgId: g.orgId, siteId: g.siteId, versionId: g.versionId, canDesign: g.canDesign };
+  const ctx: WcCtx = { orgId: g.orgId, siteId: g.siteId, versionId: g.versionId, canDesign: g.canDesign, approver: g.approver };
   const wc = await readWorkingCopy(ctx, { kind: 'page', id: g.pageId });
   return { tree: (wc?.fields?.blocks as Block[] | undefined) ?? g.page.blocks ?? [], ctx };
 }

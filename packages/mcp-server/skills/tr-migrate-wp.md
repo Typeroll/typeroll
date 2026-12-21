@@ -34,10 +34,12 @@ recipe holds what the platform requires either way.
 
 **Managed import:** `start_workflow type="migration" config={ wp_url }` on an
 existing site, or `create_site_and_migrate` (organization key) for a new one; poll
-`get_workflow` and approve its review gate only with the user's consent. It stores
-cleaned HTML. Typeroll does not convert HTML into blocks, and `set_page_mode` never
-rewrites HTML: you rebuild the pages with block tools. Keep the complete source
-before switching modes and never publish the empty page in between.
+`get_workflow` and approve its review gate only with the user's consent. It stages
+the imported pages as HTML pages with cleaned HTML — an intermediate step of the
+import only; pages you create yourself are always blocks. Typeroll does not convert
+HTML into blocks, and `set_page_mode to=blocks` (one way) never rewrites HTML: you
+rebuild the pages with block tools or `body_html`. Keep the complete source before
+switching modes and never publish the empty page in between.
 
 ## Before you import
 

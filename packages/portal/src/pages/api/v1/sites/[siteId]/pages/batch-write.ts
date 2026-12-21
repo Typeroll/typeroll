@@ -26,6 +26,7 @@ import { writtenValidationIssues, type WrittenValidationIssue } from '../../../.
 import { headingAnchorWarnings, pageDraftBody } from '../../../../../../lib/heading-anchor-warnings';
 import { CONTENT_LIMIT_CODE, contentLimitMessage, contentTypeAllowed } from '../../../../../../lib/content-limit';
 import { blockTreeInputError } from '../../../../../../lib/block-tree-input';
+import { featuredImageWarnings, type DuplicateH1Warning, type FeaturedImageNotRenderedWarning } from '../../../../../../lib/page-body-policy';
 
 const BATCH_MAX = 200;
 const WRITE_CONCURRENCY = 4;
@@ -56,6 +57,9 @@ function pickWritable(body: Partial<Page>): Partial<Page> {
   for (const k of WRITABLE) {
     if (body[k] !== undefined) (out as Record<string, unknown>)[k] = body[k];
   }
+  // body_html: the body as HTML, stored as one Text block (lib/page-body-policy.ts).
+  const bodyHtml = (body as Record<string, unknown>).body_html;
+  if (bodyHtml !== undefined) (out as Record<string, unknown>).body_html = bodyHtml;
   if (out.blocks !== undefined) out.blocks = ensureBlockIds(out.blocks);
   return out;
 }
@@ -85,7 +89,7 @@ export const POST: APIRoute = async ({ request, params }) => {
   const ids = body.flatMap(raw => raw && typeof raw === 'object' && typeof raw.page_id === 'string' ? [raw.page_id] : []);
   if (new Set(ids).size !== ids.length) return apiError('Each page_id may occur only once per batch');
 
-  const results = await mapWrites(body, async (raw): Promise<{ page_id: string; ok: boolean; saved?: boolean; staged?: string[]; applied_immediately?: string[]; error?: string; code?: string; details?: Record<string, unknown>; warnings?: Array<BlockTreeWarning | HeadingAnchorChangedWarning | EmptyFieldsWarning>; validation_issues?: WrittenValidationIssue[]; validation_issues_total?: number }> => {
+  const results = await mapWrites(body, async (raw): Promise<{ page_id: string; ok: boolean; saved?: boolean; staged?: string[]; applied_immediately?: string[]; error?: string; code?: string; details?: Record<string, unknown>; warnings?: Array<BlockTreeWarning | HeadingAnchorChangedWarning | EmptyFieldsWarning | DuplicateH1Warning | FeaturedImageNotRenderedWarning>; validation_issues?: WrittenValidationIssue[]; validation_issues_total?: number }> => {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { page_id: '', ok: false, error: 'Each entry must be an object' };
       const item = raw as Item;
       const pageId = typeof item.page_id === 'string' ? item.page_id : '';
@@ -120,20 +124,20 @@ export const POST: APIRoute = async ({ request, params }) => {
         if (Object.keys(patch).length === 0) {
           return { page_id: pageId, ok: false, error: 'no writable fields in patch' };
         }
-        const before = 'blocks' in patch || 'html_content' in patch ? await pageDraftBody(ctx, pageId, existing) : null;
+        const before = 'blocks' in patch || 'html_content' in patch || 'body_html' in patch ? await pageDraftBody(ctx, pageId, existing) : null;
         const result = await applyContentWrite(
           ctx, { kind: 'page', id: pageId }, patch,
           { save: item.save === true, updatedBy: `api-key:${ctx.keyPrefix}`, ...authority, answerSources: item.answer_sources },
         );
         // Per entry, beside its own result: a sweep of 200 pages must say
         // which page carried the inert key, not that one of them did.
-        const warnings: Array<BlockTreeWarning | HeadingAnchorChangedWarning | EmptyFieldsWarning> = rawPatch.blocks === undefined ? [] : await treeWriteWarnings(ctx, rawPatch.blocks, await registry());
+        const warnings: Array<BlockTreeWarning | HeadingAnchorChangedWarning | EmptyFieldsWarning | DuplicateH1Warning | FeaturedImageNotRenderedWarning> = rawPatch.blocks === undefined ? [] : await treeWriteWarnings(ctx, rawPatch.blocks, await registry());
         const fresh = before ? await measureRequestStep('read_page', () => vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, pageId)) : null;
         if (before && fresh) warnings.push(...await headingAnchorWarnings(ctx, existing, before, await pageDraftBody(ctx, pageId, fresh)));
         // A saved entry is read back as saved; a staged one is the saved page with its draft.
         const draft = result.committed ? fresh ?? await vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, pageId)
           : overlayWorkingCopy(existing, await readWorkingCopy(ctx, { kind: 'page', id: pageId }));
-        warnings.push(...await pageEmptyFieldsWarnings(ctx, draft));
+        warnings.push(...result.warnings, ...await pageEmptyFieldsWarnings(ctx, draft), ...await featuredImageWarnings(ctx, draft));
         // Malformed links and linked images without a name in this entry, stored as written (P33: page, block and field).
         const written = writtenValidationIssues(existing, patch);
         return { ...(result.layout_warnings?.length ? { layout_warnings: result.layout_warnings } : {}), page_id: pageId, ok: true, saved: result.committed || (result.staged.length === 0 && result.applied_immediately.length > 0), staged: result.staged, applied_immediately: result.applied_immediately, ...(warnings.length ? { warnings } : {}), ...written };

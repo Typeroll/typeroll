@@ -47,7 +47,7 @@ export function signInPagePath(next: string | null, extra: Record<string, string
  * provider, the same redirect flow as "Continue with <name>" (state, PKCE, nonce), returning to `next`.
  * `signUp` asks the provider for its sign-up page (prompt=create) when OIDC_SIGNIN_SIGNUP is on. A failure
  * returns to the sign-in page
- * with the error (keeping `mode=signup`), which then offers "Try again" instead of starting again.
+ * with the error (keeping `mode=signup`), which then offers "Sign in again" instead of starting again.
  */
 export async function startProviderSignIn(
   auth: PortalAuth,

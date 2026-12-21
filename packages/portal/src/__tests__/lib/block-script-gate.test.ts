@@ -135,8 +135,9 @@ describe('Block instance code via bearer key — accepted like any write', () =>
       { headers: bearer(token), body: { block: { type: 'core/embed', data: { html: '<div></div>', js: 'el.dataset.on = "1";' } } } },
     );
     expect(res.status).toBe(200);
-    const body = await res.json() as { added_id: string; blocks: Array<{ id: string; data: Record<string, unknown> }>; warnings?: string[] };
-    expect(body.warnings).toBeUndefined();
+    const body = await res.json() as { added_id: string; blocks: Array<{ id: string; data: Record<string, unknown> }>; warnings?: Array<{ code: string }> };
+    // No script warning; only that the block is in the unsaved draft.
+    expect(body.warnings?.map(warning => warning.code)).toEqual(['working_copy_unsaved']);
     expect(body.blocks.find((b) => b.id === body.added_id)?.data.js).toBe('el.dataset.on = "1";');
   });
 });

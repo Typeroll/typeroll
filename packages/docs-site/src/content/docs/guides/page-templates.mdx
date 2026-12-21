@@ -74,6 +74,13 @@ it, a template can show metadata but will not show the Page's body. Set its
 **Content spacing** to **Article** for article rhythm. Choose which heading
 levels the table of contents includes; do not maintain a separate list of links.
 
+Every Page built on the template gets its title, date and featured image from
+its own fields, so editors and AI agents fill those fields rather than repeat
+them in the body. The Page content block's **Allow approved HTML blocks in the
+page content** setting (`allow_html_block`, off by default) decides whether a
+Page on this template may add a raw HTML block; even then each new one needs
+the editor's approval.
+
 When the template supplies the H1, start body sections at H2. Use visual size
 controls to adjust appearance without changing the semantic heading level.
 A Page created without a template starts with its own H1 title. When you then

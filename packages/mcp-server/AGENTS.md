@@ -73,15 +73,31 @@ maps to one HTTP endpoint; the actual logic runs in the customer's portal
 ## The data model in 90 seconds
 
 - **Pages.** Title, slug, status (`draft | review | unlisted | published`),
-  body content + SEO fields. Two body shapes selectable per page via
-  `content_mode`:
-  - `blocks` (DEFAULT for new pages) — `blocks: Block[]` tree of typed
-    blocks (heading, prose, section, columns, image, button, plus any
-    user/third-party block types installed on the site). Use the
-    block-mutation tools (`add_block`, `update_block`, `move_block`,
-    `remove_block`) for structural changes.
-  - `html` — body lives in `html_content` as a single HTML string.
-    Useful when you have hand-written markup to drop in directly.
+  body content + SEO fields. Every new Page is built with blocks inside its
+  content type's template; you never choose a format for the editor.
+  - `blocks` (every new page) — `blocks: Block[]` tree of typed blocks
+    (heading, prose, section, columns, image, button, plus any
+    user/third-party block types installed on the site). Send the body as
+    `blocks`, or as `body_html` (HTML without the title, stored as one Text
+    block inside the template's content area). Use the block-mutation tools
+    (`add_block`, `update_block`, `move_block`, `remove_block`) for
+    structural changes.
+  - `html` — only existing (imported) pages. The body lives in
+    `html_content` and the page skips its template. It stays editable and
+    can switch to blocks with `set_page_mode`; nothing switches a page to
+    HTML. `content_mode: "html"` or `html_content` on `create_page` is
+    refused with 400 `html_mode_removed`.
+
+  The template shows title, date, featured image, breadcrumbs and similar
+  parts from the page's own fields: put the title in `title` and the image in
+  the field the template's Page featured image block reads (default
+  `og_image`, or the type's image field), not in the body. When the template
+  already shows the title as H1, an H1 in `body_html` that repeats it is
+  removed and other H1s become H2 (warning `duplicate_h1`); an H1 inside a
+  `blocks` tree is still refused there. Warning `featured_image_not_rendered`
+  means the template will not show the page's image (HTML page, or image in
+  another field). `read_site_instructions` returns this rule as
+  `page_building`.
 
   Every Page has a `content_type` (default `page`) and a `fields` object for
   custom values. Slug is one segment; use an explicit `path` for a nested URL,
@@ -101,9 +117,10 @@ maps to one HTTP endpoint; the actual logic runs in the customer's portal
 - **Partials = global blocks.** Three kinds:
   - `header` — auto-injected at the top of every page.
   - `footer` — auto-injected at the bottom of every page.
-  - `free` — reusable HTML you drop into a page with
+  - `free` — a reusable global block. Blocks pages place it with
+    `core/global_block` (`global_block_id`); existing HTML pages use
     `<x-include name="block-id" />`. Free blocks are how you avoid
-    duplicating HTML across HTML-mode pages.
+    duplicating the same content across pages.
 
   Partials themselves also support `content_mode='blocks'` — pass a
   `blocks: Block[]` tree to `update_partial` and the renderer composes
@@ -397,10 +414,19 @@ maps to one HTTP endpoint; the actual logic runs in the customer's portal
     seams against the next section as a sub-pixel hairline in Chrome). Put the
     divider on the section whose colour should "rise/dip" into the neighbour
     (usually the lower section's `divider_top`).
-  - **`core/html`** is the raw-HTML escape hatch for block-mode pages —
-    one `html` field rendered verbatim (then sanitized like HTML-mode
-    content). Use it for the genuinely unique thing no block covers.
-    Prefer real blocks when one fits.
+  - **`core/html`** is the raw-HTML block — one `html` field rendered
+    verbatim (then sanitized). It is an exception for very specially
+    designed pages; prefer real blocks. On Pages, a write that adds a new
+    one must carry the editor's approval on the block:
+    `{ type: "core/html", data: { html }, approval: { approved_by, reason } }`
+    (missing → 400 `html_block_requires_approval`, `details.block_ids`; the
+    server stamps `approved_at` and `recorded_by`). Ask the editor first.
+    The site setting `allow_html_block: false` refuses new ones
+    (`html_block_disabled`); in a page built on a template the template's
+    Page content block needs `allow_html_block: true`
+    (`html_block_not_in_template`). Existing core/html blocks are never
+    re-checked and keep rendering. Header, footer and global blocks are not
+    affected.
   - **Structured records at scale** (template_capabilities_version ≥ 0.31.0).
     Four things landed together for directory-shaped sites:
     - `page_completeness` — **start an enrichment pass here**, not by
@@ -464,8 +490,8 @@ maps to one HTTP endpoint; the actual logic runs in the customer's portal
     complete, 30-day TTL on abandoned partials). Per-step validation is
     derived from the field blocks (required/pattern/min/max) — no
     separate field list to keep in sync. `update_form` accepts steps,
-    styles (form-scoped CSS), kind and partial_ttl_days. On HTML-mode
-    pages, `<x-form id="…" />` is expanded server-side through the same
+    styles (form-scoped CSS), kind and partial_ttl_days. On existing
+    (imported) HTML pages, `<x-form id="…" />` is expanded server-side through the same
     renderer and supports the same initial state and multi-step runtime.
   - **Extension form bindings** (template_capabilities_version ≥ 0.38.0): a
     trusted native Extension component can declare `form_bindings` and submit
@@ -601,6 +627,15 @@ maps to one HTTP endpoint; the actual logic runs in the customer's portal
        the write call (typical for pre-approved changes and batch sweeps).
        Commit = the editor's Save button: revision snapshot, SEO
        transform, redirect hygiene. Rejected → `discard_working_copy`.
+  **When an editor asks you to make a change, save it.** The request is the
+  approval: pass `save: true` (or call `commit_working_copy` after block
+  edits, which have no save flag) in the same turn, then tell the editor the
+  change is saved but not published; publishing is a separate, authorized
+  deploy. Leave a draft unsaved only when the editor wants to review it
+  first, and say so. Every write that leaves an unsaved draft answers with
+  the warning `working_copy_unsaved` (`target`, what is unsaved, and
+  `save_with: ["save: true", "commit_working_copy"]`); a write that saved
+  never carries it. Saving is never automatic.
   Exceptions that apply immediately (they are publish state / structure,
   not content): `status` fields, create/delete, `set_page_mode`,
   templates, settings, redirects, block-type definitions, media.
@@ -615,11 +650,19 @@ maps to one HTTP endpoint; the actual logic runs in the customer's portal
   `list_partial_revisions`, `read_partial_revision` and
   `restore_partial_revision`. A restore lands in the draft unless you pass
   `save: true`, keeps publication status, and is itself undoable.
-  `content_mode` is not a writable `update_page` or batch patch field. Save
-  the target HTML/block tree first, then call `set_page_mode`; the API rejects
-  direct PATCH attempts and points at the mode endpoint.
+  `content_mode` is not a writable `update_page` or batch patch field. An
+  existing HTML page switches to blocks with `set_page_mode to=blocks`;
+  nothing switches a page to HTML. `body_html` on an HTML page is refused
+  with 409 `page_in_html_mode` (switch first), and a new `html_content` on a
+  blocks page with 400 `html_mode_removed`.
   **Before `trigger_deploy`: commit.** Deploys build saved content only —
   an uncommitted draft silently stays behind.
+  **No title-only pages.** Create a page with its content type and body in
+  one call. A `create_page` that leaves only the title (no body, no
+  template, the plain page content type) answers with the warning
+  `page_looks_empty`: finish the page with `update_page` (`save: true`), or
+  remove it with `delete_page` when it was a wrong first attempt (a news
+  item is created with its `content_type`).
 - **Deploys / the branch `deploy_url` are the STATIC BUILD**, refreshed
   only by `trigger_deploy`. Reach for them when you want the real compiled
   output: publishing, a stakeholder link to the built site, or a faithful
@@ -633,8 +676,8 @@ Don't hardcode assumptions about what's here. Every fact about the site
 goes through the MCP:
 
 **Capability discovery is a required gate for every build, migration and
-redesign.** Before choosing HTML mode, hand-writing a component, or reporting
-that Typeroll lacks a feature, call `get_site_capabilities` and
+redesign.** Before reaching for a `core/html` block, hand-writing a component,
+or reporting that Typeroll lacks a feature, call `get_site_capabilities` and
 `list_block_types` (`full:true` only when you need every template). If a likely
 type appears, call `read_block_type` and inspect its schema. A capability gap is
 valid only after those reads show that neither a core/site block nor a
@@ -734,7 +777,7 @@ read_partial partial_id="header"
 list_pages → batch_read_pages a few existing pages    # learn conventions
 # Propose redesign locally; ask user to confirm.
 create_branch name="Home redesign"                    # ID is, say, "home-redesign"
-update_page page_id=home patch={ html_content: "…" } version=home-redesign
+update_page page_id=home patch={ blocks: [ … ] } version=home-redesign
 get_preview_link page_id=home version=home-redesign  # DB-live URL — mint once, reuse while iterating (no deploy); 24h TTL by default
 # Iterate (reload the same link after each edit). When approved:
 merge_branch version_id=home-redesign
@@ -749,12 +792,14 @@ returns it as `deploy_url`.
 
 ### "Build a reusable block"
 
-If you see the same HTML on 3+ pages, propose a free block instead of
+If you see the same content on 3+ pages, propose a free block instead of
 duplicating it:
 
 ```
-create_free_block id="newsletter-cta" html_content="<form>…</form>"
-# Then on each page where it should appear (HTML-mode pages):
+create_free_block id="newsletter-cta" blocks=[ … ]
+# Then on each blocks page where it should appear:
+add_block page_id=… block={ type: 'core/global_block', data: { global_block_id: 'newsletter-cta' } }
+# Only on an existing (imported) HTML page that stays in HTML:
 update_page page_id=… patch={ html_content: "<…><x-include name=\"newsletter-cta\" />" }
 ```
 
@@ -764,10 +809,14 @@ edit ("every page", "all hero sections") is usually this: check
 `list_partials` for a block that already fits before proposing a new one, and
 edit pages one by one only for content that really differs per page.
 
-### "Build a page using blocks (the default for new pages)"
+### "Build a page using blocks (every new page)"
 
-New pages default to `content_mode='blocks'` with a seeded heading +
-prose block. Discover-then-build:
+Every new page is built with blocks inside its content type's template.
+Send the body to `create_page` as `blocks`, or as `body_html` (HTML without
+the title, stored as one Text block in the template's content area); put the
+title in `title` and the featured image in the field the template reads.
+Without a body the page gets an empty Text block (plus the title as H1 when
+there is no template). Discover-then-build:
 
 ```
 list_block_types
@@ -818,29 +867,32 @@ full field list (types, defaults, required) so you don't ship invalid
 Updating, moving, removing blocks: `update_block`, `move_block`,
 `remove_block` (all by `block_id`).
 
-### "Switch a page between blocks and HTML"
+### "Switch an existing HTML page to blocks"
 
-Use `set_page_mode` — it snapshots a revision before flipping, so the
-previous state is restorable:
+Imported pages may still be HTML pages: they render without their
+template and stay editable through `html_content`. Use `set_page_mode` —
+it snapshots a revision before flipping, so the previous state is
+restorable:
 
 ```
-# Switch the mode without converting the HTML body:
 set_page_mode page_id=about to=blocks
-
-# Switch back to HTML (drops the block tree; revision retains it):
-set_page_mode page_id=about to=html
+update_page page_id=about patch={ body_html: "<p>…</p>" }   # or blocks / add_block
 ```
 
 Typeroll does not convert HTML into blocks. `set_page_mode to=blocks`
-keeps the HTML as a revision and starts an empty block tree; build the
-content with blocks.
+keeps the HTML unused and starts an empty block tree; build the content
+with blocks. The switch is one-way: no page can be switched to HTML
+(`html_mode_removed`), a revision from HTML mode cannot be restored onto a
+page that is now blocks, and an HTML page cannot be cloned — build the new
+page with `blocks` or `body_html`.
 
 ### "Build a directory or migrate a content family"
 
 Read `tr-blog` for the full recipe. Create a reusable layout
 with `create_page_template`, then a Content type whose `template` references
 it. Create each entry with `create_page`, passing `content_type`, top-level
-metadata, `fields` for custom values, and `blocks` for the body. Do not define
+metadata, `fields` for custom values (the featured image in the field the
+template reads), and `blocks` or `body_html` for the body. Do not define
 another body or title in the custom schema.
 
 A listing Page uses `core/page_list` with `content_type`; it updates from saved
@@ -892,9 +944,11 @@ create_upload_url filename="hero.png" content_type="image/png" size=<bytes>
 # until you reference the new URL in settings/a partial), but a redesign branch
 # shares its media with main; there's no per-branch media isolation.
 
-# Then embed in a page:
+# Then use it: as the page's featured image, in the field the template reads
+# (default og_image), or as an image block in the body:
 read_page page_id=...
-update_page page_id=... patch={ html_content: "<...><img src='{cdn_url}' alt='…' /></...>" }
+update_page page_id=... patch={ og_image: "{cdn_url}" }
+add_block page_id=... block={ type: 'core/image', data: { src: '{cdn_url}', alt: '…' } }
 ```
 
 ### Media names, public links and recovery
@@ -935,7 +989,8 @@ than it needs — Lighthouse flags it as wasted bytes. Three levers, narrowest
 wins:
 
 ```
-# 1. Per-image: put a real `sizes` on the <img>. Survives the transform verbatim.
+# 1. Per-image, in an existing HTML page: put a real `sizes` on the <img>.
+#    Survives the transform verbatim.
 update_page page_id=... patch={ html_content:
   "<img src='{cdn_url}' alt='…' sizes='(max-width: 640px) 360px, 560px' />" }
 
@@ -1437,9 +1492,9 @@ preview.
 | **Pages — reads** | `list_pages`, `read_page`, `batch_read_pages` |
 | **Pages — writes** | `create_page`, `update_page`, `replace_page`, `batch_update_pages`, `delete_page`, `clone_page` |
 | **Pages — structured data** | `add_faq_schema`, `add_recipe_schema`, `add_event_schema`: validated FAQPage, Recipe and Event JSON-LD merged into the page's `json_ld` (same type replaced, other nodes kept), as a draft. Other types: `update_page` `json_ld`. See `tr-seo`. |
-| **Pages — blocks** | `get_page_blocks`, `add_block`, `update_block`, `move_block`, `remove_block`, `duplicate_block`, `set_block_responsive`, `set_page_mode` (never converts HTML into blocks) |
+| **Pages — blocks** | `get_page_blocks`, `add_block`, `update_block`, `move_block`, `remove_block`, `duplicate_block`, `set_block_responsive`, `set_page_mode` (existing HTML page → blocks only; never converts HTML into blocks) |
 | **Pages — meta** | `get_page_preview` |
-| **Global blocks (partials)** | `list_partials` (summary by default), `read_partial`, `create_free_block` (`blocks` or `html_content`), `update_partial`, `replace_partial`, `set_partial_mode`, `delete_partial`, `find_pages_using_block`, `make_block_global`, `detach_global_block`. Block pages reference a global block with `core/global_block` (`global_block_id`); HTML pages use `<x-include>`. |
+| **Global blocks (partials)** | `list_partials` (summary by default), `read_partial`, `create_free_block` (`blocks` or `html_content`), `update_partial`, `replace_partial`, `set_partial_mode`, `delete_partial`, `find_pages_using_block`, `make_block_global`, `detach_global_block`. Block pages reference a global block with `core/global_block` (`global_block_id`); existing HTML pages use `<x-include>`. |
 | **Menus** | `list_menus`, `read_menu`, `update_menu` (whole tree, `expected_updated_at`), `add_menu_item`, `delete_menu`, `find_menu_usage`. Items: `page` (`page_id`, follows renames), `url`, `children` (a page's child pages as a submenu), `heading`; at most 3 levels. Locations `primary`, `footer`, `mobile`, one menu each; `take_locations: true` moves a taken location to the menu you save (the other menu keeps its items). `auto_add_pages` appends new top-level pages. A `core/navigation_links` block with `source: "menu"`, `menu: "location:primary"` shows one (render version 15). Saved directly, live at the next publication. |
 | **Site fields** | `read_site_fields`, `define_site_fields` (all groups, site admin, `expected_updated_at`), `update_site_fields` (values patch; `null` removes). Settings pages the client fills in: groups of typed fields with `access` `editor` or `admin`; opening hours are an `object` field with `presentation: "opening_hours"`. Pages show values with `{{site.fields.name}}`, the `core/site_field` block and `core/show_if` conditions such as `site.fields.show_booking`. Saved directly, live at the next publication. |
 | **Lists and events** | `core/page_list` and `core/repeater` take `visitor_filters` (`[{ field, label, control: "select" \| "buttons" }]`), `date_condition` `upcoming`/`past` with `date_start_field`/`date_end_field` (checked in the visitor's browser), `hide_section_when_empty`, and `live_updates: true`: a record **saved** as published on main reaches the live list within a minute without publishing, so treat such a save as public. `own_page: false` on `create_page`/`update_page` makes a record that only appears in lists (no address); a record with its own page enters the list at the next publication. No pagination, groups, carousel or `exclude_current` in a live list; the publication warns when one cannot be live. From render version 37 `category_field` (a reference, choice or text field) gives each value its own generated page, `/<list page>/<category_path or field>/<value>/`, linked from the list; its blocks, SEO title and description can use `{{category.label}}`, `{{category.slug}}` and `{{category.count}}` (empty on the list page), else the title is `<list title>: <category>`. |
@@ -1452,7 +1507,7 @@ preview.
 | **Media** | `get_import_readiness`, `get_media_upload_status`, `list_media`, `read_media`, `read_private_media_url`, `create_upload_url`, `upload_media_from_url`, `upload_media_batch_from_urls`, `upload_media_inline`, `finalize_media`, `get_media_preparation`, `prepare_media`, `publish_media_file` (PDF), `update_media`, `replace_media` (admin, all versions), `delete_media`, `delete_media_batch` (1–20 explicit IDs), `remove_published_media_copies` (admin, deleted copies; dry run first), `finalize_all_media` / `generate_image_variants` (compatibility, no portal transcoding), `suggest_alt_text_context`. HTTP 207 is incomplete; inspect protected bytes and cache-purge failures. |
 | **Redirects** | `list_redirects`, `create_redirect`, `delete_redirect`. `from_path` may be a PATTERN: a trailing `*` (with `:splat` in the target) or `:name` for one segment — one rule retires a whole family of dead URLs (`/category/*` → `/blogg/:splat`). Mid-path splats and query strings are refused, as is any rule that would hide a live page. |
 | **Migration inventory + launch gate** | `get_migration_readiness` (preflight — CALL FIRST), `list_migration_urls`, `add_migration_urls`, `update_migration_url`, `update_migration_urls`, `delete_migration_url`, `import_sitemap`, `import_gsc_performance`, `repair_migration_plain_text`, `verify_migration_urls`, `record_migration_seo_acceptance`, `get_migration_launch_report`. Sitemap indexes are recursive. GSC supports direct Search Console access or CSV and aggregates fragment variants. Plain-text repair is allowlisted and dry-run-first. A complete unfiltered URL check and reviewed SEO evidence are bound to the latest hosted deploy; the launch report fails closed when either is stale or incomplete. |
-| **Forms** | `list_forms`, `read_form`, `create_form`, `update_form`, `delete_form`, `get_form_capabilities`, `list_form_submissions`, `read_form_submission`, `delete_form_submission` (removes one submission — e.g. cleaning up a test entry; `delete_form` with `delete_submissions` is the bulk path). **Steps (form/* block trees) are the ONLY stored model**: pass `steps` for funnels, or `fields` for simple forms — the server converts a flat field list to a single static step. Place with a `core/form` block on block-mode pages or `<x-form id="…" />` in HTML mode. Both expand server-side to the same complete signed shell and initial state. `read_form` shows the form's actions (email notifications, webhooks; secrets masked) and `create_form`/`update_form` set them with `actions`, with admin permission as in the portal; `get_form_capabilities` lists the action types (including app-provided ones) and their config fields. |
+| **Forms** | `list_forms`, `read_form`, `create_form`, `update_form`, `delete_form`, `get_form_capabilities`, `list_form_submissions`, `read_form_submission`, `delete_form_submission` (removes one submission — e.g. cleaning up a test entry; `delete_form` with `delete_submissions` is the bulk path). **Steps (form/* block trees) are the ONLY stored model**: pass `steps` for funnels, or `fields` for simple forms — the server converts a flat field list to a single static step. Place with a `core/form` block (existing HTML pages use `<x-form id="…" />`). Both expand server-side to the same complete signed shell and initial state. `read_form` shows the form's actions (email notifications, webhooks; secrets masked) and `create_form`/`update_form` set them with `actions`, with admin permission as in the portal; `get_form_capabilities` lists the action types (including app-provided ones) and their config fields. |
 | **Form spam protection (admin)** | `get_form_spam_protection`, `set_form_spam_protection`, `delete_form_spam_protection` — Cloudflare Turnstile for every form on the site: the site owner creates a Managed widget in their Cloudflare dashboard, you store its site key and secret (write-only), then publish. Each form requires Turnstile after its republished pages send the first verified answer (`enforced_forms`). App and Extension forms are not covered. |
 | **Email (admin)** | `get_email_settings`, `set_email_settings`, `delete_email_settings`, `send_test_email` — the outgoing provider (Postmark, SMTP, SES) that form notifications send through, as in Settings → Email & notifications; secrets are write-only (reads show `{ set: true }`; omit a secret to keep it). Without a provider, form email actions are skipped. `get_incoming_email_settings`, `set_incoming_email_forwarding` (enable/disable a host-approved route by `route_id` + current `revision`; cannot create aliases or change targets), `read_incoming_email_receipt`. |
 | **Settings** | `update_site_settings` (admin; every field the portal Settings form accepts, including `sitewide_noindex`, `default_og_image`, `twitter_handle`, `organization`, `staging_url` and shallow-merged native `cookie_consent`; `manage_button` chooses how visitors reopen the banner: `"footer"`, the default from render version 19, adds a "Cookie settings" link at the end of the footer unless it already links to `#cookie-settings`; `"floating"` keeps the Cookies button; `"none"` leaves both out when the footer links to `#cookie-settings` itself), `check_site_indexing` (live fallback/production headers, meta robots, and robots.txt diagnostics) |

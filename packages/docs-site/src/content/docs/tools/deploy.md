@@ -348,6 +348,25 @@ follow `build_progress`: the phase names the same `completed` and `total` files
 `building on Cloudflare` or `building on GitHub Actions` once every file is
 ready. Judge progress by that count rising, not by elapsed time.
 
+`job.failure` carries `stage` and `code`, and also `message` (the same text as
+`job.error`). When the failure knows them it adds `next_step` (what to do),
+`retry_after_fix` (`true`: publish or retry again once `next_step` is done) and
+`details`, the facts behind it: for example `host`, `zone`, `records`
+(`[{ type, content, proxied }]`), `reason`, `count`, `dns_mode` or
+`missing_scopes`. Read `failure` first; it is enough to decide what to do.
+For example, `bulk_redirect_hostname_required` with `details.reason`
+`record_not_proxied` means the website record of `details.host` is DNS only, so
+static redirect overflow (Cloudflare Bulk Redirects) could not take effect; see
+[redirects](../redirects/#static-overflow-core-0346-and-later).
+
+`job.bulk_redirect_record`, when present, says how the freeze-time check found
+the website record that Bulk Redirects act on: `status` `proxied`, or
+`proxied_at_cutover` for a domain change whose new host is proxied by the
+switch. After the switch, `issue` (`bulk_redirect_record_not_proxied`, with
+`records`, `message` and `next_step`) and the phase
+`waiting for the website record to be proxied` mean the record is still DNS
+only: proxy it and verification continues by itself.
+
 A job that failed with `job.failure.code` `media_missing` lists the referenced
 files whose copy to media storage failed in `job.failure.missing_media`; see
 [Missing media](#missing-media).

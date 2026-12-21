@@ -59,7 +59,7 @@ export const PUT: APIRoute = async ({ request, cookies, params, locals }) => {
   const { session, site, versionId, owner_org_id, design } = guard.value;
   const target = parseWcTarget(params.target);
   if (!target) return json({ error: 'Bad working-copy target' }, 400);
-  const ctx: WcCtx = { orgId: owner_org_id, siteId: site.id, versionId, canDesign: design };
+  const ctx: WcCtx = { orgId: owner_org_id, siteId: site.id, versionId, canDesign: design, approver: session.email ?? undefined };
 
   const body = (await request.json().catch(() => null)) as
     | { fields?: Record<string, unknown> }

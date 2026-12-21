@@ -10,6 +10,7 @@ The portal and the forms service write one JSON line per error to the Worker's l
 | `request_error` | The cause behind a 5xx that a route handles itself, with its stack. |
 | `request_crashed`, `page_render_failed` | Nothing caught the error, or a page stopped while it was being written. |
 | `mcp_call_failed`, `mcp_transport_error` | A tool call that failed. These answer HTTP 200, so `request_failed` does not see them. Holds the tool, the Site and the names of the arguments. |
+| `sign_in_failed` | A sign-in provider (GitHub or OpenID Connect) returned to the portal and the sign-in failed, for example `state_mismatch` when the sign-in already finished in another tab or the page was reloaded. Holds the error `code` and the `provider`. These answer with a redirect (to `/login` for a sign-in), so `request_failed` does not see them. Codes that describe the person's situation (cancelled, expired, unverified address) are warnings; others are errors. |
 | `site_context_refused` | An assistant sent a `site_context` that could not be used, and why. |
 | `publication_failed`, `build_failed` | A publication or a build that ended without result, whatever engine ran it. |
 | `scheduled_work_failed` | A background delivery that failed. It is tried again. |

@@ -10,6 +10,7 @@
 
 import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../lib/api-auth';
+import { workingCopyUnsavedWarning } from '../../../../../lib/unsaved-warning';
 import { bulkReplaceText } from '../../../../../lib/bulk-operations';
 
 export const POST: APIRoute = async ({ request, params }) => {
@@ -57,7 +58,9 @@ export const POST: APIRoute = async ({ request, params }) => {
       matches: r.total_matches,
       scope: body.scope ?? 'pages',
     };
-    return apiResponse(ctx, r, 200, audit);
+    // Drafts written but not saved: say so, with how to save (lib/unsaved-warning.ts).
+    const unsaved = !r.dry_run && r.updated > r.saved ? [workingCopyUnsavedWarning(null)] : [];
+    return apiResponse(ctx, unsaved.length ? { ...r, warnings: unsaved } : r, 200, audit);
   } catch (e) {
     return apiError(e instanceof Error ? e.message : 'Bulk replace failed', 400);
   }

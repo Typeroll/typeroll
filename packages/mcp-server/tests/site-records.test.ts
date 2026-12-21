@@ -93,7 +93,12 @@ describe('site record and notebook tools', () => {
     expect(result).toEqual({
       instructions: 'Be kind', editorial_constraints: { forbidden_markers: ['TODO'] },
       active_rules: notebook.active_rules, active_rules_truncated: false, voice: notebook.voice, notebook: { index: notebook.index },
+      page_building: expect.stringContaining('body_html'),
     });
+    expect(result.page_building).toContain('approval: { approved_by, reason }');
+    const off = setup(req => req.url.endsWith('/notebook') ? json(notebook) : json({ settings: { allow_html_block: false } }));
+    expect(text(await tool('read_site_instructions').handler({} as never, { client: off.client, siteId: 'mysite' }) as never).page_building)
+      .toContain('turned the raw HTML block (core/html) off');
     // The notebook belongs to the Site, not to a version.
     expect(calls.map(call => call.url)).toEqual([`${BASE}/settings?version=branch`, `${BASE}/notebook`]);
     const older = setup(req => req.url.endsWith('/notebook') ? json({ error: 'Not found' }, 404) : json({ settings: { agent_instructions: 'Be kind' } }));

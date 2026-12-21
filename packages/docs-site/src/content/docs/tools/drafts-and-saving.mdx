@@ -29,7 +29,10 @@ document is the file on disk, and deploying is publishing that file.
    in the portal editor — it shows the same draft layer with an "Unsaved
    changes" marker.
 
-3. **You save.** Say "save it" (the AI agent calls `commit_working_copy`), or click
+3. **The change is saved.** When you ask an AI agent to make a change, it saves
+   it (`save: true` on the write, or `commit_working_copy`) and tells you it is
+   saved but not published. To review a draft first, say so: the agent then
+   leaves it unsaved until you say "save it". In the portal, click
    **Save changes** in the editor's top bar (or press ⌘S / Ctrl+S). The draft is written into the real
    document and a revision snapshot is taken.
 
@@ -75,7 +78,7 @@ A few things apply immediately, because they're not content edits:
 | ------------------------------------------------------------------ | ------------------------------------------------------------------ |
 | Page status (`draft` / `published`) and `date_published`           | These _are_ the publish decision — drafting them would be circular |
 | Creating and deleting pages and partials                           | There's no prior version to buffer against                         |
-| Switching a page between block and HTML mode                       | Structural, not a content edit                                     |
+| Switching an existing HTML page to blocks                          | Structural, not a content edit                                     |
 | Site settings, redirects, block types, media, content type schemas | Configuration, not page content                                    |
 | Page templates, menus, site fields and live snippets               | These have no working-copy layer at all                            |
 
@@ -94,7 +97,17 @@ through the draft layer.
   `has_unsaved_changes`, true while the draft differs from the saved content
   (see [compact write answers](../blocks/#compact-write-answers)).
 - Commit with `commit_working_copy`, or pass `save: true` on the write call to
-  write and commit in one step.
+  write and commit in one step. When an editor asked for the change, save it
+  and tell them it is saved but not published.
+- A write that leaves an unsaved draft answers with the warning
+  `working_copy_unsaved`: `target` (`{ kind, id }`), a message naming the
+  unsaved fields, and `save_with: ["save: true", "commit_working_copy"]`. In a
+  batch it is on each unsaved row. A write that saved never carries it, and
+  nothing is saved automatically.
+- `create_page` answers with the warning `page_looks_empty` when the new page
+  has only its title (no body, no template, the plain page content type):
+  finish it with `update_page`, or remove it with `delete_page`. The portal's
+  **New page** does not warn.
 - `discard_working_copy` drops the draft; `read_working_copy` inspects it.
 - `get_change_summary` describes a page draft before you save it: the changed
   page fields (`meta_changed`) and the block changes (`block_changes`: added,
@@ -122,7 +135,8 @@ agents and scripts use:
   History panel shows it (`GET …/revisions/{revisionId}/preview`, returns
   `rendered_html`).
 - `restore_page_revision` — put that content back as a draft, or save it at
-  once with `save: true` (`POST …/revisions/{revisionId}/restore`).
+  once with `save: true` (`POST …/revisions/{revisionId}/restore`). A revision
+  saved in HTML mode cannot be restored onto a page that is now blocks.
 
 The header, footer and global blocks keep the same history:
 

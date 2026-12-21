@@ -18,8 +18,8 @@ beforeEach(async () => {
   await getStore().setDoc(mediaPath, { filename: 'photo.jpg', cdn_url: source, source_url: 'https://source.example.com/photo.jpg', import_pending: true, storage: { state: 'uploading' } });
 });
 
-it.each(['html', 'blocks', 'og_image'] as const)('refuses a new page with an unverified %s reference before writing it', async kind => {
-  const input = kind === 'html' ? { content_mode: 'html' as const, html_content: `<img src="${source}">` }
+it.each(['body_html', 'blocks', 'og_image'] as const)('refuses a new page with an unverified %s reference before writing it', async kind => {
+  const input = kind === 'body_html' ? { body_html: `<img src="${source}">` }
     : kind === 'blocks' ? { blocks } : { og_image: source };
   await expect(createPage(ctx, { title: 'Home', ...input }, 'portal', 'synthetic')).rejects.toMatchObject({ status: 409, code: 'media_not_ready', details: { media_id: 'photo', state: 'pending' } });
   expect(await getStore().listDocs(paths.pages('org', 'site', 'main'))).toHaveLength(0);

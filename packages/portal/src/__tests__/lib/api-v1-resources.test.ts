@@ -401,10 +401,10 @@ describe('PATCH /pages/{pageId}/blocks field types', () => {
       { headers: { ...bearer(token), 'content-type': 'application/json' }, body: JSON.stringify({ block_id: 'tabs', data }) },
     );
     const bad = await (await patch({ active_font_weight: 'bold' })).json() as { warnings?: Array<{ code: string; field: string; path: string }> };
-    expect(bad.warnings).toEqual([expect.objectContaining({ code: 'field_type_mismatch', field: 'active_font_weight', path: 'tabs.data.active_font_weight' })]);
+    expect(bad.warnings).toEqual([expect.objectContaining({ code: 'field_type_mismatch', field: 'active_font_weight', path: 'tabs.data.active_font_weight' }), expect.objectContaining({ code: 'working_copy_unsaved', target: { kind: 'page', id: 'home' } })]);
     // Numeric text renders as the number, so it is not reported.
-    const numeric = await (await patch({ active_font_weight: '600' })).json() as { warnings?: unknown[] };
-    expect(numeric.warnings).toBeUndefined();
+    const numeric = await (await patch({ active_font_weight: '600' })).json() as { warnings?: Array<{ code: string }> };
+    expect(numeric.warnings?.map(warning => warning.code)).toEqual(['working_copy_unsaved']);
   });
 });
 
@@ -428,6 +428,33 @@ describe('PATCH /pages/{pageId} field types of site block types', () => {
     );
     expect(res.status).toBe(200);
     const body = await res.json() as { warnings?: Array<{ code: string; path: string }> };
-    expect(body.warnings).toEqual([expect.objectContaining({ code: 'field_type_mismatch', path: 'blocks[0].data.columns' })]);
+    expect(body.warnings).toEqual([expect.objectContaining({ code: 'field_type_mismatch', path: 'blocks[0].data.columns' }), expect.objectContaining({ code: 'working_copy_unsaved', target: { kind: 'page', id: 'home' } })]);
+  });
+});
+
+describe('POST /pages/{pageId}/blocks raw HTML block approval', () => {
+  beforeEach(async () => { await resetDatastore(); });
+
+  it('refuses a new core/html block without approval and stores who approved it and why', async () => {
+    const { token } = await setup();
+    await seedPage('home', { content_mode: 'blocks', blocks: [] });
+    const add = (block: Record<string, unknown>) => callRoute(
+      import('../../pages/api/v1/sites/[siteId]/pages/[pageId]/blocks'),
+      'POST',
+      `http://localhost/api/v1/sites/${SITE}/pages/home/blocks`,
+      { siteId: SITE, pageId: 'home' },
+      { headers: { ...bearer(token), 'content-type': 'application/json' }, body: JSON.stringify({ block }) },
+    );
+    const refused = await add({ type: 'core/html', data: { html: '<p>x</p>' } });
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({ code: 'html_block_requires_approval' });
+
+    const added = await add({ id: 'embed', type: 'core/html', data: { html: '<p>x</p>' }, approval: { approved_by: 'Anna', reason: 'Map embed' } });
+    expect(added.status).toBe(200);
+    const { readWorkingCopy } = await import('../../lib/working-copy');
+    const draft = await readWorkingCopy({ orgId: ORG, siteId: SITE, versionId: MAIN_VERSION_ID }, { kind: 'page', id: 'home' });
+    const stored = (draft?.fields?.blocks as Array<{ id: string; approval?: Record<string, unknown> }>).find(block => block.id === 'embed');
+    expect(stored?.approval).toMatchObject({ approved_by: 'Anna', reason: 'Map embed', recorded_by: expect.stringContaining('api-key:') });
+    expect(stored?.approval?.approved_at).toEqual(expect.any(String));
   });
 });

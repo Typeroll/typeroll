@@ -157,7 +157,11 @@ export function providerOnlyLogin(mode: SignInMode, params: URLSearchParams, { a
   if (error === ACCESS_SIGN_IN_REQUIRED) {
     return { kind: 'error', message: `You need to sign in with ${mode.name} to continue.`, action: `Continue with ${mode.name}` };
   }
-  if (error) return { kind: 'error', message: oauthErrorMessage(error, { provider: mode.name, passwordSignIn: false })!, action: 'Try again' };
+  // An error never starts the provider again by itself, not even once: the commonest lasting cause of a lost
+  // sign-in state is a browser that refuses this site's cookies, and then the attempt cookie that would stop a
+  // loop is refused too. A signed-in browser never gets here (the page continues to `next` first), so a sign-in
+  // that finished in another tab ends signed in without this page.
+  if (error) return { kind: 'error', message: oauthErrorMessage(error, { provider: mode.name, passwordSignIn: false })!, action: 'Sign in again' };
   if (params.get('signed_out') === '1') return { kind: 'signed_out' };
   return { kind: 'start', signUp: params.get('mode') === 'signup' };
 }

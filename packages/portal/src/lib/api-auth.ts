@@ -1,4 +1,5 @@
 import { logSkipped } from './runtime/error-log';
+import { withUnsavedWorkingCopyWarnings } from './unsaved-warning';
 import { organizationRequestRefusal } from './organization-access';
 import { authorizeRequestTiming, measureRequestStep, measureRequestSync, withoutRequestTiming } from './runtime/request-timing';
 // Auth guard for the public REST API at /api/v1/*. Mirrors the shape of
@@ -907,7 +908,9 @@ export function apiResponse(
       bodyPreview: previewBody(bodyForAudit),
     }));
   }
-  return measureRequestSync('response', () => new Response(JSON.stringify(data), {
+  // A successful write that left an unsaved draft says so (lib/unsaved-warning.ts).
+  const answer = status >= 200 && status < 300 ? withUnsavedWorkingCopyWarnings(data, { method: ctx.request.method, path: ctx.path }) : data;
+  return measureRequestSync('response', () => new Response(JSON.stringify(answer), {
     status,
     headers: { 'Content-Type': 'application/json', ...apiIdentityHeaders(ctx) },
   }));

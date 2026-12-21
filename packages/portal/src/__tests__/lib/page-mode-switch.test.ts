@@ -114,40 +114,35 @@ describe('POST /pages/{id}/mode — HTML → blocks', () => {
   });
 });
 
-describe('POST /pages/{id}/mode — blocks → HTML', () => {
+describe('POST /pages/{id}/mode — blocks → HTML is refused', () => {
   beforeEach(async () => { await setup(); });
 
-  it('drops the block tree (revision retains it)', async () => {
-    await seedPage({
-      content_mode: 'blocks',
-      blocks: [
-        { id: 'a', type: 'core/heading', data: { text: 'Hi' } },
-        { id: 'b', type: 'core/prose', data: { html: '<p>x</p>' } },
-      ],
-      html_content: '',
-    });
+  it('refuses with html_mode_removed and keeps the block tree', async () => {
+    const blocks = [
+      { id: 'a', type: 'core/heading', data: { text: 'Hi' } },
+      { id: 'b', type: 'core/prose', data: { html: '<p>x</p>' } },
+    ];
+    await seedPage({ content_mode: 'blocks', blocks, html_content: '' });
 
     const res = await call({ to: 'html' });
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(400);
+    expect((await res.json() as { code?: string }).code).toBe('html_mode_removed');
 
     const { getStore } = await import('../../lib/datastore');
     const page = await getStore().getDoc<Page>(`${paths.pages(ORG, SITE, MAIN_VERSION_ID)}/home`);
-    expect(page!.content_mode).toBe('html');
-    expect(page!.blocks).toEqual([]);
-
+    expect(page!.content_mode).toBe('blocks');
+    expect(page!.blocks).toEqual(blocks);
     const revs = await getStore().listDocs<Revision<Partial<Page>>>(paths.revisions(ORG, SITE, 'home', MAIN_VERSION_ID));
-    expect(revs.length).toBe(1);
-    expect(revs[0].doc.blocks).toHaveLength(2);
-    expect(revs[0].note).toContain('blocks → html');
+    expect(revs).toHaveLength(0);
   });
 });
 
 describe('POST /pages/{id}/mode — no-op', () => {
   beforeEach(async () => { await setup(); });
 
-  it('returns ok+unchanged when already in target mode', async () => {
-    await seedPage({});
-    const res = await call({ to: 'html' });
+  it('returns ok+unchanged when already in blocks mode', async () => {
+    await seedPage({ content_mode: 'blocks', blocks: [] });
+    const res = await call({ to: 'blocks' });
     expect(res.status).toBe(200);
     const body = await res.json() as { unchanged?: boolean };
     expect(body.unchanged).toBe(true);

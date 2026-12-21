@@ -59,10 +59,12 @@ the portal UI or API) but has no design, no header/footer, and no pages.
 The goal is to go from blank to a working 4-page site with correct brand
 identity in a single session.
 
-**Pages are built in block mode** — the platform default. Blocks give
-structured, per-field editing, native full-bleed sections, responsive
-breakpoints, and templates. HTML mode is the secondary path for
-hand-crafted one-offs and migrated content (section at the end).
+**Pages are built with blocks** inside their content type's template —
+the only way to create a page. Blocks give structured, per-field editing,
+native full-bleed sections, responsive breakpoints, and templates. Never
+choose a format for the editor: send `blocks`, or `body_html` for plain
+body text. Whole-page HTML is not available for new pages; existing
+imported HTML pages are covered at the end.
 
 ## Workspace and context
 
@@ -255,8 +257,8 @@ to="blocks"`. Repeat for the footer and read both partials back. The inactive
 HTML representation is retained for rollback; changing `content_mode` through
 ordinary PATCH/PUT is rejected intentionally.
 
-Use HTML mode only when preserving legacy authored markup that cannot yet be
-represented natively. Partials receive the same `{{site.*}}` render context as
+Use HTML mode for a header or footer only when preserving legacy authored
+markup that cannot yet be represented natively. Partials receive the same `{{site.*}}` render context as
 page blocks. Keep the first section and header backgrounds intentional; do not
 add a decorative border merely to compensate for mismatched spacing.
 
@@ -267,7 +269,7 @@ platform assigns them (`blk_…`); you read them back for later
 `update_block` calls.
 
 ```
-create_page title="Start" slug="" status="draft" content_mode="blocks" blocks=[...]
+create_page title="Start" slug="" status="draft" blocks=[...]
 ```
 
 A proven landing-page skeleton (every top-level block is a `core/section`
@@ -336,11 +338,14 @@ truth):
   from page headings. Page templates use
   `template/page_navigation` for deterministic previous/next links.
 - **Forms:** `create_form`, then place `core/form` with its `form_id`.
-  HTML-mode pages use `<x-form id="…" />`; both paths render the same signed
-  shell and runtime. See `tr-forms`.
-- **`core/html`** is the escape hatch for the genuinely unique thing —
-  not a default. If you reach for it more than once or twice per page,
-  note why (that's block-library feedback).
+  Existing HTML pages use `<x-form id="…" />`; both paths render the same
+  signed shell and runtime. See `tr-forms`.
+- **`core/html`** is an exception for a very specially designed page —
+  not a default. A new one needs the editor's approval on the block
+  (`approval: { approved_by, reason }`); ask first. The site can turn it
+  off (`allow_html_block: false`) and a templated page needs the
+  template's Page content block to allow it. If you reach for it, note
+  why (that's block-library feedback).
 
 Slot containers (`core/columns`, `core/tabs`): populate them either by
 passing the whole tree inline (`block={ type: 'core/columns', slots:
@@ -399,8 +404,8 @@ from settings (step 2) and named styles (step 2b). For page-specific polish
 
 ### 5. Inner pages
 
-Same pattern: `create_page` with `content_mode: "blocks"` and a section
-tree. Standard set: Om oss, Tjänster, Kontakt — or what the brief says.
+Same pattern: `create_page` with a section tree in `blocks` (or
+`body_html` for a page that is only text). Standard set: Om oss, Tjänster, Kontakt — or what the brief says.
 Default new pages to `status: "draft"`; publish after review.
 
 Sections that repeat across pages: a call to action or contact strip that
@@ -413,8 +418,7 @@ different content (a pricing row, a feature trio) becomes a block template
 
 For pages with canonical text (privacy policy, terms, about), `WebFetch`
 the live page and carry the text verbatim — don't rewrite legal copy
-from memory. Convert to prose blocks (or one `core/html` for complex
-legacy markup).
+from memory. Send it as `body_html` (one Text block) or as prose blocks.
 
 ### 6. Preview + iterate
 
@@ -473,10 +477,11 @@ is not visible to Typeroll. The
 [launch checklist](https://typeroll.com/docs/guides/launch-checklist/)
 explains every item.
 
-## Secondary path: HTML mode
+## Existing HTML pages
 
-For migrated legacy pages or a hand-crafted one-off, `content_mode:
-"html"` still works. Rules that apply there (and only there):
+New pages cannot use HTML mode (`html_mode_removed`). Pages imported
+earlier may still be HTML pages: they skip their template and stay
+editable through `html_content`. Rules that apply there (and only there):
 
 - Wrap the body in a page-scope `<article class="my-page">` and prefix
   selectors with it — the `.page-content` shell sets width/padding at
@@ -484,9 +489,9 @@ For migrated legacy pages or a hand-crafted one-off, `content_mode:
 - HTML-mode bodies are container-constrained; full-bleed requires the
   negative-margin escape (`margin-left: calc(50% - 50vw); width: 100vw`)
   — never combine with `overflow-x: clip` on a wrapper.
-- `set_page_mode` flips a page between modes and does not convert HTML.
-  Typeroll has no HTML-to-blocks conversion: to move a page to blocks,
-  build its content with blocks.
+- `set_page_mode to=blocks` switches the page to blocks, one way, and does
+  not convert HTML. Typeroll has no HTML-to-blocks conversion: build its
+  content with blocks or `body_html`.
 
 ## Pitfalls
 

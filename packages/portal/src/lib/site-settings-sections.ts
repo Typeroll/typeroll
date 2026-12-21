@@ -22,7 +22,7 @@ export const SITE_SETTINGS_SECTION_FIELDS: Record<SiteSettingsSection, readonly 
   publishing: [], // staging_url lives on the Site; domains have their own lifecycle.
   integrations: ['cookie_consent'],
   access: ['agent_instructions'],
-  advanced: ['scripts_head', 'scripts_body_end', 'iframe_allowed_hosts'],
+  advanced: ['scripts_head', 'scripts_body_end', 'iframe_allowed_hosts', 'allow_html_block'],
 };
 /**
  * Whether a section has fields in the settings form, and so the form's Save

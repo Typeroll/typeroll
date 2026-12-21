@@ -65,8 +65,8 @@ and full-width sections behave as if the blocks were on the page. A draft or
 missing global block renders nothing on the site and a warning in the editor.
 
 <Aside>
-  HTML-mode pages embed HTML global blocks with `<x-include name="id" />
-  `. Block-mode pages use `core/global_block`. A global block can reference
+  Pages use `core/global_block`. `<x-include name="id" />` embeds an HTML global
+  block in an existing (imported) HTML-mode page. A global block can reference
   another one, up to four levels, but never itself.
 </Aside>
 

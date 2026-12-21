@@ -6,7 +6,7 @@ import type { Block, Page } from '@typeroll/shared';
 import { vstore } from './version-store';
 import { mergeWorkingCopy, readWorkingCopy } from './working-copy';
 
-interface Ctx { orgId: string; siteId: string; versionId: string }
+interface Ctx { orgId: string; siteId: string; versionId: string; shownHtml?: Block[] }
 
 export async function loadDraftTree(ctx: Ctx, pageId: string): Promise<{ page: Page; tree: Block[] } | null> {
   const page = await vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, pageId);

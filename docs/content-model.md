@@ -6,12 +6,12 @@ migration; the version bump alone does not migrate them.
 
 ## Entities
 
-| Entity        | Owns                                                                                                                                                              |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Page          | Stable site-wide ID, title, slug, explicit path, body blocks or HTML, SEO, publication status, dates, custom `fields`, `content_type`, history and working copies |
-| Content type  | Custom field schema, URL pattern, optional default Page template, sorting and facets                                                                              |
-| Page template | Reusable block layout containing `template_content_slot` for the Page body                                                                                        |
-| Partial       | Shared header, footer or reusable content fragment                                                                                                                |
+| Entity        | Owns                                                                                                                                                                                  |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Page          | Stable site-wide ID, title, slug, explicit path, body blocks (or HTML on imported Pages), SEO, publication status, dates, custom `fields`, `content_type`, history and working copies |
+| Content type  | Custom field schema, URL pattern, optional default Page template, sorting and facets                                                                                                  |
+| Page template | Reusable block layout containing `template_content_slot` for the Page body                                                                                                            |
+| Partial       | Shared header, footer or reusable content fragment                                                                                                                                    |
 
 Articles, checklists, products and directory entries are Pages. There is one
 storage namespace, editor, API, MCP tool family and rendering path for all of them.
@@ -119,13 +119,36 @@ term; field lists link terms and a `terms` menu item lists them. Taxonomies,
 links and terms change only through the taxonomy endpoints. Design:
 [plans/taxonomies.md](plans/taxonomies.md).
 
+## Page bodies: blocks only for new Pages
+
+Every new Page is built with blocks inside its content type's template; editors
+never name a format. Writes take the body as `blocks` or as `body_html` (HTML
+without the title, stored as one `core/prose` block in the template's content
+area). Whole-page HTML is closed for new Pages: `content_mode: "html"`, a new
+`html_content` on a blocks Page, switching a Page to HTML, cloning an HTML Page
+and restoring an HTML-mode revision onto a blocks Page are refused
+(`html_mode_removed`). Existing imported HTML Pages keep rendering, stay
+editable through `html_content` and can switch to blocks once (no conversion).
+The template renders title, date, featured image and breadcrumbs from the
+Page's own fields; `featured_image_not_rendered` warns when it cannot show the
+Page's image.
+
+A new raw HTML block (`core/html`) on a Page needs the editor's approval on the
+block (`approval: { approved_by, reason }`), is refused when the site sets
+`allow_html_block: false`, and in a templated Page only fits where the
+template's `template_content_slot` has `allow_html_block: true`. Existing
+`core/html` blocks are not re-checked. Header, footer and global blocks are not
+affected.
+
 ## Main heading ownership (Core 0.2.13)
 
 Page templates may provide one H1. Creation and Page write/Save validation reject
-body H1 headings when the effective template already supplies one. Template
-overrides and inherited content-type defaults use the same validation. HTML-mode
-Pages bypass Page templates and may contain one H1. Legacy duplicates are demoted
-to H2 at render time in both preview and static output, preserving stored data.
+body H1 headings in a `blocks` tree when the effective template already supplies
+one; in `body_html` an H1 repeating the title is removed and other H1s become H2
+(warning `duplicate_h1`). Template overrides and inherited content-type defaults
+use the same validation. Existing HTML-mode Pages bypass Page templates and may
+contain one H1. Legacy duplicates are demoted to H2 at render time in both
+preview and static output, preserving stored data.
 The shared composition step gives a known template H1 precedence; a final HTML
 pass handles duplicates introduced by custom blocks. Site chrome does not add an
 automatic page.title heading. Custom brand markup should not use H1.

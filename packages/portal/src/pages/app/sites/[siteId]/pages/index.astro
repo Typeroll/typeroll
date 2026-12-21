@@ -99,7 +99,7 @@ const settingsHref = (pageId: string) => {
               </a>
               {page.live_url && <a href={page.live_url} target="_blank" rel="noopener" title="Open live URL" class="page-row__action"><Icon name="ExternalLink" size={16} /></a>}
               {canEdit(page.content_type) && <a href={settingsHref(page.id)} class="page-row__action" title="Address, date and more" aria-label={`Page settings for ${page.title || 'untitled page'}`}><Icon name="Settings" size={16} /></a>}
-              {canEdit(page.content_type) && !locked && page.address_source !== 'fields' && <button type="button" class="page-row__action" data-page-duplicate={page.id} title="Duplicate as a draft" aria-label={`Duplicate ${page.title || 'untitled page'}`}><Icon name="Copy" size={16} /></button>}
+              {canEdit(page.content_type) && !locked && page.address_source !== 'fields' && page.content_mode !== 'html' && <button type="button" class="page-row__action" data-page-duplicate={page.id} title="Duplicate as a draft" aria-label={`Duplicate ${page.title || 'untitled page'}`}><Icon name="Copy" size={16} /></button>}
               {canEdit(page.content_type) && !locked && <button type="button" class="page-row__action page-row__action--danger" data-page-delete={page.id} title="Delete" aria-label={`Delete ${page.title || 'untitled page'}`}><Icon name="Trash2" size={16} /></button>}
             </div></td>
           </tr>
