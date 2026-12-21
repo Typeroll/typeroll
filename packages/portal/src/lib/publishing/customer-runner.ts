@@ -751,8 +751,9 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       if (unforwarded.length) { warnings.push(...unforwarded); await store.updateDoc(jobPath, { warnings }); }
       frozen.previous_website_hosts = args.versionId === 'main'
         ? previousWebsiteHosts(savedDomains, host, prior?.site_url ? new URL(prior.site_url).hostname : undefined) : [];
-      // Compressed HTML only on the active website host, and only with Typeroll's verified Configuration Rule in its zone.
-      // A domain preparation keeps no-transform until the host is live; the clone of the prior snapshot drops it.
+      // Compressed HTML only on the website host, and only with Typeroll's verified Configuration Rule in its zone.
+      // A domain preparation with automatic DNS verifies the rule for its future host now, so the switched publication
+      // drops no-transform; otherwise it keeps no-transform until the host is live. The clone of the prior snapshot drops it.
       delete frozen.transport_compression;
       const compression = await measurePublicationStep('compression_prepare', () => prepareTransportCompression({
         orgId: args.orgId, siteId: args.siteId, groupId: group.id, versionId: args.versionId, host, fallbackHost,
@@ -1439,11 +1440,12 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       if (redirects === 'progress') return await schedulePublication(jobPath, 'verifying static redirect overflow');
       return await waitForPublicationCondition(jobPath, 'verifying static redirect overflow');
     }
-    // A domain switch froze no-transform while its host was not live. Once the switch makes the host live, the same
-    // check as a normal publication ensures and verifies the host's Configuration Rule, so the next publication is
-    // sent compressed, and records why (a missing permission exactly as a normal publication does). Never stops the switch.
+    // Fallback when the preparation could not verify the rule ahead (external DNS, a missing permission, a host proxied
+    // elsewhere or a rule that still served the live host): the switch froze no-transform. Once it makes the host live,
+    // the same check as a normal publication ensures and verifies the host's Configuration Rule, so the next publication
+    // is sent compressed, and records why (a missing permission exactly as a normal publication does). Never stops the switch.
     const switchedCompression = (await store.getDoc<GitJob>(jobPath))?.transport_compression;
-    if (preparingDomain && becomesLive(publication) && (!switchedCompression || switchedCompression.code === 'domain_not_active')) {
+    if (preparingDomain && becomesLive(publication) && switchedCompression?.state !== 'enabled' && switchedCompression?.state !== 'degraded') {
       try {
         const compression = await measurePublicationStep('compression_prepare', () => prepareTransportCompression({
           orgId: args.orgId, siteId: args.siteId, groupId: group.id, versionId: args.versionId, host: publication!.website_host, fallbackHost: fallback,

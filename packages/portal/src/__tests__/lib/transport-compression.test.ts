@@ -291,11 +291,11 @@ describe('prepareTransportCompression', () => {
       encrypted_credentials: sealCredentials(ORG, 'cloudflare', { oauth: { access_token: 'synthetic', refresh_token: 'synthetic', expires_at: Date.now() + 3_600_000, scope } }),
     });
   }
-  function zoneProvider(rules: any[] | null) {
+  function zoneProvider(rules: any[] | null, records: any[] = []) {
     const cf = zone(rules);
     dns.provider.mockImplementation(async (route: string, options?: any) => route.startsWith('/zones?')
       ? [{ id: ZONE, name: 'example.com', status: 'active', account: { id: 'a'.repeat(32) } }].filter(() => route.includes('name=example.com&'))
-      : cf.client(route, options));
+      : route.startsWith(`/zones/${ZONE}/dns_records?`) && !options?.method ? structuredClone(records) : cf.client(route, options));
     return cf;
   }
 
@@ -351,6 +351,60 @@ describe('prepareTransportCompression', () => {
       .toMatchObject({ frozen: null, report: { code: 'domain_not_active' } });
   });
 
+  describe('ahead of a domain switch with automatic DNS', () => {
+    const preparing = { ...ctx, activeHost: 'site.sites.example.net', preparingDomain: true };
+
+    it('verifies the rule for the future host while its record is DNS only, so the switched publication drops no-transform', async () => {
+      await connect(`${BASE} config-settings.read config-settings.write`);
+      const cf = zoneProvider(FOREIGN, [{ id: 'a', type: 'A', name: 'www.example.com', content: '192.0.2.10', proxied: false }]);
+      const result = await prepareTransportCompression(preparing);
+      expect(result.frozen).toEqual({ hosts: ['www.example.com'], zone_id: ZONE, rule_ref: REF });
+      expect(result.report).toMatchObject({ state: 'enabled', code: 'rule_verified', hosts: ['www.example.com'] });
+      // The rule names only the future host; foreign rules stay exactly as they were.
+      expect(cf.writes).toEqual([{ method: 'POST', route: `/zones/${ZONE}/rulesets/rs1/rules`, body: OWN }]);
+      expect(cf.current()!.rules.slice(0, 2)).toEqual(FOREIGN);
+      // A host with no record yet, or already the proxied CNAME to Pages, is the same.
+      zoneProvider(null, [{ id: 'c', type: 'CNAME', name: 'www.example.com', content: 'project.pages.dev', proxied: true }]);
+      expect((await prepareTransportCompression(preparing)).report).toMatchObject({ state: 'enabled' });
+      zoneProvider(null, []);
+      expect((await prepareTransportCompression(preparing)).report).toMatchObject({ state: 'enabled' });
+    });
+
+    it('waits for the switch while Cloudflare proxies the host to another origin', async () => {
+      await connect(`${BASE} config-settings.read config-settings.write`);
+      for (const record of [{ type: 'A', content: '192.0.2.10' }, { type: 'CNAME', content: 'old-host.example.net' }]) {
+        const cf = zoneProvider(null, [{ id: 'r', name: 'www.example.com', proxied: true, ...record }]);
+        const result = await prepareTransportCompression(preparing);
+        expect(result).toMatchObject({ frozen: null, report: { state: 'not_applicable', code: 'domain_not_active', message: expect.stringContaining('proxies it to another origin') } });
+        expect(cf.writes).toEqual([]);
+      }
+    });
+
+    it('never moves a rule that still serves the live host', async () => {
+      await connect(`${BASE} config-settings.read config-settings.write`);
+      const live = { ...OWN, id: 'own', expression: '(http.host in {"old.example.com"})' };
+      const cf = zoneProvider([live]);
+      const result = await prepareTransportCompression({ ...preparing, activeHost: 'old.example.com', previousHosts: ['old.example.com'] });
+      expect(result).toMatchObject({ frozen: null, report: { state: 'not_applicable', code: 'domain_not_active', rule_ref: REF, message: expect.stringContaining('still serves the live host') } });
+      expect(cf.writes).toEqual([]);
+      expect(cf.current()!.rules).toEqual([live]);
+    });
+
+    it('keeps the temporary address and external DNS waiting without calling Cloudflare', async () => {
+      await connect(`${BASE} config-settings.read config-settings.write`);
+      for (const change of [{ host: 'site.sites.example.net' }, { dnsMode: 'external' as const }]) {
+        expect(await prepareTransportCompression({ ...preparing, ...change })).toMatchObject({ frozen: null, report: { code: 'domain_not_active' } });
+      }
+      expect(dns.provider).not.toHaveBeenCalled();
+    });
+
+    it('reports a missing permission as a normal publication does', async () => {
+      vi.stubEnv('TYPEROLL_PUBLISH_CLOUDFLARE_OPTIONAL_SCOPES', 'config-settings.read config-settings.write');
+      await connect(BASE);
+      expect((await prepareTransportCompression(preparing)).report).toMatchObject({ state: 'permission_required', code: 'permission_required', action: 'approve_update' });
+    });
+  });
+
   it('reports a refused rule as unavailable and never throws', async () => {
     await connect(`${BASE} config-settings.read config-settings.write`);
     zoneProvider([{ id: 'c', ref: 'customer', expression: 'true', action: 'set_config', action_parameters: { response_body_buffering: 'standard' }, enabled: true }]);
@@ -363,7 +417,7 @@ describe('prepareTransportCompression', () => {
     [{ versionId: 'draft' }, 'version_address'],
     [{ host: 'site.sites.example.net' }, 'domain_not_active'],
     [{ host: 'site.pages.dev', activeHost: 'site.pages.dev' }, 'fallback_host'],
-    [{ preparingDomain: true }, 'domain_not_active'],
+    [{ preparingDomain: true, dnsMode: 'external' as const }, 'domain_not_active'],
     [{ activeHost: 'old.example.com' }, 'domain_not_active'],
     [{ dnsMode: 'external' as const }, 'external_dns'],
     [{ dryRun: true }, 'dry_run'],

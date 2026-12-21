@@ -2607,6 +2607,11 @@ describe('compressed HTML on the website host', () => {
         await options.onWrite?.();
         return ruleset;
       }
+      if (ruleset && route === `/zones/zone/rulesets/${ruleset.id}/rules/own` && request?.method === 'PATCH') {
+        writes.push(`PATCH ${route}`);
+        ruleset = { ...ruleset, rules: ruleset.rules.map((rule: any) => rule.id === 'own' ? { ...request.body, id: 'own' } : rule) };
+        return ruleset;
+      }
       return provider(route, request);
     });
     const change = (edit: (current: any) => any) => { ruleset = edit(ruleset); };
@@ -2615,11 +2620,12 @@ describe('compressed HTML on the website host', () => {
   const disableRule = (current: any) => ({ ...current, rules: current.rules.map((rule: any) => ({ ...rule, enabled: false })) });
   const entrypointReads = () => mocks.cloudflare.mock.calls.flatMap(([route, request], index) => route === CONFIG_ENTRYPOINT && !request?.method ? [mocks.cloudflare.mock.invocationCallOrder[index]!] : []);
   const pushed = (call = 0) => JSON.parse(mocks.push.mock.calls[call][1].files['publication.json']);
-  /** Prepare the domain, approve the switch and run the publication until it is live. */
-  async function goLiveThroughDomainSwitch() {
+  /** Prepare the domain, approve the switch and run the publication until it is live. `prepared` checks the job after the freeze. */
+  async function goLiveThroughDomainSwitch(options: { beforePrepare?: () => void; prepared?: (job: any) => void } = {}) {
     await prepareFromCurrentPublication();
+    options.beforePrepare?.();
     await executeCustomerPublication(args);
-    expect((await getStore().getDoc<any>(jobPath)).transport_compression).toMatchObject({ code: 'domain_not_active' });
+    options.prepared?.(await getStore().getDoc<any>(jobPath));
     complete(mocks.push.mock.calls[0][1].branch); mocks.probe.mockResolvedValue(true);
     expect(await executeCustomerPublication(args)).toBe('ran');
     const prepared = await getSiteDomains('org', 'site');
@@ -2705,33 +2711,48 @@ describe('compressed HTML on the website host', () => {
     expect(mocks.cloudflare.mock.calls.some(([route]) => String(route).includes('http_config_settings'))).toBe(false);
   });
 
-  it('verifies the rule when a domain switch makes its host live, and says the next publication sends HTML compressed', async () => {
+  it('verifies the rule while a domain is prepared with automatic DNS, before the build, so the switched publication is sent compressed', async () => {
     await grantConfigSettings();
-    configurationRules();
-    await goLiveThroughDomainSwitch();
+    const rules = configurationRules();
     const ref = `typeroll_compression_${createHash('sha256').update('org\0site').digest('hex').slice(0, 16)}`;
+    await goLiveThroughDomainSwitch({
+      // No rule in the zone yet: the preparation creates it for the future host.
+      beforePrepare: () => { rules.change(() => null); rules.length = 0; },
+      prepared: job => {
+        expect(rules).toEqual(['/zones/zone/rulesets']);
+        expect(mocks.cloudflare.mock.invocationCallOrder[mocks.cloudflare.mock.calls.findIndex(([route, request]) => route === '/zones/zone/rulesets' && request?.method === 'POST')]!)
+          .toBeLessThan(mocks.push.mock.invocationCallOrder[0]!);
+        expect(job.transport_compression).toMatchObject({ state: 'enabled', code: 'rule_verified', hosts: ['www.example.com'], rule_ref: ref });
+      },
+    });
+    expect(pushed().transport_compression).toEqual({ hosts: ['www.example.com'], zone_id: 'zone', rule_ref: ref });
+    expect(rules).toEqual(['/zones/zone/rulesets']);
+    expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded', phase: 'live', transport_compression: { state: 'enabled', code: 'rule_verified', hosts: ['www.example.com'] } });
+  });
+
+  it('leaves a rule that still serves the live host alone while preparing, and verifies it when the switch makes the host live', async () => {
+    await grantConfigSettings();
+    const rules = configurationRules();
+    const ref = `typeroll_compression_${createHash('sha256').update('org\0site').digest('hex').slice(0, 16)}`;
+    await goLiveThroughDomainSwitch({
+      beforePrepare: () => { rules.change(current => ({ ...current, rules: current.rules.map((rule: any) => ({ ...rule, expression: '(http.host in {"old.example.com"})' })) })); rules.length = 0; },
+      prepared: job => {
+        expect(rules).toEqual([]);
+        expect(job.transport_compression).toMatchObject({ state: 'not_applicable', code: 'domain_not_active', message: expect.stringContaining('still serves the live host') });
+      },
+    });
     expect(pushed()).not.toHaveProperty('transport_compression');
+    expect(rules).toEqual(['PATCH /zones/zone/rulesets/config/rules/own']);
     expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded', phase: 'live',
       transport_compression: { state: 'not_applicable', code: 'next_publication', hosts: ['www.example.com'], zone_id: 'zone', rule_ref: ref,
         message: expect.stringContaining('keeps no-transform') } });
   });
 
   it('reports a missing permission after a domain switch as a normal publication does, without stopping it', async () => {
-    await goLiveThroughDomainSwitch();
+    await goLiveThroughDomainSwitch({ prepared: job => expect(job.transport_compression).toMatchObject({ state: 'permission_required' }) });
+    expect(pushed()).not.toHaveProperty('transport_compression');
     expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded', phase: 'live',
       transport_compression: { state: 'permission_required', code: 'permission_required', hosts: ['www.example.com'] } });
-  });
-
-  it('keeps no-transform while a domain is prepared, even when the live publication had compression', async () => {
-    await grantConfigSettings();
-    configurationRules();
-    await prepareFromCurrentPublication();
-    const live = await getStore().getDoc<any>(`${paths.site('org', 'site')}/publishing_targets/main`);
-    expect(live.last_publication).toBeTruthy();
-    expect((await getStore().getDoc<any>(paths.deploy('org', 'site', 'baseline'))).transport_compression).toMatchObject({ state: 'enabled' });
-    await executeCustomerPublication(args);
-    expect(pushed()).not.toHaveProperty('transport_compression');
-    expect((await getStore().getDoc<any>(jobPath)).transport_compression).toMatchObject({ state: 'not_applicable', code: 'domain_not_active' });
   });
 });
 

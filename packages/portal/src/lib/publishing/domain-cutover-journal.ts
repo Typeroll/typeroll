@@ -124,7 +124,12 @@ export async function completeDomainCutover(org: string, site: string, candidate
   await getStore().compareAndUpdateDoc<CutoverJournal>(journalPath(org, site, candidate), value => value.state === 'armed', { state: 'live' });
 }
 
-/** Called under the publication's existing site lease. Never overwrites a later DNS or rule edit. */
+/**
+ * Called under the publication's existing site lease. Never overwrites a later DNS or rule edit. Typeroll's compression
+ * Configuration Rule, which a preparation may have ensured for the new host, stays: it names only that host and acts
+ * only on traffic Cloudflare proxies, and it was ensured only while no other origin was proxied on the host, so the
+ * restored records leave it without effect.
+ */
 export async function rollbackDomainCutover(org: string, site: string, candidate: string) {
   const path = journalPath(org, site, candidate), store = getStore();
   const journal = await store.getDoc<CutoverJournal>(path);

@@ -296,9 +296,12 @@ an empty iframe there is expected until the domain is live. This check never
 fails a publication and does not open a browser: test on a real phone as well.
 
 Everything else keeps `no-transform` and exact bytes: `pages.dev` addresses,
-Version addresses, previous website addresses, redirect hosts, a domain while it
-is being prepared or switched (it gets compression with the first publication
-after it is live), and external DNS. It also stays when the permission is
+Version addresses, previous website addresses, redirect hosts, and external
+DNS. A domain that is being prepared with automatic DNS gets the rule before the
+build, unless Cloudflare proxies it to another origin now or the Site's rule in
+that zone still serves the live host; then the switch sets it up when the host
+goes live and compression starts with the next publication
+([details](../../publishing/domains/)). It also stays when the permission is
 missing, when another Configuration Rule in the zone sets response body
 buffering to anything but **None**, when Typeroll's rule exists twice or reads
 back differently, or when Cloudflare does not answer. None of these fail or delay a publication.

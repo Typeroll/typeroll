@@ -409,11 +409,20 @@ validation right after the record changes, then at most every five minutes. A
 domain that Cloudflare blocks, or that neither serves the publication nor is
 active by the agreed deadline, fails the switch with `pages_domain_not_active`,
 and automatic DNS is restored as for any failed switch. A host that serves the
-publication is never rolled back at the deadline. When the switch makes the
-host live, Typeroll also sets up compressed HTML for it, as a normal publication
-does; the switched publication itself keeps `no-transform`, so HTML is sent
-compressed from the next publication (`transport_compression.code`
-`next_publication`).
+publication is never rolled back at the deadline.
+
+With automatic DNS, preparing the domain also sets up
+[compressed HTML](../../publishing/cloudflare/#compressed-html-on-the-website-host) for the
+future website host before the build, so the switched publication is sent
+compressed from the moment it is live. The Configuration Rule names only that
+host and acts only on traffic Cloudflare proxies, so it changes nothing before
+the switch, and a rolled-back switch leaves it without effect. Preparation
+leaves it for the switch when Cloudflare proxies the host to another origin now,
+or when the Site's rule in that zone still serves the live website host. In
+those cases, and with external DNS or a missing permission, the switch sets up
+the rule when it makes the host live, as a normal publication does; the
+switched publication itself keeps `no-transform`, so HTML is sent compressed
+from the next publication (`transport_compression.code` `next_publication`).
 
 ## Use your own AI agent
 
