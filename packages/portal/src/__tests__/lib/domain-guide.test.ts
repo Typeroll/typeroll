@@ -1,4 +1,4 @@
-import { beforeEach, afterEach, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { paths } from '@typeroll/shared';
 import { getStore } from '../../lib/datastore';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
@@ -186,4 +186,70 @@ it('puts an inactive Pages custom domain before a missing previous-address redir
   const guide=await readDomainGuide('org','site');
   expect(guide).toMatchObject({traffic_live:false,next_action:'retry_validation'});
   expect(guide.checks.find(check=>check.id==='previous:site-1.sites.example.com')).toMatchObject({status:'action_required'});
+});
+
+describe('a candidate that waits for approval', () => {
+  const pagesRoute = '/accounts/account/pages/projects/proj/domains/example.com';
+  let pages: Record<string, unknown>;
+  let records: Array<Record<string, unknown>>;
+  const domainReads = () => mocks.provider.mock.calls.filter(([path, options]) => path === pagesRoute && !options?.method).length;
+  beforeEach(async () => {
+    const { siteDomainConfigPath, domainPublicationRevision } = await import('../../lib/publishing/domain-config');
+    pages = { status: 'initializing' };
+    records = [{ id: 'wordpress', type: 'A', name: 'example.com', content: '192.0.2.10', proxied: false }];
+    mocks.provider.mockImplementation(async (path: string, options?: { method?: string }) => {
+      if (options?.method) throw new Error(`no provider writes: ${options.method} ${path}`);
+      if (path === pagesRoute) return pages;
+      if (path.startsWith('/zones?')) return [{ id: 'zone', name: 'example.com', status: 'active', account: { id: 'account' }, name_servers: ['ns1.example.net', 'ns2.example.net'] }];
+      if (path.startsWith('/zones/zone/dns_records')) return records;
+      return [{ certificate_status: 'active', hosts: ['example.com', '*.example.com'] }];
+    });
+    const config = await getSiteDomains('org', 'site');
+    // What the preparation job stored once, while Cloudflare still initialized the custom domain (production, 2026-12-21).
+    await getStore().updateDoc(siteDomainConfigPath('org', 'site'), { state: 'preparing',
+      candidate: { id: 'cand', job_id: 'job', revision: domainPublicationRevision(config), commit: 'c', deployment_id: 'd', verified_at: new Date().toISOString() },
+      published: { hosts: config.desired, dns_mode: 'automatic', publication_id: 'cand', job_id: 'job' },
+      preparation: { hostname: 'example.com', provider_status: 'initializing', certificate_ready: false, requirements: [], dns_fingerprint: 'stale', action: 'complete_validation', has_existing_traffic: true, validation_blocker: null } });
+    await getStore().setDoc(paths.deploy('org', 'site', 'job'), { status: 'running', phase: 'awaiting domain cutover approval', publication_intent: 'domain_prepare',
+      git_publication: { publication_id: 'cand', account_id: 'account', project: 'proj' } });
+    await getStore().setDoc(`${paths.site('org', 'site')}/publishing_targets/main`, { last_publication: { publication_id: 'cand', snapshot_job_id: 'job' } });
+  });
+
+  it('re-reads a stale preparation on check and offers the validation window from the facts', async () => {
+    const guide = await readDomainGuide('org', 'site');
+    expect(domainReads()).toBe(1);
+    expect(guide).toMatchObject({ state: 'ready_to_switch', next_action: 'approve',
+      preparation: { provider_status: 'initializing', certificate_ready: false, validation_blocker: { code: 'domain_prevalidation_unavailable', resolution: 'accept_validation_window' } } });
+    expect(guide.switch_summary.interruption).toContain('its current record points elsewhere');
+    expect(guide.switch_summary.validation_timeout_minutes).toBe(30);
+    // Polling reads re-read Cloudflare at most once a minute.
+    await readDomainGuide('org', 'site');
+    expect(domainReads()).toBe(1);
+  });
+
+  it('accepts every next_action it returns: refresh re-reads without a build while validation is pending', async () => {
+    pages = { status: 'pending', validation_data: { method: 'txt', txt_name: '_cf.example.com', txt_value: 'proof', status: 'pending' } };
+    const guide = await readDomainGuide('org', 'site');
+    expect(guide).toMatchObject({ state: 'preparing', next_action: 'refresh', preparation: { validation_blocker: null } });
+    pages = { status: 'active' };
+    const refreshed = await domainGuideAction('org', 'site', { action: 'refresh' }) as Awaited<ReturnType<typeof readDomainGuide>>;
+    expect(domainReads()).toBe(2);
+    expect(refreshed).toMatchObject({ state: 'ready_to_switch', next_action: 'approve', preparation: { certificate_ready: true } });
+    expect((await getStore().listDocs(paths.deploys('org', 'site'))).map(job => job.id)).toEqual(['job']);
+    const { siteDomainConfigPath } = await import('../../lib/publishing/domain-config');
+    await getStore().updateDoc(siteDomainConfigPath('org', 'site'), { state: 'failed' });
+    await expect(domainGuideAction('org', 'site', { action: 'refresh' })).rejects.toMatchObject({ code: 'domain_refresh_not_applicable' });
+    expect((await readDomainGuide('org', 'site')).next_action).toBe('prepare');
+  });
+
+  it('decides approval on a fresh read instead of the stored pending preparation', async () => {
+    const { approveDomainCutover, siteDomainConfigPath } = await import('../../lib/publishing/domain-config');
+    const stored = await getSiteDomains('org', 'site');
+    pages = { status: 'active' };
+    // The queue is not part of this test; the decision before it is.
+    await approveDomainCutover('org', 'site', { revision: stored.revision, candidate_id: 'cand' }).catch(error => expect(error).toMatchObject({ code: 'cutover_enqueue_failed' }));
+    expect(domainReads()).toBe(1);
+    const approved = await getStore().getDoc<any>(siteDomainConfigPath('org', 'site'));
+    expect(approved).toMatchObject({ state: 'distributing', validation_timeout_minutes: 30, approved_preparation: { certificate_ready: true, provider_status: 'active' } });
+  });
 });

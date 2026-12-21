@@ -43,7 +43,9 @@ export type TransportCompressionCode =
   | 'permission_required'
   | 'invalid_hosts' | 'duplicate_rule' | 'conflicting_rule' | 'read_back_mismatch' | 'provider_error'
   /** `degraded`: the verified rule no longer read back exactly right before the deployment went live. */
-  | 'rule_changed';
+  | 'rule_changed'
+  /** `not_applicable`: a domain switch verified the rule when it made the host live; the publication itself keeps no-transform. */
+  | 'next_publication';
 
 /** What a publication freezes; part of its identity. Never contains a timestamp. */
 export interface FrozenTransportCompression { hosts: string[]; zone_id: string; rule_ref: string }
@@ -122,7 +124,7 @@ export function compressionTargets(files: BuiltFile[]): CompressionTargets {
 export interface TransportProviderFailure { status: number; codes: number[]; operation: string | null }
 
 export type TransportRuleResult = { proof: TransportCompressionProof; reason: null } |
-  { proof: null; reason: Exclude<TransportCompressionCode, 'rule_verified' | 'version_address' | 'fallback_host' | 'domain_not_active' | 'external_dns' | 'zone_unavailable' | 'dry_run' | 'rule_changed'>; provider?: TransportProviderFailure };
+  { proof: null; reason: Exclude<TransportCompressionCode, 'rule_verified' | 'version_address' | 'fallback_host' | 'domain_not_active' | 'external_dns' | 'zone_unavailable' | 'dry_run' | 'rule_changed' | 'next_publication'>; provider?: TransportProviderFailure };
 
 /**
  * The deterministic `ref` of a Site's rule. Site ids are unique only within an Organization, and one Cloudflare zone
@@ -376,6 +378,18 @@ export async function prepareTransportCompression(ctx: TransportCompressionConte
     return report('unavailable', 'provider_error', `Typeroll could not check its Configuration Rule for ${ctx.host}${provider ? ` (${describeProviderFailure(provider)})` : ''}. ${keeps}`,
       { hosts, ...(provider ? { provider_error: provider } : {}) });
   }
+}
+
+/**
+ * The report of a domain switch once it made its website host live, from prepareTransportCompression run for that
+ * host. The switch republished a snapshot frozen while the host was not live, so its `_headers` keep no-transform
+ * (`frozenHosts` does not list the host): a verified rule then takes effect with the next publication, and the report
+ * says so instead of `enabled`. Every other result, a permission problem included, is recorded as it is.
+ */
+export function switchedHostCompression(report: TransportCompressionReport, frozenHosts: unknown, host: string): TransportCompressionReport {
+  if (report.state !== 'enabled' || transportCompressionHosts(frozenHosts)?.includes(host)) return report;
+  return { ...report, state: 'not_applicable', code: 'next_publication',
+    message: `Typeroll's Configuration Rule ${report.rule_ref} now lets Cloudflare compress HTML on ${(report.hosts ?? [host]).join(', ')}. This publication was built before ${host} went live, so it keeps no-transform and its HTML is sent uncompressed until the site is published again; that publication sends it compressed.` };
 }
 
 /**

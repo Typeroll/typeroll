@@ -365,10 +365,11 @@ export function buildSiteReadiness(input: ReadinessInput): SiteReadinessReport {
         `${which[0]!.toUpperCase()}${which.slice(1)} ${plain.length > 1 ? 'are' : 'is'} sent uncompressed, so the site takes longer to load on slow connections. ${compression.message}`,
         'Check Cloudflare → Speed → Optimization → Content Optimization (compression) and any Compression Rule for this host, then publish again.'), code: compression.code });
     } else {
-      const waiting = compression.state === 'not_applicable' && ['domain_not_active', 'dry_run'].includes(compression.code);
+      const waiting = compression.state === 'not_applicable' && ['domain_not_active', 'dry_run', 'next_publication'].includes(compression.code);
       const fix = compression.next_step
         ?? (compression.code === 'permission_required' ? 'Approve the Config Settings permission on the organization\'s Cloudflare connection, then publish again.'
           : compression.code === 'external_dns' || compression.code === 'zone_unavailable' ? 'Let Typeroll manage the host\'s DNS in a connected Cloudflare account, then publish again.'
+          : compression.code === 'next_publication' ? 'Publish the site again; that publication sends HTML compressed.'
           : waiting ? 'Publish again once the website host is live.'
           : compression.code === 'provider_error' ? providerErrorFix(compression.provider_error)
           : 'Resolve the cause in the message, then publish again.');

@@ -515,3 +515,15 @@ describe('observeTransportCompression', () => {
     expect(withCompressionObservation(report, home).message).toMatch(/^Rule verified\. The home page still came with no-transform when it was read/);
   });
 });
+
+describe('after a domain switch made its host live', () => {
+  it('names the next publication for a verified rule the switched publication could not use, and keeps every other result', async () => {
+    const { switchedHostCompression } = await import('../../lib/publishing/transport-compression');
+    const enabled = { state: 'enabled' as const, code: 'rule_verified' as const, message: 'sent compressed', hosts: ['example.com'], zone_id: 'zone', rule_ref: 'typeroll_compression_x', checked_at: 'now' };
+    expect(switchedHostCompression(enabled, undefined, 'example.com')).toMatchObject({ state: 'not_applicable', code: 'next_publication', rule_ref: 'typeroll_compression_x',
+      message: expect.stringContaining('until the site is published again') });
+    expect(switchedHostCompression(enabled, ['example.com'], 'example.com')).toBe(enabled);
+    const permission = { state: 'permission_required' as const, code: 'permission_required' as const, message: 'lacks Config Settings', action: 'approve_update' as const, checked_at: 'now' };
+    expect(switchedHostCompression(permission, undefined, 'example.com')).toBe(permission);
+  });
+});

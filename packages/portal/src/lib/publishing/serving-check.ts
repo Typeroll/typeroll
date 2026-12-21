@@ -122,8 +122,14 @@ export async function recordServingCheck(org: string, site: string, opts: { fetc
       observed: result.failing ? { host: result.failing.host, publication: result.failing.publication, http_status: result.failing.http_status, provider_hint: result.failing.provider_hint } : null };
   // An inconclusive Pages read (or none, without a known project) keeps the previous state, alarm included.
   const pagesConclusive = !!pages?.observation.status;
+  // Right after go-live, Cloudflare's API can still report the new domain pending or initializing while the host
+  // already answers with the current publication, which proves Pages serves it: no alarm for that lag. A domain
+  // that was active before and drops out of it, or one that is deactivated or blocked, stays an alarm.
+  const pagesIssue = pagesConclusive ? pagesDomainIssue(pages!.observation, pages!.project) : null;
+  const lagging = pagesIssue && ['pending', 'initializing'].includes(pagesIssue.status) && current.pages_domain?.status !== 'active' &&
+    result.hosts.some(host => host.role === 'website' && host.status === 'serving');
   const check: ServingCheck = pagesConclusive
-    ? { ...served, pages_domain: pages!.observation, pages_issue: pagesDomainIssue(pages!.observation, pages!.project) } : served;
+    ? { ...served, pages_domain: pages!.observation, pages_issue: lagging ? null : pagesIssue } : served;
   // A newer publication or domain change owns the configuration now; it schedules its own checks.
   const saved = await store.compareAndUpdateDoc<DomainConfiguration>(source, value => value.revision === config.revision &&
     value.published?.publication_id === config.published!.publication_id && value.state === 'live', { serving_check: check });

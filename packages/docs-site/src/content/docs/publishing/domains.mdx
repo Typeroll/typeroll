@@ -60,7 +60,7 @@ organization's build engine. `read_organization_build_engine` lists it under
 4. Select **Review traffic switch**, review the destination and interruption,
    then approve. For automatic DNS, Typeroll journals the prior records before
    writes and restores them if public verification fails or the agreed window
-   expires (15 minutes in the UI; API/MCP allow 5–45 minutes). If another
+   expires (30 minutes by default; API/MCP allow 5–45 minutes). If another
    administrator changed the records afterward, restoration stops with an explicit
    conflict instead of overwriting their changes. The switch then ends as failed:
    review the previous records shown with the conflict, then prepare again. The new
@@ -86,7 +86,7 @@ An old preview-branch preparation cannot activate traffic under this flow. Choos
 and publish for the domain again; the previous DNS journal is not reused.
 
 Agents use `guide_publishing_domain_change` (`check`, `preview`, `save`, `prepare`,
-`approve`, `rollback`, `retry_validation`, `repair_previous_host_redirects`) at
+`refresh`, `approve`, `rollback`, `retry_validation`, `repair_previous_host_redirects`) at
 `POST /api/v1/sites/{siteId}/publishing/domain-guide`.
 `onboard_publishing_domain_zone` uses the organization-scoped
 `POST /api/v1/publishing/domain-onboarding` endpoint for zone creation and reviewed
@@ -323,8 +323,11 @@ them. Referenced media is included in static output, not committed as images to 
    last published snapshot, excluding newer unpublished edits, and retargets
    links, canonicals, sitemap URLs and media references with the installed renderer.
 3. That publication replaces main at the current address. Check its indexing
-   settings, DNS requirements and certificates; use **Refresh domain setup** if
-   provider validation is still pending.
+   settings, DNS requirements and certificates. While Cloudflare has not validated
+   the hosts yet, the domain check and `read_publishing_domains` read them from
+   Cloudflare again (at most once a minute), and approval does so before it
+   decides. **Refresh domain setup** (`refresh`, the guide's `next_action` while
+   validation is pending) reads them now. None of these builds or changes DNS.
 4. **Review traffic switch**, then **Approve and switch traffic**. With external
    DNS, your administrator or agent applies the reviewed records.
 5. Typeroll verifies the real domain before reporting it live.
@@ -366,8 +369,12 @@ site once at the current address, which stores and publishes a sanitized copy,
 then prepare the domain change again.
 
 When a host already serves another website, Cloudflare Pages validates it only
-after its record points at Pages. Typeroll then asks you to accept a short
-**validation window**: the host does not answer until Cloudflare finishes, and
+after its record points at Pages. Typeroll recognizes this from the facts, even
+before Cloudflare reports an error: automatic DNS, HTTP validation (or no method
+yet while Cloudflare initializes the domain) and address records that do not
+point at the Pages project. With one such record it asks you to accept a short
+**validation window**; with several, your DNS administrator or agent replaces
+them. In the window the host does not answer until Cloudflare finishes, and
 Cloudflare does not document how long that takes. Typeroll never changes the
 record without that acceptance. See
 [switch an apex from an existing host](../../guides/customer-publishing/#switch-an-apex-from-an-existing-host)
@@ -391,13 +398,22 @@ with the provider, and the switch review repeats it under
 domain from the previous host (for example MyKinsta → Domains) right before or
 right after approving the switch, inside the validation window.
 
-The switch goes live only when Cloudflare reports the website host's Pages
-custom domain as `active`. Until then the job waits with the Pages status in its
-message and asks Cloudflare to retry validation (at most every five minutes)
-once the record points at the Pages project. A domain that Cloudflare blocks,
-or that is not active by the agreed deadline, fails the switch with
-`pages_domain_not_active`, and automatic DNS is restored as for any failed
-switch.
+The switch goes live when Cloudflare reports the website host's Pages custom
+domain as `active`, or as soon as the host itself answers its home page with
+HTTP 200 and this publication's `X-Typeroll-Publication` header. Cloudflare's
+API can report `pending` for minutes after Pages already serves the host; the
+job then records `pages_domain.served_at` and continues with the remaining
+checks (redirect hosts, static redirect overflow). Until one of the two holds,
+the job waits with the Pages status in its message and asks Cloudflare to retry
+validation right after the record changes, then at most every five minutes. A
+domain that Cloudflare blocks, or that neither serves the publication nor is
+active by the agreed deadline, fails the switch with `pages_domain_not_active`,
+and automatic DNS is restored as for any failed switch. A host that serves the
+publication is never rolled back at the deadline. When the switch makes the
+host live, Typeroll also sets up compressed HTML for it, as a normal publication
+does; the switched publication itself keeps `no-transform`, so HTML is sent
+compressed from the next publication (`transport_compression.code`
+`next_publication`).
 
 ## Use your own AI agent
 

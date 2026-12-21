@@ -918,6 +918,50 @@ it.each(['live', 'timeout', 'manual rollback'])('switches one reviewed record af
   }
 });
 
+it.each(['before the deadline', 'at the deadline'])('marks the switched host live once it serves this publication %s, while Cloudflare still reports its Pages domain pending', async (when) => {
+  const store = getStore();
+  const active = { website_host: 'old.example.com', media_host: null, media_path_prefix: '' };
+  await store.updateDoc(siteDomainConfigPath('org', 'site'), { active });
+  await prepareFromCurrentPublication();
+  await executeCustomerPublication(args);
+  complete(mocks.push.mock.calls[0][1].branch);
+  let serving = false;
+  mocks.probe.mockImplementation(async origin => origin.includes('.pages.dev') || origin === 'https://old.example.com' || serving);
+  const records: Array<Record<string, unknown>> = [{ id: 'existing', type: 'A', name: 'www.example.com', content: '192.0.2.10', proxied: false }];
+  const provider = mocks.cloudflare.getMockImplementation()!;
+  mocks.cloudflare.mockImplementation(async (route, options) => {
+    // Cloudflare's API keeps reporting the custom domain initializing, then pending, minutes after Pages serves it.
+    if (route.includes('/domains/')) return { status: options?.method === 'PATCH' || records[0].type === 'CNAME' ? 'pending' : 'initializing' };
+    if (route === '/zones/zone/dns_records/existing' && ['PATCH', 'PUT'].includes(options?.method)) { records.splice(0, 1, { id: 'existing', ...options.body }); return {}; }
+    if (route.includes('/dns_records') && !options?.method) return records;
+    return provider(route, options);
+  });
+  expect(await executeCustomerPublication(args)).toBe('ran');
+  const prepared = await getSiteDomains('org', 'site');
+  // Without Cloudflare's error text, the facts (HTTP validation pending, one record elsewhere) offer the window.
+  expect(prepared).toMatchObject({ state: 'ready_to_switch', preparation: { provider_status: 'initializing', validation_blocker: { resolution: 'accept_validation_window' } } });
+  await store.updateDoc(siteDomainConfigPath('org', 'site'), { cutover_approved_revision: prepared.revision, approved_preparation: prepared.preparation, approved_validation_window: true });
+  await executeCustomerPublication(args);
+  await executeCustomerPublication(args);
+  complete('main');
+  expect(await executeCustomerPublication(args)).toBe('waiting');
+  expect(records[0]).toMatchObject({ type: 'CNAME', content: `${project}.pages.dev`, proxied: true });
+  const waiting = await store.getDoc<any>(jobPath);
+  expect(waiting).toMatchObject({ status: 'running', pages_domain: { status: 'pending', retried_at: expect.any(String) } });
+  expect(waiting.pages_domain.served_at).toBeUndefined();
+  if (when === 'at the deadline') await store.updateDoc(`${paths.site('org', 'site')}/domain_cutovers/${prepared.candidate!.id}`, { deadline_at: Date.now() - 1 });
+  serving = true;
+  const homeProbes = () => mocks.probe.mock.calls.filter(([origin, route, id]) => origin === 'https://www.example.com' && route === '/' && id === waiting.git_publication.publication_id).length;
+  const before = homeProbes();
+  expect(await executeCustomerPublication(args)).toBe('ran');
+  expect(await store.getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded', phase: 'live', deploy_url: 'https://www.example.com',
+    pages_domain: { status: 'pending', served_at: expect.any(String) } });
+  expect(homeProbes() - before).toBe(1);
+  // Never rolled back: the switched record stays and the host is live.
+  expect(records[0]).toMatchObject({ type: 'CNAME', content: `${project}.pages.dev`, proxied: true });
+  expect(await getSiteDomains('org', 'site')).toMatchObject({ state: 'live', active: { website_host: 'www.example.com' } });
+});
+
 it('does not mark the host live while its Pages custom domain is deactivated, even when something answers it (CH-07)', async () => {
   const store = getStore();
   const active = { website_host: 'old.example.com', media_host: null, media_path_prefix: '' };
@@ -925,8 +969,9 @@ it('does not mark the host live while its Pages custom domain is deactivated, ev
   await prepareFromCurrentPublication();
   await executeCustomerPublication(args);
   complete(mocks.push.mock.calls[0][1].branch);
-  // A previous host's Cloudflare for SaaS hostname keeps answering, so the public probe alone would pass.
-  mocks.probe.mockResolvedValue(true);
+  // A previous host's Cloudflare for SaaS hostname keeps answering, so the public probe alone would pass;
+  // its home page does not carry this publication's header, so it is no proof that Pages serves the host.
+  mocks.probe.mockImplementation(async (_origin, route) => route !== '/');
   let pages: Record<string, unknown> = { status: 'pending', validation_data: { method: 'http' }, verification_data: { error_message: 'CNAME record not set' } };
   const records: Array<Record<string, unknown>> = [{ id: 'existing', type: 'A', name: 'www.example.com', content: '192.0.2.10', proxied: false }];
   const provider = mocks.cloudflare.getMockImplementation()!;
@@ -964,7 +1009,8 @@ it('marks the host live once Cloudflare reports its Pages custom domain active a
   await prepareFromCurrentPublication();
   await executeCustomerPublication(args);
   complete(mocks.push.mock.calls[0][1].branch);
-  mocks.probe.mockResolvedValue(true);
+  // The home page does not answer with this publication until Cloudflare activates the domain.
+  mocks.probe.mockImplementation(async (_origin, route) => route !== '/' || status === 'active');
   let status = 'active';
   const provider = mocks.cloudflare.getMockImplementation()!;
   mocks.cloudflare.mockImplementation(async (route, options) => {
@@ -2569,6 +2615,19 @@ describe('compressed HTML on the website host', () => {
   const disableRule = (current: any) => ({ ...current, rules: current.rules.map((rule: any) => ({ ...rule, enabled: false })) });
   const entrypointReads = () => mocks.cloudflare.mock.calls.flatMap(([route, request], index) => route === CONFIG_ENTRYPOINT && !request?.method ? [mocks.cloudflare.mock.invocationCallOrder[index]!] : []);
   const pushed = (call = 0) => JSON.parse(mocks.push.mock.calls[call][1].files['publication.json']);
+  /** Prepare the domain, approve the switch and run the publication until it is live. */
+  async function goLiveThroughDomainSwitch() {
+    await prepareFromCurrentPublication();
+    await executeCustomerPublication(args);
+    expect((await getStore().getDoc<any>(jobPath)).transport_compression).toMatchObject({ code: 'domain_not_active' });
+    complete(mocks.push.mock.calls[0][1].branch); mocks.probe.mockResolvedValue(true);
+    expect(await executeCustomerPublication(args)).toBe('ran');
+    const prepared = await getSiteDomains('org', 'site');
+    await getStore().updateDoc(siteDomainConfigPath('org', 'site'), { cutover_approved_revision: prepared.revision, approved_preparation: prepared.preparation });
+    await executeCustomerPublication(args);
+    complete('main');
+    for (let attempt = 0; attempt < 4 && (await getStore().getDoc<any>(jobPath)).status === 'running'; attempt++) await executeCustomerPublication(args);
+  }
 
   it('ensures the rule and freezes the website host when the connection grants Config Settings', async () => {
     await grantConfigSettings();
@@ -2644,6 +2703,23 @@ describe('compressed HTML on the website host', () => {
     expect(pushed()).not.toHaveProperty('transport_compression');
     expect((await getStore().getDoc<any>(jobPath)).transport_compression).toMatchObject({ state: 'permission_required', code: 'permission_required' });
     expect(mocks.cloudflare.mock.calls.some(([route]) => String(route).includes('http_config_settings'))).toBe(false);
+  });
+
+  it('verifies the rule when a domain switch makes its host live, and says the next publication sends HTML compressed', async () => {
+    await grantConfigSettings();
+    configurationRules();
+    await goLiveThroughDomainSwitch();
+    const ref = `typeroll_compression_${createHash('sha256').update('org\0site').digest('hex').slice(0, 16)}`;
+    expect(pushed()).not.toHaveProperty('transport_compression');
+    expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded', phase: 'live',
+      transport_compression: { state: 'not_applicable', code: 'next_publication', hosts: ['www.example.com'], zone_id: 'zone', rule_ref: ref,
+        message: expect.stringContaining('keeps no-transform') } });
+  });
+
+  it('reports a missing permission after a domain switch as a normal publication does, without stopping it', async () => {
+    await goLiveThroughDomainSwitch();
+    expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded', phase: 'live',
+      transport_compression: { state: 'permission_required', code: 'permission_required', hosts: ['www.example.com'] } });
   });
 
   it('keeps no-transform while a domain is prepared, even when the live publication had compression', async () => {

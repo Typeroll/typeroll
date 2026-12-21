@@ -626,9 +626,11 @@ when it serves anything else. See
 ### Switch an apex from an existing host
 
 Cloudflare Pages validates a hostname that already serves another website only
-after its record points at Pages. Cloudflare reports `CNAME record not set` and
-offers no way to validate the hostname in advance, so Typeroll reports
-`domain_prevalidation_unavailable`. The switch has a window in which the
+after its record points at Pages, and offers no way to validate it in advance.
+Typeroll reports `domain_prevalidation_unavailable` when the facts show this:
+HTTP validation (or no method yet while Cloudflare initializes the domain) and
+address records that do not point at the Pages project. Cloudflare's own error,
+`CNAME record not set`, often appears only later. The switch has a window in which the
 hostname does not answer until Cloudflare finishes validation. Cloudflare does not
 document how long that takes; plan for a quiet period. There is no zero-downtime
 method for this case.
@@ -658,8 +660,11 @@ redirecting to it, moving from another host:
    window. With one reviewed record, Typeroll replaces it with the proxied CNAME to
    Pages after the final build is verified, makes `www` proxied, waits for
    Cloudflare's validation and checks the public site and the `www` redirect.
-6. If the site is not live when the 45-minute observation window ends, restore the
-   previous records listed in the message (`previous_records` in the API).
+   The site is live as soon as the host answers with the new publication, even
+   while Cloudflare's API still reports the domain `pending`.
+6. If the host neither serves the site nor has an active Pages domain within the
+   validation window (30 minutes by default), Typeroll restores the previous
+   records listed in the message (`previous_records` in the API).
 
 With several address records on the hostname, or with external DNS management,
 replace them with the proxied CNAME from the requirements yourself or through your

@@ -73,14 +73,31 @@ const describeRecord = (record: { type: string; name: string; content: string; p
  * Cloudflare Pages validates this hostname over HTTP only once its record points at Pages, and offers no
  * pre-validation. The switch therefore has a window until Cloudflare validates it; Cloudflare does not
  * document its length. A single reviewed record can be switched by Typeroll after explicit acceptance.
+ * `reported` is Cloudflare's own error text, when it gives one: supporting evidence, not a requirement.
  */
-function prevalidationBlocker(hostname: string, traffic: DnsRequirement, previous: NonNullable<DomainPreparation['previous_records']>): NonNullable<DomainPreparation['validation_blocker']> {
+function prevalidationBlocker(hostname: string, traffic: DnsRequirement, previous: NonNullable<DomainPreparation['previous_records']>, reported: string | null): NonNullable<DomainPreparation['validation_blocker']> {
   const restore = previous.map(describeRecord).join(', ');
   const switchStep = previous.length === 1
     ? 'At a quiet time, approve the switch and accept the validation window (Switch website traffic in Publishing, or approve_publishing_domain_cutover with accept_validation_window: true). Typeroll then changes this one reviewed record, waits for Cloudflare to validate the hostname and verifies the published site before marking it live.'
     : `At a quiet time, replace the ${previous.length} current records with the proxied ${traffic.type} ${traffic.name} → ${traffic.content} yourself or through your AI agent, then prepare the domain change again. Typeroll does not delete several records automatically.`;
   return { code: 'domain_prevalidation_unavailable', resolution: previous.length === 1 ? 'accept_validation_window' : 'external_dns_change',
-    message: `Cloudflare Pages validates ${hostname} only after its record points at Pages (Cloudflare reports "CNAME record not set"), and it cannot validate the hostname while the current website keeps serving it. Expect a short window after the switch in which ${hostname} does not answer until Cloudflare finishes validation; Cloudflare does not document how long this takes. Before switching, keep the zone active with DNS-only records and wait until its Universal SSL certificate is active (SSL/TLS → Edge Certificates; Cloudflare issues it 15 minutes to 24 hours after the zone becomes active). ${switchStep} To roll back, restore ${restore}. Retrying the build or reconnecting the account does not change this requirement.` };
+    message: `Cloudflare Pages validates ${hostname} only after its record points at Pages (${reported ? `Cloudflare reports "${reported}"` : `its current ${previous.length === 1 ? 'record points' : 'records point'} elsewhere`}), and it cannot validate the hostname while the current website keeps serving it. Expect a short window after the switch in which ${hostname} does not answer until Cloudflare finishes validation; Cloudflare does not document how long this takes. Before switching, keep the zone active with DNS-only records and wait until its Universal SSL certificate is active (SSL/TLS → Edge Certificates; Cloudflare issues it 15 minutes to 24 hours after the zone becomes active). ${switchStep} To roll back, restore ${restore}. Retrying the build or reconnecting the account does not change this requirement.` };
+}
+
+const cnameNotSet = (domain: any) => domain.verification_data?.error_message === 'CNAME record not set';
+/**
+ * Whether Cloudflare validates the custom domain over HTTP. While a new domain is still initializing or
+ * pending, Cloudflare may not name the method yet; Pages custom domains are validated over HTTP unless they
+ * report TXT validation, so an unnamed method counts as HTTP then.
+ */
+function httpValidation(domain: any) {
+  const method = domain.validation_data?.method;
+  return method === 'http' || (!method && ['initializing', 'pending'].includes(String(domain.status ?? 'pending')));
+}
+/** Whether any address record answers the hostname from somewhere other than this project's Pages address. */
+function pointsElsewhere(records: Array<{ type: string; content: string }>, traffic: DnsRequirement) {
+  const target = traffic.content.toLowerCase().replace(/\.$/, '');
+  return records.some(record => !(record.type === 'CNAME' && String(record.content).toLowerCase().replace(/\.$/, '') === target));
 }
 
 function trafficRequirement(hostname: string, project: string, branch: string, deployment?: { aliases?: unknown; short_id?: unknown } | null): DnsRequirement {
@@ -157,8 +174,8 @@ export async function preparePagesDomain(provider: Provider, input: { accountId:
     traffic.status = 'configured'; result.action = 'verify'; return result;
   }
   if (addressRecords.length) {
-    if (!result.certificate_ready && validation?.method === 'http' && domain.verification_data?.error_message === 'CNAME record not set') {
-      result.validation_blocker = prevalidationBlocker(hostname, traffic, result.previous_records!);
+    if (!result.certificate_ready && httpValidation(domain) && (pointsElsewhere(addressRecords, traffic) || cnameNotSet(domain))) {
+      result.validation_blocker = prevalidationBlocker(hostname, traffic, result.previous_records!, cnameNotSet(domain) ? 'CNAME record not set' : null);
     }
     result.action = result.certificate_ready ? 'approve_cutover' : 'complete_validation';
     return result;

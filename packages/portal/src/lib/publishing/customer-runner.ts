@@ -1,4 +1,4 @@
-import { fallBack } from '../runtime/error-log';
+import { fallBack, logSkipped } from '../runtime/error-log';
 import { freezeMediaPreparation } from '../../../../../scripts/fixtures/static-publication/media-preparation.mjs';
 import { freezeMediaRedirects } from './media-redirect-policy';
 import { mediaPathRedirects } from './media-path-redirects';
@@ -8,7 +8,7 @@ import { previousHostHolders, previousWebsiteHosts, preparePreviousHosts, retire
 import { refreshBuildFailure } from '../builds/failure-status';
 import { buildTaskPhase, buildingPhase } from '../builds/progress-phase';
 import { journaledDomainProvider, armDomainCutover, recordDomainCutover, readDomainCutover, completeDomainCutover, rollbackDomainCutover } from './domain-cutover-journal';
-import { domainPublicationRevision } from './domain-config';
+import { DEFAULT_VALIDATION_TIMEOUT_MINUTES, domainPublicationRevision } from './domain-config';
 import { assertVerificationRetry, candidateVerificationRetry, PREVIOUS_HOSTS_PHASE, VERIFICATION_RETRY_CODES } from './verification-retry';
 import { observePublicationServing } from './publication-serving';
 import { scheduleServingChecks, servingAlarm } from './serving-check';
@@ -47,7 +47,7 @@ import { projectStaticPublication, withSiteKind } from '../../../../../scripts/l
 import { probePublication } from '../deploy/availability';
 import type { EnqueueArgs, DeployRunOutcome } from '../deploy/queue';
 import { preparePagesDomain, applyPreparedTraffic, validationWindowAllowed, findZone } from './domain-provider';
-import { hostPointsAtProject, observePagesDomain, pagesDomainIssue, type PagesDomainIssue, type PagesDomainObservation } from './pages-domain-status';
+import { hostPointsAtProject, observePagesDomain, pagesDomainIssue, pagesDomainUnserved, type PagesDomainIssue, type PagesDomainObservation } from './pages-domain-status';
 import { finishDryRun, publicationLanguageWarnings } from './dry-run-validation';
 import { assertPublicationGate, publicationGate, publicationLinkReport, type PublicationGate } from './publication-link-gate';
 import { redirectRuleCount, summarizePublishedFiles } from './published-files';
@@ -91,7 +91,7 @@ import { measurePublicationStep, withPublicationCoordinatorTiming } from './coor
 import { SITE_PREVIEW_TARGET, previewTargetId, publicationAddressLabel, pruneReplacedSitePreviews } from './site-preview';
 import { freezeShareMediaFallback } from './share-media-plan';
 import { checkPublicationEmbeds } from './embed-checks';
-import { observePublicationCompression, prepareTransportCompression, publicationCompressionTargets, recheckTransportCompression, withCompressionObservation, type TransportCompressionReport } from './transport-compression';
+import { observePublicationCompression, prepareTransportCompression, publicationCompressionTargets, recheckTransportCompression, switchedHostCompression, withCompressionObservation, type TransportCompressionReport } from './transport-compression';
 
 interface GitPublication extends CustomerVerification, PublicationFormProtection {
   bulk_redirects?: BulkPlanReference;
@@ -259,11 +259,19 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
   const becomesLive = (publication: GitPublication) => args.versionId === 'main' && !publication.website_host.endsWith('.pages.dev') &&
     (preparingDomain || liveHostBefore !== publication.website_host);
   /**
+   * Whether the website host answers its home page with HTTP 200 and this publication's X-Typeroll-Publication:
+   * only Cloudflare Pages serving this project can answer so. One HEAD request (probePublication).
+   */
+  const servesPublication = (publication: GitPublication) => probePublication(`https://${publication.website_host}`, '/', publication.publication_id);
+  /**
    * CH-07: read the website host's Pages custom domain before marking it live.
    * Null when it is active or the read is inconclusive (the public probe still
    * decides). A pending or deactivated domain gets Cloudflare's validation
    * retry once the host points at the project (rate-limited); `blocked` stops
-   * the publication, which rolls back an armed traffic switch.
+   * the publication, which rolls back an armed traffic switch. While the API
+   * still reports the domain not active, one probe of the host decides: a host
+   * that serves this publication is served by Pages, so the API status is not
+   * waited for (it can lag minutes behind). That proof is kept as `served_at`.
    */
   const pagesDomainGate = async (publication: GitPublication, provider: Awaited<ReturnType<typeof cloudflareClient>>, zone?: { provider: any; zoneId: string } | null): Promise<PagesDomainIssue | null> => {
     const previous = (await store.getDoc<GitJob>(jobPath))?.pages_domain;
@@ -279,11 +287,14 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         return found ? hostPointsAtProject({ host, project: publication.project, branch: publication.branch, deployment: publication.deployment_receipt, zone: { provider: access.provider, zoneId: found.id } }) : null;
       } });
     if (!observation.status) return null;
-    await store.updateDoc(jobPath, { pages_domain: observation });
     const issue = pagesDomainIssue(observation, publication.project);
+    const servedAt = !issue || issue.status === 'blocked' || issue.status === 'missing' ? null
+      : previous?.host === host && previous.served_at ? previous.served_at : await servesPublication(publication) ? new Date().toISOString() : null;
+    await store.updateDoc(jobPath, { pages_domain: servedAt ? { ...observation, served_at: servedAt } : observation });
     if (issue && observation.retry === 'requested') console.info(JSON.stringify({ event: 'pages_domain_validation_retried', site_id: args.siteId, job_id: args.jobId, host, status: observation.status }));
     if (issue?.status === 'blocked' || issue?.status === 'missing') throw new ConnectionError(`${issue.message} The website host was not marked live.`, 409, 'pages_domain_not_active', { pages_domain: observation });
-    return issue;
+    if (servedAt && !previous?.served_at) console.info(JSON.stringify({ event: 'pages_domain_served_before_active', site_id: args.siteId, job_id: args.jobId, host, status: observation.status }));
+    return servedAt ? null : issue;
   };
   /**
    * Read the verified Configuration Rule once more right before this publication's deployment goes live. A changed
@@ -497,7 +508,12 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     }
     if (job.git_publication) {
       const cutover = await readDomainCutover(args.orgId, args.siteId, job.git_publication.publication_id);
-      if (cutover?.state === 'armed' && cutover.deadline_at <= Date.now()) {
+      // A host that already serves this publication is never rolled back at the deadline, whatever Cloudflare's
+      // API still reports: the verification continues. One probe decides when no earlier one proved it.
+      const served = cutover?.state === 'armed' && cutover.deadline_at <= Date.now() && (job.pages_domain?.host === job.git_publication.website_host && !!job.pages_domain.served_at ||
+        await servesPublication(job.git_publication));
+      if (served && job.pages_domain?.host === job.git_publication.website_host && !job.pages_domain.served_at) await store.updateDoc(jobPath, { pages_domain: { ...job.pages_domain, served_at: new Date().toISOString() } });
+      if (cutover?.state === 'armed' && cutover.deadline_at <= Date.now() && !served) {
         const pages = pagesDomainIssue(job.pages_domain);
         if (pages) throw new ConnectionError(`The agreed traffic validation window expired while the Cloudflare Pages custom domain ${pages.host} was still ${pages.status}, not active. Restoring previous DNS. ${pages.remedy} Then prepare and approve the switch again.`, 409, 'pages_domain_not_active', { pages_domain: job.pages_domain });
         throw new ConnectionError('The agreed traffic validation window expired. Restoring previous DNS.', 409, 'domain_cutover_timeout');
@@ -515,8 +531,8 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     // Preserve the build's actual failure instead of masking it with the later
     // public-verification timeout after a long media preparation phase.
     if (buildTask && ['failed', 'cancelled'].includes(buildTask.status)) await measurePublicationStep('build_status', () => completedBuild(args.orgId, job.git_publication!.build_task_key!));
-    if (!preparingBuild && Number.isFinite(observationStart) && Date.now() - observationStart > 45 * 60_000 && pagesDomainIssue(job.pages_domain)) {
-      const pages = pagesDomainIssue(job.pages_domain)!;
+    if (!preparingBuild && Number.isFinite(observationStart) && Date.now() - observationStart > 45 * 60_000 && pagesDomainUnserved(job.pages_domain)) {
+      const pages = pagesDomainUnserved(job.pages_domain)!;
       throw new ConnectionError(`Publication verification stopped after 45 minutes: the Cloudflare Pages custom domain ${pages.host} is still ${pages.status}, not active, so the website host was not marked live. ${pages.remedy}`, 409, 'pages_domain_not_active', { pages_domain: job.pages_domain });
     }
     // The switched website record never became proxied: the static redirect overflow would silently do nothing.
@@ -1387,7 +1403,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       const restore = (domains.approved_preparation?.previous_records ?? []).map(record => `${record.type} ${record.name} ${record.content} (${record.proxied ? 'proxied' : 'DNS only'})`).join(', ');
       const pagesNote = pagesPending ? ` ${pagesPending.message}` : '';
       await store.updateDoc(jobPath, { phase: validationWindow ? `waiting for Cloudflare to validate ${publication.website_host} after the approved switch` : pagesPending ? `waiting for Cloudflare Pages to validate ${publication.website_host}` : preparation.action === 'verify' ? 'distributing' : 'awaiting domain setup', dns_requirements: preparation.requirements,
-        ...(validationWindow ? { verification_message: `${publication.website_host} now points at Cloudflare Pages and does not answer until Cloudflare validates it. If it is not live within ${domains.validation_timeout_minutes ?? 15} minutes of the traffic switch, Typeroll restores the saved records unless they have been edited since. Previous destination: ${restore || 'no previous record'}.${pagesNote} Public verification will retry automatically.` }
+        ...(validationWindow ? { verification_message: `${publication.website_host} now points at Cloudflare Pages and does not answer until Cloudflare validates it. If it is not live within ${domains.validation_timeout_minutes ?? DEFAULT_VALIDATION_TIMEOUT_MINUTES} minutes of the traffic switch, Typeroll restores the saved records unless they have been edited since. Previous destination: ${restore || 'no previous record'}.${pagesNote} Public verification will retry automatically.` }
           : pagesPending ? { verification_message: `${pagesPending.message} Public verification will retry automatically.` } : {}) });
       return await waitForPublicationCondition(jobPath, (await store.getDoc<GitJob>(jobPath))?.phase ?? 'provider');
     }
@@ -1422,6 +1438,22 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       // Checked rules are progress: continue at once. Only a batch that does not answer yet waits on the backoff.
       if (redirects === 'progress') return await schedulePublication(jobPath, 'verifying static redirect overflow');
       return await waitForPublicationCondition(jobPath, 'verifying static redirect overflow');
+    }
+    // A domain switch froze no-transform while its host was not live. Once the switch makes the host live, the same
+    // check as a normal publication ensures and verifies the host's Configuration Rule, so the next publication is
+    // sent compressed, and records why (a missing permission exactly as a normal publication does). Never stops the switch.
+    const switchedCompression = (await store.getDoc<GitJob>(jobPath))?.transport_compression;
+    if (preparingDomain && becomesLive(publication) && (!switchedCompression || switchedCompression.code === 'domain_not_active')) {
+      try {
+        const compression = await measurePublicationStep('compression_prepare', () => prepareTransportCompression({
+          orgId: args.orgId, siteId: args.siteId, groupId: group.id, versionId: args.versionId, host: publication!.website_host, fallbackHost: fallback,
+          activeHost: publication!.website_host, preparingDomain: false, dnsMode: domains.dns_mode, previousHosts: null, dryRun: args.dryRun === true, jobPath, beforeWrite: assertLease }));
+        await assertLease();
+        await store.updateDoc(jobPath, { transport_compression: switchedHostCompression(compression.report, frozen.transport_compression?.hosts, publication.website_host) });
+      } catch (error) {
+        if (leaseLost || (error instanceof ConnectionError && error.code === 'publication_lease_lost')) throw error;
+        logSkipped('customer-runner/executePublicationAttempt/switchedHostCompression', error);
+      }
     }
     // With a verified rule, one read of the live home page, the heaviest other page and one own stylesheet or script
     // (picked from this build's file list) confirms they are sent compressed; it never fails the publication.

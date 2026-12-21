@@ -38,6 +38,11 @@ export interface PagesDomainObservation {
   dns_points_at_project?: boolean | null;
   /** Why the read was inconclusive. */
   error?: string;
+  /**
+   * When the host answered 200 with this publication's X-Typeroll-Publication although Cloudflare's API did not
+   * report the domain active yet: proof that Pages serves it (the API status lags behind). Recorded by a publication.
+   */
+  served_at?: string | null;
 }
 
 export interface PagesDomainIssue {
@@ -126,6 +131,11 @@ export async function hostPointsAtProject(input: { host: string; project: string
   try { return (await resolve(input.host)).some(value => normal(value) === target) ? true : null; }
   // External DNS may flatten or proxy the record; not seeing the CNAME is no evidence either way.
   catch { return null; }
+}
+
+/** The issue that still stops a publication: none once the host was seen serving the publication (served_at). */
+export function pagesDomainUnserved(observation: PagesDomainObservation | null | undefined, project?: string): PagesDomainIssue | null {
+  return observation?.served_at ? null : pagesDomainIssue(observation, project);
 }
 
 /** Plain issue text for a website host whose Pages custom domain is not active. Null when active or unknown. */
