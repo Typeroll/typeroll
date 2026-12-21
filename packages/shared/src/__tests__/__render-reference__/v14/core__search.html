@@ -32,6 +32,7 @@
 [data-block="search"] { max-width: 40rem; margin-inline: auto; padding: 1rem; }
 [data-block="search"] .block-search-note { opacity: 0.6; font-size: 0.9rem; padding: 0.5rem 0; text-align: center; }
 [data-block="search"] .pagefind-ui { --pagefind-ui-primary: var(--color-primary, #111); --pagefind-ui-text: var(--color-text, #111); }
+[data-block="search"]:where([data-tr-js] *):not([data-enhanced="false"]) .block-search-mount:empty { min-block-size: calc(64px * var(--pagefind-ui-scale, 0.8)); }
 
 /* core/search defaults */
 /* In a column or a grid cell the search field starts where the content beside it starts. */

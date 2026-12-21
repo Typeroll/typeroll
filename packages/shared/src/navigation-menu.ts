@@ -1,13 +1,21 @@
 import type { BlockType } from './types.js';
 import { pixels } from './presentation-fields.js';
 import { blockOutputForVersion, MENU_COLLAPSE_BY_ITEMS_RENDER_VERSION, MENU_ROW_RENDER_VERSION, NAVIGATION_ROW_GAP_RENDER_VERSION } from './render-version.js';
+import { EXPECTS_ENHANCEMENT } from './block-enhancement.js';
+
+/**
+ * Enhanced, or about to be: a page whose block scripts will run lays the menu out folded from the first paint, so it
+ * does not shrink from its unfolded fallback when the script runs (block-enhancement.ts). Same specificity as
+ * `[data-enhanced="true"]`; `data-enhanced="false"` (the script could not enhance it) keeps the fallback.
+ */
+const ENHANCED = `:is([data-enhanced="true"],${EXPECTS_ENHANCEMENT})`;
 
 /** A Block menu's links fold into the menu button below this width (render version 31 adds 1280, for automatic menus only). */
 const collapseCss = (width: string) => `@media(max-width:${Number(width)-1}px) {
-[data-block="navigation_menu"][data-collapse="${width}"][data-enhanced="true"] > .block-menu-open { display:inline-flex; align-items:center; justify-content:center; }
+[data-block="navigation_menu"][data-collapse="${width}"]${ENHANCED} > .block-menu-open { display:inline-flex; align-items:center; justify-content:center; }
 [data-block="navigation_menu"][data-collapse="${width}"][data-mobile-override="true"] > .block-menu-content { display:none; }
 [data-block="navigation_menu"][data-collapse="${width}"][data-mobile-override="true"] > .block-menu-mobile { display:block; }
-[data-block="navigation_menu"][data-collapse="${width}"][data-enhanced="true"] > :is(.block-menu-content,.block-menu-mobile) { display:none; }
+[data-block="navigation_menu"][data-collapse="${width}"]${ENHANCED} > :is(.block-menu-content,.block-menu-mobile) { display:none; }
 }`;
 
 /** Shared navigation or an independent mobile tree, enhanced into a small-screen modal. */
@@ -58,7 +66,8 @@ window.TyperollBlocks.register('core/navigation_menu', el => {
   const dialog = el.querySelector(':scope > .block-menu-dialog');
   const closeButton = dialog?.querySelector('.block-menu-close');
   const scroll = dialog?.querySelector('.block-menu-scroll');
-  if (!button || !content || !dialog || !closeButton || !scroll || typeof dialog.showModal !== 'function') return;
+  // Not enhanced: the menu keeps its links in the page (block-enhancement.ts).
+  if (!button || !content || !dialog || !closeButton || !scroll || typeof dialog.showModal !== 'function') { el.dataset.enhanced = 'false'; return; }
   const media = matchMedia('(max-width:' + (Number(el.dataset.collapse)-1) + 'px)');
   let previousOverflow = null;
   let removalObserver = null;
@@ -117,7 +126,7 @@ const NAVIGATION_MENU_V16_TEMPLATE = navigationMenu.template!
   .replace('style="--menu-background:{{background}}"', 'style="--menu-background:{{background}};--menu-toggle-color:{{toggle_color}}"')
   .replace('<path d="M3 6h18M3 12h18M3 18h18"/></svg></button>', '<path d="M3 6h18M3 12h18M3 18h18"/></svg>{{#show_toggle_label}}<span class="block-menu-open-label">{{toggle_label}}</span>{{/show_toggle_label}}</button>');
 const toggleAlignCss = (width: string) => `@media(max-width:${Number(width)-1}px) {
-[data-block="navigation_menu"][data-collapse="${width}"][data-enhanced="true"]:is([data-toggle-align="center"],[data-toggle-align="end"]) > .block-menu-open { display:flex; inline-size:fit-content; }
+[data-block="navigation_menu"][data-collapse="${width}"]${ENHANCED}:is([data-toggle-align="center"],[data-toggle-align="end"]) > .block-menu-open { display:flex; inline-size:fit-content; }
 }`;
 const NAVIGATION_MENU_V16_CSS = `${navigationMenu.styles}
 [data-block="navigation_menu"] > .block-menu-open { color:var(--menu-toggle-color,inherit); }

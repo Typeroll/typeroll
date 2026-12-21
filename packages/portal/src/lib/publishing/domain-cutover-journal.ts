@@ -5,7 +5,7 @@ import { ConnectionError } from './connections';
 import { hostingDns } from './hosting-dns';
 import { trafficFingerprint, type DomainPreparation } from './domain-provider';
 import { REDIRECT_PHASE, type RedirectPreparation } from './redirect-hosts';
-import { siteDomainConfigPath, type DomainConfiguration } from './domain-config';
+import { DEFAULT_VALIDATION_TIMEOUT_MINUTES, siteDomainConfigPath, type DomainConfiguration } from './domain-config';
 import { assertSiteNotMigrating } from './hosting-migration-guard';
 
 type Provider = (route: string, options?: { method?: string; body?: unknown; missing?: boolean }) => Promise<any>;
@@ -41,7 +41,7 @@ export async function armDomainCutover(org: string, site: string, group: string,
       ...(redirect ? { redirect, rules_before: await rules(access.provider, preparation.zone_id!), rules_after: null } : {}) });
   }
   const journal: CutoverJournal = { revision: config.revision, candidate_id: config.candidate.id, state: 'armed',
-    deadline_at: Date.now() + (config.validation_timeout_minutes ?? 15) * 60_000, entries, previous_active: config.active, previous_hosts: config.previous_hosts ?? [],
+    deadline_at: Date.now() + (config.validation_timeout_minutes ?? DEFAULT_VALIDATION_TIMEOUT_MINUTES) * 60_000, entries, previous_active: config.active, previous_hosts: config.previous_hosts ?? [],
     previous_publication: (await store.getDoc<any>(`${paths.site(org, site)}/publishing_targets/main`))?.last_publication ?? null,
     previous_version: Object.fromEntries(['last_deployed_at', 'last_deployed_content_at', 'deploy_url'].map(key => [key, null])),
     previous_site: Object.fromEntries(['domain', 'domain_status', 'domain_verified_at'].map(key => [key, null])), errors: [] };
@@ -124,7 +124,12 @@ export async function completeDomainCutover(org: string, site: string, candidate
   await getStore().compareAndUpdateDoc<CutoverJournal>(journalPath(org, site, candidate), value => value.state === 'armed', { state: 'live' });
 }
 
-/** Called under the publication's existing site lease. Never overwrites a later DNS or rule edit. */
+/**
+ * Called under the publication's existing site lease. Never overwrites a later DNS or rule edit. Typeroll's compression
+ * Configuration Rule, which a preparation may have ensured for the new host, stays: it names only that host and acts
+ * only on traffic Cloudflare proxies, and it was ensured only while no other origin was proxied on the host, so the
+ * restored records leave it without effect.
+ */
 export async function rollbackDomainCutover(org: string, site: string, candidate: string) {
   const path = journalPath(org, site, candidate), store = getStore();
   const journal = await store.getDoc<CutoverJournal>(path);

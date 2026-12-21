@@ -112,6 +112,14 @@ it('refreshes stale Publishing warnings after redirect propagation without provi
   expect(await readPreviousHosts(input, vi.fn().mockRejectedValue(new Error('Offline')))).toMatchObject([{ status: 'pending', message: 'Offline' }]);
 });
 
+it('reports the active address of a prepared domain change as waiting for the switch, not as needing repair', async () => {
+  const input = { ...config, state: 'preparing', active: { website_host: old }, published: { publication_id: 'candidate', hosts: { website_host: target } } };
+  const fetcher = vi.fn(async () => new Response('page', { headers: { 'x-robots-tag': 'noindex, nofollow', 'x-typeroll-publication': 'candidate' } }));
+  expect(await readPreviousHosts(input as any, fetcher)).toMatchObject([{ host: old, mode: 'noindex', status: 'pending', next_action: null,
+    message: `Serves the prepared publication with noindex until the switch. The approved switch adds its 301 to ${target}.` }]);
+  expect(await readPreviousHosts({ ...input, state: 'live' } as any, fetcher)).toMatchObject([{ status: 'warning', next_action: 'repair_previous_host_redirects' }]);
+});
+
 // After a hosting migration the previous address stays on the old project, which serves the copied publication.
 const retained = [{ migration_id: 'migration', hosting_group_id: 'default', account_id: 'old-account', project: 'oldproj', publication_id: 'copied' }];
 const oldNoindex = () => vi.fn(async () => new Response('page', { headers: { 'x-robots-tag': 'noindex, nofollow', 'x-typeroll-publication': 'copied' } }));

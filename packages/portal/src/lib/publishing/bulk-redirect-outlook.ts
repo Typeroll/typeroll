@@ -54,7 +54,9 @@ export async function bulkRedirectOutlook(org: string, site: string, config: Dom
   const content = pagesRedirectsFile(target.redirects, target.settings, target.site, { bulkOverflow: true });
   const count = publicationRedirectOverflow(target).length;
   const siteRecord = await getStore().getDoc<any>(paths.site(org, site));
-  const cutover = Boolean(host) && host !== activePublicationDomains(config, siteRecord?.publishing_migration?.website_host).desired.website_host;
+  // A prepared domain change publishes the future host before the switch; the active host still serves traffic until then.
+  const serving = config.active?.website_host ?? activePublicationDomains(config, siteRecord?.publishing_migration?.website_host).desired.website_host;
+  const cutover = Boolean(host) && host !== serving;
   const outlook: BulkRedirectOutlook = { count, source: frozen.source, host, cutover, dns_mode: config.dns_mode, record: null, records: [], blocker: null,
     message: 'Redirect rules fit Cloudflare Pages limits after expansion.' };
   if (!count || !host) return { outlook, content };

@@ -130,6 +130,17 @@ describe('domain guide outlook', () => {
     expect(expected).toBeGreaterThan(0);
     expect(outlook).toMatchObject({ count: expected, source: 'last_publication', host: apex, cutover: true, dns_mode: 'automatic', record: 'proxied_at_cutover', blocker: null });
   });
+  it('keeps the switch ahead after a preparation published the future host, until the active host changes', async () => {
+    await seed('automatic');
+    cloudflare.client = cloudflareFixture(dnsOnlyApex).client;
+    const config = await getSiteDomains('org', 'site');
+    const hosts = (website_host: string) => ({ website_host, media_host: null, media_path_prefix: '' });
+    const prepared = { ...config, state: 'preparing' as const, active: hosts('site-x.sites.example.net'),
+      published: { hosts: hosts(apex), dns_mode: 'automatic' as const, publication_id: 'candidate', job_id: 'prepare' } };
+    expect((await bulkRedirectOutlook('org', 'site', prepared)).outlook).toMatchObject({ cutover: true, record: 'proxied_at_cutover', blocker: null });
+    const live = { ...prepared, state: 'live' as const, active: hosts(apex) };
+    expect((await bulkRedirectOutlook('org', 'site', live)).outlook).toMatchObject({ cutover: false, blocker: { code: 'bulk_redirect_hostname_required' } });
+  });
   it('tells external DNS that the owner must create the record proxied', async () => {
     await seed('external');
     cloudflare.client = cloudflareFixture(dnsOnlyApex).client;

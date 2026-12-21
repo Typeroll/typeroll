@@ -33,6 +33,7 @@
 /* core/search */
 [data-block="search"] { max-width: var(--max_width_px, 40rem); margin-inline: auto; padding: 1rem; }
 [data-block="search"] .pagefind-ui { --pagefind-ui-primary: var(--color-primary, #111); --pagefind-ui-text: var(--color-text, #111); }
+[data-block="search"]:where([data-tr-js] *):not([data-enhanced="false"]) .block-search-mount:empty { min-block-size: calc(64px * var(--pagefind-ui-scale, 0.8)); }
 [data-block="search"] .block-search-preview { inline-size:100%; min-block-size:44px; padding:.6rem .9rem; font:inherit; color:inherit; border:1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius:.5rem; background:transparent; }
 [data-block="search"][data-align="left"] { margin-inline-start: 0; }
 [data-block="search"][data-align="right"] { margin-inline-end: 0; }

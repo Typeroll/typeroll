@@ -25,8 +25,13 @@ export function sameRedirectHosts(left: PublicationHosts, right: PublicationHost
   return JSON.stringify([...left.redirect_hosts ?? []].sort()) === JSON.stringify([...right.redirect_hosts ?? []].sort());
 }
 
+/** Minutes after the traffic change within which the website host must go live, unless the approval names another (5–45). */
+export const DEFAULT_VALIDATION_TIMEOUT_MINUTES = 30;
+
 export interface DomainConfiguration {
   validation_timeout_minutes?: number;
+  /** When a read or refresh last re-read the waiting candidate's provider state (refreshWaitingCandidate). */
+  preparation_checked_at?: string | null;
   rollback_requested?: boolean;
   rollback_status?: 'rolled_back' | 'conflict';
   revision: string;
@@ -525,6 +530,8 @@ async function writeSiteDomains(orgId: string, siteId: string, input: Record<str
 
 export async function approveDomainCutover(orgId: string, siteId: string, input: Record<string, unknown>) {
   await assertSiteNotMigrating(orgId, siteId, 'domain');
+  // Readiness is decided on a fresh read of Cloudflare, never on a preparation stored while it was still pending.
+  await (await import('./domain-transition')).refreshWaitingCandidate(orgId, siteId, { whenPending: true });
   const current = await getSiteDomains(orgId, siteId);
   if (!input || input.revision !== current.revision || input.candidate_id !== current.candidate?.id || !current.candidate || current.candidate.revision !== domainPublicationRevision(current)) {
     throw new ConnectionError('The prepared deployment changed. Verify the current candidate before switching traffic.', 409, 'domain_revision_conflict');
@@ -544,7 +551,7 @@ export async function approveDomainCutover(orgId: string, siteId: string, input:
     const job = await getStore().getDoc<any>(paths.deploy(orgId, siteId, current.candidate.job_id));
     if (job?.status !== 'running' || job.git_publication?.publication_id !== current.candidate.id) throw new ConnectionError('The prepared publication is no longer available. Prepare the domain change again.', 409, 'publication_unavailable');
   }
-  const timeout = current.state === 'distributing' ? current.validation_timeout_minutes ?? 15 : input.validation_timeout_minutes ?? 15;
+  const timeout = current.state === 'distributing' ? current.validation_timeout_minutes ?? DEFAULT_VALIDATION_TIMEOUT_MINUTES : input.validation_timeout_minutes ?? DEFAULT_VALIDATION_TIMEOUT_MINUTES;
   if (!Number.isInteger(timeout) || Number(timeout) < 5 || Number(timeout) > 45) throw new ConnectionError('Choose a validation window between 5 and 45 minutes.', 400, 'invalid_validation_window');
   const preparation = current.preparation;
   const mediaPreparation = current.media_preparation;

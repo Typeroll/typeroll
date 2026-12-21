@@ -170,3 +170,34 @@ it('refreshes DNS after domain registration instead of reusing the pre-registrat
   expect(recordsRead).toBe(2);
   expect(provider.mock.calls.filter(([, options]) => options?.method)).toHaveLength(1);
 });
+
+it('detects from the facts that Cloudflare cannot validate before the switch, without its error text', async () => {
+  let domain: Record<string, unknown> = { status: 'initializing' };
+  let records: Array<Record<string, unknown>> = [{ id: 'wordpress', type: 'A', name: 'example.com', content: '192.0.2.10', proxied: false }];
+  const provider = vi.fn(async (route: string, _options?: { method?: string }) => {
+    if (route.startsWith('/zones?')) return [{ id: 'zone', name: 'example.com', account: { id: 'account' }, status: 'active' }];
+    if (route.includes('/dns_records')) return records;
+    return domain;
+  });
+  const input = { accountId: 'account', project: 'project', branch: 'main', hostname: 'example.com', dnsMode: 'automatic' as const, configureTraffic: false };
+  // Initializing without a named method: one record elsewhere is the validation window.
+  const initializing = await preparePagesDomain(provider, input);
+  expect(initializing.validation_blocker).toMatchObject({ code: 'domain_prevalidation_unavailable', resolution: 'accept_validation_window', message: expect.stringContaining('its current record points elsewhere') });
+  expect(initializing.validation_blocker!.message).not.toContain('CNAME record not set');
+  // HTTP validation, two records: the change is applied outside Typeroll.
+  domain = { status: 'pending', validation_data: { method: 'http' } };
+  records = [...records, { id: 'second', type: 'AAAA', name: 'example.com', content: '2001:db8::1', proxied: false }];
+  expect((await preparePagesDomain(provider, input)).validation_blocker).toMatchObject({ resolution: 'external_dns_change', message: expect.stringContaining('its current records point elsewhere') });
+  // TXT validation can complete before the switch.
+  domain = { status: 'pending', validation_data: { method: 'txt', txt_name: '_cf.example.com', txt_value: 'proof', status: 'pending' } };
+  expect((await preparePagesDomain(provider, input)).validation_blocker).toBeNull();
+  // A record that already points at this project is not in the way.
+  domain = { status: 'pending', validation_data: { method: 'http' } };
+  records = [{ id: 'dns', type: 'CNAME', name: 'example.com', content: 'project.pages.dev', proxied: false }];
+  expect((await preparePagesDomain(provider, input)).validation_blocker).toBeNull();
+  // An unnamed method once Cloudflare reports another status says nothing about HTTP validation.
+  domain = { status: 'deactivated' };
+  records = [{ id: 'wordpress', type: 'A', name: 'example.com', content: '192.0.2.10', proxied: false }];
+  expect((await preparePagesDomain(provider, input)).validation_blocker).toBeNull();
+  expect(provider.mock.calls.every(call => !call[1]?.method)).toBe(true);
+});

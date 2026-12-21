@@ -1,6 +1,6 @@
 ---
 import type { BreadcrumbItem, ContentType, ExtensionRuntimeSnapshot, Page, SiteApps, SiteSettings } from '@typeroll/shared';
-import { footerSpacingCss, directionCss, languageDirection, resolveBreakpointWidths, resolveRenderVersion, siteStylesCss, styleElementText, siteThemeCss, headingWrapCss, webFontFamilies, googleFontsCssUrl, fontDelivery, SELF_HOSTED_FONTS_CSS_PATH, selfHostedFontHead, WEBFONT_FALLBACK_CSS, webfontFallbackCss, contentWellCss, platformLayer, usesCascadeLayers, PLATFORM_LAYER_ORDER_CSS, buildConsentEarlyPaintRuntime, buildExtensionRuntimeScript, EXTENSION_PLACEHOLDER_HIDDEN_CSS, renderClientCapabilityScripts, renderIntegrationTags, conversionPageConfig, CONVERSIONS_RUNTIME_JS, wrapConsentScripts, STICKY_HEADER_RUNTIME_JS, EARLY_IMAGE_LOADING_RUNTIME_JS, inputModalityRuntime, activeHeaderBehavior, HEADER_BEHAVIOR_CSS, HEADER_BEHAVIOR_RUNTIME_JS, usesSharedStylesheets } from '@typeroll/shared';
+import { footerSpacingCss, directionCss, languageDirection, resolveBreakpointWidths, resolveRenderVersion, siteStylesCss, styleElementText, siteThemeCss, headingWrapCss, webFontFamilies, googleFontsCssUrl, fontDelivery, SELF_HOSTED_FONTS_CSS_PATH, selfHostedFontHead, WEBFONT_FALLBACK_CSS, webfontFallbackCss, contentWellCss, platformLayer, usesCascadeLayers, PLATFORM_LAYER_ORDER_CSS, buildConsentEarlyPaintRuntime, buildExtensionRuntimeScript, EXTENSION_PLACEHOLDER_HIDDEN_CSS, renderClientCapabilityScripts, renderIntegrationTags, conversionPageConfig, CONVERSIONS_RUNTIME_JS, wrapConsentScripts, STICKY_HEADER_RUNTIME_JS, EARLY_IMAGE_LOADING_RUNTIME_JS, BLOCK_SCRIPTS_FLAG_JS, inputModalityRuntime, activeHeaderBehavior, HEADER_BEHAVIOR_CSS, HEADER_BEHAVIOR_RUNTIME_JS, usesSharedStylesheets } from '@typeroll/shared';
 import SEOHead from '../components/SEOHead.astro';
 import CookieConsent from '../components/CookieConsent.astro';
 // Inlined rather than imported: from render version 14 they go into cascade
@@ -215,6 +215,9 @@ const sharedBlockCss = sharedStylesheets && blockCss && blockCssParts ? blockCss
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     {extensionUsesSensitiveUrlContext && <meta name="referrer" content="no-referrer" />}
+    {/* Block scripts will run at the end of <body>: blocks they enhance (a Block menu) are laid out enhanced from the
+       first paint instead of jumping when the scripts run (block-enhancement.ts). Runs before anything is painted. */}
+    {blockJs && <script is:inline set:html={BLOCK_SCRIPTS_FLAG_JS} />}
 
     <SEOHead contentType={contentType} page={page} settings={settings} extraJsonLd={extraJsonLd} breadcrumbs={breadcrumbs} mediaByUrl={mediaByUrl} archivePage={archivePage} />
     {preloadImages?.map(image => <link rel="preload" as="image" href={image.href} type={image.type} media={image.media} fetchpriority="high" />)}

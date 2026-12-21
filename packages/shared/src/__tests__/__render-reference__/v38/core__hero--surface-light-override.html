@@ -133,7 +133,8 @@
 [data-block="hero"][data-layout="full-image"][data-aspect="16:9"] { aspect-ratio:var(--hero-aspect, 16/9); }
 [data-block="hero"][data-layout="full-image"][data-aspect="4:3"] { aspect-ratio:var(--hero-aspect, 4/3); }
 [data-block="hero"][data-layout="full-image"][data-aspect="1:1"] { aspect-ratio:var(--hero-aspect, 1); }
-[data-block="hero"]:not([data-layout="full-image"])[data-aspect="auto"] .block-hero-media img { aspect-ratio:var(--hero-aspect, auto); object-fit:var(--hero-aspect-fit, contain); object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }
+[data-block="hero"]:not([data-layout="full-image"])[data-aspect="auto"] .block-hero-media img { object-fit:var(--hero-aspect-fit, contain); object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }
+[data-block="hero"]:not([data-layout="full-image"])[data-aspect="auto"]:where([data-responsive-aspect]) .block-hero-media img { aspect-ratio:var(--hero-aspect, auto); }
 [data-block="hero"]:not([data-layout="full-image"])[data-aspect="21:9"] .block-hero-media img { aspect-ratio:var(--hero-aspect, 21/9); object-fit:var(--hero-aspect-fit, var(--hero-fit, cover)); object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }
 [data-block="hero"]:not([data-layout="full-image"])[data-aspect="16:9"] .block-hero-media img { aspect-ratio:var(--hero-aspect, 16/9); object-fit:var(--hero-aspect-fit, var(--hero-fit, cover)); object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }
 [data-block="hero"]:not([data-layout="full-image"])[data-aspect="4:3"] .block-hero-media img { aspect-ratio:var(--hero-aspect, 4/3); object-fit:var(--hero-aspect-fit, var(--hero-fit, cover)); object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }

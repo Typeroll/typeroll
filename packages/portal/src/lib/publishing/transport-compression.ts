@@ -43,7 +43,9 @@ export type TransportCompressionCode =
   | 'permission_required'
   | 'invalid_hosts' | 'duplicate_rule' | 'conflicting_rule' | 'read_back_mismatch' | 'provider_error'
   /** `degraded`: the verified rule no longer read back exactly right before the deployment went live. */
-  | 'rule_changed';
+  | 'rule_changed'
+  /** `not_applicable`: a domain switch verified the rule when it made the host live; the publication itself keeps no-transform. */
+  | 'next_publication';
 
 /** What a publication freezes; part of its identity. Never contains a timestamp. */
 export interface FrozenTransportCompression { hosts: string[]; zone_id: string; rule_ref: string }
@@ -122,7 +124,7 @@ export function compressionTargets(files: BuiltFile[]): CompressionTargets {
 export interface TransportProviderFailure { status: number; codes: number[]; operation: string | null }
 
 export type TransportRuleResult = { proof: TransportCompressionProof; reason: null } |
-  { proof: null; reason: Exclude<TransportCompressionCode, 'rule_verified' | 'version_address' | 'fallback_host' | 'domain_not_active' | 'external_dns' | 'zone_unavailable' | 'dry_run' | 'rule_changed'>; provider?: TransportProviderFailure };
+  { proof: null; reason: Exclude<TransportCompressionCode, 'rule_verified' | 'version_address' | 'fallback_host' | 'domain_not_active' | 'external_dns' | 'zone_unavailable' | 'dry_run' | 'rule_changed' | 'next_publication'> | 'rule_in_use'; provider?: TransportProviderFailure };
 
 /**
  * The deterministic `ref` of a Site's rule. Site ids are unique only within an Organization, and one Cloudflare zone
@@ -200,7 +202,9 @@ export function describeProviderFailure(failure: TransportProviderFailure | unde
  * first, then that one is deleted. Cloudflare refuses a PATCH that changes a rule's ref, so it is never moved in
  * place. Any other rule with the Site-only ref belongs to someone else.
  */
-export async function ensureTransportCompressionRule(client: Provider, input: { zoneId: string; orgId: string; siteId: string; hosts: string[]; previousHosts?: string[] | null }): Promise<TransportRuleResult> {
+export async function ensureTransportCompressionRule(client: Provider, input: { zoneId: string; orgId: string; siteId: string; hosts: string[]; previousHosts?: string[] | null;
+  /** Never move the Site's rule away from the hosts it covers now (`rule_in_use`): a domain preparation only adds one. */
+  keepOtherHosts?: boolean }): Promise<TransportRuleResult> {
   const hosts = transportCompressionHosts(input.hosts);
   if (!hosts || !/^[a-zA-Z0-9]{1,64}$/.test(input.zoneId)) return { proof: null, reason: 'invalid_hosts' };
   const ref = transportRuleRef(input.orgId, input.siteId), expression = transportRuleExpression(hosts);
@@ -217,6 +221,7 @@ export async function ensureTransportCompressionRule(client: Provider, input: { 
     const legacy = rules.filter(rule => rule?.ref === legacyRef && typeof rule.id === 'string' && typeof rule.expression === 'string' && ownedExpressions.has(rule.expression));
     const legacyIds = new Set(legacy.map(rule => rule.id));
     if (conflicting(rules, ref, legacyIds)) return { proof: null, reason: 'conflicting_rule' };
+    if (input.keepOtherHosts && owned.length && !exact(owned[0], ref, expression)) return { proof: null, reason: 'rule_in_use' };
     const body = ruleBody(ref, expression);
     if (!current) {
       // Creating a ruleset fails if the phase entrypoint already exists, so a rule created meanwhile is never replaced.
@@ -284,7 +289,7 @@ export interface TransportCompressionContext {
   fallbackHost: string;
   /** The website host serving traffic now, before this publication. */
   activeHost: string | null;
-  /** A domain preparation or a pending domain switch: the host is not live yet. */
+  /** A domain preparation or a pending domain switch: the host is not live yet. With automatic DNS the rule is ensured ahead of the switch. */
   preparingDomain: boolean;
   /** The hosts the Site's previous publication froze in `transport_compression`, if any. */
   previousHosts?: string[] | null;
@@ -309,7 +314,14 @@ export async function prepareTransportCompression(ctx: TransportCompressionConte
   // The Site's temporary address (its label under the Hosting Group's site address base) is live while the Site has
   // no website host of its own, and its zone is the Organization's, so it gets the same rule as a custom host.
   const live = ctx.host === ctx.fallbackHost ? ctx.activeHost === null || ctx.activeHost === ctx.host : ctx.activeHost === ctx.host;
-  if (ctx.preparingDomain || !live) return report('not_applicable', 'domain_not_active', `${ctx.host} is not the active website host yet. ${keeps}`);
+  // A domain preparation verifies the rule for its future website host before the build when Typeroll manages its DNS,
+  // so the switched publication drops no-transform exactly as for an active host. The rule names only that host
+  // (`http.host in {"<host>"}`) and acts only on traffic Cloudflare proxies; a host that is not proxied yet, or not at all
+  // after a rolled-back switch restored its DNS-only records, is unaffected, so a rollback never needs it removed.
+  // External DNS, a host Cloudflare proxies elsewhere now, or a rule that still serves the live host waits for the
+  // switch: the switch then ensures the rule when it makes the host live (switchedHostCompression).
+  const ahead = ctx.preparingDomain && ctx.dnsMode === 'automatic' && ctx.host !== ctx.fallbackHost;
+  if ((ctx.preparingDomain && !ahead) || (!ctx.preparingDomain && !live)) return report('not_applicable', 'domain_not_active', `${ctx.host} is not the active website host yet. ${keeps}`);
   if (ctx.dnsMode === 'external') return report('not_applicable', 'external_dns', `DNS of ${ctx.host} is managed outside Typeroll. ${keeps}`);
   if (ctx.dryRun) return report('not_applicable', 'dry_run', 'A dry run changes no Cloudflare rule.');
   const hosts = [ctx.host];
@@ -345,8 +357,19 @@ export async function prepareTransportCompression(ctx: TransportCompressionConte
     if (await cloudflareCapabilityAccess(ctx.orgId, dns.groupId, 'transport_compression') === 'missing') {
       return report('permission_required', 'permission_required', permissionMessage, { hosts, zone_id: zone.id, rule_ref: ref, ...await nextStep(dns.groupId) });
     }
-    const writer = journaledTransportProvider(dns.provider, { jobPath: ctx.jobPath, zoneId: zone.id, orgId: ctx.orgId, siteId: ctx.siteId, publicationHost: ctx.host, previousHosts: ctx.previousHosts, beforeWrite: ctx.beforeWrite });
-    const result = await ensureTransportCompressionRule(writer, { zoneId: zone.id, orgId: ctx.orgId, siteId: ctx.siteId, hosts, previousHosts: ctx.previousHosts });
+    if (ahead) {
+      // Only while no other origin is proxied on the host: the rule must not change a site Cloudflare serves there now.
+      const records = await dns.provider(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(ctx.host)}&per_page=100`);
+      const proxiedElsewhere = !Array.isArray(records) || records.some((record: any) => ['A', 'AAAA', 'CNAME'].includes(record?.type) && record.proxied === true &&
+        !(record.type === 'CNAME' && /\.pages\.dev\.?$/i.test(String(record.content))));
+      if (proxiedElsewhere) return report('not_applicable', 'domain_not_active', `${ctx.host} is not the active website host yet and Cloudflare proxies it to another origin now, so Typeroll's Configuration Rule waits for the switch. ${keeps}`, { hosts, zone_id: zone.id });
+    }
+    const previousHosts = ahead ? null : ctx.previousHosts;
+    const writer = journaledTransportProvider(dns.provider, { jobPath: ctx.jobPath, zoneId: zone.id, orgId: ctx.orgId, siteId: ctx.siteId, publicationHost: ctx.host, previousHosts, beforeWrite: ctx.beforeWrite });
+    const result = await ensureTransportCompressionRule(writer, { zoneId: zone.id, orgId: ctx.orgId, siteId: ctx.siteId, hosts, previousHosts, keepOtherHosts: ahead });
+    if (result.reason === 'rule_in_use') {
+      return report('not_applicable', 'domain_not_active', `${ctx.host} is not the active website host yet and Typeroll's Configuration Rule ${ref} in ${zone.name} still serves the live host, so it moves when the switch makes ${ctx.host} live. ${keeps}`, { hosts, zone_id: zone.id, rule_ref: ref });
+    }
     if (result.proof) {
       return { frozen: { hosts: result.proof.hosts, zone_id: zone.id, rule_ref: ref },
         report: { state: 'enabled', code: 'rule_verified', hosts: result.proof.hosts, zone_id: zone.id, rule_ref: ref, checked_at: result.proof.verified_at,
@@ -376,6 +399,18 @@ export async function prepareTransportCompression(ctx: TransportCompressionConte
     return report('unavailable', 'provider_error', `Typeroll could not check its Configuration Rule for ${ctx.host}${provider ? ` (${describeProviderFailure(provider)})` : ''}. ${keeps}`,
       { hosts, ...(provider ? { provider_error: provider } : {}) });
   }
+}
+
+/**
+ * The report of a domain switch once it made its website host live, from prepareTransportCompression run for that
+ * host. The switch republished a snapshot frozen while the host was not live, so its `_headers` keep no-transform
+ * (`frozenHosts` does not list the host): a verified rule then takes effect with the next publication, and the report
+ * says so instead of `enabled`. Every other result, a permission problem included, is recorded as it is.
+ */
+export function switchedHostCompression(report: TransportCompressionReport, frozenHosts: unknown, host: string): TransportCompressionReport {
+  if (report.state !== 'enabled' || transportCompressionHosts(frozenHosts)?.includes(host)) return report;
+  return { ...report, state: 'not_applicable', code: 'next_publication',
+    message: `Typeroll's Configuration Rule ${report.rule_ref} now lets Cloudflare compress HTML on ${(report.hosts ?? [host]).join(', ')}. This publication was built before ${host} went live, so it keeps no-transform and its HTML is sent uncompressed until the site is published again; that publication sends it compressed.` };
 }
 
 /**

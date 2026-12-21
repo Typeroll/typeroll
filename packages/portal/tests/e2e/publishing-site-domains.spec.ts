@@ -84,7 +84,7 @@ test('requires explicit approval of the validation window and never describes qu
   await expect(page.getByText('Switch approved.', { exact: false })).toBeVisible();
   await expect(page.getByText('Live and verified', { exact: true })).toHaveCount(0);
   await expect(page.getByText('verifying public traffic', { exact: false })).toBeVisible();
-  expect(approval).toEqual({ action: 'approve', revision: 'r1', candidate_id: 'candidate', accept_validation_window: true, validation_timeout_minutes: 15 });
+  expect(approval).toEqual({ action: 'approve', revision: 'r1', candidate_id: 'candidate', accept_validation_window: true });
 });
 
 test('cancelling a rebuild confirmation keeps the saved settings and candidate', async ({ page }) => {

@@ -105,7 +105,7 @@ describe('header buttons in a row (render version 33)', () => {
     expect(styles).toContain('[data-block="navigation_menu"] > .block-menu-content > [data-block="button"] { flex:none; margin-block:0; }');
     expect(styles).toContain(':is([data-block="container"], [data-block="navigation_menu"] > .block-menu-content) > [data-block="button"]:not([data-full-width="true"]) { flex-shrink:0; }');
     // The collapsed menu still hides the row (higher specificity than the row rule).
-    expect(styles).toContain('[data-block="navigation_menu"][data-collapse="1024"][data-enhanced="true"] > :is(.block-menu-content,.block-menu-mobile) { display:none; }');
+    expect(styles).toContain('[data-block="navigation_menu"][data-collapse="1024"]:is([data-enhanced="true"],:where([data-tr-js] *):not([data-enhanced="false"])) > :is(.block-menu-content,.block-menu-mobile) { display:none; }');
   });
 
   it('leaves version 32 menus and buttons as they were', () => {

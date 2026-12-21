@@ -15,6 +15,7 @@ import { tabs } from './tabs.js';
 // They render fine standalone too.
 
 import type { BlockType, FieldDefinition } from './types.js';
+import { BLOCK_SCRIPTS_FLAG, EXPECTS_ENHANCEMENT } from './block-enhancement.js';
 import { blockOutputForVersion, CARD_HOVER_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, HERO_HEADING_ROLE_RENDER_VERSION, HERO_IMAGE_ASPECT_RENDER_VERSION, PLAIN_CARD_HOVER_RENDER_VERSION, POST_CARD_IMAGE_DEFAULTS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, TESTIMONIAL_SEPARATOR_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION, HERO_RESPONSIVE_ASPECT_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION } from './render-version.js';
 import { CLICKABLE_CARD_CSS } from './clickable-cards.js';
 import { pixels, articleHeadingFields, focalPointFields, postCardImageSizing } from './presentation-fields.js';
@@ -1112,7 +1113,8 @@ const postCard: BlockType = {
 [data-block="post_card"] .block-postcard-link:focus-visible,
 [data-block="post_card"] .block-postcard-download:focus-visible { outline: 2px solid var(--color-primary, currentColor); outline-offset: 3px; }
 [data-block="post_card"] { --card-image-fit:contain;--card-image-aspect:auto; }
-[data-block="post_card"] .block-postcard-image { aspect-ratio:var(--card-image-aspect,auto);object-position:calc(var(--focal_x,50) * 1%) calc(var(--focal_y,50) * 1%); display:block;position:var(--card-image-position,static);inset:0;width:100%;height:var(--card-image-height,var(--image_height_px,auto)); object-fit:var(--card-image-fit,contain); border-radius: 0.5rem; background: var(--color-bg-subtle, #f3f4f6); }
+[data-block="post_card"] .block-postcard-image { object-position:calc(var(--focal_x,50) * 1%) calc(var(--focal_y,50) * 1%); display:block;position:var(--card-image-position,static);inset:0;width:100%;height:var(--card-image-height,var(--image_height_px,auto)); object-fit:var(--card-image-fit,contain); border-radius: 0.5rem; background: var(--color-bg-subtle, #f3f4f6); }
+[data-block="post_card"]:where(:not([data-aspect="auto"], [data-aspect=""]), [data-responsive-aspect]) .block-postcard-image { aspect-ratio:var(--card-image-aspect,auto); }
 [data-block="post_card"][data-fit="cover"] { --card-image-fit:cover; }
 [data-block="post_card"][data-aspect="landscape"] { --card-image-aspect:16/9; }
 [data-block="post_card"][data-aspect="square"] { --card-image-aspect:1; }
@@ -1270,6 +1272,14 @@ const stepCard: BlockType = {
 
 // ─── Interactive blocks ──────────────────────────────────────────────────
 
+/**
+ * A page whose block scripts will run shows the folded navigation from the first paint (block-enhancement.ts):
+ * the button, and the list closed until the script runs (it then closes it with `hidden`). `data-enhanced="false"`
+ * keeps the open list. Same specificity as `[data-enhanced="true"]`.
+ */
+const NAVIGATION_ENHANCED = `:is([data-enhanced="true"],${EXPECTS_ENHANCEMENT})`;
+const NAVIGATION_EXPECTED = `:where([${BLOCK_SCRIPTS_FLAG}] *):not([data-enhanced])`;
+
 /** Semantic site navigation with a progressively enhanced mobile disclosure. */
 const navigation: BlockType = {
   id: 'core/navigation',
@@ -1313,8 +1323,9 @@ const navigation: BlockType = {
 [data-block="navigation"] .block-navigation-toggle { display: none; align-items: center; justify-content: space-between; gap: 1rem; width: 100%; padding: 0.65rem 0.8rem; font: inherit; color: inherit; background: transparent; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: 0.4rem; }
 @media (max-width: 1023px) {
   [data-block="navigation"] .block-navigation-list { flex-direction: column; align-items: stretch; }
-  [data-block="navigation"][data-enhanced="true"] .block-navigation-toggle { display: flex; }
+  [data-block="navigation"]${NAVIGATION_ENHANCED} .block-navigation-toggle { display: flex; }
   [data-block="navigation"][data-enhanced="true"] .block-navigation-list[hidden] { display: none; }
+  [data-block="navigation"]${NAVIGATION_EXPECTED} .block-navigation-list { display: none; }
 }
 `.trim(),
   script: `
@@ -1322,7 +1333,7 @@ window.TyperollBlocks = window.TyperollBlocks || { register(){}, init(){} };
 window.TyperollBlocks.register('core/navigation', (el) => {
   const button = el.querySelector('.block-navigation-toggle');
   const list = el.querySelector('.block-navigation-list');
-  if (!button || !list) return;
+  if (!button || !list) { el.dataset.enhanced = 'false'; return; }
   el.dataset.enhanced = 'true';
   const mobile = window.matchMedia('(max-width: 1023px)');
   const close = (focus) => { button.setAttribute('aria-expanded', 'false'); list.hidden = mobile.matches; if (focus) button.focus(); };
@@ -1727,11 +1738,17 @@ const featureRow: BlockType = {
  * pages excluded); the block's script lazy-loads the Pagefind UI from
  * /pagefind/ at visit time. In the editor preview (no index) it degrades
  * to a friendly note.
+ *
+ * Until the script has mounted the field, a page whose block scripts will run
+ * keeps the height of Pagefind's search field free (its input is 64 px times
+ * its 0.8 scale), so the page below does not move down when it appears
+ * (block-enhancement.ts).
  */
 const CORE_SEARCH_STYLES = `
 [data-block="search"] { max-width: 40rem; margin-inline: auto; padding: 1rem; }
 [data-block="search"] .block-search-note { opacity: 0.6; font-size: 0.9rem; padding: 0.5rem 0; text-align: center; }
 [data-block="search"] .pagefind-ui { --pagefind-ui-primary: var(--color-primary, #111); --pagefind-ui-text: var(--color-text, #111); }
+[data-block="search"]${EXPECTS_ENHANCEMENT} .block-search-mount:empty { min-block-size: calc(64px * var(--pagefind-ui-scale, 0.8)); }
 `.trim();
 
 const CORE_SEARCH_SCRIPT = `
@@ -2283,7 +2300,9 @@ atVersion16(teamMember, ({ template, styles }) => ({
   template: edit(template,
     ['<h3 class="block-team-name">{{name}}</h3>', '<{{=heading_level}} class="block-team-name">{{name}}</{{=heading_level}}>']),
   styles: `${edit(styles,
-    ['aspect-ratio: 1; object-fit: cover; border-radius: 0.5rem;', 'aspect-ratio: var(--team-photo-aspect, 1); object-fit: cover; border-radius: var(--team-photo-radius, 0.5rem);'],
+    // An auto photo declares no aspect ratio, so its width and height attributes keep its space before it loads.
+    ['aspect-ratio: 1; object-fit: cover; border-radius: 0.5rem; margin-bottom: 0.75rem; background: var(--color-bg-subtle, #f3f4f6); }',
+      'object-fit: cover; border-radius: var(--team-photo-radius, 0.5rem); margin-bottom: 0.75rem; background: var(--color-bg-subtle, #f3f4f6); }\n[data-block="team_member"]:where(:not([data-photo-aspect="auto"])) .block-team-photo { aspect-ratio: var(--team-photo-aspect, 1); }'],
     ['rgba(0,0,0,0.7)', 'var(--team-overlay-color, rgba(0,0,0,0.7))'])}
 [data-block="team_member"][data-photo-aspect="auto"] { --team-photo-aspect:auto; }
 [data-block="team_member"][data-photo-aspect="landscape"] { --team-photo-aspect:16 / 9; }
@@ -2330,12 +2349,14 @@ atVersion16(navigation, ({ template, styles, script }) => ({
     ['gap: 0.4rem 1.25rem;', 'gap: var(--gap_px, 0.4rem 1.25rem);'],
     [`@media (max-width: 1023px) {
   [data-block="navigation"] .block-navigation-list { flex-direction: column; align-items: stretch; }
-  [data-block="navigation"][data-enhanced="true"] .block-navigation-toggle { display: flex; }
+  [data-block="navigation"]${NAVIGATION_ENHANCED} .block-navigation-toggle { display: flex; }
   [data-block="navigation"][data-enhanced="true"] .block-navigation-list[hidden] { display: none; }
+  [data-block="navigation"]${NAVIGATION_EXPECTED} .block-navigation-list { display: none; }
 }`, NAVIGATION_COLLAPSE_WIDTHS.map(width => `@media (max-width: ${Number(width) - 1}px) {
   [data-block="navigation"][data-collapse-below="${width}"] .block-navigation-list { flex-direction: column; align-items: stretch; }
-  [data-block="navigation"][data-collapse-below="${width}"][data-enhanced="true"] .block-navigation-toggle { display: flex; }
+  [data-block="navigation"][data-collapse-below="${width}"]${NAVIGATION_ENHANCED} .block-navigation-toggle { display: flex; }
   [data-block="navigation"][data-collapse-below="${width}"][data-enhanced="true"] .block-navigation-list[hidden] { display: none; }
+  [data-block="navigation"][data-collapse-below="${width}"]${NAVIGATION_EXPECTED} .block-navigation-list { display: none; }
 }`).join('\n')])}
 [data-block="navigation"][data-color]:not([data-color=""]) :is(a, .block-navigation-toggle) { color:var(--link-color); }
 [data-block="navigation"][data-toggle-size-px] .block-navigation-toggle > .block-navigation-toggle-icon { inline-size:var(--toggle_size_px); block-size:calc(var(--toggle_size_px) * 8 / 11); }`,
@@ -2699,7 +2720,7 @@ ${card}:is([data-hover="box"],[data-hover="background"],[data-hover="border"]):h
     styles: `${blockOutputForVersion(hero, HERO_RESPONSIVE_ASPECT_RENDER_VERSION - 1).styles}
 /* An aspect ratio set per screen width: the whole hero behind a full image, otherwise its image. */
 ${ratios.map(([token, ratio]) => `${full}[data-aspect="${token}"] { aspect-ratio:var(--hero-aspect, ${ratio}); }`).join('\n')}
-${ratios.map(([token, ratio]) => `${split}[data-aspect="${token}"] .block-hero-media img { aspect-ratio:var(--hero-aspect, ${ratio}); object-fit:var(--hero-aspect-fit, ${token === 'auto' ? 'contain' : 'var(--hero-fit, cover)'}); object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }`).join('\n')}`,
+${ratios.map(([token, ratio]) => `${split}[data-aspect="${token}"] .block-hero-media img { ${token === 'auto' ? '' : `aspect-ratio:var(--hero-aspect, ${ratio}); `}object-fit:var(--hero-aspect-fit, ${token === 'auto' ? 'contain' : 'var(--hero-fit, cover)'}); object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }${token === 'auto' ? `\n${split}[data-aspect="auto"]:where([data-responsive-aspect]) .block-hero-media img { aspect-ratio:var(--hero-aspect, auto); }` : ''}`).join('\n')}`,
   }];
 }
 

@@ -131,7 +131,7 @@ describe('Block menu collapse by number of links (render version 31)', () => {
     const type = registry.get('core/navigation_menu')!;
     expect(blockOutputForVersion(type, 30).styles).not.toContain('1280');
     expect(blockOutputForVersion(type, 30).script).not.toContain('1280');
-    expect(blockOutputForVersion(type, 31).styles).toContain('@media(max-width:1279px) {\n[data-block="navigation_menu"][data-collapse="1280"][data-enhanced="true"] > .block-menu-open');
+    expect(blockOutputForVersion(type, 31).styles).toContain('@media(max-width:1279px) {\n[data-block="navigation_menu"][data-collapse="1280"]:is([data-enhanced="true"],:where([data-tr-js] *):not([data-enhanced="false"])) > .block-menu-open');
     expect(blockOutputForVersion(type, 31).script).toContain("['576','768','769','1024','1280']");
     // The editor shows the default of the site's version.
     const field = type.schema.find(candidate => candidate.name === 'collapse_below')!;

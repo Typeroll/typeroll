@@ -1,15 +1,15 @@
 import { fallBack, logSkipped } from '../runtime/error-log';
 import { bulkRedirectOutlook } from './bulk-redirect-outlook';
 import { readPreviousHosts, repairPreviousHostRedirects } from './previous-hosts';
-import { retainedSourceProjects } from './hosting-migration-guard';
+import { assertSiteNotMigrating, retainedSourceProjects } from './hosting-migration-guard';
 import { buildMigrationLaunchReport } from '../migration-launch-report';
 import { Resolver } from 'node:dns/promises';
 import { paths } from '@typeroll/shared';
 import { checkPagesRedirects, PAGES_REDIRECT_LIMITS } from '@typeroll/shared';
 import { getStore } from '../datastore';
-import { getSiteDomains, saveSiteDomains, approveDomainCutover } from './domain-config';
+import { getSiteDomains, saveSiteDomains, approveDomainCutover, DEFAULT_VALIDATION_TIMEOUT_MINUTES } from './domain-config';
 import { domainChangeImpact } from './domain-impact';
-import { endedDistribution, prepareDomainTransition } from './domain-transition';
+import { candidateAwaitsApproval, endedDistribution, prepareDomainTransition, readSiteDomainsFresh, refreshWaitingCandidate } from './domain-transition';
 import { checkPublicationHosts, previousHostSaasCheck, previousHostSwitchPending, siteZoneSources, withPreviousHostChecks } from './host-checks';
 import { withImplicitRedirectChecks, withImplicitRedirects } from './www-redirect';
 import { findZone } from './domain-provider';
@@ -25,9 +25,13 @@ import { pagesDomainAlarm, refreshServingAlarm, retryPagesValidation, servingAla
 
 type Check = { id: string; status: 'ready' | 'waiting' | 'action_required' | 'external'; message: string; details?: unknown };
 
-/** One site-scoped contract for the portal and external agents. No read starts a publication or edits DNS. */
+/**
+ * One site-scoped contract for the portal and external agents. No read starts a publication or edits DNS.
+ * A candidate that waits for approval with a preparation that is not ready is re-read from Cloudflare first
+ * (readSiteDomainsFresh), so the checks and next_action never rest on a stale preparation.
+ */
 export async function readDomainGuide(org: string, site: string) {
-  const config = await refreshServingAlarm(org, site, await getSiteDomains(org, site)), group = await siteHostingGroup(org, site);
+  const config = await refreshServingAlarm(org, site, await readSiteDomainsFresh(org, site)), group = await siteHostingGroup(org, site);
   const checks: Check[] = [];
   const sources = await siteZoneSources(org, site);
   const hosts = withImplicitRedirectChecks(withPreviousHostChecks(await checkPublicationHosts(config.desired, config.dns_mode, sources), config), config);
@@ -116,6 +120,8 @@ export async function readDomainGuide(org: string, site: string) {
   const job = currentJobId ? await getStore().getDoc<any>(paths.deploy(org, site, currentJobId)) :
     (await getStore().listDocs<any>(paths.deploys(org, site))).filter(item => item.publication_intent === 'domain_prepare').sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)))[0];
   const publishedMain = Boolean(config.candidate && config.published?.publication_id === config.candidate.id && lastPublication?.publication_id === config.candidate.id);
+  // The candidate is built and waits for approval: action refresh re-reads Cloudflare without a build.
+  const refreshable = candidateAwaitsApproval(config, lastPublication?.publication_id, config.candidate?.job_id && job?.id === config.candidate.job_id ? job : null);
   checks.push({ id: 'candidate', status: job?.status === 'failed' ? 'action_required' : publishedMain && config.state === 'ready_to_switch' ? 'ready' : 'waiting', message: job?.error || (job?.phase === 'awaiting domain cutover approval' ? 'The main site is published with the new addresses. DNS is still pending.' : job?.phase) || 'Publish the last published content again with the new addresses. This replaces main before DNS changes.', details: { candidate_id: config.candidate?.id ?? null, job_id: job?.id ?? null } });
   // Media hosts are part of the switch: name what still stops them, or what proved them.
   const mediaPending = job?.media_delivery;
@@ -151,12 +157,12 @@ export async function readDomainGuide(org: string, site: string) {
   const canPrepare = checks.filter(check => ['hosting_account', 'host_requirements', 'publishing_ready', 'redirect_capacity', 'bulk_redirects_need_proxied_record', 'candidate_noindex'].includes(check.id)).every(check => check.status !== 'action_required');
   return { ...implicit, previous_hosts: previousHosts, published_main: publishedMain, can_prepare: canPrepare, elapsed_seconds: job?.started_at ? Math.max(0, Math.round((Date.parse(job.finished_at ?? new Date().toISOString()) - Date.parse(job.started_at)) / 1000)) : null, title: `Move site to ${config.desired.website_host ?? 'your domain'}`, checks,
     current_phase: otherHost ? `Another host is serving ${otherHost.issue.host}` : pagesDown ? `Cloudflare Pages does not serve ${pagesDown.pages_issue.host} (custom domain ${pagesDown.pages_issue.status})` : repairPrevious ? 'Public traffic verified; a previous or www address still needs its redirect' : config.rollback_status === 'rolled_back' ? 'previous traffic restored' : (job?.phase === 'awaiting domain cutover approval' ? 'Published; DNS switch pending' : job?.phase) ?? ({ unconfigured: 'Save a website address to begin', declared: 'Ready to publish for the new domain', preparing: 'Preparing and checking requirements', ready_to_switch: 'Ready for your approval', distributing: 'Switching and verifying traffic', live: 'Public traffic verified', failed: 'Needs attention', outdated: 'Publish for the new domain to replace this older preparation.' }[config.state]),
-    traffic_live: config.state === 'live' && !otherHost && !pagesDown, next_action: otherHost ? 'remove_other_host' : pagesDown ? (pagesDown.pages_issue.retryable ? 'retry_validation' : 'prepare') : repairPrevious ? 'repair_previous_host_redirects' : config.state === 'live' ? 'none' : config.state === 'distributing' && !ended ? 'wait' : !lastPublication ? 'publish_first' : noindex.length ? 'resolve_noindex' : config.state === 'ready_to_switch' && publishedMain ? 'approve' : publishedMain ? 'refresh' : 'prepare',
+    traffic_live: config.state === 'live' && !otherHost && !pagesDown, next_action: otherHost ? 'remove_other_host' : pagesDown ? (pagesDown.pages_issue.retryable ? 'retry_validation' : 'prepare') : repairPrevious ? 'repair_previous_host_redirects' : config.state === 'live' ? 'none' : config.state === 'distributing' && !ended ? 'wait' : !lastPublication ? 'publish_first' : noindex.length ? 'resolve_noindex' : config.state === 'ready_to_switch' && publishedMain ? 'approve' : refreshable ? 'refresh' : 'prepare',
     cutover: cutover ? { state: cutover.state, deadline_at: cutover.deadline_at, errors: cutover.errors, previous_records: cutover.entries.map(entry => ({ hostname: entry.hostname, records: entry.before })) } : null,
-    switch_summary: { website: config.preparation, media: config.media_preparation, redirects: config.redirect_preparations, previous_hosts: config.previous_host_preparations, validation_timeout_minutes: config.validation_timeout_minutes ?? 15,
+    switch_summary: { website: config.preparation, media: config.media_preparation, redirects: config.redirect_preparations, previous_hosts: config.previous_host_preparations, validation_timeout_minutes: config.state === 'distributing' ? config.validation_timeout_minutes ?? DEFAULT_VALIDATION_TIMEOUT_MINUTES : DEFAULT_VALIDATION_TIMEOUT_MINUTES,
       interruption: config.preparation?.validation_blocker?.message ?? 'The same main publication already serves at the current address. This step changes DNS without another build or upload. DNS propagation and provider validation can still take time.',
       previous_host: saasHost ? { code: saasHost.code, message: saasHost.message, provider: saasHost.provider } : null,
-      pages_validation: 'After the switch, Typeroll marks the website host live only when its Cloudflare Pages custom domain is active. It retries validation while the domain is pending or deactivated; if the domain is not active by the deadline, the switch fails with pages_domain_not_active and the previous DNS is restored.',
+      pages_validation: 'After the switch, Typeroll marks the website host live once its Cloudflare Pages custom domain is active, or once the host itself answers with this publication (Cloudflare\'s status can lag behind). It retries validation while the domain is pending or deactivated; if the host neither serves this publication nor has an active Pages domain by the deadline, the switch fails with pages_domain_not_active and the previous DNS is restored.',
       rollback: config.dns_mode === 'automatic' ? 'Typeroll records the previous DNS and restores it on failed verification or deadline. This does not restore an older site publication. Later external edits stop automatic restoration and are reported.' : 'Your DNS administrator or agent applies and restores external DNS. Typeroll verifies the result.' } };
 }
 
@@ -167,6 +173,12 @@ export async function domainGuideAction(org: string, site: string, input: Record
     case 'preview': return domainChangeImpact(org, site, input);
     case 'save': return saveSiteDomains(org, site, input);
     case 'prepare': return prepareDomainTransition(org, site, input);
+    case 'refresh': {
+      // Re-read Cloudflare for the candidate that waits for approval: no build and no DNS change.
+      await assertSiteNotMigrating(org, site, 'domain');
+      if (!await refreshWaitingCandidate(org, site)) throw new ConnectionError('Refresh applies to a domain change that is published and waits for approval. Prepare the domain change instead.', 409, 'domain_refresh_not_applicable');
+      return readDomainGuide(org, site);
+    }
     case 'approve': return approveDomainCutover(org, site, input);
     case 'rollback': return requestDomainRollback(org, site, await getSiteDomains(org, site), input);
     case 'retry_validation': {
@@ -179,6 +191,6 @@ export async function domainGuideAction(org: string, site: string, input: Record
       return readDomainGuide(org, site);
     }
     case 'repair_previous_host_redirects': return repairPreviousHostRedirects(org, site);
-    default: throw new ConnectionError('Choose check, preview, save, prepare, approve, rollback, retry_validation or repair_previous_host_redirects.', 400, 'invalid_domain_action');
+    default: throw new ConnectionError('Choose check, preview, save, prepare, refresh, approve, rollback, retry_validation or repair_previous_host_redirects.', 400, 'invalid_domain_action');
   }
 }

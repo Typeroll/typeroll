@@ -1,14 +1,15 @@
 import type { APIRoute } from 'astro';
 import { requireApiKey, apiResponse, apiError } from '../../../../../../lib/api-auth';
 import { connectionFailure, publishingJsonBody } from '../../../../../../lib/publishing/http';
-import { getSiteDomains, saveSiteDomains } from '../../../../../../lib/publishing/domain-config';
+import { saveSiteDomains } from '../../../../../../lib/publishing/domain-config';
 import { siteDomainsWithChecks } from '../../../../../../lib/publishing/host-checks';
+import { readSiteDomainsFresh } from '../../../../../../lib/publishing/domain-transition';
 
 export const GET: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
   if (!guard.ok) return guard.response;
   const { orgId, siteId } = guard.value;
-  try { return apiResponse(guard.value, await siteDomainsWithChecks(orgId, siteId, await getSiteDomains(orgId, siteId), guard.value.versionId)); }
+  try { return apiResponse(guard.value, await siteDomainsWithChecks(orgId, siteId, await readSiteDomainsFresh(orgId, siteId), guard.value.versionId)); }
   catch (error) { return connectionFailure(error); }
 };
 

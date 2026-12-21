@@ -127,7 +127,8 @@
 [data-block="team_member"] { text-align: center; }
 [data-block="team_member"] .block-team-link { color: inherit; text-decoration: none; display: block; }
 [data-block="team_member"] .block-team-link[href=""] { pointer-events: none; }
-[data-block="team_member"] .block-team-photo { width: 100%; aspect-ratio: var(--team-photo-aspect, 1); object-fit: cover; border-radius: var(--team-photo-radius, 0.5rem); margin-bottom: 0.75rem; background: var(--color-bg-subtle, #f3f4f6); }
+[data-block="team_member"] .block-team-photo { width: 100%; object-fit: cover; border-radius: var(--team-photo-radius, 0.5rem); margin-bottom: 0.75rem; background: var(--color-bg-subtle, #f3f4f6); }
+[data-block="team_member"]:where(:not([data-photo-aspect="auto"])) .block-team-photo { aspect-ratio: var(--team-photo-aspect, 1); }
 [data-block="team_member"] .block-team-photo[src=""] { display: none; }
 [data-block="team_member"] .block-team-name { margin: 0 0 0.125rem; font-size: 1.125rem; font-weight: 600; }
 [data-block="team_member"] .block-team-role { display: block; font-size: 0.875rem; margin-bottom: 0.5rem; }

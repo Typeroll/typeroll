@@ -240,6 +240,18 @@ describe('the Pages custom domain of the live website host (CH-07)', () => {
     expect(patches()).toBe(2);
   });
 
+  it('raises no alarm while a new domain\'s status lags behind a host that already serves the publication', async () => {
+    pages = { status: 'initializing' };
+    await scheduleServingChecks('org', 'site', { publication_id: publication, website_host: 'moveria.ch', job_id: 'job' }, live);
+    await deliver(minutes(2));
+    expect((await config()).serving_check).toMatchObject({ status: 'serving', pages_domain: { status: 'pending', retry: 'requested' }, pages_issue: null });
+    expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ phase: 'live', verification_message: null });
+    // Without the publication's answer the same status is an alarm.
+    network.respond = edge522;
+    await deliver(minutes(10));
+    expect((await config()).serving_check).toMatchObject({ pages_issue: { code: 'pages_domain_not_active', status: 'pending' } });
+  });
+
   it('skips the Pages read when the publishing project is unknown', async () => {
     await getStore().setDoc(`${paths.site('org', 'site')}/publishing_targets/main`, {});
     await scheduleServingChecks('org', 'site', { publication_id: publication, website_host: 'moveria.ch', job_id: 'job' }, live);
