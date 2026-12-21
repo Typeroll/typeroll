@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.152
+
+- New pages are always built with blocks in their content type's template, so a news item gets its image, date, category and related items without anyone naming a format. `create_page`, `replace_page` and the API refuse whole-page HTML (`html_mode_removed`) and say what to send instead: `blocks`, or `body_html`, which becomes one Text block. Pages that already use HTML keep working and can switch to blocks, but not back.
+- An HTML block is for specially designed pages only. Adding one needs the editor's approval with a reason (`html_block_requires_approval`), a Site can turn it off, and a content type's template must make room for it.
+- A heading that repeats the title in the body is removed when the template already shows the title (`duplicate_h1`), and a featured image that the page would not show is pointed out (`featured_image_not_rendered`).
+- A change that an agent leaves unsaved is reported as `working_copy_unsaved`, with how to save it; saving does not publish. Agents are told to save what an editor asks for and to say that it is saved but not published. A new page with only a title is pointed out as `page_looks_empty`.
+- A sign-in that fails on its way back from the provider, for example because it already finished in another tab, returns to the sign-in page with a short explanation and **Sign in again** instead of an error page.
+- Preparing a move to a new domain no longer fails with `bulk_redirect_hostname_required` while the domain still points to the old website. The redirects that need Cloudflare Bulk Redirects are checked when the domain is switched, and the domain guide now counts them the same way as the publication. A failed publication's `failure` now carries the message, the next step and what was found.
+
 ## 0.3.151
 
 - A link to the Typeroll portal, such as a **Start free** button to its sign-up page, no longer stops a publication as a broken link. Since 0.3.130 the check before a publication counted the portal's address as part of every Site, so such links were looked for among the Site's own pages.
