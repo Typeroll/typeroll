@@ -1363,7 +1363,14 @@ failure, it saves what it has verified to the site's media delivery receipt.
 A retry after an interrupted attempt reuses those checks like a finished
 receipt: only in the same storage and domain context, within 24 hours of each
 check, and after one current check on each media host. It then checks the
-addresses the earlier attempt did not reach. During the check the coordinator
+addresses the earlier attempt did not reach. One run downloads at most 1,000
+files, resolves each media host once, and then saves its progress and
+continues in a new run at once (`media_delivery.issue` is `checking`). A
+domain preparation, and a verification retry of a publication without a media
+receipt, check every file themselves: they keep their own progress apart from
+the site's receipt and resume only from it. A request error is named in
+`media_delivery.error`; a run that reaches the platform's request limit
+reports `request_limit` and continues in a new run. During the check the coordinator
 keeps only the media manifest in memory, not the whole frozen publication, and
 it reads the frozen publication once for the media check and the redirect plan.
 

@@ -7,6 +7,13 @@ export interface MediaDeliveryReceipt { format: 1; context: string; checks: Veri
 const prefixId = (prefix: string) => createHash('sha256').update(prefix).digest('hex');
 export const mediaDeliveryReceiptPath = (org: string, prefix: string) => `organizations/${org}/media_delivery_receipts/${prefixId(prefix)}`;
 /**
+ * Progress of one fresh check, such as a domain preparation, which must prove
+ * every file itself and so never reads or writes the live receipt above. Only
+ * that preparation resumes from it; it is removed when the check finishes.
+ */
+export const mediaFreshCheckPath = (org: string, prefix: string, preparation: string) =>
+  `organizations/${org}/media_delivery_fresh_checks/${createHash('sha256').update(`${prefix}\0${preparation}`).digest('hex')}`;
+/**
  * Removing published media changes what a media host serves. Each removal
  * writes a new generation for the Site's media prefix, and the generation is
  * part of a receipt's context, so a receipt written before (or during) a

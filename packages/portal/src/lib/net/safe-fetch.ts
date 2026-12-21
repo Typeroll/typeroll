@@ -10,7 +10,9 @@
 //     Workers `node:dns` is DNS over HTTPS (1.1.1.1) and `fetch` cannot reach
 //     private networks at all, so there is no connection pinning: the check
 //     gives clear errors for missing or private hosts, and keeps the same
-//     guarantee in Node (tests, local tools);
+//     guarantee in Node (tests, local tools). A caller that sends one bounded
+//     batch to a few hosts may pass an OutboundAddressCache, so each host is
+//     resolved once per batch and its kept answers are checked per request;
 //   - redirects are followed manually with a hop limit, and credentials or
 //     custom headers are dropped when a hop leaves the origin;
 //   - a deadline covers headers and body, and the body is byte-capped while it
@@ -69,6 +71,11 @@ export interface OutboundPolicy {
    * Other hops keep only User-Agent and Accept headers.
    */
   keepHeadersOnRedirect?: (from: URL, to: URL) => boolean;
+  /**
+   * Answers shared by one bounded batch of requests to the same hosts (see
+   * OutboundAddressCache). Without it, every hop resolves its host again.
+   */
+  addressCache?: OutboundAddressCache;
 }
 
 /** Whether this process lets migration fetches reach private networks. */
@@ -112,8 +119,49 @@ export function parseOutboundUrl(raw: string | URL, policy: OutboundPolicy = {})
   return url;
 }
 
-type LookupFn = (hostname: string, options: dns.LookupAllOptions) => Promise<LookupAddress[]>;
+export type LookupFn = (hostname: string, options: dns.LookupAllOptions) => Promise<LookupAddress[]>;
 const systemLookup: LookupFn = (hostname, options) => dns.promises.lookup(hostname, options);
+
+function requireAllowed(addresses: LookupAddress[], policy: OutboundPolicy): LookupAddress[] {
+  if (addresses.some((entry) => !isAllowedOutboundAddress(entry.address, policy))) {
+    throw new OutboundRequestError('blocked_destination', 'Destination resolved to a non-public address');
+  }
+  return addresses;
+}
+
+async function lookupAllowed(host: string, policy: OutboundPolicy, lookup: LookupFn): Promise<LookupAddress[]> {
+  let addresses: LookupAddress[];
+  try { addresses = await lookup(host, { all: true, verbatim: true }); } catch { throw new OutboundRequestError('dns_failed', 'Destination host could not be resolved'); }
+  if (!addresses.length) throw new OutboundRequestError('dns_failed', 'Destination host could not be resolved');
+  return requireAllowed(addresses, policy);
+}
+
+/**
+ * Host answers for one bounded batch of requests, such as a single media
+ * check of many files on a few hosts. On Workers each lookup is a DNS over
+ * HTTPS request, so resolving before every file costs a subrequest per file.
+ * Each host is resolved once per cache; concurrent first requests share that
+ * lookup. Only answers that passed the address check are kept, a failed
+ * lookup is forgotten, and every request checks the kept answers again under
+ * its own policy. Create one per batch and drop it with the batch: never keep
+ * it across invocations or share it between unrelated callers.
+ */
+export class OutboundAddressCache {
+  private readonly answers = new Map<string, Promise<LookupAddress[]>>();
+  constructor(private readonly lookup: LookupFn = systemLookup) {}
+
+  async resolve(host: string, policy: OutboundPolicy): Promise<LookupAddress[]> {
+    const key = host.toLowerCase();
+    let answer = this.answers.get(key);
+    if (!answer) {
+      const pending = lookupAllowed(key, policy, this.lookup);
+      this.answers.set(key, pending);
+      pending.catch(() => { if (this.answers.get(key) === pending) this.answers.delete(key); });
+      answer = pending;
+    }
+    return requireAllowed(await answer, policy);
+  }
+}
 
 /** Resolve a host and require every answer to be allowed. Runs before each safeFetch hop and for checks that do not fetch. */
 export async function resolveOutboundAddresses(hostname: string, policy: OutboundPolicy = {}, lookup: LookupFn = systemLookup): Promise<LookupAddress[]> {
@@ -122,13 +170,8 @@ export async function resolveOutboundAddresses(hostname: string, policy: Outboun
     if (!isAllowedOutboundAddress(host, policy)) throw new OutboundRequestError('blocked_destination', 'Destination is not a public address');
     return [{ address: host, family: host.includes(':') ? 6 : 4 }];
   }
-  let addresses: LookupAddress[];
-  try { addresses = await lookup(host, { all: true, verbatim: true }); } catch { throw new OutboundRequestError('dns_failed', 'Destination host could not be resolved'); }
-  if (!addresses.length) throw new OutboundRequestError('dns_failed', 'Destination host could not be resolved');
-  if (addresses.some((entry) => !isAllowedOutboundAddress(entry.address, policy))) {
-    throw new OutboundRequestError('blocked_destination', 'Destination resolved to a non-public address');
-  }
-  return addresses;
+  if (policy.addressCache) return policy.addressCache.resolve(host, policy);
+  return lookupAllowed(host, policy, lookup);
 }
 
 // A replaced global fetch (tests, local instrumentation) owns name resolution

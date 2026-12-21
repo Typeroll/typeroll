@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.153
+
+- Preparing a move to a new domain no longer fails with `publication_observation_timeout` on a site with thousands of media files. Its media check started over in every run and stopped near the same file each time, reported as a media host that `did not answer`. The preparation still downloads every file itself, but now saves its own progress, apart from the live site's receipt, and resumes from it.
+- A media check downloads at most 1,000 files per run, then saves its progress and continues in a new run at once. Meanwhile `media_delivery.issue` is `checking`, with `progress` (`done` of `total`), and the job shows `checking published media (n of N)`. Each media host is looked up once per check instead of before every file.
+- A media host that did not answer is reported with the request error (`media_delivery.error`, also in the `publication_media_pending` log). A run that reaches the platform's request limit reports `request_limit` and continues in a new run instead of calling the host unreachable.
+
 ## 0.3.152
 
 - New pages are always built with blocks in their content type's template, so a news item gets its image, date, category and related items without anyone naming a format. `create_page`, `replace_page` and the API refuse whole-page HTML (`html_mode_removed`) and say what to send instead: `blocks`, or `body_html`, which becomes one Text block. Pages that already use HTML keep working and can switch to blocks, but not back.

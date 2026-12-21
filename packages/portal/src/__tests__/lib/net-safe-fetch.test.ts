@@ -3,6 +3,7 @@ import http from 'node:http';
 import dns from 'node:dns';
 import type { AddressInfo } from 'node:net';
 import {
+  OutboundAddressCache,
   PRIVATE_NETWORK_FETCH_ENV,
   isAllowedOutboundAddress,
   migrationSourcePolicy,
@@ -73,6 +74,37 @@ describe('DNS validation before each request', () => {
     const missing = vi.fn(async () => { throw Object.assign(new Error('missing'), { code: 'ENOTFOUND' }); });
     await expect(resolveOutboundAddresses('gone.example', {}, missing)).rejects.toMatchObject({ code: 'dns_failed' });
   });
+
+  it('resolves each host once per address cache, also for concurrent first requests', async () => {
+    const lookup = lookupOf('203.0.113.9');
+    const addressCache = new OutboundAddressCache(lookup);
+    const resolved = await Promise.all(Array.from({ length: 6 }, () => resolveOutboundAddresses('media.example', { addressCache })));
+    expect(resolved.every((answer) => answer[0]!.address === '203.0.113.9')).toBe(true);
+    await resolveOutboundAddresses('MEDIA.example', { addressCache });
+    await resolveOutboundAddresses('other.example', { addressCache });
+    expect(lookup).toHaveBeenCalledTimes(2);
+    // A new batch resolves again.
+    await resolveOutboundAddresses('media.example', { addressCache: new OutboundAddressCache(lookup) });
+    expect(lookup).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps no failed or non-public answer, and checks kept answers under each request policy', async () => {
+    const failing = vi.fn(async () => { throw Object.assign(new Error('missing'), { code: 'ENOTFOUND' }); });
+    const missing = new OutboundAddressCache(failing);
+    await expect(resolveOutboundAddresses('gone.example', { addressCache: missing })).rejects.toMatchObject({ code: 'dns_failed' });
+    await expect(resolveOutboundAddresses('gone.example', { addressCache: missing })).rejects.toMatchObject({ code: 'dns_failed' });
+    expect(failing).toHaveBeenCalledTimes(2);
+    const privateLookup = lookupOf('10.0.0.5');
+    const rebound = new OutboundAddressCache(privateLookup);
+    await expect(resolveOutboundAddresses('intranet.example', { addressCache: rebound })).rejects.toMatchObject({ code: 'blocked_destination' });
+    await expect(resolveOutboundAddresses('intranet.example', { addressCache: rebound })).rejects.toMatchObject({ code: 'blocked_destination' });
+    expect(privateLookup).toHaveBeenCalledTimes(2);
+    // Kept under the self-hosted opt-in, the same answer is still refused to a request without it.
+    process.env[PRIVATE_NETWORK_FETCH_ENV] = '1';
+    await expect(resolveOutboundAddresses('intranet.example', { ...optIn, addressCache: rebound })).resolves.toEqual([{ address: '10.0.0.5', family: 4 }]);
+    await expect(resolveOutboundAddresses('intranet.example', { addressCache: rebound })).rejects.toMatchObject({ code: 'blocked_destination' });
+    expect(privateLookup).toHaveBeenCalledTimes(3);
+  });
 });
 
 describe('safeFetch over the native fetch', () => {
@@ -140,6 +172,17 @@ describe('safeFetch over the native fetch', () => {
     await expect(large.text()).rejects.toThrow(/exceeds 16384 bytes/);
     const slow = await safeFetch(`${origin}/slow`, {}, { ...optIn, timeoutMs: 200 });
     await expect(slow.text()).rejects.toThrow();
+  });
+
+  it('looks a host up once for a batch that shares an address cache', async () => {
+    process.env[PRIVATE_NETWORK_FETCH_ENV] = '1';
+    const lookup = vi.spyOn(dns.promises, 'lookup').mockImplementation((async () => [{ address: '127.0.0.1', family: 4 }]) as never);
+    const addressCache = new OutboundAddressCache();
+    for (let request = 0; request < 3; request++) expect(await (await safeFetch(`${origin}/`, {}, { ...optIn, addressCache })).text()).toMatch(/^ok localhost:/);
+    expect(lookup).toHaveBeenCalledTimes(1);
+    // Without a cache every request resolves its host.
+    for (let request = 0; request < 2; request++) await (await safeFetch(`${origin}/`, {}, optIn)).text();
+    expect(lookup).toHaveBeenCalledTimes(3);
   });
 
   it('reports the status of a large resource whose body is never read', async () => {
