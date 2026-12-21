@@ -1112,7 +1112,8 @@ const postCard: BlockType = {
 [data-block="post_card"] .block-postcard-link:focus-visible,
 [data-block="post_card"] .block-postcard-download:focus-visible { outline: 2px solid var(--color-primary, currentColor); outline-offset: 3px; }
 [data-block="post_card"] { --card-image-fit:contain;--card-image-aspect:auto; }
-[data-block="post_card"] .block-postcard-image { aspect-ratio:var(--card-image-aspect,auto);object-position:calc(var(--focal_x,50) * 1%) calc(var(--focal_y,50) * 1%); display:block;position:var(--card-image-position,static);inset:0;width:100%;height:var(--card-image-height,var(--image_height_px,auto)); object-fit:var(--card-image-fit,contain); border-radius: 0.5rem; background: var(--color-bg-subtle, #f3f4f6); }
+[data-block="post_card"] .block-postcard-image { object-position:calc(var(--focal_x,50) * 1%) calc(var(--focal_y,50) * 1%); display:block;position:var(--card-image-position,static);inset:0;width:100%;height:var(--card-image-height,var(--image_height_px,auto)); object-fit:var(--card-image-fit,contain); border-radius: 0.5rem; background: var(--color-bg-subtle, #f3f4f6); }
+[data-block="post_card"]:where(:not([data-aspect="auto"], [data-aspect=""]), [data-responsive-aspect]) .block-postcard-image { aspect-ratio:var(--card-image-aspect,auto); }
 [data-block="post_card"][data-fit="cover"] { --card-image-fit:cover; }
 [data-block="post_card"][data-aspect="landscape"] { --card-image-aspect:16/9; }
 [data-block="post_card"][data-aspect="square"] { --card-image-aspect:1; }
@@ -2283,7 +2284,9 @@ atVersion16(teamMember, ({ template, styles }) => ({
   template: edit(template,
     ['<h3 class="block-team-name">{{name}}</h3>', '<{{=heading_level}} class="block-team-name">{{name}}</{{=heading_level}}>']),
   styles: `${edit(styles,
-    ['aspect-ratio: 1; object-fit: cover; border-radius: 0.5rem;', 'aspect-ratio: var(--team-photo-aspect, 1); object-fit: cover; border-radius: var(--team-photo-radius, 0.5rem);'],
+    // An auto photo declares no aspect ratio, so its width and height attributes keep its space before it loads.
+    ['aspect-ratio: 1; object-fit: cover; border-radius: 0.5rem; margin-bottom: 0.75rem; background: var(--color-bg-subtle, #f3f4f6); }',
+      'object-fit: cover; border-radius: var(--team-photo-radius, 0.5rem); margin-bottom: 0.75rem; background: var(--color-bg-subtle, #f3f4f6); }\n[data-block="team_member"]:where(:not([data-photo-aspect="auto"])) .block-team-photo { aspect-ratio: var(--team-photo-aspect, 1); }'],
     ['rgba(0,0,0,0.7)', 'var(--team-overlay-color, rgba(0,0,0,0.7))'])}
 [data-block="team_member"][data-photo-aspect="auto"] { --team-photo-aspect:auto; }
 [data-block="team_member"][data-photo-aspect="landscape"] { --team-photo-aspect:16 / 9; }
@@ -2699,7 +2702,7 @@ ${card}:is([data-hover="box"],[data-hover="background"],[data-hover="border"]):h
     styles: `${blockOutputForVersion(hero, HERO_RESPONSIVE_ASPECT_RENDER_VERSION - 1).styles}
 /* An aspect ratio set per screen width: the whole hero behind a full image, otherwise its image. */
 ${ratios.map(([token, ratio]) => `${full}[data-aspect="${token}"] { aspect-ratio:var(--hero-aspect, ${ratio}); }`).join('\n')}
-${ratios.map(([token, ratio]) => `${split}[data-aspect="${token}"] .block-hero-media img { aspect-ratio:var(--hero-aspect, ${ratio}); object-fit:var(--hero-aspect-fit, ${token === 'auto' ? 'contain' : 'var(--hero-fit, cover)'}); object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }`).join('\n')}`,
+${ratios.map(([token, ratio]) => `${split}[data-aspect="${token}"] .block-hero-media img { ${token === 'auto' ? '' : `aspect-ratio:var(--hero-aspect, ${ratio}); `}object-fit:var(--hero-aspect-fit, ${token === 'auto' ? 'contain' : 'var(--hero-fit, cover)'}); object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }${token === 'auto' ? `\n${split}[data-aspect="auto"]:where([data-responsive-aspect]) .block-hero-media img { aspect-ratio:var(--hero-aspect, auto); }` : ''}`).join('\n')}`,
   }];
 }
 

@@ -172,7 +172,9 @@ describe('hero aspect ratio per screen width (render version 36)', () => {
     const html = render(hero('split-left'), 36);
     expect(html).not.toMatch(/\{[^}]*aspect-ratio:16\/9/);
     expect(html).toContain('--hero-aspect:16/9;--hero-aspect-fit:var(--hero-fit, cover);');
-    expect(css(36)).toContain('[data-block="hero"]:not([data-layout="full-image"])[data-aspect="auto"] .block-hero-media img { aspect-ratio:var(--hero-aspect, auto);');
+    // The phone value is auto: the marker keeps the ratio declared, so the wider widths get theirs.
+    expect(html).toContain('data-responsive-aspect="true"');
+    expect(css(36)).toContain('[data-block="hero"]:not([data-layout="full-image"])[data-aspect="auto"]:where([data-responsive-aspect]) .block-hero-media img { aspect-ratio:var(--hero-aspect, auto); }');
     expect(css(36)).toMatch(/\[data-block="hero"\]:not\(\[data-layout="full-image"\]\)\[data-aspect\] \{ aspect-ratio:auto; \}/);
   });
 

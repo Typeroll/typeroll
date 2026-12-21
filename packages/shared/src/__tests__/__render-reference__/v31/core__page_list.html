@@ -42,7 +42,8 @@
 [data-block="post_card"] .block-postcard-link:focus-visible,
 [data-block="post_card"] .block-postcard-download:focus-visible { outline: 2px solid var(--color-primary, currentColor); outline-offset: 3px; }
 [data-block="post_card"] { --card-image-fit:contain;--card-image-aspect:auto; }
-[data-block="post_card"] .block-postcard-image { aspect-ratio:var(--card-image-aspect,auto);object-position:calc(var(--focal_x,50) * 1%) calc(var(--focal_y,50) * 1%); display:block;position:var(--card-image-position,static);inset:0;width:100%;height:var(--card-image-height,var(--image_height_px,auto)); object-fit:var(--card-image-fit,contain); border-radius: 0.5rem; background: var(--color-bg-subtle, #f3f4f6); }
+[data-block="post_card"] .block-postcard-image { object-position:calc(var(--focal_x,50) * 1%) calc(var(--focal_y,50) * 1%); display:block;position:var(--card-image-position,static);inset:0;width:100%;height:var(--card-image-height,var(--image_height_px,auto)); object-fit:var(--card-image-fit,contain); border-radius: 0.5rem; background: var(--color-bg-subtle, #f3f4f6); }
+[data-block="post_card"]:where(:not([data-aspect="auto"], [data-aspect=""]), [data-responsive-aspect]) .block-postcard-image { aspect-ratio:var(--card-image-aspect,auto); }
 [data-block="post_card"][data-fit="cover"] { --card-image-fit:cover; }
 [data-block="post_card"][data-aspect="landscape"] { --card-image-aspect:16/9; }
 [data-block="post_card"][data-aspect="square"] { --card-image-aspect:1; }
