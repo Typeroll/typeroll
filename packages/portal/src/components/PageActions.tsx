@@ -21,6 +21,8 @@ export interface PageActionTarget {
   route_template?: string;
   content_type_label: string;
   date_published?: string | null;
+  /** An HTML page (kept from an import) cannot be duplicated: new pages are built with blocks. */
+  content_mode?: string;
 }
 
 const api = (siteId: string, pageId: string, tail = '') => `/api/sites/${encodeURIComponent(siteId)}/pages/${encodeURIComponent(pageId)}${tail}`;
@@ -167,7 +169,7 @@ export async function duplicatePageAndOpen(siteId: string, pageId: string, befor
 function PageSettingsBody({ siteId, page, hasUnsaved, locked = false, listUrl, beforeLeave, onChanged }: { siteId: string; page: PageActionTarget; hasUnsaved?: boolean; locked?: boolean; listUrl?: string; beforeLeave?: () => Promise<unknown>; onChanged: (message: string, change: Partial<PageActionTarget>) => void }) {
   const [error, setError] = useState('');
   const [copying, setCopying] = useState(false);
-  const canCopy = page.source !== 'fields';
+  const canCopy = page.source !== 'fields' && page.content_mode !== 'html';
   return <>
     {locked ? <p className="muted text-sm">This site’s structure is locked: its pages keep their addresses, and pages cannot be duplicated or deleted. You can set the publication date.</p> : <PageAddressForm siteId={siteId} page={page} disabled={hasUnsaved} onSaved={(address, redirects, value) => onChanged(
       redirects.length ? `The address is now ${address}. A redirect from ${redirects.map(rule => rule.from_path).join(', ')} was added.` : `The address is now ${address}.`,
@@ -233,7 +235,7 @@ export default function PageListActions({ siteId, pages }: { siteId: string; pag
  * Address, publication date, duplicate and delete for a page editor's
  * settings panel. Reads the page's address on mount.
  */
-export function PageSettingsActions({ siteId, page, hasUnsaved = false, locked = false, beforeLeave }: { siteId: string; page: { id: string; title: string; status: string; date_published?: string | null }; hasUnsaved?: boolean; locked?: boolean; beforeLeave?: () => Promise<unknown> }) {
+export function PageSettingsActions({ siteId, page, hasUnsaved = false, locked = false, beforeLeave }: { siteId: string; page: { id: string; title: string; status: string; date_published?: string | null; content_mode?: string }; hasUnsaved?: boolean; locked?: boolean; beforeLeave?: () => Promise<unknown> }) {
   const [target, setTarget] = useState<PageActionTarget | null>(null);
   const [message, setMessage] = useState('');
   useEffect(() => {
@@ -241,11 +243,11 @@ export function PageSettingsActions({ siteId, page, hasUnsaved = false, locked =
     fetch(api(siteId, page.id, '/address'), { signal: controller.signal })
       .then(response => response.ok ? response.json() : null)
       .then((info: Omit<PageActionTarget, 'id' | 'title' | 'status' | 'date_published'> | null) => {
-        if (info) setTarget({ ...info, id: page.id, title: page.title, status: page.status, date_published: page.date_published ?? null });
+        if (info) setTarget({ ...info, id: page.id, title: page.title, status: page.status, date_published: page.date_published ?? null, content_mode: page.content_mode });
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [siteId, page.id, page.title, page.status, page.date_published]);
+  }, [siteId, page.id, page.title, page.status, page.date_published, page.content_mode]);
   if (!target) return null;
   return <section className="page-settings-actions" aria-label="Address and page actions">
     <style dangerouslySetInnerHTML={{ __html: CSS }} />

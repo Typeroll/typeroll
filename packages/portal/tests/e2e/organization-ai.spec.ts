@@ -145,7 +145,7 @@ test('an editor on a site without access sees no chat and can still edit the sit
   // Content work is not gated: the editor can still create a page on the
   // second site (MCP and the public API are covered by unit tests).
   const created = await page.request.post(`/api/sites/${SECOND_SITE}/pages/create`, {
-    headers: { Origin: origin }, form: { title: 'Edited without the AI chat', content_mode: 'html' }, maxRedirects: 0,
+    headers: { Origin: origin }, form: { title: 'Edited without the AI chat' }, maxRedirects: 0,
   });
   expect(created.status()).toBe(302);
   expect(created.headers().location).toContain(`/app/sites/${SECOND_SITE}/pages/`);

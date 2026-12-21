@@ -576,6 +576,13 @@ const siteImageFields = [
         <textarea id="setting-iframe_allowed_hosts" name="iframe_allowed_hosts" rows="4" placeholder="player.example.com">{(settings.iframe_allowed_hosts ?? []).join('\n')}</textarea>
       </div>
       <div class="field">
+        <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer;">
+          <input type="checkbox" name="allow_html_block" checked={settings.allow_html_block !== false} style="width: auto; margin: 0;" />
+          <span>Allow raw HTML blocks on pages</span>
+        </label>
+        <p class="muted text-sm">Pages are built with blocks. A raw HTML block is for a specially designed part no other block can build, and each one needs the editor's approval and a reason. Turn this off to refuse new HTML blocks; existing ones keep showing.</p>
+      </div>
+      <div class="field">
         <label for="setting-scripts_head">&lt;head&gt; scripts (analytics, etc.)</label>
         <textarea id="setting-scripts_head" name="scripts_head" rows="3">{settings.scripts_head ?? ''}</textarea>
       </div>

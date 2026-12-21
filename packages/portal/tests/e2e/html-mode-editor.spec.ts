@@ -3,7 +3,8 @@
  *   - labelled Slug and Page order fields, every tab label whole
  *   - the block editor's dark panels
  *   - switching to blocks asks in the page, says what happens, and Cancel
- *     changes nothing; confirming keeps the HTML on the page for a switch back
+ *     changes nothing; confirming is one way (no page goes back to HTML mode)
+ *     and keeps the HTML with the page and in its History
  */
 import { test, expect } from '@playwright/test';
 import { gotoReady, openDetailsGroup } from './helpers/ready';
@@ -52,7 +53,8 @@ test('HTML mode labels its fields, fits its tabs, matches the block editor and a
     const question = page.getByRole('dialog', { name: 'Stop showing this page’s HTML and switch to blocks?' });
     await expect(question).toBeVisible();
     await expect(question).toContainText('Typeroll does not turn HTML into blocks');
-    await expect(question).toContainText('switching back to HTML mode brings it back');
+    await expect(question).toContainText('it stays in the page’s History');
+    await expect(question).toContainText('Pages cannot be switched back to HTML mode.');
     await expect(question).toContainText('The live website keeps showing the HTML until the next publication.');
     await expect(question.getByRole('button', { name: 'Cancel' })).toBeFocused();
     await page.screenshot({ path: testInfo.outputPath('html-mode-question.png') });
@@ -67,8 +69,9 @@ test('HTML mode labels its fields, fits its tabs, matches the block editor and a
     // The page reloads itself in block mode; wait for it so the reload cannot cut into what follows.
     await expect(page.locator('summary', { hasText: 'Address, date and template' })).toBeVisible({ timeout: 15_000 });
     await openDetailsGroup(page, 'Address, date and template');
-    await expect(page.getByRole('button', { name: 'Switch to HTML mode…' })).toBeVisible();
-    // The HTML stays with the page, unused, so switching back brings it back.
+    // The switch is one way: the block editor offers no way back to HTML mode.
+    await expect(page.getByRole('button', { name: /Switch to HTML/ })).toHaveCount(0);
+    // The HTML stays with the page, unused.
     expect((await e2eStore.read(doc)).html_content).toBe(body);
     expect(nativeDialogs).toEqual([]);
   } finally {

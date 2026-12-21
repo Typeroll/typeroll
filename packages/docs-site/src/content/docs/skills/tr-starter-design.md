@@ -55,7 +55,7 @@ restyle all headings or buttons, or set a hero background image. Run
 `lint_design_tokens` and check the readiness items `duplicate_fonts` and
 `custom_css_overrides` in `read_site_readiness` before launch.
 
-The CSS variables below are for those recorded exceptions, HTML-mode pages and
+The CSS variables below are for those recorded exceptions, existing HTML pages and
 template markup.
 
 A reference for the *default* design that ships with new Typeroll sites.
@@ -97,7 +97,7 @@ Typography (set in site settings `fonts`):
   --font-size-base (the rem baseline)
 
 Block-mode pages get these through the blocks and named styles; reach for the
-variables in custom CSS, HTML-mode pages and template markup.
+variables in custom CSS, existing HTML pages and template markup.
 
 ## Default header skeleton
 

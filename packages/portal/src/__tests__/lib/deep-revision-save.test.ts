@@ -37,3 +37,20 @@ it('saves an existing deep Page and restores its revision through ordinary route
   expect(await store.getDoc(paths.page(orgId, siteId, pageId, versionId))).toMatchObject(original);
   expect((await listRevisions({ orgId, siteId, versionId, kind: 'page', resourceIds: [pageId] })).length).toBe(2);
 });
+
+it('does not restore an HTML-mode revision onto a page that is now built with blocks', async () => {
+  const { getStore } = await import('../../lib/datastore');
+  const store = getStore();
+  const current = { title: 'Now blocks', slug: 'deep', content_mode: 'blocks', status: 'published', blocks: [{ id: 'p', type: 'core/prose', data: { html: '<p>New</p>' } }] };
+  await store.setDoc(paths.page(orgId, siteId, pageId, versionId), current);
+  await store.setDoc(`${paths.revisions(orgId, siteId, pageId, versionId)}/1-html`, {
+    kind: 'page', created_at: new Date().toISOString(), created_by: 'x',
+    doc: { title: 'Was HTML', slug: 'deep', content_mode: 'html', html_content: '<p>Old</p>' },
+  });
+  const args = { params: { siteId, pageId }, locals: {}, cookies: {}, request: new Request('https://example.invalid/api/pages/deep', { method: 'POST', body: JSON.stringify({ revId: '1-html' }), headers: { 'Content-Type': 'application/json' } }) } as any;
+  const { POST } = await import('../../pages/api/sites/[siteId]/pages/[pageId]/revisions');
+  const response = await POST(args);
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({ code: 'html_mode_removed' });
+  expect(await store.getDoc(paths.page(orgId, siteId, pageId, versionId))).toMatchObject(current);
+});

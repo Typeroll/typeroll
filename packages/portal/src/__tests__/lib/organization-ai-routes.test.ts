@@ -258,7 +258,7 @@ describe('MCP and the API without AI access', () => {
     const pages = await import('../../pages/api/v1/sites/[siteId]/pages/index');
     const created = await call(pages.POST, 'POST', `/api/v1/sites/${SITE}/pages`, {
       token: personal, headers: { 'Typeroll-Organization': ORG }, params: { siteId: SITE },
-      body: { title: 'Written by my own agent', html_content: '<p>Hello</p>' },
+      body: { title: 'Written by my own agent', body_html: '<p>Hello</p>' },
     });
     expect(created.status).toBe(201);
     expect(created.json.page.title).toBe('Written by my own agent');
@@ -279,7 +279,7 @@ describe('MCP and the API without AI access', () => {
     const response = await hosted({ request: new Request(`${origin}/api/mcp?tools=full`, {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'create_page', arguments: { site_id: SITE, title: 'MCP page', html_content: '<p>Hi</p>' } } }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'create_page', arguments: { site_id: SITE, title: 'MCP page', body_html: '<p>Hi</p>' } } }),
     }) } as never) as Response;
     const body = await response.json();
     expect(body.result.isError).toBeFalsy();

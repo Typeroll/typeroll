@@ -744,6 +744,9 @@ const templateContentSlot: BlockType = {
     { name: 'line_height', type: 'number', css_unit: 'number', design_token: 'leading', label: 'Body line height', min: 1, max: 2.5, placeholder: 'Block default' },
     { name: 'paragraph_spacing', type: 'number', css_unit: 'number', design_token: 'space', label: 'Paragraph spacing (em)', min: 0, max: 3, placeholder: 'Block default' },
     { name: 'rhythm', type: 'select', label: 'Content spacing', options: ['default', 'article'], default: 'default' },
+    // Records built on a template may add an approved raw HTML block
+    // (core/html) only where the template's content area allows it.
+    { name: 'allow_html_block', type: 'boolean', label: 'Allow approved HTML blocks in the page content', default: false },
   ],
   template: `<!-- template_content_slot: this should be replaced during composition -->`,
   origin: 'core',

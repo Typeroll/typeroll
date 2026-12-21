@@ -175,6 +175,8 @@ export const SITE_COPY_SETTINGS: { [K in keyof Required<SiteSettings>]: 'copy' |
   icon_192: 'copy',
   trailing_slash: 'copy',
   iframe_allowed_hosts: 'copy',
+  // The site's choice about raw HTML blocks travels with its content.
+  allow_html_block: 'copy',
   colors: 'package',
   // Roles travel in the package; smoothing and delivery are copied with the look; font services (kits bound to the source's domains) are not.
   fonts: 'package',

@@ -140,7 +140,7 @@ compare each preserved dimension to the source and each renewed dimension to its
 ```
 create_page title="Om oss" slug="om-oss"
             path="/om-oss/" blocks=[<reviewed block tree>]
-            content_mode="blocks" status="draft"
+            status="draft"
             seo_title="Om oss — Acme"
             seo_description="..."
 ```

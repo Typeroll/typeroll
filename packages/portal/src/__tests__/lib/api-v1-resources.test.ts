@@ -431,3 +431,30 @@ describe('PATCH /pages/{pageId} field types of site block types', () => {
     expect(body.warnings).toEqual([expect.objectContaining({ code: 'field_type_mismatch', path: 'blocks[0].data.columns' })]);
   });
 });
+
+describe('POST /pages/{pageId}/blocks raw HTML block approval', () => {
+  beforeEach(async () => { await resetDatastore(); });
+
+  it('refuses a new core/html block without approval and stores who approved it and why', async () => {
+    const { token } = await setup();
+    await seedPage('home', { content_mode: 'blocks', blocks: [] });
+    const add = (block: Record<string, unknown>) => callRoute(
+      import('../../pages/api/v1/sites/[siteId]/pages/[pageId]/blocks'),
+      'POST',
+      `http://localhost/api/v1/sites/${SITE}/pages/home/blocks`,
+      { siteId: SITE, pageId: 'home' },
+      { headers: { ...bearer(token), 'content-type': 'application/json' }, body: JSON.stringify({ block }) },
+    );
+    const refused = await add({ type: 'core/html', data: { html: '<p>x</p>' } });
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({ code: 'html_block_requires_approval' });
+
+    const added = await add({ id: 'embed', type: 'core/html', data: { html: '<p>x</p>' }, approval: { approved_by: 'Anna', reason: 'Map embed' } });
+    expect(added.status).toBe(200);
+    const { readWorkingCopy } = await import('../../lib/working-copy');
+    const draft = await readWorkingCopy({ orgId: ORG, siteId: SITE, versionId: MAIN_VERSION_ID }, { kind: 'page', id: 'home' });
+    const stored = (draft?.fields?.blocks as Array<{ id: string; approval?: Record<string, unknown> }>).find(block => block.id === 'embed');
+    expect(stored?.approval).toMatchObject({ approved_by: 'Anna', reason: 'Map embed', recorded_by: expect.stringContaining('api-key:') });
+    expect(stored?.approval?.approved_at).toEqual(expect.any(String));
+  });
+});

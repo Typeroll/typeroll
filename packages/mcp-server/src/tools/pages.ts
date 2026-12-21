@@ -136,9 +136,15 @@ export const pageTools: ToolDef[] = [
   {
     name: 'create_page',
     description:
-      'Create a new page. Defaults to blocks mode (same as the portal UI\'s "New page" button) ' +
-      'and seeds the tree with a heading + prose block so the editor is never blank. ' +
-      'Pass html_content (or content_mode="html") to opt into raw-HTML mode instead. ' +
+      'Create a new page. Every new page is built with blocks inside its content type\'s template (same as the portal UI\'s "New page" button); never choose a format. ' +
+      'Send the body as `blocks`, or as `body_html`: HTML without the title, which becomes one Text block (core/prose) inside the template\'s content area. ' +
+      'Without either, the tree is seeded with an empty Text block (and the title as H1 when there is no template). ' +
+      'The template shows the title, date, featured image and other parts from the page\'s own fields, so put the title in `title` and images in the field the template reads (e.g. og_image or the type\'s image field), not in the body. ' +
+      'Whole-page HTML is not available for new pages: content_mode "html" or html_content is refused with 400 { code: "html_mode_removed" }. ' +
+      'When the template already shows the title as H1, an H1 in body_html that repeats the title is removed and other H1s become H2 (warning duplicate_h1). ' +
+      'A raw HTML block (core/html) is an exception for specially designed pages: a new one needs the editor\'s approval on the block, approval: { approved_by, reason } ' +
+      '(else 400 html_block_requires_approval); the site setting allow_html_block: false refuses it (html_block_disabled), and in a page built on a template the template\'s Page content block must allow it (html_block_not_in_template). ' +
+      'Warning featured_image_not_rendered means the template\'s featured image will not show this page\'s image (it is in another field, or the page is an HTML page). ' +
       'Slug is derived from the title when omitted. Default status is "draft". ' +
       'Address conflicts: an explicit slug or path that another page already uses (drafts and unsaved drafts included) ' +
       'fails with 409 { code: "slug_in_use" | "path_in_use", details: { page_id, path } } — edit that page or choose another slug; ' +
@@ -169,9 +175,10 @@ export const pageTools: ToolDef[] = [
       fields: z.record(z.string(), z.unknown()).optional().describe('Custom field values defined by the content type.'),
       slug: z.string().optional().describe('URL slug — single path segment, no slashes (e.g. "about", "kontakt"). Empty string "" = homepage. For nested URLs set the `path` field explicitly — `slug` stays a leaf id. Already in use → 409 slug_in_use naming the existing page; omit it to derive one from the title (numbered with a slug_adjusted warning on conflict).'),
       path: z.string().optional().describe('Optional explicit URL path for nested pages (e.g. "/erbjudanden/sommar-2026"). When set, takes precedence over slug for routing. Must start with "/", lowercase a-z/0-9/-/_/ only, no "..", no "//", no trailing slash. Slug is still required as the leaf id but two pages CAN share a slug under different paths.'),
-      content_mode: z.enum(['blocks', 'html']).optional().describe('Default "blocks". "blocks" stores a Block[] tree (the modern default — supports the full ~40-block library, page templates, and the responsive system). "html" stores raw markup in html_content (legacy path, still fully supported for imported content or hand-written HTML). Passing html_content without content_mode also opts into "html".'),
-      html_content: z.string().optional().describe('Body HTML — only used when content_mode="html".'),
-      blocks: z.array(z.any()).optional().describe('Block tree — only used when content_mode="blocks". Omit to get the default heading+prose seed.'),
+      content_mode: z.enum(['blocks', 'html']).optional().describe('Leave it out: every new page is "blocks". "html" is refused with html_mode_removed (whole-page HTML is not available for new pages).'),
+      html_content: z.string().optional().describe('Not accepted for new pages: a non-empty value is refused with html_mode_removed. Send body_html instead.'),
+      body_html: z.string().optional().describe('The body as HTML, without the title. Becomes one Text block (core/prose) inside the template\'s content area. Send blocks or body_html, not both.'),
+      blocks: z.array(z.any()).optional().describe('Block tree. Omit (or send body_html) to get the default seed. A new core/html block needs approval: { approved_by, reason } on the block.'),
       status: z.enum(['draft', 'review', 'unlisted', 'published']).optional(),
       breadcrumb_label: z.string().max(200).nullable().optional().describe('Optional short breadcrumb label. Leaves Page title, SEO title and route unchanged; null/empty uses the title.'),
       excerpt: z.string().max(1000).nullable().optional().describe('Plain-text summary (up to 1000 characters) shown by template/page_excerpt ({{page.excerpt}}) and Page cards in listings. Every content type has it; when the type defines its own excerpt field the value is stored there. Saved like other content (draft until saved); null clears it.'),
@@ -210,7 +217,7 @@ export const pageTools: ToolDef[] = [
   {
     name: 'update_page',
     description:
-      'Shallow-merge update on a page, including its short breadcrumb label and excerpt (only the fields you pass change). BUFFER MODEL: content fields land in the page\'s unsaved DRAFT (working copy) — invisible to deploys and default previews until saved; `status`/`date_published` apply immediately; the first publication of an undated page sets `date_published`. A slug or path another page already holds is refused (code slug_in_use or path_in_use, with the id and path of the page that holds it). Pass save:true to commit in the same call, or commit_working_copy later after the user approves. Returns the draft view of the page. For "replace this page entirely", use replace_page. This tool does not accept content_mode; switch modes with `set_page_mode`.',
+      'Shallow-merge update on a page, including its short breadcrumb label and excerpt (only the fields you pass change). BUFFER MODEL: content fields land in the page\'s unsaved DRAFT (working copy) — invisible to deploys and default previews until saved; `status`/`date_published` apply immediately; the first publication of an undated page sets `date_published`. A slug or path another page already holds is refused (code slug_in_use or path_in_use, with the id and path of the page that holds it). Pass save:true to commit in the same call, or commit_working_copy later after the user approves. Returns the draft view of the page. For "replace this page entirely", use replace_page. This tool does not accept content_mode; an existing HTML page can switch to blocks with `set_page_mode`, never back. body_html replaces the body of a blocks page with one Text block (warning duplicate_h1 when the template already shows the title as H1). html_content edits an existing HTML page; on a blocks page a new html_content is refused (html_mode_removed). A new core/html block needs approval: { approved_by, reason } on the block. Warnings may include featured_image_not_rendered.',
     inputSchema: {
       page_id: z.string(),
       patch: z
@@ -218,8 +225,9 @@ export const pageTools: ToolDef[] = [
           title: z.string().optional(),
       fields: z.record(z.string(), z.unknown()).optional(),
           slug: z.string().optional(),
-          html_content: z.string().optional(),
-          blocks: z.array(z.any()).optional().describe('Block tree, only used when content_mode="blocks". A select value the write sets or changes outside the field\'s options (e.g. level 2 instead of "h2") is refused with 400 invalid_field_value; one a block already held is only warned about (field_type_mismatch). From Core 0.3.45, retitling core/heading or core/rich_heading preserves its existing anchor by default; supply anchor_id to change it, or null to request generated ids. Prose/HTML heading changes still warn heading_anchor_changed.'),
+          html_content: z.string().optional().describe('Body HTML of an existing HTML page. Refused on a blocks page (html_mode_removed): send body_html or blocks.'),
+          body_html: z.string().optional().describe('Blocks pages: the whole body as HTML without the title, stored as one Text block. Replaces the block tree. Refused on an HTML page (page_in_html_mode).'),
+          blocks: z.array(z.any()).optional().describe('Block tree, only used when content_mode="blocks". A new core/html block needs approval: { approved_by, reason } on the block. A select value the write sets or changes outside the field\'s options (e.g. level 2 instead of "h2") is refused with 400 invalid_field_value; one a block already held is only warned about (field_type_mismatch). From Core 0.3.45, retitling core/heading or core/rich_heading preserves its existing anchor by default; supply anchor_id to change it, or null to request generated ids. Prose/HTML heading changes still warn heading_anchor_changed.'),
           status: z.enum(['draft', 'review', 'unlisted', 'published']).optional(),
           publish_at: z.string().nullable().optional().describe(
             'Scheduled publishing (0.29.0+): ISO datetime at which the platform flips status → published AND deploys the site. Applies immediately (publish state, never drafted); null clears the schedule. Requires the SAVED content to be ready — schedule after save_changes/commit.',
@@ -289,10 +297,15 @@ export const pageTools: ToolDef[] = [
   {
     name: 'replace_page',
     description:
-      'Full replace of a page\'s writable content fields (PUT) — omitted fields are cleared. BUFFER MODEL: the replacement is an unsaved DRAFT until committed; pass save:true to commit in the same call. Use update_page for shallow merge.',
+      'Full replace of a page\'s writable content fields (PUT) — omitted fields are cleared. BUFFER MODEL: the replacement is an unsaved DRAFT until committed; pass save:true to commit in the same call. Use update_page for shallow merge. ' +
+      'The page keeps its mode. Send the body as page.blocks or page.body_html (HTML without the title, stored as one Text block inside the template\'s content area; an H1 the template already shows is removed with warning duplicate_h1). ' +
+      'content_mode "html" and a new html_content on a blocks page are refused (html_mode_removed); an existing HTML page keeps html_content. A new core/html block needs approval: { approved_by, reason } on the block. Warnings may include featured_image_not_rendered.',
     inputSchema: {
       page_id: z.string(),
-      page: z.object({ title: z.string().min(1) }).passthrough(),
+      page: z.object({
+        title: z.string().min(1),
+        body_html: z.string().optional().describe('The body as HTML without the title; becomes one Text block. Send blocks or body_html, not both.'),
+      }).passthrough(),
       answer_sources: answerSources,
       ...writeAuthority,
       save: z.boolean().optional().describe(
@@ -313,7 +326,7 @@ export const pageTools: ToolDef[] = [
   {
     name: 'batch_update_pages',
     description:
-      'Apply per-page patches in one call (up to 200 entries). Each entry is { page_id, patch, save?, answer_sources? }; failures are reported per-row, the rest still apply. BUFFER MODEL: content patches land in each page\'s unsaved draft; per-entry save:true (or the top-level save flag) commits — typical for a user-approved sweep. Returns results with saved (whether this patch reached saved storage), staged (draft field names), applied_immediately (status/schedule field names) and, when the content of the entry has malformed links or linked images without a name, validation_issues (see create_page). A status-only patch is saved immediately and does not commit earlier drafts. content_mode is rejected per-row; switch each page with set_page_mode.',
+      'Apply per-page patches in one call (up to 200 entries). Each entry is { page_id, patch, save?, answer_sources? }; failures are reported per-row, the rest still apply. BUFFER MODEL: content patches land in each page\'s unsaved draft; per-entry save:true (or the top-level save flag) commits — typical for a user-approved sweep. Returns results with saved (whether this patch reached saved storage), staged (draft field names), applied_immediately (status/schedule field names) and, when the content of the entry has malformed links or linked images without a name, validation_issues (see create_page). A status-only patch is saved immediately and does not commit earlier drafts. content_mode is rejected per-row; switch an existing HTML page to blocks with set_page_mode. A patch may carry body_html (one Text block, as in update_page); html_content is only for existing HTML pages.',
     inputSchema: {
       updates: z
         .array(
@@ -341,7 +354,7 @@ export const pageTools: ToolDef[] = [
   {
     name: 'clone_page',
     description:
-      'Duplicate an existing page under a new title + slug. Use this when you want a near-copy of an existing page as the starting point (e.g. duplicate "Privatflytt" → "Privatflytt Härnösand"). The new page is created as a draft regardless of the source\'s status. Returns the created page. Same address rule as create_page: a slug you pass that is already in use fails with 409 slug_in_use (details: { page_id, path }); a slug derived from the title is numbered and reported in warnings (code slug_adjusted).',
+      'Duplicate an existing page under a new title + slug. Use this when you want a near-copy of an existing page as the starting point (e.g. duplicate "Privatflytt" → "Privatflytt Härnösand"). The new page is created as a draft regardless of the source\'s status. Returns the created page. An HTML page (kept from an import) cannot be cloned, because a copy would be a new HTML page: create the new page with create_page and blocks or body_html (html_mode_removed). Same address rule as create_page: a slug you pass that is already in use fails with 409 slug_in_use (details: { page_id, path }); a slug derived from the title is numbered and reported in warnings (code slug_adjusted).',
     inputSchema: {
       source_page_id: z.string(),
       title: z.string().min(1).describe('Title for the new page.'),
@@ -365,12 +378,14 @@ export const pageTools: ToolDef[] = [
       // sources (the copied html_content AND a default blocks[]). Bug
       // surfaced in MCP-FEEDBACK-2.md from the Sundsvallsflytt demo build.
       const srcMode = (src.content_mode as 'blocks' | 'html' | undefined) ?? 'html';
+      // Whole-page HTML is closed for new pages: the server refuses an HTML
+      // copy (html_mode_removed) and says to build the new page with blocks.
       const body: Record<string, unknown> = {
         title: args.title,
         content_type: src.content_type,
         fields: src.fields,
         content_mode: srcMode,
-        html_content: srcMode === 'html' ? src.html_content : '',
+        ...(srcMode === 'html' ? { html_content: src.html_content } : {}),
         blocks: srcMode === 'blocks' ? (src.blocks ?? []) : undefined,
         seo_title: src.seo_title,
         footer_spacing: src.footer_spacing,

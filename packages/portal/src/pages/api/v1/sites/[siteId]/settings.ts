@@ -51,6 +51,8 @@ const TOP_LEVEL = new Set([
   'typography', 'design_scales', 'agent_instructions', 'responsive_breakpoints', 'site_name', 'tagline', 'logo', 'favicon', 'apple_touch_icon', 'icon_192', 'trailing_slash', 'iframe_allowed_hosts', 'default_seo_suffix',
   'default_meta_description', 'language', 'robots_txt', 'ai_crawler_policy', 'header_behavior', 'date_format', 'time_zone', 'content_widths', 'footer_spacing', 'footer_min_spacing', 'motion', 'image_sizes_default',
   'sitewide_noindex', 'sitewide_nofollow', 'seo_review', 'external_routes', 'render_version',
+  // Whether Pages may add approved raw HTML blocks (core/html).
+  'allow_html_block',
   // Social sharing + Organization JSON-LD, as in the portal Settings form.
   'default_og_image', 'twitter_handle', 'organization',
   // Scriptable surfaces. Trusted because the caller has an API key.
@@ -123,7 +125,7 @@ function mergedDesignScales(before: unknown, patch: Patch): Patch | undefined {
  */
 const INSTALLATION_REFUSED = new Set([
   'scripts_head', 'scripts_body_end', 'custom_css', 'robots_txt', 'ai_crawler_policy', 'sitewide_noindex', 'sitewide_nofollow',
-  'staging_url', 'iframe_allowed_hosts', 'external_routes', 'render_version', 'agent_instructions',
+  'staging_url', 'iframe_allowed_hosts', 'external_routes', 'render_version', 'agent_instructions', 'allow_html_block',
   // Deletes visitors' submissions; a data-retention decision for the site's administrators.
   'form_submission_retention_days',
 ]);
@@ -286,6 +288,7 @@ export const PATCH: APIRoute = async ({ request, params }) => {
     }
   }
   { const error = customCssWriteError(body.custom_css); if (error) return apiError(error, 400); }
+  if (body.allow_html_block !== undefined && typeof body.allow_html_block !== 'boolean') return apiError('allow_html_block must be true or false', 400);
   if (body.iframe_allowed_hosts !== undefined) {
     const checked = normalizeIframeAllowedHosts(body.iframe_allowed_hosts);
     if (checked.invalid.length) return apiError(`Invalid iframe hostnames: ${checked.invalid.join(', ')}`, 400);

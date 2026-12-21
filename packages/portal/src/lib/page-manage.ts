@@ -10,6 +10,7 @@ import { vstore } from './version-store';
 import { pageContentType } from './page-fields';
 import { validatePathField } from './page-paths';
 import { createPage, type CreatePageResult } from './page-create';
+import { HTML_MODE_REMOVED, htmlModeRemovedMessage } from './html-mode';
 import {
   WorkingCopyError,
   commitWorkingCopy,
@@ -118,6 +119,8 @@ export async function duplicatePage(ctx: WcCtx, sourceId: string, input: { title
   const saved = await vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, sourceId);
   if (!saved) throw new WorkingCopyError('Page not found', 404);
   const source = overlayWorkingCopy(saved, await readWorkingCopy(ctx, { kind: 'page', id: sourceId }));
+  // Whole-page HTML is closed for new pages, and a copy is a new page.
+  if (source.content_mode === 'html') throw new WorkingCopyError(htmlModeRemovedMessage('duplicate'), 400, HTML_MODE_REMOVED, { page_id: source.id });
   const type = await pageContentType(ctx, source);
   if (!type) throw new WorkingCopyError('Content type not found', 400);
   // The copy would get the same address from the same fields: say so instead of a bare conflict.
@@ -132,8 +135,7 @@ export async function duplicatePage(ctx: WcCtx, sourceId: string, input: { title
     .filter(field => Array.isArray(field.writable_by) && !(field.writable_by as string[]).includes(actor)).map(field => field.name));
   for (const name of restricted) delete body[name];
   if (source.fields) body.fields = Object.fromEntries(Object.entries(structuredClone(source.fields)).filter(([name]) => !restricted.has(name)));
-  if (source.content_mode === 'html') body.html_content = source.html_content ?? '';
-  else body.blocks = structuredClone(source.blocks ?? []);
+  body.blocks = structuredClone(source.blocks ?? []);
   if (!source.path) return createPage(ctx, body as Partial<Page>, actor, actorId, source);
   // An explicit path keeps its directory and takes a numbered last segment when taken.
   const base = slugify(title) || 'page';

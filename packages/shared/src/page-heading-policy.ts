@@ -85,6 +85,32 @@ export function resolveTemplateH1Conflict(blocks: Block[], title: string): Block
   return demoteBodyH1s(strip(blocks));
 }
 
+/**
+ * The same fix for an HTML body (body_html, a Text block) when the template
+ * already shows the page title as the H1: an H1 that repeats the title is
+ * removed and every other H1 becomes an H2 with its attributes and text kept.
+ * Comments and raw text are left alone.
+ */
+export function resolveHtmlH1Conflict(html: string, title: string): { html: string; removed: number; demoted: number } {
+  let removed = 0;
+  let demoted = 0;
+  const out = html.replace(HTML_H1, (whole, rawText: string | undefined, attrs: string | undefined, content: string) => {
+    if (rawText || attrs === undefined) return whole;
+    if (plainText(title) && sameText(plainText(content), plainText(title))) {
+      removed++;
+      return '';
+    }
+    demoted++;
+    return `<h2${attrs}>${content}</h2>`;
+  });
+  return { html: out, removed, demoted };
+}
+
+/** Whether an HTML string has an H1 (comments and raw text excluded). */
+export function htmlHasH1(html: string): boolean {
+  return countHtmlH1s(html) > 0;
+}
+
 function quoted(h1s: PageBodyH1[]): string {
   const names = [...new Set(h1s.map(h1 => h1.type === 'template/page_title' ? 'the Page title block'
     : h1.text ? `"${h1.text.length > 60 ? `${h1.text.slice(0, 57)}…` : h1.text}"` : ['core/html', 'core/prose'].includes(h1.type) ? 'the H1 in the HTML' : 'an empty H1 heading'))];

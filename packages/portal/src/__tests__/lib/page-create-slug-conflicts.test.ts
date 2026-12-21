@@ -57,11 +57,14 @@ interface CreateBody {
 
 describe('create_page slug conflicts', () => {
   it('keeps automatic image priority out of a saved body until its page template is composed', async () => {
-    const response = await create({ title: 'Image body', content_mode: 'html', html_content: '<h1>Image body</h1><img src="https://media.example/body.jpg">' });
-    expect(response.status).toBe(201);
-    const body = await response.json() as CreateBody;
+    // New pages are blocks; an existing HTML page's body still goes through the image pass on Save.
+    await seedPage('image-body', { title: 'Image body' });
+    const { commitWorkingCopy, mergeWorkingCopy } = await import('../../lib/working-copy');
+    const ctx = { orgId: ORG, siteId: SITE, versionId: MAIN_VERSION_ID };
+    await mergeWorkingCopy(ctx, { kind: 'page', id: 'image-body' }, { html_content: '<h1>Image body</h1><img src="https://media.example/body.jpg">' });
+    await commitWorkingCopy(ctx, { kind: 'page', id: 'image-body' }, 'synthetic');
     const { getStore } = await import('../../lib/datastore');
-    const page = await getStore().getDoc<{ html_content: string }>(paths.page(ORG, SITE, body.page.id, MAIN_VERSION_ID));
+    const page = await getStore().getDoc<{ html_content: string }>(paths.page(ORG, SITE, 'image-body', MAIN_VERSION_ID));
     expect(page?.html_content).toContain('decoding="async"');
     expect(page?.html_content).not.toMatch(/loading="eager"|fetchpriority=/);
   });

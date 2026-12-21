@@ -88,8 +88,8 @@ An HTML header, or a `core/navigation_links` block with its own `links`, keeps i
 ## Custom partials (global blocks)
 
 Custom partials are global blocks: one shared source shown wherever a page
-places it. Block-mode pages reference one with a `core/global_block` block;
-HTML-mode pages embed it with `<x-include name="cookie-banner" />`. Editing it
+places it. Pages reference one with a `core/global_block` block; existing
+(imported) HTML-mode pages embed it with `<x-include name="cookie-banner" />`. Editing it
 changes every page that uses it.
 
 ```

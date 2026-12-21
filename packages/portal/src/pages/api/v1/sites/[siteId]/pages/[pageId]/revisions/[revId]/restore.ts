@@ -56,7 +56,7 @@ export const POST: APIRoute = async ({ request, params }) => {
 
   try {
     const save = body.save === true;
-    const result = await applyContentWrite(ctx, { kind: 'page', id: pageId }, update, { save, updatedBy: `api-key:${ctx.keyPrefix}`, ...authority });
+    const result = await applyContentWrite(ctx, { kind: 'page', id: pageId }, update, { save, updatedBy: `api-key:${ctx.keyPrefix}`, ...authority, allowHtmlContent: true });
     const unsaved = !!(await readWorkingCopy(ctx, { kind: 'page', id: pageId }));
     return apiResponse(ctx, {
       restored_revision: revId,

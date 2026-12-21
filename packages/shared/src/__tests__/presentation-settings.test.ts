@@ -331,6 +331,7 @@ describe('every core block field changes what renders', () => {
     'core/repeater.show_pagination': 'needs archive pagination context',
     'core/logo_cloud.limit': 'counts logos shown, after Pages without a logo are left out; the stand-in source returns three Pages (blocks-and-lists-v36.test.ts)',
     'core/post_card.date_field': 'reads a date from the item; the stand-in item answers every date the same',
+    'template_content_slot.allow_html_block': 'a write rule, not presentation: lets the template\'s records add approved raw HTML blocks (portal page-body-policy.test.ts)',
     'template/page_title.fallback_text': 'shown only when the page has no title',
     'template/page_date.field': 'needs page dates that differ per field',
     'template/page_date.format': 'needs a real page date',

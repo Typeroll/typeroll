@@ -77,13 +77,11 @@ describe('Create page — default content_mode', () => {
     expect(page!.html_content).toBeUndefined();
   });
 
-  it('honors content_mode=html opt-out', async () => {
+  it('refuses content_mode=html: new pages are always built with blocks', async () => {
     const res = await callCreate({ title: 'Old way', content_mode: 'html' });
-    expect(res.status).toBe(302);
-    const page = await loadCreatedPage('old-way');
-    expect(page!.content_mode).toBe('html');
-    expect(page!.html_content).toContain('<h1>Old way</h1>');
-    expect(page!.blocks).toBeUndefined();
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: 'html_mode_removed' });
+    expect(await loadCreatedPage('old-way')).toBeNull();
   });
 
   it('falls back to blocks for any other content_mode value', async () => {

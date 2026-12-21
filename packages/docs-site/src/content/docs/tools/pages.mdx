@@ -24,9 +24,10 @@ Core 0.2.0 uses one Page model for all content. See [Content types](../content-t
 | `own_page`        | boolean                                                  | From Core 0.3.81 / MCP 0.45.168. `false`: the record only appears in lists and has no address of its own. Not for ordinary pages. See [Lists](../../guides/lists/).                                                   |
 | `title`           | string                                                   | Page title. Used in nav and as default `<title>` tag.                                                                                                                                                                 |
 | `slug`            | string                                                   | URL path. `""` = homepage. No leading slash.                                                                                                                                                                          |
-| `content_mode`    | `"blocks"` \| `"html"`                                   | `"blocks"` is the default for new pages. See [Blocks](../blocks/) for the block-mode editing surface.                                                                                                                 |
-| `html_content`    | string                                                   | Full page body HTML — used when `content_mode === "html"`.                                                                                                                                                            |
-| `blocks`          | `Block[]`                                                | Block tree — used when `content_mode === "blocks"`. Edit via `add_block`, `update_block`, `move_block`, `remove_block`, `duplicate_block`.                                                                            |
+| `content_mode`    | `"blocks"` \| `"html"`                                   | Every new page is `"blocks"`; you never choose it. `"html"` only on existing (imported) pages, which skip their template. See [Page bodies](#page-bodies-blocks-in-the-template).                                     |
+| `html_content`    | string                                                   | Body HTML of an existing HTML page. Refused for new pages and on blocks pages (`html_mode_removed`).                                                                                                                  |
+| `blocks`          | `Block[]`                                                | Block tree of a blocks page. Edit via `add_block`, `update_block`, `move_block`, `remove_block`, `duplicate_block`.                                                                                                   |
+| `body_html`       | string                                                   | Write-only alternative to `blocks`: the body as HTML without the title, stored as one Text block (`core/prose`) in the template's content area. Send `blocks` or `body_html`, not both.                               |
 | `footer_spacing`  | `auto` or `none`                                         | From Core 0.3.40 / MCP 0.45.145. `none` deliberately meets the footer edge to edge, suppressing shared outside spacing and its zero-spacing warning. `auto` uses the site default; explicit block spacing still wins. |
 | `template`        | string                                                   | Optional PageTemplate id. The renderer composes the template's block tree with the page's `blocks` at build time.                                                                                                     |
 | `status`          | `"published"` \| `"draft"` \| `"review"` \| `"unlisted"` | Only `published` and `unlisted` pages are built into the static site. `unlisted` pages are reachable by URL but excluded from listings and the sitemap.                                                               |
@@ -68,7 +69,7 @@ shows the same address in the editor.
 
 ## `create_page`
 
-Creates a new page. Required: `title`. Pass `content_type` and `fields` for articles or any other type. Defaults: `status: "draft"`, `content_mode: "blocks"`. The AI agent picks the block library to compose the body unless you ask for HTML mode explicitly.
+Creates a new page. Required: `title`. Pass `content_type` and `fields` for articles or any other type. Default `status: "draft"`. Every new page is built with blocks inside its content type's template; send the body as `blocks` or `body_html` (see [Page bodies](#page-bodies-blocks-in-the-template)).
 
 From Core 0.3.130, a write whose content holds malformed links (`create_page`,
 `update_page`, `replace_page`, `batch_update_pages` per entry, and saving a
@@ -266,12 +267,79 @@ which page already uses the requested address. Two pages may share a slug when
 their addresses differ, for example under different `path` prefixes or content
 types.
 
-## `set_page_mode`
+### Page bodies: blocks in the template
 
-Switches a page between `"html"` and `"blocks"` modes. Snapshots a revision first. Typeroll does not convert HTML into blocks: switching to blocks starts an empty block tree and keeps the HTML in the page history. Build the content with blocks afterwards.
+An editor never has to name a format. Every new page is built with blocks
+inside its content type's template:
+
+- Send the body as `blocks`, or as `body_html`: HTML without the title, which
+  Typeroll stores as one Text block (`core/prose`) in the template's content
+  area. Without a template, `body_html` without its own H1 gets the title as
+  an H1 heading block first.
+- The template shows the title, date, featured image, breadcrumbs and similar
+  parts from the page's own fields. Put the title in `title` and the image in
+  the field the template's **Page featured image** block reads (default
+  `og_image`, or the type's image field), not in the body.
+- When the template already shows the title as H1, an H1 in `body_html` that
+  repeats the title is removed and other H1s become H2; the response carries
+  the warning `duplicate_h1` (`removed`, `demoted`). An H1 inside a `blocks`
+  tree with such a template is still refused.
 
 ```
-Switch the About page to blocks mode and rebuild it with blocks.
+Write a news item about the launch, with the photo I uploaded.
+  → create_page content_type=news title="…" og_image="<cdn_url>" body_html="<p>…</p>"
+```
+
+`update_page`, `replace_page` and `batch_update_pages` entries also accept
+`body_html` on a blocks page; it replaces the block tree with one Text block.
+
+**Raw HTML blocks.** A raw HTML block (`core/html`) is an exception for very
+specially designed pages. A write that adds a new one to a Page must carry the
+editor's approval on the block:
+
+```json
+{
+  "type": "core/html",
+  "data": { "html": "<div class=\"…\">…</div>" },
+  "approval": { "approved_by": "Anna Editor", "reason": "Art-directed hero" }
+}
+```
+
+`approved_by` is at most 200 characters and `reason` at most 1000. The server
+records `approved_at` and `recorded_by`. Existing `core/html` blocks (same id,
+or identical HTML) are never re-checked, keep rendering and never block
+unrelated edits. The site setting `allow_html_block: false` (**Settings →
+Advanced → Allow raw HTML blocks on pages**) refuses new ones. In a page built
+on a template, a new one also needs the template's **Page content** block to
+allow it. Header, footer and global blocks are not affected. In the portal
+block editor, adding an HTML block asks for a reason; the person adding it is
+the approver.
+
+**Errors and warnings of page writes:**
+
+| Code                           | Status  | Meaning                                                                                                                                                                                                     |
+| ------------------------------ | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `html_mode_removed`            | 400     | Whole-page HTML for a new page: `content_mode: "html"` or `html_content` on `create_page`, a new `html_content` on a blocks page, switching to HTML, or cloning an HTML page. Send `blocks` or `body_html`. |
+| `page_in_html_mode`            | 409     | `body_html` on an existing HTML page. Switch it to blocks first.                                                                                                                                            |
+| `html_block_requires_approval` | 400     | A new `core/html` block without `approval`; `details.block_ids` names them.                                                                                                                                 |
+| `html_block_disabled`          | 400     | The site does not allow raw HTML blocks (`allow_html_block: false`).                                                                                                                                        |
+| `html_block_not_in_template`   | 400     | The page's template does not allow a raw HTML block in its Page content block.                                                                                                                              |
+| `duplicate_h1`                 | warning | An H1 in `body_html` was removed or demoted because the template shows the title.                                                                                                                           |
+| `featured_image_not_rendered`  | warning | The template has a Page featured image block but will not show this page's image: it is an HTML page (`reason: "html_mode"`), or the image is in another field (`reason: "other_image_field"`).             |
+
+Sending both `blocks` and `body_html` is refused with 400.
+
+## `set_page_mode`
+
+Switches an existing (imported) HTML page to blocks. Snapshots a revision
+first. Typeroll does not convert HTML into blocks: the page starts an empty
+block tree and keeps the HTML unused. Build the content with blocks or
+`body_html` afterwards. The switch is one-way: `to` accepts only `"blocks"`,
+and no page can be switched to HTML (`html_mode_removed`). A revision saved in
+HTML mode cannot be restored onto a page that is now blocks.
+
+```
+Switch the About page to blocks and rebuild it with blocks.
   → set_page_mode page_id=about to=blocks
 ```
 
@@ -288,6 +356,12 @@ refused the same way as on creation (`409` with `slug_in_use` or `path_in_use`
 and the page in `details`), so two pages never share an address. Setting
 `status` to `published` on a page without a publication date also sets
 `date_published`, as publishing in the portal does.
+
+On a blocks page, `body_html` replaces the block tree with one Text block, and a
+new `html_content` is refused (`html_mode_removed`; sending back the stored
+value is fine). On an existing HTML page, `html_content` stays editable and
+`body_html` is refused with 409 `page_in_html_mode`. `content_mode` is not a
+writable field; use [`set_page_mode`](#set_page_mode).
 
 ## Structured data tools
 
@@ -410,7 +484,7 @@ Add `full: true` to include `html_content` and `blocks` — use sparingly on lar
 
 ## `read_page`
 
-Returns a single page including its full `html_content`. The AI agent uses this before editing a page.
+Returns a single page including its full body (`blocks`, or `html_content` on an existing HTML page). The AI agent uses this before editing a page.
 It reads the draft view, with any working copy overlaid; to read what visitors
 see, use `read_published_page`.
 
@@ -486,7 +560,7 @@ Which page is https://example.com/blog/moving-tips/ ?
 Finds pages whose saved content contains a substring (`contains`) or matches a
 regular expression (`regex`). It searches the same editorial text that
 `bulk_replace_text` edits: block data in block-mode pages, `html_content` in
-HTML-mode pages, and the content type's text fields. Block ids and block types
+existing HTML pages, and the content type's text fields. Block ids and block types
 are not searched. Each match reports `field` (`blocks`, `html_content` or
 `fields.<name>`) and an excerpt around the first hit:
 
@@ -532,9 +606,9 @@ pages changed, regardless of content type.
 The times are absolute (ISO 8601). A scheduled publish still only shows content
 that was **saved** — a page with unsaved drafts publishes its saved version.
 
-## HTML conventions (HTML-mode pages)
+## HTML conventions (existing HTML pages)
 
-When a page is in `content_mode: "html"`, the AI agent follows these conventions for the body content:
+New pages cannot be HTML pages. When an existing (imported) page is in `content_mode: "html"`, the AI agent follows these conventions for the body content:
 
 - **CSS variables for colours and fonts** — `var(--color-primary)`, `var(--font-heading)`, never hardcoded hex
 - **One `<h1>` per page** — the page title. Sections use `<h2>`.
@@ -594,7 +668,10 @@ custom fields, language and page CSS. For an explicit path such as
 trailing-slash policy. Otherwise routing follows the Content type and parent.
 An occupied explicit path returns a conflict; choose another slug.
 Canonical overrides and custom JSON-LD are not copied. Pass `version` to keep
-both the source read and clone creation in the selected site version.
+both the source read and clone creation in the selected site version. An
+existing HTML page cannot be cloned (`html_mode_removed`), because the copy
+would be a new HTML page; create the new page with `blocks` or `body_html`.
+The portal hides **Duplicate** for HTML pages.
 
 ### Efficient edits and preview updates
 

@@ -324,7 +324,7 @@ sections are safe from template_capabilities_version ≥ 0.15.3 (older
 versions wrapped the section in a div and silently killed full-bleed —
 there, put the anchor on a block inside the section).
 
-**HTML-mode pages (`html_content`) only:** the renderer wraps the body
+**Existing (imported) HTML pages (`html_content`) only:** the renderer wraps the body
 in `<main class="page-content">` with `max-width: var(--container-medium)`
 — a section's bg-color rule alone gives a "1080px-wide stripe in the
 middle of the page", which is wrong. Every section that has a bg/border
@@ -341,7 +341,7 @@ must apply the negative-margin escape:
 .my-page .section.alt { background: var(--color-surface) }
 ```
 
-For an HTML-mode hero, inspect the actual `.page-content` top padding before compensating for it. Reuse its variable when available; otherwise record a measured override as a notebook `decision`. Do not assume a scale step equals the shell padding. Do NOT wrap the page in `overflow-x: clip` — it cancels the bleed.
+For a hero on such a page, inspect the actual `.page-content` top padding before compensating for it. Reuse its variable when available; otherwise record a measured override as a notebook `decision`. Do not assume a scale step equals the shell padding. Do NOT wrap the page in `overflow-x: clip` — it cancels the bleed.
 
 ### Cards sit directly on the section bg — never on a matching bg
 
@@ -432,12 +432,12 @@ temporary/test address:
 - **Dark themes need dark surface too.** Setting `background: #0f0f0f`
   but leaving `surface: #f8fafc` (white) breaks every card/input. Always
   update all 7 tokens as a set.
-- **The renderer's `.page-content` layout shell (html-mode only).** The
+- **The renderer's `.page-content` layout shell (existing HTML pages only).** The
   renderer wraps `html_content` in `<main class="page-content">` with
   constrained `max-width` and default typography. The typography defaults
   now sit inside `:where()` so they have specificity 0 — a customer's
   class rules trivially win. The layout shell (width + padding) is still
-  at normal specificity by design: it's what gives a brand-new page
+  at normal specificity by design: it's what gives an HTML page
   reasonable margins out of the box. If a section needs to escape the
   shell (full-bleed bg, full-width hero), apply the negative-margin
   pattern shown in Step 4b. Don't fight the shell with `overflow-x`

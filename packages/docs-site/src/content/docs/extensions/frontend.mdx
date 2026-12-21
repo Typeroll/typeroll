@@ -179,7 +179,7 @@ Access needs all three of:
 3. the page author binds the block instance to the navigation form. Such
    components get a **Prefill from navigation inputs** field (block data
    `page_handoff_key`) that takes the navigation form's **Defaults key**. In an
-   HTML-mode page use
+   existing (imported) HTML-mode page use
    `<x-extension block="…" props='{"page_handoff_key":"moving"}' />`.
 
 The handoff must also be addressed to the current page, which is the
@@ -333,7 +333,7 @@ Preview links ask the app for the default markup of the page they show and
 inline its assets as `data:` URLs, so a preview shows and runs the same markup
 and files as the published page. The editor canvas shows a placeholder.
 The mount carries `data-tr-extension-variant` and an optional
-`style="min-height:…px"`, never `data-block-data`. In HTML mode write
+`style="min-height:…px"`, never `data-block-data`. In an existing HTML-mode page write
 `<x-extension block="…" variant="lunch-talks" reserve="160" />`.
 
 ## First-party Analytics context (runtime 0.40.0)

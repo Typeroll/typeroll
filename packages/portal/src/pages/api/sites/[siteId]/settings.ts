@@ -128,6 +128,8 @@ export const POST: APIRoute = async ({ request, cookies, params, redirect, local
       ? String(form.get('trailing_slash')) as 'always' | 'never' | 'ignore'
       : 'always',
     iframe_allowed_hosts: iframeHostCheck.hosts,
+    // Checked: approved raw HTML blocks may be added to Pages.
+    allow_html_block: form.get('allow_html_block') === 'on',
     default_seo_suffix: String(form.get('default_seo_suffix') ?? '') || undefined,
     default_meta_description: String(form.get('default_meta_description') ?? '') || undefined,
     image_sizes_default: String(form.get('image_sizes_default') ?? '') || undefined,

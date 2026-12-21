@@ -6,7 +6,7 @@ import type { Block } from '@typeroll/shared';
 import { BlockTemplateError, blockTemplateCopy } from './block-templates-store';
 import { loadDraftTree, saveDraftTree } from './page-draft-tree';
 import { ReusableBlockError, detachGlobalBlock, insertBlocks, makeGlobal } from './reusable-block-ops';
-import { BlockMutationError } from './block-mutations';
+import { BlockMutationError, findBlock } from './block-mutations';
 import { WorkingCopyError } from './working-copy';
 
 interface Ctx { orgId: string; siteId: string; versionId: string; canDesign?: boolean }
@@ -27,7 +27,8 @@ export async function runReusableAction(ctx: Ctx, pageId: string, action: Reusab
     if (action === 'detach') {
       if (typeof body.block_id !== 'string') return { status: 400, body: { error: 'block_id is required' } };
       const result = await detachGlobalBlock(ctx, draft.tree, body.block_id);
-      await saveDraftTree(ctx, pageId, result.blocks);
+      // The global block's HTML was already shown on this page; detaching it is not new HTML.
+      await saveDraftTree({ ...ctx, shownHtml: result.added_ids.flatMap(id => findBlock(result.blocks, id)?.block ?? []) }, pageId, result.blocks);
       return { status: 200, body: result };
     }
     if (typeof body.template_id !== 'string') return { status: 400, body: { error: 'template_id is required' } };

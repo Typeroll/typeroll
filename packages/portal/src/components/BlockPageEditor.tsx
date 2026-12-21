@@ -45,7 +45,6 @@ import {
 import { DocStatus } from './EditorStatus';
 import PublishMenu, { PAGE_STATUS_OPTIONS } from './PublishMenu';
 import { pageWorkingCopyDiffers, stableJson } from '../lib/editor-saved-state';
-import ContentModeSwitcher from './ContentModeSwitcher';
 import TemplatePicker from './TemplatePicker';
 import { PageSettingsActions } from './PageActions';
 import PageContentTypePicker from './PageContentTypePicker';
@@ -67,7 +66,7 @@ import { savedLinkWarnings } from '../lib/saved-link-warnings';
 import { canInsertIntoPage, filterEntries, templateSaveKind, type CollectionEntryView, type CollectionInsertResult } from './collection-model';
 import { copiedLine, copyBlocksToClipboard, installClipboardShortcuts, pasteClipboardText, pastedLine, readBlockClipboard } from './block-clipboard';
 import { defaultPlacementKey, placementOptions, slotNames, takesChildren, type InsertTarget, type SlotTarget } from '../lib/editor-insert-placement';
-import { confirmInPage } from '../lib/confirm-dialog';
+import { askInPage, confirmInPage, type ConfirmationQuestion } from '../lib/confirm-dialog';
 import { useUnsavedGuard } from './use-unsaved-guard';
 
 interface Props {
@@ -546,6 +545,14 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     name?: string,
   ): Promise<void> {
     if (lockedNotice()) return;
+    // A raw HTML block is an exception for specially designed pages: the
+    // person adding it approves it and says why (lib/page-body-policy.ts).
+    let approval: { reason: string } | undefined;
+    if (typeId === HTML_BLOCK_TYPE_ID) {
+      const answer = await askInPage(HTML_BLOCK_QUESTION);
+      if (!answer) return;
+      approval = { reason: answer.text };
+    }
     const bt = registry.get(typeId);
     const data: Record<string, unknown> = {};
     if (bt) {
@@ -557,7 +564,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     const result = await callMutation({
       method: 'POST',
       body: {
-        block: { type: typeId, data, ...(name ? { name } : {}) },
+        block: { type: typeId, data, ...(name ? { name } : {}), ...(approval ? { approval } : {}) },
         parent_id: parentId,
         slot_index: slotIndex,
         position,
@@ -1775,7 +1782,6 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
               pageTemplate={pageTemplate}
               onChange={updateMeta}
               beforeLeave={flushPendingDraft}
-              beforeModeSwitch={() => saveAll({ announce: false })}
               canWrite={canWrite}
               permission={permission ?? (canWrite ? 'write' : 'read')}
               onFixHeadings={() => { void replaceBlocks(current => resolveTemplateH1Conflict(current, draftRef.current.title ?? page.title), 'fix-headings'); }}
@@ -2471,19 +2477,30 @@ function mergeResponsive(raw: unknown, bp: Breakpoint, value: unknown): unknown 
 // SEO, template, content mode — so block-mode pages can edit their title/SEO
 // without leaving the editor. Saves are debounced by the parent's updateMeta.
 /** Every block on the page, including those inside sections, columns and other containers. */
+const HTML_BLOCK_TYPE_ID = 'core/html';
+
+/** The question before a person adds a raw HTML block: their approval and its reason. */
+export const HTML_BLOCK_QUESTION: ConfirmationQuestion = {
+  title: 'Add a raw HTML block?',
+  body: [
+    'Raw HTML is for a specially designed part that no other block can build. It is not styled or checked like other blocks, and it is harder to edit later.',
+    'You approve it by adding it. Say why this page needs it; the reason is saved with the block.',
+  ],
+  field: { label: 'Why this page needs raw HTML', required: true, maxLength: 1000 },
+  confirmLabel: 'Add HTML block',
+};
+
 export function countAllBlocks(blocks: readonly Block[]): number {
   return blocks.reduce((n, block) => n + 1 + countAllBlocks(block.children ?? []) + (block.slots ?? []).reduce((m, slot) => m + countAllBlocks(slot), 0), 0);
 }
 
 function MetaPanel({
-  siteId, page, draft, onChange, onFixHeadings, beforeLeave, beforeModeSwitch, canWrite = true, permission = canWrite ? 'write' : 'read', contentType, hasUnsaved, structureLocked = false, pageTemplate,
+  siteId, page, draft, onChange, onFixHeadings, beforeLeave, canWrite = true, permission = canWrite ? 'write' : 'read', contentType, hasUnsaved, structureLocked = false, pageTemplate,
 }: {
   /** The template around the page, which can show the Excerpt on the page itself. */
   pageTemplate?: PageTemplate | null;
   /** The person's permission on the Site, for the Page notes. */
   permission?: SharePermission;
-  /** Commits the working copy before a mode switch, so the History copy includes it. */
-  beforeModeSwitch?: () => Promise<boolean>;
   /** Replaces the page's blocks: the template picker's one-step heading fix. */
   onFixHeadings?: (blocks: Block[]) => void;
   /** Lands edits still waiting to autosave, before the page is duplicated. */
@@ -2624,8 +2641,6 @@ function MetaPanel({
         <input id="page-sort-order" type="number" step="any" style={textInput} value={draft.sort_order ?? ''} onChange={e => onChange('sort_order', e.target.value === '' ? null : Number(e.target.value))} />
         <p style={{ color: '#a1a1aa', fontSize: '.85rem' }}>Lower numbers come first when sorting by page order. Empty values come last.</p>
         {!structureLocked && <TemplatePicker siteId={siteId} pageId={page.id} currentTemplate={draft.template} contentType={page.content_type} defaultTemplate={contentType?.template} onChange={value => onChange('template', value)} blocks={draft.blocks ?? []} pageTitle={draft.title ?? page.title} onFixHeadings={onFixHeadings} />}
-        <ContentModeSwitcher siteId={siteId} pageId={page.id} currentMode="blocks" blockCount={countAllBlocks(draft.blocks ?? [])} hasUnsaved={hasUnsaved}
-          beforeSwitch={beforeModeSwitch} />
         <div style={fieldGroup}>
           <label htmlFor="block-breadcrumb-label" style={fieldLabel}>Breadcrumb label</label>
           <input id="block-breadcrumb-label" style={textInput} maxLength={200} value={draft.breadcrumb_label ?? ''} onChange={(e) => onChange('breadcrumb_label', e.target.value)} placeholder={draft.title || 'Uses the page title'} />

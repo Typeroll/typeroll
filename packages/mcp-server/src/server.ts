@@ -401,9 +401,15 @@ The full playbook ships with this server — use it:
 4. Branch first for anything larger than a small edit: create_branch, pass
    version=<id> on every subsequent call, merge_branch once approved. Nothing
    touches the live site until then.
-5. Pages default to block mode. Build with add_block/update_block; make layouts
-   responsive per breakpoint with set_block_responsive (grid columns, icon-box
-   layout, … take { mobile, tablet, laptop, desktop, wide } values).
+5. Pages are built with blocks inside their content type's template; editors
+   never have to name a format. Send a body as blocks or as body_html (one Text
+   block); the template shows the title, date and featured image from the
+   page's fields. Whole-page HTML is not available for new pages
+   (html_mode_removed). A raw core/html block needs the editor's approval on
+   the block: approval { approved_by, reason }. Build with add_block/update_block;
+   make layouts responsive per breakpoint with set_block_responsive (grid
+   columns, icon-box layout, … take { mobile, tablet, laptop, desktop, wide }
+   values).
 6. Appearance lives in named styles: list_styles before styling, reuse a
    style through a block's style_id, and create_style for any look that could
    recur. Use one-off block values only for something clearly unique, never

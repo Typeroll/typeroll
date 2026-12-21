@@ -109,14 +109,23 @@ recommended one only answers with the warning `recommended_fields_empty`. Both
 list the choices. Choose from the content; ask the person when it is not clear.
 
 ```
-# New page:
-create_page title="..." slug="..." html_content="<full body>"
-            status="draft" kind="page"
+# New page (body without the title; it becomes one Text block in the template):
+create_page title="..." slug="..." body_html="<p>…</p>"
+            status="draft" kind="page" og_image="<cdn_url>"
             seo_title="..." seo_description="..."
 
-# Or update an existing one:
-update_page page_id=<id> patch={ html_content: "..." }
+# Or update an existing blocks page (replaces its block tree):
+update_page page_id=<id> patch={ body_html: "..." }
 ```
+
+Never choose a format for the editor and never send `html_content` or
+`content_mode` for a new page (400 `html_mode_removed`). The template shows
+the title, date and featured image from the page's own fields: put the title
+in `title` and the image in the field the template reads (`og_image` or the
+type's image field), not in the body. An H1 repeating the title is removed and
+other H1s become H2, with a warning; `featured_image_not_rendered` means the
+image is in a field the template does not read. Only an existing (imported) HTML page is
+edited with `html_content`.
 
 For an existing page, `read_page` first and preserve the existing
 structure — replace one section at a time rather than rewriting the

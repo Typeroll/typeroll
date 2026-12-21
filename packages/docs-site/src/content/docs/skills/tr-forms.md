@@ -17,8 +17,8 @@ email and webhook actions configured in the portal or through MCP/API.
 
 ## Choose the placement
 
-- Block-mode page: add `{ type: 'core/form', data: { form_id } }`.
-- HTML-mode page: add `<x-form id="form-id" />` to `html_content`.
+- Page (every new page is blocks): add `{ type: 'core/form', data: { form_id } }`.
+- Existing (imported) HTML page: add `<x-form id="form-id" />` to `html_content`.
 
 Both are authoring references to the same renderer. Static generation expands
 them to the complete form HTML, signed token, honeypot, initial step state,
@@ -53,14 +53,14 @@ simple types include `text`, `email`, `tel`, `url`, `number`, `textarea`,
 
 ## Place the form
 
-On a block-mode page:
+On a page:
 
 ```
 add_block target={kind:'page', id:'start'}
   block={type:'core/form', data:{form_id:'newsletter'}}
 ```
 
-On an HTML-mode page:
+On an existing (imported) HTML page:
 
 ```html
 <section class="newsletter-signup">

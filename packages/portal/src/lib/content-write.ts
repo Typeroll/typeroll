@@ -24,6 +24,8 @@ import { sanitizeBody } from './sanitize';
 import { diffSanitizationDetails, type SanitizationWarningDetail } from './sanitize-warnings';
 import { validatePathField } from './page-paths';
 import { isLivePageStatus, retireRedirectsShadowingUrl } from './redirect-hygiene';
+import { HTML_MODE_REMOVED, htmlModeRemovedMessage } from './html-mode';
+import { bodyHtmlBlocks, bodyHtmlInputError, effectiveTemplateBlocks, type DuplicateH1Warning } from './page-body-policy';
 import {
   commitWorkingCopy,
   filterWcFields,
@@ -57,6 +59,8 @@ export interface ContentWriteResult {
   sanitization_details: SanitizationWarningDetail[];
   auto_redirects: CommitResult['auto_redirects'];
   retired_redirects: CommitResult['retired_redirects'];
+  /** Body warnings of this write, e.g. `duplicate_h1` when body_html had the template's H1. */
+  warnings: DuplicateH1Warning[];
 }
 
 /**
@@ -67,7 +71,11 @@ export async function applyContentWrite(
   ctx: WcCtx,
   target: WcTarget,
   rawFields: Record<string, unknown>,
-  opts: { save?: boolean; updatedBy: string; actor?: WriteActor; overrideReason?: string; answerSources?: Record<string, { source_url?: string; import_run_id?: string }> },
+  opts: {
+    save?: boolean; updatedBy: string; actor?: WriteActor; overrideReason?: string; answerSources?: Record<string, { source_url?: string; import_run_id?: string }>;
+    /** Restoring a page's own revision: its stored html_content comes back as it was. */
+    allowHtmlContent?: boolean;
+  },
 ): Promise<ContentWriteResult> {
   return measureRequestStep('content_write', () => withWriteReadCache(() => applyContentWriteUncached(ctx, target, rawFields, opts)));
 }
@@ -85,8 +93,10 @@ async function applyContentWriteUncached(
     sanitization_details: [],
     auto_redirects: [],
     retired_redirects: [],
+    warnings: [],
   };
   const fields = { ...rawFields };
+  const rawHtml = rawFields.html_content;
   if (fields.status !== undefined && !['draft', 'review', 'unlisted', 'published'].includes(String(fields.status))) throw new WorkingCopyError('Invalid publication status', 400);
 
   // Page-specific input validation — fail fast at draft-write time, not
@@ -137,6 +147,28 @@ async function applyContentWriteUncached(
     if (!page) throw new WorkingCopyError('Page not found', 404);
     const type = await pageContentType(ctx, page);
     if (!type) throw new WorkingCopyError('Content type not found', 400);
+    const bodyError = bodyHtmlInputError(fields);
+    if (bodyError) throw new WorkingCopyError(bodyError, 400);
+    const blocksPage = page.content_mode === 'blocks';
+    const needsDraft = typeof fields.body_html === 'string' || (typeof fields.html_content === 'string' && fields.html_content.trim() && blocksPage);
+    const draft = needsDraft ? overlayWorkingCopy(page, await readWorkingCopy(ctx, target)) : page;
+    if (typeof fields.body_html === 'string') {
+      if (!blocksPage) {
+        throw new WorkingCopyError('This is an existing HTML page, so body_html would not be shown. Edit its HTML with html_content, or switch it to blocks first (set_page_mode to "blocks") and then send body_html.', 409, 'page_in_html_mode');
+      }
+      const template = await effectiveTemplateBlocks(ctx, { template: ('template' in fields ? fields.template as string | null : draft.template) ?? undefined, content_type: page.content_type }, type);
+      const body = bodyHtmlBlocks(fields.body_html, { title: String(fields.title ?? draft.title ?? ''), templateBlocks: template?.blocks ?? null });
+      result.warnings.push(...body.warnings);
+      fields.blocks = body.blocks;
+      delete fields.body_html;
+    }
+    // Blocks pages never show html_content. Echoing the stored value back (read, then replace) is fine.
+    if (!opts.allowHtmlContent && blocksPage && typeof fields.html_content === 'string' && fields.html_content.trim()) {
+      const stored = draft.html_content ?? '';
+      if (fields.html_content !== stored && rawHtml !== stored) {
+        throw new WorkingCopyError(htmlModeRemovedMessage('html_content'), 400, HTML_MODE_REMOVED, { content_mode: page.content_mode ?? 'blocks', accepted_body_fields: ['blocks', 'body_html'] });
+      }
+    }
     const authority = applyFieldAuthority({ fields: pageAuthorityFields(type), incoming: { ...fields, ...(fields.fields as Record<string, unknown> ?? {}) },
       existing: page, actor: opts.actor ?? 'agent', actorId: opts.updatedBy, overrideReason: opts.overrideReason });
     if (authority.rejected.length) throw new WorkingCopyError(apiConflictMessage(authority.rejected), 409);

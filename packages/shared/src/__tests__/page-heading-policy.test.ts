@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countBlockH1s, isRepeatedPageTitle, normalizePageH1s, pageBodyH1s, pageHeadingError, resolveTemplateH1Conflict } from '../page-heading-policy.js';
+import { countBlockH1s, htmlHasH1, isRepeatedPageTitle, normalizePageH1s, pageBodyH1s, pageHeadingError, resolveHtmlH1Conflict, resolveTemplateH1Conflict } from '../page-heading-policy.js';
 import { composePageWithTemplate, renderBlocks } from '../render-blocks.js';
 import { buildCoreBlockRegistry } from '../core-blocks.js';
 import type { Block } from '../types.js';
@@ -49,5 +49,18 @@ describe('one Page H1', () => {
     expect(normalizePageH1s(html)).toBe(html.replace('<h1 id="details">Details</h1>', '<h2 id="details">Details</h2>'));
     expect(countBlockH1s([{ id: 'html', type: 'core/html', data: { html } }])).toBe(2);
     expect(pageHeadingError({ content_mode: 'html', html_content: '<h1>Only title</h1>' }, [title])).toBeNull();
+  });
+});
+
+describe('body_html H1 under a template title', () => {
+  it('removes an H1 that repeats the title and demotes other H1s to H2', () => {
+    const fixed = resolveHtmlH1Conflict('<h1 class="x">Our &amp; news</h1><p>Lead</p><h1>Other</h1><h2>Kept</h2>', 'Our & news');
+    expect(fixed).toEqual({ html: '<p>Lead</p><h2>Other</h2><h2>Kept</h2>', removed: 1, demoted: 1 });
+    expect(htmlHasH1(fixed.html)).toBe(false);
+  });
+
+  it('leaves a body without H1 unchanged and ignores H1 text inside code', () => {
+    expect(resolveHtmlH1Conflict('<p>Only text</p>', 'Title')).toEqual({ html: '<p>Only text</p>', removed: 0, demoted: 0 });
+    expect(htmlHasH1('<pre><code>&lt;h1&gt;x&lt;/h1&gt;</code></pre>')).toBe(false);
   });
 });

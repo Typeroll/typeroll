@@ -1,15 +1,12 @@
-// Two-way switcher between HTML and Blocks mode for a single page.
+// Switches an existing (imported) HTML page to blocks.
 //
-// Typeroll converts neither way. Blocks → HTML removes the block tree (the
-// route has no block-to-HTML serializer); HTML → blocks starts with no blocks
-// and keeps the HTML on the page, unused, so switching back brings it back.
-// Both directions save a revision first. Because content can disappear from
-// the page, the switch always asks in the page first (confirmInPage) and says
-// what happens: what is removed, where the copy is, and that the live site
-// keeps the old content until the next publication.
-//
-// Lives in its own component so both editors can mount it without
-// duplicating the API call + confirmation logic.
+// Whole-page HTML is closed for new pages, so the switch goes one way only:
+// nothing switches a page to HTML. Typeroll does not convert HTML into
+// blocks: the page starts with no blocks and keeps its HTML, unused, and the
+// revision saved first holds it too. Because content disappears from the
+// page, the switch always asks in the page first (confirmInPage) and says what
+// happens: what is removed, where the copy is, and that the live site keeps
+// the old content until the next publication.
 
 import { useRef, useState } from 'react';
 import { ArrowLeftRight, AlertTriangle } from 'lucide-react';
@@ -18,10 +15,7 @@ import { confirmInPage, type ConfirmationText } from '../lib/confirm-dialog';
 interface Props {
   siteId: string;
   pageId: string;
-  currentMode: 'html' | 'blocks';
-  /** Blocks on the page now (Blocks mode). Unknown means the question assumes there are some. */
-  blockCount?: number;
-  /** The page has HTML now (HTML mode). Unknown means the question assumes it has. */
+  /** The page has HTML now. Unknown means the question assumes it has. */
   hasHtml?: boolean;
   /** The editor has edits that are not saved; `beforeSwitch` saves them. */
   hasUnsaved?: boolean;
@@ -30,35 +24,16 @@ interface Props {
 }
 
 const historyCopy = 'Typeroll saves a copy of the page in History first.';
-const liveKeeps = (what: string) => `The live website keeps showing ${what} until the next publication.`;
+const oneWay = 'Pages cannot be switched back to HTML mode.';
 
-/** The in-page question before switching a page's content mode. */
-export function modeSwitchConfirmation(to: 'html' | 'blocks', { blockCount, hasHtml, hasUnsaved = false, savesFirst = false }: Pick<Props, 'blockCount' | 'hasHtml' | 'hasUnsaved'> & { savesFirst?: boolean } = {}): ConfirmationText {
+/** The in-page question before switching an HTML page to blocks. */
+export function modeSwitchConfirmation({ hasHtml, hasUnsaved = false, savesFirst = false }: Pick<Props, 'hasHtml' | 'hasUnsaved'> & { savesFirst?: boolean } = {}): ConfirmationText {
   const unsaved = !hasUnsaved ? []
     : savesFirst ? ['Your unsaved edits are saved first, so the copy in History includes them.']
     : ['Edits that are not saved are not in that copy: save them first to keep them.'];
-  if (to === 'html') {
-    if (blockCount === 0) return {
-      title: 'Switch this page to HTML mode?',
-      body: ['The page has no blocks, so nothing is removed. From now on you write the page body as HTML.', ...unsaved, historyCopy],
-      confirmLabel: 'Switch to HTML mode',
-    };
-    const blocks = blockCount === undefined ? 'The page’s blocks are' : `The page’s ${blockCount} ${blockCount === 1 ? 'block is' : 'blocks are'}`;
-    return {
-      title: 'Remove the blocks and switch to HTML mode?',
-      body: [
-        `${blocks} removed from the page. Typeroll does not turn blocks into HTML: you write the page body as HTML yourself.`,
-        ...unsaved,
-        `${historyCopy} To get the blocks back, restore that copy from the History tab.`,
-        liveKeeps('the blocks'),
-      ],
-      confirmLabel: 'Remove blocks and switch',
-      live: true,
-    };
-  }
   if (hasHtml === false) return {
     title: 'Switch this page to blocks?',
-    body: ['The page has no HTML, so nothing is removed. From now on you build the page with blocks.', ...unsaved, historyCopy],
+    body: ['The page has no HTML, so nothing is removed. From now on you build the page with blocks.', ...unsaved, historyCopy, oneWay],
     confirmLabel: 'Switch to blocks',
   };
   return {
@@ -66,22 +41,21 @@ export function modeSwitchConfirmation(to: 'html' | 'blocks', { blockCount, hasH
     body: [
       'The page starts with no blocks, and its HTML no longer shows on the page. Typeroll does not turn HTML into blocks.',
       ...unsaved,
-      `The HTML is not deleted: it stays with the page, and switching back to HTML mode brings it back. ${historyCopy}`,
-      liveKeeps('the HTML'),
+      `The HTML is not deleted: it stays in the page’s History. ${historyCopy} ${oneWay}`,
+      'The live website keeps showing the HTML until the next publication.',
     ],
     confirmLabel: 'Switch to blocks',
     live: true,
   };
 }
 
-export default function ContentModeSwitcher({ siteId, pageId, currentMode, blockCount, hasHtml, hasUnsaved, beforeSwitch }: Props) {
+export default function ContentModeSwitcher({ siteId, pageId, hasHtml, hasUnsaved, beforeSwitch }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement>(null);
-  const to = currentMode === 'html' ? 'blocks' : 'html';
 
   async function switchMode() {
-    if (!(await confirmInPage(modeSwitchConfirmation(to, { blockCount, hasHtml, hasUnsaved, savesFirst: !!beforeSwitch }), button.current))) return;
+    if (!(await confirmInPage(modeSwitchConfirmation({ hasHtml, hasUnsaved, savesFirst: !!beforeSwitch }), button.current))) return;
     setBusy(true);
     setError(null);
     try {
@@ -89,7 +63,7 @@ export default function ContentModeSwitcher({ siteId, pageId, currentMode, block
       const res = await fetch(`/api/sites/${siteId}/pages/${pageId}/mode`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ to }),
+        body: JSON.stringify({ to: 'blocks' }),
       });
       if (!res.ok) {
         const j = await res.json().catch(() => ({})) as { error?: string };
@@ -109,21 +83,16 @@ export default function ContentModeSwitcher({ siteId, pageId, currentMode, block
         <strong style={{ fontSize: '.85rem' }}>Content mode</strong>
       </div>
       <p style={muted}>
-        This page uses <strong>{currentMode === 'blocks' ? 'Blocks' : 'HTML'}</strong> mode.
-        {currentMode === 'blocks'
-          ? ' Block mode is the default — you edit in a structured tree view.'
-          : ' HTML mode lets you write raw markup. Switch to blocks for a structured editor.'}
+        This page uses <strong>HTML</strong> mode, kept from an import. New pages are built with blocks; switch to blocks for the structured editor and the page template.
       </p>
       <div style={warningBox}>
         <AlertTriangle size={14} aria-hidden="true" style={{ flex: 'none' }} />
         <span style={{ fontSize: '.8rem' }}>
-          {currentMode === 'html'
-            ? 'Typeroll does not convert HTML into blocks. Switching starts an empty block page; the HTML stays in the page history and comes back if you switch back.'
-            : 'Typeroll does not convert blocks into HTML. Switching removes the blocks from the page; a copy stays in the page history.'}
+          Typeroll does not convert HTML into blocks. Switching starts an empty block page; the HTML stays in the page history. Pages cannot be switched back to HTML mode.
         </span>
       </div>
-      <button ref={button} type="button" onClick={switchMode} disabled={busy} style={currentMode === 'html' ? primaryBtn : dangerBtn}>
-        {busy ? 'Switching…' : currentMode === 'html' ? 'Switch to blocks…' : 'Switch to HTML mode…'}
+      <button ref={button} type="button" onClick={switchMode} disabled={busy} style={primaryBtn}>
+        {busy ? 'Switching…' : 'Switch to blocks…'}
       </button>
       {error && <p role="alert" style={errorMsg}>{error}</p>}
     </div>
@@ -145,10 +114,6 @@ const muted: React.CSSProperties = {
 const primaryBtn: React.CSSProperties = {
   minHeight: 44, padding: '.4rem .75rem', background: '#6366f1', color: '#fff',
   border: 'none', borderRadius: 6, cursor: 'pointer', fontSize: '.85rem',
-};
-const dangerBtn: React.CSSProperties = {
-  minHeight: 44, padding: '.4rem .75rem', background: 'transparent', color: '#f87171',
-  border: '1px solid #ef4444', borderRadius: 6, cursor: 'pointer', fontSize: '.85rem',
 };
 const warningBox: React.CSSProperties = {
   display: 'flex', alignItems: 'flex-start', gap: 8,

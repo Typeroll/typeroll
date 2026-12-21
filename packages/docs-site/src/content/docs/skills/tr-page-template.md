@@ -60,10 +60,14 @@ default template, and an individual Page can override it.
    Verify the authorized static build as well as the live database preview.
 
 Prefer native image, table, list, heading and content blocks. A rare specialized
-widget can use a reviewed HTML/embed block. Reusable custom behavior belongs in
-one custom block type rather than repeated HTML bodies. Existing HTML-mode pages
-may share fragments through partials and `<x-include>`, but use block-based page templates
-for new content families.
+widget can use a reviewed HTML/embed block; a new `core/html` block on a Page
+needs the editor's approval and is allowed in a templated Page only when the
+Page content block (`template_content_slot`) sets `allow_html_block: true`
+("Allow approved HTML blocks in the page content", default off). Reusable custom
+behavior belongs in one custom block type rather than repeated HTML bodies.
+Existing (imported) HTML pages skip their template and may share fragments
+through partials and `<x-include>`; every new Page is built with blocks in its
+template.
 
 Header/footer partials are global and remain separate from content types. Keep
 site-level design tokens in settings and shared layout changes in the template.

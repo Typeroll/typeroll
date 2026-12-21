@@ -75,7 +75,7 @@ A few things apply immediately, because they're not content edits:
 | ------------------------------------------------------------------ | ------------------------------------------------------------------ |
 | Page status (`draft` / `published`) and `date_published`           | These _are_ the publish decision — drafting them would be circular |
 | Creating and deleting pages and partials                           | There's no prior version to buffer against                         |
-| Switching a page between block and HTML mode                       | Structural, not a content edit                                     |
+| Switching an existing HTML page to blocks                          | Structural, not a content edit                                     |
 | Site settings, redirects, block types, media, content type schemas | Configuration, not page content                                    |
 | Page templates, menus, site fields and live snippets               | These have no working-copy layer at all                            |
 
@@ -122,7 +122,8 @@ agents and scripts use:
   History panel shows it (`GET …/revisions/{revisionId}/preview`, returns
   `rendered_html`).
 - `restore_page_revision` — put that content back as a draft, or save it at
-  once with `save: true` (`POST …/revisions/{revisionId}/restore`).
+  once with `save: true` (`POST …/revisions/{revisionId}/restore`). A revision
+  saved in HTML mode cannot be restored onto a page that is now blocks.
 
 The header, footer and global blocks keep the same history:
 

@@ -1,8 +1,9 @@
 // POST /api/v1/sites/{siteId}/pages/{pageId}/mode
-//   body: { to: 'blocks' | 'html', convert?: boolean }
+//   body: { to: 'blocks', convert?: boolean }
 //
-// Public API mirror of /api/sites/.../mode for MCP/agent use. Always
-// snapshots a revision before flipping content_mode. convert=true is
+// Public API mirror of /api/sites/.../mode for MCP/agent use. Switches an
+// existing HTML page to blocks and snapshots a revision first. `to: 'html'`
+// is refused (html_mode_removed): no page switches to HTML. convert=true is
 // refused: this route never rewrites an HTML body into blocks.
 
 import type { APIRoute } from 'astro';
@@ -10,7 +11,7 @@ import { apiError, apiResponse, requireApiKey } from '../../../../../../../lib/a
 import { apiStructureLockRefusal } from '../../../../../../../lib/structure-lock';
 import { vstore } from '../../../../../../../lib/version-store';
 import { snapshotRevision } from '../../../../../../../lib/revisions';
-import { AUTOMATIC_CONVERSION_REFUSAL } from '../../../../../../../lib/html-mode';
+import { AUTOMATIC_CONVERSION_REFUSAL, HTML_MODE_REMOVED, htmlModeRemovedMessage } from '../../../../../../../lib/html-mode';
 import type { Page } from '@typeroll/shared';
 
 export const POST: APIRoute = async ({ request, params }) => {
@@ -29,6 +30,7 @@ export const POST: APIRoute = async ({ request, params }) => {
   if (!body?.to || (body.to !== 'blocks' && body.to !== 'html')) {
     return apiError('body.to must be "blocks" or "html"');
   }
+  if (body.to === 'html') return apiError(htmlModeRemovedMessage('switch'), 400, ctx, { code: HTML_MODE_REMOVED });
   if (body.convert) return apiError(AUTOMATIC_CONVERSION_REFUSAL, 400);
 
   const page = await vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, pageId);
@@ -48,13 +50,8 @@ export const POST: APIRoute = async ({ request, params }) => {
     note: `Pre-mode-switch: ${page.content_mode} → ${body.to}`,
   });
 
-  const update: Partial<Page> = { content_mode: body.to };
-  if (body.to === 'blocks') {
-    update.blocks = page.blocks ?? [];
-  } else {
-    update.blocks = [];
-    update.html_content = page.html_content ?? '';
-  }
+  // HTML → blocks keeps html_content on the page, unused, and its revision.
+  const update: Partial<Page> = { content_mode: 'blocks', blocks: page.blocks ?? [] };
 
   await vstore.writePage(ctx.orgId, ctx.siteId, ctx.versionId, pageId, update);
   return apiResponse(ctx, {

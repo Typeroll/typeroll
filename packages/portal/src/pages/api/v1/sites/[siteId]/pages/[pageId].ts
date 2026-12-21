@@ -42,6 +42,8 @@ import { pickWritable, REPLACEABLE } from '../../../../../../lib/page-writable';
 import { pageEmptyFieldsWarnings } from '../../../../../../lib/required-fields';
 import { contentModeMismatch } from '../../../../../../lib/content-mode-warning';
 import { pageExcerpt, type Page, type PageBody } from '@typeroll/shared';
+import { featuredImageWarnings } from '../../../../../../lib/page-body-policy';
+import { HTML_MODE_REMOVED, htmlModeRemovedMessage } from '../../../../../../lib/html-mode';
 
 function project(p: Page, hasUnsaved: boolean): Record<string, unknown> {
   return {
@@ -136,6 +138,7 @@ async function handleWrite(
     ...(result.layout_warnings?.length ? { layout_warnings: result.layout_warnings } : {}),
     auto_redirects: result.auto_redirects,
     retired_redirects: result.retired_redirects,
+    body_warnings: result.warnings,
   };
 }
 
@@ -146,7 +149,7 @@ async function bodyBeforeWrite(
   saved: Page,
   update: Record<string, unknown>,
 ): Promise<PageBody | null> {
-  return 'blocks' in update || 'html_content' in update ? pageDraftBody(ctx, pageId, saved) : null;
+  return 'blocks' in update || 'html_content' in update || 'body_html' in update ? pageDraftBody(ctx, pageId, saved) : null;
 }
 
 /** Published heading ids the write changed (heading_anchor_changed). */
@@ -182,6 +185,8 @@ export const PATCH: APIRoute = async ({ request, params }) => {
   const alt = checkAlternates(body);
   if (!alt.ok) return apiError(alt.error);
   const update = pickWritable(body) as Record<string, unknown>;
+  // body_html: the body as HTML, stored as one Text block (lib/page-body-policy.ts).
+  if ((body as Record<string, unknown>).body_html !== undefined) update.body_html = (body as Record<string, unknown>).body_html;
   // null clears the cluster; the canonicalized array replaces whatever the
   // caller sent so stored tags are uniform.
   if (alt.present) update.alternates = alt.value;
@@ -196,10 +201,11 @@ export const PATCH: APIRoute = async ({ request, params }) => {
     // already spent the round trip. It has to travel in the body, because a
     // caller driving the API cannot read our logs.
     const mismatch = contentModeMismatch((payload.page as Page | null)?.content_mode, body, `/api/v1/sites/${ctx.siteId}/pages/${pageId}/mode`);
-    const warnings: unknown[] = [...await treeWriteWarnings(ctx, body.blocks), ...(mismatch ? [mismatch] : []), ...await anchorWarnings(ctx, existing, before, payload), ...await pageEmptyFieldsWarnings(ctx, payload.page as Page | null)];
+    const { body_warnings: bodyWarnings, ...rest } = payload;
+    const warnings: unknown[] = [...await treeWriteWarnings(ctx, body.blocks), ...(mismatch ? [mismatch] : []), ...(bodyWarnings as unknown[]), ...await anchorWarnings(ctx, existing, before, payload), ...await pageEmptyFieldsWarnings(ctx, payload.page as Page | null), ...await featuredImageWarnings(ctx, payload.page as Page | null)];
     const cssWarnings = customCssWarnings(body.custom_css).map(({ line, message }) => ({ line, message }));
     const written = writtenValidationIssues(existing, update);
-    return apiResponse(ctx, { ...payload, ...(warnings.length ? { warnings } : {}), ...(cssWarnings.length ? { css_warnings: cssWarnings } : {}), ...written }, 200, body);
+    return apiResponse(ctx, { ...rest, ...(warnings.length ? { warnings } : {}), ...(cssWarnings.length ? { css_warnings: cssWarnings } : {}), ...written }, 200, body);
   } catch (e) {
     if (e instanceof WorkingCopyError) return apiError(e.message, e.status, ctx, e);
     throw e;
@@ -220,6 +226,8 @@ export const PUT: APIRoute = async ({ request, params }) => {
   const blockError = blockTreeInputError(body.blocks);
   if (blockError) return apiError(blockError, 400);
   if (!String(body.title ?? '').trim()) return apiError('title required for PUT');
+  // PUT keeps the page's mode; asking for HTML on a blocks page is refused, not ignored.
+  if (body.content_mode === 'html' && existing.content_mode !== 'html') return apiError(htmlModeRemovedMessage('switch'), 400, ctx, { code: HTML_MODE_REMOVED });
   const alt = checkAlternates(body);
   if (!alt.ok) return apiError(alt.error);
   if (alt.present) (body as Record<string, unknown>).alternates = alt.value;
@@ -229,8 +237,14 @@ export const PUT: APIRoute = async ({ request, params }) => {
   // the current value so PUT can be "I don't care about the slug".
   const picked = pickWritable(body);
   const update: Record<string, unknown> = { ...picked };
+  const bodyHtml = (body as Record<string, unknown>).body_html;
   for (const k of REPLACEABLE) {
     if (!(k in update)) update[k] = null;
+  }
+  // body_html replaces the body: it becomes the block tree, so blocks is not also cleared to null.
+  if (bodyHtml !== undefined) {
+    update.body_html = bodyHtml;
+    if (picked.blocks === undefined) delete update.blocks;
   }
   update.fields = { ...Object.fromEntries(Object.keys(existing.fields ?? {}).map(key => [key, null])), ...(body.fields ?? {}) };
   if (body.slug !== undefined) update.slug = body.slug;
@@ -244,10 +258,11 @@ export const PUT: APIRoute = async ({ request, params }) => {
     // already spent the round trip. It has to travel in the body, because a
     // caller driving the API cannot read our logs.
     const mismatch = contentModeMismatch((payload.page as Page | null)?.content_mode, body, `/api/v1/sites/${ctx.siteId}/pages/${pageId}/mode`);
-    const warnings: unknown[] = [...await treeWriteWarnings(ctx, body.blocks), ...(mismatch ? [mismatch] : []), ...await anchorWarnings(ctx, existing, before, payload), ...await pageEmptyFieldsWarnings(ctx, payload.page as Page | null)];
+    const { body_warnings: bodyWarnings, ...rest } = payload;
+    const warnings: unknown[] = [...await treeWriteWarnings(ctx, body.blocks), ...(mismatch ? [mismatch] : []), ...(bodyWarnings as unknown[]), ...await anchorWarnings(ctx, existing, before, payload), ...await pageEmptyFieldsWarnings(ctx, payload.page as Page | null), ...await featuredImageWarnings(ctx, payload.page as Page | null)];
     const cssWarnings = customCssWarnings(body.custom_css).map(({ line, message }) => ({ line, message }));
     const written = writtenValidationIssues(existing, update);
-    return apiResponse(ctx, { ...payload, ...(warnings.length ? { warnings } : {}), ...(cssWarnings.length ? { css_warnings: cssWarnings } : {}), ...written }, 200, body);
+    return apiResponse(ctx, { ...rest, ...(warnings.length ? { warnings } : {}), ...(cssWarnings.length ? { css_warnings: cssWarnings } : {}), ...written }, 200, body);
   } catch (e) {
     if (e instanceof WorkingCopyError) return apiError(e.message, e.status, ctx, e);
     throw e;

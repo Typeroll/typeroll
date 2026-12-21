@@ -673,7 +673,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
                 Status: <strong>{draft.status}</strong>
                 {draft.date_published && <> · Published {new Date(draft.date_published).toLocaleDateString()}</>}
               </p>
-              <ContentModeSwitcher siteId={siteId} pageId={page.id} currentMode="html" hasHtml={!!(draft.html_content ?? '').trim()} hasUnsaved={dirty || hasWc}
+              <ContentModeSwitcher siteId={siteId} pageId={page.id} hasHtml={!!(draft.html_content ?? '').trim()} hasUnsaved={dirty || hasWc}
                 beforeSwitch={() => (dirty || hasWc ? saveAll({ announce: false }) : Promise.resolve(true))} />
               {canWrite && <PageSettingsActions siteId={siteId} page={{ ...page, title: draft.title, status: draft.status, date_published: draft.date_published }} hasUnsaved={dirty || hasWc} locked={structureLocked}
                 beforeLeave={async () => { if (saveTimer.current) window.clearTimeout(saveTimer.current); await save(); }} />}

@@ -127,7 +127,7 @@ describe('an editor on a locked site', () => {
     await seed('editor');
     await expectLocked(call(create, 'POST', { form: { title: 'New page' } }), 'create');
     await expectLocked(call(page, 'DELETE'), 'delete page');
-    await expectLocked(call(mode, 'POST', { body: { to: 'html' } }), 'mode');
+    await expectLocked(call(mode, 'POST', { body: { to: 'blocks' } }), 'mode');
     await expectLocked(call(contentType, 'POST', { body: { content_type: 'article' } }), 'content type');
     await expectLocked(call(page, 'PUT', { body: { blocks: [TREE[0]] } }), 'save without a block');
     await expectLocked(call(page, 'PUT', { body: { template: 'landing' } }), 'page template');

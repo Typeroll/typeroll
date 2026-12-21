@@ -44,6 +44,7 @@ import { PROVENANCE_KEY, applyFieldAuthority, conflictResponse, type WriteActor 
 import { markSiteDirty } from './auto-deploy';
 import { isLivePageStatus, retireRedirectsShadowingUrl } from './redirect-hygiene';
 import { assignRedirectDocId } from './redirect-write';
+import { enforcePageHtmlBlocks, PageBodyPolicyError } from './page-body-policy';
 
 export interface WcCtx {
   orgId: string;
@@ -57,6 +58,19 @@ export interface WcCtx {
   canDesign?: boolean;
   /** The writer changes only these content types (lib/content-limit.ts); creating a page checks its type. */
   contentTypes?: readonly string[];
+  /**
+   * The signed-in person in the portal editor. They approve a raw HTML block
+   * (core/html) they add, so its approval needs only a reason
+   * (lib/page-body-policy.ts). Unset for API keys and agents.
+   */
+  approver?: string;
+  /**
+   * Raw HTML blocks this write copies from content the page already shows
+   * (a detached global block). They count as existing, not as new HTML.
+   */
+  shownHtml?: Block[];
+  /** The API key of an API write (lib/api-auth.ts); recorded on a raw HTML block's approval. */
+  keyPrefix?: string;
 }
 
 type StructureBase = { blocks?: unknown; template?: unknown } | null | undefined;
@@ -256,6 +270,21 @@ export async function mergeWorkingCopy(
     fields = { ...fields, html_content: await sanitizeSiteHtml(ctx, fields.html_content) };
   }
   const existing = await readWorkingCopy(ctx, target);
+  if (target.kind === 'page' && Array.isArray(fields.blocks)) {
+    // A raw HTML block the page does not hold yet (saved or in the draft) needs approval.
+    const saved = await vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, target.id);
+    if (saved) {
+      try {
+        const draft = overlayWorkingCopy(saved, existing);
+        const template = Object.hasOwn(fields, 'template') ? (fields.template as string | null | undefined) ?? undefined : draft.template;
+        fields = { ...fields, blocks: await enforcePageHtmlBlocks(ctx, { content_type: draft.content_type, template }, fields.blocks as Block[], [saved.blocks, existing?.fields?.blocks as Block[] | undefined, ctx.shownHtml],
+          { writer: updatedBy ?? ctx.approver ?? (ctx.keyPrefix ? `api-key:${ctx.keyPrefix}` : 'unknown'), approver: ctx.approver }) };
+      } catch (error) {
+        if (error instanceof PageBodyPolicyError) throw new WorkingCopyError(error.message, error.status, error.code, error.details);
+        throw error;
+      }
+    }
+  }
   fields = await withResolvedMedia(ctx, target, fields, async () => overlayWorkingCopy(await savedStructureBase(ctx, target) ?? {}, existing));
   if (privateMediaReferences(fields).length) {
     const saved = await savedStructureBase(ctx, target);

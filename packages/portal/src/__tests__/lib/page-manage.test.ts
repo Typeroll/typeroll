@@ -44,10 +44,19 @@ describe('new page content', () => {
     expect(JSON.stringify(page)).not.toContain('Start writing');
   });
 
-  it('starts an HTML page with its heading only', async () => {
-    const { page } = await createPage(ctx, { title: 'Opening hours', content_mode: 'html' }, 'portal', 'u1');
-    expect(page.html_content).not.toContain('Start writing');
-    expect(page.html_content).toContain('Opening hours');
+  it('refuses a new whole-page HTML page, saying to send blocks or body_html', async () => {
+    await expect(createPage(ctx, { title: 'Opening hours', content_mode: 'html' }, 'portal', 'u1'))
+      .rejects.toMatchObject({ status: 400, code: 'html_mode_removed' });
+    await expect(createPage(ctx, { title: 'Opening hours', html_content: '<p>Mon-Fri</p>' }, 'portal', 'u1'))
+      .rejects.toMatchObject({ status: 400, code: 'html_mode_removed', message: expect.stringContaining('body_html') });
+    expect(await vstore.pages('org', 'site', MAIN_VERSION_ID)).toHaveLength(0);
+  });
+
+  it('keeps an HTML page only when it copies existing content (site copy)', async () => {
+    const source = { id: 'old', title: 'Old', slug: 'old', status: 'published', content_mode: 'html', html_content: '<p>Kept</p>' } as unknown as Page;
+    const { page } = await createPage(ctx, { title: 'Old', slug: 'old', content_mode: 'html', html_content: '<p>Kept</p>' }, 'portal', 'u1', source);
+    expect(page.content_mode).toBe('html');
+    expect(page.html_content).toBe('<p>Kept</p>');
   });
 });
 
@@ -138,6 +147,11 @@ describe('duplicate page', () => {
     await seed('team', { title: 'Team', path: '/about/team' });
     expect((await duplicatePage(ctx, 'team', {}, 'portal', 'u1')).page.path).toBe('/about/team-copy');
     expect((await duplicatePage(ctx, 'team', {}, 'portal', 'u1')).page.path).toBe('/about/team-copy-2');
+  });
+
+  it('refuses to duplicate an HTML page, since new pages are built with blocks', async () => {
+    await seed('legacy', { title: 'Legacy', content_mode: 'html', html_content: '<p>Old</p>' });
+    await expect(duplicatePage(ctx, 'legacy', {}, 'portal', 'u1')).rejects.toMatchObject({ status: 400, code: 'html_mode_removed' });
   });
 
   it('opens the copy in the editor after a form post', async () => {

@@ -76,18 +76,21 @@ the preview wrapper). Give the user `url`, never `frame_url`.
 **Images the user provides.** Upload first: a URL with `upload_media_from_url`,
 a local file with `create_upload_url` (see `tr-images`); `list_media` finds
 existing ones. Use the returned CDN URL exactly. With a named target, place it
-there (`add_block` with `core/image` on a block page; an `<img>` with `alt` in
-`html_content` on an HTML page). Without one, ask what the image is for. Preserve meaningful alt text or describe the image’s function; decorative images
+there (the featured image field the template reads, e.g. `og_image`, for a
+page's main picture; `add_block` with `core/image` in the body; an `<img>` with
+`alt` in `html_content` on an existing imported HTML page). Without one, ask what the image is for. Preserve meaningful alt text or describe the image’s function; decorative images
 may have empty alt, while linked images need an accessible name. Ask when the
 intended purpose is unclear. Afterwards say in one sentence where it
 landed; to answer "has it been added?", read the page again rather than
 trusting the conversation.
 
 **Small edits and new pages.** Block pages: `get_page_blocks`, then
-`update_block` on the one block. HTML pages: `read_page`, then `update_page`
-with the complete `html_content`, never a fragment. New pages: `create_page`
-(draft by default) with a realistic start: heading, introduction and one
-section. A Page template is `update_page` `template` (an allowed ID, or null
+`update_block` on the one block. Existing (imported) HTML pages: `read_page`,
+then `update_page` with the complete `html_content`, never a fragment. New
+pages: `create_page` (draft by default) with `blocks` or `body_html` — never
+ask the user for a format, and never send `html_content` (`html_mode_removed`).
+Put the title in `title` and the main picture in the template's image field,
+not in the body; a realistic start is an introduction and one section. A Page template is `update_page` `template` (an allowed ID, or null
 for the content type default). `discard_working_copy` throws an unsaved draft
 away. Publishing means saving the draft, `update_page` `status: "published"`
 (applies immediately) and, when the user wants it live now, `trigger_deploy`.
@@ -153,7 +156,7 @@ footer":
 3. If nothing fits, propose a global block: `make_block_global` turns an
    existing block into one, or `create_free_block` with a kebab-case ID. Place
    it with `core/global_block` on block pages or `<x-include name="…" />` on
-   HTML pages. Layout that every Page of a type shares belongs in its Page
+   existing HTML pages. Layout that every Page of a type shares belongs in its Page
    template (`tr-page-template`).
 4. Edit pages one by one only for content that really differs per page, such
    as each page's SEO description. Confirm the page list first.
@@ -185,7 +188,8 @@ consent. Only a tag the Integrations catalog lacks goes in
 
 **Redirects, forms, listings.** A renamed URL gets `create_redirect` (301
 unless the user says otherwise); changing a page's `path` creates one on save.
-Place forms with a `core/form` block or `<x-form id="…" />`, never a
+Place forms with a `core/form` block (`<x-form id="…" />` on existing HTML
+pages), never a
 hand-written `<form>` (`tr-forms`). Lists of articles are a `core/page_list`
 block, never hand-written HTML (`tr-blog`). A new, renamed or re-addressed
 category of a taxonomy (`list_taxonomies`) is one call:
