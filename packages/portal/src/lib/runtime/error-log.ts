@@ -59,9 +59,9 @@ export function logWarning(event: string, error: unknown, fields: Fields = {}): 
   write('warn', event, { ...fields, ...describeError(error) });
 }
 
-/** A failure recorded as a result instead of thrown. */
-export function logFailure(event: string, message: string | null | undefined, fields: Fields = {}): void {
-  write('error', event, { ...fields, message: redactErrorText(message || 'no message') });
+/** A failure recorded as a result instead of thrown; `warn` for one that describes the caller's situation, not a fault. */
+export function logFailure(event: string, message: string | null | undefined, fields: Fields = {}, level: 'error' | 'warn' = 'error'): void {
+  write(level, event, { ...fields, message: redactErrorText(message || 'no message') });
 }
 
 /** An error a browser reports (pages/api/client-errors.ts). Every value is untrusted: known fields only, checked and cut. */

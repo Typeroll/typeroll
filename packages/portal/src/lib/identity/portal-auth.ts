@@ -26,13 +26,13 @@
 //   ACCOUNT_EMAIL                provider for confirmation and reset mail
 //   LEGACY_FIREBASE_SCRYPT       only while imported Firebase hashes remain
 
-import { fallBack, logSkipped } from '../runtime/error-log';
+import { fallBack, logFailure, logSkipped } from '../runtime/error-log';
 import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
 import { hashPassword, verifyPassword } from 'better-auth/crypto';
 import { genericOAuth, type GenericOAuthConfig } from 'better-auth/plugins/generic-oauth';
 import { createRemoteJWKSet, decodeJwt } from 'jose';
-import { ADDRESS_BELONGS_TO_ANOTHER_ACCOUNT } from '../auth-errors';
+import { ADDRESS_BELONGS_TO_ANOTHER_ACCOUNT, isExpectedSignInError, signInErrorReference } from '../auth-errors';
 import { getStore, type ReadWriteStore } from '../datastore';
 import { sendAccountMail, verificationMail, passwordResetMail, existingAccountSignUpMail } from './account-mail';
 import { forgetProviderAccess, forgetProviderPerson, handOverProviderSignIn } from '../access-provider/sign-in';
@@ -331,6 +331,15 @@ export function portalAuthOptions(config: PortalAuthConfig) {
       disableCSRFCheck: false,
       defaultCookieAttributes: { sameSite: 'lax', httpOnly: true, path: '/' },
     },
+    onAPIError: {
+      // A provider's return that fails goes to the sign-in page, which explains it (auth-errors.ts) and offers
+      // to sign in again, or continues when the browser is signed in after all (login-page.ts). Without this
+      // Better Auth sends a failure it cannot tie to a sign-in to its own error page: a return whose state is
+      // gone (`state_mismatch`, for example a sign-in that already finished in another tab, or a provider page
+      // reloaded or opened again later) has no `errorCallbackURL` to use. A failure it can tie to one still
+      // goes to that sign-in's `errorCallbackURL`, which keeps its `next`. Old links to /api/auth/error come here too.
+      errorURL: `${origin}/login`,
+    },
     databaseHooks: {
       user: {
         create: {
@@ -427,6 +436,11 @@ export function portalAuthOptions(config: PortalAuthConfig) {
       // An imported Firebase hash is replaced with the default algorithm on
       // the first successful sign-in; nobody has to reset a password.
       after: createAuthMiddleware(async ctx => {
+        if (ctx.path === '/callback/:id') {
+          // A sign-in that worked has a new session; its return path may hold anything.
+          if (!ctx.context.newSession) logFailedProviderReturn(ctx.params, ctx.context.returned);
+          return;
+        }
         // A password change always ends delegated credentials (personal API
         // tokens, MCP connections), which may have been granted by whoever
         // knew the old password. Other browser sessions follow
@@ -450,6 +464,31 @@ export function portalAuthOptions(config: PortalAuthConfig) {
     },
     telemetry: { enabled: false },
   } satisfies BetterAuthOptions;
+}
+
+/**
+ * A provider's return that ends in an error answers with a redirect, so the request log (error-log.ts) does
+ * not see it. Logs its error code and provider: never the redirect itself, the `error_description` (the
+ * provider's free text), the state, the code or a cookie.
+ */
+function logFailedProviderReturn(params: unknown, returned: unknown): void {
+  const location = redirectLocation(returned);
+  if (!location) return;
+  let error: string | null;
+  try { error = new URL(location, 'https://portal.invalid').searchParams.get('error'); } catch { return; }
+  if (!error) return;
+  const code = signInErrorReference(error) ?? 'unrecognized';
+  const provider = (params as { id?: unknown } | undefined)?.id;
+  logFailure('sign_in_failed', `A provider sign-in returned with ${code}`, {
+    code, ...(typeof provider === 'string' && OIDC_PROVIDER_ID.test(provider) ? { provider } : {}),
+  }, isExpectedSignInError(code) ? 'warn' : 'error');
+}
+
+/** The location of a redirect Better Auth answered with (`ctx.redirect`, an APIError with status FOUND). */
+function redirectLocation(returned: unknown): string | null {
+  const answer = returned as { status?: unknown; statusCode?: unknown; headers?: unknown } | null | undefined;
+  if (!answer || (answer.status !== 'FOUND' && answer.statusCode !== 302) || !answer.headers) return null;
+  try { return new Headers(answer.headers as HeadersInit).get('location'); } catch { return null; }
 }
 
 /**
