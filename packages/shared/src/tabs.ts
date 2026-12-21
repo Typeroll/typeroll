@@ -5,6 +5,7 @@ import { uiLanguage } from "./ui-text.js";
 import { linkTargetAttributes } from "./link-attributes.js";
 import { surfaceColor } from "./surface-presentation.js";
 import { resolveRenderVersion, TABS_LINK_CHOICES_RENDER_VERSION } from "./render-version.js";
+import { EXPECTS_ENHANCEMENT } from "./block-enhancement.js";
 const esc = (value: unknown) =>
   String(value ?? "").replace(
     /[&<>"']/g,
@@ -114,7 +115,8 @@ export function prepareTabs(
   if (!authored("menu_label", TABS_TEXT.en.menu)) data.menu_label = text.menu;
   const labels = Array.isArray(data.labels) ? data.labels : [];
   const tabs: string[] = [],
-    links: string[] = [];
+    links: string[] = [],
+    tabIndexes: number[] = [];
   const shown = new Set(tabChoiceLimits(labels, context.renderVersion).shown);
   const count = Math.max(TABS_PANEL_COUNT, labels.length);
   for (let i = 0; i < count; i++) {
@@ -133,6 +135,7 @@ export function prepareTabs(
       continue;
     }
     if (!slots[i]?.length) continue;
+    tabIndexes.push(i);
     tabs.push(
       `<button class="block-tabs-choice" type="button" role="tab" id="tab-${esc(id)}-${i}" aria-controls="panel-${esc(id)}-${i}" aria-selected="false" tabindex="-1" data-idx="${i}">${icon}${title}</button>`,
     );
@@ -141,6 +144,10 @@ export function prepareTabs(
     ? `<strong class="block-tabs-headline">${esc(data.headline)}</strong>`
     : "";
   data.tab_buttons_html = tabs.join("");
+  // The panel the script opens first (the default tab, else the first one), so a page whose block scripts will run
+  // shows only that panel from the first paint (block-enhancement.ts). Empty without tabs: the script hides nothing.
+  const wanted = tabIndexes.find((index) => String(index) === String(data.default_open ?? ""));
+  data.tabs_initial = String(wanted ?? tabIndexes[0] ?? "");
   data.tab_links_html = links.join("");
   data.tabs_id = id;
   data.tabs_colors = [
@@ -154,6 +161,17 @@ export function prepareTabs(
     })
     .join(";");
 }
+/**
+ * Ready, or about to be: a page whose block scripts will run lays tabs out as the script leaves them from the first
+ * paint (block-enhancement.ts), so the block does not shrink when the script hides the other panels. Same specificity
+ * as `[data-ready]`; `data-enhanced="false"` (the script did not run or gave up) keeps every panel shown.
+ */
+const TABS_READY = `:is([data-ready],${EXPECTS_ENHANCEMENT})`;
+const TABS_INITIAL_CSS = Array.from(
+  { length: TABS_PANEL_COUNT },
+  (_, i) =>
+    `[data-block="tabs"][data-initial="${i}"]${EXPECTS_ENHANCEMENT}:not([data-ready])>.block-tabs-content>.block-tabs-panels>.block-tabs-panel:not(:nth-child(${i + 1})){display:none}`,
+).join("\n");
 export const tabs: BlockType = {
   id: "core/tabs",
   name: "tabs",
@@ -318,7 +336,7 @@ export const tabs: BlockType = {
     { name: "active_background", type: "color", label: "Selected background" },
     { name: "active_color", type: "color", label: "Selected text" },
   ],
-  template: `<div data-block="tabs" data-style="{{style}}" data-font="{{font}}" data-choice-flow="{{choice_flow}}" data-headline-full="{{headline_full_width}}" data-collapse="{{collapse_below}}" data-collapse-mode="{{collapse_mode}}" data-default="{{default_open}}" style="--align:{{align}};{{tabs_colors}}">
+  template: `<div data-block="tabs" data-style="{{style}}" data-font="{{font}}" data-choice-flow="{{choice_flow}}" data-headline-full="{{headline_full_width}}" data-collapse="{{collapse_below}}" data-collapse-mode="{{collapse_mode}}" data-default="{{default_open}}" data-initial="{{tabs_initial}}" style="--align:{{align}};{{tabs_colors}}">
 <button type="button" class="block-tabs-toggle" aria-expanded="false" aria-controls="tabs-content-{{tabs_id}}">{{toggle_label}}</button>
 <div class="block-tabs-content" id="tabs-content-{{tabs_id}}"><div class="block-tabs-strip">{{{tab_headline_html}}}<div class="block-tabs-buttons" role="tablist" aria-label="{{menu_label}}">{{{tab_buttons_html}}}</div><nav class="block-tabs-links" aria-label="{{menu_label}}">{{{tab_links_html}}}</nav></div>
 <div class="block-tabs-panels">${Array.from({ length: 6 }, (_, i) => `<div class="block-tabs-panel" id="panel-{{tabs_id}}-${i}">{{slot:${i}}}</div>`).join("")}</div></div></div>`,
@@ -344,12 +362,13 @@ export const tabs: BlockType = {
 [data-block="tabs"][data-collapse-mode="panels"] [aria-selected="true"][aria-expanded="false"]{font-weight:inherit;background:transparent;box-shadow:none;color:var(--tab-color,inherit)}
 [data-block="tabs"] :is(button,a):focus-visible{outline:2px solid currentColor;outline-offset:2px}
 [data-block="tabs"] .block-tabs-panel[hidden],[data-block="tabs"] .block-tabs-panel:empty,[data-block="tabs"] .block-tabs-links:empty,[data-block="tabs"] .block-tabs-buttons:empty{display:none}
-${[576, 768, 769, 1024, 1025].map((width) => `@media(max-width:${width - 1}px){[data-block="tabs"][data-ready][data-collapse="${width}"]:not([data-collapse-mode="panels"])>.block-tabs-toggle{display:flex;width:100%}[data-block="tabs"][data-ready][data-collapse="${width}"]:not([data-collapse-mode="panels"]):not([data-expanded])>.block-tabs-content{display:none}[data-block="tabs"][data-ready][data-collapse="${width}"][data-collapse-mode="panels"]:not([data-expanded])>.block-tabs-content>.block-tabs-panels{display:none}}`).join("\n")}`,
+${[576, 768, 769, 1024, 1025].map((width) => `@media(max-width:${width - 1}px){[data-block="tabs"]${TABS_READY}[data-collapse="${width}"]:not([data-collapse-mode="panels"])>.block-tabs-toggle{display:flex;width:100%}[data-block="tabs"]${TABS_READY}[data-collapse="${width}"]:not([data-collapse-mode="panels"]):not([data-expanded])>.block-tabs-content{display:none}[data-block="tabs"]${TABS_READY}[data-collapse="${width}"][data-collapse-mode="panels"]:not([data-expanded])>.block-tabs-content>.block-tabs-panels{display:none}}`).join("\n")}
+${TABS_INITIAL_CSS}`,
   script: `window.TyperollBlocks.register('core/tabs',el=>{
  const content=el.querySelector(':scope > .block-tabs-content');
  const buttons=Array.from(content.querySelector(':scope > .block-tabs-strip > .block-tabs-buttons').children);
  const panels=Array.from(content.querySelector(':scope > .block-tabs-panels').children);
- if(!buttons.length&&!content.querySelector('.block-tabs-links a'))return;
+ if(!buttons.length&&!content.querySelector('.block-tabs-links a')){el.dataset.enhanced='false';return;}
  const collapseWidth=Number(el.dataset.collapse);
  const query=Number.isFinite(collapseWidth)&&collapseWidth>0?matchMedia('(max-width:'+(collapseWidth-1)+'px)'):null;
  function syncExpanded(){if(el.dataset.collapseMode==='panels')buttons.forEach(button=>button.setAttribute('aria-expanded',String(button.getAttribute('aria-selected')==='true'&&(!query?.matches||el.hasAttribute('data-expanded')))));}

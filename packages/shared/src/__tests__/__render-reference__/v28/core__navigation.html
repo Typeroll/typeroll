@@ -41,23 +41,27 @@
 [data-block="navigation"] .block-navigation-toggle { display: none; align-items: center; justify-content: space-between; gap: 1rem; width: 100%; padding: 0.65rem 0.8rem; font: inherit; color: inherit; background: transparent; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: 0.4rem; }
 @media (max-width: 575px) {
   [data-block="navigation"][data-collapse-below="576"] .block-navigation-list { flex-direction: column; align-items: stretch; }
-  [data-block="navigation"][data-collapse-below="576"][data-enhanced="true"] .block-navigation-toggle { display: flex; }
+  [data-block="navigation"][data-collapse-below="576"]:is([data-enhanced="true"],:where([data-tr-js] *):not([data-enhanced="false"])) .block-navigation-toggle { display: flex; }
   [data-block="navigation"][data-collapse-below="576"][data-enhanced="true"] .block-navigation-list[hidden] { display: none; }
+  [data-block="navigation"][data-collapse-below="576"]:where([data-tr-js] *):not([data-enhanced]) .block-navigation-list { display: none; }
 }
 @media (max-width: 767px) {
   [data-block="navigation"][data-collapse-below="768"] .block-navigation-list { flex-direction: column; align-items: stretch; }
-  [data-block="navigation"][data-collapse-below="768"][data-enhanced="true"] .block-navigation-toggle { display: flex; }
+  [data-block="navigation"][data-collapse-below="768"]:is([data-enhanced="true"],:where([data-tr-js] *):not([data-enhanced="false"])) .block-navigation-toggle { display: flex; }
   [data-block="navigation"][data-collapse-below="768"][data-enhanced="true"] .block-navigation-list[hidden] { display: none; }
+  [data-block="navigation"][data-collapse-below="768"]:where([data-tr-js] *):not([data-enhanced]) .block-navigation-list { display: none; }
 }
 @media (max-width: 768px) {
   [data-block="navigation"][data-collapse-below="769"] .block-navigation-list { flex-direction: column; align-items: stretch; }
-  [data-block="navigation"][data-collapse-below="769"][data-enhanced="true"] .block-navigation-toggle { display: flex; }
+  [data-block="navigation"][data-collapse-below="769"]:is([data-enhanced="true"],:where([data-tr-js] *):not([data-enhanced="false"])) .block-navigation-toggle { display: flex; }
   [data-block="navigation"][data-collapse-below="769"][data-enhanced="true"] .block-navigation-list[hidden] { display: none; }
+  [data-block="navigation"][data-collapse-below="769"]:where([data-tr-js] *):not([data-enhanced]) .block-navigation-list { display: none; }
 }
 @media (max-width: 1023px) {
   [data-block="navigation"][data-collapse-below="1024"] .block-navigation-list { flex-direction: column; align-items: stretch; }
-  [data-block="navigation"][data-collapse-below="1024"][data-enhanced="true"] .block-navigation-toggle { display: flex; }
+  [data-block="navigation"][data-collapse-below="1024"]:is([data-enhanced="true"],:where([data-tr-js] *):not([data-enhanced="false"])) .block-navigation-toggle { display: flex; }
   [data-block="navigation"][data-collapse-below="1024"][data-enhanced="true"] .block-navigation-list[hidden] { display: none; }
+  [data-block="navigation"][data-collapse-below="1024"]:where([data-tr-js] *):not([data-enhanced]) .block-navigation-list { display: none; }
 }
 [data-block="navigation"][data-color]:not([data-color=""]) :is(a, .block-navigation-toggle) { color:var(--link-color); }
 [data-block="navigation"][data-toggle-size-px] .block-navigation-toggle > .block-navigation-toggle-icon { inline-size:var(--toggle_size_px); block-size:calc(var(--toggle_size_px) * 8 / 11); }
