@@ -51,7 +51,9 @@ export const structuredDataTools: ToolDef[] = (Object.keys(STRUCTURED_DATA) as S
         if (error instanceof StructuredDataError) return invalid(error);
         throw error;
       }
-      await client.patch(siteId, path, { json_ld: merged.json_ld, ...(save ? { save: true } : {}) }, v(version));
+      const written = await client.patch<{ warnings?: Array<{ code?: string }> }>(siteId, path, { json_ld: merged.json_ld, ...(save ? { save: true } : {}) }, v(version));
+      // The page write's own working_copy_unsaved warning: how to save the draft.
+      const unsaved = (written?.warnings ?? []).filter(warning => warning?.code === 'working_copy_unsaved');
       return ok({
         ok: true,
         page_id,
@@ -60,8 +62,9 @@ export const structuredDataTools: ToolDef[] = (Object.keys(STRUCTURED_DATA) as S
         kept_other_nodes: merged.kept,
         saved: !!save,
         warnings: built.warnings,
+        ...(unsaved.length ? { write_warnings: unsaved } : {}),
         json_ld: JSON.parse(merged.json_ld),
-        next: save ? 'Saved. Deploy when the user wants it live.' : 'Unsaved draft: preview with get_preview_link include_working_copy:true, then save with commit_working_copy when approved.',
+        next: save ? 'Saved, not published. Tell the user; deploy when they want it live.' : 'Unsaved draft: save it with commit_working_copy (or save:true) when the user asked for the change, and tell them it is saved but not published.',
       });
     }),
   };

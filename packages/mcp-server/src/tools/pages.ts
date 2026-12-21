@@ -1,7 +1,7 @@
 // Pages tools. Read + write + batch + blocks-view + preview.
 
 import { z } from 'zod';
-import { ok, withErrorBoundary, versionParam, writeAuthority, type ToolDef } from './helpers.js';
+import { ok, withErrorBoundary, versionParam, writeAuthority, SAVE_PARAM_DESCRIPTION, SAVE_WHEN_ASKED, type ToolDef } from './helpers.js';
 
 const answerSources = z.record(z.string(), z.object({ source_url: z.string().url().optional(), import_run_id: z.string().max(200).optional() }).strict()).optional().describe('Evidence per schema leaf path. Actor and timestamp are always assigned by the server; unchanged answers are not confirmed.');
 
@@ -139,6 +139,7 @@ export const pageTools: ToolDef[] = [
       'Create a new page. Every new page is built with blocks inside its content type\'s template (same as the portal UI\'s "New page" button); never choose a format. ' +
       'Send the body as `blocks`, or as `body_html`: HTML without the title, which becomes one Text block (core/prose) inside the template\'s content area. ' +
       'Without either, the tree is seeded with an empty Text block (and the title as H1 when there is no template). ' +
+      'A created page is saved (not published). Warning page_looks_empty means the page has only its title (no body, no template, the plain page content type): finish it with update_page (blocks or body_html, save:true) or remove it with delete_page; for a news item or other record, create it with its content_type instead. ' +
       'The template shows the title, date, featured image and other parts from the page\'s own fields, so put the title in `title` and images in the field the template reads (e.g. og_image or the type\'s image field), not in the body. ' +
       'Whole-page HTML is not available for new pages: content_mode "html" or html_content is refused with 400 { code: "html_mode_removed" }. ' +
       'When the template already shows the title as H1, an H1 in body_html that repeats the title is removed and other H1s become H2 (warning duplicate_h1). ' +
@@ -217,7 +218,7 @@ export const pageTools: ToolDef[] = [
   {
     name: 'update_page',
     description:
-      'Shallow-merge update on a page, including its short breadcrumb label and excerpt (only the fields you pass change). BUFFER MODEL: content fields land in the page\'s unsaved DRAFT (working copy) — invisible to deploys and default previews until saved; `status`/`date_published` apply immediately; the first publication of an undated page sets `date_published`. A slug or path another page already holds is refused (code slug_in_use or path_in_use, with the id and path of the page that holds it). Pass save:true to commit in the same call, or commit_working_copy later after the user approves. Returns the draft view of the page. For "replace this page entirely", use replace_page. This tool does not accept content_mode; an existing HTML page can switch to blocks with `set_page_mode`, never back. body_html replaces the body of a blocks page with one Text block (warning duplicate_h1 when the template already shows the title as H1). html_content edits an existing HTML page; on a blocks page a new html_content is refused (html_mode_removed). A new core/html block needs approval: { approved_by, reason } on the block. Warnings may include featured_image_not_rendered.',
+      'Shallow-merge update on a page, including its short breadcrumb label and excerpt (only the fields you pass change). BUFFER MODEL: content fields land in the page\'s unsaved DRAFT (working copy) — invisible to deploys and default previews until saved; `status`/`date_published` apply immediately; the first publication of an undated page sets `date_published`. A slug or path another page already holds is refused (code slug_in_use or path_in_use, with the id and path of the page that holds it). Returns the draft view of the page.' + SAVE_WHEN_ASKED + ' For "replace this page entirely", use replace_page. This tool does not accept content_mode; an existing HTML page can switch to blocks with `set_page_mode`, never back. body_html replaces the body of a blocks page with one Text block (warning duplicate_h1 when the template already shows the title as H1). html_content edits an existing HTML page; on a blocks page a new html_content is refused (html_mode_removed). A new core/html block needs approval: { approved_by, reason } on the block. Warnings may include featured_image_not_rendered.',
     inputSchema: {
       page_id: z.string(),
       patch: z
@@ -280,7 +281,7 @@ export const pageTools: ToolDef[] = [
       answer_sources: answerSources,
       ...writeAuthority,
       save: z.boolean().optional().describe(
-        'Also SAVE (commit) the draft in the same call — use for pre-approved or batch changes. Without it, changes stay in the unsaved draft until commit_working_copy.',
+        SAVE_PARAM_DESCRIPTION,
       ),
       version: versionParam,
     },
@@ -297,7 +298,7 @@ export const pageTools: ToolDef[] = [
   {
     name: 'replace_page',
     description:
-      'Full replace of a page\'s writable content fields (PUT) — omitted fields are cleared. BUFFER MODEL: the replacement is an unsaved DRAFT until committed; pass save:true to commit in the same call. Use update_page for shallow merge. ' +
+      'Full replace of a page\'s writable content fields (PUT) — omitted fields are cleared. BUFFER MODEL: the replacement is an unsaved DRAFT until committed; pass save:true to commit in the same call.' + SAVE_WHEN_ASKED + ' Use update_page for shallow merge. ' +
       'The page keeps its mode. Send the body as page.blocks or page.body_html (HTML without the title, stored as one Text block inside the template\'s content area; an H1 the template already shows is removed with warning duplicate_h1). ' +
       'content_mode "html" and a new html_content on a blocks page are refused (html_mode_removed); an existing HTML page keeps html_content. A new core/html block needs approval: { approved_by, reason } on the block. Warnings may include featured_image_not_rendered.',
     inputSchema: {
@@ -309,7 +310,7 @@ export const pageTools: ToolDef[] = [
       answer_sources: answerSources,
       ...writeAuthority,
       save: z.boolean().optional().describe(
-        'Also SAVE (commit) the draft in the same call — use for pre-approved or batch changes. Without it, changes stay in the unsaved draft until commit_working_copy.',
+        SAVE_PARAM_DESCRIPTION,
       ),
       version: versionParam,
     },
@@ -326,7 +327,7 @@ export const pageTools: ToolDef[] = [
   {
     name: 'batch_update_pages',
     description:
-      'Apply per-page patches in one call (up to 200 entries). Each entry is { page_id, patch, save?, answer_sources? }; failures are reported per-row, the rest still apply. BUFFER MODEL: content patches land in each page\'s unsaved draft; per-entry save:true (or the top-level save flag) commits — typical for a user-approved sweep. Returns results with saved (whether this patch reached saved storage), staged (draft field names), applied_immediately (status/schedule field names) and, when the content of the entry has malformed links or linked images without a name, validation_issues (see create_page). A status-only patch is saved immediately and does not commit earlier drafts. content_mode is rejected per-row; switch an existing HTML page to blocks with set_page_mode. A patch may carry body_html (one Text block, as in update_page); html_content is only for existing HTML pages.',
+      'Apply per-page patches in one call (up to 200 entries). Each entry is { page_id, patch, save?, answer_sources? }; failures are reported per-row, the rest still apply. BUFFER MODEL: content patches land in each page\'s unsaved draft; per-entry save:true (or the top-level save flag) commits — use it when the editor asked for the change, and tell them it is saved but not published; an unsaved row carries the warning working_copy_unsaved. Returns results with saved (whether this patch reached saved storage), staged (draft field names), applied_immediately (status/schedule field names) and, when the content of the entry has malformed links or linked images without a name, validation_issues (see create_page). A status-only patch is saved immediately and does not commit earlier drafts. content_mode is rejected per-row; switch an existing HTML page to blocks with set_page_mode. A patch may carry body_html (one Text block, as in update_page); html_content is only for existing HTML pages.',
     inputSchema: {
       updates: z
         .array(

@@ -91,6 +91,18 @@ export function withErrorBoundary<T extends z.ZodRawShape | undefined>(
   };
 }
 
+/**
+ * Incident 2026-12-21: an editor's change waited unsaved in a draft. When an
+ * editor asks for a change, the agent saves it and says it is not published.
+ */
+export const SAVE_WHEN_ASKED = ' When an editor asked for this change, save it in the same call (save:true) and tell them it is saved but not published; leave it unsaved only when they want to review a draft first. An unsaved write answers with the warning working_copy_unsaved (what is unsaved and how to save it).';
+
+/** The same for tools without a save flag (block tools): commit_working_copy saves. */
+export const COMMIT_WHEN_ASKED = ' The edit lands in the unsaved draft and the answer carries the warning working_copy_unsaved. When an editor asked for the change, call commit_working_copy for the page or partial once your edits are done, and tell them it is saved but not published.';
+
+/** The `save` flag of a draft-writing tool. */
+export const SAVE_PARAM_DESCRIPTION = 'SAVE (commit) the draft in the same call. Use it when the editor asked for the change; saving does not publish. Without it the change stays in the unsaved draft (warning working_copy_unsaved) until commit_working_copy.';
+
 /** Shared zod fragment for the optional `version` parameter. */
 /**
  * MCP writes Page field values with the same authority as an editor in the

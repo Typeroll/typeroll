@@ -13,9 +13,11 @@
 //   existing HTML blocks keep rendering and never stop an unrelated edit.
 // - `featured_image_not_rendered` warns when the template shows a featured
 //   image that this page will not show.
+// - `page_looks_empty` warns an agent or API caller that the page it created
+//   has only its title (incident 2026-12-21: an abandoned plain page "isac").
 
 import {
-  countBlockH1s, htmlHasH1, resolveHtmlH1Conflict, TEMPLATE_CONTENT_SLOT_TYPE_ID,
+  countBlockH1s, htmlHasH1, isRepeatedPageTitle, resolveHtmlH1Conflict, TEMPLATE_CONTENT_SLOT_TYPE_ID,
   type Block, type ContentType, type HtmlBlockApproval, type Page, type SiteSettings,
 } from '@typeroll/shared';
 import { vstore } from './version-store';
@@ -251,4 +253,46 @@ export async function featuredImageWarnings(ctx: Ctx, page: Page | null | undefi
     });
   }
   return warnings;
+}
+
+/** An agent or API write created a page that has only its title. */
+export interface PageLooksEmptyWarning {
+  code: 'page_looks_empty';
+  message: string;
+  page_id: string;
+}
+
+const MEDIA_TAG = /<(img|picture|video|audio|iframe|svg|object|embed|form|input|button|canvas|table)\b/i;
+
+function plain(html: unknown): string {
+  return String(html ?? '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/** A block that adds nothing to a title-only page: a heading repeating the title, or an empty Text block. */
+function placeholderBlock(block: Block, title: string): boolean {
+  if (block.children?.length || block.slots?.some(slot => slot.length)) return false;
+  if (['core/heading', 'core/rich_heading'].includes(block.type)) return isRepeatedPageTitle(block, title) || !plain(block.data?.text ?? block.data?.html);
+  if (['core/prose', 'core/text'].includes(block.type)) {
+    const body = String(block.data?.html ?? block.data?.text ?? '');
+    return !plain(body) && !MEDIA_TAG.test(body);
+  }
+  return false;
+}
+
+/**
+ * `page_looks_empty`: a blocks page of the plain page content type, without a
+ * template, whose body is empty or only repeats its title (the default body a
+ * create without one gets). A warning for agent and API writes only; the
+ * portal's New page starts this way on purpose.
+ */
+export async function pageLooksEmptyWarnings(ctx: Ctx, page: Page | null | undefined): Promise<PageLooksEmptyWarning[]> {
+  if (!page || page.content_mode !== 'blocks' || (page.content_type ?? 'page') !== 'page' || page.template) return [];
+  const type = await pageContentType(ctx, page);
+  if (type?.template) return [];
+  if (!(page.blocks ?? []).every(block => placeholderBlock(block, page.title ?? ''))) return [];
+  return [{
+    code: 'page_looks_empty',
+    page_id: page.id,
+    message: `Page "${page.id}" has only its title: no body, no template, and the plain page content type. Finish it now (update_page with blocks or body_html, save: true), or delete it with delete_page if it is not the page you meant, for example a news item, which you create with its content_type.`,
+  }];
 }

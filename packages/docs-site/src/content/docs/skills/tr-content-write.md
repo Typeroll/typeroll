@@ -32,6 +32,10 @@ data requires separate review; it is not automatically downgraded. To move accep
 > build work, pass `save: true` on write calls (the work is pre-approved by
 > the task itself), or run `commit_working_copy` per doc before any
 > `trigger_deploy`. Preview your drafts with `include_working_copy: true`.
+> When an editor asks for a change, save it in the same turn and tell them it
+> is saved but not published. A write that leaves an unsaved draft answers with
+> the warning `working_copy_unsaved`; a title-only new page answers
+> `page_looks_empty` (finish it, or remove it with `delete_page`).
 
 
 The default failure mode for an AI writing a page is "good generic

@@ -209,7 +209,7 @@ describe('tree writes report unknown keys as warnings', () => {
     const body = await res.json() as { warnings: Array<{ code: string; path: string; suggestions?: string[] }> };
     expect(body.warnings).toEqual([expect.objectContaining({
       code: 'unknown_field', path: 'blocks[0].data.placeholder_background', suggestions: ['item_overrides.placeholder_background'],
-    })]);
+    }), expect.objectContaining({ code: 'working_copy_unsaved', target: { kind: 'page', id: 'home' } })]);
   });
 
   it('working copy PUT lands and warns', async () => {
@@ -221,7 +221,7 @@ describe('tree writes report unknown keys as warnings', () => {
     expect(res.status).toBe(200);
     const body = await res.json() as { ok: boolean; warnings: Array<{ code: string; suggestions?: string[] }> };
     expect(body.ok).toBe(true);
-    expect(body.warnings).toEqual([expect.objectContaining({ code: 'unknown_field', suggestions: expect.arrayContaining(['level']) })]);
+    expect(body.warnings).toEqual([expect.objectContaining({ code: 'unknown_field', suggestions: expect.arrayContaining(['level']) }), expect.objectContaining({ code: 'working_copy_unsaved', target: { kind: 'page', id: 'home' } })]);
   });
 
   it('batch-write warns per entry', async () => {
@@ -233,6 +233,6 @@ describe('tree writes report unknown keys as warnings', () => {
     expect(res.status).toBe(200);
     const body = await res.json() as { results: Array<{ ok: boolean; warnings?: Array<{ code: string }> }> };
     expect(body.results[0]!.ok).toBe(true);
-    expect(body.results[0]!.warnings?.map(warning => warning.code)).toEqual(['unknown_field']);
+    expect(body.results[0]!.warnings?.map(warning => warning.code)).toEqual(['unknown_field', 'working_copy_unsaved']);
   });
 });

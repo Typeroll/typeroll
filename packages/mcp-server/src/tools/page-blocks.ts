@@ -5,7 +5,7 @@
 // not convert HTML into blocks; block pages are built with blocks.
 
 import { z } from 'zod';
-import { ok, withErrorBoundary, versionParam, type ToolDef } from './helpers.js';
+import { ok, withErrorBoundary, versionParam, COMMIT_WHEN_ASKED, type ToolDef } from './helpers.js';
 
 /**
  * Per-route settings (Block.route_overrides). Strict, so a misspelled route
@@ -82,7 +82,7 @@ function writeQuery(version: string | undefined, response: 'summary' | 'tree' | 
 const PART_STYLES =
   ' `data.part_styles` ({ "<part>": "<style id>" }) gives named parts of the block a style on this block only, replacing a site-wide part style; read_block_type lists the type\'s `parts` and their targets (parts with a style_field, such as core/heading eyebrow → eyebrow_style_id, use that field instead). The map is replaced whole on update; null removes it. A part the block cannot style is 400 `unknown_field` at data.part_styles.<part> with suggestions; a value that is not a style id is `field_type_mismatch`; a style the site lacks (`unknown_style`) or of the wrong kind (`style_target_mismatch`) is refused with the styles that fit, as is text that fails both APCA and WCAG 2 AA on the part\'s background (`part_style_contrast`; an APCA-only miss is a warning). Below render version 37 part styles of template/page_breadcrumbs, page_author, site_logo and page_featured_image match nothing; such a choice is saved with a `part_style_needs_render_version` warning.';
 
-const COMPACT_ANSWER = ' Answers with the changed block, `parent_id`, `slot_index`, `position` and `has_unsaved_changes` (the working copy differs from the saved content); pass `response: "tree"` for the whole tree, or call get_page_blocks.';
+const COMPACT_ANSWER = ' Answers with the changed block, `parent_id`, `slot_index`, `position` and `has_unsaved_changes` (the working copy differs from the saved content); pass `response: "tree"` for the whole tree, or call get_page_blocks.' + COMMIT_WHEN_ASKED;
 
 
 /**
@@ -201,7 +201,7 @@ export const pageBlockTools: ToolDef[] = [
   {
     name: 'remove_block',
     description:
-      'Remove a block and everything inside it from its container. Works for pages, partials, and templates. Answers with `removed_id`, the `parent_id`, `slot_index` and `position` it was removed from and `has_unsaved_changes`; pass `response: "tree"` for the whole remaining tree.',
+      'Remove a block and everything inside it from its container. Works for pages, partials, and templates. Answers with `removed_id`, the `parent_id`, `slot_index` and `position` it was removed from and `has_unsaved_changes`; pass `response: "tree"` for the whole remaining tree.' + COMMIT_WHEN_ASKED,
     inputSchema: {
       target: targetSchema.optional(),
       page_id: z.string().optional(),

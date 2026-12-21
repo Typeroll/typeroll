@@ -40,9 +40,12 @@ description: Edit or create Typeroll pages with a person’s usual AI assistant.
    URLs, fields and unrelated content. A request to edit is not permission to
    change another site, send messages or publish. Structural definitions may
    save immediately: explain their impact before applying broad changes.
-6. Show a preview of the working copy, summarize changes, and save when the
-   user has authorized saving. `save: true` or `commit_working_copy` makes the
-   draft durable; saving and deploying are different actions. Publish only
+6. Save what the editor asked for: their request to make the change
+   authorizes saving it. Pass `save: true` on the write (or call
+   `commit_working_copy` after block edits) and tell them the change is saved
+   but not published. Keep it as an unsaved draft with a preview only when
+   they asked to review first. A `working_copy_unsaved` warning means the
+   write is not saved yet; saving and deploying are different actions. Publish only
    when authorized and readiness passes. Report the actual result and URL.
 7. Before a real deploy, read `get_publication_plan`: what ships, what
    blocks it now (build engine, Node.js, setup), how long it usually takes

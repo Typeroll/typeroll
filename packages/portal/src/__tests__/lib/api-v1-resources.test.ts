@@ -401,10 +401,10 @@ describe('PATCH /pages/{pageId}/blocks field types', () => {
       { headers: { ...bearer(token), 'content-type': 'application/json' }, body: JSON.stringify({ block_id: 'tabs', data }) },
     );
     const bad = await (await patch({ active_font_weight: 'bold' })).json() as { warnings?: Array<{ code: string; field: string; path: string }> };
-    expect(bad.warnings).toEqual([expect.objectContaining({ code: 'field_type_mismatch', field: 'active_font_weight', path: 'tabs.data.active_font_weight' })]);
+    expect(bad.warnings).toEqual([expect.objectContaining({ code: 'field_type_mismatch', field: 'active_font_weight', path: 'tabs.data.active_font_weight' }), expect.objectContaining({ code: 'working_copy_unsaved', target: { kind: 'page', id: 'home' } })]);
     // Numeric text renders as the number, so it is not reported.
-    const numeric = await (await patch({ active_font_weight: '600' })).json() as { warnings?: unknown[] };
-    expect(numeric.warnings).toBeUndefined();
+    const numeric = await (await patch({ active_font_weight: '600' })).json() as { warnings?: Array<{ code: string }> };
+    expect(numeric.warnings?.map(warning => warning.code)).toEqual(['working_copy_unsaved']);
   });
 });
 
@@ -428,7 +428,7 @@ describe('PATCH /pages/{pageId} field types of site block types', () => {
     );
     expect(res.status).toBe(200);
     const body = await res.json() as { warnings?: Array<{ code: string; path: string }> };
-    expect(body.warnings).toEqual([expect.objectContaining({ code: 'field_type_mismatch', path: 'blocks[0].data.columns' })]);
+    expect(body.warnings).toEqual([expect.objectContaining({ code: 'field_type_mismatch', path: 'blocks[0].data.columns' }), expect.objectContaining({ code: 'working_copy_unsaved', target: { kind: 'page', id: 'home' } })]);
   });
 });
 

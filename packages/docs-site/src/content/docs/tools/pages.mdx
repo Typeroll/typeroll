@@ -326,6 +326,8 @@ the approver.
 | `html_block_not_in_template`   | 400     | The page's template does not allow a raw HTML block in its Page content block.                                                                                                                              |
 | `duplicate_h1`                 | warning | An H1 in `body_html` was removed or demoted because the template shows the title.                                                                                                                           |
 | `featured_image_not_rendered`  | warning | The template has a Page featured image block but will not show this page's image: it is an HTML page (`reason: "html_mode"`), or the image is in another field (`reason: "other_image_field"`).             |
+| `page_looks_empty`             | warning | `create_page` made a page with only its title (no body, no template, the plain page content type). Finish it with `update_page` or remove it with `delete_page`.                                            |
+| `working_copy_unsaved`         | warning | The write left an unsaved draft (`target`, `save_with`). Save it with `save: true` or `commit_working_copy` when the editor asked for the change; saving does not publish.                                  |
 
 Sending both `blocks` and `body_html` is refused with 400.
 

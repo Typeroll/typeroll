@@ -627,6 +627,15 @@ maps to one HTTP endpoint; the actual logic runs in the customer's portal
        the write call (typical for pre-approved changes and batch sweeps).
        Commit = the editor's Save button: revision snapshot, SEO
        transform, redirect hygiene. Rejected → `discard_working_copy`.
+  **When an editor asks you to make a change, save it.** The request is the
+  approval: pass `save: true` (or call `commit_working_copy` after block
+  edits, which have no save flag) in the same turn, then tell the editor the
+  change is saved but not published; publishing is a separate, authorized
+  deploy. Leave a draft unsaved only when the editor wants to review it
+  first, and say so. Every write that leaves an unsaved draft answers with
+  the warning `working_copy_unsaved` (`target`, what is unsaved, and
+  `save_with: ["save: true", "commit_working_copy"]`); a write that saved
+  never carries it. Saving is never automatic.
   Exceptions that apply immediately (they are publish state / structure,
   not content): `status` fields, create/delete, `set_page_mode`,
   templates, settings, redirects, block-type definitions, media.
@@ -648,6 +657,12 @@ maps to one HTTP endpoint; the actual logic runs in the customer's portal
   blocks page with 400 `html_mode_removed`.
   **Before `trigger_deploy`: commit.** Deploys build saved content only —
   an uncommitted draft silently stays behind.
+  **No title-only pages.** Create a page with its content type and body in
+  one call. A `create_page` that leaves only the title (no body, no
+  template, the plain page content type) answers with the warning
+  `page_looks_empty`: finish the page with `update_page` (`save: true`), or
+  remove it with `delete_page` when it was a wrong first attempt (a news
+  item is created with its `content_type`).
 - **Deploys / the branch `deploy_url` are the STATIC BUILD**, refreshed
   only by `trigger_deploy`. Reach for them when you want the real compiled
   output: publishing, a stakeholder link to the built site, or a faithful

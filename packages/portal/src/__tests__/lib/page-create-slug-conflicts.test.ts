@@ -69,7 +69,7 @@ describe('create_page slug conflicts', () => {
     expect(page?.html_content).not.toMatch(/loading="eager"|fetchpriority=/);
   });
   it('creates the requested slug unchanged, without warnings, when it is free', async () => {
-    const response = await create({ title: 'Thanks', slug: 'tack' });
+    const response = await create({ title: 'Thanks', slug: 'tack', body_html: '<p>We will answer soon.</p>' });
     expect(response.status).toBe(201);
     const body = await response.json() as CreateBody;
     expect(body.page).toMatchObject({ id: 'tack', slug: 'tack', url: '/tack' });
@@ -112,7 +112,7 @@ describe('create_page slug conflicts', () => {
 
   it('numbers a title-derived slug and reports the adjustment', async () => {
     await seedPage('tack', { title: 'Tack' });
-    const response = await create({ title: 'Tack' });
+    const response = await create({ title: 'Tack', body_html: '<p>We will answer soon.</p>' });
     expect(response.status).toBe(201);
     const body = await response.json() as CreateBody;
     expect(body.page).toMatchObject({ id: 'tack-2', slug: 'tack-2', url: '/tack-2' });
@@ -123,8 +123,8 @@ describe('create_page slug conflicts', () => {
   });
 
   it('asks whether a series of pages should be structured content', async () => {
-    for (const name of ['one', 'two']) expect((await (await create({ title: name, slug: name, path: `/events/${name}` })).json() as CreateBody).warnings).toBeUndefined();
-    const third = await create({ title: 'three', slug: 'three', path: '/events/three', date_published: '2021-02-03' });
+    for (const name of ['one', 'two']) expect((await (await create({ title: name, slug: name, path: `/events/${name}`, body_html: `<p>Event ${name}</p>` })).json() as CreateBody).warnings).toBeUndefined();
+    const third = await create({ title: 'three', slug: 'three', path: '/events/three', date_published: '2021-02-03', body_html: '<p>Event three</p>' });
     expect(third.status).toBe(201);
     expect((await third.json() as CreateBody).warnings).toEqual([expect.objectContaining({ code: 'repeated_page_without_type' })]);
   });
@@ -132,7 +132,7 @@ describe('create_page slug conflicts', () => {
   it('keeps an explicit slug when only an unrelated page holds the derived id', async () => {
     // The page stored as "tack" moved to /thanks, so /tack itself is free.
     await seedPage('tack', { title: 'Thanks', slug: 'thanks' });
-    const response = await create({ title: 'Tack', slug: 'tack' });
+    const response = await create({ title: 'Tack', slug: 'tack', body_html: '<p>We will answer soon.</p>' });
     expect(response.status).toBe(201);
     const body = await response.json() as CreateBody;
     expect(body.page).toMatchObject({ slug: 'tack', url: '/tack', id: 'tack-2' });

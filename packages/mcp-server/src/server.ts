@@ -395,9 +395,15 @@ The full playbook ships with this server — use it:
    unsaved per-doc DRAFT — deploys and plain
    previews see saved content only. Iterate freely, view your drafts with
    include_working_copy on the preview tools, then SAVE explicitly:
-   commit_working_copy (or save:true on the write call) when the user
-   approves. Status changes and structural ops apply immediately, including
-   Content type and Page template definitions and change_page_content_type.
+   commit_working_copy (or save:true on the write call). When an editor asks
+   you to make a change, that request is the approval: save it in the same
+   turn and tell them it is saved but not published (publishing is a
+   separate, authorized deploy). A write that leaves an unsaved draft answers
+   with the warning working_copy_unsaved; never end a turn with it unresolved
+   unless the editor asked for a draft to review. Status changes and
+   structural ops apply immediately, including Content type and Page template
+   definitions and change_page_content_type. A create that leaves only a
+   title answers page_looks_empty: finish the page or delete_page it.
 4. Branch first for anything larger than a small edit: create_branch, pass
    version=<id> on every subsequent call, merge_branch once approved. Nothing
    touches the live site until then.

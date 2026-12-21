@@ -64,6 +64,9 @@ const containerDuplicate = () => import('../../pages/api/v1/sites/[siteId]/conta
 const containerResponsive = () => import('../../pages/api/v1/sites/[siteId]/containers/[kind]/[id]/blocks/responsive');
 const pageUrl = `http://localhost/api/v1/sites/${SITE}/pages/home/blocks`;
 const pageParams = { siteId: SITE, pageId: 'home' };
+// A block write leaves an unsaved draft and says how to save it (lib/unsaved-warning.ts).
+const unsaved = (kind: string, id: string) => expect.objectContaining({ code: 'working_copy_unsaved', target: { kind, id }, save_with: ['save: true', 'commit_working_copy'] });
+const UNSAVED_HOME = unsaved('page', 'home');
 const containerUrl = (kind: string, id: string, suffix = '') => `http://localhost/api/v1/sites/${SITE}/containers/${kind}/${id}/blocks${suffix}`;
 const containerParams = (kind: string, id: string) => ({ siteId: SITE, kind, id });
 
@@ -85,7 +88,7 @@ describe('page block writes', () => {
     expect(summary.body).toEqual({
       added_id: expect.stringMatching(/^blk_/),
       block: { id: summary.body.added_id, type: 'core/heading', data: { text: 'Right 3', level: 'h3' } },
-      parent_id: 'cols', slot_index: 1, position: 1, has_unsaved_changes: true,
+      parent_id: 'cols', slot_index: 1, position: 1, has_unsaved_changes: true, warnings: [UNSAVED_HOME],
     });
     expect(summary.size * 20).toBeLessThan(tree.size);
   });
@@ -96,7 +99,7 @@ describe('page block writes', () => {
     const viaQuery = await call(pageRoute(), 'PATCH', `${pageUrl}?response=summary`, pageParams, token, { block_id: 'inner', data: { text: 'Inner 2' } });
     expect(viaQuery.body).toEqual({
       block: { id: 'inner', type: 'core/heading', data: { text: 'Inner 2', level: 'h2', anchor_id: 'inner' } },
-      parent_id: 'sec', slot_index: null, position: 0, has_unsaved_changes: true,
+      parent_id: 'sec', slot_index: null, position: 0, has_unsaved_changes: true, warnings: [UNSAVED_HOME],
     });
     // The body wins over the query.
     expect((await call(pageRoute(), 'PATCH', `${pageUrl}?response=summary`, pageParams, token, { block_id: 'inner', data: { text: 'x' }, response: 'tree' })).body.blocks).toBeDefined();
@@ -109,7 +112,7 @@ describe('page block writes', () => {
     const token = await setup();
     await seedPage(article());
     const res = await call(pageRoute(), 'PATCH', pageUrl, pageParams, token, { block_id: 'left', style_overrides: { class: 'x' }, response: 'summary' });
-    expect(res.body).toMatchObject({ parent_id: 'cols', slot_index: 0, position: 0, warnings: [expect.objectContaining({ code: 'unknown_style_override' })] });
+    expect(res.body).toMatchObject({ parent_id: 'cols', slot_index: 0, position: 0, warnings: [expect.objectContaining({ code: 'unknown_style_override' }), UNSAVED_HOME] });
   });
 
   it('update_block warns about block CSS declarations outside any rule', async () => {
@@ -117,7 +120,7 @@ describe('page block writes', () => {
     await seedPage(article());
     const res = await call(pageRoute(), 'PATCH', pageUrl, pageParams, token, { block_id: 'left', style_overrides: { custom_css: 'color: red; padding: 4px' }, response: 'summary' });
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ warnings: [expect.objectContaining({ code: 'custom_css_outside_rule', block_id: 'left', path: 'left.style_overrides.custom_css' })] });
+    expect(res.body).toMatchObject({ warnings: [expect.objectContaining({ code: 'custom_css_outside_rule', block_id: 'left', path: 'left.style_overrides.custom_css' }), UNSAVED_HOME] });
   });
 
   it('move_block and remove_block answer with the location', async () => {
@@ -126,7 +129,7 @@ describe('page block writes', () => {
     const moved = await call(pageRoute(), 'PUT', pageUrl, pageParams, token, { block_id: 'left', target_parent_id: 'sec', target_position: 0, response: 'summary' });
     expect(moved.body).toMatchObject({ block: { id: 'left' }, parent_id: 'sec', slot_index: null, position: 0, has_unsaved_changes: true });
     const removed = await call(pageRoute(), 'DELETE', `${pageUrl}?block_id=right-2&response=summary`, pageParams, token);
-    expect(removed.body).toEqual({ removed_id: 'right-2', parent_id: 'cols', slot_index: 1, position: 1, has_unsaved_changes: true });
+    expect(removed.body).toEqual({ removed_id: 'right-2', parent_id: 'cols', slot_index: 1, position: 1, has_unsaved_changes: true, warnings: [UNSAVED_HOME] });
     expect((await call(pageRoute(), 'DELETE', `${pageUrl}?block_id=p0`, pageParams, token)).body.blocks).toHaveLength(41);
   });
 
@@ -174,7 +177,7 @@ describe('container block writes', () => {
     const token = await setup();
     await (await store()).setDoc(paths.partial(ORG, SITE, 'header', MAIN_VERSION_ID), { name: 'Header', kind: 'header', status: 'published', content_mode: 'blocks', blocks: [heading('logo')] });
     const updated = await call(containerRoute(), 'PATCH', containerUrl('partial', 'header'), containerParams('partial', 'header'), token, { block_id: 'logo', data: { text: 'Logo' }, response: 'summary' });
-    expect(updated.body).toEqual({ block: { id: 'logo', type: 'core/heading', data: { text: 'Logo', level: 'h2' } }, parent_id: null, slot_index: null, position: 0, has_unsaved_changes: true });
+    expect(updated.body).toEqual({ block: { id: 'logo', type: 'core/heading', data: { text: 'Logo', level: 'h2' } }, parent_id: null, slot_index: null, position: 0, has_unsaved_changes: true, warnings: [unsaved('partial', 'header')] });
     const moved = await call(containerRoute(), 'PUT', containerUrl('partial', 'header'), containerParams('partial', 'header'), token, { block_id: 'logo', target_position: 0, response: 'summary' });
     expect(moved.body).toMatchObject({ position: 0, has_unsaved_changes: true });
     const responsive = await call(containerResponsive(), 'POST', containerUrl('partial', 'header', '/responsive'), containerParams('partial', 'header'), token, { block_id: 'logo', field: 'font_size_px', value: 24, response: 'summary' });
