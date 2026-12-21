@@ -212,16 +212,73 @@ async function readBulkConfiguration(provider: ProviderClient, root: string) {
   return { lists, entry };
 }
 
-/** No provider mutation: fail before a costly build when consent or DNS is missing. */
-export async function preflightBulkRedirects(org: string, group: string, account: string, host: string, provider: ProviderClient): Promise<void> {
-  const report = await cloudflarePermissionReport(org, group);
-  const capability = report.capabilities.find(item => item.capability === 'bulk_redirects')!;
-  if (!['available', 'unknown'].includes(capability.status)) throw new ConnectionError(capability.next_step || 'Approve Bulk Redirect access in Publishing.', 409, 'bulk_redirect_permissions_required', { permission_update: report.permission_update, missing_scopes: capability.missing_scopes });
-  if (host.endsWith('.pages.dev')) throw new ConnectionError('Choose a proxied website address in the hosting account to publish redirect overflow.', 409, 'bulk_redirect_hostname_required');
+/** An address record of the website host as Cloudflare reports it; enough to say why Bulk Redirects do or do not act on it. */
+export interface WebsiteRecordSummary { type: string; content: string; proxied: boolean }
+/**
+ * What a preflight found about the record Bulk Redirects act on. `proxied`: the record is proxied now.
+ * `proxied_at_cutover`: the host does not carry traffic yet (a domain preparation); Bulk Redirects take
+ * effect only once the switched record is proxied, which automatic DNS does and external DNS must do.
+ */
+export interface BulkRedirectRecordState {
+  host: string; zone: string; status: 'proxied' | 'proxied_at_cutover';
+  records: WebsiteRecordSummary[];
+}
+
+/** The address records of a host in its active hosting-account zone (throws domain_zone_required otherwise). */
+export async function websiteRecords(provider: ProviderClient, account: string, host: string) {
   const zone = await findPublishingZone(provider, account, host);
   const records = await provider(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(host)}&per_page=100`);
-  if (!records.some((record: any) => record.name === host && record.proxied === true)) throw new ConnectionError('Bulk Redirects require the website DNS record to be proxied through Cloudflare in the hosting account. Prepare that address before publishing.', 409, 'bulk_redirect_hostname_required');
+  const address: WebsiteRecordSummary[] = (Array.isArray(records) ? records : [])
+    .filter((record: any) => record.name === host && ['A', 'AAAA', 'CNAME'].includes(record.type))
+    .map((record: any) => ({ type: String(record.type), content: String(record.content ?? ''), proxied: record.proxied === true }));
+  return { zone: String(zone.name ?? zone.id), records: address, anyProxied: Array.isArray(records) && records.some((record: any) => record.name === host && record.proxied === true) };
+}
+
+const describeRecords = (records: WebsiteRecordSummary[]) => records.length
+  ? records.map(record => `${record.type} ${record.content} (${record.proxied ? 'proxied' : 'DNS only'})`).join(', ') : 'no address record';
+
+/**
+ * No provider mutation: fail before a costly build when consent, the zone or DNS is missing.
+ * `cutover`: the host is the future website host of a domain preparation and serves no traffic for this
+ * site yet. Its current record usually still points DNS only at the old website, which must keep serving
+ * until the owner approves the switch, so it is not required to be proxied now: the zone must be in the
+ * hosting account, and the result says the record has to be proxied at cutover (see bulkRedirectCutoverIssue).
+ * Every other host, and `.pages.dev` always, keeps the strict requirement.
+ */
+export async function preflightBulkRedirects(org: string, group: string, account: string, host: string, provider: ProviderClient, options: { cutover?: boolean } = {}): Promise<BulkRedirectRecordState> {
+  const report = await cloudflarePermissionReport(org, group);
+  const capability = report.capabilities.find(item => item.capability === 'bulk_redirects')!;
+  if (!['available', 'unknown'].includes(capability.status)) throw new ConnectionError(capability.next_step || 'Approve Bulk Redirect access in Publishing.', 409, 'bulk_redirect_permissions_required', { permission_update: report.permission_update, missing_scopes: capability.missing_scopes, next_step: capability.next_step || 'Approve Bulk Redirect access in Publishing.', retry_after_fix: true });
+  if (host.endsWith('.pages.dev')) throw new ConnectionError('Choose a proxied website address in the hosting account to publish redirect overflow.', 409, 'bulk_redirect_hostname_required', { host, reason: 'pages_dev_host', next_step: 'Publish redirect overflow on a custom website host in a zone of the hosting account.', retry_after_fix: true });
+  const { zone, records, anyProxied } = await websiteRecords(provider, account, host);
+  if (!anyProxied && !options.cutover) throw new ConnectionError(`Bulk Redirects act only on traffic proxied through Cloudflare, and ${host} is not proxied in the hosting account (found ${describeRecords(records)}). Proxy the website record of ${host} in zone ${zone}, then publish again.`, 409, 'bulk_redirect_hostname_required', {
+    host, zone, records, reason: records.length ? 'record_not_proxied' : 'record_missing', cutover: false,
+    next_step: `Turn on the Cloudflare proxy (orange cloud) for the address record of ${host}, or point it at the Pages project as a proxied record, then publish again.`, retry_after_fix: true });
   await readBulkConfiguration(provider, `/accounts/${account}`);
+  return { host, zone, records, status: anyProxied ? 'proxied' : 'proxied_at_cutover' };
+}
+
+/**
+ * After a domain switch whose preflight deferred the proxy requirement: the website record must now be
+ * proxied, every address record of it, or the staged Bulk Redirects silently do nothing. Null when it is.
+ */
+export async function bulkRedirectCutoverIssue(provider: ProviderClient, account: string, host: string, count: number, dnsMode: 'automatic' | 'external') {
+  const { zone, records } = await websiteRecords(provider, account, host);
+  if (records.length && records.every(record => record.proxied)) return null;
+  const message = `${count} static redirects of ${host} are Cloudflare Bulk Redirects, which act only on proxied traffic, but ${host} in zone ${zone} has ${describeRecords(records)}. They do nothing until the website record is proxied.`;
+  const next_step = dnsMode === 'external'
+    ? `Turn on the Cloudflare proxy (orange cloud) for the website record of ${host} with your DNS access. Typeroll verifies again automatically and marks the host live once the redirects answer.`
+    : `The approved switch should have created a proxied record. Check the website record of ${host} in Cloudflare DNS, proxy it, and Typeroll verifies again automatically.`;
+  return { code: 'bulk_redirect_record_not_proxied' as const, host, zone, records, count, dns_mode: dnsMode, message, next_step, retry_after_fix: true };
+}
+
+/**
+ * The exact-path rules of a frozen publication that exceed Pages limits and become Bulk Redirects. The runner
+ * computes it from the frozen redirects (authored plus the generated media path, media forward and removed
+ * page redirects); the domain guide applies it to the snapshot a domain preparation republishes.
+ */
+export function publicationRedirectOverflow(frozen: { redirects?: PagesPathRedirect[] | null; settings?: any; site?: any }): PagesPathRedirect[] {
+  return pagesBulkRedirects(pagesRedirectsFile(frozen.redirects ?? [], frozen.settings ?? {}, frozen.site ?? {}, { bulkOverflow: true }));
 }
 
 /** Bind a receipt's overflow to the frozen rules, never to arbitrary build output. */

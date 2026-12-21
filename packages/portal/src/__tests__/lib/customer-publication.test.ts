@@ -433,6 +433,19 @@ it('a domain-only preparation reuses the public snapshot and does not publish la
 });
 
 
+it('ends an observation whose switched website record stayed DNS only with the Bulk Redirect code, facts and a verification retry', async () => {
+  const issue = { code: 'bulk_redirect_record_not_proxied', host: 'shop.example.org', zone: 'example.org', records: [{ type: 'CNAME', content: `${project}.pages.dev`, proxied: false }], count: 335, dns_mode: 'external',
+    message: '335 static redirects of shop.example.org are Cloudflare Bulk Redirects, which act only on proxied traffic.', next_step: 'Turn on the Cloudflare proxy (orange cloud).', retry_after_fix: true };
+  await getStore().updateDoc(jobPath, { started_at: new Date(Date.now() - 46 * 60_000).toISOString(),
+    bulk_redirect_record: { host: 'shop.example.org', zone: 'example.org', status: 'proxied_at_cutover', records: [], count: 335, dns_mode: 'external', issue } });
+  expect(await executeCustomerPublication(args)).toBe('ran');
+  const job = await getStore().getDoc<any>(jobPath);
+  expect(job).toMatchObject({ status: 'failed', failure: { code: 'bulk_redirect_record_not_proxied', next_step: issue.next_step, retry_after_fix: true,
+    details: { host: 'shop.example.org', zone: 'example.org', count: 335, dns_mode: 'external', records: issue.records } } });
+  expect(job.error).toContain('act only on proxied traffic');
+  expect(job.failure.message).toBe(job.error);
+});
+
 it('terminates expired provider observation instead of leaving a job running after queue exhaustion', async () => {
   await getStore().updateDoc(jobPath, { started_at: new Date(Date.now() - 46 * 60_000).toISOString() });
   expect(await executeCustomerPublication(args)).toBe('ran');
@@ -2316,6 +2329,69 @@ it('requires a shared engine before publishing redirect overflow through a legac
   const job = await store.getDoc<any>(jobPath);
   expect(job).toMatchObject({ status: 'failed', failure: { code: 'bulk_redirect_build_engine_required' } });
   expect(mocks.push).not.toHaveBeenCalled();
+});
+
+describe('Bulk Redirect overflow and the website record it needs', () => {
+  const overflow = Array.from({ length: 2001 }, (_, i) => ({ from_path: `/wp-content/uploads/old-${i}.jpg`, to_path: '/', status_code: 301 as const }));
+  // The host's only address record points DNS only at the old website, as before a domain switch.
+  function dnsOnly(host: string) {
+    const provider = mocks.cloudflare.getMockImplementation()!;
+    mocks.cloudflare.mockImplementation(async (route: string, options?: any) => route.includes('/dns_records') && !options?.method && new URL('https://api.invalid' + route).searchParams.get('name') === host
+      ? [{ id: 'old', name: host, type: 'A', content: '192.0.2.10', proxied: false }] : provider(route, options));
+  }
+  const engineReady = () => getStore().setDoc('organizations/org/publishing_private/build_engine', { status: 'ready', static_verification: true, node_version: BUILD_RUNTIME, revision: 'engine-1', account_id: 'a'.repeat(32) });
+
+  it('still refuses a publication to the active website host while its record is DNS only, and says why in failure', async () => {
+    const store = getStore();
+    for (const [i, rule] of overflow.entries()) await store.setDoc(`${paths.redirects('org', 'site')}/r-${i}`, rule);
+    await engineReady(); dnsOnly('www.example.com');
+    await executeCustomerPublication(args);
+    const job = await store.getDoc<any>(jobPath);
+    expect(job).toMatchObject({ status: 'failed', failure: { code: 'bulk_redirect_hostname_required', stage: 'freezing source', retry_after_fix: true,
+      message: expect.stringContaining('www.example.com is not proxied'), next_step: expect.stringContaining('orange cloud'),
+      details: { host: 'www.example.com', reason: 'record_not_proxied', cutover: false, records: [{ type: 'A', content: '192.0.2.10', proxied: false }] } } });
+    expect(job.failure.message).toBe(job.error);
+    expect(mocks.push).not.toHaveBeenCalled();
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('prepares a new website host whose record still serves the old website DNS only, recording the proxy as a cutover requirement', async () => {
+    const store = getStore();
+    await executeCustomerPublication(args); complete(); mocks.probe.mockResolvedValue(true);
+    await executeCustomerPublication(args);
+    const target = `${paths.site('org', 'site')}/publishing_targets/main`;
+    const published = (await store.getDoc<any>(target)).last_publication;
+    // The published snapshot carries generated media path redirects past the Pages limits (the incident's 335 rules).
+    const { readSnapshot, saveSnapshot } = await import('../../lib/publishing/publication-snapshot');
+    const snapshotArgs = { orgId: 'org', siteId: 'site', jobId: published.snapshot_job_id };
+    const snapshot = await readSnapshot(snapshotArgs, published);
+    const previous = { ...published, ...await saveSnapshot(snapshotArgs, { ...snapshot, redirects: [...snapshot.redirects ?? [], ...overflow] }) };
+    await store.updateDoc(target, { last_publication: previous });
+    await engineReady();
+    const domains = await getSiteDomains('org', 'site');
+    const next = await saveSiteDomains('org', 'site', { revision: domains.revision, website_host: 'shop.example.org', dns_mode: 'automatic' });
+    dnsOnly('shop.example.org');
+    const provider = mocks.cloudflare.getMockImplementation()!, root = `/accounts/${'a'.repeat(32)}/pages/projects/${project}`;
+    mocks.cloudflare.mockImplementation(async (route: string, options?: any) => route === root ? { name: project, production_branch: 'main' } : provider(route, options));
+    // The guide reads the same overflow and the same preflight, and does not block preparing.
+    const { readDomainGuide } = await import('../../lib/publishing/domain-guide');
+    const guide = await readDomainGuide('org', 'site');
+    const { publicationRedirectOverflow } = await import('../../lib/publishing/bulk-redirects');
+    const count = publicationRedirectOverflow({ ...snapshot, redirects: [...snapshot.redirects ?? [], ...overflow], site: { ...snapshot.site, domain: 'shop.example.org' } }).length;
+    expect(count).toBeGreaterThan(0);
+    expect(guide.checks.find(check => check.id === 'redirect_capacity')).toMatchObject({ status: 'ready', details: { bulk_redirects: count, source: 'last_publication' } });
+    expect(guide.checks.find(check => check.id === 'bulk_redirects_need_proxied_record')).toMatchObject({ status: 'ready',
+      details: { count, host: 'shop.example.org', cutover: true, record: 'proxied_at_cutover', blocker: null }, message: expect.stringContaining('approved switch makes it a proxied record') });
+    const nextArgs = { ...args, jobId: 'domain-job' };
+    await store.setDoc(paths.deploy('org', 'site', nextArgs.jobId), { status: 'queued', version_id: 'main', publication_intent: 'domain_prepare', domain_revision: next.publication_revision ?? next.revision, source_publication: previous });
+    mocks.deployment = null; mocks.enqueue.mockResolvedValue({ key: 'task' }); mocks.built.mockResolvedValue(null);
+    await executeCustomerPublication(nextArgs);
+    const job = await store.getDoc<any>(paths.deploy('org', 'site', nextArgs.jobId));
+    expect(job.status, job.error).not.toBe('failed');
+    expect(job.bulk_redirect_record).toMatchObject({ host: 'shop.example.org', status: 'proxied_at_cutover', count, dns_mode: 'automatic', records: [{ type: 'A', proxied: false }] });
+    // Nothing touched the old website's record.
+    expect(mocks.cloudflare.mock.calls.filter(([route, options]) => String(route).includes('/dns_records') && options?.method)).toEqual([]);
+  });
 });
 
 describe('Pages build command and media grant', () => {

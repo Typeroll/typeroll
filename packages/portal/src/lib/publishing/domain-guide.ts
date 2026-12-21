@@ -1,12 +1,10 @@
 import { fallBack, logSkipped } from '../runtime/error-log';
-import { preflightBulkRedirects } from './bulk-redirects';
-import { cloudflareClient } from './cloudflare-oauth';
-import { pagesBulkRedirects } from '@typeroll/shared';
+import { bulkRedirectOutlook } from './bulk-redirect-outlook';
 import { readPreviousHosts, repairPreviousHostRedirects } from './previous-hosts';
 import { retainedSourceProjects } from './hosting-migration-guard';
 import { buildMigrationLaunchReport } from '../migration-launch-report';
 import { Resolver } from 'node:dns/promises';
-import { paths, pagesRedirectsFile } from '@typeroll/shared';
+import { paths } from '@typeroll/shared';
 import { checkPagesRedirects, PAGES_REDIRECT_LIMITS } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { getSiteDomains, saveSiteDomains, approveDomainCutover } from './domain-config';
@@ -85,13 +83,15 @@ export async function readDomainGuide(org: string, site: string) {
   try {
     const publication = await resolvePublicationVersion(org, site, 'main');
     mainSettings = (publication.settings ?? {}) as Record<string, unknown>;
-    const content = pagesRedirectsFile(publication.redirects, publication.settings ?? {}, { domain: config.desired.website_host ?? undefined }, { bulkOverflow: true });
-    const overflow = pagesBulkRedirects(content);
-    if (overflow.length) {
-      const permissions = await cloudflarePermissionReport(org, group.id);
-      await preflightBulkRedirects(org, group.id, permissions.account_id!, config.desired.website_host!, await cloudflareClient(org, fetch, undefined, group.id));
-    }
-    checks.push({ id: 'redirect_capacity', status: 'ready', message: overflow.length ? `${overflow.length} exact-path rules use static Bulk Redirects. Account capacity is checked when the list is staged before activation.` : 'Redirect rules fit Cloudflare Pages limits after expansion.', details: { ...checkPagesRedirects(content), bulk_redirects: overflow.length, limits: PAGES_REDIRECT_LIMITS, bytes: Buffer.byteLength(content) } });
+    // The same overflow computation and preflight as the runner, on the snapshot a domain preparation republishes.
+    const { outlook, content } = await bulkRedirectOutlook(org, site, config);
+    const overflow = outlook.count;
+    checks.push({ id: 'redirect_capacity', status: outlook.blocker ? 'action_required' : 'ready',
+      message: outlook.blocker ? outlook.message : overflow ? `${overflow} exact-path rules use static Bulk Redirects. Account capacity is checked when the list is staged before activation.` : 'Redirect rules fit Cloudflare Pages limits after expansion.',
+      details: { ...checkPagesRedirects(content), bulk_redirects: overflow, source: outlook.source, limits: PAGES_REDIRECT_LIMITS, bytes: Buffer.byteLength(content), ...(outlook.blocker ? { code: outlook.blocker.code, next_step: outlook.blocker.next_step ?? null } : {}) } });
+    // Bulk Redirects act only on proxied traffic: say when and by whom the website record becomes proxied.
+    if (overflow) checks.push({ id: 'bulk_redirects_need_proxied_record', status: outlook.blocker ? 'action_required' : outlook.record === 'owner_must_proxy' ? 'external' : 'ready', message: outlook.message,
+      details: { count: overflow, host: outlook.host, cutover: outlook.cutover, dns_mode: outlook.dns_mode, record: outlook.record, records: outlook.records, blocker: outlook.blocker } });
   } catch (error) { checks.push({ id: 'redirect_capacity', status: 'action_required', message: error instanceof Error ? error.message : 'The publication could not be exported.' }); }
   // Authored noindex would hide the site once it moves to its real host. The platform already blocks
   // indexing of the temporary address, so this is almost always left over from the migration.
@@ -147,7 +147,7 @@ export async function readDomainGuide(org: string, site: string) {
   if (pagesDown) checks.push({ id: `pages_domain:${pagesDown.pages_issue.host}`, status: 'action_required', message: pagesDown.pages_issue.message,
     details: { code: pagesDown.pages_issue.code, status: pagesDown.pages_issue.status, retryable: pagesDown.pages_issue.retryable, remedy: pagesDown.pages_issue.remedy, pages_domain: pagesDown.pages_domain ?? null } });
   else if (serving?.pages_domain?.status === 'active') checks.push({ id: `pages_domain:${serving.pages_domain.host}`, status: 'ready', message: `The Cloudflare Pages custom domain ${serving.pages_domain.host} is active (checked ${serving.pages_domain.checked_at}).` });
-  const canPrepare = checks.filter(check => ['hosting_account', 'host_requirements', 'publishing_ready', 'redirect_capacity', 'candidate_noindex'].includes(check.id)).every(check => check.status !== 'action_required');
+  const canPrepare = checks.filter(check => ['hosting_account', 'host_requirements', 'publishing_ready', 'redirect_capacity', 'bulk_redirects_need_proxied_record', 'candidate_noindex'].includes(check.id)).every(check => check.status !== 'action_required');
   return { ...implicit, previous_hosts: previousHosts, published_main: publishedMain, can_prepare: canPrepare, elapsed_seconds: job?.started_at ? Math.max(0, Math.round((Date.parse(job.finished_at ?? new Date().toISOString()) - Date.parse(job.started_at)) / 1000)) : null, title: `Move site to ${config.desired.website_host ?? 'your domain'}`, checks,
     current_phase: otherHost ? `Another host is serving ${otherHost.issue.host}` : pagesDown ? `Cloudflare Pages does not serve ${pagesDown.pages_issue.host} (custom domain ${pagesDown.pages_issue.status})` : repairPrevious ? 'Public traffic verified; a previous or www address still needs its redirect' : config.rollback_status === 'rolled_back' ? 'previous traffic restored' : (job?.phase === 'awaiting domain cutover approval' ? 'Published; DNS switch pending' : job?.phase) ?? ({ unconfigured: 'Save a website address to begin', declared: 'Ready to publish for the new domain', preparing: 'Preparing and checking requirements', ready_to_switch: 'Ready for your approval', distributing: 'Switching and verifying traffic', live: 'Public traffic verified', failed: 'Needs attention', outdated: 'Publish for the new domain to replace this older preparation.' }[config.state]),
     traffic_live: config.state === 'live' && !otherHost && !pagesDown, next_action: otherHost ? 'remove_other_host' : pagesDown ? (pagesDown.pages_issue.retryable ? 'retry_validation' : 'prepare') : repairPrevious ? 'repair_previous_host_redirects' : config.state === 'live' ? 'none' : config.state === 'distributing' && !ended ? 'wait' : !lastPublication ? 'publish_first' : noindex.length ? 'resolve_noindex' : config.state === 'ready_to_switch' && publishedMain ? 'approve' : publishedMain ? 'refresh' : 'prepare',

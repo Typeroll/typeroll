@@ -157,7 +157,35 @@ reserve the shared Bulk quota for overflow. Moving every Site's ordinary rules
 into Bulk would consume that account-wide quota and its staging capacity too.
 
 The website hostname must be proxied through a Cloudflare zone in the hosting
-account. Bulk access needs **Account Filter Lists** and **Bulk URL Redirects**
+account: Bulk Redirects act only on proxied traffic, and a DNS-only record
+leaves them silently inactive. A publication to the live website host stops
+before building with `bulk_redirect_hostname_required` while its record is not
+proxied. A domain change is different: before the switch, the new host's record
+usually still points DNS only at the old website, which keeps serving until you
+approve the switch. Preparing therefore checks the permissions, that the host is
+in an active zone of the hosting account and the account's list configuration,
+but not the proxy. The job records `bulk_redirect_record` with `status:
+"proxied_at_cutover"`, and the proxy is enforced at the switch:
+
+- With automatic DNS, the approved switch writes a proxied record, so the
+  redirects take effect with it.
+- With external DNS, whoever switches the host must create its record proxied
+  (orange cloud). After the switch Typeroll reads the record; while it is DNS
+  only, the job waits with phase `waiting for the website record to be proxied`
+  and `bulk_redirect_record.issue` (`bulk_redirect_record_not_proxied`, with the
+  records found and `next_step`), and the host is not marked live. After 45
+  minutes the job fails with that code; proxy the record and use
+  `retry_deploy_verification`.
+
+The redirect overflow counts generated media path, media forward and removed
+page redirects too, not only the redirects saved in the CMS. Before preparing,
+`guide_publishing_domain_change` (check `redirect_capacity` and
+`bulk_redirects_need_proxied_record`) and `read_publishing_domains`
+(`host_checks` warning `bulk_redirects_need_proxied_record`) compute it the same
+way from the last publication and run the same preflight, so they report what
+prepare would refuse.
+
+Bulk access needs **Account Filter Lists** and **Bulk URL Redirects**
 read/edit permissions. An owner or administrator approves the connection update
 in Organization → Publishing after the installation offers those permissions.
 Self-hosted operators must first allow the scopes on their OAuth client and in

@@ -7,6 +7,18 @@ export class ConnectionError extends Error {
   constructor(message: string, public status = 400, public code?: string, public details?: Record<string, unknown>) { super(message); }
 }
 
+/** Structured facts a failure carries beside its message; small values only, never secrets or long lists. */
+const FAILURE_DETAIL_KEYS = ['host', 'zone', 'records', 'reason', 'cutover', 'count', 'dns_mode', 'missing_scopes', 'permission_update'] as const;
+
+/** next_step, retry_after_fix and details of a ConnectionError, when it names them (see ConnectionError.details). */
+export function connectionErrorGuidance(error: ConnectionError) {
+  const source = error.details ?? {};
+  const details = Object.fromEntries(FAILURE_DETAIL_KEYS.filter(key => source[key] !== undefined).map(key => [key, source[key]]));
+  return { ...(typeof source.next_step === 'string' && source.next_step ? { next_step: source.next_step } : {}),
+    ...(typeof source.retry_after_fix === 'boolean' ? { retry_after_fix: source.retry_after_fix } : {}),
+    ...(Object.keys(details).length ? { details } : {}) };
+}
+
 export type Provider = 'github' | 'cloudflare';
 export interface Connection {
   revision: string;

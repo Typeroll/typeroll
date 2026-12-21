@@ -16,7 +16,7 @@ type Provider = (route: string, options?: { method?: string; body?: unknown; mis
 export interface HostCheckItem {
   code: 'apex_zone_required' | 'apex_zone_in_other_account' | 'zone_not_active' | 'domain_zone_required' |
     'redirect_zone_required' | 'redirect_host_certificate_unavailable' | 'zone_check_unavailable' | 'redirect_outside_cloudflare' |
-    'previous_host_saas_hostname' | import('./previous-hosts').PreviousHostIssueCode | import('./www-redirect').ImplicitRedirectIssueCode;
+    'previous_host_saas_hostname' | 'bulk_redirects_need_proxied_record' | import('./previous-hosts').PreviousHostIssueCode | import('./www-redirect').ImplicitRedirectIssueCode;
   severity: 'blocking' | 'warning';
   host: string;
   message: string;
@@ -25,6 +25,8 @@ export interface HostCheckItem {
   zone?: { name: string; status: string; name_servers: string[] };
   /** The provider that answers the host now, from its response headers. */
   provider?: ProviderHint;
+  /** bulk_redirects_need_proxied_record: the overflow count, who proxies the website record and what blocks it (BulkRedirectOutlook). */
+  bulk_redirects?: { count: number; source: string; dns_mode: string; record: string | null; blocker: { code: string; message: string; next_step?: string } | null };
 }
 
 export interface HostCheck {
@@ -184,9 +186,32 @@ export async function siteHostChecks(orgId: string, siteId: string, config: Doma
   const value = await checkPublicationHosts(config.desired, config.dns_mode, await siteZoneSources(orgId, siteId));
   const saas = previousHostSwitchPending(config) ? await previousHostSaasCheck(config.desired.website_host) : null;
   if (saas) value.warnings.push(saas);
+  const bulk = await bulkRedirectCheck(orgId, siteId, config);
+  if (bulk) value.warnings.push(bulk);
   cache.set(key, { expires: Date.now() + 60_000, value });
   if (cache.size > 500) cache.delete(cache.keys().next().value!);
   return value;
+}
+
+/**
+ * Before a switch to a new website host: the redirect overflow that becomes Bulk Redirects, and who proxies the
+ * website record they need. A warning, never a blocker here: prepare runs the same preflight before it builds.
+ */
+async function bulkRedirectCheck(orgId: string, siteId: string, config: DomainConfiguration): Promise<HostCheckItem | null> {
+  const host = config.desired.website_host;
+  if (!host || config.active?.website_host === host) return null;
+  try {
+    const { bulkRedirectOutlook } = await import('./bulk-redirect-outlook');
+    const { outlook } = await bulkRedirectOutlook(orgId, siteId, config);
+    if (!outlook.count) return null;
+    return { code: 'bulk_redirects_need_proxied_record', severity: 'warning', host, message: outlook.message,
+      ...(outlook.blocker?.next_step ? { remedy: outlook.blocker.next_step } : {}),
+      bulk_redirects: { count: outlook.count, source: outlook.source, dns_mode: outlook.dns_mode, record: outlook.record,
+        blocker: outlook.blocker ? { code: outlook.blocker.code, message: outlook.blocker.message, ...(outlook.blocker.next_step ? { next_step: outlook.blocker.next_step } : {}) } : null } };
+  } catch (error) {
+    logSkipped('host-checks/bulkRedirectCheck', error);
+    return null;
+  }
 }
 
 /** The saved domain settings with structured host checks, as returned by the UI, API and MCP. */

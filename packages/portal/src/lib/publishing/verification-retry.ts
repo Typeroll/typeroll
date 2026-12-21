@@ -10,7 +10,7 @@ import type { GitJob } from './customer-runner';
 const unavailable = () => new ConnectionError('This deployment cannot resume verification. A finished, already-served publication with unchanged hosting is required.', 409, 'verification_retry_unavailable');
 
 /** Failures after the deployment was verified whose public verification can be resumed without a build. */
-export const VERIFICATION_RETRY_CODES: readonly string[] = ['publication_observation_timeout', 'continuation_budget_exceeded', 'publication_cache_refresh_required', 'publication_cache_refresh_external', 'publication_cache_refresh_failed'];
+export const VERIFICATION_RETRY_CODES: readonly string[] = ['publication_observation_timeout', 'continuation_budget_exceeded', 'publication_cache_refresh_required', 'publication_cache_refresh_external', 'publication_cache_refresh_failed', 'bulk_redirect_record_not_proxied'];
 
 /** The job phase while a publication verifies the site's previous website addresses. */
 export const PREVIOUS_HOSTS_PHASE = 'verifying previous website addresses';

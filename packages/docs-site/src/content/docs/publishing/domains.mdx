@@ -100,6 +100,17 @@ performs the explicit main publication, or refreshes setup when that publication
 already exists. `confirm_rebuild` is no longer needed to save future addresses. Traffic approval always needs
 an explicit human decision about the returned summary.
 
+When redirects exceed the Cloudflare Pages limits after expansion (generated
+media path redirects of a migrated site count too), the overflow becomes
+Cloudflare Bulk Redirects, which act only on proxied traffic. The guide's check
+`bulk_redirects_need_proxied_record` and the `host_checks` warning of the same
+code in `read_publishing_domains` give the count and say who proxies the website
+record: the approved switch with automatic DNS (`proxied_at_cutover`), or
+whoever switches it with external DNS (`owner_must_proxy`). Preparing does not
+require the record to be proxied while it still serves the old website. A
+`blocker` there, with its `code` and `next_step`, is what prepare would refuse
+with now. See [redirects](../../tools/redirects/#static-overflow-core-0346-and-later).
+
 ### Redirect capacity
 
 Cloudflare Pages accepts up to **2,000 static rules**, **100 dynamic rules** and
