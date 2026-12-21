@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.154
 
 - After a domain change is prepared and before it is switched, the domain guide no longer reports `redirect_capacity` and `bulk_redirects_need_proxied_record` as blocking because the future website host is not proxied yet. The switch still proxies the record, as the preparation recorded (`proxied_at_cutover`). Preparing the domain change again during that wait is no longer refused with `bulk_redirect_hostname_required` for the same reason.
 - The address that still carries the site until the switch is shown as waiting for the switch, which adds its 301, instead of as a previous address that needs repair.
