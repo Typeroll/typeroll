@@ -55,6 +55,7 @@ export default defineConfig({
             { label: 'The Site notebook', slug: 'guides/site-notebook' },
             { label: 'Hand a site over', slug: 'guides/handover' },
             { label: 'Transfer a site', slug: 'guides/transfer-a-site' },
+            { label: 'Move a site with its domain', slug: 'guides/move-a-site-with-its-domain' },
             { label: 'Export and backup', slug: 'guides/export-and-backup' },
             { label: 'Archive a site', slug: 'guides/archive-a-site' },
             { label: 'Delete a site', slug: 'guides/delete-a-site' },
