@@ -22,7 +22,7 @@ export default function AppConfigForm({ siteId, installationId, schema, initial 
       const response = await fetch(url, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ config }) });
       const body = await response.json().catch(() => ({})) as { error?: string };
       if (!response.ok) { setNote({ ok: false, text: body.error ?? 'Saving failed.' }); return; }
-      const next = { ...stored, ...Object.fromEntries(Object.entries(config).map(([name, value]) => [name, fields.find(field => field.name === name)?.control === 'secret' ? 'stored' : value ?? undefined])) };
+      const next = { ...stored, ...Object.fromEntries(Object.entries(config).map(([name, value]) => [name, fields.find(field => field.name === name)?.control === 'secret' ? value === null ? '' : 'stored' : value ?? undefined])) };
       setStored(next); setValues(configValues(configFields(schema, next), next));
       setNote({ ok: true, text: fields.some(field => field.published && field.name in config) ? 'Saved. Pages show the change when the site is published.' : 'Saved.' });
     } catch { setNote({ ok: false, text: 'Saving failed. Check the connection and try again.' }); }

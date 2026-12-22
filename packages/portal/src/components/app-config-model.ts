@@ -58,7 +58,9 @@ export function configPatch(fields: readonly ConfigField[], values: ConfigValues
   for (const field of fields) {
     const value = values[field.name];
     if (field.control === 'secret') {
-      if (typeof value === 'string' && value.trim()) config[field.name] = value.trim();
+      // `false` stands for taking the stored one away.
+      if (value === false && field.stored && !field.required) config[field.name] = null;
+      else if (typeof value === 'string' && value.trim()) config[field.name] = value.trim();
       else if (field.required && !field.stored) errors[field.name] = 'Enter a value.';
       continue;
     }

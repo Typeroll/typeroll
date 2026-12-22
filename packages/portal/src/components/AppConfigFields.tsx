@@ -22,9 +22,10 @@ export default function AppConfigFields({ fields, values, errors = {}, onChange 
       {field.control === 'select' ? <select {...common} value={text} onChange={set}><option value="">{field.required ? 'Choose' : 'Not set'}</option>{field.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
         : field.control === 'lines' || field.control === 'json' ? <textarea {...common} rows={field.control === 'json' ? 6 : 3} spellCheck={false} value={text} onChange={set} />
           // Never a saved password of the person's own, and never sent back once stored.
-          : field.control === 'secret' ? <input {...common} type="password" autoComplete="new-password" data-1p-ignore data-lpignore="true" spellCheck={false} placeholder={field.stored ? 'Stored' : ''} value={text} onChange={set} />
+          : field.control === 'secret' ? <input {...common} type="password" autoComplete="new-password" data-1p-ignore data-lpignore="true" spellCheck={false} placeholder={values[field.name] === false ? 'Removed when you save' : field.stored ? 'Stored' : ''} disabled={values[field.name] === false} value={values[field.name] === false ? '' : text} onChange={set} />
             : <input {...common} type={field.control === 'number' ? 'number' : field.control} step={field.control === 'number' && field.schema.type !== 'integer' ? 'any' : undefined} value={text} onChange={set} />}
       {about}
+      {field.control === 'secret' && field.stored && !field.required && <label className="app-config__remove"><input type="checkbox" checked={values[field.name] === false} onChange={event => onChange(field.name, event.target.checked ? false : '')} /> Remove the stored one</label>}
     </div>;
   })}</>;
 }
