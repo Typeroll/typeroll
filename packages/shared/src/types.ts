@@ -2378,10 +2378,14 @@ export interface DeployJob {
   /**
    * Whether this publication sends compressed HTML on its website host. `enabled`: Typeroll's Configuration Rule
    * (`response_body_buffering: "none"`) was read back in the host's zone and the publication drops `no-transform` for
-   * `hosts`. Every other state keeps `no-transform`: HTML stays byte-exact and uncompressed. Never blocks a publication.
+   * `hosts`, or (code `pages_dev`) the website host is the project's own pages.dev address, which needs no rule. Every
+   * other state keeps `no-transform` on the website host: HTML stays byte-exact and uncompressed. Never blocks a
+   * publication. A missing permission is also a line in `warnings`.
    */
   transport_compression?: { state: 'enabled' | 'permission_required' | 'unavailable' | 'not_applicable' | 'degraded'; code: string; message: string;
     hosts?: string[]; zone_id?: string; rule_ref?: string; next_step?: string | null; action?: 'approve_update' | null; checked_at: string;
+    /** Text on the Pages project's own `pages.dev` and version addresses: compressed, or not because the project adds the Web Analytics script or could not be read. */
+    pages_dev?: 'compressed' | 'web_analytics' | 'project_unreadable';
     /** With code provider_error: Cloudflare's HTTP status, numeric error codes and the operation, when it answered. */
     provider_error?: { status: number; codes: number[]; operation: string | null };
     /**
@@ -2389,13 +2393,14 @@ export interface DeployJob {
      * Cache-Control no-transform, which keeps Cloudflare from compressing it. `content_encoding` is what the check
      * saw; null alone is not proof of an uncompressed page, because Cloudflare answers the check's Worker uncompressed.
      */
-    observed?: { checked_at: string; url: string; content_encoding: string | null; no_transform?: boolean; answered: boolean };
+    observed?: { checked_at: string; url: string; content_encoding: string | null; no_transform?: boolean; answered: boolean; body_bytes?: number; gzip_bytes?: number };
     /**
      * Read in the same single check: the heaviest other page of the build output, and one of its own stylesheets
      * (else scripts). At most one entry each; absent when the build output has none. `size` is the built file's bytes.
+     * Every entry measures its body, uncompressed and with gzip (`body_bytes`, `gzip_bytes`).
      */
-    observed_pages?: Array<{ checked_at: string; url: string; content_encoding: string | null; no_transform?: boolean; answered: boolean; size?: number }>;
-    observed_assets?: Array<{ checked_at: string; url: string; content_encoding: string | null; no_transform?: boolean; answered: boolean; size?: number }> };
+    observed_pages?: Array<{ checked_at: string; url: string; content_encoding: string | null; no_transform?: boolean; answered: boolean; size?: number; body_bytes?: number; gzip_bytes?: number }>;
+    observed_assets?: Array<{ checked_at: string; url: string; content_encoding: string | null; no_transform?: boolean; answered: boolean; size?: number; body_bytes?: number; gzip_bytes?: number }> };
   /**
    * External iframes of the publication, read once after it went live: whether this host may show each one
    * (iframe allowlist, X-Frame-Options, CSP frame-ancestors). Informational; never blocks a publication.

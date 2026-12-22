@@ -18,7 +18,7 @@ import { applyPreparedTraffic, trafficFingerprint } from '../../lib/publishing/d
 import { getSiteDomains, saveSiteDomains, siteDomainConfigPath } from '../../lib/publishing/domain-config';
 
 type Record_ = { id?: string; name: string; type: string; content: string; proxied: boolean };
-function cloudflareFixture(records: Record_[], zones: Array<{ name: string; account: string; status?: string }> = [{ name: 'gifsundsvall.example', account }]) {
+function cloudflareFixture(records: Record_[], zones: Array<{ name: string; account: string; status?: string }> = [{ name: 'club.example', account }]) {
   const calls: Array<{ route: string; method: string }> = [];
   const client: ProviderClient = async (route, options = {}) => {
     calls.push({ route, method: options.method ?? 'GET' });
@@ -34,7 +34,7 @@ function cloudflareFixture(records: Record_[], zones: Array<{ name: string; acco
   };
   return { client, calls };
 }
-const apex = 'gifsundsvall.example';
+const apex = 'club.example';
 const dnsOnlyApex: Record_[] = [{ id: 'old', name: apex, type: 'A', content: '192.0.2.10', proxied: false }];
 
 beforeEach(async () => {

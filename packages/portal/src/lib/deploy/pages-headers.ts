@@ -118,7 +118,8 @@ const IMMUTABLE_CACHE = 'public, max-age=31536000, immutable';
 /**
  * Hosts whose zone has Typeroll's verified Configuration Rule (`response_body_buffering: "none"`), so Cloudflare
  * cannot change their response bodies and `no-transform` may be dropped there to allow gzip/Brotli. Only the
- * publication's own website host qualifies: never a pages.dev address or a previous website host.
+ * publication's own website host qualifies: never a previous website host, and never a pages.dev address, which has
+ * no such rule and is decided by `pages_dev_compression`.
  */
 export function transportCompressionHeaderHosts(value: unknown, websiteHost: string | undefined, previousHosts: string[] = []): string[] {
   if (value === undefined || value === null) return [];
@@ -137,33 +138,50 @@ export interface PublicationHeadersInput {
   website_host?: string;
   previous_website_hosts?: string[];
   transport_compression?: { hosts?: unknown } | null;
+  /**
+   * Text on the Pages project's own addresses (`<project>.pages.dev` and `<version>.<project>.pages.dev`) may be
+   * compressed. Those hosts are in Cloudflare's zone, not in the customer's, so none of the zone features that
+   * `no-transform` keeps out apply there. The publication freezes it only when the project has no Web Analytics,
+   * the one Pages feature that adds a script to the HTML (lib/publishing/transport-compression.ts).
+   */
+  pages_dev_compression?: boolean;
 }
 
+const COMPRESSED_ASSETS = ['_astro', '_assets'];
+/** The policies of a host without no-transform: its pages, then its hashed assets. */
+const compressedHostRules = (origin: string, more = '') => `\n${origin}/*\n${more}  ! Cache-Control\n  Cache-Control: ${MUTABLE_CACHE}\n` +
+  COMPRESSED_ASSETS.map(assets => `\n${origin}/${assets}/*\n  ! Cache-Control\n  Cache-Control: ${IMMUTABLE_CACHE}\n`).join('');
+const binaryRules = (origin: string) => NO_TRANSFORM_EXTENSIONS.flatMap(extension => [extension, extension.toUpperCase()])
+  .map(spelling => `\n${origin}/*.${spelling}\n  Cache-Control: no-transform\n`).join('');
+/** One label each, so the project's own address and its version addresses need a pattern of their own. */
+const PAGES_DEV_ORIGINS = ['https://:project.pages.dev', 'https://:version.:project.pages.dev'];
+
 /**
- * The `_headers` file of a publication. Without `transport_compression` the output is byte-identical to earlier
- * Core releases. With it, rules for each listed host follow every other rule: Pages applies matching rules in file
- * order, and each `! Cache-Control` detaches the policy of earlier rules, so the host `/*` rule replaces the
- * global policy and the host asset rules, after it, replace that again for hashed assets. The host's binary
- * extension rules come last and only append `no-transform`, which Pages joins to the policy before it, so only text
- * responses lose it. A file that would exceed the Pages rule limit keeps `no-transform` on every host instead.
+ * The `_headers` file of a publication. Without `transport_compression` and `pages_dev_compression` the output is
+ * byte-identical to earlier Core releases. With them, rules for each host that may be compressed follow the global
+ * rules: Pages applies matching rules in file order, and each `! Cache-Control` detaches the policy of earlier rules,
+ * so the host `/*` rule replaces the global policy and the host asset rules, after it, replace that again for hashed
+ * assets. The binary extension rules come last and only append `no-transform`, which Pages joins to the policy before
+ * it, so only text responses lose it. One set of them without a host serves every host once pages.dev is compressed
+ * too: a set per host would pass the Pages rule limit.
+ *
+ * A file that would exceed the limit first keeps `no-transform` on pages.dev, then on every host.
  */
 export function publicationPagesHeaders(input: PublicationHeadersInput): string {
-  let headers = withGlobalHeaders(buildPagesHeaders(), input.global);
-  headers += '\nhttps://:project.pages.dev/*\n  X-Robots-Tag: noindex, nofollow\n';
-  headers += '\nhttps://:version.:project.pages.dev/*\n  X-Robots-Tag: noindex, nofollow\n';
-  for (const host of input.previous_website_hosts ?? []) {
-    if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(host) || host === input.website_host) throw new Error('Invalid previous website host');
-    headers += `\nhttps://${host}/*\n  X-Robots-Tag: noindex, nofollow\n`;
-  }
-  let compression = '';
-  for (const host of transportCompressionHeaderHosts(input.transport_compression, input.website_host, input.previous_website_hosts)) {
-    compression += `\nhttps://${host}/*\n  ! Cache-Control\n  Cache-Control: ${MUTABLE_CACHE}\n`;
-    for (const assets of ['_astro', '_assets']) compression += `\nhttps://${host}/${assets}/*\n  ! Cache-Control\n  Cache-Control: ${IMMUTABLE_CACHE}\n`;
-    for (const extension of NO_TRANSFORM_EXTENSIONS) {
-      for (const spelling of [extension, extension.toUpperCase()]) compression += `\nhttps://${host}/*.${spelling}\n  Cache-Control: no-transform\n`;
+  const hosts = transportCompressionHeaderHosts(input.transport_compression, input.website_host, input.previous_website_hosts);
+  const build = (compressedHosts: string[], pagesDev: boolean) => {
+    let headers = withGlobalHeaders(buildPagesHeaders(), input.global);
+    const noindex = '  X-Robots-Tag: noindex, nofollow\n';
+    for (const origin of PAGES_DEV_ORIGINS) headers += pagesDev ? compressedHostRules(origin, noindex) : `\n${origin}/*\n${noindex}`;
+    for (const host of input.previous_website_hosts ?? []) {
+      if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(host) || host === input.website_host) throw new Error('Invalid previous website host');
+      headers += `\nhttps://${host}/*\n${noindex}`;
     }
-  }
-  return pagesHeaderRuleCount(headers + compression) <= PAGES_HEADER_RULE_LIMIT ? headers + compression : headers;
+    for (const host of compressedHosts) headers += compressedHostRules(`https://${host}`) + (pagesDev ? '' : binaryRules(`https://${host}`));
+    return pagesDev ? headers + binaryRules('') : headers;
+  };
+  const candidates = [...(input.pages_dev_compression === true ? [build(hosts, true)] : []), ...(hosts.length ? [build(hosts, false)] : [])];
+  return candidates.find(headers => pagesHeaderRuleCount(headers) <= PAGES_HEADER_RULE_LIMIT) ?? build([], false);
 }
 
 /** The number of rules (path or URL patterns) in a `_headers` file. */

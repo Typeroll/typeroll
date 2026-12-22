@@ -302,6 +302,20 @@
 .block-editor__record-form { max-width: 40rem; margin: 0 auto; }
 .block-editor__record-heading { margin: 0 0 .25rem; font-size: 1.05rem; color: #fafafa; }
 .block-editor__record-note { margin: 0 0 1.25rem; font-size: .85rem; line-height: 1.5; color: #a1a1aa; }
+.block-editor__record-note a { color: #a5b4fc; }
+.record-appearances { margin-top: 1rem; border-top: 1px solid #2a2a30; padding: .85rem 0; font-size: .85rem; line-height: 1.5; color: #a1a1aa; }
+.record-appearances h3 { margin: 0 0 .35rem; font-size: .95rem; color: #fafafa; }
+.record-appearances h4 { margin: .9rem 0 .35rem; font-size: .85rem; color: #d4d4d8; }
+.record-appearances p { margin: 0 0 .5rem; }
+.record-appearances ul { margin: 0 0 .5rem; padding: 0; list-style: none; }
+.record-appearances li { padding: .5rem 0; border-top: 1px solid #232329; }
+.record-appearances li strong { color: #fafafa; font-weight: 600; }
+.record-appearances a { color: #a5b4fc; }
+.record-appearances__link { display: inline-flex; align-items: center; gap: .35rem; font-weight: 600; }
+.record-appearances__address { margin-inline-start: .5rem; }
+.record-appearances__note, .record-appearances__examples { display: block; }
+.record-appearances__retry { border: 0; background: none; padding: 0; color: #a5b4fc; font: inherit; text-decoration: underline; cursor: pointer; }
+@media (pointer: coarse) { .record-appearances__link, .record-appearances__retry { min-height: 44px; } }
 @media (max-width: 599px) {
   .block-editor--record .block-editor__save { display: inline-flex; }
 }

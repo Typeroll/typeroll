@@ -217,6 +217,16 @@ test('publishes explicit text colours on theme colours and drops invalid ones', 
   assert.equal(colors.on_primary, undefined);
 });
 
+test("publishes the site's own palette colours that styles and blocks use by name, and drops invalid ones", () => {
+  const value = input();
+  Object.assign(value.settings.colors, { overprint_blue: '#000088', tint: 'color-mix(in srgb, #000088 20%, white)', broken: 'red;}</style>', alias: 'primary', bg: '#ffffff', 'Not-A-Name': '#123456' });
+  value.settings.render_version = 39;
+  value.settings.styles = [{ id: 'eyebrow', name: 'Eyebrow', targets: ['text'], base: { color: 'overprint_blue' } }];
+  const { settings } = projectStaticPublication(value, identity);
+  assert.equal(settings.styles[0].base.color, 'overprint_blue');
+  assert.deepEqual(settings.colors, { primary: '#112233', overprint_blue: '#000088', tint: 'color-mix(in srgb, #000088 20%, white)' });
+});
+
 // Every SiteSettings field, read from the type itself, and whether a
 // publication carries it. A new setting fails here until someone decides:
 // add it to FULL_SETTINGS (and to the projection), or list it as unpublished
@@ -234,7 +244,7 @@ const FULL_SETTINGS = {
   responsive_breakpoints: { tablet: 600, laptop: 1000, desktop: 1300, wide: 1600 },
   trailing_slash: 'never', iframe_allowed_hosts: ['www.youtube.com'],
   taxonomies: [{ id: 'topics', label: 'Topics', archive_path: '/topics/{term}/', terms: [{ id: 'sport', label: 'Sport', slug: 'sport' }] }],
-  colors: { primary: '#111111', secondary: '#222222', accent: '#333333', background: '#ffffff', surface: '#eeeeee', surface_hover:'#dddddd', text: '#000000', text_light: '#555555', on_primary: '#ffffff', on_secondary: '#fff', on_accent: '#111827' },
+  colors: { primary: '#111111', secondary: '#222222', accent: '#333333', background: '#ffffff', surface: '#eeeeee', surface_hover:'#dddddd', text: '#000000', text_light: '#555555', on_primary: '#ffffff', on_secondary: '#fff', on_accent: '#111827', overprint_blue: '#000088' },
   typography: {ratio_mobile:1.2,ratio_desktop:1.25,rhythm:1.1,line_length:70},
   design_scales: { type_size:{xl:'1.5rem'}, space:{md:'1rem'}, leading:{normal:'1.5'} },
   fonts: { heading: 'Inter', body: 'Inter', mono:'Roboto Mono', display: 'Fraunces', accent: 'proxima-nova', size_base: 17, smoothing: 'antialiased', heading_wrap: 'wrap', delivery: 'google',
@@ -340,7 +350,7 @@ test('generated projects contain real renderer source, no Firebase dependency an
   assert.ok(manifest.files['scripts/source/search-index.ts']);
   // Shared stylesheets (render version 37) are written by the frozen postprocess from frozen shared code.
   assert.ok(manifest.files['packages/shared/src/shared-stylesheets.ts']);
-  assert.match(await fs.readFile(path.join(destination, 'scripts/postprocess.ts'), 'utf8'), /await writeSharedStylesheets\(dist\)/);
+  assert.match(await fs.readFile(path.join(destination, 'scripts/postprocess.ts'), 'utf8'), /await writeSharedStylesheets\(dist, publication\.settings\.render_version\)/);
   assert.ok(manifest.files['publication.json']);
   assert.equal(sealed.files, Object.keys(manifest.files).length);
   await assert.rejects(createStaticPublicationProject(projectStaticPublication(input(), identity), destination), { code: 'EEXIST' });
@@ -358,6 +368,7 @@ test('generated renderer builds with no HOME and an unusable package-manager shi
   publication.reference_mapping = { format: 1, media: [], website_origins: ['https://before.example'] };
   publication.previous_website_hosts = ['old.sites.example.com'];
   publication.transport_compression = { hosts: ['example.invalid'], zone_id: 'zone', rule_ref: 'typeroll_compression_0123456789abcdef' };
+  publication.pages_dev_compression = true;
   await createStaticPublicationProject(publication, destination);
   // Reuse the test environment's installed dependencies without a network install.
   await fs.symlink(fileURLToPath(new URL('../node_modules', import.meta.url)), path.join(destination, 'node_modules'), 'dir');
@@ -396,12 +407,14 @@ test('generated renderer builds with no HOME and an unusable package-manager shi
   const headers = await fs.readFile(path.join(destination, 'dist/_headers'), 'utf8');
   assert.ok(headers.includes('https://old.sites.example.com/*\n  X-Robots-Tag: noindex, nofollow'));
   assert.ok(!headers.includes('https://example.invalid/*\n  X-Robots-Tag: noindex, nofollow'));
-  // The verified website host drops no-transform after every other rule; pages.dev and previous hosts keep it.
+  // The verified website host and the project's own pages.dev addresses drop no-transform; previous hosts keep it.
   const compressed = headers.indexOf('\nhttps://example.invalid/*\n  ! Cache-Control\n  Cache-Control: public, no-cache, max-age=0, must-revalidate\n');
   assert.ok(compressed > headers.indexOf('https://old.sites.example.com/*'));
   assert.ok(headers.indexOf('\nhttps://example.invalid/_astro/*\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable\n') > compressed);
   assert.ok(headers.indexOf('\nhttps://example.invalid/_assets/*\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable\n') > compressed);
-  assert.ok(headers.slice(0, compressed).split('\n').filter(line => line.includes('Cache-Control:')).every(line => line.includes('no-transform')));
+  for (const origin of ['https://:project.pages.dev', 'https://:version.:project.pages.dev']) assert.ok(headers.includes(`\n${origin}/*\n  X-Robots-Tag: noindex, nofollow\n  ! Cache-Control\n  Cache-Control: public, no-cache, max-age=0, must-revalidate\n`));
+  assert.ok(headers.slice(0, compressed).split('\n\n').filter(rule => !rule.trimStart().startsWith('https://:')).join('\n').split('\n').filter(line => line.includes('Cache-Control:')).every(line => line.includes('no-transform')));
+  assert.match(headers.slice(compressed), /\n\/\*\.jpg\n  Cache-Control: no-transform\n/);
   assert.ok(!result.stderr.includes('Package-manager shim must not run'));
 });
 
@@ -896,6 +909,18 @@ test('render version 37 publishes shared platform CSS as content-hashed styleshe
   assert.equal(second.report.rendered, 0, JSON.stringify(second.report));
   assert.ok(second.report.reused >= 2);
   assert.deepEqual(await check(), files);
+
+  // Render version 40 publishes the same three files, minified and in the same layer order.
+  const minified = await publicationBuildHarness(site(40)); t.after(minified.cleanup);
+  await minified.run(true);
+  const fast = await fs.readFile(path.join(minified.destination, 'dist/index.html'), 'utf8');
+  assert.deepEqual(sheets(fast).map(sheet => sheet.name), ['platform', 'blocks', 'site-styles']);
+  const size = async (root, html) => (await Promise.all(sheets(html).map(async sheet => (await fs.stat(path.join(root, sheet.href.slice(1)))).size))).reduce((sum, bytes) => sum + bytes, 0);
+  const plain = await fs.readFile(path.join(dist, 'index.html'), 'utf8');
+  assert.ok(await size(path.join(minified.destination, 'dist'), fast) < 0.9 * await size(dist, plain));
+  const small = await fs.readFile(path.join(minified.destination, 'dist', sheets(fast)[0].href.slice(1)), 'utf8');
+  assert.ok(small.startsWith('@layer typeroll.') && small.indexOf('@layer typeroll.base') < small.indexOf('@layer typeroll.tokens'));
+  assert.equal(JSON.parse(await fs.readFile(path.join(minified.destination, '.publication-work/seo-report.json'), 'utf8')).passed, true);
 
   // Render version 36 is unchanged: platform CSS inline, no shared files.
   const older = await publicationBuildHarness(site(36)); t.after(older.cleanup);

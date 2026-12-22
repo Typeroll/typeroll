@@ -26,32 +26,12 @@ larger changes such as a redesign or a migration.
 - **API:** `GET /api/v1/sites/{siteId}/readiness`, with any key that can read
   the site. Add `?version=<id>` to check a branch.
 
-The response looks like this:
-
-```json
-{
-  "site_id": "acme",
-  "checked_at": "2026-11-01T10:00:00.000Z",
-  "summary": { "ok": 14, "suggestions": 4, "warnings": 2 },
-  "items": [
-    {
-      "id": "share_image",
-      "status": "suggestion",
-      "message": "No default share image. Pages without their own image fall back to the logo when shared.",
-      "fix": "Optional: upload or choose a 1200 × 630 px image, or create one with tr-imagegen, and set it as default_og_image.",
-      "guide": "https://typeroll.com/docs/guides/launch-checklist/#share-image"
-    }
-  ]
-}
-```
-
-`details` lists up to 20 affected pages or values when an item has them, and
-`links` the portal address to fix each one, when it has one. The
-[tool reference](../../tools/deploy/#read_site_readiness) summarizes what each
-item checks.
+The [tool reference](../../tools/deploy/#read_site_readiness) shows the response
+and summarizes what each item checks.
 
 The report reads the saved content and settings of the selected version, not
-the live website. Unsaved working copies are not included. Confirm items that
+the live website, except what the last publication
+[measured there](#ready-to-deliver). Unsaved working copies are not included. Confirm items that
 depend on services outside Typeroll, such as Search Console, in those
 services.
 
@@ -70,6 +50,12 @@ Checking a whole site sends many requests. On your own computer, run page
 checks, URL parity and screenshot runs slowly: home ISPs, routers and DNS
 resolvers can throttle or block rapid requests from one machine. The workspace
 starter's scripts pace themselves; prefer a cloud session for full-site checks.
+
+## Before you switch the domain
+
+Save the site's own domain and its own media host in the same step, for example
+`www.example.com` and `media.example.com`, so image addresses never change
+afterwards. See [how](../../publishing/domains/#give-each-site-its-own-media-host).
 
 ## Share image
 
@@ -372,14 +358,38 @@ data that does not match what the page shows. The
 
 ## Compressed pages
 
-Reads the last publication of the main version. Pages are sent compressed when
-Typeroll's Cloudflare rule covers the website host, or the temporary address
-before the site has one. Right after publishing, Typeroll reads the home page
-once to confirm it. **Warning** when pages go out uncompressed; **Suggestion**
+Reads the last publication of the main version. Pages are sent compressed on a
+`pages.dev` address, and on your own domain when Typeroll's Cloudflare rule
+covers it ([details](../../publishing/cloudflare/#compressed-html-on-the-website-host)).
+**Warning** when pages go out uncompressed; **Suggestion**
 while the host is not live yet.
 
 **Fix:** follow the item's fix, usually **Approve update** on the Cloudflare
 connection, then publish again.
+
+## Page weight
+
+How much HTML a visitor downloads for the home page and the heaviest other page,
+measured by the last publication. **Warning** above 100 kB.
+
+**Fix:** send pages compressed first. Then move large inline SVG or `data:`
+images to files and shorten long lists with pagination.
+
+## Embeds
+
+Whether each embedded address answered the last publication and lets your
+website show it.
+
+**Fix:** allow the host under **Site settings › Advanced**, ask the sender to
+allow your website, or replace the embed. Then publish again.
+
+## Ready to deliver
+
+The report says **Not ready to deliver** when compressed pages, page weight or
+embeds failed on the published site. This never stops a publication. Loading
+time on a phone, picture sizes and Safari need a browser: run
+`scripts/typeroll/check_delivery.cjs` from the
+[agent workspace](../../getting-started/agent-workspace/) on the published address.
 
 ## Check it
 

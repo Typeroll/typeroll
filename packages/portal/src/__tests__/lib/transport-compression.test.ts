@@ -7,7 +7,7 @@ import { getStore } from '../../lib/datastore';
 import { connectionPath, sealCredentials } from '../../lib/publishing/connections';
 import { ProviderError } from '../../lib/publishing/providers.mjs';
 import {
-  TRANSPORT_RULE_DESCRIPTION, ensureTransportCompressionRule, journaledTransportProvider, legacyTransportRuleRef, prepareTransportCompression, observeTransportCompression, withCompressionObservation, recheckTransportCompression, compressionTargets, observePublicationCompression,
+  TRANSPORT_RULE_DESCRIPTION, ensureTransportCompressionRule, journaledTransportProvider, legacyTransportRuleRef, pagesDevCompression, prepareTransportCompression, transferredBytes, observeTransportCompression, withCompressionObservation, recheckTransportCompression, compressionTargets, observePublicationCompression,
   transportCompressionHosts, transportRuleExpression, transportRuleRef,
 } from '../../lib/publishing/transport-compression';
 import { ConnectionError } from '../../lib/publishing/connections';
@@ -416,16 +416,44 @@ describe('prepareTransportCompression', () => {
   it.each([
     [{ versionId: 'draft' }, 'version_address'],
     [{ host: 'site.sites.example.net' }, 'domain_not_active'],
-    [{ host: 'site.pages.dev', activeHost: 'site.pages.dev' }, 'fallback_host'],
     [{ preparingDomain: true, dnsMode: 'external' as const }, 'domain_not_active'],
     [{ activeHost: 'old.example.com' }, 'domain_not_active'],
     [{ dnsMode: 'external' as const }, 'external_dns'],
     [{ dryRun: true }, 'dry_run'],
+    [{ host: 'site.pages.dev', activeHost: 'site.pages.dev', dryRun: true }, 'dry_run'],
   ])('does not apply to %j', async (change, code) => {
     await connect(`${BASE} config-settings.read config-settings.write`);
     const result = await prepareTransportCompression({ ...ctx, ...change });
     expect(result).toMatchObject({ frozen: null, report: { state: 'not_applicable', code } });
     expect(dns.provider).not.toHaveBeenCalled();
+  });
+});
+
+describe('pages.dev addresses', () => {
+  const ctx = { orgId: 'org', siteId: 'site', groupId: 'default', versionId: 'main', host: 'site.pages.dev', fallbackHost: 'site.pages.dev', activeHost: null,
+    preparingDomain: false, dnsMode: 'automatic' as const, dryRun: false, jobPath: 'job' };
+
+  it('are compressed without a rule or permission, on the main website and on a Version', async () => {
+    dns.provider.mockReset();
+    for (const change of [{}, { versionId: 'spring', host: 'version-spring.site.pages.dev' }]) {
+      expect(await prepareTransportCompression({ ...ctx, ...change, pagesDev: 'compressed' })).toMatchObject({ frozen: null, report: { state: 'enabled', code: 'pages_dev', hosts: [change.host ?? ctx.host] } });
+    }
+    expect(dns.provider).not.toHaveBeenCalled();
+  });
+
+  it('keep no-transform, and say why, when the project adds a script or cannot be read', async () => {
+    expect((await prepareTransportCompression({ ...ctx, pagesDev: 'web_analytics' })).report).toMatchObject({ state: 'unavailable', code: 'pages_web_analytics', next_step: expect.stringContaining('Turn off Web Analytics') });
+    expect((await prepareTransportCompression({ ...ctx, pagesDev: 'project_unreadable' })).report).toMatchObject({ state: 'unavailable', code: 'pages_project_unreadable' });
+    expect((await prepareTransportCompression(ctx)).report.state).toBe('unavailable');
+  });
+
+  it('are decided from the project once, and never throw', async () => {
+    const read = (answer: () => unknown) => pagesDevCompression(async () => async () => answer(), 'account', 'site');
+    expect(await read(() => null)).toBe('compressed');
+    expect(await read(() => ({ build_config: { web_analytics_tag: '' } }))).toBe('compressed');
+    expect(await read(() => ({ build_config: { web_analytics_tag: 'tag' } }))).toBe('web_analytics');
+    expect(await read(() => { throw new Error('down'); })).toBe('project_unreadable');
+    expect(await pagesDevCompression(async () => { throw new Error('no connection'); }, 'account', 'site')).toBe('project_unreadable');
   });
 });
 
@@ -535,6 +563,27 @@ describe('observeTransportCompression', () => {
     // Observations recorded before no_transform existed prove nothing either.
     const recorded = { checked_at: report.checked_at, url: 'https://www.example.com/', content_encoding: null, answered: true };
     expect(withCompressionObservation(report, recorded).message).toBe(report.message);
+  });
+
+  it('measures what a visitor downloads: all of it with no-transform, else its gzip size', async () => {
+    const body = `<html>${'<p>repeated text</p>'.repeat(5000)}</html>`;
+    const read = (headers: Record<string, string>, status = 200) => observeTransportCompression('www.example.com', { fetchImpl: vi.fn(async () => new Response(body, { status, headers })) as unknown as typeof fetch, validate });
+    const plain = await read({ 'cache-control': 'max-age=0, no-transform' }), compressed = await read({ 'cache-control': 'max-age=0' });
+    expect(plain.body_bytes).toBe(body.length);
+    expect(plain.gzip_bytes).toBeLessThan(body.length / 20);
+    expect(transferredBytes(plain)).toBe(body.length);
+    expect(transferredBytes(compressed)).toBe(compressed.gzip_bytes);
+    // An error page, an address that did not answer and an older observation measure nothing.
+    expect(transferredBytes(await read({}, 503))).toBeNull();
+    expect(transferredBytes({ answered: true, no_transform: false })).toBeNull();
+    expect(transferredBytes(undefined)).toBeNull();
+  });
+
+  it('keeps what the headers said when the body breaks off', async () => {
+    const broken = new ReadableStream({ pull(controller) { controller.enqueue(new Uint8Array(10)); controller.error(new Error('cut off')); } });
+    const observed = await observeTransportCompression('www.example.com', { fetchImpl: vi.fn(async () => new Response(broken, { headers: { 'cache-control': 'no-transform' } })) as unknown as typeof fetch, validate });
+    expect(observed).toMatchObject({ answered: true, no_transform: true });
+    expect(observed).not.toHaveProperty('body_bytes');
   });
 
   it('picks the heaviest other page and one own stylesheet, else script, from the build output', () => {

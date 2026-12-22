@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import SiteReadiness from '../../components/SiteReadiness';
+import SiteReadiness, { deliveryText } from '../../components/SiteReadiness';
 import { readinessAction, withoutSettingKeys } from '../../components/readiness-actions';
 import { buildSiteReadiness, READINESS_ITEM_IDS } from '../../lib/site-readiness';
 import { defaultSiteSettings } from '@typeroll/shared';
@@ -72,4 +72,14 @@ it('server-renders CSS that hydrates unchanged, so the Overview island is not th
   const css = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(match => match[1]).join('');
   expect(css.length).toBeGreaterThan(0);
   expect(css).not.toMatch(/&(gt|lt|amp|quot|#x27);/);
+});
+
+it('says whether the published site is ready to deliver, and what it cannot measure, without agent paths', () => {
+  for (const status of ['passed', 'failed', 'not_measured'] as const) {
+    const { heading, text } = deliveryText({ status, address: null });
+    expect(heading).not.toBe('Ready');
+    expect(text).toContain('Loading time on a phone, picture sizes and Safari are not measured here.');
+    expect(text).not.toMatch(/\.cjs|LCP|WebKit/);
+  }
+  expect(deliveryText({ status: 'failed', address: null })).toMatchObject({ heading: 'Not ready to deliver', text: expect.stringContaining('You can still publish.') });
 });

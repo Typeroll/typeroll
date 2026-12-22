@@ -91,7 +91,7 @@ import { measurePublicationStep, withPublicationCoordinatorTiming } from './coor
 import { SITE_PREVIEW_TARGET, previewTargetId, publicationAddressLabel, pruneReplacedSitePreviews } from './site-preview';
 import { freezeShareMediaFallback } from './share-media-plan';
 import { checkPublicationEmbeds } from './embed-checks';
-import { observePublicationCompression, prepareTransportCompression, publicationCompressionTargets, recheckTransportCompression, switchedHostCompression, withCompressionObservation, type TransportCompressionReport } from './transport-compression';
+import { compressionPermissionWarning, pagesDevCompression, observePublicationCompression, prepareTransportCompression, publicationCompressionTargets, recheckTransportCompression, switchedHostCompression, withCompressionObservation, type TransportCompressionReport } from './transport-compression';
 
 interface GitPublication extends CustomerVerification, PublicationFormProtection {
   bulk_redirects?: BulkPlanReference;
@@ -755,17 +755,25 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       // A domain preparation with automatic DNS verifies the rule for its future host now, so the switched publication
       // drops no-transform; otherwise it keeps no-transform until the host is live. The clone of the prior snapshot drops it.
       delete frozen.transport_compression;
+      delete frozen.pages_dev_compression;
+      // The project's own pages.dev and version addresses are decided apart from the website host: no zone rule applies there.
+      const pagesProject = site?.publishing_migration?.project ?? (site?.hosting_project?.hosting_group_id === group.id ? site.hosting_project.project : generated.pages_project!);
+      const pagesDev = args.dryRun ? undefined : await measurePublicationStep('compression_prepare', () =>
+        pagesDevCompression(() => cloudflareClient(args.orgId, fetch, undefined, group.id), cfConnection.cloudflare!.account_id, pagesProject));
+      if (pagesDev === 'compressed') frozen.pages_dev_compression = true;
       const compression = await measurePublicationStep('compression_prepare', () => prepareTransportCompression({
         orgId: args.orgId, siteId: args.siteId, groupId: group.id, versionId: args.versionId, host, fallbackHost,
         activeHost: activePublicationDomains(savedDomains, site?.publishing_migration?.website_host).desired.website_host ?? null,
         preparingDomain: preparingDomain || job.publication_intent === 'domain_prepare', dnsMode: domains.dns_mode,
         previousHosts: Array.isArray(prior?.transport_compression?.hosts) ? prior.transport_compression.hosts : null,
-        dryRun: args.dryRun === true, jobPath, beforeWrite: assertLease,
+        dryRun: args.dryRun === true, pagesDev, jobPath, beforeWrite: assertLease,
       }));
       if (compression.frozen) frozen.transport_compression = compression.frozen;
       // A report is part of this publication: only its lease holder records it.
+      const permissionWarning = compressionPermissionWarning(compression.report);
+      if (permissionWarning) warnings.push(permissionWarning);
       await assertLease();
-      await store.updateDoc(jobPath, { transport_compression: compression.report });
+      await store.updateDoc(jobPath, { transport_compression: { ...compression.report, ...(pagesDev ? { pages_dev: pagesDev } : {}) }, ...(permissionWarning ? { warnings } : {}) });
       const selectedProvider = await measurePublicationStep('engine_prepare', () => selectedBuildProvider(args.orgId));
       const engine = await measurePublicationStep('engine_prepare', () => readEngineConfiguration(args.orgId, selectedProvider));
       const usable = engine?.status === 'ready' || (!!engine?.previous && (engine.status === 'preparing' || engine.status === 'qualifying'));
@@ -819,7 +827,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       }
       // Any Worker release may run the next step; store the renderer it will need first.
       await measurePublicationStep('renderer_freeze', () => freezePublicationRenderer(frozen.core_commit));
-      publication = { hosting_group_id: group.id, hosting_group_revision: group.revision, owner: identity.owner, repo: site?.git_repository ?? generated.pages_project!, project: site?.publishing_migration?.project ?? (site?.hosting_project?.hosting_group_id === group.id ? site.hosting_project.project : generated.pages_project!), account_id: cfConnection.cloudflare!.account_id,
+      publication = { hosting_group_id: group.id, hosting_group_revision: group.revision, owner: identity.owner, repo: site?.git_repository ?? generated.pages_project!, project: pagesProject, account_id: cfConnection.cloudflare!.account_id,
         branch: frozen.git_branch, publication_id: frozen.publication_id, content_cutoff: contentCutoff,
         domain_revision: domainPublicationRevision(domains), destination: {hosts: domains.desired, dns_mode: domains.dns_mode},
         ...(job.source_publication ? {source_publication_id: job.source_publication.publication_id} : {}), website_host: host, snapshot_job_id: args.jobId, ...(redirectHosts.length ? { redirect_hosts: redirectHosts } : {}),
@@ -1451,17 +1459,18 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
           orgId: args.orgId, siteId: args.siteId, groupId: group.id, versionId: args.versionId, host: publication!.website_host, fallbackHost: fallback,
           activeHost: publication!.website_host, preparingDomain: false, dnsMode: domains.dns_mode, previousHosts: null, dryRun: args.dryRun === true, jobPath, beforeWrite: assertLease }));
         await assertLease();
-        await store.updateDoc(jobPath, { transport_compression: switchedHostCompression(compression.report, frozen.transport_compression?.hosts, publication.website_host) });
+        await store.updateDoc(jobPath, { transport_compression: { ...switchedHostCompression(compression.report, frozen.transport_compression?.hosts, publication.website_host),
+          ...(switchedCompression?.pages_dev ? { pages_dev: switchedCompression.pages_dev } : {}) } });
       } catch (error) {
         if (leaseLost || (error instanceof ConnectionError && error.code === 'publication_lease_lost')) throw error;
         logSkipped('customer-runner/executePublicationAttempt/switchedHostCompression', error);
       }
     }
-    // With a verified rule, one read of the live home page, the heaviest other page and one own stylesheet or script
-    // (picked from this build's file list) confirms they are sent compressed; it never fails the publication.
-    // Once per publication, never repeated. Any other report already says the HTML keeps no-transform and is uncompressed.
+    // One read of the live home page, the heaviest other page and one own stylesheet or script (picked from this build's
+    // file list) records whether they are sent compressed and how large they are; it never fails the publication.
+    // Once per publication, never repeated. The readiness report reads what was recorded instead of measuring again.
     const compressionReport = (await store.getDoc<GitJob>(jobPath))?.transport_compression as TransportCompressionReport | null | undefined;
-    if (args.versionId === 'main' && compressionReport?.state === 'enabled' && !compressionReport.observed) {
+    if (args.versionId === 'main' && compressionReport && compressionReport.code !== 'domain_not_active' && !compressionReport.observed) {
       const observation = await measurePublicationStep('compression_prepare', async () =>
         observePublicationCompression(publication!.website_host, await publicationCompressionTargets(args.orgId, publication!.static_checks_key)));
       await assertLease();

@@ -448,6 +448,14 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'In a grid or list of plain Post cards with images, a thin line between the cards on a phone shows which text an image belongs to. The cards stand at least 2rem apart there, or as far apart as a Gap (px) says, with the line in the middle. Cards with a panel, border, shadow or card style, lists without images and wider screens are unchanged. Set mobile_dividers to none on the list to leave the line out.',
     ],
   },
+  {
+    version: 40, core_version: '0.3.156', title: 'Minified shared stylesheets and padding that follows a card',
+    changes: [
+      'The shared stylesheet files are minified, so they are smaller to download. They are still shared by all pages, and how a page looks is unchanged by that.',
+      'A call to action shown as a card or in a narrow box, such as a grid cell or a column, uses the shared card padding (--card-padding) by its own width. From about 28rem its padding grows, and from about 50rem it has the roomy padding of a wide band as before. A call to action placed directly in the page, or in a section without side padding, is a band at every width and is unchanged.',
+      'A container\'s padding steps follow its own width also when it is narrower than the box it sits in: limited by its width setting or maximum width, or beside other containers in a row that keeps on one line. Padding in pixels and style settings still win.',
+    ],
+  },
 ];
 
 /** Render version from which stacked plain post cards with images have a line between them on a phone (BLOCK_TYPE_DEFAULTS_V39 in block-defaults.ts). */
@@ -831,6 +839,16 @@ export const WHOLE_CARD_ACTION_RENDER_VERSION = 22;
 
 /** Render version from which the featured image reads `<image field>_alt` by default. */
 export const FEATURED_IMAGE_ALT_RENDER_VERSION = 21;
+
+/**
+ * Render version from which a call to action in a card or narrow box has the
+ * shared card padding, and a container's padding steps read its own width when
+ * it is narrower than the box it sits in (BLOCK_TYPE_DEFAULTS_V40 in block-defaults.ts).
+ */
+export const CARD_WIDTH_PADDING_RENDER_VERSION = 40;
+
+/** Render version from which the shared stylesheet files are minified (shared-stylesheets.ts). */
+export const MINIFIED_STYLESHEETS_RENDER_VERSION = 40;
 
 export const LATEST_RENDER_VERSION = RENDER_VERSIONS[RENDER_VERSIONS.length - 1].version;
 

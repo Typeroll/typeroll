@@ -36,6 +36,9 @@ import {
   unknownItemFields,
   unknownRouteOverrideFields,
   invalidSelectValues,
+  navigationHeadingFontWarnings,
+  smallNavigationHeadingFont,
+  smallNavigationHeadingFonts,
   isConsentGatedEmbed,
   type Block,
   type BlockTreeWarning,
@@ -44,9 +47,11 @@ import {
   type PartStyleIssue,
   type SiteColors,
   type SiteStyle,
+  type SmallNavigationHeadingFont,
   type UnknownFieldIssue,
 } from '@typeroll/shared';
 import { findBlock } from './block-mutations';
+import { listSiteFonts } from './fonts/font-library';
 import { vstore } from './version-store';
 
 type Ctx = { orgId: string; siteId: string; versionId: string };
@@ -112,8 +117,26 @@ export async function singleBlockWriteWarnings(
       const version = await siteRenderVersion(ctx);
       if (version !== null) warnings.push(...siteLogoBlockWarnings(after, version, blockId));
     }
+    // Menu links in a narrow or heavy heading font at a small size; only when this write chose the font or size.
+    if (data && (Object.hasOwn(data, 'font') || Object.hasOwn(data, 'font_size_px'))) {
+      const small = smallNavigationHeadingFont(after, blockId);
+      if (small) warnings.push(...await headingFontWarnings(ctx, [small]));
+    }
   }
   return warnings;
+}
+
+/** navigation_heading_font_small for the menu links found. The fonts are read only when there are any. */
+async function headingFontWarnings(ctx: Ctx, found: SmallNavigationHeadingFont[]): Promise<BlockTreeWarning[]> {
+  if (!found.length) return [];
+  try {
+    const [settings, library] = await Promise.all([vstore.settings(ctx.orgId, ctx.siteId, ctx.versionId), listSiteFonts(ctx.orgId, ctx.siteId)]);
+    return navigationHeadingFontWarnings(found, settings?.fonts?.heading ?? defaultSiteSettings.fonts.heading, library);
+  } catch (error) {
+    logSkipped('block-write-warnings/headingFontWarnings', error);
+    // Unknown fonts: no warning rather than a false one.
+    return [];
+  }
 }
 
 /** The site's render version, or null when the settings cannot be read. */
@@ -271,6 +294,7 @@ export async function treeWriteWarnings(
   if (site.iframeHosts !== null) warnings.push(...embedIframeTreeWarnings(blocks, site.iframeHosts));
   // A Site logo's image and text mode renders as the Image mode below render version 37.
   warnings.push(...siteLogoTreeWarnings(blocks, site.renderVersion));
+  warnings.push(...await headingFontWarnings(ctx, smallNavigationHeadingFonts(blocks)));
   return warnings;
 }
 

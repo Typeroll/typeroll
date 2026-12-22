@@ -20,6 +20,7 @@ interface Item {
 interface Report {
   checked_at: string;
   summary: { ok: number; suggestions: number; warnings: number };
+  delivery?: { status: 'passed' | 'failed' | 'not_measured'; address: string | null };
   items: Item[];
 }
 
@@ -29,6 +30,14 @@ const COLOR: Record<Item['status'], string> = {
   ok: 'var(--color-success)',
 };
 const LABEL: Record<Item['status'], string> = { warning: 'Warning', suggestion: 'Suggestion', ok: 'OK' };
+
+/** Whether the published site may be called ready, in an editor's words. The browser part is never claimed. */
+export function deliveryText(delivery: NonNullable<Report['delivery']>): { heading: string; text: string } {
+  const browser = 'Loading time on a phone, picture sizes and Safari are not measured here. Whoever builds the site checks them with check_delivery in the site’s workspace, on the published address.';
+  if (delivery.status === 'failed') return { heading: 'Not ready to deliver', text: `The published site has faults that visitors notice; they are listed below. You can still publish. ${browser}` };
+  if (delivery.status === 'not_measured') return { heading: 'Not measured yet', text: `Publish the site to measure compression, page weight and embeds. ${browser}` };
+  return { heading: 'Measured and passed', text: `Compression, page weight and embeds are fine on the published site. ${browser}` };
+}
 
 export default function SiteReadiness({ siteId }: { siteId: string }) {
   const [report, setReport] = useState<Report | null>(null);
@@ -69,6 +78,12 @@ export default function SiteReadiness({ siteId }: { siteId: string }) {
         </button>
       </div>
       {error && <p className="text-sm" role="alert" style={{ color: 'var(--color-danger)', marginBottom: 0 }}>{error}</p>}
+      {report?.delivery && (() => {
+        const { heading, text } = deliveryText(report.delivery);
+        return <p className="text-sm site-readiness__delivery" data-delivery={report.delivery.status}>
+          <strong style={{ color: COLOR[report.delivery.status === 'passed' ? 'ok' : report.delivery.status === 'failed' ? 'warning' : 'suggestion'] }}>{heading}</strong>{' '}{text}
+        </p>;
+      })()}
       {report && (
         <ul style={{ listStyle: 'none', padding: 0, margin: '1rem 0 0' }}>
           {[...open, ...(showOk ? passed : [])].map(item => {
@@ -108,6 +123,7 @@ export default function SiteReadiness({ siteId }: { siteId: string }) {
       )}
       {/* No ">", "&", quotes or "<" in this CSS: the server escapes them in a style's text and hydration would then mismatch. */}
       <style>{`
+        .site-readiness__delivery { margin: 1rem 0 0; overflow-wrap: anywhere; }
         .site-readiness__item { padding: 0.6rem 0; border-top: 1px solid var(--color-border); }
         .site-readiness__action { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.75rem; margin-top: 0.25rem; }
         .site-readiness__action-text { flex: 1 1 18rem; min-width: 0; overflow-wrap: anywhere; }

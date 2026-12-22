@@ -31,7 +31,7 @@ import type {
   SiteSettings,
   SiteVersion,
 } from '@typeroll/shared';
-import { getStore } from './datastore';
+import { getDocuments, getStore } from './datastore';
 import type { ListOptions } from './store/sql-engine';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -265,6 +265,21 @@ export const vstore = {
   /** Every page without its body (PAGE_BODY_FIELDS): for lists, counts and addresses. The body is most of what `pages` reads. */
   pageSummaries: (orgId: string, siteId: string, versionId: string) =>
     listChain<PageSummary>(orgId, siteId, versionId, 'pages', v => paths.pages(orgId, siteId, v), { omit: PAGE_BODY_FIELDS }),
+  /** The named pages with their bodies, in the order given; missing and deleted ones are left out. For a bounded number of pages. */
+  pagesById: async (orgId: string, siteId: string, versionId: string, ids: readonly string[]): Promise<Page[]> => {
+    const found = new Map<string, Page>();
+    const hidden = new Set<string>();
+    for (const v of await versionChain(orgId, siteId, versionId)) {
+      const open = [...new Set(ids)].filter(id => !found.has(id) && !hidden.has(id));
+      if (!open.length) break;
+      // Main has no tombstones: a page deleted there is gone.
+      const tombstones = v === MAIN_VERSION_ID ? [] : await getDocuments<{ id: string }>(open.map(id => tombstonePath(orgId, siteId, v, 'pages', id)));
+      tombstones.forEach((doc, index) => { if (doc) hidden.add(open[index]!); });
+      const wanted = open.filter(id => !hidden.has(id));
+      (await getDocuments<Page>(wanted.map(id => paths.page(orgId, siteId, id, v)))).forEach((doc, index) => { if (doc) found.set(wanted[index]!, { ...doc, id: wanted[index]! }); });
+    }
+    return ids.flatMap(id => found.get(id) ?? []);
+  },
   deletePage: async (orgId: string, siteId: string, versionId: string, pageId: string): Promise<void> => {
     const literal = paths.page(orgId, siteId, pageId, versionId);
     const page = versionId === MAIN_VERSION_ID ? await getStore().getDoc<Page>(literal) : null;

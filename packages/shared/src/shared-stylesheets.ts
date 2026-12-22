@@ -15,8 +15,11 @@
  * restored from the render cache, so the files always exist for every page
  * that links them. A build path that never runs it keeps the marked styles
  * inline, which render identically.
+ *
+ * From render version 40 the files are minified. They stay shared files, so a
+ * visitor who reads several pages downloads them once.
  */
-import { resolveRenderVersion, SHARED_STYLESHEETS_RENDER_VERSION } from './render-version.js';
+import { MINIFIED_STYLESHEETS_RENDER_VERSION, resolveRenderVersion, SHARED_STYLESHEETS_RENDER_VERSION } from './render-version.js';
 
 /** The marker attribute on an inline `<style>` whose CSS is shared by pages. */
 export const SHARED_STYLESHEET_ATTRIBUTE = 'data-tr-shared-css';
@@ -31,6 +34,11 @@ export const SHARED_STYLESHEET_PATH = /^\/_astro\/typeroll-[a-z][a-z0-9-]{0,31}\
 /** Whether pages of this render version link their shared platform CSS instead of inlining it. */
 export function usesSharedStylesheets(renderVersion: number | undefined): boolean {
   return resolveRenderVersion(renderVersion) >= SHARED_STYLESHEETS_RENDER_VERSION;
+}
+
+/** Whether the publication minifies the shared stylesheet files. */
+export function minifiesSharedStylesheets(renderVersion: number | undefined): boolean {
+  return resolveRenderVersion(renderVersion) >= MINIFIED_STYLESHEETS_RENDER_VERSION;
 }
 
 /** The public path of a shared stylesheet with this name and SHA-256 (hex). */
@@ -67,13 +75,14 @@ export interface SharedStylesheet {
  * its content-hashed file, at the same position. Returns the page and the
  * files it links (write each once per build). CSS that would read differently
  * from a file stays inline as a plain `<style>`; an empty one is dropped.
- * `sha256` returns the hex SHA-256 of the CSS as UTF-8.
+ * `sha256` returns the hex SHA-256 of the CSS as UTF-8; `minify` returns the CSS a file gets.
  */
-export function extractSharedStylesheets(html: string, sha256: (css: string) => string): { html: string; stylesheets: SharedStylesheet[] } {
+export function extractSharedStylesheets(html: string, sha256: (css: string) => string, minify: (css: string) => string = css => css): { html: string; stylesheets: SharedStylesheet[] } {
   const stylesheets: SharedStylesheet[] = [];
-  const output = html.replace(MARKED_STYLE, (_element, name: string, css: string) => {
-    if (!css.trim()) return '';
-    if (!isShareableCss(css)) return `<style>${css}</style>`;
+  const output = html.replace(MARKED_STYLE, (_element, name: string, source: string) => {
+    if (!source.trim()) return '';
+    if (!isShareableCss(source)) return `<style>${source}</style>`;
+    const css = minify(source);
     const path = sharedStylesheetPath(name, sha256(css));
     if (!stylesheets.some(sheet => sheet.path === path)) stylesheets.push({ path, css });
     return `<link rel="stylesheet" href="${path}">`;

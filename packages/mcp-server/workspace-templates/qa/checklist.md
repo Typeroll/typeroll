@@ -62,7 +62,9 @@
 Run this before the first production publication, again after it, and after
 major changes. The report covers the whole site; it warns and never blocks.
 
-- [ ] Run `read_site_readiness` on the confirmed Site and Version.
+- [ ] Run `read_site_readiness` on the confirmed Site and Version. Its `delivery`
+  must not be `failed`, and `check_delivery.cjs` must have passed on the
+  published address; the report cannot measure LCP, picture choice or WebKit.
 - [ ] Fix each `warning` and `suggestion` with the tool its `fix` names, or
   record why it stays open as a notebook decision. A missing default share image is a
   suggestion; leave it when the owner chose to skip it.
@@ -100,6 +102,9 @@ indexing have distinct effects but do not require repeated approval if covered.
 - [ ] Fonts on the published address: `/_typeroll/fonts/fonts.css` has `@font-face`
   rules for each chosen family, every font file returns 200, no request goes to
   fonts.googleapis.com/fonts.gstatic.com, and `document.fonts` shows each family loaded.
+- [ ] The site's own domain is saved together with its own media host,
+  `media.<registrable domain>`, or the notebook says why it is not
+  (workflows/new-site.md, "The site's own media host").
 - [ ] Read domain publication intent before deployment; distinguish test-host
   updates, future-host candidates and explicit traffic approval.
 - [ ] Inspect the frozen candidate's noindex/robots output, not only current CMS settings.

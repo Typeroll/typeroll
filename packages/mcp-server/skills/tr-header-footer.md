@@ -20,6 +20,10 @@ blocks need render version 15: read `read_site_settings` → `render.version`
 and raise it with `tr-upgrade-rendering` if it is lower. Below 15, or for a
 one-off link list, use inline `links` instead.
 
+Keep menus in the body font: leave `core/navigation_links` → `font` at its
+default. A narrow or heavy heading font below about 24 px is hard to read, and
+writes warn with `navigation_heading_font_small`.
+
 ## Preconditions
 
 1. Read `get_site_capabilities`, `read_site_settings`, `list_partials`, and
@@ -200,7 +204,7 @@ site name) names the link, so the image gets `alt=""`.
   "type": "template/site_logo",
   "data": {
     "mode": "image_and_text",
-    "text": "GIF Sundsvall",
+    "text": "Northfield FC",
     "text_style_id": "logo-name",
     "height_px": { "mobile": 40, "laptop": 56 },
     "text_position": "end",

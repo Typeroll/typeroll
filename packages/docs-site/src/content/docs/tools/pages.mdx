@@ -533,6 +533,55 @@ offset of the next part; at the end it is `null`. The parts join to the whole
 text. `revision` is a digest of `page` only; a new publication always has a new
 `publication_id`.
 
+## `find_record_appearances`
+
+Where a record without a page of its own is shown, over REST
+`GET /pages/{pageId}/appearances`. The record's form in the portal shows the
+same under **Where it is shown**.
+
+```json
+{
+  "page_id": "home-game",
+  "content_type": "matches",
+  "status": "published",
+  "places": [
+    {
+      "kind": "page",
+      "id": "fixtures",
+      "title": "Fixtures",
+      "via": "list",
+      "state": "shown",
+      "pages_total": 1,
+      "pages": [
+        { "page_id": "fixtures", "address": "/fixtures", "status": "published" }
+      ]
+    }
+  ],
+  "places_total": 1,
+  "referenced_by": [],
+  "referenced_by_total": 0,
+  "complete": true,
+  "pages_checked": 12,
+  "pages_total": 12
+}
+```
+
+- `kind` is `page`, `template`, `header` or `footer`. For the last three,
+  `pages_total` counts the published pages that show it and `pages` names three.
+- `via` is `list`, `related` (the page refers to the record) or `backlinks` (the
+  record refers to the page).
+- `state` is `shown`, or why the list leaves the record out now:
+  `outside_limit`, `other_dates` or `missing_image`.
+- `referenced_by` lists records whose page reference fields name this one, with
+  the field. A reference alone does not mean that the page shows the record.
+
+The answer reads saved content, not unsaved changes. Lists show published
+records only, so for another `status` it says where the record will appear.
+Blocks are read for at most 300 pages, ordinary pages first. On a larger site
+`complete` is `false` and `pages_checked` says how many were read. At most 50
+places and 50 references are listed; the totals count all. A record that has its
+own page answers `409` with `record_has_own_page` and its address.
+
 ## `batch_read_pages`
 
 Reads multiple pages by ID in one call. Returns `{ pages_by_id: { id: page }, not_found: [] }`.

@@ -52,7 +52,7 @@ function representativePublication(pages: number, media: number) {
     aliases: [{ url: `https://www.example.se/media/${i}.gif`, key: `site/${i}.gif` }], sha256: createHash('sha256').update(String(i)).digest('hex'), size_bytes: 1000 + i,
   }));
   return {
-    version_id: 'main', site: { id: 'site', name: 'GIF Sundsvall', domain: 'www.example.se' }, settings: { trailing_slash: 'always', colors: { background: '#fff' } },
+    version_id: 'main', site: { id: 'site', name: 'Northfield FC', domain: 'www.example.se' }, settings: { trailing_slash: 'always', colors: { background: '#fff' } },
     pages: Array.from({ length: pages }, (_, i) => ({ id: `page_${i}`, slug: `sida-${i}`, title: `Sida ${i} 🎉`, status: 'published', fields: { ingress: `Text ${i}`, empty: undefined },
       blocks: [{ type: 'hero', props: { image: entries[i % media]?.cdn_url, heading: 'Välkommen' } }, { type: 'text', props: { html: `<p>Stycke ${i}\u2028</p>` } }] })),
     media: entries, media_manifest: { delivery: 'r2', media_host: 'media.example.se', entries: entries.slice() },
@@ -100,7 +100,7 @@ describe('jsonDigest', () => {
     expect(jsonDigest(stableOf(frozen))).toBe(stringifiedDigest(stableOf(frozen)));
     expect(jsonDigest(stableOf(frozen, { domain_transition_id: 'job_1' }))).toBe(stringifiedDigest(stableOf(frozen, { domain_transition_id: 'job_1' })));
     // Pinned: the identity of this exact publication must never change.
-    const pinned = '735352724080b03b3faf0a289a789905bee31d5607ff64dbb1de6898b41a9d89';
+    const pinned = '0c107e6b76b207b217d46bb60f2f3de3fccd3b4b40ca14c23fa67c6d6fad6525';
     expect(stringifiedDigest(stableOf(representativePublication(3, 2)))).toBe(pinned);
     expect(jsonDigest(stableOf(representativePublication(3, 2)))).toBe(pinned);
   });

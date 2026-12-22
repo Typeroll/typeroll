@@ -1,5 +1,6 @@
 import { footerSpacingError } from '../../packages/shared/src/footer-spacing-validation.mjs';
 import { createHash } from 'node:crypto';
+import { COLOR_TOKENS, ownColorKeyError, validColor } from '../../packages/shared/src/color-validation.mjs';
 import { designScalesError, typographyError } from '../../packages/shared/src/design-scale-validation.mjs';
 import { publicationContentFiles } from '../fixtures/static-publication/content.mjs';
 import fs from 'node:fs/promises';
@@ -355,6 +356,10 @@ export function projectStaticPublication(input, { siteUrl, coreCommit, published
   for (const token of ['on_primary', 'on_secondary', 'on_accent']) {
     const value = input.settings?.colors?.[token];
     if (typeof value === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(value.trim())) settings.colors[token] = value.trim();
+  }
+  // The site's own palette (colors.blush), under the rules it is stored by (ownColorError); the renderer writes it from render version 23.
+  for (const [key, value] of Object.entries(input.settings?.colors ?? {})) {
+    if (!ownColorKeyError(key) && validColor(value) && !COLOR_TOKENS.includes(value)) settings.colors[key] = value;
   }
   settings.fonts = { ...projectStrings(input.settings?.fonts, ['heading', 'body', 'mono', 'display', 'accent']), ...projectNumbers(input.settings?.fonts, ['size_base']) };
   // A rendered setting left out of this projection is stored, previewed and never published.

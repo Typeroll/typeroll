@@ -15,7 +15,7 @@ import {
 const registry = buildCoreBlockRegistry();
 const V36 = SITE_LOGO_IMAGE_AND_TEXT_RENDER_VERSION - 1;
 const V37 = SITE_LOGO_IMAGE_AND_TEXT_RENDER_VERSION;
-const site = { name: 'GIF Sundsvall', logo: '/media/crest.svg' };
+const site = { name: 'Northfield FC', logo: '/media/crest.svg' };
 const logo = (data: Record<string, unknown>, id = 'logo'): Block => ({ id, type: 'template/site_logo', data });
 const html = (block: Block, renderVersion: number, context: Record<string, unknown> = { site }) =>
   renderBlocks([block], { registry, renderVersion, context } as never);
@@ -46,10 +46,10 @@ describe('Site logo image and text mode (render version 37)', () => {
   it('puts the image and the text in one home link, with empty alt text on the image', () => {
     const out = html(lockup(), V37);
     expect(out).toContain('<img src="/media/crest.svg" alt=""');
-    expect(out).toContain('<span class="block-site-logo-text">GIF Sundsvall</span>');
+    expect(out).toContain('<span class="block-site-logo-text">Northfield FC</span>');
     expect(out).toMatch(/^<a data-block="site-logo"[^>]*href="\/"[^>]*data-mode="image_and_text" data-text-position="end"/);
-    expect(linkName(out)).toEqual({ name: 'GIF Sundsvall', links: 1 });
-    expect(out.match(/GIF Sundsvall/g)).toHaveLength(1);
+    expect(linkName(out)).toEqual({ name: 'Northfield FC', links: 1 });
+    expect(out.match(/Northfield FC/g)).toHaveLength(1);
   });
 
   it('uses its own text and image when set', () => {
@@ -65,21 +65,21 @@ describe('Site logo image and text mode (render version 37)', () => {
     expect(out).toMatch(/<img [^>]*\balt(?:="")?[\s/>]/);
     expect(document.createRange().createContextualFragment(out).querySelector('img')!.getAttribute('alt')).toBe('');
     expect(out).not.toContain('Club crest');
-    expect(linkName(out).name).toBe('GIF Sundsvall');
+    expect(linkName(out).name).toBe('Northfield FC');
   });
 
   it('shows the text alone, without placement attributes, when there is no image', () => {
-    const out = html(lockup({ text_hidden_below: 'tablet', text_position: 'below' }), V37, { site: { name: 'GIF Sundsvall' } });
+    const out = html(lockup({ text_hidden_below: 'tablet', text_position: 'below' }), V37, { site: { name: 'Northfield FC' } });
     expect(out).not.toContain('<img');
-    expect(out).toContain('<span class="block-site-logo-text">GIF Sundsvall</span>');
+    expect(out).toContain('<span class="block-site-logo-text">Northfield FC</span>');
     expect(out).toContain('data-mode="image_and_text"');
     expect(out).not.toContain('data-text-hidden-below');
     expect(out).not.toContain('data-text-position');
   });
 
   it('gives the text a text style', () => {
-    expect(html(lockup({ text_style_id: 'club-name' }), V37)).toContain('<span class="block-site-logo-text s-club-name">GIF Sundsvall</span>');
-    expect(html(lockup({ text_style_id: 'Not a style"' }), V37)).toContain('<span class="block-site-logo-text">GIF Sundsvall</span>');
+    expect(html(lockup({ text_style_id: 'club-name' }), V37)).toContain('<span class="block-site-logo-text s-club-name">Northfield FC</span>');
+    expect(html(lockup({ text_style_id: 'Not a style"' }), V37)).toContain('<span class="block-site-logo-text">Northfield FC</span>');
   });
 
   it('places the text below the image', () => {
@@ -112,7 +112,7 @@ describe('Site logo image and text mode (render version 37)', () => {
       const out = html(hidden('tablet'), V37);
       expect(out).toContain('data-text-hidden-below="tablet"');
       expect(out).toContain('alt=""');
-      expect(linkName(out)).toEqual({ name: 'GIF Sundsvall', links: 1 });
+      expect(linkName(out)).toEqual({ name: 'Northfield FC', links: 1 });
     });
 
     it('is hidden visually below the chosen width, never with display:none', () => {
@@ -180,7 +180,7 @@ describe('Site logo output without the image and text mode', () => {
   it('renders the mode as the Image mode below render version 37', () => {
     const v36 = html(lockup(textFields), V36);
     expect(v36).toBe(html(logo({ mode: 'image' }), V36));
-    expect(v36).toContain('alt="GIF Sundsvall"');
+    expect(v36).toContain('alt="Northfield FC"');
     expect(v36).not.toContain('block-site-logo-text');
     expect(css(lockup(textFields), V36)).toBe(css(logo({ mode: 'image' }), V36));
   });

@@ -93,6 +93,13 @@ From render version 16, `core/navigation_links.justify` places a row of links:
 a header row can centre its links on phones and push them to the end on wider
 screens without a wrapping container.
 
+Links follow the body font unless `core/navigation_links.font` says
+`"heading"`. A narrow (condensed) or heavy heading font is hard to read at menu
+sizes, so a write that uses one below about 24px is saved with the warning
+`navigation_heading_font_small`. It is given only when the font is known to be
+narrow or heavy: from the font catalog, from the site's uploaded files or from
+the family's name. Set `font: "body"`, or `font_size_px` to 24 or more.
+
 From render version 24, `core/navigation_links.link_align` places each link and
 the group label across the block: `start` (the default), `center` or `end`. It
 is responsive too, so a footer column can centre every line on phones and keep
@@ -327,7 +334,18 @@ Post cards from render version 36 also keep the whole picture with
 title, wrap the meta line between date and author in the site's small text
 size, and pad a `card` appearance from the card's own width through the shared
 `--card-padding` (12px on a narrow card, up to 24px). Testimonials, pricing
-plans and audio players use the same padding.
+plans and audio players use the same padding, and from render version 40 a
+call to action does too when it is shown as a card or in a narrow box. Wider
+than about 28rem its padding grows, and from about 50rem it has its roomy band
+padding. A call to action placed directly in the page, or in a section whose
+`padding_x` is `none`, is a band at every width.
+
+A container's `padding_x` and `padding_y` steps are fluid too: `padding_x: "lg"`
+is about 16px in a card 170px wide and 32px from 480px. From render version 40
+they read the container's own width also when `width`, `max_width_px` or the
+containers beside it (`direction: "row"` with `wrap: "nowrap"`) make it narrower
+than the box it sits in. In a row that wraps, they read the width of the row.
+`padding_x_px`, `padding_y_px`, styles and custom CSS always win over the steps.
 
 For a list of logos, set `title_display: "without_image"` (render version 36
 and later): a card that shows an image then writes no title heading, and its

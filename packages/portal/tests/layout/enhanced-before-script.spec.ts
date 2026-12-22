@@ -1,6 +1,6 @@
 // Blocks that a script enhances have their enhanced size before the script runs (CLS).
 //
-// Production evidence (gifsundsvall.se, 412 px, slow 3G and a slow CPU, 3 of 8
+// Production evidence (a club site, 412 px, slow 3G and a slow CPU, 3 of 8
 // runs): the browser painted the parsed page before the block scripts at the
 // end of <body> ran. The header's Block menu showed its links unfolded (its
 // fallback without JavaScript, 705 px) and then folded into its 44 px button;
@@ -26,7 +26,7 @@ const panels = () => [[prose('one', 4)], [prose('two', 9)], [prose('three', 2)]]
 const tabLabels = [{ label: 'One' }, { label: 'Two' }, { label: 'Three' }];
 
 const BLOCKS: Block[] = [
-  // As on gifsundsvall.se: shared links, an own tree for phones, folded below 1024 px.
+  // As on a club site: shared links, an own tree for phones, folded below 1024 px.
   { id: 'header', type: 'core/navigation_menu', data: { collapse_below: '1024' }, slots: [
     [links('desktop', ['Home', 'Teams', 'Matches', 'News', 'Partners', 'Club', 'Shop', 'Contact'])],
     [links('mobile', ['Home', 'Teams', 'Matches', 'News', 'Contact'], 'column')],

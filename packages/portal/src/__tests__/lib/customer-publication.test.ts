@@ -1692,7 +1692,8 @@ it('yields after freezing and Git publication and never recaptures intervening e
   expect(await executePublicationPhase(args)).toBe('continue');
   expect(mocks.push).not.toHaveBeenCalled();
   expect(mocks.github).not.toHaveBeenCalled();
-  expect(mocks.cloudflare).not.toHaveBeenCalled();
+  // Freezing only reads whether the Pages project adds a script to its HTML (Web Analytics).
+  expect(mocks.cloudflare.mock.calls).toEqual([[expect.stringMatching(/\/pages\/projects\/[^/]+$/), { missing: true }]]);
   const first = await getStore().getDoc<any>(jobPath);
   expect(first).toMatchObject({ phase: 'source frozen', coordinator: { phase: 'source frozen', duration_ms: expect.any(Number) } });
   await getStore().updateDoc(paths.page('org', 'site', 'home'), { html_content: '<h1>Later draft edit</h1>' });
@@ -2647,6 +2648,27 @@ describe('compressed HTML on the website host', () => {
     expect(job.coordinator).toBeDefined();
   });
 
+  it.each([
+    ['a project without Web Analytics', async (): Promise<unknown> => ({ name: 'p', build_config: { web_analytics_tag: null } }), true, 'compressed'],
+    ['a project Typeroll creates with this publication', async (): Promise<unknown> => null, true, 'compressed'],
+    ['a project with Web Analytics, which adds a script', async (): Promise<unknown> => ({ name: 'p', build_config: { web_analytics_tag: 'tag' } }), undefined, 'web_analytics'],
+    ['a project that cannot be read', async (): Promise<unknown> => { throw new ProviderError('Cloudflare', 503, []); }, undefined, 'project_unreadable'],
+  ] as const)('freezes compression on pages.dev addresses for %s', async (_name, project, frozenFlag, state) => {
+    const provider = mocks.cloudflare.getMockImplementation()!;
+    let reads = 0;
+    mocks.cloudflare.mockImplementation(async (route: string, request?: any) => /\/pages\/projects\/[^/]+$/.test(route) && !request?.method && reads++ === 0 ? project() : provider(route, request));
+    expect(await executeCustomerPublication(args)).toBe('waiting');
+    expect(pushed().pages_dev_compression).toBe(frozenFlag);
+    expect((await getStore().getDoc<any>(jobPath)).transport_compression.pages_dev).toBe(state);
+  });
+
+  it('says in the publication\'s warnings when a missing permission keeps its HTML uncompressed', async () => {
+    expect(await executeCustomerPublication(args)).toBe('waiting');
+    const job = await getStore().getDoc<any>(jobPath);
+    expect(job.transport_compression.state).toBe('permission_required');
+    expect(job.warnings).toEqual(expect.arrayContaining([expect.stringMatching(/^HTML on www\.example\.com is sent uncompressed, .+ lacks the Config Settings permission\./)]));
+  });
+
   it('records a rule changed before a Pages Git build goes live as degraded, without stopping the publication', async () => {
     await grantConfigSettings();
     const rules = configurationRules();
@@ -2752,7 +2774,8 @@ describe('compressed HTML on the website host', () => {
     await goLiveThroughDomainSwitch({ prepared: job => expect(job.transport_compression).toMatchObject({ state: 'permission_required' }) });
     expect(pushed()).not.toHaveProperty('transport_compression');
     expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded', phase: 'live',
-      transport_compression: { state: 'permission_required', code: 'permission_required', hosts: ['www.example.com'] } });
+      // Measured once also without a rule: the readiness report reads it.
+      transport_compression: { state: 'permission_required', code: 'permission_required', hosts: ['www.example.com'], observed: { url: 'https://www.example.com/' } } });
   });
 });
 

@@ -27,6 +27,45 @@ Follow workflows/design.md for palette/font roles and named scales. Run
 colour replacements with scripts/typeroll/color_tokens.py; record deliberate
 exceptions as notebook decisions. Preserve text independently from design changes.
 
+## The site's own media host
+
+When you save the site's own domain with `set_publishing_domains`, set the media
+host in the same call: `media_host: media.<registrable domain>`, so
+`www.example.com` gets `media.example.com`. Then there is one switch, and image
+addresses never change afterwards.
+
+- It needs `dns_mode: automatic` and the domain's zone in the Organization's
+  connected Cloudflare account. Otherwise, or when `media.<domain>` already has a
+  DNS record of its own, leave `media_host` null (the Organization's shared
+  media host then serves the images) or choose another name. Record which, and
+  why, as a notebook decision.
+- On a site that is already live, saving changes nothing by itself: normal
+  publications keep the current image addresses until
+  `prepare_publishing_domain_change` and its approval. Preparing is a production
+  publication and needs the owner's OK. Old addresses on the shared host keep
+  working.
+- It does not make pages faster. A browser opens one extra connection to any
+  separate media host, shared or own. Only media on the website host with
+  `media_path_prefix: /media` avoids that, and then every image file counts
+  towards the 20,000 files one publication can hold (the limit of Cloudflare
+  Pages on its Free plan, which Typeroll applies to every site).
+
+## Publish
+
+After every publication, also to a test address, check the published address in
+this order:
+
+1. `read_site_readiness`: its `delivery` says whether compression, the HTML's
+   size and the embeds passed when the publication measured them. `failed` means
+   the site is not ready to deliver.
+2. `node scripts/typeroll/check_delivery.cjs https://PUBLISHED-ADDRESS`
+   (scripts/README.md): the same and what only a browser can measure, the loading
+   time (LCP) on a slow phone connection, the picture files of the logo and hero,
+   and the pages in WebKit. The site is ready to deliver only when this passes.
+
+A failure never stops a publication to a test address. Fix it, publish again and
+repeat the check before you call the site done.
+
 ## Launch
 
 Before the first production publication and again after it, follow the Launch

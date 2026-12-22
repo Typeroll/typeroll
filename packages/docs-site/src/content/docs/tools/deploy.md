@@ -690,6 +690,22 @@ it stays open. It never blocks a publication and never changes content.
   "site_id": "...",
   "checked_at": "2026-11-01T12:00:00.000Z",
   "summary": { "ok": 15, "suggestions": 3, "warnings": 2 },
+  "delivery": {
+    "status": "failed",
+    "message": "The site is not ready to deliver: page_weight failed on the published address. ...",
+    "address": "https://www.example.com",
+    "measured_at": "2026-11-01T11:40:00.000Z",
+    "checks": [
+      { "item": "compressed_pages", "status": "passed" },
+      { "item": "page_weight", "status": "failed" },
+      { "item": "embeds", "status": "passed" }
+    ],
+    "not_measured_here": [
+      "the largest contentful paint (LCP) on a slow phone connection",
+      "..."
+    ],
+    "script": "scripts/typeroll/check_delivery.cjs"
+  },
   "items": [
     {
       "id": "share_image",
@@ -703,9 +719,20 @@ it stays open. It never blocks a publication and never changes content.
 ```
 
 `status` is `ok`, `suggestion` or `warning`. `details` lists up to 20 affected
-pages or values. Pass `version` to check a branch. The same report is
+pages or values, and `links` the portal address to fix each one, when it has one. Pass `version` to check a branch. The same report is
 available at `GET /api/v1/sites/{siteId}/readiness` and in the portal on the
 site overview.
+
+`delivery` is about the published address, not the saved content. Each
+publication of the main version reads the live site once, and the report shows
+what it found; reading the report measures nothing again. `failed` or
+`not_measured` means that the site does not count as ready to deliver. It never
+stops a publication. `passed` means only that what Typeroll can measure passed:
+loading time (LCP) on a slow phone connection, which picture file the logo and
+the hero use, and Safari's engine (WebKit) need a browser. Run
+`scripts/typeroll/check_delivery.cjs` from the
+[agent workspace](../../getting-started/agent-workspace/) on the published address for
+those.
 
 | Item                                         | Checks                                                                                                                                                                                                  |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -729,6 +756,8 @@ site overview.
 | `ai_crawler_zone_conflict`                   | The Cloudflare zone's AI crawler settings against the site's `ai_crawler_policy`                                                                                                                        |
 | `structured_data`                            | Page JSON-LD missing required properties (FAQPage, Article, Product, SoftwareApplication, Event, Recipe, Organization and similar) or with invalid dates or URLs                                        |
 | `compressed_pages`                           | Whether the last main publication sends HTML compressed (its `transport_compression` report; the home page, heaviest other page and one stylesheet or script, read once)                                |
+| `page_weight`                                | How much HTML a visitor downloads for the home page and the heaviest other page, measured by the last main publication: at most 100 kB each                                                             |
+| `embeds`                                     | Whether each embedded address answered the last main publication and lets the website show it (`X-Frame-Options`, `frame-ancestors`, allowed iframe hosts)                                              |
 
 `ai_crawler_zone_conflict` reads the zone's bot settings only through the
 organization's existing Cloudflare connection, and only when its token already

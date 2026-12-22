@@ -256,7 +256,44 @@ can fail publication on this cache-retention state instead of warning.
 Published files carry `Cache-Control: ... no-transform`. It stops Cloudflare
 features in your zone from changing the HTML Typeroll verified, but it also
 stops Cloudflare from compressing it, so a page is sent uncompressed (often
-four to five times larger).
+four to five times larger). Where Typeroll knows that nothing changes the HTML,
+it leaves `no-transform` out for text, and Cloudflare compresses it:
+
+| Address                                            | Compressed                                                            |
+| -------------------------------------------------- | --------------------------------------------------------------------- |
+| `<project>.pages.dev` and its version addresses    | Yes, unless Web Analytics is turned on for the Pages project          |
+| Your website host, automatic DNS                   | With the **Config Settings** permission, through a Configuration Rule |
+| The temporary address under your site address base | The same, while the Site has no website host of its own               |
+| Version addresses under your site address base     | No                                                                    |
+| A website host with external DNS                   | No                                                                    |
+| Previous website addresses and redirect hosts      | No                                                                    |
+
+### `pages.dev` addresses
+
+`pages.dev` is Cloudflare's own zone. The zone features that change HTML are
+settings of a customer's zone, so they do not reach it, and Cloudflare Pages
+serves compressed text there by default. One Pages feature does add a script to
+the HTML: Web Analytics, when someone turns it on for the Pages project under
+**Workers & Pages → the project → Metrics**. Each publication reads the project
+once. With Web Analytics on, or when the project cannot be read, `pages.dev`
+keeps `no-transform`, and `job.transport_compression.pages_dev` says
+`web_analytics` or `project_unreadable` instead of `compressed`. Typeroll's own
+[Analytics](../../apps/analytics/) does not use that setting.
+
+A publication with many previous website addresses can reach Cloudflare's limit
+of 100 rules in a `_headers` file. It then keeps `no-transform` on `pages.dev`
+first, and on the website host only if that is not enough.
+
+### External DNS
+
+With external DNS, Typeroll cannot see whether the domain is in a Cloudflare
+zone of someone else or behind another proxy, and it cannot stop features there
+from changing the HTML, today or later. The website host therefore keeps
+`no-transform` and exact bytes, and its HTML is sent uncompressed. To send it
+compressed, move the domain to a connected Cloudflare account and choose
+automatic DNS.
+
+### Your website host
 
 When the hosting connection has the optional **Config Settings (read, edit)**
 permission (OAuth scopes `config-settings.read` and `config-settings.write`; for
@@ -302,13 +339,11 @@ sender that allows only your real domain refuses the temporary address too, so
 an empty iframe there is expected until the domain is live. This check never
 fails a publication and does not open a browser: test on a real phone as well.
 
-Everything else keeps `no-transform` and exact bytes: `pages.dev` addresses,
-Version addresses, previous website addresses, redirect hosts, and external
-DNS. A domain that is being prepared with automatic DNS gets the rule before the
+A domain that is being prepared with automatic DNS gets the rule before the
 build, unless Cloudflare proxies it to another origin now or the Site's rule in
 that zone still serves the live host; then the switch sets it up when the host
 goes live and compression starts with the next publication
-([details](../../publishing/domains/)). It also stays when the permission is
+([details](../../publishing/domains/)). `no-transform` also stays when the permission is
 missing, when another Configuration Rule in the zone sets response body
 buffering to anything but **None**, when Typeroll's rule exists twice or reads
 back differently, or when Cloudflare does not answer. None of these fail or delay a publication.
@@ -318,7 +353,17 @@ The deployment history, the API and MCP (`get_deploy_status`) report the result
 in `job.transport_compression`: `enabled`, `permission_required` (with the
 **Approve update** or **Approve in Cloudflare** step), `unavailable`, `not_applicable` or `degraded` (code
 `rule_changed`: the rule changed between the check and the deployment going
-live), with a reason `code`. When the rule was verified, Typeroll reads the home page once right after the
+live), with a reason `code`. On a `pages.dev` website host the state is `enabled`
+with code `pages_dev`.
+
+A missing permission is not only in that report. The publication's `warnings`
+say that HTML is sent uncompressed and how to approve the permission, the
+publication history shows it with a link to **Publishing settings**, and the
+hosting connection's Cloudflare card says **Pages are sent uncompressed** before
+anything is published. `read_site_readiness` keeps it as a warning until a
+publication verifies the rule.
+
+When the rule was verified, Typeroll reads the home page once right after the
 publication goes live and records the answer's `Content-Encoding` in
 `transport_compression.observed`. From Core 0.3.131 the same single check reads the
 publication's heaviest other page (`observed_pages`: the largest HTML page of
