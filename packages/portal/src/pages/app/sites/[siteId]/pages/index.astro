@@ -68,13 +68,13 @@ const settingsHref = (pageId: string) => {
     <table class="pages-table">
       <thead>
         <tr style="text-align: left; background: var(--color-bg);">
-          <th style="padding: 0.75rem 1rem;">Title</th>
-          <th style="padding: 0.75rem 1rem;">URL</th>
-          <th style="padding: 0.75rem 1rem;">Content type</th>
-          <th style="padding: 0.75rem 1rem;">Visibility</th>
-          <th style="padding: 0.75rem 1rem;">Page order</th>
-          <th style="padding: 0.75rem 1rem;">Updated</th>
-          <th style="padding: 0.75rem 1rem;"><span class="page-row__hidden-label">Actions</span></th>
+          <th>Title</th>
+          <th>URL</th>
+          <th>Content type</th>
+          <th>Visibility</th>
+          <th>Page order</th>
+          <th>Updated</th>
+          <th><span class="page-row__hidden-label">Actions</span></th>
         </tr>
       </thead>
       <tbody>
@@ -128,12 +128,13 @@ const settingsHref = (pageId: string) => {
       border-collapse: collapse;
     }
     .page-row { border-top: 1px solid var(--color-border); }
-    .page-row > td { padding: 0.75rem 1rem; }
+    .pages-table th, .page-row > td { padding: 0.75rem 1rem; }
     .page-row__actions {
       text-align: right;
       white-space: nowrap;
     }
     .page-row > td.page-row__actions { padding-inline: 0.5rem; }
+    @media (max-width: 1100px) { .pages-table th, .page-row > td { padding-inline: 0.5rem; } }
     /* Long addresses wrap anywhere, so the row actions keep their place. */
     .page-row__url { overflow-wrap: anywhere; }
     .page-row__action {
@@ -149,7 +150,8 @@ const settingsHref = (pageId: string) => {
     .page-row__visibility { display: flex; gap: .5rem; align-items: baseline; }
     .page-row__note { display: block; }
     .page-row__action { flex: none; }
-    .page-row__action svg { flex: none; }
+    /* The global max-width would let the table count an icon as no width at all and lay it over the date. */
+    .page-row__action :global(svg) { flex: none; min-width: 16px; max-width: none; }
     .page-row > td[data-label="Updated"] { white-space: nowrap; }
     .page-row__dot { flex: none; width: .5rem; height: .5rem; border-radius: 50%; background: var(--color-text-muted); }
     .page-row__dot[data-tone="visible"] { background: var(--color-success); }

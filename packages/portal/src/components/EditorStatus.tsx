@@ -15,6 +15,7 @@ import { startPublication } from './startPublication';
 import PublishNext from './PublishNext';
 import { customerDeployError, customerPhase, customerQueueNotice, customerVerificationNotice } from '../lib/publishing/customer-messages';
 import { DeployErrorView, VerificationNoticeView } from './DeployErrorView';
+import { EDITED_EVENT } from './saved-notice';
 import { DEPLOY_JOB_EVENT } from './DeployHistory';
 import { DEPLOY_RETRY_EVENT, NO_PUBLISH_TEXT, RETRY_LABEL, RETRY_TITLE, UPLOAD_MISMATCH_TEXT, UPLOAD_RETRY_TEXT, VERIFICATION_RETRY_TEXT, uploadMismatch, uploadRecoveryText, uploadedPartsText, usePublicationRetry } from './publicationRetry';
 
@@ -46,6 +47,7 @@ export function DocStatus({ save, dirty, error, pubStatus, visibility, compact =
   // Written in the reader's own time zone, which only the browser knows: the server's HTML has the ISO time.
   const [local, setLocal] = useState(false);
   useEffect(() => { setLocal(true); }, []);
+  useEffect(() => { if (dirty) window.dispatchEvent(new Event(EDITED_EVENT)); }, [dirty]);
   if (save === 'saving') return <span className="muted text-sm">Saving…</span>;
   if (save === 'error') return <span className="text-sm" style={{ color: 'var(--color-danger)' }}>{error ?? 'Error'}</span>;
   const shown = visibility ?? publicationVisibility({ status: pubStatus, updatedAt: docUpdatedAt, publishedAt: lastDeployedAt });

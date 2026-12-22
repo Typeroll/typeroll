@@ -137,6 +137,8 @@ for (const width of [390, 1280]) {
     await title.fill(`Derby moved ${width}`);
     await expect(save('Save and show on the site')).toBeEnabled();
     await expect(now).toHaveText('Unsaved changes. Visitors see the earlier version.');
+    // What the notice said about the save before is no longer the whole truth.
+    await expect(page.getByRole('region', { name: 'Saved changes' })).toHaveCount(0);
     await fits(page);
     await shot(page, '5-visible-unsaved');
     const box = (await save('Save and show on the site').boundingBox())!;
@@ -202,6 +204,8 @@ for (const width of [390, 1280]) {
     await expect(row('Archive')).toHaveAttribute('data-visibility', 'visible');
     await row('Fixtures and results').scrollIntoViewIfNeeded();
     await fits(page);
+    // The row's buttons never lie over its date.
+    if (width > 640) expect(await page.locator('tr.page-row').evaluateAll(rows => rows.every(row => row.querySelector('.page-row__action')!.getBoundingClientRect().left >= row.querySelector('[data-label="Updated"]')!.getBoundingClientRect().right))).toBe(true);
     await shot(page, '12-pages-list');
 
     // Deleted: it leaves the live list at once, and the published list later.

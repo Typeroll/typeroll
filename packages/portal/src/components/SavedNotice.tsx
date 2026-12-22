@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import './SavedNotice.css';
 import { usePublishingReadiness } from './usePublishingReadiness';
 import { startPublication } from './startPublication';
-import { PUBLISHED_EVENT, SAVED_EVENT, savedMessage, showsNotice, takeSavedFromPreviousPage, type SavedDetail } from './saved-notice';
+import { EDITED_EVENT, PUBLISHED_EVENT, SAVED_EVENT, savedMessage, showsNotice, takeSavedFromPreviousPage, type SavedDetail } from './saved-notice';
 import { VISIBILITY_EVENT, type VisibilityChange } from './useVisibility';
 import type { DeployProgress } from './useDeployProgress';
 import { customerPhase, customerQueueNotice } from '../lib/publishing/customer-messages';
@@ -55,6 +55,14 @@ export default function SavedNotice({ siteId, canPublish, version }: Props) {
     window.addEventListener(VISIBILITY_EVENT, settled);
     return () => window.removeEventListener(VISIBILITY_EVENT, settled);
   }, []);
+
+  // The editor's status line says "Unsaved changes" from here, so a notice about the earlier save goes away. A publication stays in view.
+  useEffect(() => {
+    if (phase !== 'saved') return;
+    const edited = () => { pointed.current = false; setDetail(null); };
+    window.addEventListener(EDITED_EVENT, edited);
+    return () => window.removeEventListener(EDITED_EVENT, edited);
+  }, [phase]);
 
   useEffect(() => {
     if (!jobId) return;

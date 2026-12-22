@@ -6,6 +6,8 @@ import { visibilityMessage, visibleTime, waitingPlaces, type Visibility } from '
 
 export const SAVED_EVENT = 'typeroll:content-saved';
 export const PUBLISHED_EVENT = 'typeroll:site-published';
+/** Sent when saved content is changed again: what the notice said about the save is no longer what the editor holds. */
+export const EDITED_EVENT = 'typeroll:content-edited';
 
 export interface SavedDetail {
   action?: 'saved' | 'deleted';
