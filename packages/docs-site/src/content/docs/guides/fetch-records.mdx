@@ -1,0 +1,77 @@
+---
+title: Fetch records from another system
+description: Fetch matches, events or other records with an app, look through what is new and what changed, and show what is ready.
+---
+
+Some apps read records from a system outside the site, such as a league's
+fixtures. You start it, look at what came and decide. Fetching changes nothing
+that visitors see.
+
+You need to be able to change the content types that the app fills. You do not
+need to be an administrator.
+
+## Fetch and show
+
+1. Open **Pages** and choose the content type. Press the app's button, for
+   example **Fetch fixtures**. The button is also on the app's own page.
+2. Look at **New**. New records are drafts. Open one to change it, then save it
+   and go back.
+3. Choose some, or **Choose all**, and press **Show on the site**.
+
+In a list that [updates without
+publishing](../lists/#update-without-publishing) visitors see the records at
+once. Elsewhere they show when the site is published. The answer says which. If
+a record could not be shown, it is named with the reason, for example that it
+has unsaved changes.
+
+## Look through changes
+
+**Changed** lists records where the source now says something else. You see what
+is on the site and what the source says, field by field. Nothing changes until
+you choose records and press **Use the new values**.
+
+- **What you changed stays.** A field that you changed yourself is marked "You
+  changed this, so yours stays", also when you use the other new values. To let
+  a field follow the source again, write what the source says.
+- **Someone was faster.** If a record was changed after you fetched, it is not
+  overwritten. Fetch again and look at what still differs. Proposals can be used
+  for a day.
+
+## Records you made yourself
+
+A record that you made is never changed by a fetch. If the app thinks that it is
+the same as something in the source, it asks once under **Is this the same?**:
+
+- **Keep mine** leaves your record alone, and you are not asked again. The
+  answers are under **Kept as yours**, where you can take one back.
+- **Use the source's data for this one** gives your record the source's values.
+  After that it is treated as a fetched record.
+
+A record you delete does not come back by itself. It is listed under **You
+deleted these**. Records are never deleted or hidden because the source no
+longer has them.
+
+## Set up the app
+
+Administrators open **Settings → Extensions** and then the app.
+
+1. Enter the app's key under **Settings**. It is stored encrypted and never
+   shown again. Leave the field empty to keep the stored one.
+2. Open the app's records under **What it works with** and choose the content
+   types. The form offers the names on your site.
+3. Fetch once and read **What the app says** and **To check**.
+
+## Files an app keeps on your site
+
+Some apps keep a file on the site, such as a calendar that people subscribe to.
+It follows every save within about a minute, without a publication. The app's
+page and the page of its records in the Notebook show each file's address, what
+it holds and what the app wants you to check.
+
+- When you save a record, the editor says that it is visible in the file, also
+  when the record's page waits for a publication.
+- If the app does not answer, the file stays as it was and is tried again by
+  itself. **Write again** tries at once.
+- The files are removed when you turn the app off, uninstall it or archive the
+  site.
+- The site needs a [media host](../../publishing/domains/) for such files.

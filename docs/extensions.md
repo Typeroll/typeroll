@@ -407,6 +407,45 @@ previews and the editor canvas, so serve it, and every file it imports, with
 published sites; the editor canvas imports it inside its nested opaque-origin
 frame instead of running verified bundle bytes.
 
+## Apps without a backend of their own (Core 0.3.158)
+
+Two manifest entries let an app work from requests alone, without a database,
+storage or a credential to the site. Both send the app's own Site records (its
+settings) and records of the content types those name, with a purpose-bound,
+body-bound installation assertion over the approved-admin transport.
+
+| Entry          | `token_use`    | Started by                              | Core does                                                                  |
+| -------------- | -------------- | --------------------------------------- | -------------------------------------------------------------------------- |
+| `live_files`   | `live_files`   | a save, a publication or an app change  | writes the returned files to the site's media storage, removes the others  |
+| `content_sync` | `content_sync` | an editor, in the portal, REST or MCP   | adds drafts, keeps proposals, saves what the editor accepts                |
+
+Public contracts: `packages/docs-site/src/content/docs/extensions/live-files.mdx`
+and `content-sources.mdx`. Implementation notes:
+
+- `lib/app-records/load.ts` decides whether an installation may be called: an
+  enabled installation, a runnable release, an active Extension that its
+  developer allows on the site, and the granted scopes. A release never widens
+  them.
+- `lib/app-files` runs from the work index (`app_live_files`), so a save or a
+  publication only notes that something changed. One run at a time per site; an
+  app is called only when the digest of its input changed. The state is
+  `live_files/apps` below the site and stays behind in a site transfer.
+- The files live at `<live>/<name>` with an extension of
+  `EXTENSION_LIVE_FILE_TYPES`. Core's own live files are `.json`, so an app
+  cannot take their place. Do not add a type that a browser renders as a page or
+  runs as a script, such as HTML, SVG or XML.
+- `lib/live-destinations.ts` lists the files as a destination, so visibility
+  says what they show. That is why an answer must name `record_ids`.
+- `lib/app-content/compare.ts` is the only place that decides what is new,
+  changed, or an editor's own. What the source last said about each item is
+  `content_sources/{extension id}/links`, never in the page. A proposal is
+  written with `commitWorkingCopy(…, direct)`: one transaction that fails when
+  the page changed or has a draft.
+- Secrets are decrypted for the one request and are never in state, logs or
+  answers. An answer that repeats one is refused.
+- There is no scheduled fetch. Adding one needs its own decision: it must stay
+  off by default and only fetch proposals.
+
 ## Admin SSO
 
 Typeroll posts a 60-second launch code, issuer, installation id and page id to

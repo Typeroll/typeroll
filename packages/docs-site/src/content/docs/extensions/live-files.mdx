@@ -1,0 +1,191 @@
+---
+title: Files that follow every save
+description: Let an app turn a site's saved records into a file, such as a calendar people subscribe to, without a database, storage or credentials of its own.
+---
+
+From Core 0.3.158 an app can declare `live_files`. When a record it shows is
+saved, Core sends the app the records visitors may see. The app answers with
+whole files, and Core writes them beside the site's other
+[live files](../../tools/snippets/#where-live-files-are-served). Visitors read
+only those files. The app needs no database, storage or credential, and when it
+is down the last files stay.
+
+Use it for a calendar subscription (`.ics`), a table (`.csv`) or contact cards
+(`.vcf`). Use a [build derivation](../backend/#build-time-derived-data) for data
+that pages are built from.
+
+## Declare it
+
+```json
+{
+  "permissions": [
+    { "scope": "content:read", "reason": "Read what visitors see." }
+  ],
+  "record_types": [
+    {
+      "type": "calendar",
+      "label": "Calendar",
+      "description": "A calendar people subscribe to.",
+      "shape": "entry",
+      "title_field": "name",
+      "permissions": { "read": "read", "write": "admin" },
+      "schema": {
+        "type": "object",
+        "required": ["name", "content_type"],
+        "properties": {
+          "name": { "type": "string", "title": "Name" },
+          "content_type": {
+            "type": "string",
+            "format": "content_type",
+            "title": "Content type"
+          },
+          "start_field": {
+            "type": "string",
+            "format": "content_field",
+            "title": "Start"
+          }
+        }
+      }
+    }
+  ],
+  "live_files": {
+    "input_format": "saved_records_v1",
+    "path": "/calendar/live",
+    "extensions": ["ics"],
+    "record_types": ["calendar"],
+    "content_types_from": [
+      { "record_type": "calendar", "field": "content_type" }
+    ]
+  },
+  "api": {
+    "base_url": "https://apps.example.com/v1",
+    "authentication": "signed_installation",
+    "routes": []
+  }
+}
+```
+
+- `record_types` are types of the app's own [Site
+  records](../manifest/#site-record-types-core-03130). They are its settings.
+- `content_types_from` names the text fields of those settings that hold the id
+  of a content type. Core sends the records of these content types.
+- `extensions` lists the kinds of file the app returns: `ics`, `csv` or `vcf`.
+  Core sets the content type itself. HTML, SVG, XML and JavaScript are not
+  possible.
+
+## The request
+
+`POST {api.base_url}{path}` with an installation assertion whose `token_use` is
+`live_files`. Its `body_sha256` covers the exact bytes, and it is valid for one
+minute.
+
+| Field                       | Content                                                            |
+| --------------------------- | ------------------------------------------------------------------ |
+| `input_format`              | `saved_records_v1`                                                 |
+| `org_id`, `site_id`         | As in the assertion. Refuse a request where they differ.           |
+| `provider_version`          | The release that is called                                         |
+| `config`, `config_digest`   | The installation's public configuration                            |
+| `records`, `records_digest` | `{ calendar: [{ id, page_id, data, updated_at }] }`                |
+| `content`, `content_digest` | `{ pages, content_types }`                                         |
+| `site`, `site_digest`       | `{ url, live_base_url, time_zone, language }`; `url` can be `null` |
+
+`content.pages` holds every visible record of the named content types, and the
+visible records that their reference fields point to:
+
+```json
+{
+  "id": "m1",
+  "content_type": "match",
+  "status": "published",
+  "title": "Alfa – Beta",
+  "fields": { "starts": "2027-05-01" },
+  "page_url": "https://www.example.com/matches/m1/",
+  "updated_at": "2027-01-01T00:00:00.000Z"
+}
+```
+
+- It is always the saved record on the main version. Drafts, records in review,
+  unlisted records, unsaved changes and fields with `rendered: false` are never
+  sent.
+- `page_url` is `null` until visitors can open the record's page at that
+  address. Core calls again after a publication.
+- Core sends the whole list or does not call.
+
+## The answer
+
+```json
+{
+  "input_digest": "…",
+  "files": [
+    {
+      "name": "calendar-main.ics",
+      "title": "All matches",
+      "summary": "24 events. Next: Alfa – Beta, 1 May.",
+      "record_ids": ["m1"],
+      "body": "BEGIN:VCALENDAR\r\n…END:VCALENDAR\r\n"
+    }
+  ],
+  "warnings": [
+    {
+      "code": "field_unknown",
+      "message": "The content type has no field called start."
+    }
+  ]
+}
+```
+
+- `input_digest` is the digest of `{ format, org, site, provider, config,
+content, records, context }`, with the values of `input_format`, `org_id`,
+  `site_id`, `provider_version` and the four digests received (`context` is
+  `site_digest`). The digest is the first 32 hexadecimal characters of the
+  SHA-256 of the canonical JSON: object keys sorted, no spaces.
+- `name` matches `^[a-z0-9][a-z0-9_-]{0,79}\.(ics|csv|vcf)$`. The file is served
+  at `<live_base_url>/<name>`. Names are shared by all apps on the site: a name
+  that another app uses is refused.
+- **`record_ids` is required.** It names every record the file shows. The editor
+  then tells people truthfully that a saved record is in the calendar, or still
+  is.
+- `title` and `summary` are plain text for the people who manage the site.
+- A file that is no longer returned is removed. When the settings do not fit,
+  return no file and a warning, not an empty file.
+- The same input should give the same bytes. Core writes only what changed.
+
+Limits: 8 MiB request, 16 MiB answer, 15 seconds, 100 files of at most 5 MiB.
+A file that is cut off, an unknown record id or any other fault refuses the
+whole answer, and the files from before stay.
+
+## When Core calls
+
+A few seconds after one of these, once for several changes in a row, and only
+when what the app would be sent has changed:
+
+- a record of a named or referenced content type is saved, deleted, shown or
+  hidden, also by a schedule;
+- the app's own records, public configuration, installation or release changes;
+- the site's time zone, language or content types change;
+- the main version is published.
+
+A new release of the app is used from the next of these. A failed call is
+repeated after 1, 5 and 15 minutes, 1, 3, 6 and 12 hours, and then once a day
+for two days. A save or a publication never waits for the app and never fails
+because of it.
+
+The files are removed when the app is disabled or uninstalled and when the site
+is archived. A site without a media host has no live files. The app is then not
+called, and its page says why.
+
+## Link to a file from a component
+
+For an app with `live_files`, Core's two calls about a [contract
+component](../manifest/#app-contracts-runtime-0460), `component_variants` and
+`default_markup`, also carry `records` and `site` as above. Build the link from
+`site.live_base_url`. It is `null` on a site without live files, and then the
+component should be empty.
+
+## Read the result
+
+The app's page under **Settings → Extensions** shows the files, their
+addresses, summaries and warnings, and so does the page of its records in the
+Notebook. `read_app_files` (MCP) and
+`GET /api/v1/sites/{siteId}/extensions/{installationId}/live-files` return the
+same. `rewrite_app_files` (`POST`) asks the app again.
