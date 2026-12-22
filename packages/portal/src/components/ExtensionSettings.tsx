@@ -464,7 +464,7 @@ function InstalledExtension({ item, siteId, busy, copied, onCopy, onPair, onSetS
       </form>
     </details>}
 
-    {item.status !== 'revoked' && <p><a className="btn" href={`/app/sites/${siteId}/settings/extensions/${encodeURIComponent(item.id)}`}>Open {extensionName(item)}</a></p>}
+    {item.status !== 'revoked' && <p className="extensions__open"><a className="btn" href={`/app/sites/${siteId}/settings/extensions/${encodeURIComponent(item.id)}`}>Open {extensionName(item)}</a></p>}
 
     <div className="extensions__setup">
       <div className="extensions__setup-card">
@@ -617,6 +617,7 @@ const styles = `
   .extensions__inline-warning, .extensions__inline-error { display: flex; gap: .55rem; align-items: center; padding: .75rem 1.5rem; font-size: .85rem; border-top: 1px solid; border-bottom: 1px solid; }
   .extensions__inline-warning { color: #854d0e; border-color: #fde68a; background: #fffbeb; }
   .extensions__inline-error { color: #991b1b; border-color: #fecaca; background: #fef2f2; }
+  .extensions .extensions__open { padding: 1rem clamp(1rem, 3vw, 1.5rem); }
   .extensions__setup { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; padding: 0 1.5rem 1.25rem; }
   .extensions__setup-card { position: relative; display: grid; grid-template-columns: auto 1fr; gap: .7rem; min-height: 92px; padding: .9rem 1rem; border: 1px solid #e7e5e4; border-radius: var(--radius-md); background: #fafaf9; }
   .extensions__setup-card--done { border-color: #bbf7d0; background: #f0fdf4; }
