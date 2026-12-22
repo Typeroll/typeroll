@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.160
+
+- A live site can move to another Organization and another Cloudflare account together with its domain, in one guided flow (**Site settings › Advanced › Move the site together with …**, `move_domain` on `create_site_transfer`, and the new `guide_site_transfer_domain`). The domain and its hosting move first and the site is handed over last, so the old hosting serves every visitor until the new account is proven to serve. An owner of the sender approves the switch and the hand-over. A site on a subdomain moves by one DNS record, without moving its zone. A transfer without `move_domain` works as before.
+- The page of the move (**Account › Site transfers**) shows one next step and who decides it, for both Organizations. Before the approval it lists what visitors may notice. What is not known to work without an interruption is said there.
+- One person who runs both Organizations can propose and accept a transfer at once (`accept: true`), with the same inventory and digest.
+- A move of a zone between Cloudflare accounts, also between Hosting Groups, now says that redirect addresses such as `www` have no certificate until Cloudflare has issued the new zone's, 15 minutes to 24 hours after activation, and asks for `accept_activation_gap: true`. An advanced certificate in the new account removes that. Typeroll waits up to a day for such certificates before it stops.
+- Typeroll reads domain registrations from Cloudflare's current Registrar API. The endpoint used earlier reached its end of life in September 2026. The guidance says that a Cloudflare Registrar move is made in Cloudflare's dashboard and should be treated as final.
+- A hosting migration follows a verified `www` redirect to the new project and proves it. The status shows when Cloudflare deletes a pending zone that was not activated.
+
 ## 0.3.159
 
 - Render version 41 (Form buttons follow the site's button style): the submit button of a form takes the site's first style with the role Button, as other blocks' buttons do since render version 33. Earlier it had the corners of the form's fields. Another style can be chosen for one form or for all. Sites on version 40 or earlier render byte for byte as before.
