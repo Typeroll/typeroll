@@ -107,6 +107,7 @@ export * from './collections.js';
 export * from './site-handover.js';
 export * from './render-version.js';
 export * from './site-logo.js';
+export * from './svg-sanitize.js';
 export * from './clickable-cards.js';
 export * from './cascade-layers.js';
 export * from './shared-stylesheets.js';
