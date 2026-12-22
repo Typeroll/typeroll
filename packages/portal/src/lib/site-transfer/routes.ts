@@ -9,6 +9,7 @@ import { acceptSiteTransfer, cancelSiteTransfer, confirmSiteTransferDomainMoved,
 import { backupManifest, backupPartStream, backupZipFits, backupZipStream, listBackupParts } from './backup';
 import { readTransfer, sideOf } from './core';
 import type { SiteTransferOutcome } from './execute';
+import { domainMoveAction } from './domain-move';
 
 export const SITE_TRANSFER_ACTIONS = ['accept', 'decline', 'cancel', 'continue', 'confirm_domain_moved'] as const;
 export type SiteTransferAction = (typeof SITE_TRANSFER_ACTIONS)[number];
@@ -49,6 +50,11 @@ export function runTransferAction(input: { action: string | undefined; transferI
       default: return { status: 404, body: { error: `Unknown action. Use one of: ${SITE_TRANSFER_ACTIONS.join(', ')}.`, code: 'not_found' } };
     }
   });
+}
+
+/** One action of the domain move of a transfer with `move_domain` (domain-move.ts); without an action, its status. */
+export function runTransferDomainAction(input: { transferId: string; orgId: string; person: TransferPerson; via: 'portal' | 'api'; body: unknown }): Promise<SiteTransferOutcome> {
+  return transferOutcome(() => domainMoveAction({ transferId: input.transferId, orgId: input.orgId, actor: transferActor(input.person, input.via), body: input.body, inviteActor: inviteActor(input.person) }));
 }
 
 export function readTransferFor(transferId: string, orgId: string): Promise<SiteTransferOutcome> {

@@ -2,7 +2,9 @@
 //      — what transferring this site to another Organization moves, keeps and
 //        revokes, what stops it, and the digest to confirm (the dialog)
 // POST /api/sites/{siteId}/transfer — { target_organization_id, submissions,
-//      confirm_digest, reason? }: propose the transfer
+//      confirm_digest, reason?, move_domain?, accept?, hosting_group_id?, new_site_id? }: propose the
+//      transfer, with its live domain when `move_domain` is true; `accept` also accepts it when the same
+//      person runs both Organizations
 //
 // The portal (session) door of Site settings › Advanced › Transfer this site.
 // The rules are in lib/site-transfer, shared with /api/v1/sites/{siteId}/transfer
@@ -34,7 +36,7 @@ export const GET: APIRoute = async ({ cookies, params, locals, url }) => {
   const { site, owner_org_id } = guard.value;
   const outcome = await transferOutcome(() => readSiteTransferInventory({
     orgId: owner_org_id, site,
-    query: { target_organization_id: url.searchParams.get('target_organization_id'), submissions: url.searchParams.get('submissions') ?? undefined },
+    query: { target_organization_id: url.searchParams.get('target_organization_id'), submissions: url.searchParams.get('submissions') ?? undefined, move_domain: url.searchParams.get('move_domain') ?? undefined },
     confirmPath: `/api/sites/${site.id}/transfer`,
   }));
   return noStore(json(outcome.body, outcome.status));
@@ -48,7 +50,7 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   const { session, site, owner_org_id } = guard.value;
   const body = await request.json().catch(() => null);
   const outcome = await transferOutcome(() => createSiteTransfer({
-    orgId: owner_org_id, site, body, actor: transferActor({ userId: session.userId, role: 'owner', email: session.email ?? null }, 'portal'),
+    orgId: owner_org_id, site, body, actor: transferActor({ userId: session.userId, role: 'owner', email: session.email ?? null }, 'portal'), inviteActor: { kind: 'org_member', userId: session.userId, email: session.email ?? null, role: 'owner' },
   }));
   return noStore(json(outcome.body, outcome.status));
 };

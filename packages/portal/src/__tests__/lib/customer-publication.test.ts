@@ -147,6 +147,22 @@ it('freezes once, waits for the exact Git commit, and hides the live link until 
   expect(await previewPublicationImpact('org', 'site', 'main')).toMatchObject({ comparison: 'verified_snapshot', provisional: true, total: 1, changed_pages: 1, classification: 'page_content_only' });
 });
 
+// A site transfer that moved the live domain first leaves exactly these settings, and no publication of the new
+// Organization's own (lib/site-transfer/domain-move.ts).
+it.each(['automatic', 'external'] as const)('publishes a site whose live domain arrived with a transfer straight to that domain (%s DNS)', async dns_mode => {
+  const { adoptSiteDomains } = await import('../../lib/publishing/domain-config');
+  await adoptSiteDomains('org', 'site', { revision: 'moved', hosts: { website_host: 'www.example.com', media_host: null, media_path_prefix: '' }, dns_mode, www_redirect: true }, Date.now());
+  expect(await executeCustomerPublication(args)).toBe('waiting');
+  expect((await getStore().getDoc<any>(jobPath)).git_publication).toMatchObject({ website_host: 'www.example.com', project, destination: { dns_mode } });
+  complete();
+  mocks.probe.mockResolvedValue(true);
+  expect(await executeCustomerPublication(args)).toBe('ran');
+  expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded', deploy_url: 'https://www.example.com' });
+  expect(await getSiteDomains('org', 'site')).toMatchObject({ state: 'live', active: { website_host: 'www.example.com' }, published: { hosts: { website_host: 'www.example.com' } } });
+  // No record or custom domain was written: the address already leads to this project.
+  expect(mocks.cloudflare.mock.calls.filter(([route, options]) => options?.method && /dns_records|\/domains/.test(route))).toEqual([]);
+});
+
 it('reuses completed same-job domain preparation while still verifying the current public identity', async () => {
   await executeCustomerPublication(args); complete();
   mocks.probe.mockImplementation(async origin => origin.includes('.pages.dev'));

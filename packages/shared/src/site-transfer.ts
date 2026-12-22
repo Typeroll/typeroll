@@ -46,7 +46,8 @@ export const isSiteTransferSubmissions = (value: unknown): value is SiteTransfer
  * cancelled: the target's copy is deleted and the source unfrozen.
  */
 export const SITE_TRANSFER_STEPS = [
-  'freeze', 'drain', 'backup', 'export_submissions', 'copy_documents', 'copy_media', 'write_site',
+  // Only a transfer with `move_domain`: the receiver's account serves the domain before the site is frozen.
+  'move_domain', 'freeze', 'drain', 'backup', 'export_submissions', 'copy_documents', 'copy_media', 'write_site',
   'write_indexes', 'verify', 'revoke_access', 'remove_source', 'finalize', 'unfreeze', 'hooks',
 ] as const;
 export type SiteTransferStep = typeof SITE_TRANSFER_STEPS[number];
@@ -91,6 +92,8 @@ export interface SiteTransferInventory {
   target_organization_id: string;
   target_organization_name: string;
   submissions: SiteTransferSubmissions;
+  /** The site's live domain moves to the receiver's hosting account as part of the transfer. */
+  move_domain?: boolean;
   status: 'ready' | 'blocked';
   moves: SiteTransferItem[];
   stays: SiteTransferItem[];
@@ -235,6 +238,37 @@ export interface SiteTransferCleanup {
   updated_at: string;
 }
 
+/** How the receiver's hosting account serves the site, recorded when the domain move was proven and handed over. */
+export interface SiteTransferDomainResult {
+  mode: 'zone_moves' | 'dns_switch';
+  website_host: string;
+  redirect_hosts: string[];
+  www_redirect: boolean;
+  /** How the receiver manages the hosts' DNS from now on: `external` when their zone is not in its own account. */
+  dns_mode: 'automatic' | 'external';
+  zone_name: string | null;
+  hosting_group_id: string;
+  account_id: string;
+  project: string;
+  deployment_id: string;
+  /** The copied publication both accounts served at the hand-over; cleanup waits for another one. */
+  publication_id: string;
+  /** The sender's project, which gives the site's hosts up before it is removed. */
+  source: { hosting_group_id: string; account_id: string; project: string };
+  proven_at: string;
+}
+
+/** The domain move of a transfer with `move_domain`. Its progress is the site's hosting migration, whose id is the transfer's. */
+export interface SiteTransferDomainMove {
+  hosting_group_id: string;
+  mode: 'zone_moves' | 'dns_switch';
+  /** An owner of the sender approved the hand-over. Cleared when a hand-over is cancelled before it commits. */
+  hand_over?: { at: string; actor: SiteTransferActor } | null;
+  result?: SiteTransferDomainResult | null;
+  /** The site's hosts given up by the sender's project, after the receiver's own publication was served. */
+  detached?: string[];
+}
+
 export interface SiteTransfer {
   schema_version: 1;
   status: SiteTransferStatus;
@@ -250,6 +284,9 @@ export interface SiteTransfer {
   /** The source's own R2 bucket holding files of the site, found when accepted; null when no file needs a copy. */
   source_storage?: { account_id: string; bucket: string } | null;
   submissions: SiteTransferSubmissions;
+  /** The domain moves first (step `move_domain`), the site afterwards. */
+  move_domain?: boolean;
+  domain?: SiteTransferDomainMove | null;
   /** The inventory the source confirmed, and its digest. The target accepts the same digest. */
   digest: string;
   inventory: SiteTransferInventory;
@@ -383,7 +420,7 @@ export interface SiteTransferAuditEntry {
   transfer_id: string;
   event: 'created' | 'accepted' | 'declined' | 'cancelled' | 'expired' | 'step' | 'completed' | 'refused' | 'operator_executed'
     | 'backup_verified' | 'backup_failed' | 'verified' | 'verification_failed' | 'serving_released' | 'cleanup' | 'backup_deleted'
-    | 'reconciled' | 'cancel_requested' | 'rolled_back' | 'held_posts_delivered' | 'needs_operator';
+    | 'domain_step' | 'inventory_confirmed' | 'hand_over_cancelled' | 'reconciled' | 'cancel_requested' | 'rolled_back' | 'held_posts_delivered' | 'needs_operator';
   step?: SiteTransferStep | null;
   actor?: SiteTransferActor | null;
   detail?: string | null;

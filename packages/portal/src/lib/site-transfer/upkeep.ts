@@ -70,6 +70,8 @@ import { firstPublicationAfter, forwardingEnds } from './forwarding';
 import { privatePrefix, sameLocation as sameRecordLocation, type BucketLocation } from './media-sources';
 import { checkDomainReleaseSnapshot, snapshotDomainRelease, type DomainReleaseSnapshot } from '../publishing/domain-release';
 import type { TransferIds } from './transform';
+import { observeWebsiteHost } from '../publishing/serving-host';
+import { wwwCounterpart } from '../publishing/www-redirect';
 
 const HOUR = 3_600_000;
 const SOON = 5 * 60_000;
@@ -95,6 +97,8 @@ export const siteTransferCleanupRuntime = {
   pages: undefined as ((orgId: string, hostingGroupId: string) => Promise<ProviderClient>) | undefined,
   pruneBulkRedirects: async (orgId: string): Promise<boolean> => (await import('../publishing/bulk-redirects')).pruneBulkRedirects(orgId),
   /** The live check behind confirm_domain_moved (publishing/domain-release.ts). */
+  /** Which publication answers a public host now (a transfer whose domain moved first). */
+  serving: (host: string, publication: string) => observeWebsiteHost(host, publication),
   domainMoved: (orgId: string, snapshot: DomainReleaseSnapshot) => checkDomainReleaseSnapshot(orgId, snapshot),
 };
 
@@ -284,6 +288,43 @@ const storageInstruction = (location: { bucket: string } | null, prefix: string)
 export const servedHosts = (cleanup: SiteTransferCleanup): string[] =>
   cleanup.plan.served_hosts?.length ? cleanup.plan.served_hosts : cleanup.plan.live_custom_host ? [cleanup.plan.live_custom_host] : [];
 
+/** The publication the target made itself, now its main one; null while it still serves the copied one. */
+async function targetPublication(run: UpkeepRun): Promise<string | null> {
+  const main = await getStore().getDoc<{ last_publication?: { publication_id?: string } | null }>(`${paths.site(run.ids.toOrg, run.ids.toSite)}/publishing_targets/main`);
+  return main?.last_publication?.publication_id ?? null;
+}
+
+/** The site's own hosts that the moved domain covers: website, redirect hosts and the www counterpart. */
+function movedHosts(moved: NonNullable<NonNullable<SiteTransfer['domain']>['result']>): string[] {
+  const www = moved.www_redirect ? wwwCounterpart(moved.website_host, moved.zone_name) : null;
+  return [moved.website_host, ...moved.redirect_hosts, ...(www ? [www] : [])].map(host => host.toLowerCase());
+}
+
+/**
+ * The domain moved first, so the source's project still lists the site's hosts and would be left for them. It gives
+ * them up once the target's publication answers; the next run checks the address again before the project goes, and
+ * attaches them again when it does not answer. Null when nothing stands in the way of the removal.
+ */
+async function releaseMovedHosts(run: UpkeepRun, target: { account_id: string; project: string }, pages: ProviderClient): Promise<{ status: 'pending'; message: string } | null> {
+  const moved = run.transfer.domain?.result;
+  if (!moved || moved.source.project !== target.project || moved.source.account_id !== target.account_id) return null;
+  const root = `/accounts/${target.account_id}/pages/projects/${target.project}/domains`;
+  const own = await targetPublication(run);
+  const served = Boolean(own) && own !== moved.publication_id && (await siteTransferCleanupRuntime.serving(moved.website_host, own!)).status === 'serving';
+  const released = (run.cleanup.progress?.released_hosts as string[] | undefined) ?? [];
+  if (!served) {
+    for (const host of released) await pages(root, { method: 'POST', body: { name: host } }).catch(ignoreError('upkeep/releaseMovedHosts/attach'));
+    run.cleanup.progress = { ...run.cleanup.progress, released_hosts: [] };
+    return { status: 'pending', message: `${moved.website_host} did not answer with the target's own publication, so ${target.project} was kept${released.length ? ` and ${released.join(', ')} attached to it again` : ''}. Typeroll tries again.` };
+  }
+  const listed: Array<{ name?: string }> | null = await pages(root, { missing: true });
+  const attached = (listed ?? []).map(domain => String(domain.name ?? '').toLowerCase()).filter(host => movedHosts(moved).includes(host));
+  if (!attached.length) return null;
+  for (const host of attached) await pages(`${root}/${encodeURIComponent(host)}`, { method: 'DELETE', missing: true });
+  run.cleanup.progress = { ...run.cleanup.progress, released_hosts: [...new Set([...released, ...attached])] };
+  return { status: 'pending', message: `${attached.join(', ')} ${attached.length === 1 ? 'was' : 'were'} removed from ${target.project}. Typeroll checks the public address again before it deletes the project.` };
+}
+
 async function servingReleased(run: UpkeepRun): Promise<SiteTransferCleanup['serving_released']> {
   if (run.cleanup.serving_released) return run.cleanup.serving_released;
   const completed = Date.parse(run.transfer.completed_at ?? run.transfer.accepted_at ?? run.transfer.created_at);
@@ -294,6 +335,14 @@ async function servingReleased(run: UpkeepRun): Promise<SiteTransferCleanup['ser
   const domains = await getStore().getDoc<DomainConfiguration>(siteDomainConfigPath(run.ids.toOrg, run.ids.toSite));
   const targetHosts = new Set([domains?.active?.website_host, ...(domains?.active?.redirect_hosts ?? []), ...(domains?.media_aliases ?? []).map(alias => (alias as { host?: string }).host)]
     .filter((value): value is string => typeof value === 'string').map(value => value.toLowerCase()));
+  const moved = run.transfer.domain?.result;
+  if (moved) {
+    // The domain moved before the site: both accounts served the same copied publication. Only an answer with the
+    // target's own publication shows that nothing depends on the source's deployment any more.
+    const own = await targetPublication(run);
+    if (!own || own === moved.publication_id || (await siteTransferCleanupRuntime.serving(moved.website_host, own)).status !== 'serving') return null;
+    for (const host of movedHosts(moved)) targetHosts.add(host);
+  }
   const missing = hosts.filter(host => !targetHosts.has(host));
   if (!missing.length) return { at: new Date(run.now).toISOString(), reason: 'target_serves', detail: `The target published the site and serves ${hosts.join(', ')}.` };
   const confirmed = run.cleanup.domain_moved_confirmed;
@@ -313,6 +362,11 @@ async function removePagesProject(run: UpkeepRun, entry: SiteTransferCleanupItem
   await attempt(run, entry, async () => {
     const previous = (run.cleanup.progress?.pages_project as PagesProjectRemoval | undefined) ?? null;
     const pages = siteTransferCleanupRuntime.pages ? await siteTransferCleanupRuntime.pages(run.ids.fromOrg, target.hosting_group_id) : undefined;
+    if (run.transfer.domain?.result) {
+      const { cloudflareClient } = await import('../publishing/cloudflare-oauth');
+      const waiting = await releaseMovedHosts(run, target, pages ?? await cloudflareClient(run.ids.fromOrg, fetch, undefined, target.hosting_group_id));
+      if (waiting) return waiting;
+    }
     const removal = await removeSitePagesProject(run.ids.fromOrg, target, previous, pages ? { pages } : {});
     run.cleanup.progress = { ...run.cleanup.progress, pages_project: removal };
     if (removal.status === 'in_progress') return { status: 'pending', message: `Removing the project ${target.project}: ${removal.removed.length} item(s) removed so far.` };

@@ -435,6 +435,27 @@ async function settleDomainHostClaims(orgId: string, siteId: string, claims: Arr
 }
 
 /**
+ * The live domain settings of a site whose domain moved to this Organization's hosting account before the site did
+ * (a transfer with move_domain): the hosts are already served there, so they are active at once and claimed. The
+ * first publication of the Organization's own goes straight to them; `published` stays empty until then.
+ */
+export async function adoptSiteDomains(orgId: string, siteId: string, input: { revision: string; hosts: PublicationHosts; dns_mode: 'automatic' | 'external'; www_redirect: boolean }, now: number): Promise<void> {
+  const store = getStore();
+  await store.setDoc(siteDomainConfigPath(orgId, siteId), {
+    revision: input.revision, desired: input.hosts, active: input.hosts, active_dns_mode: input.dns_mode, dns_mode: input.dns_mode, media_aliases: [], state: 'live',
+    ...(input.www_redirect ? {} : { www_redirect: false }),
+  } satisfies DomainConfiguration as unknown as Record<string, unknown>);
+  for (const host of [input.hosts.website_host, ...(input.hosts.redirect_hosts ?? [])].filter((value): value is string => Boolean(value))) {
+    const path = domainHostClaimPath(orgId, host);
+    for (let attempt = 0; attempt < HOST_CLAIM_ATTEMPTS; attempt++) {
+      const current = await store.getDoc<DomainHostClaim>(path);
+      const holders = [...(current?.holders ?? []).filter(holder => holder.site_id !== siteId), { site_id: siteId, claim_id: randomUUID(), exclusive: true, media_path_prefix: null, claimed_at: now, confirmed: true }];
+      if (await store.compareAndReplaceDoc(path, current, { host, holders })) break;
+    }
+  }
+}
+
+/**
  * Hosts saved before claims existed have no claim document: refuse a host another site's saved settings hold. A media
  * host may be shared only as a media host under separate, non-empty path prefixes.
  */

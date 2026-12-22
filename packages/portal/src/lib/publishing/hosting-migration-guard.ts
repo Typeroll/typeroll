@@ -5,16 +5,19 @@ import { paths, type Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { ConnectionError } from './connections';
 
-export type HostingMigrationState = 'copying' | 'preparing' | 'ready' | 'armed' | 'switching' | 'validating' | 'live' | 'cleaning' | 'completed' | 'attention' | 'failed' | 'cancelled';
+export type HostingMigrationState = 'copying' | 'preparing' | 'ready' | 'armed' | 'switching' | 'validating' | 'live' | 'proven' | 'handing_over' | 'cleaning' | 'completed' | 'attention' | 'failed' | 'cancelled';
 
 /** A migration in any other state is open: one per site, and it holds domain changes and deletion. */
 export const CLOSED_STATES: readonly HostingMigrationState[] = ['completed', 'cancelled'];
 /**
  * Publishing waits in these states. Once live (committed) the site publishes
  * to the new project, and cleanup and its proof follow the current
- * publication; only the short cleanup itself holds publishing again.
+ * publication; only the short cleanup itself holds publishing again. A
+ * transfer's move holds it until the site has been handed over: the receiving
+ * account serves the copied publication, and the sender would publish to the
+ * old project.
  */
-export const PUBLISH_HOLDING_STATES: readonly HostingMigrationState[] = ['copying', 'preparing', 'ready', 'armed', 'switching', 'validating', 'cleaning', 'attention'];
+export const PUBLISH_HOLDING_STATES: readonly HostingMigrationState[] = ['copying', 'preparing', 'ready', 'armed', 'switching', 'validating', 'proven', 'handing_over', 'cleaning', 'attention'];
 
 type Marker = Site['hosting_migration'] | null | undefined;
 export const isOpenMigration = (marker: Marker) => !!marker && !CLOSED_STATES.includes(marker.state as HostingMigrationState);
@@ -33,6 +36,10 @@ export function hostingMigrationRefusal(site: Pick<Site, 'hosting_migration'> | 
     details: { migration_id: marker.id, state: marker.state, next_tool: 'guide_site_hosting_migration' },
   };
 }
+
+/** Whether a site's migration keeps `transferId` from freezing it: any open one, except the transfer's own once it hands the site over. */
+export const migrationBlocksTransfer = (marker: Marker, transferId: string) =>
+  isOpenMigration(marker) && !(marker!.id === transferId && marker!.state === 'handing_over');
 
 /**
  * Publishing, domain changes, deletion and the site transfer call this; the

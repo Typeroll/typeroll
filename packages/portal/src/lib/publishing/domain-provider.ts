@@ -25,12 +25,13 @@ export function trafficFingerprint(records: Array<{ id: string; type: string; co
 }
 
 /** `plan`: Cloudflare's plan id (free, pro, business, enterprise); it sets per-zone rule quotas. */
-export interface ZoneSummary { id: string; name: string; status: string; name_servers?: string[]; activated_on?: string; plan?: string }
+export interface ZoneSummary { id: string; name: string; status: string; name_servers?: string[]; activated_on?: string; created_on?: string; plan?: string }
 
 function zoneSummary(zone: any): ZoneSummary {
   return { id: String(zone.id), name: String(zone.name), status: String(zone.status ?? 'unknown'),
     ...(Array.isArray(zone.name_servers) ? { name_servers: zone.name_servers.filter((server: unknown) => typeof server === 'string') } : {}),
     ...(typeof zone.activated_on === 'string' ? { activated_on: zone.activated_on } : {}),
+    ...(typeof zone.created_on === 'string' ? { created_on: zone.created_on } : {}),
     ...(typeof zone.plan?.legacy_id === 'string' ? { plan: zone.plan.legacy_id } : {}) };
 }
 

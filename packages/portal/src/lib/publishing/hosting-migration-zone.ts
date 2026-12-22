@@ -341,26 +341,81 @@ export interface RegistrarInfo {
   error?: string;
 }
 
-export async function readRegistrar(provider: ProviderClient, accountId: string, name: string): Promise<RegistrarInfo> {
-  try {
-    const domain = await provider(`/accounts/${encodeURIComponent(accountId)}/registrar/domains/${encodeURIComponent(name)}`, { missing: true });
-    if (!domain) return { registrar: 'other', current_registrar: null, name_servers: null, move_ineligible: [] };
-    const cloudflare = domain.cloudflare_registration === true || /^cloudflare/i.test(String(domain.current_registrar ?? ''));
-    const reasons = Array.isArray(domain.domain_move?.ineligibility_reasons) ? domain.domain_move.ineligibility_reasons.map((reason: unknown) => typeof reason === 'string' ? reason : JSON.stringify(reason)) : [];
-    return { registrar: cloudflare ? 'cloudflare' : 'other', current_registrar: typeof domain.current_registrar === 'string' ? domain.current_registrar : null,
-      name_servers: Array.isArray(domain.name_servers) ? domain.name_servers.map(normal).sort() : null, move_ineligible: cloudflare ? reasons : [] };
-  } catch (error) {
-    if (error instanceof ProviderError && error.status >= 500) throw error;
-    return { registrar: 'unknown', current_registrar: null, name_servers: null, move_ineligible: [], error: error instanceof ProviderError ? `HTTP ${error.status}` : 'unavailable' };
+/**
+ * Read the registration from the Registrar API (`/registrar/registrations`). It names neither nameservers nor why
+ * a move between accounts is refused, so `move_ineligible` holds only what the registration itself shows; Cloudflare
+ * checks the rest when the move is started. The older `/registrar/domains` resource, which had both, reached its end
+ * of life on 2026-09-27; it is still asked when the new one has no answer, and trusted only when it answers.
+ */
+export async function readRegistrar(provider: ProviderClient, accountId: string, name: string, now = Date.now()): Promise<RegistrarInfo> {
+  const root = `/accounts/${encodeURIComponent(accountId)}/registrar`;
+  let refused: ProviderError | null = null;
+  const read = async (route: string, retired = false) => {
+    try { return await provider(route, { missing: true }); }
+    catch (error) {
+      // Whatever a retired endpoint answers says nothing about the registration.
+      if (error instanceof ProviderError && (retired || error.status < 500)) { refused ??= error; return null; }
+      throw error;
+    }
+  };
+  const registration = await read(`${root}/registrations/${encodeURIComponent(name)}`);
+  if (registration) {
+    const reasons: string[] = [];
+    const status = String(registration.status ?? 'active');
+    if (status !== 'active') reasons.push(`the registration is ${status}`);
+    const created = Date.parse(String(registration.created_at ?? ''));
+    if (Number.isFinite(created) && now - created < 10 * 86_400_000) reasons.push('it was registered less than 10 days ago');
+    return { registrar: 'cloudflare', current_registrar: 'Cloudflare', name_servers: null, move_ineligible: reasons };
   }
+  const domain = await read(`${root}/domains/${encodeURIComponent(name)}`, true);
+  const unanswered = refused as ProviderError | null;
+  if (!domain) {
+    return unanswered ? { registrar: 'unknown', current_registrar: null, name_servers: null, move_ineligible: [], error: `HTTP ${unanswered.status}` }
+      : { registrar: 'other', current_registrar: null, name_servers: null, move_ineligible: [] };
+  }
+  const cloudflare = domain.cloudflare_registration === true || /^cloudflare/i.test(String(domain.current_registrar ?? ''));
+  const reasons = Array.isArray(domain.domain_move?.ineligibility_reasons) ? domain.domain_move.ineligibility_reasons.map((reason: unknown) => typeof reason === 'string' ? reason : JSON.stringify(reason)) : [];
+  return { registrar: cloudflare ? 'cloudflare' : 'other', current_registrar: typeof domain.current_registrar === 'string' ? domain.current_registrar : null,
+    name_servers: Array.isArray(domain.name_servers) ? domain.name_servers.map(normal).sort() : null, move_ineligible: cloudflare ? reasons : [] };
+}
+
+/** Certificate states that are, or become, usable when a pending zone is activated. */
+const READY_CERTIFICATES = new Set(['active', 'pending_deployment', 'holding_deployment']);
+
+/** Which of these hosts a certificate of the zone covers already. What cannot be read counts as not covered. */
+export async function certificateCover(provider: ProviderClient, zoneId: string, hosts: string[]): Promise<{ readable: boolean; missing: string[] }> {
+  let packs: any;
+  try { packs = await provider(`/zones/${zoneId}/ssl/certificate_packs?status=all`, { missing: true }); }
+  catch (error) { if (!(error instanceof ProviderError) || error.status >= 500) throw error; packs = null; }
+  if (!Array.isArray(packs)) return { readable: false, missing: hosts };
+  const names = new Set<string>(packs.filter(pack => READY_CERTIFICATES.has(String(pack?.status))).flatMap(pack => Array.isArray(pack.hosts) ? pack.hosts.map(normal) : []));
+  return { readable: true, missing: hosts.filter(host => !names.has(normal(host)) && !names.has(`*.${normal(host).split('.').slice(1).join('.')}`)) };
+}
+
+/** Days Cloudflare keeps a zone pending on the Free plan before it deletes it. */
+const PENDING_ZONE_DAYS = 28;
+/** When Cloudflare deletes the pending target zone; null when it is active, on a paid plan or its age is unknown. */
+export function pendingZoneExpiry(zone: { target_status: string | null; target_created_on?: string | null; target_plan?: string | null } | null | undefined): string | null {
+  const created = Date.parse(zone?.target_created_on ?? '');
+  if (zone?.target_status !== 'pending' || !Number.isFinite(created) || (zone.target_plan && zone.target_plan !== 'free')) return null;
+  return new Date(created + PENDING_ZONE_DAYS * 86_400_000).toISOString();
+}
+
+/** How a zone gets back to the old account, for the way the domain is registered. */
+export function moveBackSteps(zoneName: string, sourceNameServers: string[], registrar: RegistrarInfo['registrar'] | null | undefined): string {
+  if (registrar === 'cloudflare') {
+    return `${zoneName} is registered with Cloudflare Registrar, so it has to be moved back to the old account in Cloudflare (Domain Registration), and its nameservers there must be ${sourceNameServers.join(', ')}. Cloudflare locks a domain for 30 days after a move and does not say whether that blocks a move back; ask Cloudflare support. Otherwise fix the new account instead.`;
+  }
+  return `At the registrar, set the nameservers of ${zoneName} back to ${sourceNameServers.join(', ')}.`;
 }
 
 /** The steps that change who serves the zone, for the way the domain is registered. */
 export function nameServerSteps(zoneName: string, targetNameServers: string[], registrar: RegistrarInfo['registrar'] | null | undefined): string {
   const servers = targetNameServers.length ? targetNameServers.join(', ') : 'the ones Cloudflare shows for the new zone';
   if (registrar === 'cloudflare') {
-    return `${zoneName} is registered with Cloudflare Registrar, so its nameservers do not change at a registrar: move the domain between Cloudflare accounts. In the current account start the move to the target account (Domain Registration → Manage domains → ${zoneName}); in the target account accept it under Domain Registration within 5 days. After the move Cloudflare locks the domain against transfers for 30 days. Call expect_activation after accepting; Typeroll then checks that the registration and public DNS use the new zone's nameservers (${servers}). Leave DNSSEC off in the current zone; enable it in the new zone only after the migration has committed (Cloudflare Registrar adds the DS record).`;
+    return `${zoneName} is registered with Cloudflare Registrar, so its nameservers do not change at a registrar: move the domain between Cloudflare accounts, which Cloudflare offers only in its dashboard. In the current account start the move to the target account (Domain Registration → Manage domains → ${zoneName} → Configuration); in the target account accept it under Domain Registration → Manage domains within 5 days. After the move Cloudflare locks the domain against transfers for 30 days, so treat it as final. Call expect_activation after accepting; Typeroll then checks that the registration and public DNS use the new zone's nameservers (${servers}). Leave DNSSEC off in the current zone; enable it in the new zone only after the migration has committed (Cloudflare Registrar adds the DS record).`;
   }
-  const hint = registrar === 'unknown' ? ` (If ${zoneName} is registered with Cloudflare Registrar, move it between Cloudflare accounts instead: start the move in the current account and accept it in the target account within 5 days; Typeroll could not read the registration.)` : '';
+  // Cloudflare's API does not list every registration it holds, so "not found" is not proof of another registrar.
+  const hint = ` (If ${zoneName} is registered with Cloudflare Registrar, move it between Cloudflare accounts instead: start the move in the current account and accept it in the target account within 5 days${registrar === 'unknown' ? '; Typeroll could not read the registration' : ''}.)`;
   return `At the registrar, set the nameservers of ${zoneName} to ${servers}. Then call expect_activation; Typeroll checks for up to a day. check_activation checks once now.${hint}`;
 }
