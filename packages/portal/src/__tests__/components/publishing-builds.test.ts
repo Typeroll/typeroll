@@ -96,13 +96,18 @@ it('guides token setup in the right account and rechecks on return without claim
   expect(container.textContent).not.toContain('Shared build engine ready');
   expect(container.querySelector('a.btn')).toBeNull();
 });
-it('does not direct the user to a missing project', async () => {
+it('prepares a missing build project by itself, once, without sending the user to Cloudflare', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'build_token_required', revision: 'one', account_id: 'a'.repeat(32), account_name: 'Build account', worker_name: 'typeroll-builder-123', worker_found: false, enabled: false })));
+  const request = vi.fn(async (_url: unknown, _init?: RequestInit) => Response.json({ state: 'build_token_required', revision: 'one', account_id: 'a'.repeat(32), account_name: 'Build account', worker_name: 'typeroll-builder-123', worker_found: false, enabled: false }));
+  vi.stubGlobal('fetch', request);
   const container = document.createElement('div'); document.body.append(container); root = createRoot(container);
   await act(async () => root.render(createElement(PublishingBuilds)));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
   expect(container.querySelector('a.btn')).toBeNull();
-  expect(container.textContent).toContain('build project has not been found');
+  expect(container.textContent).toContain('The build project is being prepared.');
+  const setups = request.mock.calls.filter(([, init]) => init?.method === 'POST' && JSON.parse(String(init.body)).action === 'setup');
+  expect(setups).toHaveLength(1);
+  expect([...container.querySelectorAll('button')].map(button => button.textContent)).not.toContain('Refresh status');
 });
 it('previews a saved GitHub engine without switching providers until the explicit save action', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

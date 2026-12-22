@@ -141,7 +141,10 @@ export async function startCloudflareConnection(session: FullSession, groupId = 
   // A reconnect keeps build access while the organization builds on Cloudflare, even when the
   // connection it replaces held no OAuth grant (an API token, or one that was revoked).
   // The engine document is read by path: lib/builds imports this module (enginePath).
-  const buildsOnCloudflare = groupId === 'default' && (await getStore().getDoc<{ enabled?: boolean }>(`organizations/${session.orgId}/publishing/build_engine`))?.enabled === true;
+  // Cloudflare is the default build provider, so the first sign-in also asks for Workers Builds: the build engine is then
+  // ready without a second approval. Only an Organization that chose GitHub for builds is not asked.
+  const engine = groupId === 'default' ? await getStore().getDoc<{ enabled?: boolean; provider?: string }>(`organizations/${session.orgId}/publishing/build_engine`) : null;
+  const buildsOnCloudflare = groupId === 'default' && (engine?.provider ?? 'cloudflare') === 'cloudflare';
   const buildScopes = groupId === 'default' ? CLOUDFLARE_BUILD_SCOPES.filter(scope => buildAccess || buildsOnCloudflare || previousScopes.includes(scope)) : [];
   // Analytics and redirect rules work in each hosting account, so every Hosting Group asks for the optional scopes this
   // deployment enables. Without that configuration Analytics is still asked for on request. A reconnect keeps what was granted.

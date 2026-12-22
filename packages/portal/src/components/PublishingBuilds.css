@@ -20,3 +20,8 @@
 .publishing-builds__activity li > div { min-width: 0; overflow-wrap: anywhere; }
 .publishing-builds__activity span { display: block; font-size: .875rem; margin-top: 4px; }
 #build-provider { width: 100%; min-height: 44px; font: inherit; }
+
+.publishing-builds__option { display: flex; flex-direction: column; gap: 4px; }
+.publishing-builds__option p { margin: 0 0 0 30px; }
+.publishing-builds__check { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; font-weight: 500; }
+.publishing-builds__check input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; }

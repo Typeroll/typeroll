@@ -1,7 +1,7 @@
 import { buildActivity, cancelGithubTask } from './activity';
 import { randomUUID } from 'node:crypto';
 import { getStore } from '../datastore';
-import { ConnectionError } from '../publishing/connections';
+import { ConnectionError, getConnection } from '../publishing/connections';
 import { readBuildEngine } from './cloudflare';
 import { readGithubEngine, configureGithubEngine, refreshGithubRunnerState } from './github';
 import { configureBuildEngine } from './setup';
@@ -83,7 +83,9 @@ export async function readBuildSettings(org: string) {
     const reason = engineUpdateReason(config && { ...config, provider });
     // The saved engine document keeps the Node.js version of its first setup; the configuration is what builds run on.
     const node = runningRuntime(config) ?? engines[provider].node_version;
-    engines[provider] = { ...engines[provider], node_version: node, required_node_version: BUILD_RUNTIME, update_available: reason !== null, update_reason: reason };
+    // The GitHub account that holds the builder repository: Cloudflare's own setup asks for it by name.
+    engines[provider] = { ...engines[provider], node_version: node, required_node_version: BUILD_RUNTIME, update_available: reason !== null, update_reason: reason,
+      runner_owner: typeof config?.owner === 'string' ? config.owner : null };
     if (reason === 'capability_missing') {
       engines[provider] = { ...engines[provider], enabled: false, state: 'setup_required', issue: {
         code: 'build_engine_update_required', message: config && !engineRunsCurrentRuntime(config) ? engineRuntimeMessage(node, selection.auto_update)
@@ -94,7 +96,9 @@ export async function readBuildSettings(org: string) {
   // Keep the existing top-level selected-engine fields for older API clients.
   // The same Cloudflare connection issue the Publishing card shows, e.g. a token without Workers Scripts: Edit.
   return { ...engines[selection.provider], selection, engines, local_builds: normalizeLocalBuilds(selection.local_builds),
-    cloudflare_permission_issue: await readCloudflarePermissionIssue(org), ...await buildActivity(org) };
+    cloudflare_permission_issue: await readCloudflarePermissionIssue(org),
+    // GitHub Actions needs no build token in Cloudflare: the Builds card suggests it when GitHub is already connected.
+    github_connected: (await getConnection(org, 'github')).status === 'connected', ...await buildActivity(org) };
 }
 export async function configureBuildSettings(org: string, input: Record<string, unknown>) {
   if (input.provider !== undefined && input.provider !== 'cloudflare' && input.provider !== 'github') throw new ConnectionError('Choose Cloudflare or GitHub.', 400);

@@ -29,6 +29,8 @@ export interface BuildEngine {
   worker_name: string;
   worker_found?: boolean;
   runner_repo: string;
+  /** The GitHub account that holds runner_repo, from the engine configuration; null before setup. */
+  runner_owner?: string | null;
   protocol: number;
   /** The Node.js version builds run on. Build settings reads take it from the engine configuration. */
   node_version: string;
