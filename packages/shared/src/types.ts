@@ -2393,13 +2393,14 @@ export interface DeployJob {
      * Cache-Control no-transform, which keeps Cloudflare from compressing it. `content_encoding` is what the check
      * saw; null alone is not proof of an uncompressed page, because Cloudflare answers the check's Worker uncompressed.
      */
-    observed?: { checked_at: string; url: string; content_encoding: string | null; no_transform?: boolean; answered: boolean };
+    observed?: { checked_at: string; url: string; content_encoding: string | null; no_transform?: boolean; answered: boolean; body_bytes?: number; gzip_bytes?: number };
     /**
      * Read in the same single check: the heaviest other page of the build output, and one of its own stylesheets
      * (else scripts). At most one entry each; absent when the build output has none. `size` is the built file's bytes.
+     * Every entry measures its body, uncompressed and with gzip (`body_bytes`, `gzip_bytes`).
      */
-    observed_pages?: Array<{ checked_at: string; url: string; content_encoding: string | null; no_transform?: boolean; answered: boolean; size?: number }>;
-    observed_assets?: Array<{ checked_at: string; url: string; content_encoding: string | null; no_transform?: boolean; answered: boolean; size?: number }> };
+    observed_pages?: Array<{ checked_at: string; url: string; content_encoding: string | null; no_transform?: boolean; answered: boolean; size?: number; body_bytes?: number; gzip_bytes?: number }>;
+    observed_assets?: Array<{ checked_at: string; url: string; content_encoding: string | null; no_transform?: boolean; answered: boolean; size?: number; body_bytes?: number; gzip_bytes?: number }> };
   /**
    * External iframes of the publication, read once after it went live: whether this host may show each one
    * (iframe allowlist, X-Frame-Options, CSP frame-ancestors). Informational; never blocks a publication.

@@ -104,6 +104,10 @@ export function readinessAction(item: ReadinessItemView, siteId: string): Readin
       return { text: 'Replace each listed custom CSS rule with the matching Style, design token or block setting.', href: `${site(siteId)}/styles`, hrefLabel: 'Open Styles' };
     case 'ai_crawler_zone_conflict':
       return { text: withoutSettingKeys(item.fix), ...seo('setting-ai_crawler_policy') };
+    case 'page_weight':
+      return { text: item.status === 'warning' ? withoutSettingKeys(item.fix) : 'Publish the site. The publication measures its pages.', ...pages };
+    case 'embeds':
+      return { text: withoutSettingKeys(item.fix), ...pages };
     default:
       return { text: withoutSettingKeys(item.fix) };
   }

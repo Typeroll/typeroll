@@ -50,6 +50,22 @@ addresses never change afterwards.
   towards the 20,000 files one publication can hold (the limit of Cloudflare
   Pages on its Free plan, which Typeroll applies to every site).
 
+## Publish
+
+After every publication, also to a test address, check the published address in
+this order:
+
+1. `read_site_readiness`: its `delivery` says whether compression, the HTML's
+   size and the embeds passed when the publication measured them. `failed` means
+   the site is not ready to deliver.
+2. `node scripts/typeroll/check_delivery.cjs https://PUBLISHED-ADDRESS`
+   (scripts/README.md): the same and what only a browser can measure, the loading
+   time (LCP) on a slow phone connection, the picture files of the logo and hero,
+   and the pages in WebKit. The site is ready to deliver only when this passes.
+
+A failure never stops a publication to a test address. Fix it, publish again and
+repeat the check before you call the site done.
+
 ## Launch
 
 Before the first production publication and again after it, follow the Launch

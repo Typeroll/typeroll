@@ -2774,7 +2774,8 @@ describe('compressed HTML on the website host', () => {
     await goLiveThroughDomainSwitch({ prepared: job => expect(job.transport_compression).toMatchObject({ state: 'permission_required' }) });
     expect(pushed()).not.toHaveProperty('transport_compression');
     expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded', phase: 'live',
-      transport_compression: { state: 'permission_required', code: 'permission_required', hosts: ['www.example.com'] } });
+      // Measured once also without a rule: the readiness report reads it.
+      transport_compression: { state: 'permission_required', code: 'permission_required', hosts: ['www.example.com'], observed: { url: 'https://www.example.com/' } } });
   });
 });
 

@@ -19,7 +19,8 @@ import { emptyRequiredFieldFindings, emptyRequiredFieldHref, emptyRequiredFieldL
 import { missingRequiredSiteFields } from './site-fields-write';
 import { vstore } from './version-store';
 import { compareZoneAiPolicy, type ZoneAiPolicyRead } from './publishing/zone-ai-policy';
-import { describeObservations, uncompressedObservations } from './publishing/transport-compression';
+import { collectEmbeds, type EmbedCheckReport } from './publishing/embed-checks';
+import { describeObservations, transferredBytes, uncompressedObservations } from './publishing/transport-compression';
 import { analyticsSetupView } from './apps/analytics-setup';
 import type { AnalyticsSiteCheck } from './apps/analytics-site-check';
 
@@ -28,7 +29,7 @@ export const READINESS_ITEM_IDS = [
   'privacy_page', 'contact_page', 'not_found_page',
   'indexable_pages', 'orphan_pages', 'menus', 'site_fields', 'live_snippets', 'demo_media', 'placeholders', 'empty_required_fields', 'time_zone', 'duplicate_titles', 'duplicate_descriptions', 'heading_h1', 'long_descriptions',
   'duplicate_fonts', 'custom_css_overrides',
-  'ai_crawler_zone_conflict', 'structured_data', 'compressed_pages',
+  'ai_crawler_zone_conflict', 'structured_data', 'compressed_pages', 'page_weight', 'embeds',
 ] as const;
 export type ReadinessItemId = (typeof READINESS_ITEM_IDS)[number];
 export type ReadinessStatus = 'ok' | 'suggestion' | 'warning';
@@ -51,8 +52,40 @@ export interface SiteReadinessReport {
   site_id: string;
   checked_at: string;
   summary: { ok: number; suggestions: number; warnings: number };
+  /** Whether the site may be called ready to deliver: the published address, not the saved content. */
+  delivery: DeliveryReadiness;
   items: ReadinessItem[];
 }
+
+/** Items about the published address, the ones check_delivery.cjs measures too. */
+export const DELIVERY_ITEM_IDS = ['compressed_pages', 'page_weight', 'embeds'] as const satisfies readonly ReadinessItemId[];
+export type DeliveryItemId = (typeof DELIVERY_ITEM_IDS)[number];
+type DeliveryState = 'passed' | 'failed' | 'not_measured';
+export interface DeliveryReadiness {
+  /**
+   * `failed` when one of the delivery items failed, `not_measured` when one has no measurement of the last
+   * publication, else `passed`: what Typeroll can measure passed. It never stops a publication.
+   */
+  status: DeliveryState;
+  message: string;
+  /** The published address the last publication measured, and when. */
+  address: string | null;
+  measured_at: string | null;
+  checks: Array<{ item: DeliveryItemId; status: DeliveryState }>;
+  /** What only a browser can measure, so this report never says it: the workspace script does. */
+  not_measured_here: string[];
+  script: string;
+}
+
+/** Transferred HTML of one page, the limit check_delivery.cjs uses (LIMITS.html). */
+export const MAX_PAGE_HTML_BYTES = 100 * 1024;
+export const DELIVERY_SCRIPT = 'scripts/typeroll/check_delivery.cjs';
+export const DELIVERY_NOT_MEASURED_HERE: readonly string[] = [
+  'the largest contentful paint (LCP) on a slow phone connection',
+  'which picture file the logo and the hero use, compared with the size they are shown at',
+  'the pages in WebKit, Safari\'s engine, with an iPhone\'s size',
+  'the total weight of a page with its pictures and scripts, and whether an embed shows anything',
+];
 
 export const LAUNCH_CHECKLIST_URL = 'https://typeroll.com/docs/guides/launch-checklist/';
 export const MAX_DESCRIPTION_LENGTH = 160;
@@ -86,6 +119,8 @@ export interface ReadinessInput {
   analyticsSite?: AnalyticsSiteCheck | null;
   /** The transport compression report of the site's last main publication; null or absent when there is none. */
   transportCompression?: DeployJob['transport_compression'] | null;
+  /** The embed checks of that publication; null or absent when it recorded none. */
+  embedChecks?: EmbedCheckReport | null;
   now?: Date;
 }
 
@@ -378,6 +413,33 @@ export function buildSiteReadiness(input: ReadinessInput): SiteReadinessReport {
     }
   }
 
+  // page_weight: the HTML a visitor downloads, measured in the last publication's single check.
+  const measured = [compression?.observed, ...(compression?.observed_pages ?? [])].flatMap(entry => {
+    const bytes = transferredBytes(entry);
+    return entry && bytes !== null ? [{ path: new URL(entry.url).pathname, bytes }] : [];
+  });
+  const kilobytes = (bytes: number) => `${Math.round(bytes / 1024)} kB`;
+  const heavy = measured.filter(entry => entry.bytes > MAX_PAGE_HTML_BYTES);
+  if (!measured.length) items.push(item('page_weight', 'suggestion', 'No publication of the main version has measured how much HTML its pages send.', 'Publish the site; the publication measures the home page and the heaviest other page.'));
+  else if (heavy.length) {
+    items.push(item('page_weight', 'warning', `${heavy.length === 1 ? 'A page sends' : `${heavy.length} pages send`} more than ${kilobytes(MAX_PAGE_HTML_BYTES)} of HTML, so the first view is slow on a phone.`,
+      compression?.observed?.no_transform ? 'Send pages compressed first (the Compressed pages item), then publish again.' : 'Move large inline SVG or data: images to files, shorten long lists with pagination, and remove hidden copies of content, then publish again.',
+      heavy.map(entry => `${entry.path} (${kilobytes(entry.bytes)})`)));
+  } else items.push(item('page_weight', 'ok', `${measured.map(entry => `${entry.path} sends about ${kilobytes(entry.bytes)}`).join(', ')} of HTML; at most ${kilobytes(MAX_PAGE_HTML_BYTES)} is the limit.`, 'None needed.'));
+
+  // embeds: what each embedded address answered the last publication, and whether it lets this website show it.
+  const embedReport = input.embedChecks;
+  const refused = (embedReport?.embeds ?? []).filter(entry => !['ok', 'not_checked'].includes(entry.verdict));
+  const unread = (embedReport?.embeds ?? []).filter(entry => entry.verdict === 'not_checked').length + (embedReport?.omitted ?? 0);
+  const savedEmbeds = embedReport ? 0 : collectEmbeds({ pages: input.pages, partials: input.partials, settings: input.settings }).length;
+  if (refused.length) {
+    items.push(item('embeds', 'warning', `${refused.length} embed${refused.length === 1 ? ' does' : 's do'} not show on ${embedReport!.host}.`,
+      'Follow what each address needs: allow its host, ask its owner to allow this website, or replace it. Then publish again.', refused.map(entry => `${entry.pages.join(', ')}: ${entry.message}`)));
+  } else if (unread || savedEmbeds) {
+    items.push(item('embeds', 'suggestion', unread ? `${unread} embedded address${unread === 1 ? ' was' : 'es were'} not checked by the last publication.` : `The site has ${savedEmbeds} embed${savedEmbeds === 1 ? '' : 's'} that no publication has checked.`,
+      unread ? `Check ${unread === 1 ? 'it' : 'them'} in a browser on the published address.` : 'Publish the site; the publication checks each embedded address once.'));
+  } else items.push(item('embeds', 'ok', embedReport?.embeds.length ? `All ${embedReport.embeds.length} embedded addresses answer and let ${embedReport.host} show them.` : 'The site has no embeds from other websites.', 'None needed.'));
+
   // orphan_pages
   const liveSources = new Set([...live.map(page => `page:${page.id}`), ...partials.map(partial => `partial:${partial.id}`), ...publishedTemplates.map(t => `template:${t.id}`), ...[...placedMenus].map(id => `menu:${id}`)]);
   const listed = new Set<string>();
@@ -480,7 +542,31 @@ export function buildSiteReadiness(input: ReadinessInput): SiteReadinessReport {
       suggestions: items.filter(entry => entry.status === 'suggestion').length,
       warnings: items.filter(entry => entry.status === 'warning').length,
     },
+    delivery: deliveryReadiness(items, input),
     items,
+  };
+}
+
+/** Compression that waits for the next publication or a live host is still uncompressed now, so it is not a pass. */
+const UNCOMPRESSED_NOW = new Set(['next_publication']);
+
+/** Whether the published address passed what Typeroll can measure of the workspace's delivery check. */
+function deliveryReadiness(items: ReadinessItem[], input: ReadinessInput): DeliveryReadiness {
+  const checks = DELIVERY_ITEM_IDS.map(id => {
+    const entry = items.find(candidate => candidate.id === id)!;
+    return { item: id, status: entry.status === 'ok' ? 'passed' as const : entry.status === 'warning' || UNCOMPRESSED_NOW.has(entry.code ?? '') ? 'failed' as const : 'not_measured' as const };
+  });
+  const status = checks.some(check => check.status === 'failed') ? 'failed' : checks.some(check => check.status === 'not_measured') ? 'not_measured' : 'passed';
+  const browser = `This report cannot measure ${DELIVERY_NOT_MEASURED_HERE.join('; ')}. Run ${DELIVERY_SCRIPT} on the published address for those.`;
+  const failed = checks.filter(check => check.status === 'failed').map(check => check.item).join(', ');
+  const observed = input.transportCompression?.observed;
+  return {
+    status, checks, not_measured_here: [...DELIVERY_NOT_MEASURED_HERE], script: DELIVERY_SCRIPT,
+    message: status === 'failed' ? `The site is not ready to deliver: ${failed} failed on the published address. Publishing is not stopped. ${browser}`
+      : status === 'not_measured' ? `The site does not count as ready to deliver yet: the last publication did not measure everything. ${browser}`
+        : `What Typeroll measures on the published address passed. ${browser} The site is ready to deliver when that passes too.`,
+    address: observed ? new URL(observed.url).origin : input.embedChecks ? `https://${input.embedChecks.host}` : null,
+    measured_at: observed?.checked_at ?? input.embedChecks?.checked_at ?? null,
   };
 }
 
@@ -539,18 +625,19 @@ export async function readSiteReadiness(args: {
   const snippets = await store.listDocs<Snippet>(paths.snippets(orgId, siteId));
   const liveFiles = snippets.length || liveSiteFieldNames(siteFields.groups).length
     ? await (await import('./snippet-write')).snippetLiveInfo({ orgId, siteId }) : undefined;
-  const transportCompression = await lastPublicationCompression(store, orgId, siteId);
-  return buildSiteReadiness({ siteId, settings, pages, partials, templates, contentTypes, blockTypes, menus, siteFields, snippets, liveFiles, media, apps: apps ?? null, links, zone, analyticsSite, transportCompression });
+  const lastPublication = await lastPublicationJob(store, orgId, siteId);
+  return buildSiteReadiness({ siteId, settings, pages, partials, templates, contentTypes, blockTypes, menus, siteFields, snippets, liveFiles, media, apps: apps ?? null, links, zone, analyticsSite,
+    transportCompression: lastPublication?.transport_compression ?? null, embedChecks: (lastPublication?.embed_checks as EmbedCheckReport | null | undefined) ?? null });
 }
 
-/** The compression report of the job that produced the site's current main publication, or null. */
-async function lastPublicationCompression(store: ReadWriteStore, orgId: string, siteId: string): Promise<DeployJob['transport_compression'] | null> {
+/** The job that produced the site's current main publication, or null: what it measured on the published address. */
+async function lastPublicationJob(store: ReadWriteStore, orgId: string, siteId: string): Promise<DeployJob | null> {
   try {
     const target = await store.getDoc<{ last_publication?: { snapshot_job_id?: string } | null }>(`${paths.site(orgId, siteId)}/publishing_targets/main`);
     const jobId = target?.last_publication?.snapshot_job_id;
     if (!jobId) return null;
-    return (await store.getDoc<DeployJob>(paths.deploy(orgId, siteId, jobId)))?.transport_compression ?? null;
-  } catch (error) { logSkipped('site-readiness/lastPublicationCompression/getDoc', error); return null; }
+    return await store.getDoc<DeployJob>(paths.deploy(orgId, siteId, jobId));
+  } catch (error) { logSkipped('site-readiness/lastPublicationJob/getDoc', error); return null; }
 }
 
 /** What to do when Cloudflare refused or did not answer Typeroll's Configuration Rule change. */

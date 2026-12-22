@@ -110,6 +110,29 @@ export interface TransportCompressionObservation {
   answered: boolean;
   /** Its size in the build output in bytes, when the build recorded it (pages and assets only). */
   size?: number;
+  /** The answer's body in bytes, uncompressed and with gzip, measured in the same read (from Core 0.3.156). */
+  body_bytes?: number;
+  gzip_bytes?: number;
+}
+
+/**
+ * About how many bytes a visitor downloads for an observed address: all of it while it carries no-transform, else its
+ * gzip size, since the check's Worker never receives a compressed answer itself. Null when it was not measured.
+ */
+export function transferredBytes(entry: Pick<TransportCompressionObservation, 'answered' | 'no_transform' | 'body_bytes' | 'gzip_bytes'> | undefined): number | null {
+  if (!entry?.answered) return null;
+  return (entry.no_transform ? entry.body_bytes : entry.gzip_bytes) ?? null;
+}
+
+/** Counts a body and its gzip size while it streams, without holding it; null when it cannot be read to the end. */
+async function measureBody(body: ReadableStream<Uint8Array> | null): Promise<{ body_bytes: number; gzip_bytes: number } | null> {
+  if (!body) return null;
+  let body_bytes = 0, gzip_bytes = 0;
+  try {
+    const counted = body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform(chunk, controller) { body_bytes += chunk.byteLength; controller.enqueue(chunk); } }));
+    const reader = counted.pipeThrough(new CompressionStream('gzip') as unknown as ReadableWritablePair<Uint8Array, Uint8Array>).getReader();
+    for (;;) { const { value, done } = await reader.read(); if (done) return { body_bytes, gzip_bytes }; gzip_bytes += value.byteLength; }
+  } catch { return null; }
 }
 
 /** What the observation reads besides the home page: paths of the publication's own website host. */
@@ -504,8 +527,9 @@ export async function observeTransportCompression(host: string, options: { fetch
     try {
       const encoding = handle.response.headers.get('content-encoding')?.trim().toLowerCase() || null;
       const noTransform = /(?:^|,)\s*no-transform\s*(?:,|$)/i.test(handle.response.headers.get('cache-control') ?? '');
+      const answered = handle.response.status === 200;
       return { checked_at: now(), url, content_encoding: encoding && encoding !== 'identity' ? encoding.slice(0, 32) : null, no_transform: noTransform,
-        answered: handle.response.status === 200, ...size };
+        answered, ...size, ...(answered ? await measureBody(handle.response.body) : null) };
     } finally { await handle.close(); }
   } catch { return { checked_at: now(), url, content_encoding: null, answered: false, ...size }; }
 }

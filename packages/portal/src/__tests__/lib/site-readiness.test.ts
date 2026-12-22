@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { defaultSiteSettings, type Block, type Media, type Page, type Partial as PartialDoc, type SiteSettings } from '@typeroll/shared';
-import { buildSiteReadiness, countH1, READINESS_ITEM_IDS, shareImageProblem, type ReadinessInput } from '../../lib/site-readiness';
+import { createRequire } from 'node:module';
+import { buildSiteReadiness, countH1, DELIVERY_ITEM_IDS, MAX_PAGE_HTML_BYTES, READINESS_ITEM_IDS, shareImageProblem, type ReadinessInput } from '../../lib/site-readiness';
 import { compareZoneAiPolicy, readZoneAiPolicy, type ZoneAiPolicy } from '../../lib/publishing/zone-ai-policy';
 
 const heading = (text: string, level = 'h2'): Block => ({ id: text, type: 'core/heading', data: { text, level } });
@@ -22,7 +23,9 @@ function input(overrides: Partial<ReadinessInput> = {}, settings: Partial<SiteSe
     analyticsSite: 'analyticsSite' in overrides ? overrides.analyticsSite : { status: 'ok', message: 'Cloudflare has the Web Analytics site tag enabled.', next_step: 'None needed.' },
     links: overrides.links ?? { links: ['/about/', '/contact/', '/privacy/'].map(path => ({ from: 'partial:header', path })) },
     zone: overrides.zone ?? { status: 'no_host' }, transportCompression: 'transportCompression' in overrides ? overrides.transportCompression
-      : { state: 'enabled', code: 'rule_verified', message: 'Rule verified.', hosts: ['www.example.com'], checked_at: '2026-11-01T12:00:00Z' },
+      : { state: 'enabled', code: 'rule_verified', message: 'Rule verified.', hosts: ['www.example.com'], checked_at: '2026-11-01T12:00:00Z',
+        observed: { checked_at: '2026-11-01T12:01:00Z', url: 'https://www.example.com/', content_encoding: null, no_transform: false, answered: true, body_bytes: 90_000, gzip_bytes: 18_000 } },
+    embedChecks: overrides.embedChecks ?? null,
   };
 }
 const byId = (report: ReturnType<typeof buildSiteReadiness>) => Object.fromEntries(report.items.map(item => [item.id, item]));
@@ -312,3 +315,60 @@ describe('compressed_pages', () => {
   });
 });
 
+
+describe('delivery: what the published address was measured to send', () => {
+  const HOME = { checked_at: '2026-12-15T10:00:00Z', url: 'https://www.example.com/', content_encoding: null, no_transform: false, answered: true, body_bytes: 90_000, gzip_bytes: 18_000 };
+  const compression = (extra: Record<string, unknown> = {}) => ({ state: 'enabled', code: 'rule_verified', message: 'Rule verified.', hosts: ['www.example.com'], checked_at: '2026-12-15T10:00:00Z', observed: HOME, ...extra }) as any;
+  const embeds = (...verdicts: string[]) => ({ checked_at: '2026-12-15T10:00:00Z', host: 'www.example.com', omitted: 0,
+    embeds: verdicts.map((verdict, index) => ({ url: `https://widget.example/${index}`, pages: ['/contact/'], verdict, message: `widget.example says ${verdict}.` })) }) as any;
+  const read = (overrides: Partial<ReadinessInput>) => buildSiteReadiness(input({ transportCompression: compression(), ...overrides }));
+
+  it('passes when compression, page weight and embeds passed, and still names what only a browser can measure', () => {
+    const { delivery, items } = read({ embedChecks: embeds('ok', 'ok') });
+    expect(delivery).toMatchObject({ status: 'passed', address: 'https://www.example.com', measured_at: '2026-12-15T10:00:00Z', script: 'scripts/typeroll/check_delivery.cjs' });
+    expect(delivery.checks.map(check => check.item)).toEqual([...DELIVERY_ITEM_IDS]);
+    for (const word of [/LCP/, /picture file/, /WebKit/]) { expect(delivery.message).toMatch(word); expect(delivery.not_measured_here.join(' ')).toMatch(word); }
+    expect(delivery.message).toContain('Run scripts/typeroll/check_delivery.cjs on the published address');
+    expect(byId({ items } as never).page_weight.message).toContain('/ sends about 18 kB of HTML');
+  });
+
+  it.each([
+    ['uncompressed pages', { transportCompression: compression({ state: 'permission_required', code: 'permission_required', message: 'Lacks it.' }) }, 'compressed_pages'],
+    ['a switch whose pages are uncompressed until the next publication', { transportCompression: compression({ state: 'not_applicable', code: 'next_publication', message: 'Next time.' }) }, 'compressed_pages'],
+    ['a page above the limit', { transportCompression: compression({ observed_pages: [{ ...HOME, url: 'https://www.example.com/Guide/', gzip_bytes: 140 * 1024 }] }) }, 'page_weight'],
+    ['an embed that refuses the website', { embedChecks: embeds('ok', 'frame_ancestors') }, 'embeds'],
+    ['an embed that answers with an error', { embedChecks: embeds('http_status') }, 'embeds'],
+  ] as const)('is not ready to deliver with %s, and never calls it a blocker', (_name, overrides, failed) => {
+    const { delivery } = read(overrides as Partial<ReadinessInput>);
+    expect(delivery.status).toBe('failed');
+    expect(delivery.checks.find(check => check.item === failed)?.status).toBe('failed');
+    expect(delivery.message).toMatch(/^The site is not ready to deliver: .+ Publishing is not stopped\./);
+  });
+
+  it('names the page and its weight, and points at compression first when that is the cause', () => {
+    const heavy = byId(read({ transportCompression: compression({ observed_pages: [{ ...HOME, url: 'https://www.example.com/Guide/', gzip_bytes: 140 * 1024 }] }) })).page_weight;
+    expect(heavy).toMatchObject({ status: 'warning', details: ['/Guide/ (140 kB)'] });
+    const plain = byId(read({ transportCompression: compression({ observed: { ...HOME, no_transform: true, body_bytes: 351 * 1024, gzip_bytes: 56 * 1024 } }) })).page_weight;
+    expect(plain).toMatchObject({ status: 'warning', details: ['/ (351 kB)'], fix: expect.stringContaining('compressed first') });
+  });
+
+  it('does not count as ready before anything was measured', () => {
+    const withEmbed = page('contact', '/contact/', { blocks: [{ id: 'e', type: 'core/embed', data: { html: '<iframe src="https://widget.example/a"></iframe>' } }] } as never);
+    for (const overrides of [{ transportCompression: null }, { transportCompression: compression({ observed: undefined }) }, { pages: [...input().pages.filter(item => item.id !== 'contact'), withEmbed] }, { embedChecks: { ...embeds('ok'), omitted: 3 } }]) {
+      expect(read(overrides as Partial<ReadinessInput>).delivery.status).toBe('not_measured');
+    }
+    expect(read({ transportCompression: null }).delivery).toMatchObject({ address: null, measured_at: null });
+  });
+
+  it('uses the limit and the frame rules of the workspace script', async () => {
+    const script = createRequire(import.meta.url)('../../../../mcp-server/workspace-templates/scripts/typeroll/check_delivery.cjs');
+    expect(MAX_PAGE_HTML_BYTES).toBe(script.LIMITS.html);
+    const { checkEmbed } = await import('../../lib/publishing/embed-checks');
+    const origin = 'https://www.example.com', target = 'https://www.youtube.com/embed/x';
+    for (const headers of [{}, { 'x-frame-options': 'DENY' }, { 'x-frame-options': 'SAMEORIGIN' }, { 'content-security-policy': "frame-ancestors 'none'" }, { 'content-security-policy': 'frame-ancestors https://*.example.com' },
+      { 'content-security-policy': 'frame-ancestors https://other.example', 'x-frame-options': 'DENY' }, { 'content-security-policy': 'frame-ancestors *', 'x-frame-options': 'DENY' }] as Array<Record<string, string>>) {
+      const portal = await checkEmbed(target, 'www.example.com', [], (async () => new Response('', { headers })) as unknown as typeof fetch);
+      expect(portal.verdict === 'ok', JSON.stringify(headers)).toBe(script.frameRules(headers, origin, target).blocked === null);
+    }
+  });
+});

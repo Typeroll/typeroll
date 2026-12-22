@@ -7,7 +7,7 @@ import { getStore } from '../../lib/datastore';
 import { connectionPath, sealCredentials } from '../../lib/publishing/connections';
 import { ProviderError } from '../../lib/publishing/providers.mjs';
 import {
-  TRANSPORT_RULE_DESCRIPTION, ensureTransportCompressionRule, journaledTransportProvider, legacyTransportRuleRef, pagesDevCompression, prepareTransportCompression, observeTransportCompression, withCompressionObservation, recheckTransportCompression, compressionTargets, observePublicationCompression,
+  TRANSPORT_RULE_DESCRIPTION, ensureTransportCompressionRule, journaledTransportProvider, legacyTransportRuleRef, pagesDevCompression, prepareTransportCompression, transferredBytes, observeTransportCompression, withCompressionObservation, recheckTransportCompression, compressionTargets, observePublicationCompression,
   transportCompressionHosts, transportRuleExpression, transportRuleRef,
 } from '../../lib/publishing/transport-compression';
 import { ConnectionError } from '../../lib/publishing/connections';
@@ -563,6 +563,27 @@ describe('observeTransportCompression', () => {
     // Observations recorded before no_transform existed prove nothing either.
     const recorded = { checked_at: report.checked_at, url: 'https://www.example.com/', content_encoding: null, answered: true };
     expect(withCompressionObservation(report, recorded).message).toBe(report.message);
+  });
+
+  it('measures what a visitor downloads: all of it with no-transform, else its gzip size', async () => {
+    const body = `<html>${'<p>repeated text</p>'.repeat(5000)}</html>`;
+    const read = (headers: Record<string, string>, status = 200) => observeTransportCompression('www.example.com', { fetchImpl: vi.fn(async () => new Response(body, { status, headers })) as unknown as typeof fetch, validate });
+    const plain = await read({ 'cache-control': 'max-age=0, no-transform' }), compressed = await read({ 'cache-control': 'max-age=0' });
+    expect(plain.body_bytes).toBe(body.length);
+    expect(plain.gzip_bytes).toBeLessThan(body.length / 20);
+    expect(transferredBytes(plain)).toBe(body.length);
+    expect(transferredBytes(compressed)).toBe(compressed.gzip_bytes);
+    // An error page, an address that did not answer and an older observation measure nothing.
+    expect(transferredBytes(await read({}, 503))).toBeNull();
+    expect(transferredBytes({ answered: true, no_transform: false })).toBeNull();
+    expect(transferredBytes(undefined)).toBeNull();
+  });
+
+  it('keeps what the headers said when the body breaks off', async () => {
+    const broken = new ReadableStream({ pull(controller) { controller.enqueue(new Uint8Array(10)); controller.error(new Error('cut off')); } });
+    const observed = await observeTransportCompression('www.example.com', { fetchImpl: vi.fn(async () => new Response(broken, { headers: { 'cache-control': 'no-transform' } })) as unknown as typeof fetch, validate });
+    expect(observed).toMatchObject({ answered: true, no_transform: true });
+    expect(observed).not.toHaveProperty('body_bytes');
   });
 
   it('picks the heaviest other page and one own stylesheet, else script, from the build output', () => {

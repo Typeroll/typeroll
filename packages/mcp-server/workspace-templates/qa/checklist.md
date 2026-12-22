@@ -62,7 +62,9 @@
 Run this before the first production publication, again after it, and after
 major changes. The report covers the whole site; it warns and never blocks.
 
-- [ ] Run `read_site_readiness` on the confirmed Site and Version.
+- [ ] Run `read_site_readiness` on the confirmed Site and Version. Its `delivery`
+  must not be `failed`, and `check_delivery.cjs` must have passed on the
+  published address; the report cannot measure LCP, picture choice or WebKit.
 - [ ] Fix each `warning` and `suggestion` with the tool its `fix` names, or
   record why it stays open as a notebook decision. A missing default share image is a
   suggestion; leave it when the owner chose to skip it.

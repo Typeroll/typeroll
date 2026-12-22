@@ -1466,11 +1466,11 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         logSkipped('customer-runner/executePublicationAttempt/switchedHostCompression', error);
       }
     }
-    // With a verified rule, one read of the live home page, the heaviest other page and one own stylesheet or script
-    // (picked from this build's file list) confirms they are sent compressed; it never fails the publication.
-    // Once per publication, never repeated. Any other report already says the HTML keeps no-transform and is uncompressed.
+    // One read of the live home page, the heaviest other page and one own stylesheet or script (picked from this build's
+    // file list) records whether they are sent compressed and how large they are; it never fails the publication.
+    // Once per publication, never repeated. The readiness report reads what was recorded instead of measuring again.
     const compressionReport = (await store.getDoc<GitJob>(jobPath))?.transport_compression as TransportCompressionReport | null | undefined;
-    if (args.versionId === 'main' && compressionReport?.state === 'enabled' && !compressionReport.observed) {
+    if (args.versionId === 'main' && compressionReport && compressionReport.code !== 'domain_not_active' && !compressionReport.observed) {
       const observation = await measurePublicationStep('compression_prepare', async () =>
         observePublicationCompression(publication!.website_host, await publicationCompressionTargets(args.orgId, publication!.static_checks_key)));
       await assertLease();
