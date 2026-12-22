@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { transformSync } from 'esbuild';
 import { bundleBlockAssets } from './source/bundle-blocks';
 import { buildSearchIndexIfUsed } from './source/search-index';
 import { aiContentSignal, applyQueryRedirects, injectExtensionMarkup, isExtensionAssetPath, markdownRoutesShadowedByRedirects, pagesRedirectsFile, pagesShadowedByRedirect, pageRobots, withoutMarkdownAlternate } from '@typeroll/shared';
@@ -9,16 +10,16 @@ import { publicationPagesHeaders } from './source/pages-headers';
 import { vendorExtensionAssets } from './source/extensions/assets';
 import { vendorThemeFonts, writeFrozenThemeFonts, type FrozenThemeFonts } from './source/extensions/theme-fonts';
 import type { ExtensionRuntimeSnapshot, FrozenExtensionMarkup } from '@typeroll/shared';
-import { extractSharedStylesheets, withPlannedLinks } from '@typeroll/shared';
+import { extractSharedStylesheets, minifiesSharedStylesheets, withPlannedLinks } from '@typeroll/shared';
 // @ts-ignore -- the validator is plain JavaScript; planned links resolve exactly as it does.
 import { artifactIndex, artifactTargets, externalRouteOwners, plannedTarget } from '../packages/site-template/src/lib/publication-validation.mjs';
 
-export async function postprocess(dist: string, publication: { bulk_redirects_enabled?: boolean; publication_id: string; previous_website_hosts?: string[]; transport_compression?: { hosts?: string[] } | null; robots_blocked?: boolean; site: { domain?: string; domain_alias?: string }; settings: { sitewide_noindex?: boolean; sitewide_nofollow?: boolean; ai_crawler_policy?: string; trailing_slash?: TrailingSlashPolicy; fonts?: { heading?: string; body?: string; mono?: string; delivery?: 'self_hosted' | 'google' } }; redirects?: Redirect[]; extensions?: ExtensionRuntimeSnapshot; theme_fonts?: FrozenThemeFonts; extension_markup?: FrozenExtensionMarkup }) {
+export async function postprocess(dist: string, publication: { bulk_redirects_enabled?: boolean; publication_id: string; previous_website_hosts?: string[]; transport_compression?: { hosts?: string[] } | null; robots_blocked?: boolean; site: { domain?: string; domain_alias?: string }; settings: { render_version?: number; sitewide_noindex?: boolean; sitewide_nofollow?: boolean; ai_crawler_policy?: string; trailing_slash?: TrailingSlashPolicy; fonts?: { heading?: string; body?: string; mono?: string; delivery?: 'self_hosted' | 'google' } }; redirects?: Redirect[]; extensions?: ExtensionRuntimeSnapshot; theme_fonts?: FrozenThemeFonts; extension_markup?: FrozenExtensionMarkup }) {
   // App contract default markup was frozen with the publication: write it (and its files) before search indexing.
   if (publication.extension_markup) await writeExtensionMarkup(dist, publication.extension_markup);
   await bundleBlockAssets(dist);
   // Render version 37: shared platform CSS becomes content-hashed files, also for pages restored from the render cache.
-  await writeSharedStylesheets(dist);
+  await writeSharedStylesheets(dist, publication.settings.render_version);
   await buildSearchIndexIfUsed(dist);
   if (publication.extensions?.installations?.length) await vendorExtensionAssets(dist, publication.extensions);
   // Typeroll froze the font files with the publication; older snapshots and
@@ -78,11 +79,22 @@ export async function postprocess(dist: string, publication: { bulk_redirects_en
  * Moves every `<style data-tr-shared-css>` of every page (render version 37)
  * into its content-hashed file under /_astro/ and links it in its place
  * (shared-stylesheets.ts). One page at a time, so memory does not grow with
- * the site; each file is written once.
+ * the site; each file is written once, minified from render version 40.
  */
-export async function writeSharedStylesheets(dist: string): Promise<{ pages: number; files: number }> {
+export async function writeSharedStylesheets(dist: string, renderVersion?: number): Promise<{ pages: number; files: number }> {
   const written = new Set<string>();
   let pages = 0;
+  const minified = new Map<string, string>();
+  // No `target`: the CSS keeps the syntax the renderer wrote. CSS esbuild cannot read stays as it is.
+  const minify = (css: string) => {
+    if (!minifiesSharedStylesheets(renderVersion)) return css;
+    let small = minified.get(css);
+    if (small === undefined) {
+      try { small = transformSync(css, { loader: 'css', minify: true, logLevel: 'silent' }).code.trim() || css; } catch { small = css; }
+      minified.set(css, small);
+    }
+    return small;
+  };
   const sha256 = (css: string) => createHash('sha256').update(css, 'utf8').digest('hex');
   async function walk(directory: string): Promise<void> {
     for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
@@ -91,7 +103,7 @@ export async function writeSharedStylesheets(dist: string): Promise<{ pages: num
       else if (entry.isFile() && entry.name.endsWith('.html')) {
         const html = await fs.readFile(file, 'utf8');
         if (!html.includes('data-tr-shared-css=')) continue;
-        const result = extractSharedStylesheets(html, sha256);
+        const result = extractSharedStylesheets(html, sha256, minify);
         for (const sheet of result.stylesheets) {
           if (written.has(sheet.path)) continue;
           const target = path.join(dist, sheet.path.slice(1));

@@ -907,6 +907,18 @@ test('render version 37 publishes shared platform CSS as content-hashed styleshe
   assert.ok(second.report.reused >= 2);
   assert.deepEqual(await check(), files);
 
+  // Render version 40 publishes the same three files, minified and in the same layer order.
+  const minified = await publicationBuildHarness(site(40)); t.after(minified.cleanup);
+  await minified.run(true);
+  const fast = await fs.readFile(path.join(minified.destination, 'dist/index.html'), 'utf8');
+  assert.deepEqual(sheets(fast).map(sheet => sheet.name), ['platform', 'blocks', 'site-styles']);
+  const size = async (root, html) => (await Promise.all(sheets(html).map(async sheet => (await fs.stat(path.join(root, sheet.href.slice(1)))).size))).reduce((sum, bytes) => sum + bytes, 0);
+  const plain = await fs.readFile(path.join(dist, 'index.html'), 'utf8');
+  assert.ok(await size(path.join(minified.destination, 'dist'), fast) < 0.9 * await size(dist, plain));
+  const small = await fs.readFile(path.join(minified.destination, 'dist', sheets(fast)[0].href.slice(1)), 'utf8');
+  assert.ok(small.startsWith('@layer typeroll.') && small.indexOf('@layer typeroll.base') < small.indexOf('@layer typeroll.tokens'));
+  assert.equal(JSON.parse(await fs.readFile(path.join(minified.destination, '.publication-work/seo-report.json'), 'utf8')).passed, true);
+
   // Render version 36 is unchanged: platform CSS inline, no shared files.
   const older = await publicationBuildHarness(site(36)); t.after(older.cleanup);
   await older.run(true);

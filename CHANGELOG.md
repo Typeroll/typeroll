@@ -3,6 +3,7 @@
 ## 0.3.156
 
 - Colours of the site's own palette (`colors.<name>`, render version 23 and later) are published. Earlier they were saved and shown in the preview, but left out of the publication, so text, styles and blocks that used such a colour fell back to another colour on the live site. A site that uses its own colours gets them the next time it is published.
+- Render version 40 (Minified shared stylesheets): the shared stylesheet files that render version 37 introduced are minified. They stay separate files that all pages share, and pages look the same. Sites on version 39 or earlier render byte for byte as before.
 
 ## 0.3.155
 
