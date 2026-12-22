@@ -28,6 +28,8 @@ interface MaskedConnector {
   config: Record<string, unknown>;
 }
 
+interface PreparedConnector extends MaskedConnector { secrets: Array<{ key: string; label: string; required: boolean }> }
+
 type Values = Record<string, string | number | boolean>;
 
 function defaultsFor(p: ProviderDescriptor): Values {
@@ -76,6 +78,8 @@ export default function EmailSettings({ siteId, organization = false }: { siteId
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Settings saved without their secrets, waiting for a person to enter them here. */
+  const [prepared, setPrepared] = useState<PreparedConnector | null>(null);
   const [testTo, setTestTo] = useState('');
   const [testing, setTesting] = useState(false);
 
@@ -99,8 +103,17 @@ export default function EmailSettings({ siteId, organization = false }: { siteId
         setIntervalMinutes(data.bulk_email?.minimum_interval_minutes ?? 15);
         setRevision(data.revision ?? ''); setSites(data.sites ?? []); setAllowedSites(data.allowed_site_ids ?? []);
         const email: MaskedConnector | null = organization ? data.email : 'site_email' in data ? data.site_email : data.email;
+        const waiting: PreparedConnector | null = organization ? null : data.prepared_email ?? null;
+        const waitingProvider = waiting && provs.find((p) => p.type === waiting.type);
         const initial = email && provs.find((p) => p.type === email.type);
-        if (email && initial) {
+        if (waiting && waitingProvider) {
+          setPrepared(waiting);
+          setSource('site');
+          setType(waiting.type);
+          setFrom(waiting.from);
+          setReplyTo(waiting.reply_to);
+          setValues(valuesFromConnector(waitingProvider, waiting));
+        } else if (email && initial) {
           setType(email.type);
           setFrom(email.from);
           setReplyTo(email.reply_to);
@@ -143,6 +156,7 @@ export default function EmailSettings({ siteId, organization = false }: { siteId
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? `Save failed (${res.status})`);
       setMsg('Saved.');
+      setPrepared(data.prepared_email ?? null);
       setConnected(Boolean(data.email));
       if (data.revision) setRevision(data.revision);
       // Reflect now-stored secrets back as masked.
@@ -153,6 +167,22 @@ export default function EmailSettings({ siteId, organization = false }: { siteId
     } finally {
       setSaving(false);
     }
+  }
+
+  async function discardPrepared() {
+    setSaving(true); setError(null); setMsg(null);
+    try {
+      const res = await fetch(endpoint, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ discard_prepared: true }) });
+      const data = await res.json(); if (!res.ok) throw new Error(data.error ?? 'The prepared settings could not be removed');
+      const current: MaskedConnector | null = data.site_email ?? null;
+      const target = providers.find((p) => p.type === current?.type) ?? providers[0];
+      setPrepared(null);
+      setSource(data.source === 'organization' ? 'organization' : 'site');
+      setType(target?.type ?? ''); setFrom(current?.from ?? ''); setReplyTo(current?.reply_to ?? '');
+      setValues(target ? current ? valuesFromConnector(target, current) : defaultsFor(target) : {});
+      setMsg('The prepared settings were removed. Nothing else changed.');
+    } catch (error) { setError(error instanceof Error ? error.message : 'The prepared settings could not be removed'); }
+    finally { setSaving(false); }
   }
 
   async function savePolicyOrAccess() {
@@ -214,6 +244,11 @@ export default function EmailSettings({ siteId, organization = false }: { siteId
       )}
       {error && <p role="alert" style={{ color: 'var(--danger, #b91c1c)' }}>{error}</p>}
       {msg && <p role="status" style={{ color: 'var(--success, #15803d)' }}>{msg}</p>}
+      {prepared && <section className="card stack" aria-labelledby="prepared-email">
+        <h2 id="prepared-email" style={{ fontSize: '1rem' }}>Prepared settings are waiting for you</h2>
+        <p>Someone, or an AI assistant with access to this site, filled in the account below without its {prepared.secrets.map((secret) => secret.label.toLowerCase()).join(' and ')}. Check the provider{prepared.type === 'smtp' ? <>, the server <strong>{String(prepared.config.host ?? '')}</strong></> : null} and the sender, enter what is missing and save. {connected ? 'The current account keeps sending until then.' : 'No email is sent until then.'}</p>
+        <div><button type="button" className="btn btn--secondary" disabled={saving} onClick={discardPrepared}>Remove the prepared settings</button></div>
+      </section>}
       <p>{connected ? 'An outgoing email account is connected.' : 'Outgoing email is disconnected.'}</p>
 
       {!organization && <div className="card stack">

@@ -11,9 +11,11 @@ import { createSafeFetch } from '../net/safe-fetch';
 
 export interface MediaServingFailure { url: string; http_status: number | null; error?: string }
 export interface MediaServingResult {
-  status: 'serving' | 'failing' | 'inconclusive';
+  status: 'serving' | 'failing' | 'waiting_for_dns' | 'inconclusive';
   checked: number;
   failing: MediaServingFailure[];
+  /** The sharing image, when its address is on a host whose DNS does not point at the site yet. Expected, not a fault. */
+  waiting?: MediaServingFailure[];
   error?: string;
 }
 
@@ -21,6 +23,8 @@ export const MEDIA_SAMPLE_SIZE = 12;
 const pageFetch = createSafeFetch({ label: 'Media serving check', maxRedirects: 2, timeoutMs: 10_000, maxBytes: 2 * 1024 * 1024 });
 const mediaFetch = createSafeFetch({ label: 'Media serving check', maxRedirects: 3, timeoutMs: 10_000, maxBytes: 64 * 1024 });
 const decode = (value: string) => value.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+
+const shareImage = (html: string) => /<meta\s+property="og:image"\s+content="([^"]+)"/i.exec(html)?.[1];
 
 /** Image URLs a page references, in document order, without duplicates. */
 export function referencedImageUrls(html: string, pageUrl: string): string[] {
@@ -32,7 +36,7 @@ export function referencedImageUrls(html: string, pageUrl: string): string[] {
       if (url.protocol === 'https:' && !found.includes(url.href)) found.push(url.href);
     } catch { /* not a URL */ }
   };
-  add(/<meta\s+property="og:image"\s+content="([^"]+)"/i.exec(html)?.[1]);
+  add(shareImage(html));
   for (const match of html.matchAll(/<(img|source)\b[^>]*>/gi)) {
     const tag = match[0];
     add(/\ssrc="([^"]+)"/i.exec(tag)?.[1]);
@@ -41,7 +45,11 @@ export function referencedImageUrls(html: string, pageUrl: string): string[] {
   return found.filter(url => !url.startsWith('data:'));
 }
 
-export async function checkLiveMedia(websiteHost: string, opts: { fetchPage?: typeof fetch; fetchMedia?: typeof fetch; sample?: number } = {}): Promise<MediaServingResult> {
+/**
+ * `awaitingHosts` are the future hosts of a domain change whose DNS has not switched. The page carries them already,
+ * so its sharing image cannot answer yet. Only that image waits: one that visitors see on the page is a fault.
+ */
+export async function checkLiveMedia(websiteHost: string, opts: { fetchPage?: typeof fetch; fetchMedia?: typeof fetch; sample?: number; awaitingHosts?: readonly string[] } = {}): Promise<MediaServingResult> {
   const pageUrl = `https://${websiteHost}/`;
   let html: string;
   try {
@@ -66,7 +74,10 @@ export async function checkLiveMedia(websiteHost: string, opts: { fetchPage?: ty
       return /timed? ?out|abort/i.test(message) ? 'unknown' : { url, http_status: null, error: message };
     }
   }));
-  const failing = results.filter((result): result is MediaServingFailure => typeof result === 'object');
+  const unserved = results.filter((result): result is MediaServingFailure => typeof result === 'object');
+  const share = shareImage(html), onPage = share ? referencedImageUrls(html.replace(/<meta\b[^>]*>/gi, ''), pageUrl) : [];
+  const waits = ({ url }: MediaServingFailure) => url === referencedImageUrls(html, pageUrl)[0] && !!share && !onPage.includes(url) && !!opts.awaitingHosts?.includes(new URL(url).hostname);
+  const waiting = unserved.filter(waits), failing = unserved.filter(result => !waiting.includes(result));
   const conclusive = results.filter(result => result !== 'unknown').length;
-  return { status: failing.length ? 'failing' : conclusive ? 'serving' : 'inconclusive', checked: urls.length, failing };
+  return { status: failing.length ? 'failing' : waiting.length ? 'waiting_for_dns' : conclusive ? 'serving' : 'inconclusive', checked: urls.length, failing, ...(waiting.length ? { waiting } : {}) };
 }

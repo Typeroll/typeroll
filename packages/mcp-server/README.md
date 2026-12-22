@@ -89,7 +89,8 @@ under the hood.
 Both look like `typeroll_live_…`; revoke either from the portal and any
 client using it stops working immediately. Keys can also be listed and
 revoked through MCP (`list_api_keys`, `revoke_api_key`,
-`list_organization_api_keys`, `revoke_organization_api_key`). New keys and
+`list_organization_api_keys`, `revoke_organization_api_key`), and
+`get_organization_api_key_link` gives the page where one is created. New keys and
 other new credentials are created only in the portal, so a secret is shown
 once to the person creating it and never lands in an agent conversation or
 log.
@@ -213,7 +214,8 @@ the full reference + concrete operation recipes.
   Owner-organization admin, as in the portal.
 - **Access** — list and revoke site API keys (`list_api_keys`,
   `revoke_api_key`; revoking needs site admin) and organization API keys
-  (`list_organization_api_keys`, `revoke_organization_api_key`),
+  (`list_organization_api_keys`, `get_organization_api_key_link`,
+  `revoke_organization_api_key`),
   cross-organization sharing (`list_site_shares`, `share_site`,
   `update_site_share`, `revoke_site_share`; site admin) and editor invite
   links (`create_organization_invite`, `list_organization_invites`,

@@ -8,7 +8,8 @@
 
 import type { APIRoute } from 'astro';
 import { apiError, apiResponse, isApiSiteOwner, requireApiKey } from '../../../../../../lib/api-auth';
-import { CREATE_KEY_IN_PORTAL, apiKeyShareSummary, apiKeySummary, listApiKeys } from '../../../../../../lib/api-keys';
+import { CREATE_KEY_IN_PORTAL, apiKeyShareSummary, apiKeySummary, createKeyUrl, listApiKeys } from '../../../../../../lib/api-keys';
+import { portalOrigin } from '../../../../../../lib/packages/clipboard';
 
 export const GET: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -16,8 +17,9 @@ export const GET: APIRoute = async ({ request, params }) => {
   const ctx = guard.value;
   if (ctx.permission !== 'admin' || ctx.extensionIdentity) return apiError('Managing API keys requires admin permission on the site.', 403, ctx);
   const keys = await listApiKeys(ctx.orgId, ctx.siteId);
-  const summary = await isApiSiteOwner(ctx) ? apiKeySummary : apiKeyShareSummary;
-  return apiResponse(ctx, { keys: keys.map((key) => summary(key)) });
+  // Only the owning organization creates keys for the site.
+  const owner = await isApiSiteOwner(ctx), summary = owner ? apiKeySummary : apiKeyShareSummary;
+  return apiResponse(ctx, { keys: keys.map((key) => summary(key)), ...(owner ? { create_url: createKeyUrl(portalOrigin(request), { orgId: ctx.orgId, siteId: ctx.siteId }) } : {}) });
 };
 
 // New secrets are shown only in the portal, so they never land in an agent's
@@ -26,5 +28,5 @@ export const POST: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
   if (!guard.ok) return guard.response;
   const ctx = guard.value;
-  return apiError(CREATE_KEY_IN_PORTAL, 403, ctx);
+  return apiError(CREATE_KEY_IN_PORTAL, 403, ctx, { code: 'create_key_in_portal', details: { create_url: createKeyUrl(portalOrigin(request), { orgId: ctx.orgId, siteId: ctx.siteId }) } });
 };

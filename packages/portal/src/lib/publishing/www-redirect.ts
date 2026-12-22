@@ -13,7 +13,7 @@ import {
   type PreviousHostIssueCode,
 } from './previous-hosts';
 import type { DomainConfiguration, PublicationHosts } from './domain-config';
-import type { HostChecks } from './host-checks';
+import type { HostCheckItem, HostChecks, ZoneSource } from './host-checks';
 
 // The www counterpart of a website host (example.com for www.example.com, and the other way round)
 // answers 301 to the website host by default. It is derived from the website host, never stored as
@@ -162,6 +162,41 @@ export function implicitRedirectCheckItems(config: DomainConfiguration): Implici
 export function withImplicitRedirectChecks(checks: HostChecks, config: DomainConfiguration): HostChecks {
   const items = implicitRedirectCheckItems(config);
   return items.length ? { ...checks, warnings: [...checks.warnings, ...items] } : checks;
+}
+
+/**
+ * Before a switch to a new website host: whether its www counterpart will redirect afterwards. The rule is
+ * created at the first publication after the switch, and only for a host that has a proxied record, so a missing
+ * record is worth knowing while the domain is prepared. Reads DNS only, and only in zones Typeroll can read;
+ * a warning, never a blocker. Null when there is nothing to do or nothing can be said.
+ */
+export async function plannedWwwRedirectCheck(config: DomainConfiguration, sources: readonly ZoneSource[]): Promise<HostCheckItem | null> {
+  const target = config.desired.website_host;
+  if (!target || config.active?.website_host === target || !wwwRedirectEnabled(config)) return null;
+  for (const source of sources) {
+    try {
+      const zone = await findZone(source.provider, source.accountId, target);
+      if (!zone || zone.status !== 'active') continue;
+      const [host] = eligible([wwwCounterpart(target, zone.name)], config.desired, previousHostsOf(config, target));
+      // A problem already recorded for this pair is listed by implicitRedirectCheckItems.
+      if (!host || config.implicit_redirects?.some(item => item.host === host && item.target_host === target && item.issue)) return null;
+      const records = (await source.provider(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(host)}&per_page=100`)).filter((record: any) => ['A', 'AAAA', 'CNAME'].includes(record.type));
+      // Which Pages project is this site's own is settled at the publication.
+      const pages = /^([^.]+)\.pages\.dev\.?$/i.exec(String(records[0]?.content ?? ''))?.[1] ?? '';
+      const use = counterpartUse(records, pages), detail = { name: zone.name, status: zone.status, name_servers: zone.name_servers ?? [] };
+      const external = config.dns_mode === 'external';
+      const redirectHost = external ? `At your DNS provider, make https://${host} answer 301 to https://${target} with the same path and query.`
+        : `Add ${host} to the site's redirect hosts before the switch: Typeroll prepares its record and rule and switches it with your approval.`;
+      if (use === 'missing') return { code: 'www_redirect_record_missing', severity: 'warning', host, zone: detail,
+        message: `${host} has no DNS record in ${zone.name}. After the switch, visitors who type it reach nothing until it has one; Typeroll does not create DNS records on its own.`,
+        remedy: external ? redirectHost : `${redirectHost} Or create a proxied record in Cloudflare → ${zone.name} → DNS: type A, name ${host}, content ${REDIRECT_PLACEHOLDER_ADDRESS}, proxied. The first publication after the switch then adds the 301 rule.` };
+      if (use === 'other') return { code: 'www_redirect_host_in_use', severity: 'warning', host, zone: detail,
+        message: `${host} points somewhere else (${records.map((record: any) => `${record.type} ${record.content}${record.proxied ? ', proxied' : ', DNS only'}`).join('; ')}) and stays there after the switch, so it will not redirect to ${target}.`,
+        remedy: `${redirectHost} If it is used for something else, save www_redirect: false to stop this warning.` };
+      return null;
+    } catch (error) { logSkipped('www-redirect/plannedWwwRedirectCheck', error); }
+  }
+  return null;
 }
 
 export interface ImplicitRedirectContext {

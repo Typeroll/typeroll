@@ -254,6 +254,18 @@ Permission: `read`
 
 List the Organization's organization-scoped API keys (metadata only, never secrets). Requires an organization API key; site-scoped keys get 403. Site-scoped keys are listed per Site with list_api_keys.
 
+### `get_organization_api_key_link`
+
+`GET /api/v1/organization/api-keys`
+
+Permission: `read`
+
+Create an organization API key: returns the portal page (create_url) with the form for a new key open. An owner or administrator of the Organization creates it there, confirms with their password or a recent sign-in, and stores the key where it will be used, such as a password manager. The secret is shown only to that person and never passes through this conversation; do not ask for it in chat. Afterwards list_organization_api_keys shows the key by name. Requires a connection to the Organization; site keys get 403.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `name` | query | string | no | Name to suggest in the form, such as the program that will use the key. |
+
 ### `revoke_organization_api_key`
 
 `DELETE /api/v1/organization/api-keys/{key_id}`
@@ -877,7 +889,7 @@ Move this Site to another access group of its Organization (access_group null: t
 
 Permission: `read`
 
-List this Site's site-scoped API keys: id (prefix), name, created_at/created_by, last_used_at/last_used_ip and revoked_at. Never returns secrets or hashes. Requires admin on the Site, as in Site settings → API keys. A caller that reaches the Site through a share gets the list without created_by and last_used_ip.
+List this Site's site-scoped API keys: id (prefix), name, created_at/created_by, last_used_at/last_used_ip and revoked_at. Never returns secrets or hashes. Requires admin on the Site, as in Site settings → API keys. create_url is the portal page where the user creates a new key; its secret is shown only there. A caller that reaches the Site through a share gets the list without created_by and last_used_ip.
 
 ### `revoke_api_key`
 
@@ -2403,7 +2415,7 @@ Read the site's selected outgoing account, campaign sending limits, available or
 
 Permission: `admin`
 
-Connect or change the site's outgoing email provider, like Settings → Email &amp; notifications in the portal. Read get_email_settings first for the provider field schema. Examples: postmark config { server_token, message_stream? }; smtp config { host, port?, secure?, user?, password? }. Secrets are encrypted server-side and never returned; omit a secret (or send the masked value) to keep the stored one, which works only while the provider type and every other config field are unchanged. Changing any of them without the secret fails with 400 email_secret_required: ask the user to enter it in the portal. Then call send_test_email. Admin permission required.
+Connect or change the site's outgoing email provider, like Settings → Email &amp; notifications in the portal. Read get_email_settings first for the provider field schema. Examples: postmark config { server_token, message_stream? }; smtp config { host, port?, secure?, user?, password? }. Secrets are encrypted server-side and never returned; omit a secret (or send the masked value) to keep the stored one, which works only while the provider type and every other config field are unchanged. Changing any of them without the secret fails with 400 email_secret_required: ask the user to enter it in the portal. Do not put a key, token or password in a tool call: it stays in the conversation. Pass enter_secrets_in_portal: true with every other field instead; the answer's prepared_email.enter_secrets_url is the page where the user checks the settings and enters the secrets, and prepared_email.secrets lists them. The current account keeps sending until the user has saved, and get_email_settings has no prepared_email after that. Then call send_test_email. discard_prepared: true removes prepared settings. Admin permission required.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -2412,7 +2424,9 @@ Connect or change the site's outgoing email provider, like Settings → Email &a
 | `source` | body | "site" \| "organization" \| "none" | no | Organization requires a current grant from its owner. Selecting it references the shared account without copying credentials. |
 | `bulk_email` | body | object | no | Site campaign allowance and pacing. UTC day; 0 disables campaigns. Transactional mail does not consume this allowance. |
 | `reply_to` | body | string | no | Optional default Reply-To address. |
-| `config` | body | object | no | Provider fields keyed by the field schema. |
+| `config` | body | object | no | Provider fields keyed by the field schema. Leave secret fields out and set enter_secrets_in_portal. |
+| `enter_secrets_in_portal` | body | boolean | no | Store the account without its secrets and get the portal page where the user enters them. A secret in config is refused with 400 email_secret_not_accepted. |
+| `discard_prepared` | body | boolean | no | Remove prepared settings that wait for their secrets. Send it on its own. |
 
 ### `delete_email_settings`
 

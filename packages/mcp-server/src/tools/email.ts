@@ -16,16 +16,20 @@ export const emailTools: ToolDef[] = [
   {
     name: 'set_email_settings',
     description:
-      "Connect or change the site's outgoing email provider, like Settings → Email & notifications in the portal. Read get_email_settings first for the provider field schema. Examples: postmark config { server_token, message_stream? }; smtp config { host, port?, secure?, user?, password? }. Secrets are encrypted server-side and never returned; omit a secret (or send the masked value) to keep the stored one, which works only while the provider type and every other config field are unchanged. Changing any of them without the secret fails with 400 email_secret_required: ask the user to enter it in the portal. Then call send_test_email. Admin permission required.",
+      "Connect or change the site's outgoing email provider, like Settings → Email & notifications in the portal. Read get_email_settings first for the provider field schema. Examples: postmark config { server_token, message_stream? }; smtp config { host, port?, secure?, user?, password? }. Secrets are encrypted server-side and never returned; omit a secret (or send the masked value) to keep the stored one, which works only while the provider type and every other config field are unchanged. Changing any of them without the secret fails with 400 email_secret_required: ask the user to enter it in the portal. Do not put a key, token or password in a tool call: it stays in the conversation. Pass enter_secrets_in_portal: true with every other field instead; the answer's prepared_email.enter_secrets_url is the page where the user checks the settings and enters the secrets, and prepared_email.secrets lists them. The current account keeps sending until the user has saved, and get_email_settings has no prepared_email after that. Then call send_test_email. discard_prepared: true removes prepared settings. Admin permission required.",
     inputSchema: {
       type: z.string().min(1).optional().describe('Provider type when configuring this site’s own account.'),
       from: z.string().min(1).optional().describe('Sender when configuring this site’s own account.'),
       source: z.enum(['site', 'organization', 'none']).optional().describe('Organization requires a current grant from its owner. Selecting it references the shared account without copying credentials.'),
       bulk_email: z.object({ daily_limit: z.number().int().min(0).max(10000).optional(), minimum_interval_minutes: z.number().int().min(1).max(1440).optional() }).optional().describe('Site campaign allowance and pacing. UTC day; 0 disables campaigns. Transactional mail does not consume this allowance.'),
       reply_to: z.string().optional().describe('Optional default Reply-To address.'),
-      config: z.record(z.string(), z.unknown()).optional().describe('Provider fields keyed by the field schema.'),
+      config: z.record(z.string(), z.unknown()).optional().describe('Provider fields keyed by the field schema. Leave secret fields out and set enter_secrets_in_portal.'),
+      enter_secrets_in_portal: z.boolean().optional().describe('Store the account without its secrets and get the portal page where the user enters them. A secret in config is refused with 400 email_secret_not_accepted.'),
+      discard_prepared: z.boolean().optional().describe('Remove prepared settings that wait for their secrets. Send it on its own.'),
     },
     handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.put(siteId, 'integrations/email', {
+      ...(args.enter_secrets_in_portal !== undefined ? { enter_secrets_in_portal: args.enter_secrets_in_portal } : {}),
+      ...(args.discard_prepared !== undefined ? { discard_prepared: args.discard_prepared } : {}),
       ...(args.type !== undefined ? { type: args.type, config: args.config ?? {} } : {}),
       ...(args.from !== undefined ? { from: args.from } : {}),
       ...(args.source !== undefined ? { source: args.source } : {}),

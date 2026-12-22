@@ -183,7 +183,11 @@ export async function siteHostChecks(orgId: string, siteId: string, config: Doma
   const key = `${orgId}\0${siteId}\0${config.revision}\0${config.state}`;
   const cached = cache.get(key);
   if (cached && cached.expires > Date.now()) return cached.value;
-  const value = await checkPublicationHosts(config.desired, config.dns_mode, await siteZoneSources(orgId, siteId));
+  const sources = await siteZoneSources(orgId, siteId);
+  const value = await checkPublicationHosts(config.desired, config.dns_mode, sources);
+  // Loaded on use: see siteDomainsWithChecks.
+  const www = await (await import('./www-redirect')).plannedWwwRedirectCheck(config, sources);
+  if (www) value.warnings.push(www);
   const saas = previousHostSwitchPending(config) ? await previousHostSaasCheck(config.desired.website_host) : null;
   if (saas) value.warnings.push(saas);
   const bulk = await bulkRedirectCheck(orgId, siteId, config);

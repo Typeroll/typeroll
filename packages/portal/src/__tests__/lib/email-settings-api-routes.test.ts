@@ -254,3 +254,57 @@ describe('incoming email forwarding settings', () => {
     expect((await v1Inbound('PUT', JSON.stringify({ route_id: 'replies', revision: 'x', enabled: true }))).status).toBe(403);
   });
 });
+
+describe('an account prepared without its secrets', () => {
+  const { password: _password, ...open } = smtp.config;
+  const prepare = (extra: Record<string, unknown> = {}) => v1Email('PUT', { ...smtp, config: open, enter_secrets_in_portal: true, ...extra });
+  const stored = async () => (await (await import('../../lib/datastore')).getStore().getDoc<SiteIntegrations>(paths.integrations(ORG, SITE)))!;
+
+  it('is stored apart, with the page where a person enters them, while the current account keeps sending', async () => {
+    expect((await v1Email('PUT', smtp)).status).toBe(200);
+    const before = (await stored()).email;
+    const answer = await prepare({ from: 'New <new@b.com>', config: { ...open, host: 'smtp.new.com' } });
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toMatchObject({ email: { from: 'Site <a@b.com>', config: { host: 'smtp.x.com' } },
+      prepared_email: { type: 'smtp', from: 'New <new@b.com>', config: { host: 'smtp.new.com', user: 'u' }, secrets: [expect.objectContaining({ key: 'password' })],
+        enter_secrets_url: `http://localhost/app/sites/${SITE}/settings/email` } });
+    expect((await stored()).email).toEqual(before);
+    expect(JSON.stringify((await stored()).prepared_email)).not.toContain('_enc');
+  });
+
+  it('is replaced when the account is saved with its secret', async () => {
+    await prepare();
+    const saved = await (await v1Email('PUT', smtp)).json();
+    expect(saved).not.toHaveProperty('prepared_email');
+    expect(saved.email.config.password).toEqual({ set: true });
+    expect(await stored()).not.toHaveProperty('prepared_email');
+  });
+
+  it('refuses a secret instead of dropping it silently, and stores nothing', async () => {
+    const answer = await prepare({ config: smtp.config });
+    expect(answer.status).toBe(400);
+    const body = await answer.json();
+    expect(body).toMatchObject({ code: 'email_secret_not_accepted' });
+    expect(JSON.stringify(body)).not.toContain('super-secret');
+    expect((await stored())?.prepared_email).toBeUndefined();
+  });
+
+  it('validates the rest as a normal save does', async () => {
+    expect((await prepare({ config: { ...open, host: 'relay.internal-only.test' } })).status).toBe(400);
+    expect((await prepare({ config: { ...open, port: 25 } })).status).toBe(400);
+    expect((await prepare({ from: '' })).status).toBe(400);
+    expect((await prepare({ bulk_email: { daily_limit: 5 } })).status).toBe(400);
+    expect((await v1Email('PUT', { enter_secrets_in_portal: true })).status).toBe(400);
+  });
+
+  it('can be removed without touching the current account, and only by an administrator', async () => {
+    await v1Email('PUT', smtp); await prepare();
+    auth.permission = 'write';
+    expect((await prepare()).status).toBe(403);
+    auth.permission = 'admin';
+    expect((await v1Email('PUT', { discard_prepared: true, type: 'smtp' })).status).toBe(400);
+    const answer = await (await v1Email('PUT', { discard_prepared: true })).json();
+    expect(answer).not.toHaveProperty('prepared_email');
+    expect(answer.email.from).toBe('Site <a@b.com>');
+  });
+});

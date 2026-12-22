@@ -15,7 +15,7 @@ import { escapeHtml, paths, type SiteIntegrations } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { isSecretCryptoConfigured } from '../secret-crypto';
 import { providerDescriptors, sendViaConnector } from './index';
-import { buildConnector, EmailConnectorInputError, maskConnector } from './connector-config';
+import { buildConnector, connectorSecrets, EmailConnectorInputError, maskConnector, prepareConnector } from './connector-config';
 import { DeliveryError, reserveDailyTransactionalMail } from './delivery';
 import { setInboundRoute, siteInboundRoutes } from './inbound';
 import { resolveSmtpHost, SmtpConfigError } from './providers/smtp';
@@ -40,6 +40,8 @@ export async function readEmailSettings(orgId: string, siteId: string) {
     bulk_email: configuration.policy,
     providers: providerDescriptors().filter(provider => !access.own_smtp || provider.type === 'smtp'),
     crypto_configured: isSecretCryptoConfigured(),
+    // Omitted when nothing is prepared, so other answers keep their shape.
+    ...(doc?.prepared_email ? { prepared_email: { ...doc.prepared_email, reply_to: doc.prepared_email.reply_to ?? '', secrets: connectorSecrets(doc.prepared_email.type) } } : {}),
   };
 }
 
@@ -50,13 +52,33 @@ export interface EmailSettingsInput {
   from?: unknown;
   reply_to?: unknown;
   config?: unknown;
+  /** Store the account without its secrets; a person enters them in the portal. The current account keeps sending until then. */
+  enter_secrets_in_portal?: unknown;
+  /** Remove a prepared account. The current account is not touched. */
+  discard_prepared?: unknown;
 }
+
+const emailHostError = async (host: unknown): Promise<EmailSettingsError | null> => {
+  // Refuse internal relays up front; sending re-resolves and pins the address.
+  try { await resolveSmtpHost(String(host ?? '')); return null; }
+  catch (error) { return new EmailSettingsError(error instanceof SmtpConfigError ? error.message : 'SMTP host is not allowed', 400); }
+};
 
 /** Validate and store the connector; returns it masked. */
 export async function saveEmailSettings(orgId: string, siteId: string, body: EmailSettingsInput | null) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new EmailSettingsError('Invalid JSON body', 400);
   if (body.type === undefined && [body.from, body.reply_to, body.config].some(value => value !== undefined)) throw new EmailSettingsError('Supply the provider type when changing account details', 400);
   const store = getStore(), path = paths.integrations(orgId, siteId), existing = await store.getDoc<SiteIntegrations>(path);
+  if (body.discard_prepared === true) {
+    if (Object.keys(body).length > 1) throw new EmailSettingsError('Send discard_prepared on its own', 400);
+    if (!existing?.prepared_email) return readEmailSettings(orgId, siteId);
+    const { prepared_email: _discarded, ...rest } = existing;
+    if (!await store.compareAndReplaceDoc(path, existing, { ...rest, updated_at: new Date().toISOString() })) throw new EmailSettingsError('Email settings changed. Reload before saving.', 409);
+    return readEmailSettings(orgId, siteId);
+  }
+  const preparing = body.enter_secrets_in_portal === true;
+  if (preparing && body.type === undefined) throw new EmailSettingsError('Supply the provider type, the sender and the settings that are not secret', 400);
+  if (preparing && (body.source !== undefined || body.bulk_email !== undefined)) throw new EmailSettingsError('Change the account source or campaign limits in a separate call', 400);
   let policy = existing?.bulk_email;
   if (body.bulk_email !== undefined) {
     const input = body.bulk_email as Record<string, unknown> | null;
@@ -80,6 +102,17 @@ export async function saveEmailSettings(orgId: string, siteId: string, body: Ema
   if (typeof config !== 'object' || Array.isArray(config) || config === null) {
     throw new EmailSettingsError('config must be an object of provider fields', 400);
   }
+  if (preparing) {
+    let prepared;
+    try { prepared = prepareConnector(String(body.type), String(body.from ?? ''), body.reply_to != null ? String(body.reply_to) : undefined, config as Record<string, unknown>); }
+    catch (error) { throw new EmailSettingsError(error instanceof Error ? error.message : 'The settings could not be checked', 500); }
+    if (prepared instanceof EmailConnectorInputError) throw new EmailSettingsError(prepared.message, 400, prepared.code);
+    const refused = prepared.type === 'smtp' ? await emailHostError(prepared.config.host) : null;
+    if (refused) throw refused;
+    const now = new Date().toISOString();
+    if (!await store.compareAndReplaceDoc(path, existing, { ...(existing ?? {}), prepared_email: { ...prepared, prepared_at: now }, updated_at: now } satisfies SiteIntegrations)) throw new EmailSettingsError('Email settings changed. Reload before saving.', 409);
+    return readEmailSettings(orgId, siteId);
+  }
   let connector;
   try {
     connector = buildConnector(
@@ -94,13 +127,13 @@ export async function saveEmailSettings(orgId: string, siteId: string, body: Ema
   }
   if (connector instanceof EmailConnectorInputError) throw new EmailSettingsError(connector.message, 400, connector.code);
   if (connector.type === 'smtp') {
-    // Refuse internal relays up front; sending re-resolves and pins the address.
-    try { await resolveSmtpHost(String(connector.config.host ?? '')); } catch (error) {
-      throw new EmailSettingsError(error instanceof SmtpConfigError ? error.message : 'SMTP host is not allowed', 400);
-    }
+    const refused = await emailHostError(connector.config.host);
+    if (refused) throw refused;
   }
+  // A saved account replaces a prepared one.
+  const { prepared_email: _prepared, ...kept } = existing ?? {};
   if (!await store.compareAndReplaceDoc(path, existing, {
-    ...(existing ?? {}),
+    ...kept,
     email: connector,
     email_source: 'site',
     ...(policy ? { bulk_email: policy } : {}),

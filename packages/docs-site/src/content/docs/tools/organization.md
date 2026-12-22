@@ -23,12 +23,13 @@ each. Site work starts with `list_sites` and, on a personal connection,
 
 ## API keys
 
-| Action                     | MCP tool                      | API route below `/api/v1`                | Permission        |
-| -------------------------- | ----------------------------- | ---------------------------------------- | ----------------- |
-| List a Site's keys         | `list_api_keys`               | `GET /sites/{site}/api-keys`             | Admin on the Site |
-| Revoke a site key          | `revoke_api_key`              | `DELETE /sites/{site}/api-keys/{key_id}` | Admin on the Site |
-| List organization keys     | `list_organization_api_keys`  | `GET /organization/api-keys`             | Organization key  |
-| Revoke an organization key | `revoke_organization_api_key` | `DELETE /organization/api-keys/{key_id}` | Organization key  |
+| Action                     | MCP tool                        | API route below `/api/v1`                | Permission                  |
+| -------------------------- | ------------------------------- | ---------------------------------------- | --------------------------- |
+| List a Site's keys         | `list_api_keys`                 | `GET /sites/{site}/api-keys`             | Admin on the Site           |
+| Revoke a site key          | `revoke_api_key`                | `DELETE /sites/{site}/api-keys/{key_id}` | Admin on the Site           |
+| List organization keys     | `list_organization_api_keys`    | `GET /organization/api-keys`             | Organization key            |
+| Create an organization key | `get_organization_api_key_link` | In the portal; the tool returns the page | Organization owner or admin |
+| Revoke an organization key | `revoke_organization_api_key`   | `DELETE /organization/api-keys/{key_id}` | Organization key            |
 
 New API keys are created only in the portal (**Site settings → API keys** or
 **Organization settings → API keys**), where the token is shown once to the
@@ -36,7 +37,11 @@ person creating it. Organization keys are created, listed and revoked in the
 portal by organization owners and admins only, also in Organizations that do not
 enforce member roles. The API and MCP do not create keys, so a secret never lands
 in an agent's conversation, a tool log or a chat history; `POST` to these routes
-returns `403` saying where to create one. Lists return metadata only: id, name,
+returns `403` with code `create_key_in_portal` and the page in `details.create_url`.
+The lists return the same `create_url`. It opens the form for a new key, with the
+name that `get_organization_api_key_link` suggests. A link to organization keys
+names its Organization: opened while another one is active, the page asks the
+person to switch first. Lists return metadata only: id, name,
 creator, creation, last use and revocation, and need admin permission on the
 Site because they name people and addresses. The last-use address is the
 visitor's address as Cloudflare reports it to the portal Worker; a

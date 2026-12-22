@@ -20,8 +20,10 @@ import {
   blockPartQuery,
   blockPartsAt,
   renderBlocks,
+  renderFormHtml,
   type Block,
   type BlockType,
+  type Form,
   type RenderBlocksOptions,
   type RenderContext,
 } from '../index.js';
@@ -114,10 +116,15 @@ export interface SampleDom {
 }
 
 /** The block's sample markup in a document. */
+/** A form's markup comes from renderFormHtml, as on a site, not from the block type's template. */
+const sampleForm = (registry: Map<string, BlockType>, renderVersion: number) => (id: string) => renderFormHtml(
+  { id, name: 'Sample', steps: [{ id: 's', blocks: [{ id: 'n', type: 'form/text', data: { name: 'name', label: 'Name' } }] }] } as unknown as Form,
+  { submit_url: '/submit', submit_token: null }, { registry, renderVersion });
+
 export function sampleDom(block: Block, registry: Map<string, BlockType>, renderVersion: number): SampleDom | null {
   const window = new Window();
   const container = window.document.createElement('div');
-  container.innerHTML = renderBlocks([block], { registry, renderVersion, context: PART_SAMPLE_CONTEXTS[block.type], menuSource: PART_SAMPLE_MENUS[block.type] });
+  container.innerHTML = renderBlocks([block], { registry, renderVersion, context: PART_SAMPLE_CONTEXTS[block.type], menuSource: PART_SAMPLE_MENUS[block.type], formSource: sampleForm(registry, renderVersion) });
   const root = container.firstElementChild as unknown as Element | null;
   if (root) PART_SAMPLE_MARKUP[block.type]?.(root);
   return root ? { root, container: container as unknown as Element } : null;

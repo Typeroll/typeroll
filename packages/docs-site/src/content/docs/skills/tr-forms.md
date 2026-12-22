@@ -160,8 +160,9 @@ class. Do not include contact identity in public results.
 
 Email actions send through the site's email provider. Check it with
 `get_email_settings`; if `email` is null, connect one with `set_email_settings`
-(for example `type: "postmark"`, `from`, `config: { server_token }`) and confirm
-with `send_test_email`. Without a provider, submissions are stored but nobody is
+(for example `type: "postmark"`, `from`, `enter_secrets_in_portal: true`), give the
+user the `enter_secrets_url` it returns and confirm with `send_test_email` when
+they have entered the secrets there. Never ask for a key or password in chat. Without a provider, submissions are stored but nobody is
 notified. These tools need admin permission, like Settings → Email & notifications.
 
 `list_form_submissions` reads what visitors sent, `read_form_submission` reads

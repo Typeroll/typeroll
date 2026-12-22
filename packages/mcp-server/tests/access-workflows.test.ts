@@ -11,13 +11,13 @@ import { buildServer, type AllowedSite } from '../src/server.js';
 
 interface Recorded { method: string; url: string; body: unknown }
 
-async function session(allowedSites: AllowedSite[] = [], status = 200) {
+async function session(allowedSites: AllowedSite[] = [], status = 200, answer: object = { ok: true }) {
   const calls: Recorded[] = [];
   const api = new TyperollClient({
     baseUrl: 'https://example.test', apiKey: 'synthetic-org-key',
     fetchImpl: async (url, init) => {
       calls.push({ method: init?.method ?? 'GET', url: String(url), body: init?.body ? JSON.parse(String(init.body)) : undefined });
-      return Response.json(status === 200 ? { ok: true } : { error: 'Insufficient permission' }, { status });
+      return Response.json(status === 200 ? answer : { error: 'Insufficient permission' }, { status });
     },
   });
   const server = buildServer({ client: api, allowedSites });
@@ -134,6 +134,15 @@ describe('organization access tools', () => {
       const create = tools.find(t => t.name === 'create_organization_invite')!.description!;
       expect(create).toContain('revoke_organization_invite');
       expect(create).not.toMatch(/revoke it in the portal/i);
+    } finally { await s.close(); }
+  });
+
+  it('gives the user the page where an organization key is created, and never a key', async () => {
+    const s = await session([], 200, { keys: [], create_url: 'https://portal.example.test/app/settings/api-keys?new=1&org=acme' });
+    try {
+      const result = await s.call('get_organization_api_key_link', { name: 'Website & mail' });
+      expect(s.calls.map(c => c.method)).toEqual(['GET']);
+      expect(JSON.parse((result.content as Array<{ text: string }>)[0]!.text)).toMatchObject({ created: false, create_url: 'https://portal.example.test/app/settings/api-keys?new=1&org=acme&name=Website+%26+mail' });
     } finally { await s.close(); }
   });
 

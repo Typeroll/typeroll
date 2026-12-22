@@ -49,7 +49,7 @@ export const accessTools: ToolDef[] = [
   },
   {
     name: 'list_api_keys',
-    description: 'List this Site\'s site-scoped API keys: id (prefix), name, created_at/created_by, last_used_at/last_used_ip and revoked_at. Never returns secrets or hashes. Requires admin on the Site, as in Site settings → API keys. A caller that reaches the Site through a share gets the list without created_by and last_used_ip.',
+    description: 'List this Site\'s site-scoped API keys: id (prefix), name, created_at/created_by, last_used_at/last_used_ip and revoked_at. Never returns secrets or hashes. Requires admin on the Site, as in Site settings → API keys. create_url is the portal page where the user creates a new key; its secret is shown only there. A caller that reaches the Site through a share gets the list without created_by and last_used_ip.',
     inputSchema: {},
     handler: withErrorBoundary(async (_args, { client, siteId }) => ok(await client.get(siteId, 'api-keys'))),
   },
@@ -167,6 +167,18 @@ export const accessTools: ToolDef[] = [
     description: 'List the Organization\'s organization-scoped API keys (metadata only, never secrets). Requires an organization API key; site-scoped keys get 403. Site-scoped keys are listed per Site with list_api_keys.',
     inputSchema: {},
     handler: withErrorBoundary(async (_args, { client }) => ok(await client.rootGet('organization/api-keys'))),
+  },
+  {
+    name: 'get_organization_api_key_link',
+    noSite: true,
+    description: 'Create an organization API key: returns the portal page (create_url) with the form for a new key open. An owner or administrator of the Organization creates it there, confirms with their password or a recent sign-in, and stores the key where it will be used, such as a password manager. The secret is shown only to that person and never passes through this conversation; do not ask for it in chat. Afterwards list_organization_api_keys shows the key by name. Requires a connection to the Organization; site keys get 403.',
+    inputSchema: { name: z.string().trim().min(1).max(80).optional().describe('Name to suggest in the form, such as the program that will use the key.') },
+    handler: withErrorBoundary(async (args, { client }) => {
+      const { create_url } = await client.rootGet('organization/api-keys') as { create_url: string };
+      const url = new URL(create_url);
+      if (args.name) url.searchParams.set('name', args.name);
+      return ok({ create_url: url.href, created: false, message: 'Give the user this link. The key exists only after they have created it there.' });
+    }),
   },
   {
     name: 'revoke_organization_api_key',

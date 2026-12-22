@@ -16,7 +16,7 @@ import { tabs } from './tabs.js';
 
 import type { BlockType, FieldDefinition } from './types.js';
 import { BLOCK_SCRIPTS_FLAG, EXPECTS_ENHANCEMENT } from './block-enhancement.js';
-import { blockOutputForVersion, CARD_HOVER_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, HERO_HEADING_ROLE_RENDER_VERSION, HERO_IMAGE_ASPECT_RENDER_VERSION, PLAIN_CARD_HOVER_RENDER_VERSION, POST_CARD_IMAGE_DEFAULTS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, TESTIMONIAL_SEPARATOR_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION, HERO_RESPONSIVE_ASPECT_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, CARD_HOVER_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, FORM_BUTTON_STYLE_RENDER_VERSION, HERO_HEADING_ROLE_RENDER_VERSION, HERO_IMAGE_ASPECT_RENDER_VERSION, PLAIN_CARD_HOVER_RENDER_VERSION, POST_CARD_IMAGE_DEFAULTS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, TESTIMONIAL_SEPARATOR_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION, HERO_RESPONSIVE_ASPECT_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION } from './render-version.js';
 import { CLICKABLE_CARD_CSS } from './clickable-cards.js';
 import { pixels, articleHeadingFields, focalPointFields, postCardImageSizing } from './presentation-fields.js';
 import { backgroundGradientField } from './surface-presentation.js';
@@ -1485,6 +1485,10 @@ const form: BlockType = {
   icon: 'inbox',
   category: 'content',
   container: false,
+  // The form's markup comes from render-form.ts; its root is [data-tr-form] (blockPartScope).
+  parts: [
+    { name: 'submit_button', label: 'Submit button', selector: '.form-submit', target: 'button', color: 'on_primary', background: 'primary', min_render_version: FORM_BUTTON_STYLE_RENDER_VERSION, default_role: 'button' },
+  ],
   schema: [
     // The stored value is the form's id (create_form / Forms); the editor lists the site's forms by name.
     { name: 'form_id', type: 'text', label: 'Form', required: true, options_source: 'forms' },

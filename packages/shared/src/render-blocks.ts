@@ -496,7 +496,10 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
     // Render version 16: the block's own width and button placement travel with it.
     const presentation = resolveRenderVersion(options.renderVersion) >= DATA_ATTRIBUTE_RENDER_VERSION ? formPresentationOptions(effectiveBlock.data) : {};
     const html = formId ? options.formSource(formId, { ...(label ? { submit_label: label } : {}), ...presentation }) : undefined;
-    return html ?? `<!-- core/form: unknown form_id ${escapeHtml(formId)} -->`;
+    if (html === undefined) return `<!-- core/form: unknown form_id ${escapeHtml(formId)} -->`;
+    // Render version 41: a style chosen for the submit button of this form.
+    const partAttrs = partStyleAttributes(blockType, effectiveBlock.data, options.renderVersion);
+    return Object.keys(partAttrs).length ? injectAttrsIntoFirstTag(html, partAttrs) : html;
   }
 
   // (1c) A composed block type renders its block tree with the instance's

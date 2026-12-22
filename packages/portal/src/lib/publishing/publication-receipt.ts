@@ -71,7 +71,7 @@ type ReceiptJob = DeployJob & {
     public_media_receipt?: { verified_at: string; checked: number; reused?: number; duration_ms?: number } | null; redirect_hosts?: string[]; bulk_redirects?: { count: number } };
   redirect_checks?: Array<{ host: string; ok: boolean; status: number | null; checked_at?: string }>;
   redirect_overflow_checks?: { total: number; changed: number; checked: number; reused: number; sampled: number; checked_at?: string };
-  media_check?: { status: string; checked: number; failing: unknown[]; checked_at: string };
+  media_check?: { status: string; checked: number; failing: unknown[]; waiting?: unknown[]; checked_at: string };
 };
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
@@ -144,8 +144,9 @@ function mediaCheck(job: ReceiptJob): ReceiptCheck {
   const receipt = job.git_publication?.public_media_receipt;
   const live = job.media_check;
   const failing = live?.failing?.length ?? 0;
-  const liveDetails = live ? { home_page_images: { checked: live.checked, failing, checked_at: live.checked_at } } : {};
-  const livePart = live ? ` After going live, ${plural(live.checked, 'image')} on the home page were requested once: ${failing ? `${failing} not served` : 'all served'}.` : '';
+  const waiting = live?.waiting?.length ?? 0;
+  const liveDetails = live ? { home_page_images: { checked: live.checked, failing, ...(waiting ? { waiting_for_dns: waiting } : {}), checked_at: live.checked_at } } : {};
+  const livePart = live ? ` After going live, ${plural(live.checked, 'image')} on the home page were requested once: ${failing ? `${failing} not served` : waiting ? 'all served, except the sharing image, which waits for the DNS switch' : 'all served'}.` : '';
   if (!receipt) {
     return { status: failing ? 'failed' : 'not_recorded', count: null, checked_at: live?.checked_at ?? null, details: liveDetails,
       summary: `No media check against the public media address is recorded: the publication has no media files outside its website deployment, or it predates media receipts. Images in the website deployment (including srcset variants) are files of the build; see published_files.${livePart}` };

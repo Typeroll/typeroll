@@ -454,6 +454,22 @@ export async function revokeSiteKeysMintedByOrg(
 export const CREATE_KEY_IN_PORTAL = 'API keys are created in the portal (Site settings → API keys, or Organization settings → API keys), so a new key is shown only to the person creating it and never lands in an agent conversation or log. Listing and revoking keys work through the API and MCP.';
 
 
+/**
+ * The portal page with the form for a new key open. An organization link names its organization, because the page
+ * creates keys for the one the person has open: another one is refused there instead of getting the key.
+ */
+export function createKeyUrl(origin: string, target: { orgId: string; siteId?: string }): string {
+  const url = new URL(target.siteId ? `/app/sites/${encodeURIComponent(target.siteId)}/settings/api-keys` : '/app/settings/api-keys', origin);
+  url.searchParams.set('new', '1');
+  if (!target.siteId) url.searchParams.set('org', target.orgId);
+  return url.href;
+}
+
+/** The name suggested by a link to the form; null when the form is not asked for. */
+export function suggestedKeyName(url: URL): string | null {
+  return url.searchParams.get('new') === '1' ? (url.searchParams.get('name') ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) : null;
+}
+
 const personalConnectionsPath = (userId: string) => `personal_connections/${encodeURIComponent(userId)}/connections`;
 
 /** A connection belongs to a person, never to their currently selected organization. */

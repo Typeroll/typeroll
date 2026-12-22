@@ -33,4 +33,31 @@ describe('image check after publication', () => {
     const ok = await real.checkLiveMedia('site.example', { fetchPage: html as never, fetchMedia: (async () => new Response(null, { status: 200 })) as never });
     expect(ok).toMatchObject({ status: 'serving', checked: 4, failing: [] });
   });
+
+  describe('before a domain switch', () => {
+    const missing = (failing: (url: string) => boolean) => (async (url: string) => {
+      if (failing(url)) throw new TypeError('getaddrinfo ENOTFOUND');
+      return new Response(null, { status: 200 });
+    }) as never;
+    const share = (url: string) => url.includes('share.png');
+    const check = (failing: (url: string) => boolean, awaitingHosts?: string[], fetchPage = html) => real.checkLiveMedia('temporary.example', { fetchPage: fetchPage as never, fetchMedia: missing(failing), awaitingHosts });
+
+    it('says that the sharing image waits for DNS, and does not call it a failure', async () => {
+      expect(await check(share, ['www.example.org', 'media.example.org'])).toEqual({ status: 'waiting_for_dns', checked: 4, failing: [],
+        waiting: [expect.objectContaining({ url: 'https://media.example.org/share.png' })] });
+    });
+
+    it('still reports an image visitors see, and a sharing image on a host that should answer', async () => {
+      expect(await check(url => url.endsWith('/a.png') || share(url), ['media.example.org'])).toMatchObject({ status: 'failing', failing: [{ url: 'https://media.example.org/a.png' }], waiting: [{ url: 'https://media.example.org/share.png' }] });
+      const other = await check(share, ['www.example.org']);
+      expect(other).toMatchObject({ status: 'failing', failing: [{ url: 'https://media.example.org/share.png' }] });
+      expect(other).not.toHaveProperty('waiting');
+      expect((await check(share)).status).toBe('failing');
+    });
+
+    it('reports a sharing image that is also shown on the page', async () => {
+      const shown = async () => new Response(page.replace('</body>', '<img src="https://media.example.org/share.png" alt="" /></body>'), { status: 200 });
+      expect((await check(share, ['media.example.org'], shown)).status).toBe('failing');
+    });
+  });
 });

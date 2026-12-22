@@ -456,7 +456,17 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A container\'s padding steps follow its own width also when it is narrower than the box it sits in: limited by its width setting or maximum width, or beside other containers in a row that keeps on one line. Padding in pixels and style settings still win.',
     ],
   },
+  {
+    version: 41, core_version: '0.3.159', title: 'Form buttons follow the site\'s button style',
+    changes: [
+      'The submit button of a form takes the site\'s first style with the role Button, as the buttons of other blocks do since render version 33: shape, colours, text and hover. It also replaces --form-accent-color and --form-field-radius on the button. The fields and the Back button of a form in steps are unchanged, and so is a site without such a style.',
+      'A named style can be chosen for the submit button on a Form block (part_styles.submit_button), or for every form with core/form.submit_button in the style\'s parts.',
+    ],
+  },
 ];
+
+/** Render version from which a form's submit button is a part of core/form and takes the site's button style (block-parts.ts). */
+export const FORM_BUTTON_STYLE_RENDER_VERSION = 41;
 
 /** Render version from which stacked plain post cards with images have a line between them on a phone (BLOCK_TYPE_DEFAULTS_V39 in block-defaults.ts). */
 export const MOBILE_DIVIDERS_RENDER_VERSION = 39;
