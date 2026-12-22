@@ -92,7 +92,7 @@ function canonical(value: any): any {
   if (!value || typeof value !== 'object') return value;
   return Object.fromEntries(Object.keys(value).sort().filter(key => value[key] !== undefined).map(key => [key, canonical(value[key])]));
 }
-const fingerprint = (value: any) => digest(JSON.stringify(canonical(value)));
+export const fingerprint = (value: any) => digest(JSON.stringify(canonical(value)));
 const entryKey = (entry: { kind: string; id: string; content_type?: string }) => JSON.stringify([entry.kind, entry.id]);
 
 function impactEntry(kind: string, value: any, content_type?: string): ImpactEntry {

@@ -15,6 +15,9 @@ import {
   TriangleAlert,
   Wrench,
 } from 'lucide-react';
+import type { ExtensionObjectSchema } from '@typeroll/shared';
+import AppConfigFields from './AppConfigFields';
+import { configFields, configPatch, configValues, type ConfigValues } from './app-config-model';
 import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
 interface Installation {
@@ -28,11 +31,13 @@ interface Installation {
   pending_activation_version?: string;
   pending_activation_manifest?: {
     permissions: Array<{ scope: string; reason: string }>;
-    config_schema?: { required?: string[] };
+    config_schema?: ExtensionObjectSchema;
   };
   release_resolution?: 'resolved' | 'no_compatible_release';
   status: string;
   granted_scopes: string[];
+  /** Masked: a stored key is never sent. */
+  config?: Record<string, unknown>;
   version_status?: string;
   components?: Array<{ id: string; label: string; block_type_id: string }>;
   issuer_trust?: { status: 'pending' | 'trusted' | 'revoked'; paired_at?: string } | null;
@@ -76,6 +81,8 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [credential, setCredential] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** What the app asks for before it can be installed, once the server has said so. */
+  const [asked, setAsked] = useState<ExtensionObjectSchema | null>(null);
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [selectedCatalog, setSelectedCatalog] = useState<CatalogEntry | null>(null);
   const [copied, setCopied] = useState('');
@@ -103,19 +110,11 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
     setFeedback(null);
   }
 
-  async function install(event: React.FormEvent<HTMLFormElement>) {
+  async function install(event: React.FormEvent<HTMLFormElement>, config: Record<string, unknown>) {
     event.preventDefault();
     beginAction();
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
-    let config: Record<string, unknown> = {};
-    try {
-      config = JSON.parse(String(form.get('config') || '{}'));
-    } catch {
-      setBusy(false);
-      setFeedback({ kind: 'error', message: 'Configuration must be valid JSON.' });
-      return;
-    }
     const scopes = String(form.get('scopes') ?? '').split(/[\s,]+/).filter(Boolean);
     const response = await fetch(`/api/sites/${siteId}/extensions`, {
       method: 'POST',
@@ -131,9 +130,11 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
     const data = await response.json();
     setBusy(false);
     if (!response.ok) {
+      if (data.code === 'extension_config_invalid' && data.config_schema) setAsked(data.config_schema);
       setFeedback({ kind: 'error', message: data.error ?? 'Installation failed' });
       return;
     }
+    setAsked(null);
     formElement.reset();
     setSelectedCatalog(null);
     const provisioning = data.installation?.credential_provisioning as { status?: string; error?: string } | undefined;
@@ -157,12 +158,10 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
     await load();
   }
 
-  async function activate(item: Installation, form: HTMLFormElement) {
+  async function activate(item: Installation, form: HTMLFormElement, config: Record<string, unknown>) {
     beginAction();
     try {
       const values = new FormData(form);
-      const config = JSON.parse(String(values.get('config') || '{}'));
-      if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('Configuration must be a JSON object.');
       const response = await fetch(`/api/sites/${siteId}/extensions/${item.id}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ version: item.pending_activation_version, config, granted_scopes: values.getAll('scope') }),
@@ -287,7 +286,7 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
         <div className="extensions__app-icon extensions__app-icon--large">{selectedCatalog.name.slice(0, 1).toUpperCase()}</div>
         <div><span className="extensions__eyebrow">Review installation</span><h2>Install {selectedCatalog.name}</h2><p>Check what the extension can access before adding it to this site.</p></div>
       </div>
-      <InstallForm entry={selectedCatalog} busy={busy} onSubmit={install} onCancel={() => setSelectedCatalog(null)} />
+      <InstallForm entry={selectedCatalog} asked={asked} busy={busy} onSubmit={install} onCancel={() => setSelectedCatalog(null)} />
     </section>}
 
     {!selectedCatalog && <details className="extensions__manual" open={catalog.length === 0 && items.length === 0}>
@@ -301,7 +300,7 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
           <ShieldCheck size={20} aria-hidden="true" />
           <p>Private extensions must already be registered on this Typeroll instance or explicitly allowlisted for this site. Ask the developer for the three identifiers and the exact permissions below.</p>
         </div>
-        <InstallForm busy={busy} onSubmit={install} />
+        <InstallForm asked={asked} busy={busy} onSubmit={install} />
       </div>
     </details>}
 
@@ -334,13 +333,15 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
   </div>;
 }
 
-function InstallForm({ entry, busy, onSubmit, onCancel }: {
+function InstallForm({ entry, asked, busy, onSubmit, onCancel }: {
   entry?: CatalogEntry;
+  asked: ExtensionObjectSchema | null;
   busy: boolean;
-  onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
+  onSubmit: (event: React.FormEvent<HTMLFormElement>, config: Record<string, unknown>) => void;
   onCancel?: () => void;
 }) {
-  return <form key={entry?.extension_id ?? 'manual'} onSubmit={onSubmit} className="extensions__form">
+  const config = useConfig(asked ?? undefined);
+  return <form key={entry?.extension_id ?? 'manual'} onSubmit={event => config.submit(event, onSubmit)} className="extensions__form">
     <div className="extensions__form-step">
       <span>1</span>
       <div><strong>Identify the extension</strong><small>These values must match a registered, immutable version.</small></div>
@@ -385,19 +386,32 @@ function InstallForm({ entry, busy, onSubmit, onCancel }: {
 
     <div className="extensions__form-step">
       <span>3</span>
-      <div><strong>Configure</strong><small>Use the settings supplied by the developer. Secrets are encrypted at rest.</small></div>
+      <div><strong>Settings</strong><small>{asked ? 'The app cannot start without these. Keys are encrypted and never shown again.' : 'If the app needs something to start, you are asked for it here. The rest is on its own page after the installation.'}</small></div>
     </div>
-    <label className="field">
-      <span>Configuration (JSON)</span>
-      <textarea name="config" rows={6} defaultValue="{}" spellCheck={false} />
-      <small>Keep <code>{'{}'}</code> when the extension needs no configuration.</small>
-    </label>
+    {asked && <ConfigSection config={config} />}
     <div className="extensions__form-actions">
       <button className="btn" disabled={busy}>{busy ? 'Installing…' : 'Install extension'}</button>
       {onCancel && <button type="button" className="btn btn--secondary" onClick={onCancel}>Cancel</button>}
     </div>
   </form>;
 }
+
+/** The generated settings fields of one form, and what they send. */
+function useConfig(schema: ExtensionObjectSchema | undefined, stored: Record<string, unknown> = {}) {
+  const fields = configFields(schema, stored), before = configValues(fields, stored);
+  const [changed, setChanged] = useState<ConfigValues>({}), [errors, setErrors] = useState<Record<string, string>>({});
+  return {
+    fields, values: { ...before, ...changed }, errors,
+    change: (name: string, value: string | boolean) => { setChanged(current => ({ ...current, [name]: value })); setErrors(({ [name]: _gone, ...rest }) => rest); },
+    submit(event: React.FormEvent<HTMLFormElement>, send: (event: React.FormEvent<HTMLFormElement>, config: Record<string, unknown>) => void) {
+      event.preventDefault();
+      const patch = configPatch(fields, { ...before, ...changed }, before);
+      setErrors(patch.errors);
+      if (!Object.keys(patch.errors).length) send(event, patch.config);
+    },
+  };
+}
+const ConfigSection = ({ config }: { config: ReturnType<typeof useConfig> }) => config.fields.length ? <div className="records-form"><AppConfigFields fields={config.fields} values={config.values} errors={config.errors} onChange={config.change} /></div> : null;
 
 function InstalledExtension({ item, siteId, busy, copied, onCopy, onPair, onSetStatus, onActivate, onRotate, onConnect, onUninstall }: {
   item: Installation;
@@ -407,7 +421,7 @@ function InstalledExtension({ item, siteId, busy, copied, onCopy, onPair, onSetS
   onCopy: (value: string, key: string) => void;
   onPair: (item: Installation) => void;
   onSetStatus: (item: Installation, status: 'enabled' | 'disabled') => void;
-  onActivate: (item: Installation, form: HTMLFormElement) => void;
+  onActivate: (item: Installation, form: HTMLFormElement, config: Record<string, unknown>) => void;
   onRotate: (item: Installation) => void;
   onConnect: (item: Installation) => void;
   onUninstall: (item: Installation) => void;
@@ -417,6 +431,7 @@ function InstalledExtension({ item, siteId, busy, copied, onCopy, onPair, onSetS
   const available = item.release_resolution !== 'no_compatible_release';
   const active = item.status === 'enabled' && available;
   const currentVersion = item.current_version ?? item.version;
+  const pending = useConfig(item.pending_activation_manifest?.config_schema, item.config);
 
   return <article className="extensions__installed-card">
     <header className="extensions__installed-header">
@@ -437,19 +452,19 @@ function InstalledExtension({ item, siteId, busy, copied, onCopy, onPair, onSetS
 
     {item.pending_activation_version && <details className="extensions__details">
       <summary><TriangleAlert size={17} /> Review update to {item.pending_activation_version} <ChevronDown size={17} /></summary>
-      <form className="extensions__details-body" onSubmit={(event) => { event.preventDefault(); onActivate(item, event.currentTarget); }}>
+      <form className="extensions__details-body" onSubmit={(event) => pending.submit(event, (submitted, config) => { submitted.preventDefault(); onActivate(item, submitted.currentTarget, config); })}>
         <p>This release requires activation for this site. Other sites keep their current release. Activation changes the app backend immediately; publish separately to update static pages.</p>
         <p>Review the app's migration instructions and prepare its connection before activating.</p>
         {(item.pending_activation_manifest?.permissions ?? []).map(permission => <label className="extensions__permission" key={permission.scope}>
           <input type="checkbox" name="scope" value={permission.scope} defaultChecked={item.granted_scopes.includes(permission.scope)} />
           <span><strong>{permission.scope}</strong><small>{permission.reason}</small></span>
         </label>)}
-        <label className="field"><span>Updated configuration (JSON)</span><textarea name="config" rows={4} defaultValue="{}" spellCheck={false} />
-          <small>Omitted values are preserved where supported. Required fields: {item.pending_activation_manifest?.config_schema?.required?.join(', ') || 'none'}.</small>
-        </label>
+        <ConfigSection config={pending} />
         <button className="btn" disabled={busy || item.status === 'revoked'}>Activate for this site</button>
       </form>
     </details>}
+
+    {item.status !== 'revoked' && <p className="extensions__open"><a className="btn" href={`/app/sites/${siteId}/settings/extensions/${encodeURIComponent(item.id)}`}>Open {extensionName(item)}</a></p>}
 
     <div className="extensions__setup">
       <div className="extensions__setup-card">
@@ -602,6 +617,7 @@ const styles = `
   .extensions__inline-warning, .extensions__inline-error { display: flex; gap: .55rem; align-items: center; padding: .75rem 1.5rem; font-size: .85rem; border-top: 1px solid; border-bottom: 1px solid; }
   .extensions__inline-warning { color: #854d0e; border-color: #fde68a; background: #fffbeb; }
   .extensions__inline-error { color: #991b1b; border-color: #fecaca; background: #fef2f2; }
+  .extensions .extensions__open { padding: 1rem clamp(1rem, 3vw, 1.5rem); }
   .extensions__setup { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; padding: 0 1.5rem 1.25rem; }
   .extensions__setup-card { position: relative; display: grid; grid-template-columns: auto 1fr; gap: .7rem; min-height: 92px; padding: .9rem 1rem; border: 1px solid #e7e5e4; border-radius: var(--radius-md); background: #fafaf9; }
   .extensions__setup-card--done { border-color: #bbf7d0; background: #f0fdf4; }

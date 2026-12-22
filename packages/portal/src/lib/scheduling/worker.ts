@@ -61,7 +61,7 @@ export async function executeScheduledWork(id: string, generation?: string, now 
     // runs form work (webhook retries, abandoned-partial actions) until the
     // move has finished: the work waits (at the source while it is frozen, at
     // the target before its site document is written).
-    if (['page_schedule', 'site_publish', 'application_email_queue', 'form_webhook_retry', 'form_partial_abandoned'].includes(current.kind) && await siteMoving(store, org, siteId)) {
+    if (['page_schedule', 'site_publish', 'application_email_queue', 'form_webhook_retry', 'form_partial_abandoned', 'app_live_files'].includes(current.kind) && await siteMoving(store, org, siteId)) {
       await postpone(work, path, current.generation, now.valueOf() + SITE_MOVING_RETRY_MS);
       return result;
     }
@@ -122,6 +122,16 @@ export async function executeScheduledWork(id: string, generation?: string, now 
     } else if (current.kind === 'application_email_queue') {
       const { runScheduledApplicationEmailQueue } = await import('../email/queue-runtime');
       await runScheduledApplicationEmailQueue(current.source, current.payload);
+    } else if (current.kind === 'app_live_files') {
+      // Written by lib/app-files/service.ts after a save, a publication or a
+      // change of an app: one run brings every app's files up to date. Its own
+      // lease and the digest of what each app was sent make repeats harmless.
+      const { runAppFiles } = await import('../app-files/service');
+      const next = await runAppFiles(org!, siteId!, now.valueOf());
+      if (next !== null) {
+        await postpone(work, path, current.generation, next);
+        return result;
+      }
     } else if (current.kind === 'form_partial_abandoned') {
       // Written by the submit endpoint (lib/forms/abandoned.ts), not by the
       // datastore index: submissions are not scheduled sources.

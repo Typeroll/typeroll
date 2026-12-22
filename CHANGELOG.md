@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.158
+
+- Apps can have files on a site that follow every save, such as a calendar people subscribe to, without a database, storage or credentials of their own (manifest `live_files`, Extension runtime 0.50.0). Core sends the app the records visitors may see and writes the `.ics`, `.csv` or `.vcf` files it returns beside the site's live files. A save or a publication never waits for the app. A failed call is tried again, ever further apart, and the files from before stay. They are removed when the app is disabled or uninstalled and when the site is archived. The site needs a media host.
+- What visitors see of a record includes such files: it is **Visible** in, for example, a calendar as soon as the file holds the saved version, also when the record's own page waits for a publication. `visibility.shown_in` names the file with `kind: "file"` and its address.
+- Editors can fetch records from a system outside the site with an app (manifest `content_sync`): a button on the content type's list and on the app's page. New records become drafts and changes become proposals with both values, on a page of their own. Nothing visitors see changes before the editor uses a proposal or presses **Show on the site**. What an editor changed stays, a record an editor made is only asked about, an answer is remembered until the source says something else, and an old proposal never overwrites a newer edit. A record is not shown there while a required reference is a draft; both can be shown together. Fetching needs the right to change those content types, not to administer the site. There is no scheduled fetching.
+- REST and MCP have the same steps with one `content_source` object: `list_content_sources`, `read_content_source`, `fetch_content_source`, `accept_content_proposals` and `show_content_records`. `read_app_files` and `rewrite_app_files` do the same for the files.
+- An installed app has a page of its own (**Open** in Extensions) with its files, its source and its settings as a form. Keys are entered in a password field, are never shown again and can be replaced at any time. Installing and activating an app ask for its settings in the same way instead of for JSON. `null` in `config` clears a stored value.
+- A form for an app's Site records offers the site's own content types and fields where the record type asks for them (`format: "content_type"` and `"content_field"`).
+- Component calls (`component_variants` and `default_markup`) for an app with `live_files` also carry its records and where its files are. The calls to every other app are unchanged.
+
 ## 0.3.157
 
 - The editor, the Pages list, the publish menu, the API and MCP say what visitors see now and what waits for a publication, in the same words. A page or record is **Visible** or a **Draft**; only the whole site is published. Stored status values and API values are unchanged (`published` is the value behind **Visible**). Earlier a match in a list that updates without publishing was already public while the editor said "Saved · pending deploy".

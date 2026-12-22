@@ -61,6 +61,9 @@ async function purgeIfExpired(scope: SiteRecordScope, current: ExtensionInstalla
   if (current.status !== 'revoked') return false;
   if (Date.parse(appRecordsDeleteAfter(current)) > now) return false;
   const store = getStore();
+  // What it remembered of the records it fetched goes with it; the records are the site's own.
+  const sources = `${paths.site(scope.orgId, scope.siteId)}/content_sources/${current.extension_id}`;
+  if (await store.getDoc(sources)) await store.deleteTree(sources);
   if (await store.getDoc(paths.siteRecordNamespace(scope.orgId, scope.siteId, current.extension_id))) {
     const deleted = await deleteSiteRecordNamespace(scope, current.extension_id);
     const at = new Date(now).toISOString();

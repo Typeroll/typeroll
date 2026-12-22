@@ -12,7 +12,11 @@ import { loadSiteContext } from '../../../../lib/access';
 import { vstore } from '../../../../lib/version-store';
 import { siteRecordTypes } from '../../../../lib/site-records/registry';
 import { readNamespaceIndex } from '../../../../lib/site-records/store';
-import { kindCopy, recordTypeView } from '../../../../components/site-records-model';
+import AppFiles from '../../../../components/AppFiles.tsx';
+import { readAppFiles } from '../../../../lib/app-files/view';
+import { listContentSources } from '../../../../lib/app-content/service';
+import { kindCopy, namesContentTypes, recordTypeView } from '../../../../components/site-records-model';
+import { siteContentTypes } from '../../../../lib/app-records/load';
 import { NOTEBOOK_NAMESPACE, siteRecordPermits } from '@typeroll/shared';
 import '../../../../components/SiteRecords.css';
 
@@ -31,7 +35,13 @@ const indexes = new Map(await Promise.all([NOTEBOOK_NAMESPACE, ...apps].map(asyn
 const requested = Astro.url.searchParams.get('kind');
 const requestedNamespace = Astro.url.searchParams.get('namespace') ?? NOTEBOOK_NAMESPACE;
 const active = readable.find(definition => definition.namespace === requestedNamespace && definition.type === requested) ?? definitions[0]!;
-const view = recordTypeView(active, permission);
+// The form offers the Site's own names where the type asks for a content type or one of its fields.
+const view = { ...recordTypeView(active, permission), ...(namesContentTypes(active) ? { contentTypes: (await siteContentTypes(orgId, siteId)).map(type => ({ id: type.id, label: type.label_plural || type.id, fields: type.fields.map(field => ({ name: field.name, label: field.label || field.name })) })) } : {}) };
+// What came of an app's settings, beside them.
+const enabledApp = active.app?.status === 'enabled' ? active.app : null;
+const [files, sources] = enabledApp ? await Promise.all([readAppFiles(orgId, siteId, enabledApp.installation_id),
+  listContentSources({ orgId, siteId, versionId, canDesign: ctx.design, contentTypes: ctx.content_types, permission, actor: 'portal', actorId: ctx.session.email ?? 'portal' })]) : [null, []];
+const source = sources.find(entry => entry.id === enabledApp?.installation_id);
 // Pages only for a kind that names one: to choose it in the form and to name it in the list.
 const pages = active.page_link === 'none' ? undefined : (await vstore.pageSummaries(orgId, siteId, versionId))
   .map(page => ({ id: page.id, title: page.title, path: page.path || (page.slug ? `/${page.slug}` : '/') }))
@@ -86,6 +96,8 @@ Astro.response.headers.set('Cache-Control', 'private, no-store');
     <div class="notebook-content">
       <h2>{copy.title}</h2>
       <Notebook client:load siteId={siteId} view={view} pages={pages} />
+      {source && <p style="margin-top: 1.5rem;"><a class="btn btn--secondary" href={`/app/sites/${encodeURIComponent(siteId)}/sources/${encodeURIComponent(source.id)}`}>{source.action_label}</a></p>}
+      {files && <div class="app-page" style="margin-top: 1.5rem;"><AppFiles client:load siteId={siteId} initial={files} canRewrite={permission === 'admin'} /></div>}
     </div>
   </div>
 </AppLayout>

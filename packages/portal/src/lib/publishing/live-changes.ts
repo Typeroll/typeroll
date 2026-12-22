@@ -23,7 +23,7 @@ export async function withLiveChanges<T extends { changes: Change[] }>(ctx: Visi
       const [pages, types] = await Promise.all([vstore.pageSummaries(ctx.orgId, ctx.siteId, ctx.versionId), vstore.contentTypes(ctx.orgId, ctx.siteId, ctx.versionId)]);
       const changed = new Set(impact.changes.filter(change => change.kind === 'page').map(change => change.id));
       const answers = await pageVisibilities(ctx, pages.filter(page => changed.has(page.id)), types);
-      for (const [id, seen] of answers ?? []) if (seen.live_on_save && seen.settled && ['visible', 'draft'].includes(seen.state)) live.set(id, seen.state === 'visible' ? 'shown' : 'hidden');
+      for (const [id, seen] of answers ?? []) if (seen.live_on_save && seen.settled && ['visible', 'draft'].includes(seen.state) && !seen.waits_for_publication.some(place => place.kind === 'own_page' || place.id === 'lists')) live.set(id, seen.state === 'visible' ? 'shown' : 'hidden');
     }
   } catch (error) { logSkipped('live-changes/withLiveChanges', error); }
   const changes = impact.changes.map(change => change.kind === 'page' && live.get(change.id) === (change.action === 'removed' ? 'hidden' : 'shown') ? { ...change, already_live: true as const } : change);

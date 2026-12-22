@@ -443,6 +443,21 @@ async function maybeAutoRedirect(
 }
 
 /**
+ * A save of given fields without a working copy, for a change someone
+ * accepted (lib/app-content). It is refused while anyone has a draft of the
+ * page, which a save would otherwise include or lose, and it goes through the
+ * same checks, revision and redirects as every Save.
+ */
+export interface DirectSave {
+  fields: Record<string, unknown>;
+  /** Looks at the page the save would replace, and throws to refuse. The write itself fails when the page changes after that. */
+  check: (existing: Page) => void;
+  sources?: WorkingCopy['answer_sources'];
+  /** Written with the page, or not at all. */
+  effects?: import('./datastore').ConditionalEffect[];
+}
+
+/**
  * The deliberate Save: promote the working copy's fields onto the canonical
  * doc through the SAME invariants as a direct canonical write — revision
  * snapshot of the pre-edit state, sanitize for page and partial HTML (plus
@@ -462,8 +477,11 @@ export async function commitWorkingCopy(
   actor?: WriteActor,
   /** Administrative reason for replacing a value the listed business set. */
   overrideReason?: string,
+  direct?: DirectSave,
 ): Promise<CommitResult> {
-  const wc = await readWorkingCopy(ctx, target);
+  const stored = await readWorkingCopy(ctx, target);
+  if (direct && stored) throw new WorkingCopyError('This page has unsaved changes. Open it, save or discard them, and try again.', 409, 'unsaved_changes');
+  const wc: WorkingCopy | null = direct ? { id: wcKey(target), kind: target.kind as WorkingCopyKind, target_id: target.id, fields: direct.fields, updated_at: '', answer_sources: direct.sources } : stored;
   if (!wc || !wc.fields || Object.keys(wc.fields).length === 0) {
     await discardWorkingCopy(ctx, target);
     return NO_COMMIT;
@@ -474,6 +492,7 @@ export async function commitWorkingCopy(
   if (target.kind === 'page') {
     const existing = await vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, target.id);
     if (!existing) throw new WorkingCopyError('Page not found', 404);
+    direct?.check(existing);
     await checkStructure(ctx, target, wc.fields, existing);
     if (wc.answer_base && !isDeepStrictEqual(wc.answer_base, { fields: existing.fields ?? {}, provenance: existing._provenance ?? {} }))
       throw new WorkingCopyError('Structured answers changed after this draft started. Reload and review the current answers before saving.', 409);
@@ -525,7 +544,7 @@ export async function commitWorkingCopy(
     const draftPath = paths.workingCopy(ctx.orgId, ctx.siteId, wcKey(target), ctx.versionId);
     await measureRequestStep('page_write', () => vstore.writePage(ctx.orgId, ctx.siteId, ctx.versionId, target.id, update as Partial<Page>, {
       actor: actor ?? 'portal', actorId: createdBy, expected: existing, sources: wc.answer_sources, overrideReason,
-      saveEffects: [revisionEffect(revision), { path: draftPath, data: {}, expected: wc, delete: true }],
+      saveEffects: [revisionEffect(revision), direct ? { path: draftPath, data: {}, expected: null, guardOnly: true } : { path: draftPath, data: {}, expected: wc, delete: true }, ...direct?.effects ?? []],
     }));
     await pruneRevisions(revision);
 

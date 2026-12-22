@@ -76,20 +76,25 @@ export function visibilityOf(subject: VisibilitySubject, context: VisibilityCont
   const saved = savedAt(page), status = page.status ?? 'draft';
   const inPublication = (row: PageRow) => Boolean(context.cutoff && !context.distributing && ships(row.status) && savedAt(row) <= context.cutoff);
   const live = type ? context.destinations.filter(destination => destination.types.includes(type.id)) : [];
+  // Files beside the pages: they show the saved version at once whether or not the record has a page of its own.
+  const lists = live.filter(destination => !destination.beside);
   const now = context.now;
   const record = deleted ? { ...page, _saved_at: new Date(now).toISOString() } as PageRow : page;
   // A record that is not listed (a draft, unlisted, deleted) leaves the files that show it.
   const listed = !deleted && status === 'published';
-  const answers: LiveAnswer[] = type ? live.filter(destination => destination.known).map(destination => destination.answer(record, type, { hidden: !listed, now, contentTypes: [...context.types.values()] })) : [];
+  const ask = (destination: LiveDestinationState) => destination.answer(record, type!, { hidden: !listed, now, contentTypes: [...context.types.values()] });
+  // A record leaves a file it is in also when its type is no longer one of those the files show.
+  const files: LiveAnswer[] = type ? context.destinations.filter(destination => destination.beside).map(ask).filter(answer => answer.state !== 'absent') : [];
+  const answers: LiveAnswer[] = [...type ? lists.filter(destination => destination.known).map(ask) : [], ...files];
   const unknown = live.some(destination => !destination.known);
-  const laterPlaces = answers.flatMap(item => item.later);
   const ownPlace: VisibilityPlace[] = own ? [{ kind: 'own_page', id: page.id, title: page.title, address: contentPagePath(page as Page, type!) }] : [];
-  const elsewhere: VisibilityPlace[] = own ? [...ownPlace, LISTS] : live.length ? laterPlaces : [LISTS];
+  const elsewhere: VisibilityPlace[] = own ? [...ownPlace, LISTS] : lists.length ? answers.flatMap(item => item.later) : [LISTS];
+  const laterPlaces = elsewhere;
 
   const unpublishAt = (page as { unpublish_at?: string | null }).unpublish_at, publishAt = (page as { publish_at?: string | null }).publish_at;
   const facts: VisibilityFacts = {
     state: 'unknown', visible_since: null, shown_in: [], waits_for_publication: [], earlier_version_visible: null,
-    live_on_save: !own && live.length > 0, unsaved_changes: subject.unsaved === true, settled: true, problem: null,
+    live_on_save: live.length > 0 && (!own || lists.length < live.length), unsaved_changes: subject.unsaved === true, settled: true, problem: null,
     scheduled: deleted ? null : status === 'published' ? unpublishAt ? { action: 'hide', at: unpublishAt } : null : publishAt ? { action: 'show', at: publishAt } : null,
     record: { status, has_own_page: own, deleted }, site: { published_at: context.deployedAt, publishing_now: context.distributing, version: context.version },
   };
@@ -116,14 +121,14 @@ export function visibilityOf(subject: VisibilitySubject, context: VisibilityCont
   }
 
   // ── Shown at once: a record without its own page in a live destination ─────
-  if (facts.live_on_save) {
+  if (!own && lists.length > 0 || files.some(item => item.state === 'current') || !own && files.length > 0) {
     const changed = !inPublication(page);
     const waits = changed ? [...laterPlaces, SEARCH] : [];
     const current = answers.filter(item => item.state === 'current');
     if (current.length) {
       const problem = answers.find(item => item.problem)?.problem;
       Object.assign(facts, { state: 'visible', visible_since: current.map(item => item.since!).sort()[0], shown_in: [...current.flatMap(item => item.shown_in), ...(changed ? [] : laterPlaces)], waits_for_publication: waits, earlier_version_visible: changed && laterPlaces.length ? wasPublished() : false,
-        problem: problem ? { message: 'Some lists could not be updated.', what_to_do: TRY_AGAIN } : null });
+        settled: !pending, problem: problem ? { message: files.some(item => item.problem) ? 'Not everything could be updated.' : 'Some lists could not be updated.', what_to_do: TRY_AGAIN } : null });
       return answer();
     }
     facts.waits_for_publication = waits;
@@ -140,8 +145,9 @@ export function visibilityOf(subject: VisibilitySubject, context: VisibilityCont
   }
 
   // ── Everything else follows the publication ───────────────────────────────
-  if (inPublication(page)) { Object.assign(facts, { state: 'visible', visible_since: context.deployedAt, shown_in: ownPlace, earlier_version_visible: false }); return answer(); }
-  Object.assign(facts, { state: 'waiting', waits_for_publication: [...elsewhere, SEARCH], earlier_version_visible: wasPublished() });
+  const beside = { settled: !pending, problem: failure ? { message: failure.problem!, what_to_do: TRY_AGAIN } : null };
+  if (inPublication(page)) { Object.assign(facts, { state: 'visible', visible_since: context.deployedAt, shown_in: ownPlace, earlier_version_visible: false, ...beside }); return answer(); }
+  Object.assign(facts, { state: 'waiting', waits_for_publication: [...elsewhere, SEARCH], earlier_version_visible: wasPublished(), ...beside });
   return answer();
 }
 

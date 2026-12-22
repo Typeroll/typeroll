@@ -1,0 +1,178 @@
+---
+title: Records from an outside source
+description: Let editors fetch records from a system the site does not own, such as a league's fixtures, and decide themselves what to add and change.
+---
+
+From Core 0.3.158 (Extension runtime 0.50.0) an app can declare `content_sync`. An editor presses its
+button, Core calls the app with the site's records and the app's settings and
+key, and the app answers with what the source says. Core compares, adds new
+records as drafts and shows every other difference as a proposal. The app
+stores nothing and holds no credential to the site.
+
+What editors see is described in [Fetch records from another
+system](../../guides/fetch-records/).
+
+## Declare it
+
+```json
+{
+  "permissions": [
+    { "scope": "content:read", "reason": "Compare with the site's fixtures." },
+    { "scope": "content:write", "reason": "Save what an editor accepts." }
+  ],
+  "config_schema": {
+    "type": "object",
+    "properties": {
+      "league_key": {
+        "type": "string",
+        "format": "secret",
+        "title": "League key"
+      }
+    }
+  },
+  "content_sync": {
+    "input_format": "content_sync_v1",
+    "path": "/fixtures/sync",
+    "action_label": "Fetch fixtures",
+    "source_name": "the league",
+    "record_types": ["import"],
+    "content_types_from": [
+      { "record_type": "import", "field": "fixture_type" },
+      { "record_type": "import", "field": "team_type" }
+    ],
+    "secrets": ["league_key"]
+  }
+}
+```
+
+`action_label` is the editor's button, at most 40 characters. `source_name` is
+used in sentences such as "From the league". `record_types` and
+`content_types_from` work as for [live files](../live-files/#declare-it).
+
+Both permissions must be granted. A release that adds `content_sync` cannot use
+it before an administrator has granted them.
+
+## The request
+
+`POST {api.base_url}{path}` with an installation assertion whose `token_use` is
+`content_sync` and whose `body_sha256` covers the exact bytes.
+
+| Field                                   | Content                                                     |
+| --------------------------------------- | ----------------------------------------------------------- |
+| `input_format`                          | `content_sync_v1`                                           |
+| `org_id`, `site_id`, `provider_version` | As in the assertion                                         |
+| `config`                                | The installation's public configuration                     |
+| `secrets`                               | The keys that `content_sync.secrets` names and that are set |
+| `records`                               | The app's own records of the named types                    |
+| `site`                                  | `{ url, time_zone, language }`                              |
+| `content`                               | `{ pages, content_types }`: every record of the named types |
+
+Each record is `{ id, content_type, status, title, fields, source_id,
+has_unsaved_changes, own_page? }`, as saved and whatever its status, with all
+fields of its content type. `source_id` is your id for it when it came from your
+source or an editor linked it, otherwise `null`.
+
+:::caution
+`secrets` are in clear in this request. Do not log the body, and do not repeat a
+secret in an answer or an error. An answer that holds one is thrown away.
+:::
+
+## The answer
+
+Say what the source says, not what should change:
+
+```json
+{
+  "report": { "status": "ok", "text": "Read 34 fixtures." },
+  "items": [
+    {
+      "source_id": "fixture-1042",
+      "record_id": "league-1042",
+      "content_type": "fixture",
+      "title": "Alfa – Beta",
+      "own_page": false,
+      "fields": {
+        "starts": "2027-05-01",
+        "kickoff": "15:00",
+        "home": "team-alfa"
+      },
+      "same_as": "alfa-beta-may",
+      "note": "Moved from 24 April."
+    }
+  ],
+  "together": [
+    ["starts", "kickoff"],
+    ["home_goals", "away_goals"]
+  ],
+  "warnings": [
+    { "code": "team_unknown", "message": "Gamma is not on the site." }
+  ]
+}
+```
+
+| Field       | Meaning                                                                                                 |
+| ----------- | ------------------------------------------------------------------------------------------------------- |
+| `source_id` | The source's own id. The same item has the same id every time.                                          |
+| `record_id` | The id a new record gets, so items can refer to each other, for example a fixture to a new team.        |
+| `fields`    | Only what the source speaks about. A missing field means that it says nothing; `null` means "empty".    |
+| `same_as`   | Optional. A record without a `source_id` that you think is the same. Core asks the editor.              |
+| `note`      | Optional. One line shown where the editor looks at the record.                                          |
+| `together`  | Fields that are only true together. When an editor changed one of them, all of them stay.               |
+| `report`    | `ok`, or `stopped` when the source did not answer or its answer looks incomplete. Then nothing is used. |
+
+Return a value in the form the site already uses when both mean the same:
+Core compares text and numbers, apart from spaces. There is no `status`: a new
+record is always a draft.
+
+Limits: 8 MiB request, 4 MiB answer, 15 seconds, 1,000 items. One fetch adds at
+most 100 drafts; the rest wait as proposals.
+
+## What Core does with it
+
+| Case                                                        | Result                                                                                                 |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| An item without a record                                    | Added as a draft                                                                                       |
+| A linked record that differs                                | A proposal with both values                                                                            |
+| A field an editor changed since the source last spoke of it | Stays. Both values are shown                                                                           |
+| `same_as`, or `record_id` is taken by an editor's record    | A question, once: use the source's data, keep the editor's record, or treat them as two different ones |
+| A value or an item an editor turned down                    | Not proposed again until the source says something else                                                |
+| A linked record that an editor deleted                      | Proposed once                                                                                          |
+| An item that points to a record the site does not have      | Not added or changed, and the reason is shown                                                          |
+| A record without an item                                    | Nothing. An app never deletes, hides or unlinks a record                                               |
+
+Items are added in the order their references need, so a new team comes before
+the fixture that names it. When an editor answers that a team is one of their
+own, fixtures that name your `record_id` point to the editor's record from then
+on, and `source_id` tells you so in the next request.
+
+A proposal is saved only while every field the item speaks of still holds what
+it was compared with and nobody has unsaved changes of the record. It can be
+used for a day. Editors accept and show records; the app is not called again for
+that.
+
+A record cannot be shown here while a required reference is a draft. Core says
+which record is missing and offers to show both. References to drafts that are
+not required, and records without a picture, are only pointed out. An ordinary
+save outside this page works as before.
+
+There is no scheduled fetching. Every fetch is started by a person or by an
+agent on a person's behalf.
+
+## MCP and REST
+
+| Action                    | MCP tool                   | REST route, below `/api/v1/sites/{siteId}` |
+| ------------------------- | -------------------------- | ------------------------------------------ |
+| List the sources          | `list_content_sources`     | `GET /content-sources`                     |
+| Read drafts and proposals | `read_content_source`      | `GET /content-sources/{id}`                |
+| Fetch                     | `fetch_content_source`     | `POST /content-sources/{id}/fetch`         |
+| Answer the proposals      | `accept_content_proposals` | `POST /content-sources/{id}/accept`        |
+| Make drafts visible       | `show_content_records`     | `POST /content-sources/{id}/show`          |
+
+All but the first answer with the same `content_source` object, and the last
+three with `results` for each record. They need the right to change the content
+types the source fills, not to administer the site.
+
+The body of `accept` has one list for each answer: `use`, `keep`, `separate` and
+`decline` with proposal ids, `decline_records` with the `record_id` of new drafts
+to take away, and `ask_again` with the `source_id` of answers to forget. A draft
+that someone has changed is never taken away. At most 50 in one request.

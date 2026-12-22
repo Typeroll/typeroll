@@ -512,6 +512,12 @@ export function privateExtensionSiteAllowed(
   });
 }
 
+/** Whether the developer lets this site use a private Extension. */
+export function privateExtensionAllowed(extension: Pick<Extension, 'distribution' | 'developer_org_id' | 'allowed_org_ids' | 'allowed_site_ids'>, ownerOrgId: string, siteId: string): boolean {
+  return extension.distribution !== 'private' || extension.developer_org_id === ownerOrgId || (extension.allowed_org_ids?.includes(ownerOrgId) ?? false)
+    || privateExtensionSiteAllowed(extension, extension.developer_org_id, ownerOrgId, siteId);
+}
+
 /**
  * Keep issued installation credentials within the current grant. A credential
  * copies the granted scopes when it is issued; when an administrator narrows
@@ -542,6 +548,11 @@ async function narrowInstallationCredentials(
 /** Names the release that was asked for: a site version such as `main` passed as the release is the usual mistake. */
 function notInstallable(extensionId: string, release: string): string {
   return `No installable release "${release.slice(0, 64)}" of ${extensionId}: give a published release version (for example 1.2.0), not a site version.`;
+}
+
+/** Files the app has Core write follow its installation, release and configuration (lib/app-files). */
+async function appChanged(orgId: string, siteId: string): Promise<void> {
+  await (await import('../app-files/service')).appFilesSiteChanged(orgId, siteId, { installation: true });
 }
 
 export async function installExtension(args: {
@@ -579,7 +590,8 @@ export async function installExtension(args: {
   const grantedScopes = args.grantedScopes.filter((scope) => !optional.has(scope));
   const capabilities = grantableCapabilities(grantedScopes, args.granterCapabilities);
   const config = buildExtensionConfig(version.manifest.config_schema, args.config ?? {});
-  if (typeof config === 'string') throw new ExtensionRegistryError(config);
+  // With the schema, so a form can ask for what is missing instead of for JSON.
+  if (typeof config === 'string') throw new ExtensionRegistryError(config, 400, 'extension_config_invalid', { config_schema: version.manifest.config_schema });
   const existing = (await store.listDocs<ExtensionInstallation>(paths.extensionInstallations(args.ownerOrgId, args.siteId)))
     .find((entry) => entry.extension_id === args.extensionId && entry.status !== 'revoked');
   if (existing) throw new ExtensionRegistryError('Extension is already installed on this site', 409);
@@ -607,6 +619,7 @@ export async function installExtension(args: {
   const { id: _id, ...body } = installation;
   await store.setDoc(paths.extensionInstallation(args.ownerOrgId, args.siteId, installation.id), body);
   await provisionExtensionBlocks(args.ownerOrgId, args.siteId, installation, version.manifest, true);
+  await appChanged(args.ownerOrgId, args.siteId);
   await recordExtensionAudit({
     ownerOrgId: args.ownerOrgId,
     siteId: args.siteId,
@@ -647,6 +660,7 @@ export async function setExtensionInstallationStatus(args: {
     disabled_at: args.status === 'disabled' ? now : undefined,
   });
   await provisionExtensionBlocks(args.ownerOrgId, args.siteId, installation, version.manifest, args.status === 'enabled');
+  await appChanged(args.ownerOrgId, args.siteId);
   await recordExtensionAudit({
     ownerOrgId: args.ownerOrgId,
     siteId: args.siteId,
@@ -778,6 +792,7 @@ export async function updateExtensionInstallation(args: {
   }
   await saveExtensionPublicConfig(next, nextVersion.manifest.config_schema, config.public_config, 'main');
   if (next.status === 'enabled') await provisionExtensionBlocks(args.ownerOrgId, args.siteId, next, nextVersion.manifest, true);
+  await appChanged(args.ownerOrgId, args.siteId);
   await recordExtensionAudit({
     ownerOrgId: args.ownerOrgId,
     siteId: args.siteId,
@@ -811,6 +826,7 @@ export async function uninstallExtension(args: {
   const now = new Date().toISOString();
   // Its Site records stay read-only for 30 days from revoked_at, then go (lib/site-records/app-types.ts).
   await getStore().updateDoc(path, { status: 'revoked', updated_at: now, revoked_at: now });
+  await appChanged(args.ownerOrgId, args.siteId);
   const credentials = await getStore().listDocs(paths.extensionCredentials(args.ownerOrgId, args.siteId, args.installationId));
   for (const credential of credentials) {
     await getStore().updateDoc(paths.extensionCredential(args.ownerOrgId, args.siteId, args.installationId, credential.id), { revoked_at: now });

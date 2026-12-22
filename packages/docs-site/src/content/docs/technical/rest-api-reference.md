@@ -1394,6 +1394,71 @@ Choose the only content types a limited person may change on this Site, replacin
 | `user_id` | path | string | yes | user_id from list_site_content_access. |
 | `content_types` | body | string[] | yes | Content type ids from list_site_content_access, e.g. ["news"]. |
 
+## Site: Content sources
+
+### `list_content_sources`
+
+`GET /api/v1/sites/{siteId}/content-sources`
+
+Permission: `read`
+
+List the sources outside the site that its apps can fetch records from, such as a league's fixtures: `id`, the editor's `action_label` ("Fetch matches"), `source_name`, the content types it fills and whether this connection may use it (`can_edit`, `why_not`). Asks nobody and changes nothing. Read permission is enough.
+
+### `read_content_source`
+
+`GET /api/v1/sites/{siteId}/content-sources/{source_id}`
+
+Permission: `read`
+
+Read what waits for a decision about records from one source, without asking the source again. `drafts`: new records that no visitor sees yet. `proposals`: `changed` (the source says something else than the record; each field has yours and theirs, and `stays: true` where an editor changed it here, which then stays), `question` (the app thinks a record an editor made is the same as an item of the source), `new` (not added yet) and `removed` (deleted here, asked about once). `your_changes`: records whose only differences are the editor's own. `keep_mine` and `declined`: what the editor said no to. `note` is what the app says about a record. `message` says it in plain sentences. Show the editor the proposals before accepting any.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `source_id` | path | string | yes | The source: `id` from list_content_sources. |
+
+### `fetch_content_source`
+
+`POST /api/v1/sites/{siteId}/content-sources/{source_id}/fetch`
+
+Permission: `write`
+
+Ask the source now. New records are added as drafts and changes become proposals; nothing visitors see changes, records an editor made are not touched, and nothing is ever deleted or hidden. Can take up to a minute the first time. Proposals can be accepted for a day. Answers with the same `content_source` object as read_content_source, with `results` for this request.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `source_id` | path | string | yes | The source: `id` from list_content_sources. |
+
+### `accept_content_proposals`
+
+`POST /api/v1/sites/{siteId}/content-sources/{source_id}/accept`
+
+Permission: `write`
+
+Use chosen proposals of the last fetch, after the editor has decided. `use`: change the record, add it as a draft, or for a question use the source's data for the editor's record. `keep`: questions answered "keep mine". `separate`: questions answered "these are two different ones", which adds the source's as a draft of its own. `decline`: turned down; it comes back only when the source says something else. `decline_records`: new drafts to take away in the same way, unless someone has changed them. `ask_again`: source_ids from `keep_mine` or `declined` to forget the answer about. A change of a record that visitors see can be public at once: the results' `visibility` says so. A record that was changed after the fetch, or has unsaved changes, is not written and its result is `failed` with the reason; fetch again and look at what still differs. A record is not added while one it points to is missing. At most 50 in one call. Answers with the same `content_source` object as read_content_source, with `results` for this request.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `source_id` | path | string | yes | The source: `id` from list_content_sources. |
+| `use` | body | string[] | no | Proposal ids to use. |
+| `keep` | body | string[] | no | Ids of `question` proposals to answer "keep mine". |
+| `separate` | body | string[] | no | Ids of `question` proposals to answer "these are two different ones". |
+| `decline` | body | string[] | no | Proposal ids to turn down (not questions). |
+| `decline_records` | body | string[] | no | record_id of new drafts to take away. |
+| `ask_again` | body | string[] | no | source_ids from keep_mine or declined. |
+
+### `show_content_records`
+
+`POST /api/v1/sites/{siteId}/content-sources/{source_id}/show`
+
+Permission: `write`
+
+Make chosen drafts from the source visible, as saving them with the status Visible does. In a list that updates at once that is public immediately, so it needs the editor's decision like a publication does; elsewhere they show when the site is published. Each result says what visitors see (`visibility`), or why a record was not shown. A record whose required reference is a draft is refused with `needs_records` and `needs`: ask the editor, then send both. `warnings` name what visitors will miss. At most 50 in one call. Answers with the same `content_source` object as read_content_source, with `results` for this request.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `source_id` | path | string | yes | The source: `id` from list_content_sources. |
+| `record_ids` | body | string[] | yes | record_id of the drafts to show. |
+
 ## Site: Content types
 
 ### `page_completeness`
@@ -1846,6 +1911,30 @@ Permission: `write`
 Detach the custom domain from this site and clear it from the site doc. Use this when the customer wants to start over with a different hostname or move the site to a different domain provider. Taking the site off its domain changes what is live, so it needs the publish capability on the site on top of admin permission (403 capability_required otherwise).
 
 ## Site: Extensions
+
+### `read_app_files`
+
+`GET /api/v1/sites/{siteId}/extensions/{installation_id}/live-files`
+
+Permission: `read`
+
+Read the files an app has on the site, such as a calendar people subscribe to: each file's public `address`, what it holds, the app's warnings, and `state` (current, updating, failed or unavailable) with the problem and what to do. The files follow every save by themselves. Read permission is enough.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `installation_id` | path | string | yes | The app: installation_id from list_site_record_types (app), or list_extension_installations. |
+
+### `rewrite_app_files`
+
+`POST /api/v1/sites/{siteId}/extensions/{installation_id}/live-files`
+
+Permission: `admin`
+
+Ask an app for its files again and write them, also when nothing it shows has changed, for example after its developer fixed something. Changes no content and publishes nothing. The answer usually says `updating`: read_app_files gives the outcome a few seconds later. Admin permission required.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `installation_id` | path | string | yes |  |
 
 ### `call_extension_admin`
 

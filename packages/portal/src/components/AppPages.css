@@ -1,0 +1,49 @@
+/* An app's own page and the page for records from its source. Phone first:
+   one column, whole-width actions, targets of at least 44 px. */
+.app-page { display: flex; flex-direction: column; gap: 1.5rem; max-width: 46rem; min-width: 0; }
+.app-page__section { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; }
+.app-page h2 { font-size: 1.15rem; margin: 0; }
+.app-page h3 { font-size: 1rem; margin: 0; }
+.app-page p { margin: 0; }
+.app-page .btn { min-height: 44px; justify-content: center; }
+.app-page__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 0.75rem; }
+.app-page__cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+.app-page__card { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; padding: 0.875rem 1rem; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); overflow-wrap: anywhere; }
+.app-page__card[data-problem] { border-color: var(--color-danger); }
+.app-page__address { display: flex; align-items: center; gap: 0.5rem; }
+.app-page__address a { flex: 1; min-width: 0; text-decoration: underline; overflow-wrap: anywhere; }
+.app-page__problem { padding: 0.75rem 1rem; border-left: 3px solid var(--color-danger); background: #fef2f2; color: #7f1d1d; overflow-wrap: anywhere; }
+.app-page__done { padding: 0.75rem 1rem; border-left: 3px solid var(--color-success); background: #f0fdf4; color: #14532d; }
+.app-page__problem ul, .app-page__done ul { margin: 0.5rem 0 0; padding-left: 1.1rem; }
+.app-page__warnings { padding: 0.75rem 1rem; border: 1px solid #fde68a; border-radius: var(--radius-md); background: #fffbeb; color: #78350f; }
+.app-page__warnings ul { margin: 0.35rem 0 0; padding-left: 1.1rem; }
+.app-page__form { max-width: 34rem; }
+
+.source__choice { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr); gap: 0.75rem; align-items: start; min-height: 44px; cursor: pointer; }
+.source__choice input { width: 1.35rem; height: 1.35rem; margin: 0.15rem 0 0; }
+.source__title { font-weight: 600; }
+.source__facts { display: flex; flex-wrap: wrap; gap: 0.15rem 0.75rem; font-size: 0.875rem; color: var(--color-text-muted); }
+.source__note { display: block; margin-top: 0.25rem; font-size: 0.875rem; }
+.source__open { align-self: flex-start; min-height: 44px; display: inline-flex; align-items: center; text-decoration: underline; }
+.source__fields { margin: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+.source__field { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.1rem 0.75rem; padding-top: 0.5rem; border-top: 1px solid var(--color-border); }
+.source__field dt { grid-column: 1 / -1; font-size: 0.8125rem; font-weight: 600; }
+.source__field dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.source__field dd > span { display: block; font-size: 0.75rem; color: var(--color-text-muted); }
+.source__field[data-stays] dd:last-of-type { color: var(--color-text-muted); }
+.source__field dd.source__stays { grid-column: 1 / -1; font-size: 0.8125rem; }
+.source__buttons { display: flex; flex-direction: column; gap: 0.5rem; }
+.source__bar { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0.75rem 0; background: linear-gradient(transparent, var(--color-bg) 0.75rem); }
+.source__bar .btn { flex: 1; }
+.source details > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+.source details > summary::before { content: '▸'; width: 1.25rem; flex: none; }
+.source details[open] > summary::before { content: '▾'; }
+.source details[open] > summary { margin-bottom: 0.5rem; }
+.source__report { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (min-width: 700px) {
+  .source__buttons { flex-direction: row; }
+  .source__bar .btn { flex: 0 0 auto; }
+  .source__field { grid-template-columns: 9rem minmax(0, 1fr) minmax(0, 1fr); }
+  .source__field dt { grid-column: 1; }
+  .source__field dd.source__stays { grid-column: 2 / -1; }
+}

@@ -37,7 +37,7 @@ for (const width of [375,1280]) test(`pending releases require a reviewed per-si
   await page.route('**/api/sites/e2e-core-site/extensions',route=>route.fulfill({json:{extensions:[{
     id:'sample-installation',extension_id:'com.example.sample',developer_org_id:'provider',version:activated?'2.0.0':'1.0.0',status:'enabled',
     granted_scopes:['content:read'],manifest:{name:'Example app',developer:{name:'Example'},permissions:[{scope:'content:read',reason:'Read public pages'}]},
-    ...(!activated?{pending_activation_version:'2.0.0',pending_activation_manifest:{permissions:[{scope:'content:read',reason:'Read public pages'},{scope:'email:send',reason:'Send requested edit links'}],config_schema:{required:['edit_page_url']}}}:{}),
+    ...(!activated?{pending_activation_version:'2.0.0',pending_activation_manifest:{permissions:[{scope:'content:read',reason:'Read public pages'},{scope:'email:send',reason:'Send requested edit links'}],config_schema:{type:'object',required:['edit_page_url'],properties:{edit_page_url:{type:'string',format:'url',title:'Edit page address'}}}}}:{}),
   }]}}));
   await page.route('**/api/sites/e2e-core-site/extensions/sample-installation',async route=>{
     patches.push(route.request().postDataJSON());activated=true;await route.fulfill({json:{installation:{},redeploy_required:true}});
@@ -48,7 +48,7 @@ for (const width of [375,1280]) test(`pending releases require a reviewed per-si
   await expect(form.locator('input[value="content:read"]')).toBeChecked();
   await expect(form.locator('input[value="email:send"]')).not.toBeChecked();
   expect((await form.locator('input[value="email:send"]').boundingBox())!.width).toBeLessThan(24);
-  await form.locator('textarea').fill('{"edit_page_url":"https://example.test/edit/"}');
+  await form.getByLabel('Edit page address').fill('https://example.test/edit/');
   await form.locator('input[value="email:send"]').check();
   await page.screenshot({path:info.outputPath(`activation-${width}.png`),fullPage:true});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);

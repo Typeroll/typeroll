@@ -30,6 +30,8 @@ Extension release. Manifest v3 uses these top-level fields:
 | `invocations`           | no       | Operations other apps on the same Site may invoke.                 |
 | `build_derivation`      | no       | Build-time derived data endpoint.                                  |
 | `record_types`          | no       | Site record types in the app's namespace; see below.               |
+| `live_files`            | no       | [Files that follow every save](../live-files/).                    |
+| `content_sync`          | no       | [Records from an outside source](../content-sources/).             |
 
 ## Frontend entries
 
@@ -309,6 +311,14 @@ deletion happens the next time the Site's records are read after the 30 days,
 and installing the app again within them makes the records writable again.
 The portal shows the date. Deletion is recorded in the audit log as
 `extension.records_deleted`.
+
+**Content types and fields.** From Core 0.3.158 a text field can have
+`"format": "content_type"` (the id of a content type of the Site) or
+`"format": "content_field"` (the name of one of its fields). The form shows a
+choice with the Site's own names. A `content_field` belongs to the type's first
+`content_type` field, or to the one its `content_type_from` names. Core stores a
+name the Site no longer has as it is, so check it in the app and say what would
+fit. Adding one of these formats to an existing text field is an additive change.
 
 **Build input.** Records are never build input by default: no publication,
 preview or content snapshot reads them. A [build

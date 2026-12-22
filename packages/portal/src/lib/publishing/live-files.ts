@@ -30,7 +30,7 @@
 import { fallBack, ignoreError, logSkipped } from '../runtime/error-log';
 import { createHash } from 'node:crypto';
 import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '../net/s3';
-import { MAIN_VERSION_ID, paths, usesCustomerPublishing, type Site, type SiteVersion } from '@typeroll/shared';
+import { EXTENSION_LIVE_FILE_TYPES, MAIN_VERSION_ID, paths, usesCustomerPublishing, type Site, type SiteVersion } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { siteMediaPrefix } from '../media-keys';
 import { r2Endpoint } from '../r2-endpoint';
@@ -200,9 +200,52 @@ export async function deleteLiveImage(orgId: string, siteId: string, name: strin
   catch (error) { logSkipped('live-files/deleteLiveImage/send', error); return false; } finally { client.destroy(); }
 }
 
+/**
+ * A file an app returned (lib/app-files), at `live/<name>`. Its extensions are
+ * apart from the `.json` Core writes itself, so an app's name can never take
+ * the place of a snippet, a list or the site fields.
+ */
+export const APP_FILE_NAME = new RegExp(`^[a-z0-9][a-z0-9_-]{0,79}\\.(${Object.keys(EXTENSION_LIVE_FILE_TYPES).join('|')})$`);
+
+type AvailableTarget = Extract<LiveTarget, { available: true }>;
+/** Where a file is stored. The same for two host names of one bucket, which need no second copy. */
+export const liveStorageKey = (target: AvailableTarget): string => `${target.account_id}/${target.bucket}/${target.key_prefix}`;
+
+/** Writes one app file with the content type of its extension, never one the app chose. Null when it is written. */
+export async function publishAppFile(orgId: string, target: AvailableTarget, name: string, body: string): Promise<string | null> {
+  const extension = APP_FILE_NAME.exec(name)?.[1];
+  if (!extension) throw new Error('Invalid app file name');
+  const client = r2Client(orgId, await getConnection(orgId, 'cloudflare'), target.bucket);
+  if (!client) return MESSAGES.media_storage_not_ready;
+  try {
+    await client.send(new PutObjectCommand({ Bucket: target.bucket, Key: `${target.key_prefix}/${name}`, Body: body,
+      ContentType: EXTENSION_LIVE_FILE_TYPES[extension]!, ContentDisposition: `inline; filename="${name}"`, CacheControl: LIVE_FILE_CACHE_CONTROL }), { abortSignal: AbortSignal.timeout(15_000) });
+    return null;
+  } catch (error) {
+    logSkipped('live-files/publishAppFile/send', error);
+    return `${name} could not be written to the media storage.`;
+  } finally { client.destroy(); }
+}
+
+/** Removes app files. Returns the names that are still there; without a place for live files there is nothing to remove. */
+export async function deleteAppFiles(orgId: string, target: LiveTarget, names: readonly string[]): Promise<string[]> {
+  if (!target.available || !names.length) return [];
+  if (names.some(name => !APP_FILE_NAME.test(name))) throw new Error('Invalid app file name');
+  const client = r2Client(orgId, await getConnection(orgId, 'cloudflare'), target.bucket);
+  if (!client) return [...names];
+  const left: string[] = [];
+  try {
+    for (const name of names) {
+      try { await client.send(new DeleteObjectCommand({ Bucket: target.bucket, Key: `${target.key_prefix}/${name}` }), { abortSignal: AbortSignal.timeout(15_000) }); }
+      catch (error) { logSkipped('live-files/deleteAppFiles/send', error); left.push(name); }
+    }
+  } finally { client.destroy(); }
+  return left;
+}
+
 // ─── CORS ─────────────────────────────────────────────────────────────────
 
-export function liveStatePath(orgId: string, siteId: string, doc: 'cors' | 'files' | 'lists'): string {
+export function liveStatePath(orgId: string, siteId: string, doc: 'cors' | 'files' | 'lists' | 'apps'): string {
   return `${paths.site(orgId, siteId)}/live_files/${doc}`;
 }
 

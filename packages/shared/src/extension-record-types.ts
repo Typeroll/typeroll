@@ -90,7 +90,8 @@ function fieldChanges(path: string, before: SiteRecordFieldSchema, after: SiteRe
     if (after[key] !== undefined && (before[key] === undefined || after[key]! < before[key]!)) errors.push(`${path}.${key} is lower than before`);
   }
   if (after.minimum !== undefined && (before.minimum === undefined || after.minimum > before.minimum)) errors.push(`${path}.minimum is higher than before`);
-  if (before.format !== after.format && after.format !== undefined) errors.push(`${path}.format changed`);
+  // These two only choose the control of the form: every stored text stays valid.
+  if (before.format !== after.format && after.format !== undefined && !['content_type', 'content_field'].includes(after.format)) errors.push(`${path}.format changed`);
   if (before.items) fieldChanges(`${path}.items`, before.items, after.items, errors);
   for (const [name, child] of Object.entries(before.properties ?? {})) fieldChanges(`${path}.${name}`, child, after.properties?.[name], errors);
   const required = new Set(before.required ?? []);

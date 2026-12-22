@@ -7,6 +7,7 @@ import { MAIN_VERSION_ID, paths, type Site } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { listSnippets, publishSnippetLive } from './snippet-write';
 import { publishLiveSiteFields } from './live-site-fields';
+import { appFilesSiteChanged } from './app-files/service';
 import { refreshLiveLists } from './live-lists';
 import { vstore } from './version-store';
 
@@ -18,6 +19,7 @@ export async function republishSiteLiveFiles(orgId: string, siteId: string): Pro
   const live = await publishLiveSiteFields({ orgId, siteId, versionId: MAIN_VERSION_ID }, fields, null);
   if (live && !('removed' in live)) count(live);
   await refreshLiveLists(orgId, siteId, { rewrite: true });
+  await appFilesSiteChanged(orgId, siteId, { installation: true });
   return { published, failed };
 }
 

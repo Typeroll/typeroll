@@ -27,6 +27,8 @@
 .records-note { margin: 0.5rem 0 1rem; font-size: 0.875rem; }
 .records-status { margin: 0.5rem 0; font-size: 0.875rem; color: var(--color-success); }
 .records-error, .records-form__error, .records-field__error { margin: 0.5rem 0; font-size: 0.875rem; color: var(--color-danger); overflow-wrap: anywhere; }
+.app-config__remove { display: flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; font-size: 0.875rem; font-weight: 400; }
+.app-config__remove input { width: auto; }
 .records-empty { margin: 0.75rem 0; color: var(--color-text-muted); }
 
 /* The Notebook page: navigation beside the content on wide screens, a

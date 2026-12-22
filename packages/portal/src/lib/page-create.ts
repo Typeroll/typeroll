@@ -3,7 +3,7 @@ import { pageFooterSpacingWarnings } from './footer-spacing-warnings';
 import type { FooterSpacingWarning } from '@typeroll/shared';
 import { customCssWriteError } from './custom-css-write';
 import { paths, slugify, escapeHtml, pageAuthorityFields, ensureBlockIds, oneQuoteFormat, contentPagePath, DEFAULT_CONTENT_TYPE, type ContentType, type Page, type PageRecord } from '@typeroll/shared';
-import { getStore } from './datastore';
+import { getStore, type ConditionalEffect } from './datastore';
 import { vstore } from './version-store';
 import { pageContentType, routePageExcerpt, validatePageFields, validatePagePresentation } from './page-fields';
 import { requiredFieldsRefusal } from './required-fields';
@@ -99,7 +99,9 @@ function addressInUse(owner: PageRecord, url: string | null, requested: { slug: 
  * content copied here (`copiedFrom`, e.g. a site copy) keeps HTML mode, and
  * its HTML blocks need no new approval.
  */
-export async function createPage(ctx: WcCtx, input: Partial<Page> & { body_html?: unknown }, actor: WriteActor, actorId: string, copiedFrom?: unknown, approver?: string): Promise<CreatePageResult> {
+export async function createPage(ctx: WcCtx, input: Partial<Page> & { body_html?: unknown }, actor: WriteActor, actorId: string, copiedFrom?: unknown, approver?: string,
+  /** Written with the page or not at all, and where its values came from. */
+  origin: { effects?: ConditionalEffect[]; importRunId?: string } = {}): Promise<CreatePageResult> {
   await refuseLockedStructure(ctx);
   const title = String(input.title ?? '').trim();
   if (!title) throw new WorkingCopyError('title required', 400);
@@ -141,7 +143,7 @@ export async function createPage(ctx: WcCtx, input: Partial<Page> & { body_html?
   const fields = { ...Object.fromEntries(type.fields.filter(field => field.default !== undefined).map(field => [field.name, field.default])), ...input.fields };
   const fieldError = validatePageFields(type, fields);
   if (fieldError) throw new WorkingCopyError(fieldError, 400);
-  const authority = applyFieldAuthority({ fields: pageAuthorityFields(type), incoming: { ...input, ...fields }, existing: undefined, actor, actorId });
+  const authority = applyFieldAuthority({ fields: pageAuthorityFields(type), incoming: { ...input, ...fields }, existing: undefined, actor, actorId, importRunId: origin.importRunId });
   if (authority.rejected.length) throw new WorkingCopyError(conflictResponse(authority.rejected).error, 409);
   const path = validatePathField(input.path);
   if (!path.ok) throw new WorkingCopyError(`Invalid path: ${path.error}`, 400);
@@ -241,7 +243,8 @@ export async function createPage(ctx: WcCtx, input: Partial<Page> & { body_html?
   if (repeated) warnings.push(repeated);
   warnings.push(...await featuredImageWarnings(ctx, page));
   const layout_warnings = await pageFooterSpacingWarnings(ctx, page, input as Record<string, unknown>, type.template);
-  const created = await getStore().createDocIfMissing(paths.page(ctx.orgId, ctx.siteId, page.id, ctx.versionId), { ...page, _provenance: authority.provenance });
+  const pagePath = paths.page(ctx.orgId, ctx.siteId, page.id, ctx.versionId), document = { ...page, _provenance: authority.provenance };
+  const created = origin.effects ? await getStore().compareAndReplaceDoc(pagePath, null, document, origin.effects) : await getStore().createDocIfMissing(pagePath, document);
   if (!created) throw new WorkingCopyError('A page with this address was just created. Reload and try again.', 409);
   const retired = url && isLivePageStatus(page.status) ? await retireRedirectsShadowingUrl(ctx.orgId, ctx.siteId, ctx.versionId, url) : [];
   await markSiteDirty(ctx.orgId, ctx.siteId, ctx.versionId);

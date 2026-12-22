@@ -36,6 +36,7 @@ import { deleteLiveFile, deleteLiveImage, liveFilesTarget, liveImageUrl, liveSta
 import { preparedImageMetadata } from './publishing/media-storage';
 import { readSnapshot, type SnapshotReference } from './publishing/publication-snapshot';
 import { runMaintenance } from './runtime/background-tasks';
+import { ignoreError } from './runtime/error-log';
 import { listSettings, publishedPlaces, type PublishedPlaces } from './published-places';
 import { recordContent, recordStamp, savedAt } from './record-version';
 import { sanitizeBody } from './sanitize';
@@ -113,6 +114,8 @@ const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(va
 
 /** A record was saved or removed on main. Returns at once where no live list shows its type. */
 export async function liveListRecordsChanged(orgId: string, siteId: string, types: Array<string | undefined>): Promise<void> {
+  // No live list shows plain pages.
+  if (types.every(type => !type || type === 'page')) return;
   // Nothing of this delays the save's answer, not even finding out whether the site has live lists.
   await runMaintenance(async () => {
     const state = await getStore().getDoc<LiveListState>(statePath(orgId, siteId));
@@ -169,6 +172,9 @@ export async function refreshLiveListsAfterPublication(orgId: string, siteId: st
   if (versionId !== MAIN_VERSION_ID) return;
   try { await refreshLiveLists(orgId, siteId); }
   catch (error) { console.warn(`[live-lists] site ${siteId}: not refreshed after the publication`, error instanceof Error ? error.message : error); }
+  // Apps' files link to the pages of the publication that is live now. Only asked for here; the work runs by itself.
+  try { await (await import('./app-files/service')).appFilesSiteChanged(orgId, siteId, { installation: true }); }
+  catch (error) { ignoreError('live-lists/appFilesSiteChanged')(error); }
 }
 
 async function writeLists(orgId: string, siteId: string, state: LiveListState, rewrite: boolean): Promise<LiveListState> {

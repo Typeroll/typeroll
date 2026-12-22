@@ -224,10 +224,18 @@ async function writeTombstone(
 
 /** What the live site shows without a publication follows records saved on main. Never fails the save. */
 async function recordsChanged(orgId: string, siteId: string, versionId: string, types: Array<string | undefined>): Promise<void> {
-  if (versionId !== MAIN_VERSION_ID || types.every(type => !type || type === 'page')) return;
+  if (versionId !== MAIN_VERSION_ID) return;
   try { await (await import('./live-destinations')).recordsChanged(orgId, siteId, versionId, types); }
   catch (error) { console.warn(`[live-destinations] site ${siteId}: not refreshed after a save`, error instanceof Error ? error.message : error); }
 }
+
+/** What apps are sent holds the site's language, time zone and content types too (lib/app-files). Never fails the save. */
+async function siteChanged(orgId: string, siteId: string, versionId: string): Promise<void> {
+  if (versionId !== MAIN_VERSION_ID) return;
+  try { await (await import('./app-files/service')).appFilesSiteChanged(orgId, siteId); }
+  catch (error) { ignoreError('version-store/siteChanged')(error); }
+}
+const SETTINGS_IN_APP_FILES: ReadonlySet<string> = new Set(['time_zone', 'language', 'trailing_slash', 'extension_public_config']);
 
 /**
  * Delete semantics:
@@ -376,9 +384,12 @@ export const vstore = {
     const existing = await readChain<ContentType>(orgId, siteId, versionId, 'content_types', name, v => paths.contentType(orgId, siteId, name, v));
     await getStore().setDoc(paths.contentType(orgId, siteId, name, versionId), { ...existing, ...update });
     await getStore().deleteDoc(tombstonePath(orgId, siteId, versionId, 'content_types', name));
+    await siteChanged(orgId, siteId, versionId);
   },
-  deleteContentType: (orgId: string, siteId: string, versionId: string, name: string) =>
-    deleteChain(orgId, siteId, versionId, 'content_types', name, paths.contentType(orgId, siteId, name, versionId)),
+  deleteContentType: async (orgId: string, siteId: string, versionId: string, name: string) => {
+    await deleteChain(orgId, siteId, versionId, 'content_types', name, paths.contentType(orgId, siteId, name, versionId));
+    await siteChanged(orgId, siteId, versionId);
+  },
 
   // Block types + page templates. Chain-fallback so a branch build inherits
   // the base library / templates it didn't override (the deploy materializer
@@ -502,6 +513,7 @@ export const vstore = {
     const existing = await readChain<SiteSettings>(orgId, siteId, versionId, 'settings', 'default',
       (v) => paths.settings(orgId, siteId, v));
     await getStore().setDoc(paths.settings(orgId, siteId, versionId), { ...(existing ?? {}), ...update });
+    if (Object.keys(update).some(key => SETTINGS_IN_APP_FILES.has(key))) await siteChanged(orgId, siteId, versionId);
   },
 
 
