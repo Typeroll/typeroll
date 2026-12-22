@@ -350,7 +350,7 @@ test('generated projects contain real renderer source, no Firebase dependency an
   assert.ok(manifest.files['scripts/source/search-index.ts']);
   // Shared stylesheets (render version 37) are written by the frozen postprocess from frozen shared code.
   assert.ok(manifest.files['packages/shared/src/shared-stylesheets.ts']);
-  assert.match(await fs.readFile(path.join(destination, 'scripts/postprocess.ts'), 'utf8'), /await writeSharedStylesheets\(dist\)/);
+  assert.match(await fs.readFile(path.join(destination, 'scripts/postprocess.ts'), 'utf8'), /await writeSharedStylesheets\(dist, publication\.settings\.render_version\)/);
   assert.ok(manifest.files['publication.json']);
   assert.equal(sealed.files, Object.keys(manifest.files).length);
   await assert.rejects(createStaticPublicationProject(projectStaticPublication(input(), identity), destination), { code: 'EEXIST' });
