@@ -231,6 +231,22 @@ with `site_logo_mode_unavailable`; raise it with `tr-upgrade-rendering`. Check
 the header at 375 px and 1440 px and with a screen reader: one link, the name
 read once.
 
+## Logo that plays on hover
+
+For a brand's frame animation, set `hover_animation` on `template/site_logo` to
+an SVG in the media library, and `hover_duration_ms` (100–3000, default 840) if
+the brand asks for another time. The frames play forward on hover and keyboard
+focus and backwards after, without JavaScript, at every render version. Never
+build this with `core/html`, `core/embed` or site CSS.
+
+Each frame is a `<g>` directly under the root `<svg>` with an id that starts
+with `frame`, all drawn in the same place; everything else at root level stands
+still. 2–60 frames, a `viewBox`, at most 100 KB (aim for 30 KB: it is part of
+every page). `read_media` answers `logo_animation` for an SVG: the number of
+frames, or the reason it cannot play. Keep an ordinary `image` or site `logo`
+too. `site_logo_animation_unusable` means that the page shows the ordinary logo.
+Site CSS that sizes `img` in the header must also name `.tr-logo-animation`.
+
 ## Footer tree and consent
 
 Use an accessible footer navigation landmark and `core/navigation_links` with

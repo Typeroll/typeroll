@@ -931,6 +931,62 @@ version 37 the mode renders as `image`, and writes return the warning
 Site logo blocks side by side, which make two home links and read the name
 twice.
 
+#### Animation on hover
+
+From Core 0.3.161 a Site logo can play a brand's frame animation. The frames
+step forward when a visitor points at the logo or reaches it with the keyboard,
+and backwards when the pointer or focus leaves, also when it is left halfway.
+There is no fading and no JavaScript, and the picture stays a sharp vector. It
+works at every render version, in the modes `image` and `image_and_text`.
+
+| Field               | Values                                                                   |
+| ------------------- | ------------------------------------------------------------------------ |
+| `hover_animation`   | An SVG with frames from the media library (`cdn_url`, or its `media_id`) |
+| `hover_duration_ms` | 100–3000, the time from the first frame to the last. Empty: 840 ms       |
+
+```json
+{
+  "type": "template/site_logo",
+  "data": {
+    "height_px": 40,
+    "hover_animation": "https://…/media/<id>/content",
+    "hover_duration_ms": 840
+  }
+}
+```
+
+**Prepare the SVG:**
+
+- Each frame is a group (`<g>`) directly under the root `<svg>` whose `id` (or
+  `class`) starts with `frame`: `frame-1`, `frame-2` and so on. The order in the
+  file is the order they play in.
+- Draw every frame in the same place, at full size. The first is the logo at
+  rest and the last is the end of the movement.
+- Everything else at root level, such as a wordmark, stands still.
+- Use 2 to 60 frames, a `viewBox`, and at most 100 KB. The SVG is part of every
+  page that shows the logo, so aim for less than 30 KB.
+- Convert text to outlines. Fill with `currentColor` where the logo should
+  follow the text colour of the header or footer.
+- To use the same file as the ordinary logo too, hide the later frames with
+  `display="none"`. They are shown when they play.
+- Set colours as attributes (`fill="#123456"`) or with simple classes. CSS with
+  media queries, `:hover` or animations is left out, and so are `<animate>`
+  elements.
+
+The SVG needs no new upload when it is already in the library. The media
+library and the block's settings say how many frames were found, or why the
+file cannot be used; `read_media` answers the same in `logo_animation`. A file
+that cannot be used gives the write warning `site_logo_animation_unusable` and a
+warning on the publication, and the page shows the ordinary logo. Keep an
+ordinary logo (`image`, or the site's `logo`): it is used for sharing, icons
+and wherever the animation is not.
+
+Touch screens, visitors who prefer reduced motion and sites with
+`motion: "reduced"` see the first frame. The logo takes the same space as the
+image (`height`, `height_px`, the image's part style), but it is an inline
+`<svg class="tr-logo-animation">` instead of an `<img>`: site CSS that names
+`img` in the header needs that class too. The link keeps one accessible name.
+
 ### Site fields on pages
 
 [Site fields](../../site-fields/) are values the client keeps on settings
