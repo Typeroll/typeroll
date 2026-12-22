@@ -509,7 +509,7 @@ async function writeSite(run: Run): Promise<boolean> {
     transferId: run.transfer.id, hostingGroupId: run.transfer.target_hosting_group_id ?? null, dropSlug, domain: run.transfer.domain?.result ?? null, now: new Date(run.now()).toISOString(),
   });
   await store.setDoc(paths.site(run.ids.toOrg, run.ids.toSite), site);
-  if (run.transfer.domain?.result) run.ops += await writeTargetDomains(run.ids, run.transfer.domain.result, run.now());
+  if (run.transfer.domain?.result) run.ops += await writeTargetDomains(run.ids, run.transfer.domain.result);
   for (const note of notes) if (!run.execution.notes.includes(note)) run.execution.notes.push(note);
   run.ops += 4;
   return true;

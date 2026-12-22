@@ -391,6 +391,20 @@ describe('the hand-over', () => {
     expect((await sourceSite())!.hosting_migration!.state).toBe('cancelled');
   });
 
+  it('stops before the site is frozen when another site of the receiver took the domain meanwhile', async () => {
+    const w = await prepare();
+    const id = await proven(w);
+    const host = (await sourceSite())!.domain as string;
+    const { siteDomainConfigPath } = await import('../../lib/publishing/domain-config');
+    await (await store()).setDoc(paths.site(TARGET, 'other'), { name: 'Other', created_at: '2026-01-01' });
+    await (await store()).setDoc(siteDomainConfigPath(TARGET, 'other'), { revision: 'r', desired: { website_host: host, media_host: null, media_path_prefix: '' }, active: null, media_aliases: [], dns_mode: 'automatic', state: 'declared' });
+    expect(await handOver(id)).toMatchObject({ status: 409, json: { code: 'domain_host_in_use' } });
+    expect((await stored(id)).domain!.hand_over ?? null).toBeNull();
+    expect((await sourceSite())!.transfer ?? null).toBeNull();
+    await (await store()).deleteDoc(siteDomainConfigPath(TARGET, 'other'));
+    expect((await handOver(id)).status).toBeLessThan(300);
+  });
+
   it('goes on by itself when the run stopped right after the approval', async () => {
     const w = await prepare();
     const id = await proven(w);

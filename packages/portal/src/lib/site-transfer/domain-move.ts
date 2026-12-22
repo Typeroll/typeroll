@@ -30,7 +30,7 @@ import { getStore } from '../datastore';
 import type { SiteMemberActor } from '../site-members';
 import { ConnectionError } from '../publishing/connections';
 import { ProviderError } from '../publishing/providers.mjs';
-import { adoptSiteDomains, getSiteDomains } from '../publishing/domain-config';
+import { adoptSiteDomains, assertArrivingHostsFree, getSiteDomains, type PublicationHosts } from '../publishing/domain-config';
 import { liveFilesTarget, liveStatePath, liveStorageKey, type MovedLiveContent } from '../publishing/live-files';
 import { snapshotChunkPath } from '../publishing/publication-snapshot';
 import { mapPublicationParts } from '../publishing/parallel';
@@ -126,12 +126,17 @@ export async function cancelDomainMove(transfer: StoredTransfer): Promise<void> 
   await hosting(() => hostingMigrationAction(org, site, { action: 'cancel' }, { transfer: transfer.id }));
 }
 
+/** The hosts the site brings into the receiver's domain settings. */
+const arrivingHosts = (result: SiteTransferDomainResult): PublicationHosts => ({
+  website_host: result.website_host, media_host: result.media?.moved ? result.media.media_host : null, media_path_prefix: result.media?.moved ? result.media.media_path_prefix : '',
+  ...(result.redirect_hosts.length ? { redirect_hosts: result.redirect_hosts } : {}),
+});
+
 /** The receiver's domain settings for the domain its account already serves; written with its site document. */
-export async function writeTargetDomains(ids: TransferIds, result: SiteTransferDomainResult, now: number): Promise<number> {
-  await adoptSiteDomains(ids.toOrg, ids.toSite, {
-    revision: randomUUID(), hosts: { website_host: result.website_host, media_host: result.media?.moved ? result.media.media_host : null, media_path_prefix: result.media?.moved ? result.media.media_path_prefix : '', ...(result.redirect_hosts.length ? { redirect_hosts: result.redirect_hosts } : {}) },
-    dns_mode: result.dns_mode, www_redirect: result.www_redirect, media_aliases: result.media?.moved ? result.media.aliases : [],
-  }, now);
+export async function writeTargetDomains(ids: TransferIds, result: SiteTransferDomainResult): Promise<number> {
+  await hosting(() => adoptSiteDomains(ids.toOrg, ids.toSite, {
+    revision: randomUUID(), hosts: arrivingHosts(result), dns_mode: result.dns_mode, www_redirect: result.www_redirect, media_aliases: result.media?.moved ? result.media.aliases : [],
+  }));
   return carryLiveContent(ids, result);
 }
 
@@ -316,6 +321,8 @@ async function handOver(transfer: StoredTransfer, input: { orgId: string; actor:
   }
   const at = new Date(input.now ?? Date.now()).toISOString();
   const domain: SiteTransferDomainMove = { ...transfer.domain!, hand_over: { at, actor: input.actor }, result: await movedDomain(transfer, proof.record, at) };
+  // Before the site is frozen: another site of the receiver may have taken one of the hosts since the acceptance.
+  await hosting(() => assertArrivingHostsFree(transfer.target_org_id, transfer.target_site_id!, arrivingHosts(domain.result!)));
   const won = await getStore().compareAndUpdateDoc<StoredTransfer>(siteTransferPaths.transfer(transfer.id),
     current => current.status === 'executing' && current.execution?.step === 'move_domain' && !current.domain?.hand_over && !current.cancel_requested && current.digest === transfer.digest, { domain });
   if (!won) throw new SiteTransferError('The transfer changed meanwhile. Read it again.', 409, 'site_transfer_changed');

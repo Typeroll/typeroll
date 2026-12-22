@@ -439,22 +439,27 @@ async function settleDomainHostClaims(orgId: string, siteId: string, claims: Arr
  * (a transfer with move_domain): the hosts are already served there, so they are active at once and claimed. The
  * first publication of the Organization's own goes straight to them; `published` stays empty until then.
  */
-export async function adoptSiteDomains(orgId: string, siteId: string, input: { revision: string; hosts: PublicationHosts; dns_mode: 'automatic' | 'external'; www_redirect: boolean; media_aliases?: PublicationHosts[] }, now: number): Promise<void> {
-  const store = getStore();
-  await store.setDoc(siteDomainConfigPath(orgId, siteId), {
+export async function adoptSiteDomains(orgId: string, siteId: string, input: { revision: string; hosts: PublicationHosts; dns_mode: 'automatic' | 'external'; www_redirect: boolean; media_aliases?: PublicationHosts[] }): Promise<void> {
+  // Claimed first, like any save: a host another site of the Organization took meanwhile stops the move with its name.
+  const added = hostFields(input.hosts);
+  await assertHostsUnusedByOtherSites(orgId, siteId, added, input.hosts.media_path_prefix);
+  const claims = await claimDomainHosts(orgId, siteId, added, input.hosts.media_path_prefix);
+  await getStore().setDoc(siteDomainConfigPath(orgId, siteId), {
     revision: input.revision, desired: input.hosts, active: input.hosts, active_dns_mode: input.dns_mode, dns_mode: input.dns_mode, media_aliases: input.media_aliases ?? [], state: 'live',
     ...(input.www_redirect ? {} : { www_redirect: false }),
   } satisfies DomainConfiguration as unknown as Record<string, unknown>);
-  const exclusive = new Set([input.hosts.website_host, ...(input.hosts.redirect_hosts ?? [])].filter((value): value is string => Boolean(value)));
-  for (const host of new Set([...exclusive, ...(input.hosts.media_host ? [input.hosts.media_host] : [])])) {
-    const path = domainHostClaimPath(orgId, host);
-    for (let attempt = 0; attempt < HOST_CLAIM_ATTEMPTS; attempt++) {
-      const current = await store.getDoc<DomainHostClaim>(path);
-      const holders = [...(current?.holders ?? []).filter(holder => holder.site_id !== siteId), { site_id: siteId, claim_id: randomUUID(), exclusive: exclusive.has(host), media_path_prefix: host === input.hosts.media_host ? input.hosts.media_path_prefix : null, claimed_at: now, confirmed: true }];
-      if (await store.compareAndReplaceDoc(path, current, { host, holders })) break;
-    }
-  }
+  for (const { host, claim_id } of claims) await updateOwnClaim(orgId, siteId, host, holder => holder.claim_id === claim_id ? { ...holder, confirmed: true } : undefined);
 }
+
+/** Refuse hosts that another site of the Organization holds, before a site arrives with them. */
+export const assertArrivingHostsFree = (orgId: string, siteId: string, hosts: PublicationHosts): Promise<void> =>
+  assertHostsUnusedByOtherSites(orgId, siteId, hostFields(hosts), hosts.media_path_prefix);
+
+const hostFields = (hosts: PublicationHosts): Array<[HostField, string]> => [
+  ...(hosts.website_host ? [['website_host', hosts.website_host] as [HostField, string]] : []),
+  ...(hosts.redirect_hosts ?? []).map((host): [HostField, string] => ['redirect_hosts', host]),
+  ...(hosts.media_host ? [['media_host', hosts.media_host] as [HostField, string]] : []),
+];
 
 /**
  * Hosts saved before claims existed have no claim document: refuse a host another site's saved settings hold. A media

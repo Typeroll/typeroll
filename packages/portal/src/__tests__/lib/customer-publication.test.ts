@@ -151,7 +151,7 @@ it('freezes once, waits for the exact Git commit, and hides the live link until 
 // Organization's own (lib/site-transfer/domain-move.ts).
 it.each(['automatic', 'external'] as const)('publishes a site whose live domain arrived with a transfer straight to that domain (%s DNS)', async dns_mode => {
   const { adoptSiteDomains } = await import('../../lib/publishing/domain-config');
-  await adoptSiteDomains('org', 'site', { revision: 'moved', hosts: { website_host: 'www.example.com', media_host: null, media_path_prefix: '' }, dns_mode, www_redirect: true }, Date.now());
+  await adoptSiteDomains('org', 'site', { revision: 'moved', hosts: { website_host: 'www.example.com', media_host: null, media_path_prefix: '' }, dns_mode, www_redirect: true });
   expect(await executeCustomerPublication(args)).toBe('waiting');
   expect((await getStore().getDoc<any>(jobPath)).git_publication).toMatchObject({ website_host: 'www.example.com', project, destination: { dns_mode } });
   complete();
