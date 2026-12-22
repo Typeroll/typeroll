@@ -1,0 +1,34 @@
+---
+// Move this site to another Organization, with its live domain when it has
+// one. The page reads the inventory and proposes the transfer; the later steps
+// are on /app/settings/transfers/{id}. Owners of the site's Organization only.
+import { fallBack } from '../../../../lib/runtime/error-log';
+import { roleCanManageOrganization } from '@typeroll/shared';
+import AppLayout from '../../../../layouts/AppLayout.astro';
+import { loadSiteContext } from '../../../../lib/access';
+import { listOrganizations, organizationMembership } from '../../../../lib/organization-session';
+import { listHostingGroups } from '../../../../lib/publishing/hosting-groups';
+import { getSiteDomains } from '../../../../lib/publishing/domain-config';
+import { SiteMoveProposal, type ManagedOrganization } from '../../../../components/SiteMoveProposal';
+
+Astro.response.headers.set('Cache-Control', 'no-store');
+const ctx = await loadSiteContext(Astro);
+if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
+const { site, session, owner_org_id: orgId } = ctx;
+const membership = await organizationMembership(session.userId, orgId);
+if (!ctx.is_owner || membership?.role !== 'owner') return Astro.redirect(`/app/sites/${encodeURIComponent(site.id)}/settings`);
+const domains = site.publishing_mode === 'hosted' ? null : await getSiteDomains(orgId, site.id).catch(fallBack('move/getSiteDomains', null));
+const domain = domains?.active?.website_host && site.domain ? domains.active.website_host : null;
+const managed = (await listOrganizations(session)).filter(item => item.id !== orgId && roleCanManageOrganization(item.role));
+const organizations: ManagedOrganization[] = await Promise.all(managed.slice(0, 50).map(async item => ({ id: item.id, name: item.name,
+  groups: (await listHostingGroups(item.id).catch(fallBack('move/listHostingGroups', []))).map(group => ({ id: group.id, name: group.name })) })));
+---
+<AppLayout title={`Move ${site.name}`} siteId={site.id}>
+  <div class="app-header">
+    <div>
+      <p class="text-sm" style="margin: 0 0 4px;"><a href={`/app/sites/${encodeURIComponent(site.id)}/settings?section=advanced`}>Site settings</a></p>
+      <h1>Move {site.name} to another Organization</h1>
+    </div>
+  </div>
+  <SiteMoveProposal client:load siteId={site.id} domain={domain} organizations={organizations} />
+</AppLayout>

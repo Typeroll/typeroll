@@ -134,4 +134,21 @@ describe('Hosting migration card', () => {
       expect(container.querySelector('[role="note"]')?.textContent).toBe(HOSTING_NO_PUBLISH_TEXT);
     });
   });
+
+  it('asks to accept a missing certificate also when Cloudflare refused no step', async () => {
+    const { container, posts } = await render({ migration: migration({ state: 'ready', mode: 'zone_moves', activation_gap: [{ code: 'edge_certificate', hosts: ['www.example.com'], message: 'www.example.com has no certificate at first.' }], zone: { name: 'example.com', target_name_servers: [], plan: null } }), next_action: 'approve', next_step: 'x' });
+    const boxes = [...container.querySelectorAll<HTMLInputElement>('.hosting-migration__action input')];
+    expect(boxes).toHaveLength(2);
+    expect(container.querySelector('.hosting-migration__action')!.textContent).toContain('www.example.com has no certificate at first.');
+    for (const box of boxes) await act(async () => box.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('.hosting-migration__action button')!.click());
+    expect(posts[0]).toMatchObject({ action: 'approve', confirm_live_domains: true, accept_activation_gap: true });
+  });
+
+  it('sends a move that belongs to a transfer to its own page and offers nothing else', async () => {
+    const { container, visibleButtons } = await render({ migration: migration({ state: 'proven', transfer_id: 't-1' }), next_action: 'hand_over', next_step: 'x' });
+    expect(container.querySelector('a')!.getAttribute('href')).toBe('/app/settings/transfers/t-1');
+    expect(visibleButtons()).toEqual([]);
+    expect(container.querySelector('details')).toBeNull();
+  });
 });
