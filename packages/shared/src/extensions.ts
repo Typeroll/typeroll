@@ -309,6 +309,53 @@ export interface ExtensionFormContract {
   option_sources?: ExtensionFormContribution[];
 }
 
+/**
+ * The files an app may have Core write beside a site's live files, by
+ * extension, with the content type they are served with. Core sets the type,
+ * never the app. Nothing here is rendered as a page or run as a script by a
+ * browser; formats that can hold either (HTML, SVG, XML, JavaScript) stay out.
+ */
+export const EXTENSION_LIVE_FILE_TYPES: Readonly<Record<string, string>> = {
+  ics: 'text/calendar; charset=utf-8',
+  csv: 'text/csv; charset=utf-8',
+  vcf: 'text/vcard; charset=utf-8',
+};
+export const EXTENSION_LIVE_FILES_FORMAT = 'saved_records_v1';
+export const EXTENSION_CONTENT_SYNC_FORMAT = 'content_sync_v1';
+
+/** A field of one of the app's own record types that holds the id of a content type of the site. */
+export interface ExtensionContentTypeSetting { record_type: string; field: string }
+
+/** Files Core writes for the site whenever something they show is saved. The app never sees a visitor. */
+export interface ExtensionLiveFiles {
+  input_format: typeof EXTENSION_LIVE_FILES_FORMAT;
+  /** Relative path below `api.base_url`. */
+  path: string;
+  /** The kinds of file it returns: keys of EXTENSION_LIVE_FILE_TYPES. */
+  extensions: string[];
+  /** The app's own record types that are its settings. */
+  record_types: string[];
+  content_types_from: ExtensionContentTypeSetting[];
+}
+
+/**
+ * Items from an outside source, fetched when an editor asks. The app answers
+ * with what the source says; Core makes new records drafts, shows changes as
+ * proposals and never touches what an editor made or changed.
+ */
+export interface ExtensionContentSync {
+  input_format: typeof EXTENSION_CONTENT_SYNC_FORMAT;
+  path: string;
+  /** The editor's button, for example "Fetch matches". */
+  action_label: string;
+  /** The source by name, for example "the league". */
+  source_name?: string;
+  record_types: string[];
+  content_types_from: ExtensionContentTypeSetting[];
+  /** Secret `config_schema` properties the call needs, decrypted for that call only. */
+  secrets?: string[];
+}
+
 export interface ExtensionManifest {
   /** Provider-authored reference material, not user authorization. */
   documentation?: { url: string; access?: 'public' | 'installation'; agent_instructions?: string };
@@ -383,6 +430,8 @@ export interface ExtensionManifest {
    * and form in the portal and the generic record tools for agents.
    */
   record_types?: ExtensionRecordTypeDeclaration[];
+  live_files?: ExtensionLiveFiles;
+  content_sync?: ExtensionContentSync;
   events?: {
     subscriptions: ExtensionLifecycleEvent[];
     webhook_url?: string;
@@ -831,13 +880,38 @@ function validateConfigSchema(schemaInput: unknown, path: string, errors: string
   return secretKeys;
 }
 
+/** What `live_files` and `content_sync` share: a signed call that sends the app's settings and the records of the content types they name. */
+function validateRecordCall(manifest: Record<string, unknown>, name: 'live_files' | 'content_sync', format: string, own: string[], scopes: ExtensionScope[], errors: string[]): Record<string, unknown> {
+  const call = asRecord(manifest[name], name, errors);
+  rejectUnknown(call, ['input_format', 'path', 'record_types', 'content_types_from', ...own], name, errors);
+  if (call.input_format !== format) errors.push(`${name}.input_format must be ${format}`);
+  if (typeof call.path !== 'string' || !/^\/[a-zA-Z0-9_/-]+$/.test(call.path) || call.path.includes('//')) errors.push(`${name}.path must be an unencoded relative API path`);
+  const declared = new Map((Array.isArray(manifest.record_types) ? manifest.record_types : []).filter(isRecord).map(entry => [entry.type, entry]));
+  const types = call.record_types;
+  if (!Array.isArray(types) || !types.length || new Set(types).size !== types.length) errors.push(`${name}.record_types must list unique record types`);
+  else for (const type of types) if (!declared.has(type)) errors.push(`${name}.record_types names ${String(type)}, which record_types does not declare`);
+  const from = call.content_types_from;
+  if (!Array.isArray(from) || !from.length || from.length > 20) errors.push(`${name}.content_types_from must list 1–20 settings`);
+  else from.forEach((entry, index) => {
+    const at = `${name}.content_types_from[${index}]`, setting = asRecord(entry, at, errors);
+    rejectUnknown(setting, ['record_type', 'field'], at, errors);
+    if (!Array.isArray(types) || !types.includes(setting.record_type)) { errors.push(`${at}.record_type must be one of ${name}.record_types`); return; }
+    const schema = declared.get(setting.record_type)?.schema, properties = isRecord(schema) && isRecord(schema.properties) ? schema.properties : {};
+    const field = typeof setting.field === 'string' && Object.hasOwn(properties, setting.field) ? properties[setting.field] : undefined;
+    if (!isRecord(field) || field.type !== 'string') errors.push(`${at}.field must be a text field of that record type`);
+  });
+  if (!isRecord(manifest.api) || !manifest.api.base_url || (manifest.api.authentication ?? 'signed_installation') !== 'signed_installation') errors.push(`${name} requires a signed installation API`);
+  for (const scope of scopes) if (!Array.isArray(manifest.permissions) || !manifest.permissions.some(permission => isRecord(permission) && permission.scope === scope)) errors.push(`${name} requires ${scope} permission`);
+  return call;
+}
+
 export function validateExtensionManifest(input: unknown): ExtensionManifestValidationResult {
   const errors: string[] = [];
   const manifest = asRecord(input, 'manifest', errors);
   rejectUnknown(manifest, [
     'schema_version', 'id', 'name', 'version', 'runtime_compatibility', 'distribution',
     'developer', 'permissions', 'auth', 'config_schema', 'frontend', 'admin',
-    'api', 'events', 'data_handling', 'documentation', 'activation_policy', 'build_derivation', 'forms', 'contract', 'invocations', 'record_types',
+    'api', 'events', 'data_handling', 'documentation', 'activation_policy', 'build_derivation', 'forms', 'contract', 'invocations', 'record_types', 'live_files', 'content_sync',
   ], 'manifest', errors);
   // App contracts: who may publish one is a host decision (trusted developers), checked by the registry.
   const contract = manifest.contract !== undefined;
@@ -970,6 +1044,19 @@ export function validateExtensionManifest(input: unknown): ExtensionManifestVali
   });
 
   const secretConfigKeys = validateConfigSchema(manifest.config_schema, 'config_schema', errors);
+  if (manifest.live_files !== undefined) {
+    const files = validateRecordCall(manifest, 'live_files', EXTENSION_LIVE_FILES_FORMAT, ['extensions'], ['content:read'], errors);
+    if (!Array.isArray(files.extensions) || !files.extensions.length || new Set(files.extensions).size !== files.extensions.length ||
+        files.extensions.some(extension => typeof extension !== 'string' || !Object.hasOwn(EXTENSION_LIVE_FILE_TYPES, extension)))
+      errors.push(`live_files.extensions must list file types among ${Object.keys(EXTENSION_LIVE_FILE_TYPES).join(', ')}`);
+  }
+  if (manifest.content_sync !== undefined) {
+    const sync = validateRecordCall(manifest, 'content_sync', EXTENSION_CONTENT_SYNC_FORMAT, ['action_label', 'source_name', 'secrets'], ['content:read', 'content:write'], errors);
+    if (typeof sync.action_label !== 'string' || !sync.action_label.trim() || sync.action_label.length > 40) errors.push('content_sync.action_label must be 1–40 characters, for example "Fetch matches"');
+    if (sync.source_name !== undefined && (typeof sync.source_name !== 'string' || !sync.source_name.trim() || sync.source_name.length > 60)) errors.push('content_sync.source_name must be 1–60 characters');
+    if (sync.secrets !== undefined && (!Array.isArray(sync.secrets) || new Set(sync.secrets).size !== sync.secrets.length || sync.secrets.some(key => !secretConfigKeys.has(String(key)))))
+      errors.push('content_sync.secrets must name unique secret config_schema properties');
+  }
 
   const componentIds = new Set<string>();
   const components = isRecord(manifest.frontend) && Array.isArray(manifest.frontend.components)

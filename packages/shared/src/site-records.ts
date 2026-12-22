@@ -48,8 +48,14 @@ export interface SiteRecordFieldSchema {
   title?: string;
   description?: string;
   enum?: string[];
-  /** `markdown` and `text` are strings; `date` is YYYY-MM-DD; `uri` is http(s); `id` is a record or Page id. */
-  format?: 'markdown' | 'text' | 'date' | 'date-time' | 'uri' | 'id';
+  /**
+   * `markdown` and `text` are strings; `date` is YYYY-MM-DD; `uri` is http(s); `id` is a record or Page id.
+   * `content_type` is the id of a content type of the Site and `content_field` the name of one of its fields:
+   * the form offers the Site's own names. A stored name the Site no longer has stays valid.
+   */
+  format?: 'markdown' | 'text' | 'date' | 'date-time' | 'uri' | 'id' | 'content_type' | 'content_field';
+  /** `content_field` only: the `content_type` field of the same record it belongs to. Defaults to the first one. */
+  content_type_from?: string;
   maxLength?: number;
   minimum?: number;
   maximum?: number;
@@ -498,6 +504,12 @@ export function replaceMarkdownSection(definition: Pick<SiteRecordTypeDefinition
 // ── Type definitions ───────────────────────────────────────────────────────
 
 const PERMISSIONS: readonly SharePermission[] = ['read', 'write', 'admin'];
+const SITE_RECORD_FORMATS: readonly string[] = ['markdown', 'text', 'date', 'date-time', 'uri', 'id', 'content_type', 'content_field'];
+
+/** The `content_type` field a `content_field` field belongs to, or undefined when the type has none. */
+export function contentTypeFieldFor(schema: SiteRecordSchema, field: SiteRecordFieldSchema): string | undefined {
+  return field.content_type_from ?? Object.keys(schema.properties).find(name => schema.properties[name]!.format === 'content_type');
+}
 
 function fieldDefinitionErrors(schema: unknown, path: string, errors: string[], depth: number): void {
   if (!isPlainObject(schema)) { errors.push(`${path} must be an object`); return; }
@@ -506,7 +518,9 @@ function fieldDefinitionErrors(schema: unknown, path: string, errors: string[], 
   if (schema.title !== undefined && (typeof schema.title !== 'string' || schema.title.length > 120)) errors.push(`${path}.title must be text of at most 120 characters`);
   if (schema.enum !== undefined && (!Array.isArray(schema.enum) || schema.enum.some(item => typeof item !== 'string'))) errors.push(`${path}.enum must be a list of strings`);
   if (schema.server_default !== undefined && !['now', 'today', 'actor'].includes(String(schema.server_default))) errors.push(`${path}.server_default must be now, today or actor`);
-  if (schema.format !== undefined && !['markdown', 'text', 'date', 'date-time', 'uri', 'id'].includes(String(schema.format))) errors.push(`${path}.format is not supported`);
+  if (schema.format !== undefined && !SITE_RECORD_FORMATS.includes(String(schema.format))) errors.push(`${path}.format is not supported`);
+  if ((schema.format === 'content_type' || schema.format === 'content_field') && (schema.type !== 'string' || depth > 0)) errors.push(`${path}.format ${schema.format} is for text fields of the record itself`);
+  if (schema.content_type_from !== undefined && schema.format !== 'content_field') errors.push(`${path}.content_type_from is for content_field fields`);
   for (const key of ['maxLength', 'maxItems'] as const) if (schema[key] !== undefined && (!Number.isInteger(schema[key]) || (schema[key] as number) < 0)) errors.push(`${path}.${key} must be a whole number`);
   if (schema.type === 'array') {
     if (depth > 2) errors.push(`${path} nests too deeply`);
@@ -558,6 +572,12 @@ export function validateSiteRecordTypeDefinition(definition: unknown): string[] 
     if (!SITE_RECORD_FIELD_PATTERN.test(name)) errors.push(`schema.properties.${name} has an invalid name`);
     if (SITE_RECORD_RESERVED_FIELDS.includes(name) || (d.supersede && name === 'superseded_by')) errors.push(`schema.properties.${name} is reserved`);
     fieldDefinitionErrors(schema.properties[name], `schema.properties.${name}`, errors, 0);
+  }
+  for (const name of names) {
+    const field = schema.properties[name]!;
+    if (!isPlainObject(field) || field.format !== 'content_field') continue;
+    const from = contentTypeFieldFor(schema as SiteRecordSchema, field);
+    if (!from || schema.properties[from]?.format !== 'content_type') errors.push(`schema.properties.${name} needs a content_type field${from ? `, which ${from} is not` : ''}`);
   }
   for (const key of schema.required ?? []) if (!names.includes(key)) errors.push(`schema.required names unknown field ${key}`);
   for (const group of schema.anyOf ?? []) for (const key of group.required ?? []) if (!names.includes(key)) errors.push(`schema.anyOf names unknown field ${key}`);
