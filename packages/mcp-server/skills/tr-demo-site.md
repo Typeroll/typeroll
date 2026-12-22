@@ -137,7 +137,7 @@ catalog family and say so in the summary.
    channels (`upload_media_batch_from_urls`), or generated images following
    the style and no-text rules in `tr-imagegen`. Without a local lab, generate
    with the image tool you have and upload from its public URL with
-   `upload_media_from_url`, or `upload_media_inline` for a small file. Never
+   `upload_media_from_url`, or send the file with `create_upload_url`. Never
    generate pictures that pass as the business's own staff, premises,
    products or work. Record each image's source: media id → source URL, or
    "generated" with the model and a one-line prompt.

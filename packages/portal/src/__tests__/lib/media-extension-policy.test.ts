@@ -12,6 +12,7 @@ vi.mock('../../lib/access', async importOriginal => ({
     site: await getStore().getDoc(paths.site('org', 'site')),
   } })),
 }));
+import { png as pngFile } from '../helpers/pictures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { S3Client, GetObjectCommand, PutObjectCommand, CopyObjectCommand, DeleteObjectCommand } from '../../lib/net/s3';
@@ -216,7 +217,7 @@ describe('routes that set media names', () => {
   it('appends the type extension to a chosen or derived import filename', async () => {
     vi.mocked(copyWithTransferService).mockReset().mockImplementation(async input => {
       // A picture's first bytes: imports check that an image is image data.
-      const body = Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), etag = '"worker"';
+      const body = Buffer.from(pngFile()), etag = '"worker"';
       objects.set(`${input.bucket}/${input.key}`, { body, etag });
       return { protocol: 1, id: 'synthetic', sha256: sha(body), size: body.length, etag };
     });
@@ -257,7 +258,7 @@ describe('finalizeStoredMedia', () => {
     await getStore().updateDoc(mediaPath(created.mediaId), { svg_sanitized: { source_sha256: sha(MALICIOUS), sha256: 'f'.repeat(64), removed: [] } });
     await expect(finalizeStoredMedia('org', 'site', created.mediaId)).rejects.toMatchObject({ code: 'media_svg_unsanitized' });
     expect((await getStore().getDoc<Media>(mediaPath(created.mediaId)))?.storage?.state).toBe('uploading');
-    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const pngBytes = Buffer.from(pngFile());
     const png = await createMediaUpload('org', 'site', { filename: 'a.png', contentType: 'image/png', size: pngBytes.length, actor: 'test' });
     objects.set(`customer-private/${png.key}`, { body: pngBytes, etag: '"put"' });
     await expect(finalizeStoredMedia('org', 'site', png.mediaId)).resolves.toMatchObject({ sha256: sha(pngBytes) });
@@ -273,7 +274,7 @@ describe('publication media manifest', () => {
     const digest = sha(body), key = `private/media/abcdefghij/originals/${digest}/${doc.filename}`;
     objects.set(`customer-private/${key}`, { body, etag: `"${id}"` });
     await getStore().setDoc(mediaPath(id), { cdn_url: `https://cms.example.com/api/sites/site/media/${id}/content`, sha256: digest, size_bytes: body.length,
-      storage: readyStorage(key), created_at: '', ...doc });
+      storage: readyStorage(key), created_at: '', picture_checked: digest, ...doc });
     return `https://cms.example.com/api/sites/site/media/${id}/content`;
   }
 

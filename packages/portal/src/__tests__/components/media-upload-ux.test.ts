@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { jpeg } from '../helpers/pictures';
 import { afterEach, expect, it, vi } from 'vitest';
 import { act, createElement, Fragment } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -6,8 +7,8 @@ import type { Media } from '@typeroll/shared';
 import MediaPicker from '../../components/MediaPicker';
 import MediaLibrary from '../../components/MediaLibrary';
 
-/** The first bytes of a JPEG: uploads check that a picture is image data. */
-const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0]);
+/** A whole JPEG: uploads check that a picture is image data and complete. */
+const JPEG = jpeg() as Uint8Array<ArrayBuffer>;
 
 let root: Root;
 const ready = (id: string) => ({ id, filename: `${id}.jpg`, mime_type: 'image/jpeg', cdn_url: `/api/sites/site/media/${id}/content`, storage: { state: 'ready' }, created_at: '2026-01-01T00:00:00Z' }) as Media;
@@ -99,7 +100,7 @@ it('names, describes and verifies a field upload in the picker before choosing t
   typeInto(dialog.querySelector('textarea')!, '  A red bicycle against a white wall ');
   await act(async () => dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
   await settle();
-  expect(presigns).toEqual([{ filename: 'red-bike.jpg', contentType: 'image/jpeg', size: 5 }]);
+  expect(presigns).toEqual([{ filename: 'red-bike.jpg', contentType: 'image/jpeg', size: JPEG.length }]);
   expect(dialog.textContent).toContain('Uploading…'); expect(change).not.toHaveBeenCalled();
   await act(async () => Upload.instances[0]!.progress(4));
   expect(dialog.querySelector('.tr-mp__progress [role="status"]')?.textContent).toBe('Uploading… 40 %');

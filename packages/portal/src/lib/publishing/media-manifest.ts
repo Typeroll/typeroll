@@ -13,6 +13,7 @@ import { allowedMediaExtensions, isScriptableMediaType, mediaNameMatchesType, me
 import type { ImportingMedia } from '../media/import-retry';
 import { privateMediaReferences } from '../media/readiness';
 import { publicationHeicWarnings } from '../media/image-content';
+import { assertReadablePictures } from '../media/unreadable-pictures';
 import { allocatePublicMediaPaths, wordpressMediaPath } from '../media/public-path';
 export { privateMediaReferences } from '../media/readiness';
 
@@ -200,6 +201,8 @@ export async function publicationMediaManifest<T extends Record<string, any>>(or
       warnings.push(`${missing.length} media files were not published because they are missing from this site's media storage: ${ids}${missing.length > MISSING_MEDIA_LIST_LIMIT ? `, and ${missing.length - MISSING_MEDIA_LIST_LIMIT} more` : ''}. References to them were left empty because this publication accepts missing media (accept_missing_media).`);
     }
   }
+  // Every picture the build must read, before a build is started for it.
+  if (!fromPrevious) await assertReadablePictures(orgId, siteId, media, authoredMediaContent(content), { dryRun: options.dryRun });
   // SVG stored before sanitizing existed is sanitized now, before anything is
   // published. (A passive type under an .svg name is renamed below instead.)
   // A dry run checks the same files in memory and writes nothing.

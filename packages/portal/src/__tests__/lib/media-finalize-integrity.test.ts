@@ -5,6 +5,7 @@
 // MediaIntegrityError BEFORE cache headers are applied, and truncated SVGs
 // are rejected outright.
 
+import { png } from '../helpers/pictures';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
@@ -71,7 +72,7 @@ describe('finalizeMedia integrity', () => {
   });
 
   it('applies cache headers to a legacy image without transcoding it in the portal', async () => {
-    storedBytes = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('fake image bytes')]);
+    storedBytes = Buffer.from(png('stored'));
     await seedMedia('image/png');
     const { finalizeMedia } = await import('../../lib/media-finalize');
     const result = await finalizeMedia(ORG, SITE, 'm1', CONFIG);

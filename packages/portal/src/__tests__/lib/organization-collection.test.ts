@@ -10,6 +10,7 @@ vi.mock('../../lib/publishing/media-migration-queue', () => ({ enqueueMediaMigra
 // listed read-only, files no entry uses are removed, an insert into a page
 // lands after a nested block, and an app changes only its own entries.
 
+import { png } from '../helpers/pictures';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '../../lib/net/s3';
 import { createHash } from 'node:crypto';
@@ -32,7 +33,7 @@ import { extensionScopeForApiRequest } from '../../lib/api-auth';
 
 const ORG = 'agency', SRC = 'studio', DST = 'bakery';
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
-const photo = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 8, 7, 6, 5, 4, 3, 2]);
+const photo = png('photo');
 const objects = new Map<string, Uint8Array>();
 const hero: SiteStyle = { id: 'hero', name: 'Hero', targets: ['heading'], base: { weight: 800 } };
 const otherHero: SiteStyle = { id: 'hero', name: 'Hero', targets: ['heading'], base: { weight: 300 } };

@@ -94,14 +94,14 @@ describe('publication validation failures', () => {
     const issue = pagesDomainIssue(observation(assigned), project)!;
     const error = `Publication verification stopped after 45 minutes: the Cloudflare Pages custom domain ${issue.host} is still ${issue.status}, not active, so the website host was not marked live. ${issue.remedy}`;
     const result = customerDeployError({ status: 'failed', failure: { code: 'pages_domain_not_active' }, git_publication: { project } }, error, 'site');
-    expect(result).toEqual({ text: `Your site address ${assigned} could not be activated in time. Deploy again to retry.`, issues: [] });
+    expect(result).toEqual({ text: `Your site address ${assigned} could not be activated in time. Publish again to retry.`, issues: [] });
   });
 });
 
 describe('publication plan notes', () => {
   it('explains a stopped background image preparation and keeps its code apart', () => {
     expect(customerPlanNote({ code: 'media_preparation_stopped', message: 'Background image preparation stopped (media_build_process_exit_1); the publication prepares the remaining images itself, which takes longer.' }))
-      .toEqual({ text: 'Image preparation in the background stopped, so this deploy prepares the remaining images itself. That takes longer; there is nothing you need to do.', technical: 'media_build_process_exit_1' });
+      .toEqual({ text: 'Image preparation in the background stopped, so this publication prepares the remaining images itself. That takes longer; there is nothing you need to do.', technical: 'media_build_process_exit_1' });
     expect(customerPlanNote({ code: 'media_preparation_stopped', message: 'Background image preparation stopped (unknown); …' }).technical).toBeUndefined();
     expect(customerPlanNote({ code: 'other', message: 'As is.' })).toEqual({ text: 'As is.' });
   });

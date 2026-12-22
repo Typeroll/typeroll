@@ -940,10 +940,10 @@ create_upload_url filename="hero.png" content_type="image/png" size=<bytes>
 #
 # INTEGRITY — don't lose bytes in transit. upload_media_inline carries the
 # file as a base64 string through the model/tool boundary; a payload beyond a
-# few KB can be SILENTLY CORRUPTED there (mutated chars → a broken-but-valid
-# file that uploads fine and only fails when rendered — it has eaten half a
-# logo SVG). For anything non-trivial, and ALWAYS for SVG/logos or generated
-# assets, prefer upload_media_from_url (fetch by URL) or create_upload_url +
+# few KB, and sometimes a tiny PNG, is CORRUPTED there without a word. Send
+# expected_sha256 so a changed file is refused; damaged PNG, JPEG, GIF and
+# WebP files are refused in any case (422 media_damaged). For anything
+# non-trivial, and ALWAYS for SVG/logos or pictures you generated, use upload_media_from_url (fetch by URL) or create_upload_url +
 # `curl --data-binary @file` (bytes go straight to R2, byte-identical). After
 # uploading a generated asset, verify it (render/byte-diff) before referencing.
 #

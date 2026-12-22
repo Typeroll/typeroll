@@ -134,7 +134,7 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
       if ('setupRequired' in started) { await refresh(); setJob(before); return; }
       watch(started.jobId);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Failed to start deploy');
+      setErr(e instanceof Error ? e.message : 'The publication could not start.');
       setJob(before);
     }
   }

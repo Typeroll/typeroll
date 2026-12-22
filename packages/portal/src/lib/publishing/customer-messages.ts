@@ -15,6 +15,7 @@ import type { LinkIssueCode } from '@typeroll/shared';
 import type { PublicationValidationIssue } from './validation-issues';
 
 type SeoIssue = NonNullable<DeployJob['seo_report']>['errors'][number];
+type UnreadableMedia = NonNullable<NonNullable<DeployJob['failure']>['unreadable_media']>[number];
 
 /** Job fields the portal reads; the poll endpoint returns the whole job document. */
 export interface CustomerJobView {
@@ -22,7 +23,8 @@ export interface CustomerJobView {
   phase?: string;
   verification_message?: string | null;
   error?: string;
-  failure?: { code?: string; validation_issues?: PublicationValidationIssue[]; validation_issues_total?: number } | null;
+  failure?: { code?: string; validation_issues?: PublicationValidationIssue[]; validation_issues_total?: number;
+    unreadable_media?: UnreadableMedia[]; unreadable_media_total?: number; diagnostic?: { cause?: string | null; lines?: string[] } | null } | null;
   seo_report?: { errors?: SeoIssue[] } | null;
   pages_domain?: { host?: string; status?: string | null } | null;
   git_publication?: { project?: string; website_host?: string } | null;
@@ -180,7 +182,7 @@ export function publicationIssueText(issue: Pick<SeoIssue, 'code' | 'message' | 
     case 'breadcrumb_route':
     case 'breadcrumb_count':
     case 'breadcrumb_invalid':
-      return { text: 'The breadcrumb trail of this page does not match the page addresses.', action: 'Check the address of this page and of the pages above it, then deploy again.' };
+      return { text: 'The breadcrumb trail of this page does not match the page addresses.', action: 'Check the address of this page and of the pages above it, then publish again.' };
     case 'canonical_conflict':
       return { text: 'The canonical address of this page does not match where it is published.', action: 'Check the canonical URL in the page’s SEO settings.' };
     default:
@@ -191,6 +193,10 @@ export function publicationIssueText(issue: Pick<SeoIssue, 'code' | 'message' | 
 export interface IssueGroup {
   text: string;
   action: string;
+  /** What to open to fix it, when that is not a page: the picture in the library. */
+  link?: { href: string; label: string };
+  /** The pages use something, such as a picture; otherwise the problem was found on them. */
+  used?: boolean;
   pages: Array<{ path: string; href: string | null }>;
   /** Pages beyond those listed. */
   more: number;
@@ -240,6 +246,24 @@ export interface CustomerDeployError {
   technical?: string;
 }
 
+/** The media library, showing this file. */
+export const mediaLibraryHref = (siteId: string, filename: string) => `/app/sites/${encodeURIComponent(siteId)}/media?q=${encodeURIComponent(filename)}`;
+
+function useHref(siteId: string, use: UnreadableMedia['used_by'][number]): string {
+  const site = `/app/sites/${encodeURIComponent(siteId)}`, id = encodeURIComponent(use.id);
+  return use.kind === 'page' ? pageEditorHref(siteId, use.id) : use.kind === 'partial' ? `${site}/partials/${id}` : use.kind === 'template' ? `${site}/templates/${id}` : use.kind === 'site_fields' ? `${site}/site-fields` : `${site}/settings`;
+}
+
+/** Pictures that stopped a publication: named by the job, or read from the build's report on a job from before it named them. */
+function unreadablePictures(job: CustomerJobView | null | undefined): Array<Omit<UnreadableMedia, 'media_id' | 'reason'>> {
+  if (job?.failure?.unreadable_media?.length) return job.failure.unreadable_media;
+  for (const line of [job?.failure?.diagnostic?.cause ?? '', ...job?.failure?.diagnostic?.lines ?? [], job?.error ?? '']) {
+    const match = /step=(?:inspect_image|encode_variant)[^\n]* file="([^"\n]+)"/.exec(line);
+    if (match) return [{ filename: match[1]!.split('/').pop()!, used_by: [], used_by_total: 0 }];
+  }
+  return [];
+}
+
 /** A failed publication's error as a person reads it. */
 export function customerDeployError(job: CustomerJobView | null | undefined, error: string, siteId: string): CustomerDeployError {
   const code = job?.failure?.code ?? '';
@@ -251,9 +275,18 @@ export function customerDeployError(job: CustomerJobView | null | undefined, err
     return { text: `The site was not published: ${issues.length === 1 ? 'one problem needs' : `${issues.length} problems need`} fixing first. The live site has not changed.`,
       issues, ...(unlisted ? { unlisted } : {}), technical: withoutToolReferences(error) };
   }
+  const pictures = unreadablePictures(job);
+  if (pictures.length) {
+    const total = Math.max(job?.failure?.unreadable_media_total ?? 0, pictures.length);
+    return { text: `The site was not published: ${total === 1 ? 'one picture cannot' : `${total} pictures cannot`} be read. The live site has not changed.`,
+      issues: pictures.map(picture => ({ text: `${picture.filename} cannot be read. Its file is probably damaged or incomplete.`, action: 'Replace the picture in the media library, or choose another one where it is used and save. Then publish again.',
+        link: { href: mediaLibraryHref(siteId, picture.filename), label: 'Open the picture' }, used: true,
+        pages: picture.used_by.map(use => ({ path: use.title, href: useHref(siteId, use) })), more: picture.used_by_total - picture.used_by.length })),
+      ...(total > pictures.length ? { unlisted: total - pictures.length } : {}), technical: withoutToolReferences(error) };
+  }
   const host = code === 'pages_domain_not_active' || PAGES_DOMAIN_MESSAGE.test(error) ? pagesDomainHost(job ?? {}, error) : null;
   if (host && job && assigned(job, host)) {
-    return { text: `Your site address ${host} could not be activated in time. Deploy again to retry.`, issues: [] };
+    return { text: `Your site address ${host} could not be activated in time. Publish again to retry.`, issues: [] };
   }
   if (host) {
     return { text: `${host} is not active at the hosting provider, so the publication stopped.`, href: publishingSettingsHref(siteId), hrefLabel: 'What to check in Publishing settings',
@@ -267,7 +300,7 @@ export function customerPlanNote(note: { code: string; message: string }): { tex
   if (note.code === 'media_preparation_stopped') {
     // build-outlook.ts: "Background image preparation stopped (<error code>); …"
     const code = note.message.match(/\(([a-z0-9_]+)\)/)?.[1];
-    return { text: 'Image preparation in the background stopped, so this deploy prepares the remaining images itself. That takes longer; there is nothing you need to do.',
+    return { text: 'Image preparation in the background stopped, so this publication prepares the remaining images itself. That takes longer; there is nothing you need to do.',
       ...(code && code !== 'unknown' ? { technical: code } : {}) };
   }
   return { text: note.message };

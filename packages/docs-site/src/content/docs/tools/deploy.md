@@ -154,6 +154,18 @@ A file counts as missing when nothing will copy it without someone acting:
   image), or
 - no stored copy and no pending import exists.
 
+A picture whose file cannot be read stops a publication before anything is built,
+with `job.failure.code` `media_unreadable`. The build engine reads every picture and
+never leaves one out by itself. `job.failure.unreadable_media` lists each picture
+with its `media_id`, `filename` and `used_by` (`kind`, `id` and `title` of the pages,
+global blocks, templates or settings that use it), and
+`unreadable_media_total` counts them all. `get_publication_plan` reports known ones
+as a blocker before you publish, and `read_media` answers with `readiness.state`
+`failed`. Replace the file ([Replace a file everywhere](../media/#replace-a-file-everywhere)),
+or choose another picture and save; then publish again. In the portal the message
+links to the picture and to each page that uses it. `accept_missing_media` does not
+cover this.
+
 Missing files fail the deploy job with `job.failure.code` `media_missing`.
 `job.failure.missing_media` lists them (at most 100) and
 `job.failure.missing_media_total` counts them all:

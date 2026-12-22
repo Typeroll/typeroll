@@ -124,8 +124,10 @@ connector in Claude Desktop, for editors who don't use Claude Code.)
 2. Show the user the shortlist (file paths) and let them pick — unless
    they've delegated the pick to you.
 3. Upload winners with the regular media tools (see `tr-images`):
-   - small files → `upload_media_inline` (base64);
-   - larger → `create_upload_url` + HTTP PUT + `finalize_media`.
+   - `create_upload_url` + HTTP PUT of the file + `finalize_media`, for every
+     size: a generated picture sent as base64 text can arrive damaged;
+   - `upload_media_inline` only when no file can be sent, with
+     `expected_sha256` of the original.
    Give real `alt` text and a descriptive filename at upload time.
 4. `generate_image_variants` for responsive sizes when the image is
    placed full-width.

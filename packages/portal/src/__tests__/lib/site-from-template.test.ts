@@ -21,6 +21,7 @@ vi.mock('../../lib/api-auth', async (importOriginal) => ({ ...(await importOrigi
 // in-memory fake). A site copy strips the source's infrastructure. A failed
 // import removes the half-created site.
 
+import { png } from '../helpers/pictures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CopyObjectCommand, DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, PutObjectCommand, S3Client } from '../../lib/net/s3';
 import type { APIContext } from 'astro';
@@ -42,8 +43,8 @@ import { readSitePackageZip } from '../../lib/packages/package-zip';
 const AUTHOR_ORG = 'authororg', AUTHOR = 'studio';
 const ORG = 'agency', OTHER_ORG = 'otherorg';
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
-const photo = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 8, 7, 6, 5, 4, 3, 2]);
-const logo = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 1, 2, 3, 5, 8, 13, 21]);
+const photo = png('photo');
+const logo = png('logo');
 const objects = new Map<string, Uint8Array>();
 
 const hero: SiteStyle = { id: 'hero', name: 'Hero', targets: ['heading'], base: { weight: 800 } };

@@ -53,6 +53,7 @@ import { assertPublicationGate, publicationGate, publicationLinkReport, type Pub
 import { redirectRuleCount, summarizePublishedFiles } from './published-files';
 import { failureValidationIssues } from './validation-issues';
 import { demoPlannedLinkWarnings } from './demo-planned-links';
+import { unreadableError, unreadableInBuild } from '../media/unreadable-pictures';
 import { publicationCookieReopenWarnings, publicationMenuWarnings, publicationSiteFieldWarnings, publicationSnippetWarnings, publicationGlobalBlockWarnings, publicationLiveListWarnings } from './content-preflight';
 import { publicationDemoMediaWarnings } from '../packages/demo-media';
 import { publicationPlaceholderWarnings } from '../placeholder-content';
@@ -1482,7 +1483,8 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       if (embeds) { await assertLease(); await store.updateDoc(jobPath, { embed_checks: embeds }); }
     }
     return await finishPublication(publication, domains, frozen);
-  } catch (error) {
+  } catch (caught) {
+    let error: unknown = caught;
     const target = await store.getDoc<Target>(targetPath);
     if (leaseLost || target?.lease_id !== lease || target.lease_until <= Date.now()) return 'deferred';
     const failedJob = await store.getDoc<GitJob>(jobPath);
@@ -1517,6 +1519,9 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       if (failedTask?.seo_report) await store.updateDoc(jobPath, { seo_report: failedTask.seo_report });
       failedReport = failedTask?.seo_report ?? null;
     }
+    // The build stopped at one picture: say which, where it is used and what to do.
+    const picture = await unreadableInBuild(args, failedTask, () => readSnapshot(args, failedPublication!));
+    if (picture) error = Object.assign(unreadableError([picture]), error instanceof ConnectionError && error.details?.build_diagnostic ? { details: { unreadable_media: [picture], unreadable_media_total: 1, build_diagnostic: error.details.build_diagnostic } } : {});
     const failureCode = error instanceof DerivationError ? 'publication_derivation_failed' : error instanceof ProviderTransportError ? error.code : error instanceof ConnectionError ? error.code : error instanceof ProviderError ? 'provider_request_failed' : 'publication_internal_error';
     // How to resume without building, when that is possible: the kept built site, or verification only.
     const retry = failureRetry(args.jobId, failureCode, failedTask);
@@ -1526,6 +1531,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       ...(error instanceof ProviderError ? { provider: error.provider, http_status: error.status, provider_codes: error.codes, provider_reason: error.reason, provider_operation: error.operation, provider_error_types: error.errorTypes } : {}),
       ...(error instanceof ConnectionError && error.details?.build_diagnostic ? { diagnostic: error.details.build_diagnostic } : {}),
       ...(error instanceof ConnectionError && Array.isArray(error.details?.missing_media) ? { missing_media: error.details.missing_media, missing_media_total: error.details.missing_media_total } : {}),
+      ...(error instanceof ConnectionError && Array.isArray(error.details?.unreadable_media) ? { unreadable_media: error.details.unreadable_media, unreadable_media_total: error.details.unreadable_media_total } : {}),
       ...(error instanceof ConnectionError && Array.isArray(error.details?.missing_extension_markup) ? { missing_extension_markup: error.details.missing_extension_markup } : {}),
       // Every finding that stopped validation, with page, block and field: the message names only the first.
       ...(error instanceof ConnectionError && error.code === 'publication_validation_failed' ? failureValidationIssues(error.details, failedReport) : {}),

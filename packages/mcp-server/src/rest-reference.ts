@@ -53,6 +53,7 @@ const EXAMPLE_ARGS: Record<string, Record<string, unknown>> = {
   cancel_site_transfer: { transfer_id: TRANSFER, reason: '{reason}' },
   get_site_transfer_backup: { transfer_id: TRANSFER },
   confirm_site_transfer_domain_moved: { transfer_id: TRANSFER, domain: '{domain}', reason: '{reason}' },
+  upload_media_inline: { filename: 'map-pin.png', content_type: 'image/png', data_base64: 'iVBORw0KGgo=' },
   upload_font: { filename: 'BrandSans-Regular.woff2', data_base64: '{data_base64}', licence_confirmed: true, licence_note: 'Web licence, order 1234' },
   // The notebook kind is a path segment; an enum's first value would hide it.
   read_notebook_document: { kind: '{kind}', section: '{section}' },

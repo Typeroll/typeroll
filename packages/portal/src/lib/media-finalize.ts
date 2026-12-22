@@ -76,11 +76,11 @@ export interface FinalizeResult {
 }
 
 /**
- * Upload corruption, or a picture whose bytes are not image data, detected at
+ * Upload corruption, or a picture that is damaged or not image data, detected at
  * finalize. Callers map this to a 422 with `code`.
  */
 export class MediaIntegrityError extends Error {
-  constructor(message: string, readonly code: 'media_integrity_failed' | 'media_not_an_image' | 'media_heic_renamed' = 'media_integrity_failed') {
+  constructor(message: string, readonly code: 'media_integrity_failed' | 'media_not_an_image' | 'media_heic_renamed' | 'media_damaged' = 'media_integrity_failed') {
     super(message);
   }
 }
@@ -180,9 +180,9 @@ export async function finalizeMedia(
     );
   }
 
-  // A picture whose bytes are not image data is never given immutable cache headers.
-  const { imageContentProblem } = await import('./media/image-content');
-  const notAnImage = imageContentProblem(media.mime_type, media.filename, bytes);
+  // A picture that is not image data, or is damaged, is never given immutable cache headers.
+  const { imageFileProblem } = await import('./media/image-content');
+  const notAnImage = imageFileProblem(media.mime_type, media.filename, bytes);
   if (notAnImage) throw new MediaIntegrityError(notAnImage.message, notAnImage.code);
 
   await r2.send(new CopyObjectCommand({

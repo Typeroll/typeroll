@@ -115,6 +115,6 @@ it('explains a stopped background image preparation in plain language', async ()
     notes: [{ code: 'media_preparation_stopped', message: 'Background image preparation stopped (media_build_process_exit_1); the publication prepares the remaining images itself, which takes longer.' }] } });
   const container = await mount(menu()); await openMenu(container);
   const plan = container.querySelector('.pmenu__plan')!;
-  expect(plan.textContent).toContain('Image preparation in the background stopped, so this deploy prepares the remaining images itself.');
+  expect(plan.textContent).toContain('Image preparation in the background stopped, so this publication prepares the remaining images itself.');
   expect(plan.querySelector('.pmenu__technical')?.textContent).toBe('Technical details: media_build_process_exit_1');
 });

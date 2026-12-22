@@ -56,6 +56,8 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
   const [preparationError, setPreparationError] = useState('');
   const [filter, setFilter] = useState<MediaFilter>('all');
   const [query, setQuery] = useState('');
+  // A link to one file, such as from a failed publication, opens the library with its name in the search.
+  useEffect(() => { const wanted = new URLSearchParams(window.location.search).get('q'); if (wanted) setQuery(wanted); }, []);
   // What a deletion left to know about, such as a public copy that stays until the next publication.
   const [deleted, setDeleted] = useState<{ filename: string; warnings: string[] } | null>(null);
   // A file shown as another one was removed with a replacement; it is only the forwarding entry.

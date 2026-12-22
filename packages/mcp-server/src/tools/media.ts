@@ -1,6 +1,8 @@
 // Media tools (list + signed upload URL + metadata patch).
 
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { ApiError } from '../client.js';
 import { ok, withErrorBoundary, type ToolDef, type ToolDeps } from './helpers.js';
 
 interface UploadUrlResponse {
@@ -185,10 +187,12 @@ export const mediaTools: ToolDef[] = [
   {
     name: 'upload_media_inline',
     description:
-      'Upload an image (or PDF) from base64-encoded bytes. ⚠️ Use ONLY for tiny payloads (a few KB). The base64 string crosses the model/tool boundary as text, where a larger blob can be SILENTLY CORRUPTED in transit — a few mutated chars yield a broken-but-valid-looking file that uploads with no error and the right size, and only fails when rendered (this has bitten a ~12KB logo SVG: half the wordmark vanished). For anything non-trivial, and ALWAYS for SVG/logos or assets you generated, prefer create_upload_url + a direct curl --data-binary PUT of the file bytes (bytes never transcribed → verified byte-identical), or upload_media_from_url (bytes fetched from a URL). A file the person attached in the chat has no public address and its bytes are not available to you as text: use create_upload_link and let them drop the file on its page. After uploading any generated asset, VERIFY it (render it, or byte-diff against the source) before referencing it. Returns { media_id, cdn_url, filename }.',
+      'Upload an image (or PDF) from base64-encoded bytes. ⚠️ The LAST choice, for tiny files (a few KB) only. The base64 string crosses the model/tool boundary as text, where a few characters can change without anyone noticing, even in a very small PNG. For ALL pictures you generated or edited, for SVG/logos and for anything larger, use create_upload_url + a direct curl --data-binary PUT of the file bytes (bytes never transcribed → verified byte-identical), or upload_media_from_url (bytes fetched from a URL). A file the person attached in the chat has no public address and its bytes are not available to you as text: use create_upload_link and let them drop the file on its page. After uploading any generated asset, VERIFY it (render it, or byte-diff against the source) before referencing it. ALWAYS send expected_sha256 (or at least expected_bytes) of the original file: a file that arrived changed is then refused before anything is stored. A damaged or cut-off PNG, JPEG, GIF or WebP is refused in any case (media_damaged). Returns { media_id, cdn_url, filename }.',
     inputSchema: {
       filename: z.string().min(1).describe('When its extension does not match content_type, the type\'s extension is appended; the response returns the stored filename.'),
       content_type: z.string().min(1).describe('e.g. "image/png", "image/jpeg", "application/pdf"'),
+      expected_sha256: z.string().regex(/^[a-fA-F0-9]{64}$/).optional().describe('sha256 (hex) of the original file, computed where the file is (shasum -a 256 file). The decoded bytes must match, or nothing is uploaded.'),
+      expected_bytes: z.number().int().positive().optional().describe('Size of the original file in bytes. The decoded data must have this size, or nothing is uploaded.'),
       data_base64: z.string().min(1).describe('The file bytes, base64-encoded (without a data: URL prefix).'),
       alt_text: z.string().optional(),
     },
@@ -197,9 +201,15 @@ export const mediaTools: ToolDef[] = [
       const raw = args.data_base64.startsWith('data:')
         ? args.data_base64.slice(args.data_base64.indexOf(',') + 1)
         : args.data_base64;
-      const buf = Uint8Array.from(Buffer.from(raw, 'base64'));
-      if (buf.byteLength === 0) {
-        throw new Error('data_base64 decoded to zero bytes — check the encoding.');
+      // Buffer.from() skips characters that are not base64, which hides the very damage this must find.
+      const text = raw.replace(/\s+/g, '');
+      if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(text) || text.replace(/=+$/, '').length % 4 === 1) {
+        throw new Error('data_base64 is not valid base64: it was changed or cut off on the way. Nothing was uploaded. Send the file itself with create_upload_url and a direct PUT instead.');
+      }
+      const buf = Uint8Array.from(Buffer.from(text, 'base64'));
+      const sha256 = createHash('sha256').update(buf).digest('hex');
+      if ((args.expected_bytes !== undefined && args.expected_bytes !== buf.byteLength) || (args.expected_sha256 && args.expected_sha256.toLowerCase() !== sha256)) {
+        throw new Error(`The data that arrived is not the original file (${buf.byteLength} bytes, sha256 ${sha256}). Nothing was uploaded. Send the file itself with create_upload_url and a direct PUT instead.`);
       }
 
       const mint = await client.post<UploadUrlResponse>(siteId, 'media/upload-url', {
@@ -224,8 +234,14 @@ export const mediaTools: ToolDef[] = [
         finalizeResult = await client.post(
           siteId,
           `media/${encodeURIComponent(mint.media_id)}/finalize`,
+          { expected_sha256: sha256 },
         );
       } catch (e) {
+        // The file itself was refused: sending it again gives the same answer, so nothing is left behind.
+        if (e instanceof ApiError && [415, 422].includes(e.status)) {
+          await client.del(siteId, `media/${encodeURIComponent(mint.media_id)}`).catch(() => {});
+          throw e;
+        }
         finalizeError = e instanceof Error ? e.message : String(e);
       }
       return ok({
@@ -270,7 +286,7 @@ export const mediaTools: ToolDef[] = [
   },
   {
     name: 'finalize_media',
-    description: 'Finish an upload: verify its integrity, sanitize SVG when needed, and freeze the private original. In connected organization storage, images queue background preparation; PDFs and Office documents need no variants. This does not publish the file. Use publish_media_file for a public PDF or document sharing link, or publish the website for referenced media. Repeating finalize is safe. Pass expected_sha256 to verify the original bytes. A picture whose bytes are not image data (a text file named .jpg) is refused with 422 media_not_an_image, and a HEIC photo uploaded as another picture type with 422 media_heic_renamed. HEIC itself is accepted, but most browsers cannot show it and no web versions are prepared: ask for a JPEG instead. If the organization\'s media transfer Worker was deleted in Cloudflare, finalize recreates it once and continues; when it cannot, it answers media_transfer_worker_missing with details.action: run retry_organization_media_migration with prepare_transfer: true, then finalize the same media_id again (no new upload). An upload is left out of list_media until finalize has verified it; one never finalized is removed a day after its upload URL expired.',
+    description: 'Finish an upload: verify its integrity, sanitize SVG when needed, and freeze the private original. In connected organization storage, images queue background preparation; PDFs and Office documents need no variants. This does not publish the file. Use publish_media_file for a public PDF or document sharing link, or publish the website for referenced media. Repeating finalize is safe. Pass expected_sha256 to verify the original bytes. A picture whose bytes are not image data (a text file named .jpg) is refused with 422 media_not_an_image, a HEIC photo uploaded as another picture type with 422 media_heic_renamed, and a PNG, JPEG, GIF or WebP whose file is damaged or cut off with 422 media_damaged (upload the original again as a file, not as base64 text). picture_check in the answer says how much of the picture was looked at: the whole file, or for a large one its first and last bytes. HEIC itself is accepted, but most browsers cannot show it and no web versions are prepared: ask for a JPEG instead. If the organization\'s media transfer Worker was deleted in Cloudflare, finalize recreates it once and continues; when it cannot, it answers media_transfer_worker_missing with details.action: run retry_organization_media_migration with prepare_transfer: true, then finalize the same media_id again (no new upload). An upload is left out of list_media until finalize has verified it; one never finalized is removed a day after its upload URL expired.',
     inputSchema: {
       media_id: z.string(),
       expected_sha256: z.string().regex(/^[0-9a-fA-F]{64}$/).optional()
