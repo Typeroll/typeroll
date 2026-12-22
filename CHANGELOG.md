@@ -4,6 +4,7 @@
 
 - Colours of the site's own palette (`colors.<name>`, render version 23 and later) are published. Earlier they were saved and shown in the preview, but left out of the publication, so text, styles and blocks that used such a colour fell back to another colour on the live site. A site that uses its own colours gets them the next time it is published.
 - Render version 40 (Minified shared stylesheets): the shared stylesheet files that render version 37 introduced are minified. They stay separate files that all pages share, and pages look the same. Sites on version 39 or earlier render byte for byte as before.
+- Render version 40 also lets padding follow a card. A call to action shown as a card or in a narrow box uses the shared card padding (`--card-padding`) instead of up to 64px above and below, by its own width, and keeps its roomy padding as a wide band. A container's padding steps follow its own width also when its width setting, its maximum width or the containers beside it on one line make it narrower than the box it sits in. Padding in pixels, styles and custom CSS still win.
 
 ## 0.3.155
 

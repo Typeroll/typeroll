@@ -84,6 +84,10 @@
 /* Left-aligned text uses the full width of the band, so it lines up with sections of the same width. */
 [data-block="cta"][data-align="left"] .block-cta-inner { max-width:none; }
 
+/* core/cta defaults v40 */
+/* In a card or narrow box a call to action has the shared card padding; a wide band keeps its roomy padding. */
+[data-block="cta"]:where(:not(.page-content--blocks > *, [data-block="section"][data-padding-x="none"] > .block-section-inner > *)) { padding:max(var(--card-padding, clamp(.75rem, .5rem + 2.5%, 1.5rem)), min(clamp(2rem, 1rem + 4vw, 4rem), 12.5% - 2.25rem)) max(var(--card-padding, clamp(.75rem, .5rem + 2.5%, 1.5rem)), min(clamp(1.25rem, 1rem + 1vw, 1.5rem), 12.5% - 2.25rem)); }
+
 /* background media */
 [data-bg-media] { position:relative; isolation:isolate; }
 /* White text over the darkened media, unless the block sets its own text color. */

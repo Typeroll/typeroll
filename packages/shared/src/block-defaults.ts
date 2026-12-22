@@ -368,3 +368,41 @@ export const BLOCK_TYPE_DEFAULTS_V39: Record<string, string> = {
   ${DIVIDED_LIST} > ${PLAIN_CARD}:not([hidden]) ~ ${PLAIN_CARD}::before { content:""; position:absolute; inset-inline:0; inset-block-start:calc(var(--mobile-divider-gap) / -2); border-block-start:1px solid color-mix(in srgb, currentColor 20%, transparent); pointer-events:none; }
 }`,
 };
+
+/** A call to action that is a band of the page: placed directly in it, or in a section without side padding, so it reaches the edges. */
+const CTA_BAND = '.page-content--blocks > *, [data-block="section"][data-padding-x="none"] > .block-section-inner > *';
+/** From the shared card padding at 28rem up to the band's own padding from about 50rem of the block's width. */
+const ctaPadding = (band: string) => `max(var(--card-padding, ${CARD_PADDING_V36}), min(${band}, 12.5% - 2.25rem))`;
+const CONTAINER = '[data-block="container"]';
+const containerStep = (side: 'x' | 'y', step: string, least: string, share: number, most: string) =>
+  `${CONTAINER}[style*="--padding_${side}:${step}"] { --block-p${side}:clamp(${least}, .5rem + ${share} * var(--padding-basis), ${most}); }`;
+
+/**
+ * Render version 40 type defaults (CARD_WIDTH_PADDING_RENDER_VERSION): applied
+ * after the version 39 defaults, like them per block type.
+ *
+ * A percentage in padding reads the width of the box a block sits in. For a
+ * call to action that is its own width, except in a section it fills. A
+ * container can be narrower than that box: its Width, its Maximum width or the
+ * containers beside it limit it, so its steps read a basis of its own.
+ */
+export const BLOCK_TYPE_DEFAULTS_V40: Record<string, string> = {
+  'core/cta': `/* In a card or narrow box a call to action has the shared card padding; a wide band keeps its roomy padding. */
+[data-block="cta"]:where(:not(${CTA_BAND})) { padding:${ctaPadding('clamp(2rem, 1rem + 4vw, 4rem)')} ${ctaPadding('clamp(1.25rem, 1rem + 1vw, 1.5rem)')}; }`,
+  'core/container': `/* The padding steps follow the container's own width, also when its width setting or the containers beside it make it narrower than the box it sits in. */
+${CONTAINER} { --padding-basis:min(100%, var(--max_width_px, 65rem)); }
+${CONTAINER}[data-width="narrow"] { --padding-basis:min(100%, var(--max_width_px, 42rem)); }
+${CONTAINER}[data-width="wide"] { --padding-basis:min(100%, var(--max_width_px, 80rem)); }
+${CONTAINER}[data-width="full"] { --padding-basis:min(100%, var(--max_width_px, 100%)); }
+/* Containers that share one line, two, three or at least four of them. A browser without style queries keeps the width of the row. */
+@container style(--direction: row) and style(--wrap: nowrap) {
+  ${CONTAINER}:has(> ${CONTAINER} ~ ${CONTAINER}) > ${CONTAINER} { --padding-basis:min(50%, var(--max_width_px, 50%)); }
+  ${CONTAINER}:has(> ${CONTAINER} ~ ${CONTAINER} ~ ${CONTAINER}) > ${CONTAINER} { --padding-basis:min(33.3%, var(--max_width_px, 33.3%)); }
+  ${CONTAINER}:has(> ${CONTAINER} ~ ${CONTAINER} ~ ${CONTAINER} ~ ${CONTAINER}) > ${CONTAINER} { --padding-basis:min(25%, var(--max_width_px, 25%)); }
+}
+${[
+    containerStep('y', 'sm', '1rem', .05, '2rem'), containerStep('y', 'md', '1.5rem', .1, '4rem'),
+    containerStep('y', 'lg', '2rem', .15, '6rem'), containerStep('y', 'xl', '2.5rem', .2, '8rem'),
+    containerStep('x', 'md', '.75rem', .025, '1rem'), containerStep('x', 'lg', '1rem', .05, '2rem'), containerStep('x', 'xl', '1.25rem', .075, '3rem'),
+  ].join('\n')}`,
+};

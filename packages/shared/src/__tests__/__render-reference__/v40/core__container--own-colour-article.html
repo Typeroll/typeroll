@@ -129,6 +129,26 @@
 [data-block="container"][data-column-only="true"] > :not([data-block="button"],style,script) + [data-block="button"],
 [data-block="container"][data-column-only="true"] > :not([data-block="button"],style,script) + :is(style,script) + [data-block="button"] { margin-block-start:max(0px, 1rem - var(--gap_px, var(--container-gap,var(--block-gap,1rem)))); }
 
+/* core/container defaults v40 */
+/* The padding steps follow the container's own width, also when its width setting or the containers beside it make it narrower than the box it sits in. */
+[data-block="container"] { --padding-basis:min(100%, var(--max_width_px, 65rem)); }
+[data-block="container"][data-width="narrow"] { --padding-basis:min(100%, var(--max_width_px, 42rem)); }
+[data-block="container"][data-width="wide"] { --padding-basis:min(100%, var(--max_width_px, 80rem)); }
+[data-block="container"][data-width="full"] { --padding-basis:min(100%, var(--max_width_px, 100%)); }
+/* Containers that share one line, two, three or at least four of them. A browser without style queries keeps the width of the row. */
+@container style(--direction: row) and style(--wrap: nowrap) {
+  [data-block="container"]:has(> [data-block="container"] ~ [data-block="container"]) > [data-block="container"] { --padding-basis:min(50%, var(--max_width_px, 50%)); }
+  [data-block="container"]:has(> [data-block="container"] ~ [data-block="container"] ~ [data-block="container"]) > [data-block="container"] { --padding-basis:min(33.3%, var(--max_width_px, 33.3%)); }
+  [data-block="container"]:has(> [data-block="container"] ~ [data-block="container"] ~ [data-block="container"] ~ [data-block="container"]) > [data-block="container"] { --padding-basis:min(25%, var(--max_width_px, 25%)); }
+}
+[data-block="container"][data-padding-y="sm"] { --block-py:clamp(1rem, .5rem + 0.05 * var(--padding-basis), 2rem); }
+[data-block="container"][data-padding-y="md"] { --block-py:clamp(1.5rem, .5rem + 0.1 * var(--padding-basis), 4rem); }
+[data-block="container"][data-padding-y="lg"] { --block-py:clamp(2rem, .5rem + 0.15 * var(--padding-basis), 6rem); }
+[data-block="container"][data-padding-y="xl"] { --block-py:clamp(2.5rem, .5rem + 0.2 * var(--padding-basis), 8rem); }
+[data-block="container"][data-padding-x="md"] { --block-px:clamp(.75rem, .5rem + 0.025 * var(--padding-basis), 1rem); }
+[data-block="container"][data-padding-x="lg"] { --block-px:clamp(1rem, .5rem + 0.05 * var(--padding-basis), 2rem); }
+[data-block="container"][data-padding-x="xl"] { --block-px:clamp(1.25rem, .5rem + 0.075 * var(--padding-basis), 3rem); }
+
 [data-presentation="core%2Fheading"]{--font_size_px:initial;--line_height:initial}
 
 /* core/heading */
