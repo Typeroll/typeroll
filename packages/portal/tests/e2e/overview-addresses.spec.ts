@@ -15,7 +15,7 @@ test('Overview lists recently edited records at their content-type address', asy
   try {
     await gotoReady(page, '/app/sites/default');
     const row = page.locator('li').filter({ has: page.getByRole('link', { name: 'Overview record', exact: true }) });
-    await expect(row.locator('[data-page-address]')).toHaveText(`/overview-news/${id} · published`);
+    await expect(row.locator('[data-page-address]')).toHaveText(`/overview-news/${id} · Not visible yet`);
     await gotoReady(page, '/app');
     await expect(page.locator('[data-site-address]').first()).not.toHaveText('No domain set');
   } finally {

@@ -24,7 +24,7 @@ for (const surface of ['overview', 'editor'] as const) {
     const container = document.createElement('div'); document.body.append(container); root = createRoot(container);
     await act(async () => root.render(surface === 'overview' ? createElement(DeployButton, { siteId: 'site' }) : createElement(PublishMenu, { siteId: 'site', pubStatus: 'published', statusOptions: PAGE_STATUS_OPTIONS, hasUnsaved: false, onSave: vi.fn(), onDiscard: vi.fn(), onStatusChange: vi.fn() })));
     if (surface === 'editor') await act(async () => container.querySelector<HTMLButtonElement>('[aria-haspopup]')!.click());
-    const button = () => [...container.querySelectorAll('button')].find(item => /Checking setup|Publishing setup required|Deploy →|Deploy site/.test(item.textContent!))!;
+    const button = () => [...container.querySelectorAll('button')].find(item => /Checking setup|Publishing setup required|Publish →|Publish the site/.test(item.textContent!))!;
     expect(button().disabled).toBe(true);
     await act(async () => resolve(Response.json(blocked)));
     expect(button().disabled).toBe(true);

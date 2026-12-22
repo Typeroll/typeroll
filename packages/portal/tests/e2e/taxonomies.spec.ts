@@ -291,7 +291,7 @@ test('categories and tags shared by three content types, with archive pages in t
     await alsoListed.evaluate(element => element.scrollIntoView({ block: 'center' }));
     await shot('15c-list-settings-content-types', { fullPage: false });
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
-    await page.getByRole('button', { name: /^save$/i }).click();
+    await page.locator('.pmenu__panel').getByRole('button', { name: /^Save/ }).click();
     await expect(page.locator('text=/All changes saved/i')).toBeVisible({ timeout: 10_000 });
     expect((await e2eStore.read(`${DEFAULT_MAIN}/pages/${LIST_PAGE}`)).blocks.find((block: { id: string }) => block.id === 'tx-list').data.category_field).toBe('topics');
 

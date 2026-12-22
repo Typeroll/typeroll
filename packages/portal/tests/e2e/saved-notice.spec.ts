@@ -25,7 +25,7 @@ test('a saved page offers Publish now and Make more changes', async ({ page }, i
     await page.getByLabel('Page title', { exact: true }).fill(title);
     await expect(page.locator('text=/Unsaved changes/i').first()).toBeVisible({ timeout: 10_000 });
     await page.locator('.pmenu__trigger').click();
-    await page.getByRole('button', { name: /^save$/i }).click();
+    await page.locator('.pmenu__panel').getByRole('button', { name: /^Save/ }).click();
     await expect(page.getByText('All changes saved', { exact: true })).toBeVisible();
     // The notice waits while the Publish menu is open, so it never covers the menu's rows.
     await expect(page.getByRole('region', { name: 'Saved changes' })).toBeHidden();
@@ -34,7 +34,7 @@ test('a saved page offers Publish now and Make more changes', async ({ page }, i
   const notice = page.getByRole('region', { name: 'Saved changes' });
 
   await save(`Notice ${Date.now()}`);
-  await expect(notice).toContainText('Visitors see it after the next publication.');
+  await expect(notice).toContainText('Waits until the site is published');
   await page.screenshot({ path: info.outputPath('saved.png') });
   await notice.getByRole('button', { name: 'Make more changes' }).click();
   await expect(notice).toHaveCount(0);
@@ -66,7 +66,7 @@ test('a status change saves the unsaved edits with it', async ({ page }) => {
   await page.getByLabel('Page title', { exact: true }).fill(title);
   await expect(page.locator('text=/Unsaved changes/i').first()).toBeVisible({ timeout: 10_000 });
   await page.locator('.pmenu__trigger').click();
-  const status = page.getByRole('combobox', { name: 'Publishing status' });
+  const status = page.getByRole('combobox', { name: 'Visibility' });
   await status.selectOption('unlisted');
   // The notice is there, waiting until the Publish menu closes.
   await expect(page.locator('section.saved-notice')).toBeAttached();
@@ -76,7 +76,7 @@ test('a status change saves the unsaved edits with it', async ({ page }) => {
   expect(await saved.json()).toMatchObject({ title, status: 'unlisted' });
   // Leave the fixture as it was for the other specs.
   await status.selectOption('published');
-  await expect(status.locator('option:checked')).toHaveText('Published');
+  await expect(status.locator('option:checked')).toHaveText('Visible');
 });
 
 test('the notice fits a phone', async ({ page }, info) => {

@@ -41,7 +41,7 @@ for (const mode of ['blocks', 'html'] as const) {
       }
       async function save() {
         await page.getByRole('button', { name: 'Publish', exact: true }).click();
-        await page.getByRole('button', { name: 'Save', exact: true }).click();
+        await page.locator('.pmenu__panel').getByRole('button', { name: /^Save/ }).click();
         await expect(page.getByText('All changes saved', { exact: true })).toBeVisible();
       }
       try {

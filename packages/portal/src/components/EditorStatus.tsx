@@ -1,23 +1,14 @@
 import { canRetryVerification } from './verificationStatus';
 /**
- * Shared status indicator + deploy button used across the three editors
- * (HtmlPageEditor, PartialEditor). The goal is a
- * single, consistent answer to the question "is what I see live yet?":
- *
- *   ● Saving…
- *   ● Unsaved changes
- *   ● Saved · pending deploy
- *   ● Saved · not on the live site until the first deploy
- *   ● Saved · up to date with live
- *   ● Saved · draft — not on the live site yet
- *
- * Plus a one-click Deploy button that hits /api/sites/{id}/deploy and
- * refreshes the editor so the indicator flips to "up to date".
+ * The status line of the page editors, the publish button of the overview and
+ * the partial editor. The line answers one question: what do visitors see now
+ * (lib/visibility.ts has the states and the words)?
  */
 
 import { usePublishingReadiness } from './usePublishingReadiness';
 import { PublishingRequirements } from './PublishingRequirements';
 import { useEffect, useRef, useState } from 'react';
+import { publicationVisibility, unsavedMessage, visibilityMessage, visibilityShort, visibleTime, type Visibility } from '../lib/visibility';
 import { useDeployProgress, type DeployProgress } from './useDeployProgress';
 import { BuildFailureDetails } from './BuildFailureDetails';
 import { startPublication } from './startPublication';
@@ -36,55 +27,41 @@ interface IndicatorProps {
   error: string | null;
   /** The doc's publish-status field (draft/published/...). */
   pubStatus: PublishStatus;
+  /** What visitors see of the saved version. Without it the dates below decide. */
+  visibility?: Visibility | null;
+  /** Only the short words: the page says the rest elsewhere. */
+  compact?: boolean;
+  /** Writes again what did not reach the live site. */
+  onRetry?: () => void;
+  retrying?: boolean;
   /** ISO date the underlying doc was last written. */
   docUpdatedAt?: string | null;
-  /** ISO date this version was last deployed. */
+  /** ISO date this version was last published. */
   lastDeployedAt?: string | null;
 }
 
-export function DocStatus({
-  save,
-  dirty,
-  error,
-  pubStatus,
-  docUpdatedAt,
-  lastDeployedAt,
-}: IndicatorProps) {
+const TONE: Partial<Record<Visibility['state'], string>> = { visible: 'var(--color-success)', waiting: '#f6c177', updating: '#f6c177', leaving: '#f6c177', failed: 'var(--color-danger)' };
+
+export function DocStatus({ save, dirty, error, pubStatus, visibility, compact = false, onRetry, retrying = false, docUpdatedAt, lastDeployedAt }: IndicatorProps) {
+  // Written in the reader's own time zone, which only the browser knows: the server's HTML has the ISO time.
+  const [local, setLocal] = useState(false);
+  useEffect(() => { setLocal(true); }, []);
   if (save === 'saving') return <span className="muted text-sm">Saving…</span>;
   if (save === 'error') return <span className="text-sm" style={{ color: 'var(--color-danger)' }}>{error ?? 'Error'}</span>;
-  if (dirty) {
-    return (
-      <span className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
-        <span style={{ color: '#f6c177' }}>● </span>Unsaved changes
-      </span>
-    );
-  }
-
-  // Compute deploy state. A doc is "pending deploy" if it's been written
-  // since the last deploy of its version (or if no deploy has happened).
-  const shipsOnDeploy = pubStatus === 'published' || pubStatus === 'unlisted';
-  const pendingDeploy = shipsOnDeploy && (
-    !lastDeployedAt || (docUpdatedAt && docUpdatedAt > lastDeployedAt)
-  );
-
-  let hint: string;
-  let dotColor: string;
-  if (!shipsOnDeploy) {
-    hint = `Saved · ${pubStatus === 'review' ? 'in review' : pubStatus} — not on the live site yet`;
-    dotColor = 'var(--color-text-muted)';
-  } else if (pendingDeploy) {
-    hint = lastDeployedAt
-      ? `Saved · pending deploy`
-      : 'Saved · not on the live site until the first deploy';
-    dotColor = '#f6c177'; // amber — needs attention
-  } else {
-    hint = `Saved · up to date with live`;
-    dotColor = 'var(--color-success)';
-  }
-
+  const shown = visibility ?? publicationVisibility({ status: pubStatus, updatedAt: docUpdatedAt, publishedAt: lastDeployedAt });
+  const time = local ? (iso: string) => visibleTime(iso) : (iso: string) => iso;
+  const full = dirty ? unsavedMessage(shown) : visibilityMessage(shown, { time, brief: true });
+  const short = dirty ? 'Unsaved changes' : visibilityShort(shown, time);
   return (
-    <span className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
-      <span style={{ color: dotColor }}>● </span>{hint}
+    <span className="text-sm doc-status" data-visibility={dirty ? 'unsaved' : shown.state} style={{ color: 'var(--color-text-muted)' }} title={full}>
+      <span aria-hidden="true" style={{ color: dirty ? '#f6c177' : TONE[shown.state] ?? 'var(--color-text-muted)' }}>● </span>
+      {compact ? <span>{short}</span> : <><span className="doc-status__full">{full}</span><span className="doc-status__short">{short}</span></>}
+      {!compact && !dirty && shown.problem && onRetry && <> <button type="button" className="doc-status__retry" disabled={retrying} onClick={onRetry}>{retrying ? 'Trying…' : 'Try again'}</button></>}
+      <style>{`
+        .doc-status__short { display: none; }
+        .doc-status__retry { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+        @media (max-width: 599px) { .doc-status__full { display: none; } .doc-status__short { display: inline; } .doc-status__retry { min-height: 44px; } }
+      `}</style>
     </span>
   );
 }
@@ -164,11 +141,11 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
 
   const label = (() => {
     if (staticPreview && (!job || job.status === 'succeeded' && !upToDate)) return 'Build static preview';
-    if (!job) return pendingDeploy ? 'Deploy →' : 'Redeploy';
+    if (!job) return pendingDeploy ? 'Publish →' : 'Publish again';
     if (job.status === 'queued') return 'Queued…';
     if (job.phase === 'distributing') return 'Distributing…';
     if (job.status === 'running') { const phase = customerPhase(job); return phase ? `${phase}…` : 'Running…'; }
-    if (job.status === 'succeeded') return upToDate ? 'Deployed ✓' : pendingDeploy ? 'Deploy →' : 'Redeploy';
+    if (job.status === 'succeeded') return upToDate ? 'Published ✓' : pendingDeploy ? 'Publish →' : 'Publish again';
     return 'Rebuild…';
   })();
   const notice = busy ? customerVerificationNotice(job, siteId) : null;
@@ -183,7 +160,7 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
           className={!staticPreview && pendingDeploy && (!job || (job.status === 'succeeded' && !upToDate)) ? 'btn btn--sm' : 'btn btn--secondary btn--sm'}
           onClick={go}
           disabled={busy || upToDate || setup?.ready !== true}
-          title={staticPreview ? 'Build the saved version at the site’s shared static preview address' : upToDate ? 'The live site has your saved content' : pendingDeploy ? 'There are saved changes not yet on the live site' : 'Rebuild and redeploy the live site'}
+          title={staticPreview ? 'Build the saved version at the site’s shared static preview address' : upToDate ? 'The live site has your saved content' : pendingDeploy ? 'There are saved changes not yet on the live site' : 'Build and publish the site again'}
         >
           {!busy && setup?.ready !== true ? (setup ? 'Publishing setup required' : 'Checking setup…') : label}
         </button>

@@ -18,6 +18,8 @@ import SharingImageField from './SharingImageField';
 import { DocStatus } from './EditorStatus';
 import { useUnsavedGuard } from './use-unsaved-guard';
 import PublishMenu, { PAGE_STATUS_OPTIONS } from './PublishMenu';
+import { useVisibility } from './useVisibility';
+import { saveLabel, type Visibility } from '../lib/visibility';
 import ChatInterface from './ChatInterface';
 import ContentModeSwitcher from './ContentModeSwitcher';
 import { savedLinkWarnings } from '../lib/saved-link-warnings';
@@ -50,6 +52,8 @@ interface Props {
   liveUrl?: string | null;
   /** ISO timestamp of this version's last successful deploy (null if never). */
   lastDeployedAt: string | null;
+  /** What visitors see of the saved page (lib/page-visibility.ts). */
+  visibility?: Visibility | null;
   /** The site owner's organization allows the AI assistant here and the person may edit. */
   aiChatEnabled?: boolean;
   /** The Page's content type defines its own `excerpt` field, which then holds the excerpt. */
@@ -73,8 +77,9 @@ export default function HtmlPageEditor(props: Props) {
   </PageDraftRecovery>;
 }
 
-function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, aiChatEnabled = false, contentTypeHasExcerpt = false, ownPageOptional = false, structureLocked = false, canWrite = true, permission }: Props) {
+function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, visibility: initialVisibility = null, aiChatEnabled = false, contentTypeHasExcerpt = false, ownPageOptional = false, structureLocked = false, canWrite = true, permission }: Props) {
   const lastDeployedAt = useLastDeployedAt(initialDeployedAt);
+  const { visibility, setVisibility, retry: retryVisibility, retrying } = useVisibility(siteId, page.id, initialVisibility);
   // Edits autosave to a server-side working copy; the canonical page only
   // changes on the deliberate Save (or a status change) in the Publish menu.
   const [draft, setDraft] = useState<Page>({ ...page, ...(workingCopy?.fields ?? {}) } as Page);
@@ -233,8 +238,6 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
   // Deliberate Save — flush the latest draft into the working copy, then
   // COMMIT it server-side (revision snapshot, SEO transform, redirect
   // hygiene — the same path agents use via the v1 API).
-  const savedRecord = { content_type: draft.content_type, own_page: ownPageOptional && draft.own_page !== false };
-
   /** Saves the working copy; `announce: false` leaves the notice to a caller that saves more. Resolves with success. */
   async function saveAll({ announce = true }: { announce?: boolean } = {}): Promise<boolean> {
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
@@ -275,7 +278,8 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
         const stamp = new Date().toISOString();
         lastSaved.current = JSON.stringify({ ...sent, date_updated: stamp });
         setDraft((d) => ({ ...d, date_updated: stamp }));
-        if (announce) announceSaved({ status: sent.status, record: savedRecord });
+        setVisibility(responseData.visibility);
+        if (announce) announceSaved({ status: sent.status, page_id: page.id, visibility: responseData.visibility });
         setLayoutWarnings([...(responseData.field_notices ?? []), ...(responseData.layout_warnings ?? []).map((warning: { message: string }) => warning.message), ...savedLinkWarnings(responseData.validation_issues)]);
         setSeoWarnings(Array.isArray(responseData.seo_warnings) ? responseData.seo_warnings : []);
         setStatus('saved');
@@ -327,7 +331,9 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
         lastSaved.current = JSON.stringify(updated);
         return updated;
       });
-      announceSaved({ status: next, was: draft.status, record: savedRecord });
+      const { visibility: seen } = await res.json().catch(() => ({})) as { visibility?: Visibility };
+      setVisibility(seen);
+      announceSaved({ status: next, was: draft.status, page_id: page.id, visibility: seen });
       setStatus('saved');
       reloadPreview();
       window.setTimeout(() => setStatus('idle'), 1500);
@@ -359,6 +365,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
     }
   }
 
+  const saveText = saveLabel({ status: draft.status, live: false });
   const deviceWidths: Record<Device, string> = {
     desktop: '100%',
     tablet: '768px',
@@ -385,21 +392,26 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
             dirty={dirty || hasWc}
             error={error}
             pubStatus={draft.status}
+            visibility={visibility}
+            onRetry={canWrite ? () => { void retryVisibility(); } : undefined}
+            retrying={retrying}
             docUpdatedAt={draft.date_updated}
             lastDeployedAt={lastDeployedAt}
           />
-          {/* Save commits the working copy to the page; going live stays in Publish (F011). */}
+          {/* Save commits the working copy to the page; publishing the site stays in Publish (F011). */}
           <button type="button" className="editor__save" data-unsaved={unsaved ? '' : undefined} disabled={!unsaved || committing}
             onClick={() => { void saveAll(); }} aria-keyshortcuts="Meta+S Control+S"
-            title={unsaved ? 'Save your changes to the page (⌘S). Going live is in Publish.' : 'All changes are saved'}>
+            title={unsaved ? `${saveText.full} (⌘S)` : 'All changes are saved'}>
             {unsaved || committing ? <Save size={14} aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
-            <span>{committing ? 'Saving…' : unsaved ? 'Save changes' : 'Saved'}</span>
+            <span>{committing ? 'Saving…' : unsaved ? saveText.full : 'Saved'}</span>
           </button>
           <PublishMenu
             saveInToolbar
             siteId={siteId}
             pubStatus={draft.status}
             statusOptions={PAGE_STATUS_OPTIONS}
+            visibility={visibility}
+            saveText={saveText.full}
             hasUnsaved={dirty || hasWc}
             saving={status === 'saving'}
             onSave={saveAll}

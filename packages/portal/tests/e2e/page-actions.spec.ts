@@ -74,7 +74,7 @@ test('the Pages list changes an address, dates, duplicates and deletes a page', 
     await page.locator('html[data-page-actions-ready]').waitFor({ state: 'attached' });
     await page.getByRole('button', { name: 'Delete Sunday opening', exact: true }).click();
     const confirm = page.getByRole('dialog', { name: 'Delete “Sunday opening”?' });
-    await expect(confirm).toContainText('The live website keeps showing it until the next publication');
+    await expect(confirm).toContainText('Visitors see it until the site is published');
     await expect(confirm).toContainText('/actions-news/sondagar');
     await page.screenshot({ path: testInfo.outputPath('delete-confirmation.png') });
     await confirm.getByRole('button', { name: 'Cancel' }).click();

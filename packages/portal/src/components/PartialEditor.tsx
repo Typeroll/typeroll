@@ -5,6 +5,7 @@ import type { Partial as PartialDoc, WorkingCopy } from '@typeroll/shared';
 import HistoryPanel from './HistoryPanel';
 import { DocStatus } from './EditorStatus';
 import PublishMenu, { SIMPLE_STATUS_OPTIONS } from './PublishMenu';
+import { saveLabel } from '../lib/visibility';
 import BlockUsage from './BlockUsage';
 
 interface Props {
@@ -176,6 +177,7 @@ export default function PartialEditor({ siteId, partial, workingCopy, lastDeploy
               siteId={siteId}
               pubStatus={draft.status}
               statusOptions={SIMPLE_STATUS_OPTIONS}
+              saveText={saveLabel({ status: draft.status, live: false }).full}
               hasUnsaved={dirty || hasWc}
               saving={status === 'saving'}
               onSave={saveAll}

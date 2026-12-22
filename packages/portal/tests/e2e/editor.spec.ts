@@ -43,7 +43,7 @@ test('editor autosave → deliberate Save via Publish menu', async ({ page }) =>
 
   // Deliberate Save via the Publish ▾ menu.
   await page.getByRole('button', { name: 'Publish', exact: true }).click();
-  await page.getByRole('button', { name: /^save$/i }).click();
+  await page.locator('.pmenu__panel').getByRole('button', { name: /^Save/ }).click();
   await expect(page.locator('text=/All changes saved/i')).toBeVisible({ timeout: 10_000 });
 
   // The canvas shows the saved page. Save reloads it in a fresh frame, which
@@ -63,7 +63,7 @@ test('editor autosave → deliberate Save via Publish menu', async ({ page }) =>
   await page.getByLabel('Page title', { exact: true }).fill('Home');
   await expect(page.locator('text=/Unsaved changes/i').first()).toBeVisible({ timeout: 10_000 });
   await page.getByRole('button', { name: 'Publish', exact: true }).click();
-  await page.getByRole('button', { name: /^save$/i }).click();
+  await page.locator('.pmenu__panel').getByRole('button', { name: /^Save/ }).click();
   await expect(page.locator('text=/All changes saved/i')).toBeVisible({ timeout: 10_000 });
 });
 

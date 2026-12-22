@@ -3,6 +3,7 @@ import './SavedNotice.css';
 import { usePublishingReadiness } from './usePublishingReadiness';
 import { startPublication } from './startPublication';
 import { PUBLISHED_EVENT, SAVED_EVENT, savedMessage, showsNotice, takeSavedFromPreviousPage, type SavedDetail } from './saved-notice';
+import { VISIBILITY_EVENT, type VisibilityChange } from './useVisibility';
 import type { DeployProgress } from './useDeployProgress';
 import { customerPhase, customerQueueNotice } from '../lib/publishing/customer-messages';
 
@@ -17,7 +18,6 @@ const TICK_MS = 500;
 export default function SavedNotice({ siteId, canPublish, version }: Props) {
   const [detail, setDetail] = useState<SavedDetail | null>(null);
   const [phase, setPhase] = useState<Phase>('saved');
-  const [liveTypes, setLiveTypes] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<DeployProgress | null>(null);
   const dismissed = useRef(false);
@@ -28,7 +28,7 @@ export default function SavedNotice({ siteId, canPublish, version }: Props) {
   const later = useRef<SavedDetail | null>(null);
   const [hasLater, setHasLater] = useState(false);
   const [jobId, setJobId] = useState<string | null>(null);
-  const message = detail ? savedMessage(detail, { canPublish, liveTypes, version }) : null;
+  const message = detail ? savedMessage(detail, { canPublish, version }) : null;
   const { setup, error: setupError, refresh } = usePublishingReadiness(siteId, Boolean(message?.publish) && phase !== 'published');
 
   useEffect(() => {
@@ -46,17 +46,15 @@ export default function SavedNotice({ siteId, canPublish, version }: Props) {
     return () => window.removeEventListener(SAVED_EVENT, saved);
   }, []);
 
-  // Only a record without its own page can be live before a publication.
-  const needsTypes = detail?.record?.own_page === false;
+  // A save answers while its live file is still being written: the editor asks for the outcome, and this follows it.
   useEffect(() => {
-    if (!needsTypes) return;
-    const controller = new AbortController();
-    void fetch(`/api/sites/${siteId}/live-lists`, { cache: 'no-store', signal: controller.signal })
-      .then(response => response.ok ? response.json() : null)
-      .then(data => { if (!controller.signal.aborted && Array.isArray(data?.types)) setLiveTypes(data.types); })
-      .catch(() => {});
-    return () => controller.abort();
-  }, [siteId, detail, needsTypes]);
+    const settled = (event: Event) => {
+      const { page_id, visibility } = (event as CustomEvent<VisibilityChange>).detail;
+      setDetail(current => current?.page_id === page_id && current.visibility ? { ...current, visibility } : current);
+    };
+    window.addEventListener(VISIBILITY_EVENT, settled);
+    return () => window.removeEventListener(VISIBILITY_EVENT, settled);
+  }, []);
 
   useEffect(() => {
     if (!jobId) return;
@@ -156,7 +154,7 @@ export default function SavedNotice({ siteId, canPublish, version }: Props) {
         {phase === 'publishing' && <p>{hasLater ? 'Publishing… Your latest change was saved after this publication started.' : 'Publishing…'} You can keep working.{step && !queued ? ` (${step})` : ''}</p>}
         {queued && <p className="saved-notice__progress">{queued}</p>}
         {phase === 'published' && <p>{progress?.warnings?.length ? 'Published with warnings. See Overview.' : 'Published. Visitors see the saved changes.'}</p>}
-        {phase === 'failed' && <p>The changes are saved but not published.</p>}
+        {phase === 'failed' && <p>The changes are saved, but the site was not published.</p>}
       </div>
       {error && <p className="saved-notice__error" role="alert">{error}</p>}
       {asks && setup && !setup.ready && <p className="saved-notice__setup">Publishing is not set up for this site. {setup.required[0] && <a href={setup.required[0].settings_url}>Set up publishing</a>}</p>}

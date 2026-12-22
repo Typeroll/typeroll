@@ -9,7 +9,7 @@ export function placeNote(place: AppearancePlace, kind: string): string {
   const where = place.kind === 'page' ? ''
     : place.kind === 'template' ? `Template on ${count(place.pages_total, 'page', 'pages')}. `
       : `On ${count(place.pages_total, 'page', 'pages')}. `;
-  const draft = place.kind === 'page' && place.pages[0]?.status !== 'published' ? 'This page is not published. ' : '';
+  const draft = place.kind === 'page' && place.pages[0]?.status !== 'published' ? 'Visitors do not see this page. ' : '';
   const how = place.state === 'outside_limit' ? `The list includes this ${kind}, but shows only the first ones in its order.`
     : place.state === 'other_dates' ? `The list shows only upcoming or only past dates, and this ${kind} is not among them now.`
       : place.state === 'missing_image' ? `The list shows logos, and this ${kind} has none.`
@@ -24,7 +24,7 @@ export function appearancesSummary(result: RecordAppearances, kind: string): str
   const shown = result.places.some(place => place.state === 'shown');
   const unread = result.complete ? '' : ` Only ${count(result.pages_checked, 'page', 'pages')} of ${result.pages_total.toLocaleString('en')} were checked, so there may be more.`;
   if (!result.places_total) return `No list on a page shows this ${kind}. Add a list of its content type to a page to show it.${unread}`;
-  if (result.status !== 'published') return `This ${kind} is not published. Once it is, it is shown here:${unread}`;
+  if (result.status !== 'published') return `Visitors do not see this ${kind}. Once it is visible, it is shown here:${unread}`;
   return `${shown ? `Pages that show this ${kind}.` : `Lists include this ${kind}, but none of them shows it now.`}${unread}`;
 }
 
@@ -47,7 +47,7 @@ function Place({ place, kind }: { place: AppearancePlace; kind: string }) {
 function Reference({ reference }: { reference: AppearanceReference }) {
   return <li>
     <a className="record-appearances__link" href={reference.editor_path}>{reference.title || reference.address || reference.page_id}</a>
-    <span className="record-appearances__note">{reference.content_type_label}, field {reference.field_label}{reference.status === 'published' ? '' : '. Not published'}</span>
+    <span className="record-appearances__note">{reference.content_type_label}, field {reference.field_label}{reference.status === 'published' ? '' : '. Visitors do not see it'}</span>
   </li>;
 }
 

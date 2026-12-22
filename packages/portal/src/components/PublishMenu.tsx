@@ -6,18 +6,20 @@ import { PublishingRequirements } from './PublishingRequirements';
  *
  *   ┌──────────────────────────────┐
  *   │ Changes    ● Unsaved changes │  Save (deliberate) / Discard
- *   │ Status     [Published    ▾]  │  draft/review/unlisted/published
- *   │ Deploy     what changed list │  Redeploy site → live
+ *   │ Visibility [Visible      ▾]  │  draft/review/unlisted/visible
+ *   │ Live site  what changed list │  Publish the site
  *   └──────────────────────────────┘
  *
  * Editors autosave to a server-side working copy; nothing here is implicit.
- * Save promotes the working copy through the canonical PUT, status changes
- * apply immediately, and Redeploy prepares a complete static site from saved
- * + published content (the panel lists exactly what changed since the last
- * deploy so the redeploy button is never a mystery).
+ * Save promotes the working copy through the canonical PUT, a choice of
+ * visibility applies immediately, and publishing builds a complete static site
+ * from saved content that is not a draft. The panel lists exactly what changed
+ * since the last publication. Only the site is published: a page or record is
+ * visible or a draft (lib/visibility.ts).
  */
 
 import { useEffect, useId, useRef, useState } from 'react';
+import { STATUS_LABEL, statusLabel, visibilityMessage, visibleTime, waitingPlaces, type Visibility } from '../lib/visibility';
 import { isPendingDeploy } from './EditorStatus';
 import { useDeployProgress } from './useDeployProgress';
 import type { PublicationImpact } from '../lib/publishing/impact';
@@ -37,18 +39,32 @@ export interface StatusOption {
   description?: string;
 }
 
-/** Pages support the full status ladder. */
+const DRAFT = 'Visitors do not see it. Preview shows the saved draft.';
+const VISIBLE = 'Visitors see it when the site is published. Choosing this does not publish the site.';
+
+/** Pages support the full status ladder. The stored values stay as they are; people read "Visible" for `published`. */
 export const PAGE_STATUS_OPTIONS: StatusOption[] = [
-  { value: 'draft', label: 'Draft', description: 'Excluded from deploys. Use Preview to view the saved draft.' },
-  { value: 'review', label: 'In review', description: 'Awaiting review. Excluded from deploys.' },
-  { value: 'unlisted', label: 'Unlisted', description: 'Included in deploys, but hidden from menus and the sitemap.' },
-  { value: 'published', label: 'Published', description: 'Included in the next deploy. Changing this status does not deploy the site.' },
+  { value: 'draft', label: STATUS_LABEL.draft!, description: DRAFT },
+  { value: 'review', label: STATUS_LABEL.review!, description: 'Waiting for review. Visitors do not see it.' },
+  { value: 'unlisted', label: STATUS_LABEL.unlisted!, description: 'Visitors with its address can open it when the site is published. Lists, menus and the sitemap leave it out.' },
+  { value: 'published', label: STATUS_LABEL.published!, description: VISIBLE },
 ];
 
-/** Partials are just draft/published. */
+/** The same choices for a record without a page of its own, which has no preview or address. */
+export function recordStatusOptions(live: boolean): StatusOption[] {
+  const leaves = live ? ' Lists that update at once leave it out within about a minute; other lists when the site is published.' : ' Lists leave it out when the site is published.';
+  return [
+    { value: 'draft', label: STATUS_LABEL.draft!, description: `Visitors do not see it.${leaves}` },
+    { value: 'review', label: STATUS_LABEL.review!, description: `Waiting for review. Visitors do not see it.${leaves}` },
+    { value: 'unlisted', label: STATUS_LABEL.unlisted!, description: `No list shows it.${leaves}` },
+    { value: 'published', label: STATUS_LABEL.published!, description: live ? 'Visitors see it at once in lists that update without publishing, within about a minute. Other lists show it when the site is published.' : 'Lists show it when the site is published. Choosing this does not publish the site.' },
+  ];
+}
+
+/** Partials are just a draft or visible. */
 export const SIMPLE_STATUS_OPTIONS: StatusOption[] = [
-  { value: 'draft', label: 'Draft', description: 'Excluded from deploys. Use Preview to view the saved draft.' },
-  { value: 'published', label: 'Published', description: 'Included in the next deploy. Changing this status does not deploy the site.' },
+  { value: 'draft', label: STATUS_LABEL.draft!, description: DRAFT },
+  { value: 'published', label: STATUS_LABEL.published!, description: VISIBLE },
 ];
 
 interface ChangesResponse {
@@ -56,6 +72,8 @@ interface ChangesResponse {
   last_deployed_at: string | null;
   never_deployed: boolean;
   total: number;
+  /** How many of `total` are on the live site already. */
+  already_live_total?: number;
   changes: Array<{
     kind: string;
     id: string;
@@ -63,6 +81,8 @@ interface ChangesResponse {
     date_updated: string;
     status?: string;
     will_deploy: boolean;
+    /** On the live site already, in lists that update at once. */
+    already_live?: boolean;
     action?: 'added' | 'changed' | 'removed';
     details?: Array<{ path: string; before?: string | null; after?: string | null }>;
     details_unavailable?: string;
@@ -85,6 +105,10 @@ interface PublishMenuProps {
   pubStatus: string;
   /** Which statuses this doc kind supports. */
   statusOptions: StatusOption[];
+  /** What visitors see of the saved version (lib/visibility.ts). Without it the dates below decide. */
+  visibility?: Visibility | null;
+  /** The save button's words: what a save will do. */
+  saveText?: string;
   /** A working copy with unsaved edits exists. */
   hasUnsaved: boolean;
   /** An autosave/save is in flight. */
@@ -140,21 +164,24 @@ export function scheduleText(iso: string, locale?: string | string[]): string {
 }
 
 /** What the next publication contains, in one plain sentence. */
-export function changeSummary(changes: Pick<ChangesResponse, 'total' | 'changes' | 'never_deployed' | 'impact'>): string {
-  const count = deployableChangeCount(changes);
+export function changeSummary(changes: Pick<ChangesResponse, 'total' | 'changes' | 'never_deployed' | 'impact' | 'already_live_total'>): string {
+  const count = deployableChangeCount(changes), seen = changes.already_live_total ?? 0;
   const items = (n: number) => `${n} ${n === 1 ? 'item' : 'items'}`;
   if (changes.never_deployed) return count ? `${items(count)} go into the first publication.` : 'Nothing is ready for the first publication yet.';
-  if (!count) return 'No saved changes since the last publication.';
+  // A record in a list that updates at once is not waiting for visitors to see it, but the pages, search and search engines still have its published version.
+  const visible = seen ? `${seen} changed ${seen === 1 ? 'record is' : 'records are'} already visible in lists that update at once. Publishing updates the other pages that show ${seen === 1 ? 'it' : 'them'}, search on the site and what search engines read.` : '';
+  if (!count) return visible || 'No saved changes since the last publication.';
   const impact = changes.impact;
+  let text = `${items(count)} changed since the last publication.`;
   if (impact && impact.comparison !== 'baseline_unavailable') {
-    const pages = (impact.changed_pages ?? 0) + (impact.added_pages ?? 0);
+    const pages = Math.max(0, (impact.changed_pages ?? 0) + (impact.added_pages ?? 0) - seen);
     const removed = impact.removed_pages ?? 0;
     const other = Math.max(0, count - pages - removed);
     const parts = [pages && `${pages} ${pages === 1 ? 'page' : 'pages'} changed`, removed && `${removed} ${removed === 1 ? 'page' : 'pages'} removed`,
       other && `${other} other ${other === 1 ? 'change' : 'changes'}`].filter(Boolean);
-    if (parts.length) return `Since the last publication: ${parts.join(', ')}.`;
+    if (parts.length) text = `Since the last publication: ${parts.join(', ')}.`;
   }
-  return `${items(count)} changed since the last publication.`;
+  return visible ? `${text} ${visible}` : text;
 }
 
 /** The comparison and build details behind "Technical details". */
@@ -165,7 +192,7 @@ function impactDetails(impact: PublicationImpact, total: number): string[] {
   if (impact.build_forecast) lines.push(forecastSummary(impact.build_forecast));
   if (impact.metadata_only > 0) lines.push(`Items with updated publication timestamps: ${impact.metadata_only}.`);
   if (impact.reasons.includes('toolchain_changed')) lines.push('The build runtime has changed since the last publication.');
-  lines.push('This compares saved content. Unchanged pages may be reused; every deployment publishes a complete site.');
+  lines.push('This compares saved content. Unchanged pages may be reused; every publication is a complete site.');
   return lines;
 }
 
@@ -173,7 +200,7 @@ interface ScheduleFieldProps {
   label: string;
   value: string | null | undefined;
   disabled: boolean;
-  /** What happens at the time, e.g. "Publishes". */
+  /** What happens at the time, e.g. "Becomes visible". */
   verb: string;
   note?: string;
   onChange: (iso: string | null) => Promise<void> | void;
@@ -251,15 +278,16 @@ function rel(iso: string): string {
 }
 
 /**
- * Saved changes the next deploy publishes: included items and removals. The
- * list is capped; items beyond it are counted as changes too.
+ * Saved changes that visitors see only after the next publication: included
+ * items and removals. The list is capped; items beyond it are counted too.
+ * Records that visitors see already are left out, as nothing waits to show.
  */
-export function deployableChangeCount(changes: Pick<ChangesResponse, 'total' | 'changes'>): number {
+export function deployableChangeCount(changes: Pick<ChangesResponse, 'total' | 'changes' | 'already_live_total'>): number {
   const listed = changes.changes.filter(change => change.will_deploy || change.action === 'removed').length;
-  return listed + Math.max(0, changes.total - changes.changes.length);
+  return Math.max(0, listed + Math.max(0, changes.total - changes.changes.length) - (changes.already_live_total ?? 0));
 }
 
-/** The deploy button's label and whether it is the finished, disabled state. */
+/** The publish button's label and whether it is the finished, disabled state. */
 export function deployButtonState(input: { job: { status: string; phase?: string; pages_cache_retention?: unknown[] } | null; changes: ChangesResponse | null; lastDeployedAt?: string | null; ranHere: boolean }): { label: string; done: boolean } {
   const { job, changes } = input;
   if (job?.status === 'queued') return { label: 'Queued…', done: false };
@@ -272,11 +300,11 @@ export function deployButtonState(input: { job: { status: string; phase?: string
   // changes (an unverified comparison, a new Core release), so a deploy stays
   // possible otherwise.
   if (job?.status === 'succeeded' && input.ranHere)
-    return job.pages_cache_retention?.length ? { label: 'Deployed · cache warning', done: false } : { label: 'Deployed ✓', done: true };
-  if (neverDeployed) return { label: 'Deploy site', done: false };
-  if (count) return { label: `Deploy ${count} ${count === 1 ? 'change' : 'changes'}`, done: false };
-  if (job?.status === 'failed') return { label: 'Retry deploy', done: false };
-  return { label: 'Redeploy site', done: false };
+    return job.pages_cache_retention?.length ? { label: 'Published · cache warning', done: false } : { label: 'Published ✓', done: true };
+  if (neverDeployed) return { label: 'Publish the site', done: false };
+  if (count) return { label: `Publish ${count} ${count === 1 ? 'change' : 'changes'}`, done: false };
+  if (job?.status === 'failed') return { label: 'Publish again', done: false };
+  return { label: changes?.already_live_total ? 'Publish the site' : 'Publish again', done: false };
 }
 
 const KIND_LABEL: Record<string, string> = {
@@ -294,6 +322,8 @@ export default function PublishMenu({
   siteId,
   pubStatus,
   statusOptions,
+  visibility = null,
+  saveText = 'Save',
   hasUnsaved,
   saving = false,
   onSave,
@@ -343,7 +373,9 @@ export default function PublishMenu({
     return () => window.removeEventListener('resize', place);
   }, [open]);
 
-  const pending = isPendingDeploy(pubStatus, docUpdatedAt, lastDeployedAt);
+  // Waits for the site to be published. A record that visitors see already does not, except where a page still shows its earlier version.
+  const pending = visibility ? visibility.state === 'waiting' || (visibility.state === 'leaving' && visibility.settled) : isPendingDeploy(pubStatus, docUpdatedAt, lastDeployedAt);
+  const alsoWaits = visibility?.state === 'visible' && waitingPlaces(visibility).length > 0;
   const attention = (hasUnsaved && !saveInToolbar) || pending;
 
   useEffect(() => {
@@ -405,7 +437,7 @@ export default function PublishMenu({
       if ('setupRequired' in started) { await refreshSetup(); setJob(before); return; }
       watch(started.jobId);
     } catch (e) {
-      setDeployErr(e instanceof Error ? e.message : 'Failed to start deploy');
+      setDeployErr(e instanceof Error ? e.message : 'The publication could not start.');
       setJob(before);
     }
   }
@@ -434,7 +466,7 @@ export default function PublishMenu({
       >
         <span
           className="pmenu__dot"
-          style={{ background: hasUnsaved || pending ? '#f6c177' : '#4ade80' }}
+          style={{ background: visibility?.problem ? '#f87171' : hasUnsaved || pending || alsoWaits ? '#f6c177' : '#4ade80' }}
         />
         Publish
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
@@ -463,7 +495,7 @@ export default function PublishMenu({
                 <p className="pmenu__hint">Your edits are kept while you work. Save to make them part of the page.</p>
                 <div className="pmenu__actions">
                   <button type="button" className="pmenu__btn pmenu__btn--primary" disabled={saving} onClick={() => void onSave()}>
-                    {saving ? 'Saving…' : 'Save'}
+                    {saving ? 'Saving…' : saveText}
                   </button>
                   {onReviewChanges && (
                     <button type="button" className="pmenu__btn pmenu__btn--ghost" onClick={() => { setOpen(false); onReviewChanges(); }}>
@@ -502,11 +534,11 @@ export default function PublishMenu({
             )}
           </div>
 
-          {/* ── Status ─────────────────────────────────────────────── */}
+          {/* ── Visibility ─────────────────────────────────────────────── */}
           <div className="pmenu__section">
-            <div className="pmenu__label">Status</div>
+            <div className="pmenu__label">Visibility</div>
             <select
-              aria-label="Publishing status"
+              aria-label="Visibility"
               aria-describedby={statusHintId}
               className="pmenu__select"
               value={pubStatus}
@@ -518,35 +550,36 @@ export default function PublishMenu({
               ))}
             </select>
             {problem && <p role="alert" className="pmenu__hint pmenu__hint--error">{problem}</p>}
+            {visibility && !hasUnsaved && <p className="pmenu__hint pmenu__now" data-visibility-now>{visibilityMessage(visibility, { time: visibleTime })}</p>}
             <p id={statusHintId} className="pmenu__hint">
-              {statusOptions.find((option) => option.value === pubStatus)?.description ?? 'Only published and unlisted content is included in deploys.'}
+              {statusOptions.find((option) => option.value === pubStatus)?.description ?? 'Drafts are left out when the site is published.'}
             </p>
 
             {onSchedule && pubStatus !== 'published' && (
-              <ScheduleField label="Publish automatically" value={scheduledPublishAt} disabled={saving} verb="Publishes, and the site is deployed,"
-                note="Only saved content is published, so save your changes first." onChange={(iso) => onSchedule('publish_at', iso)} />
+              <ScheduleField label="Show automatically" value={scheduledPublishAt} disabled={saving} verb="Becomes visible, and the site is published,"
+                note="Only saved content is shown, so save your changes first." onChange={(iso) => onSchedule('publish_at', iso)} />
             )}
             {onSchedule && pubStatus === 'published' && (
-              <ScheduleField label="Unpublish automatically" value={scheduledUnpublishAt} disabled={saving} verb="Goes back to draft, and the site is deployed,"
+              <ScheduleField label="Hide automatically" value={scheduledUnpublishAt} disabled={saving} verb="Becomes a draft again, and the site is published,"
                 onChange={(iso) => onSchedule('unpublish_at', iso)} />
             )}
           </div>
 
-          {/* ── Deploy ─────────────────────────────────────────────── */}
+          {/* ── The site ─────────────────────────────────────────────── */}
           <div className="pmenu__section">
             <div className="pmenu__label">Live site</div>
             <p className="pmenu__hint" style={{ marginTop: 0 }}>
               {changes?.never_deployed
-                ? 'Never deployed.'
+                ? 'Never published.'
                 : changes?.last_deployed_at
-                  ? `Last deployed ${rel(changes.last_deployed_at)}.`
+                  ? `Last published ${rel(changes.last_deployed_at)}.`
                   : lastDeployedAt
-                    ? `Last deployed ${rel(lastDeployedAt)}.`
+                    ? `Last published ${rel(lastDeployedAt)}.`
                     : ''}
             </p>
             {publishingSetup?.publication?.production && (
               <p className="pmenu__hint pmenu__hint--warn">
-                Deploying publishes to your live website: {publishingSetup.publication.live_domains.join(', ')}.
+                Publishing changes your live website: {publishingSetup.publication.live_domains.join(', ')}.
               </p>
             )}
 
@@ -586,14 +619,14 @@ export default function PublishMenu({
             )}
             {hasUnsaved && (
               <p className="pmenu__hint pmenu__hint--warn">
-                Unsaved changes are not included in a deploy. Save them first.
+                Unsaved changes are not published with the site. Save them first.
               </p>
             )}
 
             {!busy && previewUrl && (!liveUrl || pending) && (pubStatus === 'published' || pubStatus === 'unlisted') && (
               <p className="pmenu__hint">
-                {neverDeployed ? 'No live URL yet — deploy the saved page first. Preview is available above.'
-                  : pending ? 'Your latest saved changes to this page are not on the live site yet. Deploy to publish them; Preview shows them now.'
+                {neverDeployed ? 'No live URL yet: publish the site first. Preview is available above.'
+                  : pending ? 'Your latest saved changes to this page are not on the live site yet. Visitors see them when the site is published; Preview shows them now.'
                   : 'No live link is available for this page yet. Preview is available above.'}
               </p>
             )}
@@ -605,17 +638,17 @@ export default function PublishMenu({
                     href={liveUrl}
                     target="_blank"
                     rel="noreferrer"
-                    title="The currently deployed version of this page"
+                    title="The page as visitors see it now"
                   >
                     Live URL ↗
                   </a>
                 </div>
               ) : (
-                <p className="pmenu__hint">No live URL — the page isn't published.</p>
+                <p className="pmenu__hint">No live URL: visitors do not see this page.</p>
               )
             )}
             {plan && (plan.blockers.length > 0 || plan.notes.length > 0 || plan.estimate) && (
-              <div className="pmenu__plan" aria-label="Before you deploy">
+              <div className="pmenu__plan" aria-label="Before you publish">
                 {plan.blockers.map(item => <p key={item.code} className="pmenu__hint pmenu__hint--error">{item.message}</p>)}
                 {plan.notes.map(item => { const note = customerPlanNote(item); return (
                   <p key={item.code} className="pmenu__hint">{note.text}{note.technical && <span className="pmenu__technical">Technical details: {note.technical}</span>}</p>
@@ -663,14 +696,14 @@ export default function PublishMenu({
             {!changesLoading && changes && changes.total > 0 && (
               <details className="pmenu__change-details">
                 <summary>
-                  {changes.never_deployed ? 'Content for first deploy' : 'Changes since last deploy'} ({changes.total})
+                  {changes.never_deployed ? 'Content for the first publication' : 'Changes since the last publication'} ({changes.total})
                 </summary>
                 <div className="pmenu__change-list">
                   <p className="pmenu__hint">
                     {changes.impact?.comparison === 'verified_snapshot' ? 'What changed since the last publication. Drafts and edits that were undone are left out.' : changes.never_deployed
-                      ? 'Saved content before the first deploy.'
-                      : 'Saved content changed since the last deploy.'}
-                    {' '}Each item appears once, even after multiple edits. Deploy rebuilds the whole site.
+                      ? 'Saved content before the first publication.'
+                      : 'Saved content changed since the last publication.'}
+                    {' '}Each item appears once, even after multiple edits. The whole site is published.
                   </p>
                   <ul className="pmenu__changes">
                     {changes.changes.map((c) => (
@@ -678,11 +711,11 @@ export default function PublishMenu({
                         <span className="pmenu__kind">{KIND_LABEL[c.kind] ?? c.kind}</span>
                         <span className="pmenu__title">{c.title}</span>
                         <span className={c.will_deploy ? 'pmenu__included' : 'pmenu__skip'}>
-                          {c.action === 'removed' ? 'Removed from next deploy' : c.will_deploy ? 'Included in deploy' : `Not included: ${c.status ?? 'draft'}`}
+                          {c.already_live ? c.action === 'removed' ? 'Already hidden. Other pages and search are updated' : 'Visible now. Other pages and search are updated' : c.action === 'removed' ? 'Leaves the site when it is published' : c.will_deploy ? 'Shows when the site is published' : `Left out: ${statusLabel(c.status ?? 'draft').toLowerCase()}`}
                         </span>
                         {c.kind === 'configuration' && c.action === 'changed' && (
                           <span className="pmenu__detail">
-                            {c.details_unavailable ? 'Changed since the last deploy; the earlier deploy did not record which settings.'
+                            {c.details_unavailable ? 'Changed since the last publication, which did not record which settings.'
                               : (c.details ?? []).slice(0, 5).map(detail => detail.before !== undefined ? `${detail.path}: ${detail.before ?? '—'} → ${detail.after ?? '—'}` : detail.path).join(' · ')}
                             {(c.changed_by ?? []).slice(0, 3).map(source => (
                               <span key={`${source.source}:${source.at}:${source.summary}`} className="pmenu__by">{source.at ? `${rel(source.at)}: ` : ''}{source.summary}</span>
@@ -768,6 +801,7 @@ export default function PublishMenu({
         .pmenu__skip { color: #f6c177; }
         .pmenu__plan { margin-top: 8px; }
         .pmenu__summary { margin: 0; color: #e4e4e7; }
+        .pmenu__now { color: #e4e4e7; }
         .pmenu__tech { margin-top: 4px; overflow-wrap: anywhere; }
         .pmenu__tech summary { cursor: pointer; font-size: 0.8rem; }
         .pmenu__tech p { margin: 0.3rem 0 0; font-size: 0.8rem; }

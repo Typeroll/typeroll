@@ -16,6 +16,8 @@ import { domainState, DOMAIN_STATE_LABEL } from '../../../../lib/site-public-url
 import { canUseAiChat } from '../../../../lib/ai/organization-ai';
 import { canUseSiteAi } from '../../../../lib/site-authority';
 import { publicationTargets } from '../../../../lib/publishing/publication-targets';
+import { pageVisibilities } from '../../../../lib/page-visibility';
+import { visibilityLabel } from '../../../../lib/visibility';
 import { pageAddress } from '../../../../lib/page-fields';
 import { openNotebookQuestions } from '../../../../lib/notebook-open-questions';
 import '../../../../components/SiteRecords.css';
@@ -39,24 +41,27 @@ const partials = await vstore.partials(orgId, siteId, versionId);
 const versionDoc = await store.getDoc<SiteVersion>(paths.version(orgId, siteId, versionId));
 const lastDeployedAt = versionDoc?.last_deployed_at ?? null;
 
-// Count things that would be in the next deploy but were edited since the
-// last deploy. This is the user's "what's not live yet?" answer.
+// Count what visitors see only after the next publication. A changed record in
+// a list that updates at once is visible already, so it is named apart.
 function isPending(updatedAt: string | undefined, eligible: boolean): boolean {
   if (!eligible) return false;
   if (!lastDeployedAt) return true;
   if (!updatedAt) return false;
   return updatedAt > (versionDoc?.last_deployed_content_at ?? lastDeployedAt);
 }
-const pendingPages = pages.filter((p) =>
-  isPending(p.date_updated, p.status === 'published' || p.status === 'unlisted'),
-).length;
+const visibilities = await pageVisibilities({ orgId, siteId, versionId }, pages);
+const stateOf = (page: { id: string }) => visibilities?.get(page.id)?.state;
+const pendingPages = pages.filter(p => visibilities ? ['waiting', 'leaving'].includes(stateOf(p)!) : isPending(p.date_updated, p.status === 'published' || p.status === 'unlisted')).length;
+/** Changed since the last publication, and visible to visitors already. */
+const visibleNow = pages.filter(p => { const seen = visibilities?.get(p.id); return seen?.state === 'visible' && seen.live_on_save && seen.waits_for_publication.length > 0; }).length;
 const pendingPartials = partials.filter((p) =>
   isPending(p.date_updated, p.status === 'published'),
 ).length;
 const totalPending = pendingPages + pendingPartials;
 
 const counts = {
-  published: pages.filter((p) => p.status === 'published').length,
+  visible: pages.filter((p) => p.status === 'published' && (!visibilities || stateOf(p) === 'visible')).length,
+  other: visibilities ? pages.filter((p) => p.status === 'published' && stateOf(p) !== 'visible').length : 0,
   draft: pages.filter((p) => p.status === 'draft').length,
   unlisted: pages.filter((p) => p.status === 'unlisted').length,
   review: pages.filter((p) => p.status === 'review').length,
@@ -96,7 +101,7 @@ const startView = handover && !design ? {
             {liveBaseFor(site, versionDoc) ? (
               <a data-live-site-link href={liveBaseFor(site, versionDoc)!} target="_blank" rel="noopener">{hostInfo.host}</a>
             ) : (
-              <span>{hostInfo.host} — {versionDoc?.distributing_deploy_id ? 'Distributing… The link will appear automatically when ready.' : 'Not deployed yet'}</span>
+              <span>{hostInfo.host} — {versionDoc?.distributing_deploy_id ? 'Distributing… The link will appear automatically when ready.' : 'Not published yet'}</span>
             )}
             {hostInfo.isFallback && (
               <span class="text-sm" style="margin-left: 0.5em;">— preview URL; set your real domain in Settings</span>
@@ -191,6 +196,7 @@ const startView = handover && !design ? {
     pendingPages={pendingPages}
     pendingPartials={pendingPartials}
     totalPending={totalPending}
+    visibleNow={visibleNow}
     lastDeployedAt={lastDeployedAt}
     distributing={Boolean(versionDoc?.distributing_deploy_id)}
   />
@@ -198,9 +204,13 @@ const startView = handover && !design ? {
   <p class="muted text-sm" style="margin-bottom: 0.75rem;">Pages in this version</p>
   <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 1rem; margin-bottom: 2rem;">
     <div class="card">
-      <div class="muted text-sm">Published</div>
-      <div style="font-size: 2rem; font-weight: 600;">{counts.published}</div>
+      <div class="muted text-sm">Visible</div>
+      <div style="font-size: 2rem; font-weight: 600;">{counts.visible}</div>
     </div>
+    {counts.other > 0 && <div class="card">
+      <div class="muted text-sm">Not shown yet</div>
+      <div style="font-size: 2rem; font-weight: 600;">{counts.other}</div>
+    </div>}
     <div class="card">
       <div class="muted text-sm">Drafts</div>
       <div style="font-size: 2rem; font-weight: 600;">{counts.draft}</div>
@@ -227,7 +237,7 @@ const startView = handover && !design ? {
         {recentPages.map(({ page, address }) => (
           <li style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 0.75rem; padding: 0.5rem 0; border-top: 1px solid var(--color-border);">
             <a href={`/app/sites/${siteId}/pages/${page.id}`}>{page.title}</a>
-            <span class="muted text-sm" data-page-address style="overflow-wrap: anywhere;">{address ?? 'No address'} &middot; {page.status}</span>
+            <span class="muted text-sm" data-page-address style="overflow-wrap: anywhere;">{address ?? 'No address'} &middot; {visibilityLabel(visibilities?.get(page.id) ?? null, page.status).label}</span>
           </li>
         ))}
       </ul>
@@ -237,7 +247,7 @@ const startView = handover && !design ? {
   <SiteReadiness client:load siteId={siteId} />
 
   <div class="card" style="margin-top: 1.5rem;">
-    <h2 style="font-size: 1.125rem; margin-bottom: 1rem;">Recent deploys</h2>
+    <h2 style="font-size: 1.125rem; margin-bottom: 1rem;">Recent publications</h2>
     <DeployHistory client:load siteId={siteId} />
   </div>
 

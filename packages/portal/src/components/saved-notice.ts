@@ -2,6 +2,8 @@
 // the choice to publish now. Editors call announceSaved; SavedNotice (in
 // AppLayout) shows it.
 
+import { visibilityMessage, visibleTime, waitingPlaces, type Visibility } from '../lib/visibility';
+
 export const SAVED_EVENT = 'typeroll:content-saved';
 export const PUBLISHED_EVENT = 'typeroll:site-published';
 
@@ -11,8 +13,9 @@ export interface SavedDetail {
   status?: string;
   /** The status before a status change. */
   was?: string;
-  /** A record, when it may be in lists that update without a publication. */
-  record?: { content_type?: string; own_page?: boolean };
+  /** The page or record that was saved, and what visitors see of it: the save's own answer. */
+  page_id?: string;
+  visibility?: Visibility;
   /** Part of what was saved is on the live site already (live fields). */
   partlyLive?: boolean;
   /** Settings: not every setting changes what visitors see. */
@@ -23,8 +26,6 @@ export interface SavedDetail {
 
 export interface SavedContext {
   canPublish: boolean;
-  /** Content types whose records are in lists that update without a publication. */
-  liveTypes?: string[];
   /** The name of the version being edited, when it is not the main one. */
   version?: string;
 }
@@ -56,22 +57,21 @@ export function takeSavedFromPreviousPage(): SavedDetail | null {
 }
 
 export function savedMessage(detail: SavedDetail, context: SavedContext): SavedMessage {
+  const by = context.canPublish ? '' : ' Someone who may publish this site can do that.';
+  // The save said what visitors see. Only what still waits for the site is a reason to publish.
+  if (detail.visibility && detail.visibility.state !== 'unknown') {
+    const seen = detail.visibility, waits = seen.settled && !seen.site.publishing_now && (seen.state === 'waiting' || seen.state === 'leaving' && seen.waits_for_publication.length > 0 || waitingPlaces(seen).length > 0);
+    return { text: `${visibilityMessage(seen, { time: visibleTime, brief: true })}${waits ? by : ''}`, publish: waits && context.canPublish };
+  }
   const visible = ships(detail.status);
   const removed = detail.action === 'deleted' || (!visible && detail.was !== undefined && ships(detail.was));
-  const live = Boolean(!context.version && detail.record && detail.record.own_page === false && detail.record.content_type && context.liveTypes?.includes(detail.record.content_type));
-  if (!visible && !removed) {
-    return { text: `Saved${detail.status === 'draft' ? ' as a draft' : ''}. Visitors don’t see it, and publishing doesn’t include it until its status is Published.`, publish: false };
-  }
+  if (!visible && !removed) return { text: `Saved${detail.status === 'draft' ? ' as a draft' : ''}. Visitors do not see it.`, publish: false };
   const where = context.version ? `at the address of the version “${context.version}” ` : '';
-  const next = context.canPublish ? 'the next publication' : 'the next publication, by someone who may publish this site';
-  const text = removed
-    ? live ? `${detail.action === 'deleted' ? 'Deleted' : 'Saved'}. Lists that update without publishing leave it out within about a minute. Other places change after ${next}.`
-      : `${detail.action === 'deleted' ? 'Deleted' : 'Saved'}. Visitors can see it ${where}until ${next}.`
-    : live ? `Saved. Lists that update without publishing show it within about a minute. Other places show it after ${next}.`
-      : detail.partlyLive ? `Saved. Live fields show within a minute. Everything else shows ${where}after ${next}.`
-        : detail.settings ? `Saved. Changes to the website show ${where}after ${next}.`
-          : `Saved. Visitors see it ${where}after ${next}.`;
-  return { text, publish: context.canPublish };
+  const text = removed ? `${detail.action === 'deleted' ? 'Deleted' : 'Saved'}. Visitors can see it ${where}until the site is published.`
+    : detail.partlyLive ? `Saved. Live fields show within a minute. Everything else shows ${where}when the site is published.`
+      : detail.settings ? `Saved. Changes to the website show ${where}when the site is published.`
+        : `Saved. Visitors see it ${where}when the site is published.`;
+  return { text: `${text}${by}`, publish: context.canPublish };
 }
 
 /** Whether the notice appears: an autosave does not bring back a notice the person has closed. */

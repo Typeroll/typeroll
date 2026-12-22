@@ -37,7 +37,7 @@ const change = (id: string, will_deploy = true) => ({ kind: 'page', id, title: i
 it('offers to deploy the pending changes after an earlier successful deploy', async () => {
   stubApi({ latest: succeeded, changes: { total: 4, never_deployed: false, last_deployed_at: '2026-12-06T10:00:00Z', changes: [change('a'), change('b'), change('c'), change('d', false)] } });
   const container = await mount(menu()); await openMenu(container);
-  expect(deployButton(container).textContent).toBe('Deploy 3 changes');
+  expect(deployButton(container).textContent).toBe('Publish 3 changes');
   expect(deployButton(container).disabled).toBe(false);
 });
 
@@ -45,20 +45,20 @@ it('keeps a redeploy possible after an earlier deploy when nothing is known to b
   // The change list can miss settings, media or a new Core release: only a deploy watched here is known to be complete.
   stubApi({ latest: succeeded });
   const container = await mount(menu()); await openMenu(container);
-  expect(deployButton(container).textContent).toBe('Redeploy site');
+  expect(deployButton(container).textContent).toBe('Publish again');
   expect(deployButton(container).disabled).toBe(false);
 });
 
 it('labels the deploy button from the job and the pending changes', () => {
   const changes = (total: number, never_deployed = false) => ({ total, never_deployed, last_deployed_at: null, changes: Array.from({ length: total }, (_, index) => change(`p${index}`)) });
-  expect(deployButtonState({ job: null, changes: changes(0, true), ranHere: false }).label).toBe('Deploy site');
-  expect(deployButtonState({ job: null, changes: changes(1), ranHere: false }).label).toBe('Deploy 1 change');
-  expect(deployButtonState({ job: null, changes: changes(0), ranHere: false })).toEqual({ label: 'Redeploy site', done: false });
-  expect(deployButtonState({ job: { status: 'failed' }, changes: changes(0), ranHere: false }).label).toBe('Retry deploy');
-  expect(deployButtonState({ job: { status: 'failed' }, changes: changes(2), ranHere: false }).label).toBe('Deploy 2 changes');
+  expect(deployButtonState({ job: null, changes: changes(0, true), ranHere: false }).label).toBe('Publish the site');
+  expect(deployButtonState({ job: null, changes: changes(1), ranHere: false }).label).toBe('Publish 1 change');
+  expect(deployButtonState({ job: null, changes: changes(0), ranHere: false })).toEqual({ label: 'Publish again', done: false });
+  expect(deployButtonState({ job: { status: 'failed' }, changes: changes(0), ranHere: false }).label).toBe('Publish again');
+  expect(deployButtonState({ job: { status: 'failed' }, changes: changes(2), ranHere: false }).label).toBe('Publish 2 changes');
   // The change list predates a deploy that just finished in this menu.
-  expect(deployButtonState({ job: { status: 'succeeded' }, changes: changes(2), ranHere: true })).toEqual({ label: 'Deployed ✓', done: true });
-  expect(deployButtonState({ job: { status: 'succeeded' }, changes: changes(0), ranHere: false })).toEqual({ label: 'Redeploy site', done: false });
+  expect(deployButtonState({ job: { status: 'succeeded' }, changes: changes(2), ranHere: true })).toEqual({ label: 'Published ✓', done: true });
+  expect(deployButtonState({ job: { status: 'succeeded' }, changes: changes(0), ranHere: false })).toEqual({ label: 'Publish again', done: false });
   expect(deployButtonState({ job: { status: 'succeeded', pages_cache_retention: [{}] }, changes: changes(0), ranHere: true }).done).toBe(false);
   expect(deployButtonState({ job: { status: 'running', phase: `waiting for Cloudflare Pages to validate ${assigned}` }, changes: null, ranHere: true }).label).toBe('Activating your address…');
 });
@@ -67,7 +67,7 @@ it('says a deployed page has unpublished changes instead of claiming there is no
   stubApi({ changes: { total: 1, never_deployed: false, last_deployed_at: '2026-12-06T10:00:00Z', changes: [change('page')] } });
   const container = await mount(menu({ previewUrl: '/preview', liveUrl: null, lastDeployedAt: '2026-12-06T10:00:00Z', docUpdatedAt: '2026-12-06T10:05:00Z' }));
   await openMenu(container);
-  expect(container.textContent).toContain('Last deployed');
+  expect(container.textContent).toContain('Last published');
   expect(container.textContent).not.toContain('No live URL yet');
   expect(container.textContent).toContain('Your latest saved changes to this page are not on the live site yet.');
 });
@@ -98,7 +98,7 @@ it('lists validation problems in the Publish menu with links to the pages', asyn
   expect(alert.textContent).toContain('A link points to /kontakt/, but no published page has that address.');
   expect([...alert.querySelectorAll('a')].map(link => [link.textContent, link.getAttribute('href')])).toEqual([['/', '/app/sites/site/pages/home'], ['/about/', '/app/sites/site/pages/about']]);
   expect(alert.querySelector('details')?.open).toBe(false);
-  expect(deployButton(container).textContent).toBe('Retry deploy');
+  expect(deployButton(container).textContent).toBe('Publish again');
 });
 
 it('puts the Overview error under the deploy controls, with links to the pages', async () => {

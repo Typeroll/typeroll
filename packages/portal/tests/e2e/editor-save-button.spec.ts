@@ -21,7 +21,7 @@ test('the block editor saves from its top bar and with ⌘S', async ({ page }, i
     await page.setViewportSize({ width: 1440, height: 900 });
     await gotoReady(page, `/app/sites/default/pages/${id}`);
     const saved = page.getByRole('button', { name: 'Saved', exact: true });
-    const save = page.getByRole('button', { name: 'Save changes', exact: true });
+    const save = page.getByRole('button', { name: 'Save draft', exact: true });
     const status = page.locator('.block-editor__status');
     await expect(saved).toBeDisabled();
 
@@ -40,7 +40,7 @@ test('the block editor saves from its top bar and with ⌘S', async ({ page }, i
     await page.screenshot({ path: info.outputPath('save-unsaved.png') });
     await save.click();
     await expect(saved).toBeDisabled();
-    await expect(status).toContainText('Saved · draft');
+    await expect(status).toContainText('Draft. Visitors do not see it');
     await expect.poll(async () => (await e2eStore.read(pageFile)).blocks[0].data.text).toBe('Saved from the top bar');
     expect(await workingCopy(page, id)).toBeNull();
 
@@ -77,14 +77,14 @@ test('an undo back to the saved page leaves nothing to save', async ({ page }) =
     await page.keyboard.press('ControlOrMeta+z');
     await expect(page.locator('.block-editor__tree-row')).toHaveCount(1);
     await expect(status).not.toContainText('Unsaved changes');
-    await expect(status).toContainText('Saved · draft');
+    await expect(status).toContainText('Draft. Visitors do not see it');
     await expect(page.getByRole('button', { name: 'Saved', exact: true })).toBeDisabled();
     expect(await workingCopy(page, id)).toBeNull();
 
     // Still saved after a reload: no draft to recover.
     await reloadReady(page);
     await expect(page.getByRole('button', { name: 'Continue autosaved draft', exact: true })).toHaveCount(0);
-    await expect(page.locator('.block-editor__status')).toContainText('Saved · draft');
+    await expect(page.locator('.block-editor__status')).toContainText('Draft. Visitors do not see it');
   } finally {
     await page.request.delete(`/api/sites/default/working-copy/page/${id}`, { headers: { Origin: PORTAL_ORIGIN } });
     await e2eStore.deleteTree(pageFile);
@@ -99,7 +99,7 @@ test('the HTML page editor saves from its top bar and with ⌘S', async ({ page 
     await page.setViewportSize({ width: 1280, height: 900 });
     await gotoReady(page, `/app/sites/default/pages/${id}`);
     const saved = page.getByRole('button', { name: 'Saved', exact: true });
-    const save = page.getByRole('button', { name: 'Save changes', exact: true });
+    const save = page.getByRole('button', { name: 'Save draft', exact: true });
     await expect(saved).toBeDisabled();
     const title = page.getByLabel('Page title', { exact: true }).first();
     await title.fill('HTML save renamed');

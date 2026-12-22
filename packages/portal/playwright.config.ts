@@ -34,6 +34,8 @@ export const LOCAL_WORKER_VARS: Record<string, string> = {
   // spec reaches Anthropic, and there is no server-wide AI key.
   INTEGRATIONS_SECRET_KEY: 'e2e-only-integrations-secret-key-at-least-32-characters',
   ANTHROPIC_BASE_URL: 'http://127.0.0.1:4329',
+  // Object storage: record-visibility.spec.ts serves it on this port; elsewhere it is down.
+  R2_LOCAL_ENDPOINT: 'http://127.0.0.1:4330',
   FORMS_HMAC_SECRET: 'e2e-only-form-signing-secret-32-characters-minimum',
   MCP_OAUTH_SIGNING_KEY: 'e2e-only-mcp-signing-secret-at-least-32-characters',
   PREVIEW_HMAC_SECRET: 'e2e-only-preview-signing-secret-32-characters-minimum',

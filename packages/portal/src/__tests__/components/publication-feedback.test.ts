@@ -69,7 +69,7 @@ it('keeps the completed cache warning open in the Publish menu after navigation'
   expect(warning?.textContent).toContain('immediate removal is not confirmed');
   expect(container.textContent).toContain('Published with a cache warning');
   // A redeploy stays possible: it is how a cache problem is fixed.
-  expect(container.textContent).toContain('Redeploy site');
+  expect(container.textContent).toContain('Publish again');
 });
 
 it('labels a completed publication with retained URLs as a warning in deployment history', async () => {
@@ -86,8 +86,8 @@ it('labels removed content and does not present a net comparison as partial exec
     : { active_job: null, ready: true })));
   const container = await mount(createElement(PublishMenu, { siteId: 'synthetic', pubStatus: 'published', statusOptions: PAGE_STATUS_OPTIONS, hasUnsaved: false, onSave: vi.fn(), onDiscard: vi.fn(), onStatusChange: vi.fn() }));
   await act(async () => (container.querySelector('.pmenu__trigger') as HTMLButtonElement).click());
-  expect(container.textContent).toContain('Removed from next deploy');
-  expect(container.textContent).toContain('Unchanged pages may be reused; every deployment publishes a complete site.');
+  expect(container.textContent).toContain('Leaves the site when it is published');
+  expect(container.textContent).toContain('Unchanged pages may be reused; every publication is a complete site.');
   expect(container.textContent).toContain('Drafts and edits that were undone are left out.');
   expect(container.querySelector('.pmenu__summary')?.textContent).toBe('Since the last publication: 1 page removed.');
   expect(container.querySelector('details')?.open).toBe(false);
@@ -125,7 +125,7 @@ it('shows what blocks the deploy, how long it takes and which settings changed b
   expect(container.textContent).toContain('Usually takes about 6 min; this one takes longer.');
   expect(container.textContent).toContain('[extension:se.example.engine].version: 0.2.11 → 0.2.12');
   expect(container.textContent).toContain('was published by its developer and is used automatically');
-  expect(container.textContent).toContain('the earlier deploy did not record which settings');
+  expect(container.textContent).toContain('the last publication, which did not record which settings');
 });
 
 it('shows a compression rule that changed before go-live in deployment history', async () => {

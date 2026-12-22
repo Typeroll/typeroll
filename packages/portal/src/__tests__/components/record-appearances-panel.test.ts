@@ -37,7 +37,7 @@ describe('where a record is shown', () => {
   it('has an honest empty state, also when pages were left out', () => {
     expect(appearancesSummary(result(), 'match')).toBe('No list on a page shows this match. Add a list of its content type to a page to show it.');
     expect(appearancesSummary(result({ complete: false, pages_checked: 300, pages_total: 4200 }), 'match')).toContain('Only 300 pages of 4,200 were checked, so there may be more.');
-    expect(appearancesSummary(result({ status: 'draft', places: [place()] }), 'match')).toContain('is not published');
+    expect(appearancesSummary(result({ status: 'draft', places: [place()] }), 'match')).toContain('Visitors do not see this match.');
     expect(appearancesSummary(result({ places: [place({ state: 'outside_limit' })] }), 'match')).toContain('none of them shows it now');
   });
 
@@ -45,7 +45,7 @@ describe('where a record is shown', () => {
     expect(placeNote(place({ state: 'outside_limit' }), 'match')).toContain('only the first ones');
     expect(placeNote(place({ state: 'other_dates' }), 'match')).toContain('not among them now');
     expect(placeNote(place({ state: 'missing_image' }), 'match')).toContain('has none');
-    expect(placeNote(place({ pages: [target('fixtures', 'draft')] }), 'match')).toContain('This page is not published.');
+    expect(placeNote(place({ pages: [target('fixtures', 'draft')] }), 'match')).toContain('Visitors do not see this page.');
   });
 
   it('offers another try when the lookup fails', async () => {

@@ -13,7 +13,7 @@ for (const width of [390, 1440]) test(`a required field stops publishing and a r
   const publishMenu = page.locator('.pmenu__trigger');
   const panel = async (name: string) => { if (width < 800) await page.getByRole('navigation', { name: 'Editor panels' }).getByRole('button', { name, exact: true }).click(); };
   const category = page.getByLabel('Category', { exact: true });
-  const status = page.getByRole('combobox', { name: 'Publishing status' });
+  const status = page.getByRole('combobox', { name: 'Visibility' });
   try {
     await page.setViewportSize({ width, height: 900 });
     await gotoReady(page, `/app/sites/default/pages/${id}`);
@@ -54,7 +54,7 @@ for (const width of [390, 1440]) test(`a required field stops publishing and a r
     await panel('Details');
     await category.selectOption('');
     await publishMenu.click();
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.locator('.pmenu__panel').getByRole('button', { name: /^Save/ }).click();
     await expect.poll(async () => (await e2eStore.read(file)).fields.category ?? null).toBeNull();
   } finally {
     await e2eStore.deleteTree(file, typeFile);

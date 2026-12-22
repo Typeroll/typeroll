@@ -32,9 +32,9 @@ for (const mode of ['blocks', 'html'] as const) {
         await page.getByLabel('Sharing title', { exact: true }).scrollIntoViewIfNeeded();
         await page.screenshot({ path: testInfo.outputPath('sharing-fields.png') });
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-        await expect(page.getByText(/Unsaved changes/).first()).toBeVisible();
+        await expect(page.getByText(/Unsaved changes/).locator('visible=true').first()).toBeVisible();
         await page.getByRole('button', { name: 'Publish', exact: true }).click();
-        await page.getByRole('button', { name: 'Save', exact: true }).click();
+        await page.locator('.pmenu__panel').getByRole('button', { name: /^Save/ }).click();
         await expect(page.getByText('All changes saved', { exact: true })).toBeVisible();
         await reloadReady(page);
         await openSettings();
