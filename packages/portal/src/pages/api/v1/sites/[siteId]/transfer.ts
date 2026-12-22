@@ -2,7 +2,9 @@
 //      — what a transfer of this site to another Organization moves, keeps,
 //        revokes and asks to reconnect, what blocks it, and the digest to confirm
 // POST /api/v1/sites/{siteId}/transfer — { target_organization_id, submissions,
-//      confirm_digest, reason? }: propose the transfer. Nothing moves until an
+//      confirm_digest, reason?, move_domain?, accept?, hosting_group_id?, new_site_id? }: propose the
+//      transfer. `move_domain: true` takes the live domain along (lib/site-transfer/domain-move.ts).
+//      `accept: true` also accepts it, when the same person runs both Organizations. Otherwise nothing moves until an
 //      owner or administrator of the receiving Organization accepts it
 //      (POST /api/v1/organization/site-transfers/{id}/accept).
 //
@@ -25,7 +27,7 @@ export const GET: APIRoute = async ({ request, params, url }) => {
   const ctx = allowed.value;
   const outcome = await transferOutcome(() => readSiteTransferInventory({
     orgId: ctx.orgId, site: ctx.site,
-    query: { target_organization_id: url.searchParams.get('target_organization_id'), submissions: url.searchParams.get('submissions') ?? undefined },
+    query: { target_organization_id: url.searchParams.get('target_organization_id'), submissions: url.searchParams.get('submissions') ?? undefined, move_domain: url.searchParams.get('move_domain') ?? undefined },
     confirmPath: `/api/v1/sites/${ctx.siteId}/transfer`,
   }));
   const response = apiResponse(ctx, outcome.body, outcome.status);
@@ -42,7 +44,7 @@ export const POST: APIRoute = async ({ request, params }) => {
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== 'object' || Array.isArray(body)) return apiError('Invalid JSON body', 400, ctx, { code: 'invalid_body' });
   const outcome = await transferOutcome(() => createSiteTransfer({
-    orgId: ctx.orgId, site: ctx.site, body, actor: transferActor({ userId: ctx.personalUserId!, role: 'owner' }, 'api'),
+    orgId: ctx.orgId, site: ctx.site, body, actor: transferActor({ userId: ctx.personalUserId!, role: 'owner' }, 'api'), inviteActor: { kind: 'org_member', userId: ctx.personalUserId!, email: null, role: 'owner' },
   }));
   return apiResponse(ctx, outcome.body, outcome.status, body);
 };

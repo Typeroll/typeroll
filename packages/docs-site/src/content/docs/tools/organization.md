@@ -390,6 +390,7 @@ removed from the sender when.
 | List incoming and outgoing transfers     | `list_site_transfers`                | `GET /organization/site-transfers?direction=&status=`                    |
 | Read one, with requirements and history  | `get_site_transfer`                  | `GET /organization/site-transfers/{id}`                                  |
 | Accept (receiver)                        | `accept_site_transfer`               | `POST /organization/site-transfers/{id}/accept`                          |
+| Every step of a move with the domain     | `guide_site_transfer_domain`         | `GET`, `POST /organization/site-transfers/{id}/domain`                   |
 | Continue a move under way now (optional) | `continue_site_transfer`             | `POST /organization/site-transfers/{id}/continue`                        |
 | Decline (receiver)                       | `decline_site_transfer`              | `POST /organization/site-transfers/{id}/decline`                         |
 | Cancel (either side)                     | `cancel_site_transfer`               | `POST /organization/site-transfers/{id}/cancel`                          |
@@ -429,6 +430,19 @@ decision: `needs_operator` is true at once, `attention.decisions` lists each
 decision in full (`hook`, `code`, `message`, `installation_id`, `extension_id`,
 `details`), and Typeroll does not retry until the transfer is continued. The refusals are listed in
 [Transfer a site](../../guides/transfer-a-site/#answers).
+
+**With the domain.** A transfer proposed with `move_domain: true` moves the live
+domain to the receiver's Cloudflare account before the Site.
+`guide_site_transfer_domain` takes `transfer_id` and `action` (`check`,
+`create_zone`, `review_dns`, `apply_dns`, `approve`, `expect_activation`,
+`check_activation`, `rollback`, `retry`, `confirm_inventory`, `hand_over`), and as
+the action needs `hosting_group_id`, `domain_mode`, `plan_digest`, `acknowledge_manual_items`,
+`confirm_live_domains`, `accept_activation_gap`, `accept_validation_window`,
+`validation_timeout_minutes` and `confirm_digest`. Every answer names the one
+`next_action`, who decides it (`decided_by`) and whether the connected person may
+(`you_decide`). `approve`, `rollback` and `hand_over` need an owner of the sender
+and `confirm_live_domains: true`. See
+[Move a site with its domain](../../guides/move-a-site-with-its-domain/).
 
 **Cancel.** `cancel_site_transfer` ends a pending transfer. An executing one
 can be cancelled until access is revoked after the verification: it answers

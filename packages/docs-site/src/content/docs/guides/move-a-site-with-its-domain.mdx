@@ -1,0 +1,220 @@
+---
+title: Move a site with its domain
+description: Move a live site to another Organization and another Cloudflare account together with its domain. The domain moves first and the site last, with an approval before every step visitors can notice.
+---
+
+A [site transfer](../transfer-a-site/) moves a site to another Organization and
+leaves its domain behind. This guide is for a site that should take its live
+domain along, for example when an agency hands a published site to its client
+and the client has its own Cloudflare account.
+
+It is the same transfer, with one part before it: the domain and its hosting
+move first, and the site is handed over last. Until the new account is proven to
+serve the site, the old hosting serves every visitor. If you give the move up
+before that, the site is still whole in the sending Organization.
+
+## Who decides what
+
+| Step                                                       | Who                                       |
+| ---------------------------------------------------------- | ----------------------------------------- |
+| Propose the move, from its inventory                       | An owner of the sender                    |
+| Accept the same inventory and choose the Hosting Group     | An owner or administrator of the receiver |
+| Add the domain, review and copy the DNS records            | An owner or administrator of the receiver |
+| Approve the switch, roll back, hand over the site          | An owner of the sender                    |
+| Say that the domain or the nameservers have changed; check | Either side                               |
+| Start the domain move in Cloudflare; accept it there       | The sender starts, the receiver accepts   |
+
+If you own the sending Organization and are an owner or administrator of the
+receiving one, you can approve both sides at once when you propose the move.
+
+## Start in the portal
+
+1. Open **Site settings › Advanced** and select **Move the site together with
+   …**.
+2. Choose the receiving Organization and what happens to form submissions, then
+   select **Show what moves**.
+3. Read the list, tick that you approve it and select **Send to the receiver**,
+   or **Approve and start** when you run both Organizations.
+
+Every later step is on the move's own page under **Account › Site transfers**.
+Both Organizations open the same page. It says where the move stands, shows one
+next step and who decides it.
+
+## The steps
+
+1. **Copy the live site.** Typeroll copies the exact live output to a new project
+   in the receiver's Cloudflare account and checks it on a temporary address. No
+   build runs. The output of a build is kept for 7 days: if it is older, publish
+   once first. If the site has a media host of its own in the domain, its images
+   and files are copied too.
+2. **Prepare the domain.** Typeroll adds the domain to the receiver's account. It
+   is pending and answers nobody. You review the DNS records, Typeroll copies
+   them, and the page lists what is not copied, such as Email Routing, firewall
+   rules and some settings. Set those up in the new account. If the domain was in
+   the account already, the page says how many records it lacks. The move cannot
+   be approved while a reviewed record is missing there.
+3. **Approve the move.** The page lists what visitors may notice. You accept the
+   list and approve.
+4. **Move the domain.** See below.
+5. **Prove who serves it.** Typeroll checks the new zone, the custom domain, the
+   DNS record, the served publication and the redirects.
+6. **Hand over the site.** The site is backed up, copied, checked and then removed
+   from the sender, as in every transfer. The receiver now owns the site, already
+   on its domain.
+7. **Publish once.** Until the receiver publishes, the live pages are the ones the
+   sender published. When the receiver's own publication answers on the domain,
+   Typeroll removes the sender's project, repository and files. The sender's
+   backup is kept for 30 days.
+
+You can edit the site until it is handed over. Publishing waits from the start
+until then. What updates without publishing (snippets, live lists and app files
+such as calendars) keeps reaching visitors the whole time.
+
+### A subdomain needs less
+
+For a website such as `www.example.com` the zone does not have to move. Steps 2
+and 4 fall away: an owner of the sender approves the change of one DNS record,
+and Typeroll puts it back if the site is not served from the new account within
+15 minutes. The zone stays in the account where it is. If that is the sender's,
+the receiver's site uses external DNS afterwards.
+
+If the site has its own media host in the same domain, such as
+`media.example.com`, and nothing else uses the domain, Typeroll proposes to move
+the whole domain, so that address keeps working. The receiver can choose to move
+only the website. See [Images and files](#images-and-files).
+
+A domain without a subdomain (`example.com`) needs its zone in the same account
+as its Pages project. There the whole zone moves.
+
+## Images and files
+
+Cloudflare serves a media host such as `media.example.com` only from storage in
+the account that has the domain. What happens to it depends on where it is:
+
+| The site's images are on                       | What happens                                                                                                                                                                             |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| its own media host, in the domain that moves   | Everything is copied to the receiver's media storage before the approval and served from there after the switch. Addresses stay the same. The receiver connects its media storage first. |
+| its own media host, but only the website moves | The address stays with the sender and keeps answering. The receiver's next publication uses the receiver's own media host.                                                               |
+| the sender's shared media host                 | The same: nothing changes until the receiver publishes, and then the pages use the receiver's media host.                                                                                |
+
+**What is saved during the move.** From the start of the copy, every change to a
+snippet, a live list or an app file is written to the sender's storage first and
+then to the receiver's. Visitors read it from whichever serves them. If the
+second write fails, the person who saves is told, and Typeroll compares the two
+storages again before the approval, after the switch and before the hand-over.
+After the hand-over, the receiver's changes are written to the storage the live
+pages read, also before the receiver has published.
+
+**When the address stays with the sender**, the receiver's changes no longer
+reach it after the receiver's first publication. A calendar that people subscribe
+to there stops changing. Move the whole domain if you want to keep it.
+
+## Move the domain
+
+**Registered with Cloudflare Registrar:** Cloudflare offers this move only in its
+dashboard. The sender opens **Domain Registration → Manage domains**, selects the
+domain and starts the move under **Configuration**. The receiver accepts it under
+**Domain Registration → Manage domains** within 5 days. The domain must have been
+registered for more than 10 days, with a verified registrant email address and
+DNSSEC off.
+
+**Registered elsewhere:** change the nameservers at the registrar to the two the
+page shows.
+
+Then confirm on the page. Typeroll checks after 2, 10 and 30 minutes and then
+every hour for a day. If the new zone is not active by then, the old hosting
+still serves the site and the page says what is missing.
+
+## What visitors may notice
+
+- **The website itself.** Cloudflare confirms the domain for the new project only
+  when the new zone is active. The old project keeps the domain meanwhile, but
+  Cloudflare does not promise that it answers. Expect a possible short
+  interruption.
+- **Addresses that redirect, such as `www`.** They use the certificate of the
+  zone, and certificates do not move between accounts. Cloudflare issues a new one
+  15 minutes to 24 hours after the new zone is active. Until then browsers show a
+  certificate error there. To avoid it, order an advanced certificate for the
+  domain in the new account before you approve (**SSL/TLS → Edge Certificates**,
+  a paid Cloudflare feature). Typeroll then removes the warning, if the
+  receiver's Cloudflare connection may read certificates. Otherwise check in
+  Cloudflare that the certificate covers these addresses, and accept the warning.
+- **Images, live lists and files on the site's own media host.** They are in the
+  receiver's storage before the switch, but Cloudflare confirms the address there
+  only when the new zone is active. That usually takes minutes. If Cloudflare
+  refuses to connect the address to the storage while the zone is pending,
+  Typeroll does it right after, and the approval says so. To avoid the gap, let
+  the site use a shared media host in another domain and publish it before the
+  move.
+- **Other proxied addresses in the zone**, for example an app on
+  `app.example.com`, have the same certificate gap.
+
+Choose a quiet time, and do not start with a domain you cannot afford to have
+unavailable for a while.
+
+## Go back
+
+- **Before the new zone is active:** withdraw the approval, or cancel the
+  transfer. Nothing changed for visitors.
+- **One switched record:** roll back; Typeroll restores the record.
+- **After the nameservers changed at another registrar:** set them back, then roll
+  back. Cloudflare deletes the old zone 7 days after it moved away (Free plan).
+- **After a Cloudflare Registrar move:** treat it as final. Cloudflare locks the
+  domain for 30 days and does not say whether that also stops a move back.
+- **During the hand-over, before access is revoked:** stop it. The site returns to
+  the sender and the domain stays on the new hosting. You can hand over again, or
+  roll the domain back and cancel.
+
+## What stops a move
+
+| Code                               | What to do                                                                                                                                   |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `target_media_storage_required`    | The site has its own media host in the domain. The receiver connects its media storage in Publishing first.                                  |
+| `source_media_storage_unavailable` | The sender's media storage is not connected, so the files cannot be copied. Reconnect it in Publishing.                                      |
+| `media_account_mismatch`           | The receiver's media storage is in another Cloudflare account than the chosen Hosting Group. Choose the group in the same account.           |
+| `organization_media_host_in_zone`  | The sender's shared media host is in the domain and serves its other sites too. Set another shared media host and publish those sites first. |
+| `media_prefix_in_use`              | A site of the receiver uses the same media folder. Contact support.                                                                          |
+| `target_zone_records_missing`      | The new zone lacks a reviewed DNS record. Review the DNS records again and copy them.                                                        |
+| `dns_revision_conflict`            | DNS records changed after they were copied. Review them again.                                                                               |
+| `artifact_unavailable`             | Publish the site once, then start within 7 days.                                                                                             |
+| `target_connection_required`       | The receiver connects Cloudflare for the Hosting Group.                                                                                      |
+| `target_sites_domain_required`     | The receiver sets a sites domain for the Hosting Group.                                                                                      |
+| `zone_shared_with_other_sites`     | Another site or a sites domain uses the zone. Move or remove it first.                                                                       |
+| `domain_host_in_use`               | A site of the receiver already has this domain in its settings. Remove it there.                                                             |
+| `same_hosting_account`             | Both Organizations use the same Cloudflare account. Transfer the site without the domain and switch it afterwards.                           |
+| `source_zone_not_connected`        | Connect the Cloudflare account that holds the zone in the sending Organization.                                                              |
+| `dnssec_enabled`                   | Turn DNSSEC off and wait until the DS record has expired, at least a day.                                                                    |
+| `target_zone_limit`                | The receiver's Cloudflare account has too many domains waiting for activation. Activate or remove some, or add this domain yourself.         |
+
+The other codes are the same as for a
+[move between Hosting Groups](../move-a-site-to-another-hosting-account/#before-you-start).
+
+Cloudflare deletes a domain on the Free plan that has been pending for 28 days.
+The page shows the date.
+
+## Through the API or an agent
+
+| Step                                   | MCP tool                                       | REST                                                                            |
+| -------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------- |
+| Read the inventory with the domain     | `get_site_transfer_inventory` (`move_domain`)  | `GET /api/v1/sites/{siteId}/transfer?move_domain=true&…`                        |
+| Propose, or propose and accept         | `create_site_transfer` (`accept`)              | `POST /api/v1/sites/{siteId}/transfer`                                          |
+| Check a Hosting Group before accepting | `guide_site_transfer_domain`, `check`          | `GET /api/v1/organization/site-transfers/{id}/domain?hosting_group_id=…`        |
+| Accept                                 | `accept_site_transfer` with `hosting_group_id` | `POST /api/v1/organization/site-transfers/{id}/accept`                          |
+| Every step of the domain               | `guide_site_transfer_domain`                   | `POST /api/v1/organization/site-transfers/{id}/domain` with `{ "action": "…" }` |
+| Cancel                                 | `cancel_site_transfer`                         | `POST /api/v1/organization/site-transfers/{id}/cancel`                          |
+
+Every answer has `next_action`, `next_step`, `decided_by` and `you_decide`. An
+agent asks the person who decides before `approve`, `rollback` and `hand_over`,
+names the domain, and sends `confirm_live_domains: true` only after that. For
+`approve` it first shows every item in `activation_gap`.
+
+When `check.modes` allows both ways, `domain_mode` chooses one: `zone_moves` for
+the whole domain or `dns_switch` for one record. Send it to `check` and to the
+acceptance.
+
+If the people, keys, apps, shares or files of the site change after it was
+accepted, `hand_over` answers `site_transfer_inventory_changed`. The receiver
+reads `current_inventory` and confirms its digest with `confirm_inventory`.
+
+A move is started by the two Organizations. A platform administrator cannot
+start or accept one.

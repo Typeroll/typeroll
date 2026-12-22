@@ -31,7 +31,7 @@ const transfers = manager ? await listSiteTransfers(orgId) : [];
 const open = new Set(['pending', 'executing']);
 // Details (requirements, whether the site still matches) for the open ones.
 const details = new Map<string, Record<string, any>>();
-for (const transfer of transfers.filter(item => open.has(item.status))) {
+for (const transfer of transfers.filter(item => open.has(item.status) && !item.move_domain)) {
   details.set(transfer.id, await getSiteTransfer(transfer.id, orgId).catch(fallBack('transfers/getSiteTransfer', {})) as Record<string, any>);
 }
 const highlighted = Astro.url.searchParams.get('transfer');
@@ -96,8 +96,11 @@ const lists = (inventory: any) => [
             {' '}Proposed {date(transfer.created_at)}{transfer.status === 'pending' && <>, expires {date(transfer.expires_at)}</>}.
             {transfer.close_reason && <> Reason: {transfer.close_reason}</>}
           </p>
+          {transfer.move_domain && (
+            <p class="text-sm" style="margin: 0;"><a class="btn" href={`/app/settings/transfers/${encodeURIComponent(transfer.id)}`}>{transfer.status === 'pending' && incoming ? 'Review and accept' : 'Open the move'}</a></p>
+          )}
           {transfer.status === 'pending' && (
-            <details open={incoming}>
+            <details open={incoming && !transfer.move_domain}>
               <summary class="text-sm">What the transfer moves, keeps and revokes</summary>
               {lists(transfer.inventory).map(([heading, items]) => (
                 <div class="stack" style="margin-top: .5rem;">
@@ -133,7 +136,10 @@ const lists = (inventory: any) => [
               )}
             </div>
           )}
-          {execution && transfer.status === 'executing' && (
+          {execution && transfer.status === 'executing' && execution.step === 'move_domain' && !transfer.cancel_requested && (
+            <p class="text-sm" style="margin: 0;">The domain moves first. The site stays with the sender until it is handed over.</p>
+          )}
+          {execution && transfer.status === 'executing' && (execution.step !== 'move_domain' || transfer.cancel_requested) && (
             <p class="text-sm" style="margin: 0;">
               {transfer.cancel_requested
                 ? <>Cancelled by request: the receiver’s copy is being removed and the site unfrozen here.</>
@@ -189,12 +195,12 @@ const lists = (inventory: any) => [
             <p class="text-sm" style="margin: 0;"><a href={`/app/sites/${encodeURIComponent(transfer.target.site_id)}`}>Open the site</a></p>
           )}
           <div class="site-transfer__actions">
-            {transfer.status === 'pending' && incoming && <button type="button" class="btn" data-transfer-action="accept" disabled={Boolean(info.inventory_changed)}>Accept and move the site</button>}
+            {transfer.status === 'pending' && incoming && !transfer.move_domain && <button type="button" class="btn" data-transfer-action="accept" disabled={Boolean(info.inventory_changed)}>Accept and move the site</button>}
             {transfer.status === 'pending' && incoming && <button type="button" class="btn btn--secondary" data-transfer-action="decline">Decline</button>}
             {transfer.status === 'pending' && !incoming && <button type="button" class="btn btn--secondary" data-transfer-action="cancel">Cancel transfer</button>}
-            {transfer.status === 'executing' && <button type="button" class="btn" data-transfer-action="continue">{transfer.cancel_requested ? 'Continue cancelling now' : 'Continue now'}</button>}
-            {transfer.status === 'executing' && transfer.cancellable && <button type="button" class="btn btn--secondary" data-transfer-action="cancel">Cancel transfer</button>}
-            {transfer.status === 'completed' && !incoming && (transfer.cleanup?.served_hosts?.length ?? 0) > 0 && !transfer.cleanup!.serving_released && !transfer.cleanup!.domain_moved_confirmed && (
+            {transfer.status === 'executing' && execution?.step !== 'move_domain' && <button type="button" class="btn" data-transfer-action="continue">{transfer.cancel_requested ? 'Continue cancelling now' : 'Continue now'}</button>}
+            {transfer.status === 'executing' && transfer.cancellable && !transfer.move_domain && <button type="button" class="btn btn--secondary" data-transfer-action="cancel">Cancel transfer</button>}
+            {transfer.status === 'completed' && !incoming && !transfer.move_domain && (transfer.cleanup?.served_hosts?.length ?? 0) > 0 && !transfer.cleanup!.serving_released && !transfer.cleanup!.domain_moved_confirmed && (
               <button type="button" class="btn btn--secondary" data-transfer-action="confirm_domain_moved">The domain moved</button>
             )}
             {transfer.status === 'completed' && transfer.cleanup && transfer.cleanup.status !== 'clean' && (

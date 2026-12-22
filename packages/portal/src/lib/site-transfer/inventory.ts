@@ -22,7 +22,7 @@ import { connectionSummary, getConnection } from '../publishing/connections';
 import { generatedCloudflareNames } from '../publishing/cloudflare-account-claims';
 import { collectionHandling } from './registry';
 import { DOMAIN_CUTOVER_PENDING_MESSAGE, domainCutoverPending } from './cutover';
-import { hostingMigrationRefusal } from '../publishing/hosting-migration-guard';
+import { hostingMigrationRefusal, migrationBlocksTransfer } from '../publishing/hosting-migration-guard';
 import { recordObjects, sameLocation, type BucketLocation } from './media-sources';
 import { isTrustedAppDeveloper } from '../extensions/trusted-developers';
 import { siteTransferHookRequirement } from './hook-requirement';
@@ -60,6 +60,8 @@ export async function buildTransferInventory(input: {
   target: { id: string; name: string } | null;
   targetOrgId: string;
   submissions: SiteTransferSubmissions;
+  /** The domain moves with the site (domain-move.ts). */
+  moveDomain?: boolean;
   /** The transfer this inventory belongs to; an open transfer of another id blocks. */
   transferId?: string | null;
 }): Promise<{ inventory: SiteTransferInventory; facts: TransferInventoryFacts }> {
@@ -110,8 +112,13 @@ export async function buildTransferInventory(input: {
   if (siteTransferFrozen(site) && site.transfer?.id !== input.transferId) blockers.push({ code: 'transfer_in_progress', message: 'Another transfer of this site is executing.' });
   if (!siteTransferFrozen(site) && await domainCutoverPending(orgId, site.id)) blockers.push({ code: 'domain_cutover_pending', message: DOMAIN_CUTOVER_PENDING_MESSAGE });
   // The migration copies the site's live output to another hosting account and journals its domain; moving the site meanwhile would strand both.
-  const migrating = hostingMigrationRefusal(site, 'transfer');
+  // A transfer's own domain move is that transfer.
+  const migrating = site.hosting_migration?.id === input.transferId || (input.transferId && !migrationBlocksTransfer(site.hosting_migration, input.transferId)) ? null : hostingMigrationRefusal(site, 'transfer');
   if (migrating) blockers.push(migrating);
+  if (input.moveDomain) {
+    if (site.publishing_mode === 'hosted') blockers.push({ code: 'customer_publishing_required', message: 'Typeroll\'s hosting service serves this site and its domain, and keeps doing so after a transfer. Transfer it without moving the domain.' });
+    else if (!site.domain) blockers.push({ code: 'custom_domain_required', message: 'The site has no live domain of its own to move. Transfer it without moving the domain.' });
+  }
   // Apps whose records only a deployment hook can move: refused while no hook is in effect.
   const hookRequired = siteTransferHookRequirement(installations);
   if (hookRequired) blockers.push(hookRequired);
@@ -149,8 +156,11 @@ export async function buildTransferInventory(input: {
   const stays: SiteTransferItem[] = [];
   if (site.publishing_mode !== 'hosted') {
     const generated = generatedCloudflareNames(orgId, site.id);
-    stays.push({ kind: 'published_deployment', name: site.publishing_migration?.project ?? (site.hosting_config?.pages_project as string | undefined) ?? generated.pages_project, message: 'The site\'s published deployment in this Organization\'s hosting account keeps serving the last publication, unchanged, until the target publishes the site and, if it serves a custom domain, the domain has moved. Then Typeroll deletes it (see "Removed from this Organization").' });
-    if (site.domain) stays.push({ kind: 'custom_domain', name: site.domain, message: `The custom domain ${site.domain}${site.domain_alias ? ` (with ${site.domain_alias})` : ''} is not moved. It keeps pointing at the deployment above until the target sets it up in its own publishing and cuts over; nothing changes for visitors before that. If the target does not take the domain over, confirm here once it points elsewhere, so the deployment can be removed.` });
+    stays.push({ kind: 'published_deployment', name: site.publishing_migration?.project ?? (site.hosting_config?.pages_project as string | undefined) ?? generated.pages_project, message: input.moveDomain ? 'The site\'s published deployment in this Organization\'s hosting account serves visitors until the domain has moved, and is kept until the target has published the site and that publication answers on the domain. Then Typeroll deletes it (see "Removed from this Organization").' : 'The site\'s published deployment in this Organization\'s hosting account keeps serving the last publication, unchanged, until the target publishes the site and, if it serves a custom domain, the domain has moved. Then Typeroll deletes it (see "Removed from this Organization").' });
+    if (site.domain && input.moveDomain) {
+      moves.push({ kind: 'custom_domain', name: site.domain, message: `The live domain ${site.domain}${site.domain_alias ? ` (with ${site.domain_alias})` : ''} moves first. Typeroll copies the live site to the target's hosting account, prepares the domain there and proves that it is served, before the site itself moves. An owner of this Organization approves the switch and the hand-over. Publishing waits meanwhile; editing does not, and what lists and files update without publishing keeps reaching visitors. If the site has a media host of its own in the domain, its images and files are copied to the target\'s storage first and served from there after the switch.` });
+      stays.push({ kind: 'domain_zone', name: site.domain, message: 'What else is in the domain\'s Cloudflare zone (mail and other records are copied as reviewed; other rules, products and settings are not) is listed for the target before the switch. For a subdomain only its one DNS record changes and the zone stays where it is.' });
+    } else if (site.domain) stays.push({ kind: 'custom_domain', name: site.domain, message: `The custom domain ${site.domain}${site.domain_alias ? ` (with ${site.domain_alias})` : ''} is not moved. It keeps pointing at the deployment above until the target sets it up in its own publishing and cuts over; nothing changes for visitors before that. If the target does not take the domain over, confirm here once it points elsewhere, so the deployment can be removed.` });
     if (site.git_repository || (documents.collections.deploys ?? 0) > 0) stays.push({ kind: 'git_repository', name: site.git_repository ?? generated.pages_project, message: 'The repository with the generated source stays in this Organization\'s GitHub account until the target serves the site; then Typeroll deletes it. The target publishes from its own.' });
   }
   stays.push(
@@ -172,7 +182,8 @@ export async function buildTransferInventory(input: {
   revoked.push({ kind: 'when_revoked', message: 'Access is revoked only after the target has passed verification. Until then either Organization can cancel the transfer: the target\'s copy is deleted and the site stays here, unchanged.' });
 
   const needs: SiteTransferItem[] = [];
-  if (site.publishing_mode !== 'hosted') needs.push({ kind: 'publishing', message: 'The target publishes the site with its own Hosting Group and build engine. Until it does, the source\'s deployment keeps serving the last publication.' });
+  if (input.moveDomain) needs.push({ kind: 'publishing', message: 'The target connects Cloudflare for the Hosting Group that receives the site, and accepts the domain there if it is registered with Cloudflare. After the hand-over it publishes the site once from its own build engine: until then the live pages load images from this Organization\'s storage.' });
+  else if (site.publishing_mode !== 'hosted') needs.push({ kind: 'publishing', message: 'The target publishes the site with its own Hosting Group and build engine. Until it does, the source\'s deployment keeps serving the last publication.' });
   if (provider) needs.push({ kind: 'access_group', message: 'In the target Organization the site belongs to its default access group. The target\'s access provider decides who reaches it; move it to another group there if needed.' });
   needs.push({ kind: 'forms_and_analytics', message: 'Forms, analytics and apps in the pages the source still serves keep working: their requests are forwarded to the site while the source still serves those pages, and until 30 days after the target first publishes it.' });
   needs.push({ kind: 'while_moving', message: 'While the site moves, which can take from minutes to hours for a large site, changes and publishing wait. Form posts are received and kept, and delivered to the site when it has moved (or back here if the transfer is cancelled). Typeroll continues the transfer by itself.' });
@@ -217,6 +228,8 @@ export async function buildTransferInventory(input: {
     site_name: site.name,
     target_organization_id: input.targetOrgId,
     submissions,
+    // Added only when chosen, so transfers proposed before it existed keep their digest.
+    ...(input.moveDomain ? { move_domain: true } : {}),
     publishing_mode: site.publishing_mode ?? 'customer_git',
     domain: site.domain ?? null,
     members: members.map(member => `${member.id}:${member.role}:${[...(member.capabilities ?? [])].sort().join('+')}`).sort(),
@@ -236,6 +249,7 @@ export async function buildTransferInventory(input: {
     target_organization_id: input.targetOrgId,
     target_organization_name: target?.name ?? input.targetOrgId,
     submissions,
+    ...(input.moveDomain ? { move_domain: true } : {}),
     status: blockers.length ? 'blocked' : 'ready',
     moves, stays, revoked, needs_reconnect: needs, backup, removed_from_source: removed,
     members: members.map(member => ({ user_id: member.id, email: member.email, role: member.role })).sort((a, b) => a.email.localeCompare(b.email)),
