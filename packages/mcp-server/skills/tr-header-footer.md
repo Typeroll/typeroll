@@ -204,7 +204,7 @@ site name) names the link, so the image gets `alt=""`.
   "type": "template/site_logo",
   "data": {
     "mode": "image_and_text",
-    "text": "GIF Sundsvall",
+    "text": "Northfield FC",
     "text_style_id": "logo-name",
     "height_px": { "mobile": 40, "laptop": 56 },
     "text_position": "end",

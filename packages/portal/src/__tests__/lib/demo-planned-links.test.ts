@@ -11,7 +11,7 @@ async function seed(kind: 'demo' | null): Promise<Site & { id: string }> {
   await resetDatastore();
   const { getStore } = await import('../../lib/datastore');
   const store = getStore();
-  const site = { id: SITE, name: 'GIF Sundsvall', created_at: new Date().toISOString(), domain: 'gif.example.test', ...(kind ? { kind } : {}) } as Site & { id: string };
+  const site = { id: SITE, name: 'Northfield FC', created_at: new Date().toISOString(), domain: 'gif.example.test', ...(kind ? { kind } : {}) } as Site & { id: string };
   await store.setDoc(paths.site(ORG, SITE), site);
   await store.setDoc(paths.version(ORG, SITE, MAIN_VERSION_ID), {
     name: 'Main', kind: 'main', created_at: new Date().toISOString(), robots_blocked: false,
@@ -116,6 +116,6 @@ describe('promoting a demo', () => {
     expect(await demoPlannedLinkWarnings({ store: getStore(), orgId: ORG, siteId: SITE, versionId: MAIN_VERSION_ID, site: { ...promoted, id: SITE } })).toEqual([]);
     const { withSiteKind } = await import('../../../../../scripts/lib/static-publication.mjs');
     // A domain change after promotion republishes the demo's last snapshot without its kind.
-    expect(withSiteKind({ name: 'GIF Sundsvall', domain: 'gif.example.test', kind: 'demo' }, promoted)).toEqual({ name: 'GIF Sundsvall', domain: 'gif.example.test' });
+    expect(withSiteKind({ name: 'Northfield FC', domain: 'gif.example.test', kind: 'demo' }, promoted)).toEqual({ name: 'Northfield FC', domain: 'gif.example.test' });
   });
 });

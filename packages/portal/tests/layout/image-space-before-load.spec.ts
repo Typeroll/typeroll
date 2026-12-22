@@ -1,6 +1,6 @@
 // An image keeps its space before it loads, so the page does not jump (CLS).
 //
-// Production evidence (gifsundsvall.se, mobile): header logos in Image blocks
+// Production evidence (a club site, mobile): header logos in Image blocks
 // with the auto aspect ratio were 88×0 and 60×0 until they loaded, then 88×24
 // and 60×24, although each <img> had width and height attributes. A declared
 // `aspect-ratio: auto` outranked the ratio those attributes give. The auto

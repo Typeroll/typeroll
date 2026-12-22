@@ -74,7 +74,7 @@ test('a published demo opens a "not built yet" dialog for planned links and navi
   const dir = path.join(temp, 'project');
   try {
     const input = {
-      site: { name: 'GIF Sundsvall', kind: 'demo' }, settings: { site_name: 'GIF Sundsvall', language: 'sv', fonts: { delivery: 'google' } },
+      site: { name: 'Northfield FC', kind: 'demo' }, settings: { site_name: 'Northfield FC', language: 'sv', fonts: { delivery: 'google' } },
       pages: [
         { id: 'home', title: 'Hem', slug: '', status: 'published', content_mode: 'blocks', blocks },
         { id: 'om-oss', title: 'Om oss', slug: 'om-oss', status: 'published', content_mode: 'html', html_content: '<h1>Om oss</h1>' },

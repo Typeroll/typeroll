@@ -8,7 +8,7 @@ import { singleBlockWriteWarnings, treeWriteWarnings } from '../../lib/block-wri
 
 const ctx = { orgId: 'org', siteId: 'site', versionId: 'main' };
 const registry = buildCoreBlockRegistry();
-const header = [{ id: 'header', type: 'core/container', data: {}, children: [{ id: 'logo', type: 'template/site_logo', data: { mode: 'image_and_text', text: 'GIF Sundsvall' } }] }];
+const header = [{ id: 'header', type: 'core/container', data: {}, children: [{ id: 'logo', type: 'template/site_logo', data: { mode: 'image_and_text', text: 'Northfield FC' } }] }];
 
 beforeEach(() => settings.mockReset());
 
