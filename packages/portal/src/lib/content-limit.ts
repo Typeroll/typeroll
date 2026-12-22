@@ -44,6 +44,8 @@ const SHARED_ROUTES: ContentRoute[] = [
 const SESSION_ROUTES: ContentRoute[] = [
   ...SHARED_ROUTES,
   route('POST', '/pages/create', open),
+  // lib/app-content checks every content type the source fills.
+  route('POST', `/content-sources/${ID}/(?:fetch|accept|show)`, open),
   route('PUT DELETE', `/pages/${ID}`, page),
   route('POST PATCH PUT DELETE', `/pages/${ID}/blocks`, page),
   route('POST', `/pages/${ID}/(?:address|blocks/reusable|duplicate|mode|revisions|visibility)`, page),
@@ -53,6 +55,7 @@ const SESSION_ROUTES: ContentRoute[] = [
 const API_ROUTES: ContentRoute[] = [
   ...SHARED_ROUTES,
   route('POST', '/pages', open),
+  route('POST', `/content-sources/${ID}/(?:fetch|accept|show)`, open),
   route('POST', '/pages/batch-write', open),
   route('PATCH PUT DELETE', `/pages/${ID}`, page),
   route('POST PATCH PUT DELETE', `/pages/${ID}/blocks`, page),
