@@ -361,6 +361,8 @@ export function stylePartRenderVersionWarnings(style: Pick<SiteStyle, 'name' | '
 
 /** The selector of a type's root element that part styles are scoped by. */
 export function blockPartScope(type: Pick<BlockType, 'name'> & Partial<Pick<BlockType, 'id'>>, renderVersion?: number): string {
+  // A form's markup has no data-block; its parts exist from render version 41 only.
+  if (type.id === 'core/form') return '[data-tr-form]';
   const root = type.id !== undefined && resolveRenderVersion(renderVersion) >= PART_SCOPE_ROOTS_RENDER_VERSION ? PART_SCOPE_ROOTS[type.id] : undefined;
   return root ?? `[data-block="${type.name}"]`;
 }

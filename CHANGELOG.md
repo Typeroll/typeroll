@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.159
+
+- Render version 41 (Form buttons follow the site's button style): the submit button of a form takes the site's first style with the role Button, as other blocks' buttons do since render version 33. Earlier it had the corners of the form's fields. Another style can be chosen for one form or for all. Sites on version 40 or earlier render byte for byte as before.
+- An email account can be set up without a secret in a conversation. `set_email_settings` with `enter_secrets_in_portal: true` stores everything else and returns the portal page where an administrator checks the settings and enters the keys. The current account keeps sending until then.
+- `get_organization_api_key_link` gives the page where an owner or administrator creates an organization API key, with a suggested name. The key lists and the refusal to create a key over the API return the same page as `create_url`. A link for another organization than the open one creates nothing.
+- While a new domain is prepared, Typeroll warns when its www address has no DNS record or points at another server. Earlier this showed only at the first publication after the switch.
+- Before a domain switch, a sharing image at the future address is reported as waiting for DNS (`media_check.status: "waiting_for_dns"`) instead of as failing. Images that visitors see on the page are still reported when they are not served.
+
 ## 0.3.158
 
 - Apps can have files on a site that follow every save, such as a calendar people subscribe to, without a database, storage or credentials of their own (manifest `live_files`, Extension runtime 0.50.0). Core sends the app the records visitors may see and writes the `.ics`, `.csv` or `.vcf` files it returns beside the site's live files. A save or a publication never waits for the app. A failed call is tried again, ever further apart, and the files from before stay. They are removed when the app is disabled or uninstalled and when the site is archived. The site needs a media host.

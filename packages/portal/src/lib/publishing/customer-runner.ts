@@ -462,7 +462,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     }
     await assertLease();
     await measurePublicationStep('finish_status', () => completeDomainCutover(args.orgId, args.siteId, publication.publication_id));
-    const media = await measurePublicationStep('finish_media_check', () => afterPublicationMediaCheck(publication.website_host));
+    const media = await measurePublicationStep('finish_media_check', () => afterPublicationMediaCheck(publication.website_host, args.versionId === 'main' ? publication.destination?.hosts : undefined));
     await measurePublicationStep('finish_status', () => store.updateDoc(jobPath, { status: 'succeeded', phase: 'live', deploy_url: `https://${publication.website_host}`, verification_message: null, static_probe: null, finished_at: finished,
       ...media.fields, ...(media.failing ? { phase: MEDIA_NOT_SERVED_PHASE, verification_message: media.message }
         : unprotectedPrevious.length ? { phase: PREVIOUS_HOST_UNPROTECTED_PHASE, verification_message: unprotectedPreviousMessage(unprotectedPrevious) } : {}) }));
@@ -1323,7 +1323,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         previous => previous.status === 'running' && previous.phase === 'awaiting domain cutover approval',
         { status: 'succeeded', phase: 'replaced by newer publication', finished_at: finished });
       // This publication now serves the current address: check its images once.
-      const media = await afterPublicationMediaCheck(currentHost);
+      const media = await afterPublicationMediaCheck(currentHost, domains.desired);
       await store.updateDoc(jobPath, { phase: matchesDesired ? 'awaiting domain cutover approval' : media.failing ? MEDIA_NOT_SERVED_PHASE : 'published at current address', deploy_url: `https://${currentHost}`,
         dns_requirements: requirements, validation_blocker: windowCandidate ? preparation.validation_blocker : null, ...media.fields,
         ...(media.failing ? { verification_message: media.message } : {}),
@@ -1626,11 +1626,15 @@ function unprotectedPreviousMessage(hosts: Array<{ host: string; message: string
  * that does not serve them (an unattached media host, a removed custom domain)
  * shows on the job at once. An inconclusive read reports nothing.
  */
-async function afterPublicationMediaCheck(host: string): Promise<{ failing: boolean; message: string; fields: Record<string, unknown> }> {
-  const result = await checkLiveMedia(host).catch(fallBack('customer-runner/afterPublicationMediaCheck/checkLiveMedia', null));
+async function afterPublicationMediaCheck(host: string, embedded?: { website_host: string | null; media_host: string | null }): Promise<{ failing: boolean; message: string; fields: Record<string, unknown> }> {
+  // Before a domain switch the page already names its future hosts, whose DNS points elsewhere.
+  const awaitingHosts = embedded?.website_host && embedded.website_host !== host ? [embedded.website_host, embedded.media_host].filter((item): item is string => !!item) : [];
+  const result = await checkLiveMedia(host, ...(awaitingHosts.length ? [{ awaitingHosts }] : [])).catch(fallBack('customer-runner/afterPublicationMediaCheck/checkLiveMedia', null));
   if (!result || result.status === 'inconclusive') return { failing: false, message: '', fields: {} };
   const first = result.failing[0];
-  const fields = { media_check: { status: result.status, checked: result.checked, failing: result.failing, checked_at: new Date().toISOString() } };
+  const fields = { media_check: { status: result.status, checked: result.checked, failing: result.failing,
+    ...(result.waiting?.length ? { waiting: result.waiting, message: `The sharing image is at the future address and is served once its DNS points at the site: ${result.waiting[0].url}. Nothing needs fixing.` } : {}),
+    checked_at: new Date().toISOString() } };
   if (!first) return { failing: false, message: '', fields };
   return { failing: true, fields,
     message: `${result.failing.length} of ${result.checked} images on the home page are not served (${first.http_status ? `HTTP ${first.http_status}` : first.error ?? 'no response'}): ${first.url}. Check the media host in Publishing, then publish again.` };

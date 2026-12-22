@@ -64,6 +64,24 @@ describe('site-scoped key management', () => {
     expect((await listApiKeys(ORG, SITE)).map(k => k.name)).toEqual(['seed']);
   });
 
+  it('names the portal page where a person creates the key, for the owning organization only', async () => {
+    const site = `https://portal.test/app/sites/${SITE}/settings/api-keys?new=1`, organization = `https://portal.test/app/settings/api-keys?new=1&org=${ORG}`;
+    const siteKey = await key(ORG, SITE), orgKey = await key(ORG, null);
+    expect((await call('site', 'GET', siteKey, { siteId: SITE })).json.create_url).toBe(site);
+    expect((await call('site', 'POST', siteKey, { siteId: SITE }, { name: 'x' })).json).toMatchObject({ code: 'create_key_in_portal', details: { create_url: site } });
+    expect((await call('org', 'GET', orgKey, {})).json.create_url).toBe(organization);
+    expect((await call('org', 'POST', orgKey, {}, { name: 'x' })).json).toMatchObject({ code: 'create_key_in_portal', details: { create_url: organization } });
+    expect((await call('org', 'POST', siteKey, {}, { name: 'x' })).json).not.toHaveProperty('details.create_url');
+    await share(SITE, 'admin');
+    expect((await call('site', 'GET', await key(OTHER, null), { siteId: SITE })).json).not.toHaveProperty('create_url');
+  });
+
+  it('reads the suggested name from the link only when the form is asked for', async () => {
+    const { suggestedKeyName } = await import('../../lib/api-keys');
+    const at = (query: string) => suggestedKeyName(new URL(`https://portal.test/app/settings/api-keys${query}`));
+    expect([at(''), at('?name=x'), at('?new=1'), at('?new=1&name=%20Website%0A%20mail '), at(`?new=1&name=${'a'.repeat(200)}`)!.length]).toEqual([null, null, '', 'Website mail', 80]);
+  });
+
   it('lets a site key list and revoke keys for its own site only', async () => {
     const token = await key(ORG, SITE);
     const other = await key(ORG, SITE);

@@ -155,6 +155,11 @@ it('warns before the switch that a previous Cloudflare for SaaS host must releas
   expect(guide.checks.find(check=>check.id==='host_requirements')?.status).toBe('ready');
   expect(guide.can_prepare).toBe(true);
 });
+it('says while the domain is prepared that the www address has no DNS record, without blocking', async () => {
+  const guide=await readDomainGuide('org','site');
+  expect(guide.checks.filter(check=>check.id==='www_redirect:www.example.com')).toEqual([expect.objectContaining({status:'action_required',details:expect.objectContaining({code:'www_redirect_record_missing',remedy:expect.stringContaining('before the switch')})})]);
+  expect(guide.can_prepare).toBe(true);
+});
 it('offers repair_previous_host_redirects when a live site has a previous address without its 301', async () => {
   const {siteDomainConfigPath}=await import('../../lib/publishing/domain-config');
   const config=await getSiteDomains('org','site');

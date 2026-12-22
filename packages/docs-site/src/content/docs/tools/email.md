@@ -125,6 +125,28 @@ set_email_settings type="smtp" from="hello@acme.com" reply_to="support@acme.com"
 | SMTP     | `host` (required), `port`, `secure`, `user`, `password` (secret)                               |
 | SES      | `region`, `access_key_id` and `secret_access_key` (secrets), `configuration_set`, all required |
 
+#### Without putting a secret in the conversation
+
+A key or password in a tool call stays in the conversation and may be logged. Let
+the person enter it in the portal instead:
+
+```
+set_email_settings type="ses" from="Acme <hello@mail.acme.com>"
+  config={ region: "eu-north-1", configuration_set: "acme" }
+  enter_secrets_in_portal=true
+```
+
+The answer has `prepared_email` with the saved settings, the `secrets` that are
+missing and `enter_secrets_url`, the site's **Email & notifications** page. An
+administrator checks the settings there, enters the secrets and saves. Until then
+the current account keeps sending, and without one no email is sent. A prepared
+account is gone once an account is saved. `discard_prepared=true` removes it. A
+secret sent with `enter_secrets_in_portal` is refused with `400`
+`email_secret_not_accepted` and is not stored.
+
+A script that reads secrets from a password manager can call the REST route
+directly, so they pass neither a tool call nor a chat.
+
 Validation is the same as in the portal: an unknown provider, a missing `from`
 or a missing required field returns `400`. An SMTP `port` must be 26, 465, 587,
 2465, 2525 or 2587 (port 25 is not offered: the Workers that send mail cannot

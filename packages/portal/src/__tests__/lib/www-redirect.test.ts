@@ -12,7 +12,7 @@ vi.mock('../../lib/publishing/hosting-dns', () => ({ hostingDns: async () => ({ 
 vi.mock('../../lib/publishing/cloudflare-account-claims', () => ({ assertTrafficNotOwnedByOtherOrganization: async () => {} }));
 vi.mock('../../lib/publishing/cloudflare-oauth', () => ({ cloudflareClient: async () => mocks.provider }));
 vi.mock('../../lib/publishing/cloudflare-capabilities', () => ({ cloudflarePermissionReport: async () => ({ capabilities: [{ capability: 'redirect_rules', status: 'approval_required', next_step: 'Select “Approve update” in Account → Publishing.' }] }) }));
-import { wwwCounterpart, implicitRedirectHosts, implicitRedirectsPending, withImplicitRedirects, implicitRedirectCheckItems, maintainImplicitRedirects, counterpartUse, type ImplicitRedirectContext } from '../../lib/publishing/www-redirect';
+import { wwwCounterpart, implicitRedirectHosts, implicitRedirectsPending, withImplicitRedirects, implicitRedirectCheckItems, maintainImplicitRedirects, plannedWwwRedirectCheck, counterpartUse, type ImplicitRedirectContext } from '../../lib/publishing/www-redirect';
 import { legacyPreviousRuleRef, previousRuleRef, previousRuleHosts, repairPreviousHostRedirects } from '../../lib/publishing/previous-hosts';
 import { getSiteDomains, saveSiteDomains, siteDomainConfigPath, type DomainConfiguration } from '../../lib/publishing/domain-config';
 import { domainChangeImpact } from '../../lib/publishing/domain-impact';
@@ -282,5 +282,51 @@ describe('settings and repair', () => {
     expect(state.writes.map(([method]) => method)).toEqual(['POST']);
     expect((await getSiteDomains('org', 'site')).implicit_redirects).toMatchObject([{ host: apex, target_host: target, source: 'default', status: 'verified' }]);
     expect(mocks.provider.mock.calls.some(([route, request]) => route.includes('/dns_records') && request?.method)).toBe(false);
+  });
+});
+
+describe('before the switch to a new domain', () => {
+  const config = (extra: Partial<DomainConfiguration> = {}) => ({ revision: 'r', desired: hosts({ website_host: apex }), active: null, media_aliases: [], dns_mode: 'automatic', state: 'declared', ...extra }) as DomainConfiguration;
+  const sources = () => [{ account: 'hosting' as const, accountId: 'account', provider: mocks.provider }];
+
+  it('warns that the www address has no DNS record while the domain is prepared', async () => {
+    const state = zone();
+    expect(await plannedWwwRedirectCheck(config(), sources())).toMatchObject({ code: 'www_redirect_record_missing', severity: 'warning', host: target,
+      message: expect.stringContaining('After the switch'), remedy: expect.stringMatching(/redirect hosts before the switch.*192\.0\.2\.1/) });
+    expect(state.writes).toEqual([]);
+  });
+
+  it('warns that the www address stays at the old server', async () => {
+    zone({ records: [{ type: 'A', content: '203.0.113.9', proxied: false }] });
+    expect(await plannedWwwRedirectCheck(config(), sources())).toMatchObject({ code: 'www_redirect_host_in_use', message: expect.stringContaining('A 203.0.113.9, DNS only') });
+  });
+
+  it('asks for the redirect at the DNS provider when that is where DNS is managed', async () => {
+    zone();
+    const check = await plannedWwwRedirectCheck(config({ dns_mode: 'external' }), sources());
+    expect(check!.remedy).toBe(`At your DNS provider, make https://${target} answer 301 to https://${apex} with the same path and query.`);
+  });
+
+  it.each([
+    ['a placeholder record', { records: [{ type: 'A', content: '192.0.2.1', proxied: true }] }, {}],
+    ['a Pages record', { records: [pagesRecord] }, {}],
+    ['www as a redirect host', {}, { desired: hosts({ website_host: apex, redirect_hosts: [target] }) }],
+    ['the redirect turned off', {}, { www_redirect: false }],
+    ['a domain that is live already', {}, { active: hosts({ website_host: apex }) }],
+    ['a subdomain', {}, { desired: hosts({ website_host: `shop.${apex}` }) }],
+    ['no website host', {}, { desired: hosts({ website_host: null }) }],
+  ] as Array<[string, Parameters<typeof zone>[0], Partial<DomainConfiguration>]>)('says nothing with %s', async (_name, dns, extra) => {
+    zone(dns);
+    expect(await plannedWwwRedirectCheck(config(extra), sources())).toBeNull();
+  });
+
+  it('finds the pair in a zone with a two-part ending', async () => {
+    zone({ zoneName: 'example.co.uk' });
+    expect(await plannedWwwRedirectCheck(config({ desired: hosts({ website_host: 'example.co.uk' }) }), sources())).toMatchObject({ host: 'www.example.co.uk' });
+  });
+
+  it('never stops the domain page when Cloudflare does not answer', async () => {
+    mocks.provider.mockRejectedValue(new ProviderError('Cloudflare', 503, []));
+    expect(await plannedWwwRedirectCheck(config(), sources())).toBeNull();
   });
 });

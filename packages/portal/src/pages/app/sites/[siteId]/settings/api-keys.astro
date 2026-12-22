@@ -1,6 +1,6 @@
 ---
 import AppLayout from '../../../../../layouts/AppLayout.astro';
-import { listApiKeys } from '../../../../../lib/api-keys';
+import { listApiKeys, suggestedKeyName } from '../../../../../lib/api-keys';
 import ApiKeyManager from '../../../../../components/ApiKeyManager.tsx';
 import { loadSiteContext } from '../../../../../lib/access';
 
@@ -36,7 +36,7 @@ const summaries = keys.map((k) => ({
 
   <div style="max-width: 760px;">
     {canCreate
-      ? <ApiKeyManager client:load siteId={siteId} initialKeys={summaries} />
+      ? <ApiKeyManager client:load siteId={siteId} initialKeys={summaries} newName={suggestedKeyName(Astro.url)} />
       : <p class="muted">This site is shared with your organization. API keys for it are created by its owning organization; use an organization API key to reach shared sites.</p>}
   </div>
 

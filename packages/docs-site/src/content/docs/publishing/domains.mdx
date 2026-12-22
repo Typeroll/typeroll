@@ -253,6 +253,14 @@ The domain guide lists it as `www_redirect:<host>`, and an `issue` also appears
 as a `host_checks` warning. None of these ever blocks preparing or switching a
 domain.
 
+**Before the switch.** While a new website host is prepared, Typeroll reads the
+counterpart's DNS records. If it has none, or points at another server, that is
+a `host_checks` warning (`www_redirect_record_missing` or
+`www_redirect_host_in_use`) and a check in the domain guide. Add the counterpart
+to the site's redirect hosts to have it prepared and switched together with the
+website, or create the record yourself. Nothing is changed by the check, and it
+says nothing about a domain in a zone Typeroll cannot read.
+
 **When it is applied.** The counterpart is checked once per publication of the
 live site, after the website itself is verified, and when you run
 `repair_previous_host_redirects`. There are no background checks. A publication

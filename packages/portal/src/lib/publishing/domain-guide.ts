@@ -11,7 +11,7 @@ import { getSiteDomains, saveSiteDomains, approveDomainCutover, DEFAULT_VALIDATI
 import { domainChangeImpact } from './domain-impact';
 import { candidateAwaitsApproval, endedDistribution, prepareDomainTransition, readSiteDomainsFresh, refreshWaitingCandidate } from './domain-transition';
 import { checkPublicationHosts, previousHostSaasCheck, previousHostSwitchPending, siteZoneSources, withPreviousHostChecks } from './host-checks';
-import { withImplicitRedirectChecks, withImplicitRedirects } from './www-redirect';
+import { plannedWwwRedirectCheck, withImplicitRedirectChecks, withImplicitRedirects } from './www-redirect';
 import { findZone } from './domain-provider';
 import { publishingReadiness } from './readiness';
 import { resolvePublicationVersion } from './publication-version';
@@ -37,6 +37,9 @@ export async function readDomainGuide(org: string, site: string) {
   const hosts = withImplicitRedirectChecks(withPreviousHostChecks(await checkPublicationHosts(config.desired, config.dns_mode, sources), config), config);
   checks.push({ id: 'hosting_account', status: sources.some(source => source.account === 'hosting') ? 'ready' : 'action_required', message: sources.some(source => source.account === 'hosting') ? 'The Hosting Group account is connected.' : 'Connect Cloudflare in Organization → Publishing.', details: { hosting_group_id: group.id, account_id: sources.find(source => source.account === 'hosting')?.accountId ?? null } });
   checks.push({ id: 'host_requirements', status: hosts.blockers.length ? 'action_required' : hosts.warnings.length ? 'waiting' : config.desired.website_host ? 'ready' : 'action_required', message: hosts.blockers[0]?.message ?? hosts.warnings[0]?.message ?? (config.desired.website_host ? 'The website and redirect hosts are supported.' : 'Save the future website address.'), details: hosts });
+  // Before a switch: what keeps the www counterpart from redirecting afterwards. Listed with its redirect below.
+  const www = await plannedWwwRedirectCheck(config, sources);
+  if (www) hosts.warnings.push(www);
   // A previous host's Cloudflare for SaaS hostname blocks Pages validation until it is removed there (CH-07).
   const saasHost = previousHostSwitchPending(config) ? await previousHostSaasCheck(config.desired.website_host!) : null;
   if (saasHost) {
@@ -137,7 +140,9 @@ export async function readDomainGuide(org: string, site: string) {
     ...(host.issue || host.next_action ? { details: { code: host.issue?.code ?? null, remedy: host.issue?.remedy ?? null, next_action: host.next_action ?? null } } : {}) });
   // The www counterpart of the website host redirects to it by default; its status is recorded once per publication or repair.
   const implicit = withImplicitRedirects(config);
-  for (const item of implicit.implicit_redirects) checks.push({ id: `www_redirect:${item.host}`,
+  if (www) checks.push({ id: `www_redirect:${www.host}`, status: 'action_required', message: www.message,
+    details: { source: 'default', target_host: config.desired.website_host, status: 'planned', code: www.code, remedy: www.remedy ?? null, next_action: null } });
+  for (const item of implicit.implicit_redirects.filter(item => item.host !== www?.host)) checks.push({ id: `www_redirect:${item.host}`,
     status: item.status === 'verified' ? 'ready' : item.status === 'warning' ? (item.issue?.code === 'www_redirect_external_dns' ? 'external' : 'action_required') : 'waiting',
     message: `${item.host}: ${item.message}`, details: { source: item.source, target_host: item.target_host, status: item.status, code: item.issue?.code ?? null, remedy: item.issue?.remedy ?? null, next_action: item.next_action } });
   // The site is live; a previous address without its 301 is retried without a build or DNS change.

@@ -82,6 +82,29 @@ export function buildConnector(
   return connector;
 }
 
+/** Stable error code: a secret was sent where only the other fields are accepted. */
+export const EMAIL_SECRET_NOT_ACCEPTED = 'email_secret_not_accepted';
+
+export interface PreparedConnector { type: string; from: string; reply_to?: string; config: Record<string, unknown> }
+
+/**
+ * The connector's settings without its secrets, validated as when it is saved. A secret is refused rather than
+ * dropped: the caller must know that it was sent somewhere it may be read again.
+ */
+export function prepareConnector(type: string, from: string, replyTo: string | undefined, incoming: Record<string, unknown>): PreparedConnector | EmailConnectorInputError {
+  const secrets = (getProvider(type)?.fields ?? []).filter(field => field.secret);
+  const sent = secrets.find(field => isNewSecret(incoming[field.key]));
+  if (sent) return new EmailConnectorInputError(`${sent.label} cannot be sent with enter_secrets_in_portal. Leave it out; it is entered in the portal. Replace it if it was shared in a conversation.`, EMAIL_SECRET_NOT_ACCEPTED);
+  const connector = buildConnector(type, from, replyTo, { ...incoming, ...Object.fromEntries(secrets.map(field => [field.key, 'entered in the portal'])) }, undefined);
+  if (connector instanceof EmailConnectorInputError) return connector;
+  return { ...connector, config: Object.fromEntries(Object.entries(connector.config).filter(([key]) => !secrets.some(field => `${field.key}_enc` === key))) };
+}
+
+/** Labels and keys of the secrets a prepared connector waits for. */
+export function connectorSecrets(type: string): Array<{ key: string; label: string; required: boolean }> {
+  return (getProvider(type)?.fields ?? []).filter(field => field.secret).map(field => ({ key: field.key, label: field.label, required: field.required === true }));
+}
+
 export interface MaskedConnector {
   type: string;
   from: string;

@@ -21,12 +21,14 @@ interface ApiKeySummary {
 
 interface Props {
   initialKeys: ApiKeySummary[];
+  /** A link asked for the form for a new key, with this name suggested (may be empty). */
+  newName?: string | null;
 }
 
-export default function OrgApiKeyManager({ initialKeys }: Props) {
+export default function OrgApiKeyManager({ initialKeys, newName = null }: Props) {
   const [keys, setKeys] = useState<ApiKeySummary[]>(initialKeys);
-  const [creating, setCreating] = useState(false);
-  const [name, setName] = useState('');
+  const [creating, setCreating] = useState(newName !== null);
+  const [name, setName] = useState(newName ?? '');
   const [newToken, setNewToken] = useState<string | null>(null);
   const [newKeyMeta, setNewKeyMeta] = useState<ApiKeySummary | null>(null);
   const [copied, setCopied] = useState(false);

@@ -8,10 +8,14 @@
 // ({ set: true }). Omit a secret, or send the mask, to keep the stored one
 // while the provider type and all non-secret fields stay the same; changing
 // any of them without the secret answers 400 email_secret_required.
+// Without the secrets at hand, enter_secrets_in_portal: true stores the other
+// fields as prepared_email and answers with the portal page where a person
+// enters them; the current account keeps sending until then.
 // The test send is POST ./email/test.
 
 import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey, type ApiContext } from '../../../../../../lib/api-auth';
+import { portalOrigin } from '../../../../../../lib/packages/clipboard';
 import {
   EmailSettingsError,
   readEmailSettings,
@@ -27,10 +31,17 @@ async function adminContext(request: Request, siteId: string | undefined): Promi
   return { ok: true, ctx: guard.value };
 }
 
+/** Where a person enters the secrets of a prepared account. */
+function withSecretsLink<T extends { prepared_email?: object }>(ctx: ApiContext, settings: T, request: Request) {
+  return settings.prepared_email
+    ? { ...settings, prepared_email: { ...settings.prepared_email, enter_secrets_url: `${portalOrigin(request)}/app/sites/${encodeURIComponent(ctx.siteId)}/settings/email` } }
+    : settings;
+}
+
 export const GET: APIRoute = async ({ request, params }) => {
   const access = await adminContext(request, params.siteId);
   if (!access.ok) return access.response;
-  return apiResponse(access.ctx, await readEmailSettings(access.ctx.orgId, access.ctx.siteId));
+  return apiResponse(access.ctx, withSecretsLink(access.ctx, await readEmailSettings(access.ctx.orgId, access.ctx.siteId), request));
 };
 
 export const PUT: APIRoute = async ({ request, params }) => {
@@ -41,7 +52,7 @@ export const PUT: APIRoute = async ({ request, params }) => {
   try {
     const result = await saveEmailSettings(ctx.orgId, ctx.siteId, body);
     // The audit preview names what changed, never a credential.
-    return apiResponse(ctx, result, 200, {
+    return apiResponse(ctx, withSecretsLink(ctx, result, request), 200, {
       type: body?.type,
       from: body?.from,
       config_keys: body?.config && typeof body.config === 'object' ? Object.keys(body.config) : [],

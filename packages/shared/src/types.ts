@@ -2038,6 +2038,8 @@ export interface SiteIntegrations {
   email_source?: 'site' | 'organization' | 'none';
   /** Campaign allowance, independent of transactional messages. UTC day. */
   bulk_email?: { daily_limit: number; minimum_interval_minutes: number };
+  /** An account prepared without its secrets (over the API or MCP). It sends nothing until a person enters them in the portal. */
+  prepared_email?: { type: string; from: string; reply_to?: string; config: Record<string, unknown>; prepared_at: string };
   updated_at?: string;
 }
 
