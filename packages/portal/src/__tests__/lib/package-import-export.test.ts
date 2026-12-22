@@ -244,6 +244,14 @@ describe('package import', () => {
     expect(template.blocks[0]!.data).toMatchObject({ style_id: 'hero-2' });
   });
 
+  it('keeps a picture that is always shown as its original file', async () => {
+    await getStore().updateDoc(`${paths.media(SRC_ORG, SRC)}/${mediaIdOf(mediaUrl)}`, { use_original: true });
+    const { zip } = await exportHero();
+    expect((await readSitePackageZip(zip)).manifest.media[0]).toMatchObject({ use_original: true });
+    await importSitePackage({ ...ctxOf(DST_ORG, DST), permission: 'write', actor: 'buyer@example.com' }, zip, { design: 'content' });
+    expect((await getStore().listDocs<{ use_original?: boolean }>(paths.media(DST_ORG, DST))).map(media => media.use_original)).toEqual([true]);
+  });
+
   it('needs admin for the full design and the importer\'s confirmation for font files', async () => {
     await addSiteFont(SRC_ORG, SRC, { bytes: testTrueTypeFont(), licence_confirmed: true, by: 'author@example.com' });
     const { zip } = await exportHero({ design: true, fonts: { families: ['Test Sans'], redistributable_confirmed: true } });

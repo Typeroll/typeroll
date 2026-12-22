@@ -10,6 +10,7 @@ import ArrayFieldInput from './ArrayFieldInput';
 import IconPicker from './IconPicker';
 import LinkFieldInput from './LinkFieldInput';
 import MediaPicker from './MediaPicker';
+import LogoAnimationNote from './LogoAnimationNote';
 import ImageCropPanel, { type BlockFocal } from './ImageCropPanel';
 import { loadInternalPages, type InternalPageOption } from './internal-pages';
 import { EmbedConsentBannerNote, EmbedIframeHostNote } from './EmbedFieldNotes';
@@ -60,6 +61,7 @@ export default function FieldInput({
   const renderVersion = useContext(RenderVersionContext);
   const siteFonts = useContext(SiteFontsContext);
   // App contract variant: a select of the app's variants, typed by hand when the app does not answer.
+  const animatesLogo = editedType?.id === 'template/site_logo' && field.name === 'hover_animation';
   if (field.extension_variants && siteId && editedType?.extension) {
     return <div style={fieldGroup}>{label}<VariantInput id={fieldId} siteId={siteId} installationId={editedType.extension.installation_id}
       componentId={editedType.extension.component_id} value={v} onChange={onChange} describedBy={describedBy} /></div>;
@@ -126,8 +128,9 @@ export default function FieldInput({
     case 'image':
     case 'file':
       if (!siteId) break;
-      return <div style={fieldGroup}>{label}<MediaPicker id={fieldId} siteId={siteId} theme="dark" kind={field.type === 'file' ? field.media ?? 'any' : 'image'} value={typeof value === 'string' ? value : ''} onChange={onChange} />
-        {field.type === 'image' && <ImageCropPanel siteId={siteId} guide={imageGuide} controls={imageControls} block={blockFocal} value={typeof value === 'string' ? value : undefined} />}</div>;
+      return <div style={fieldGroup}>{label}<MediaPicker id={fieldId} siteId={siteId} theme="dark" kind={field.type === 'file' ? field.media ?? 'any' : 'image'} uploadNote={!animatesLogo} value={typeof value === 'string' ? value : ''} onChange={onChange} />
+        {field.type === 'image' && <ImageCropPanel siteId={siteId} guide={imageGuide} controls={imageControls} block={blockFocal} value={typeof value === 'string' ? value : undefined} />}
+        {animatesLogo && typeof value === 'string' && value && <LogoAnimationNote siteId={siteId} value={value} />}</div>;
     case 'page_ref':
     case 'page_ref_list':
     case 'content_type_ref':

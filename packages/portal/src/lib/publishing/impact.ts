@@ -194,7 +194,7 @@ export function captureImpact(publication: any, orgId: string, siteId: string, m
       mime_type: item.mime_type ?? null, width: item.width ?? null, height: item.height ?? null,
       filename: item.filename ?? null, title: item.title ?? null, alt_text: item.alt_text ?? null, caption: item.caption ?? null,
       // Only a picture with a point lists it, so earlier snapshots compare unchanged.
-      ...(item.focal_point ? { focal_point: item.focal_point } : {}) });
+      ...(item.focal_point ? { focal_point: item.focal_point } : {}), ...(item.use_original === true ? { use_original: true } : {}) });
   }
   entries.sort((a, b) => entryKey(a).localeCompare(entryKey(b)));
   if (new Set(entries.map(entryKey)).size !== entries.length) throw Error('Duplicate impact identity');

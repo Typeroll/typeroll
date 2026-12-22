@@ -51,6 +51,7 @@ import {
   type UnknownFieldIssue,
 } from '@typeroll/shared';
 import { findBlock } from './block-mutations';
+import { logoAnimationValueProblem } from './media/logo-animation';
 import { listSiteFonts } from './fonts/font-library';
 import { vstore } from './version-store';
 
@@ -117,6 +118,10 @@ export async function singleBlockWriteWarnings(
       const version = await siteRenderVersion(ctx);
       if (version !== null) warnings.push(...siteLogoBlockWarnings(after, version, blockId));
     }
+    // A hover animation that will not play; only when this write chose the file.
+    if (data && Object.hasOwn(data, 'hover_animation') && after.type === 'template/site_logo') {
+      warnings.push(...await logoAnimationWarnings(ctx, [{ id: blockId, path: `${blockId}.data.hover_animation`, value: data.hover_animation }]));
+    }
     // Menu links in a narrow or heavy heading font at a small size; only when this write chose the font or size.
     if (data && (Object.hasOwn(data, 'font') || Object.hasOwn(data, 'font_size_px'))) {
       const small = smallNavigationHeadingFont(after, blockId);
@@ -124,6 +129,34 @@ export async function singleBlockWriteWarnings(
     }
   }
   return warnings;
+}
+
+interface NamedAnimation { id?: string; path: string; value: unknown }
+
+/** The hover animations of the Site logos in a block tree. */
+function treeLogoAnimations(value: unknown, path = 'blocks'): NamedAnimation[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((block, index) => {
+    if (!block || typeof block !== 'object') return [];
+    const at = `${path}[${index}]`, { id, type, data, children, slots } = block as Block;
+    return [...(type === 'template/site_logo' && data?.hover_animation ? [{ ...(id ? { id } : {}), path: `${at}.data.hover_animation`, value: data.hover_animation }] : []),
+      ...treeLogoAnimations(children, `${at}.children`), ...(Array.isArray(slots) ? slots.flatMap((slot, number) => treeLogoAnimations(slot, `${at}.slots[${number}]`)) : [])];
+  });
+}
+
+/** `site_logo_animation_unusable` for each Site logo whose animation file will not play. The write is saved; the page shows the ordinary logo. */
+async function logoAnimationWarnings(ctx: Ctx, found: NamedAnimation[]): Promise<BlockTreeWarning[]> {
+  const warnings = await Promise.all(found.slice(0, 10).map(async ({ id, path, value }): Promise<BlockTreeWarning | null> => {
+    try {
+      const reason = await logoAnimationValueProblem(ctx.orgId, ctx.siteId, value);
+      return reason ? { code: 'site_logo_animation_unusable', ...(id ? { block_id: id } : {}), block_type: 'template/site_logo', path, field: 'hover_animation',
+        message: `The logo's hover animation will not play, so the ordinary logo is shown. ${reason}` } : null;
+    } catch (error) {
+      logSkipped('block-write-warnings/logoAnimationWarnings', error);
+      return null;
+    }
+  }));
+  return warnings.filter(warning => warning !== null);
 }
 
 /** navigation_heading_font_small for the menu links found. The fonts are read only when there are any. */
@@ -294,6 +327,7 @@ export async function treeWriteWarnings(
   if (site.iframeHosts !== null) warnings.push(...embedIframeTreeWarnings(blocks, site.iframeHosts));
   // A Site logo's image and text mode renders as the Image mode below render version 37.
   warnings.push(...siteLogoTreeWarnings(blocks, site.renderVersion));
+  warnings.push(...await logoAnimationWarnings(ctx, treeLogoAnimations(blocks)));
   warnings.push(...await headingFontWarnings(ctx, smallNavigationHeadingFonts(blocks)));
   return warnings;
 }

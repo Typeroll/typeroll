@@ -362,7 +362,7 @@ async function renderLiveLists(orgId: string, siteId: string, frozen: Publicatio
   const updated_at = new Date().toISOString();
   const lookup = await media.lookup([...lists.values()].flatMap(list => list.items));
   const files = [...lists.values()].map((list): LiveListFile => ({ format: 1, key: list.key, updated_at, ...(publication.published_at ? { published_at: publication.published_at } : {}), hash: list.hash, choices: list.choices, items: list.items.map(item =>
-    resolveAuthoredVariables(transformBodyForSeo(sanitizeBody(item, list.settings.iframe_allowed_hosts), lookup.media, { defaultSizes: list.sizes, leadingImage: false }),
+    resolveAuthoredVariables(transformBodyForSeo(sanitizeBody(item, list.settings.iframe_allowed_hosts), lookup.media, { defaultSizes: list.sizes, leadingImage: false, sizesRenderVersion: resolveRenderVersion(list.settings.render_version) }),
       { year: new Date().getUTCFullYear(), renderVersion: resolveRenderVersion(list.settings.render_version), siteName: list.settings.site_name, fields: siteFields.values })) }));
   if (privateMediaReferences(files).length) throw new Error('A live list would name a private file');
   // Read from the stored records: the rendered ones have other image addresses.

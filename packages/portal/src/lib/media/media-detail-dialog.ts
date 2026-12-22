@@ -11,7 +11,8 @@ import { mediaKind, type MediaKind } from './media-search';
 import { mediaReadiness, unreadablePicture } from './readiness';
 import { announceSaved } from '../../components/saved-notice';
 import { thumbnailSource } from './thumbnail-source';
-import { publicMediaUrl } from './presentation';
+import { originalAddress, publicMediaUrl } from './presentation';
+import type { LogoAnimationReport } from './logo-animation';
 import { heicWarning } from './image-content';
 
 /**
@@ -199,12 +200,14 @@ export function openMediaDetail(options: MediaDetailOptions): Promise<MediaDetai
       row.append(copy);
       where.append(code, row);
     }
-    where.append(el('small', '', address ? 'Anyone with this address can open the file without signing in. It stays available until the file is deleted.'
+    const original = originalAddress(item);
+    where.append(el('small', '', address && item.file_publication?.state === 'public' ? 'Anyone with this address can open the file without signing in. It stays available until the file is deleted.'
+      : address ? 'This is the original file, open to anyone. CSS and other websites can use it. The address changes when the file gets another name or public path, or the site another media address.'
       : !readiness.selectable ? 'No verified file is available for preview or choosing.'
       : item.file_publication?.state === 'pending' ? 'The copy may already be public. Publish it again to verify its address before sharing it.'
       : kind === 'pdf' ? 'Only signed-in site members can open it. Publish the PDF to give it a public address.'
       : kind === 'document' ? 'Only signed-in site members can open it. Publish the file to give it a public address; visitors download it.'
-      : 'Only signed-in site members can open it. Publish a page that uses it to make it public.'));
+      : `Only signed-in site members can open this address. ${original.original_url === null ? original.original_url_note : ''}`));
     if ((kind === 'pdf' || kind === 'document') && !address && readiness.selectable) {
       if (options.canPublishFiles) {
         const publish = button(kind === 'pdf' ? 'Publish PDF' : 'Publish file');
@@ -213,8 +216,32 @@ export function openMediaDetail(options: MediaDetailOptions): Promise<MediaDetai
       } else if (options.canPublishFiles === false) where.append(el('small', '', kind === 'pdf' ? 'A Site administrator with the publish permission can publish this PDF.' : 'A Site administrator with the publish permission can publish this file.'));
     }
     const warnings = mediaWarnings(item).map((text) => { const note = el('p', 'tr-mp__warning', text); note.setAttribute('role', 'note'); return note; });
-    about.replaceChildren(largePreview(item), ...warnings, facts(item), where);
+    const details = facts(item);
+    about.replaceChildren(largePreview(item), ...warnings, details, where);
+    if (animation) details.append(animation);
   };
+  // An SVG with frames can be the animation of the Site logo block; an ordinary SVG says nothing about it.
+  let animation: HTMLElement | null = null;
+  if (item.mime_type === 'image/svg+xml' && ready()) {
+    void fetch(siteUrl(siteId, `/${encodeURIComponent(item.id)}/logo-animation`), { signal: stop.signal }).then(async response => {
+      const report = response.ok ? await response.json() as LogoAnimationReport : null;
+      if (!report || !report.usable && ['too_few_frames', 'unavailable'].includes(report.code)) return;
+      animation = el('div'); animation.style.gridColumn = '1 / -1';
+      animation.append(el('dt', '', 'Animated logo'), el('dd', '', report.usable ? `${report.frames} frames. Choose it as the animation in the Site logo block.` : `Cannot be used. ${report.reason}`));
+      about.querySelector('.tr-md__facts')?.append(animation);
+    }).catch(() => { /* Only extra information. */ });
+  }
+  // Smaller variants exist for photos and drawings in pixels only; an SVG is always its original.
+  const original = el('input'); original.type = 'checkbox'; original.id = `${titleId}-original`; original.checked = item.use_original === true;
+  const originalField = () => {
+    const box = el('div', 'tr-mp__field tr-md__original');
+    const row = el('label', 'tr-md__check'); row.htmlFor = original.id; row.append(original, el('span', '', 'Always show the original file'));
+    const note = el('small', '', 'For a film strip or another picture that must keep its exact pixels. Pages then never use a smaller version, so visitors download the whole file.'); note.id = `${original.id}-help`;
+    original.setAttribute('aria-describedby', note.id);
+    box.append(row, note);
+    return box;
+  };
+  original.addEventListener('change', () => dirty());
   // The spot every crop keeps. Null is none: the middle, or what a list or block chooses.
   let focal: FocalPoint | null = focalPointOf(item.focal_point);
   const focalField = () => {
@@ -242,6 +269,8 @@ export function openMediaDetail(options: MediaDetailOptions): Promise<MediaDetai
     const [name, ...rest] = fields.nodes;
     fieldsBox.replaceChildren(name!, field('Public path (optional)', publicPath, 'Where the published file lives on the site. Leave it empty to use the file name. Older addresses keep working.'), ...rest);
     focal = focalPointOf(item.focal_point);
+    original.checked = item.use_original === true;
+    if (kind === 'image' && ready() && item.mime_type !== 'image/svg+xml') fieldsBox.append(originalField());
     if (kind === 'image' && ready()) { const own = focalField(); fieldsBox.prepend(own.box); own.sync(); }
     for (const control of [fields.name, fields.alt, fields.title, fields.caption, publicPath]) control.addEventListener('input', dirty);
     dirty();
@@ -255,6 +284,7 @@ export function openMediaDetail(options: MediaDetailOptions): Promise<MediaDetai
       if (control.isConnected && control.value.trim() !== (item[key] ?? '')) changes[key] = control.value.trim();
     const stored = focalPointOf(item.focal_point);
     if (focal?.x !== stored?.x || focal?.y !== stored?.y) changes.focal_point = focal;
+    if (original.isConnected && original.checked !== (item.use_original === true)) changes.use_original = original.checked;
     return changes;
   };
   function dirty() { save.disabled = !Object.keys(pending()).length || Boolean(dialog.dataset.busy); }

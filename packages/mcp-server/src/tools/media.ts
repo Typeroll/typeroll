@@ -66,7 +66,7 @@ export const mediaTools: ToolDef[] = [
   },
   {
     name: 'list_media',
-    description: 'List media records (CDN URLs, alt text, mime, import status and readiness). Direct uploads appear once finalize_media has verified them. Unfinished or failed imports remain listed for repair; only choose entries with readiness.selectable true. Newest first, cursor-paginated. q keeps files whose filename, title, alt text or caption contain every word (case and accents ignored); type keeps one kind of file (image, video, pdf, document for Word/Excel/PowerPoint files, audio, other). Pass the same q and type with the cursor.',
+    description: 'List media records (CDN URLs, original_url, alt text, mime, import status and readiness). original_url is as in read_media. Direct uploads appear once finalize_media has verified them. Unfinished or failed imports remain listed for repair; only choose entries with readiness.selectable true. Newest first, cursor-paginated. q keeps files whose filename, title, alt text or caption contain every word (case and accents ignored); type keeps one kind of file (image, video, pdf, document for Word/Excel/PowerPoint files, audio, other). Pass the same q and type with the cursor.',
     inputSchema: {
       limit: z.number().int().min(1).max(200).optional(),
       cursor: z.string().optional(),
@@ -92,7 +92,7 @@ export const mediaTools: ToolDef[] = [
   },
   {
     name: 'read_media',
-    description: 'Read one media item\'s metadata by id. readiness reports state (ready, pending or failed), selectable and message; only use selectable files for new content references. For a file imported from a URL, import reports { state: pending | complete | failed, error_code, message, retry { automatic, next_attempt_at, failed_attempts } }; poll it after upload_media_from_url answers import.state "pending".',
+    description: 'Read one media item\'s metadata by id. readiness reports state (ready, pending or failed), selectable and message; only use selectable files for new content references. media.original_url is the public address of the original file as the latest publication serves it, for CSS or a link outside the site; null means there is none, and original_url_note says why. In saved content use cdn_url. For an SVG, logo_animation says whether the Site logo block can play it on hover (hover_animation): frames and size, or the reason it cannot. For a file imported from a URL, import reports { state: pending | complete | failed, error_code, message, retry { automatic, next_attempt_at, failed_attempts } }; poll it after upload_media_from_url answers import.state "pending".',
     inputSchema: { media_id: z.string() },
     handler: withErrorBoundary(async (args, { client, siteId }) => {
       const res = await client.get(siteId, `media/${encodeURIComponent(args.media_id)}`);
@@ -257,11 +257,12 @@ export const mediaTools: ToolDef[] = [
   },
   {
     name: 'update_media',
-    description: 'Patch a media item\'s alt text, focal point, filename or public path. The focal point is the spot every crop of the picture keeps in view, on its own page, in every list and on every screen size: set it once on the picture instead of adjusting each list or block. A rename must be correct: a new filename or public path must end in an extension matching the file\'s type, and nothing is appended (400 media_extension_mismatch otherwise). A public path change is applied at the next publication.',
+    description: 'Patch a media item\'s alt text, focal point, filename, public path or use_original. The focal point is the spot every crop of the picture keeps in view, on its own page, in every list and on every screen size: set it once on the picture instead of adjusting each list or block. A rename must be correct: a new filename or public path must end in an extension matching the file\'s type, and nothing is appended (400 media_extension_mismatch otherwise). A public path change is applied at the next publication.',
     inputSchema: {
       media_id: z.string(),
       alt_text: z.string().optional(),
       focal_point: z.object({ x: z.number().min(0).max(100), y: z.number().min(0).max(100) }).nullable().optional().describe('The most important spot of the picture, in percent from the left (x) and the top (y), such as { x: 50, y: 25 } for a face in the upper part. Lists, cards, templates and blocks crop around it; a focal point set on a placed block goes before it there. null clears it. Visitors see it after the next publication.'),
+      use_original: z.boolean().optional().describe('true: pages always show the original file of this picture, without a <picture> or smaller variants, also as a background. For film strips and other pictures whose exact pixels matter; the page downloads the whole file. For one <img> in HTML only, write the attribute data-use-original instead. Visitors see it after the next publication.'),
       filename: z.string().optional(),
       public_path: z.string().nullable().optional().describe('Optional path such as /products/photo.jpg. New uploads default to the root filename without date folders. Publication numbers names used by different bytes. Safe old aliases are retained for included media; reserved names do not republish deleted or unused files. Use null to choose the current filename again.'),
     },

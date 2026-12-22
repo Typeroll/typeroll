@@ -106,7 +106,7 @@ import {
   CLICKABLE_CARD_EDITOR_CSS,
 } from '@typeroll/shared';
 import { getStore } from './datastore';
-import { LIBRARY_ALT_MARKER, paths } from '@typeroll/shared';
+import { LIBRARY_ALT_MARKER, LOGO_ANIMATION_ATTRIBUTE, paths } from '@typeroll/shared';
 import { sanitizeBody } from './sanitize';
 import { previewFonts, type PreviewFonts } from './fonts/preview-fonts';
 // The published page's base stylesheets, inlined by Astro at the end of <head>.
@@ -204,6 +204,8 @@ export interface PreviewOptions {
   onImageSizes?: (sizes: string | undefined) => void;
   /** Told the render version the page rendered with. */
   onRenderVersion?: (version: number) => void;
+  /** Whether the page is saved HTML, whose images already carry their file's width. */
+  onSavedHtml?: (savedHtml: boolean) => void;
   /** Told why app contract components stay empty (their default markup could not be loaded). */
   onExtensionMarkupWarnings?: (warnings: string[]) => void;
 }
@@ -545,6 +547,7 @@ async function renderPreviewDocument(
 
   opts.onImageSizes?.(page.image_sizes_default || settings.image_sizes_default || undefined);
   opts.onRenderVersion?.(renderVersion);
+  opts.onSavedHtml?.(page.content_mode === 'html');
   // Without block scripts, blocks they would mark get the published layout (menu button, slider).
   const scriptLayout = (html: string) => opts.allowScripts === true ? html : withScriptEnhancedLayout(html);
   const documentHtml = buildHtml({
@@ -1001,6 +1004,12 @@ async function resolvePreviewMediaDocument(html: string, orgId: string, siteId: 
     const lookup = buildMediaLookup(media);
     if (needsFocal) html = applyMediaFocalPoints(html, lookup, { renderVersion });
     if (needsAlt) html = resolveLibraryAltMarkers(html, lookup);
+  }
+  // A Site logo's hover animation is written into the page, as published. A shared preview does it with its responsive images.
+  if (!opts.sharedMediaToken && html.includes(LOGO_ANIMATION_ATTRIBUTE)) {
+    const { buildMediaLookup, logoAnimationUrls, resolveLogoAnimations } = await import('@typeroll/shared');
+    const { previewLogoAnimations } = await import('./media/logo-animation');
+    html = resolveLogoAnimations(html, buildMediaLookup(await previewLogoAnimations(orgId, siteId, logoAnimationUrls(html))));
   }
   if (/<a\b[^>]*href\s*=\s*["'][^"']*(?:\.(?:pdf|docx?|xlsx|pptx)(?:[?#"'])|\/api\/sites\/[^/]+\/media\/)/i.test(html)) {
     const { rewritePreviewFileLinks } = await import('./preview-media');

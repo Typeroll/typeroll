@@ -283,6 +283,7 @@ async function otherSitePackage(ctx: PasteCtx, clipboard: BlockClipboard, source
         ...(record.title ? { title: record.title } : {}),
         ...(record.width ? { width: record.width } : {}),
         ...(record.height ? { height: record.height } : {}),
+        ...(record.use_original === true ? { use_original: true } : {}),
       });
       counts.copied++;
     }

@@ -708,7 +708,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         ...redirectHosts.map(redirect => `https://${redirect}`)].filter(Boolean);
       frozen = deferReferences ? { ...mapped.content, reference_mapping: { format: 1, media: (mapped.content as any).reference_mapping?.media ?? [], website_origins: [...new Set(previousOrigins)] } }
         : retargetWebsite(mapped.content, previousOrigins, `https://${host}`);
-      frozen = { ...frozen, site_url: `https://${host}`, site: { ...frozen.site, domain: host }, media: mapped.media, media_manifest: mapped.manifest };
+      frozen = { ...frozen, site_url: `https://${host}`, site: { ...frozen.site, domain: host }, media: mapped.media, media_manifest: mapped.manifest, ...(mapped.logoAnimations ? { logo_animations: mapped.logoAnimations } : {}) };
       if (impactSnapshot) {
         frozen.source_impact_snapshot = impactSnapshot;
         await store.updateDoc(jobPath, { build_impact: compareImpact(prior?.source_impact_snapshot, impactSnapshot, false, null, impactLegacy) });

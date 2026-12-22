@@ -191,6 +191,8 @@ ul.tr-del__deleted{list-style:none;margin:0;padding:0;display:grid;gap:.5rem}
 .tr-md__crops{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.5rem}
 .tr-md__crops img{display:block;height:64px;object-fit:cover;border-radius:6px;border:1px solid #d4d4d8}
 .tr-md__focal{justify-items:start}
+.tr-md__check{display:flex;align-items:center;gap:.6rem;min-height:44px;cursor:pointer}
+.tr-md__check input{width:20px;height:20px;flex:none;margin:0}
 .tr-md__label{font-weight:600;font-size:.875rem}
 .tr-md__address code{display:block;font-size:.8125rem;background:#f4f4f5;border-radius:8px;padding:.375rem .5rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tr-md small{color:#52525b;font-size:.8125rem}
