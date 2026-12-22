@@ -16,13 +16,19 @@ need to be an administrator.
    example **Fetch fixtures**. The button is also on the app's own page.
 2. Look at **New**. New records are drafts. Open one to change it, then save it
    and go back.
-3. Choose some, or **Choose all**, and press **Show on the site**.
+3. Choose some, or **Choose all**, and press **Show on the site**. **Remove**
+   takes away drafts you do not want, and you are not asked about them again.
 
 In a list that [updates without
 publishing](../lists/#update-without-publishing) visitors see the records at
 once. Elsewhere they show when the site is published. The answer says which. If
 a record could not be shown, it is named with the reason, for example that it
 has unsaved changes.
+
+A record that needs another one, such as a match that needs its team, is not
+shown while the other one is a draft. Press **Show both**, or finish the other
+one first. If something else is worth a look, such as a team without a picture,
+the record is shown and you are told.
 
 ## Look through changes
 
@@ -33,6 +39,8 @@ you choose records and press **Use the new values**.
 - **What you changed stays.** A field that you changed yourself is marked "You
   changed this, so yours stays", also when you use the other new values. To let
   a field follow the source again, write what the source says.
+- **Don't ask again** turns down the chosen changes. They come back only when the
+  source says something else.
 - **Someone was faster.** If a record was changed after you fetched, it is not
   overwritten. Fetch again and look at what still differs. Proposals can be used
   for a day.
@@ -40,15 +48,17 @@ you choose records and press **Use the new values**.
 ## Records you made yourself
 
 A record that you made is never changed by a fetch. If the app thinks that it is
-the same as something in the source, it asks once under **Is this the same?**:
+the same as something in the source, it asks under **Is this the same?**:
 
 - **Keep mine** leaves your record alone, and you are not asked again. The
   answers are under **Kept as yours**, where you can take one back.
 - **Use the source's data for this one** gives your record the source's values.
   After that it is treated as a fetched record.
+- **They are two different ones** adds the source's as a draft of its own.
 
-A record you delete does not come back by itself. It is listed under **You
-deleted these**. Records are never deleted or hidden because the source no
+A record you delete does not come back by itself. You are asked once, under **You
+deleted these**. What you said no to is under **Turned down**: **Ask again** takes
+the answer back, and the next fetch asks. Records are never deleted or hidden because the source no
 longer has them.
 
 ## Set up the app

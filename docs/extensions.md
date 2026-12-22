@@ -407,7 +407,7 @@ previews and the editor canvas, so serve it, and every file it imports, with
 published sites; the editor canvas imports it inside its nested opaque-origin
 frame instead of running verified bundle bytes.
 
-## Apps without a backend of their own (Core 0.3.158)
+## Apps without a backend of their own (Core 0.3.158, runtime 0.50.0)
 
 Two manifest entries let an app work from requests alone, without a database,
 storage or a credential to the site. Both send the app's own Site records (its
@@ -441,6 +441,10 @@ and `content-sources.mdx`. Implementation notes:
   `content_sources/{extension id}/links`, never in the page. A proposal is
   written with `commitWorkingCopy(…, direct)`: one transaction that fails when
   the page changed or has a draft.
+- An answer that is remembered ("keep mine", a value or an item turned down)
+  lives in the link too, so it survives a new installation of the app.
+- `showSourceRecords` refuses a record whose required reference is a draft.
+  Ordinary saves do not check that; changing them needs its own decision.
 - Secrets are decrypted for the one request and are never in state, logs or
   answers. An answer that repeats one is refused.
 - There is no scheduled fetch. Adding one needs its own decision: it must stay

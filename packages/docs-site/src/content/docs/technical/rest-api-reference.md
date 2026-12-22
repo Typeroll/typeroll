@@ -1410,7 +1410,7 @@ List the sources outside the site that its apps can fetch records from, such as 
 
 Permission: `read`
 
-Read what waits for a decision about records from one source, without asking the source again. `drafts`: new records that no visitor sees yet. `proposals`: `changed` (the source says something else than the record; each field has yours and theirs, and `stays: true` where an editor changed it here, which then stays), `question` (the app thinks a record an editor made is the same as an item of the source), `new` (not added yet) and `removed` (deleted here). `your_changes`: records whose only differences are the editor's own. `message` says it in plain sentences. Show the editor the proposals before accepting any.
+Read what waits for a decision about records from one source, without asking the source again. `drafts`: new records that no visitor sees yet. `proposals`: `changed` (the source says something else than the record; each field has yours and theirs, and `stays: true` where an editor changed it here, which then stays), `question` (the app thinks a record an editor made is the same as an item of the source), `new` (not added yet) and `removed` (deleted here, asked about once). `your_changes`: records whose only differences are the editor's own. `keep_mine` and `declined`: what the editor said no to. `note` is what the app says about a record. `message` says it in plain sentences. Show the editor the proposals before accepting any.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -1434,14 +1434,17 @@ Ask the source now. New records are added as drafts and changes become proposals
 
 Permission: `write`
 
-Use chosen proposals of the last fetch, after the editor has decided. `use`: change the record, add it as a draft, or for a question use the source's data for the editor's record. `keep`: questions answered "keep mine", which are not asked again. `ask_again`: source_ids from `keep_mine` to ask about at the next fetch. A change of a record that visitors see can be public at once: the results' `visibility` says so. A record that was changed after the fetch, or has unsaved changes, is not written and its result is `failed` with the reason; fetch again and look at what still differs. At most 50 in one call. Answers with the same `content_source` object as read_content_source, with `results` for this request.
+Use chosen proposals of the last fetch, after the editor has decided. `use`: change the record, add it as a draft, or for a question use the source's data for the editor's record. `keep`: questions answered "keep mine". `separate`: questions answered "these are two different ones", which adds the source's as a draft of its own. `decline`: turned down; it comes back only when the source says something else. `decline_records`: new drafts to take away in the same way, unless someone has changed them. `ask_again`: source_ids from `keep_mine` or `declined` to forget the answer about. A change of a record that visitors see can be public at once: the results' `visibility` says so. A record that was changed after the fetch, or has unsaved changes, is not written and its result is `failed` with the reason; fetch again and look at what still differs. A record is not added while one it points to is missing. At most 50 in one call. Answers with the same `content_source` object as read_content_source, with `results` for this request.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
 | `source_id` | path | string | yes | The source: `id` from list_content_sources. |
 | `use` | body | string[] | no | Proposal ids to use. |
 | `keep` | body | string[] | no | Ids of `question` proposals to answer "keep mine". |
-| `ask_again` | body | string[] | no | source_ids from keep_mine. |
+| `separate` | body | string[] | no | Ids of `question` proposals to answer "these are two different ones". |
+| `decline` | body | string[] | no | Proposal ids to turn down (not questions). |
+| `decline_records` | body | string[] | no | record_id of new drafts to take away. |
+| `ask_again` | body | string[] | no | source_ids from keep_mine or declined. |
 
 ### `show_content_records`
 
@@ -1449,7 +1452,7 @@ Use chosen proposals of the last fetch, after the editor has decided. `use`: cha
 
 Permission: `write`
 
-Make chosen drafts from the source visible, as saving them with the status Visible does. In a list that updates at once that is public immediately, so it needs the editor's decision like a publication does; elsewhere they show when the site is published. Each result says what visitors see (`visibility`), or why a record was not shown. At most 50 in one call. Answers with the same `content_source` object as read_content_source, with `results` for this request.
+Make chosen drafts from the source visible, as saving them with the status Visible does. In a list that updates at once that is public immediately, so it needs the editor's decision like a publication does; elsewhere they show when the site is published. Each result says what visitors see (`visibility`), or why a record was not shown. A record whose required reference is a draft is refused with `needs_records` and `needs`: ask the editor, then send both. `warnings` name what visitors will miss. At most 50 in one call. Answers with the same `content_source` object as read_content_source, with `results` for this request.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
