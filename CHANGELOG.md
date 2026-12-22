@@ -7,6 +7,7 @@
 - Render version 40 also lets padding follow a card. A call to action shown as a card or in a narrow box uses the shared card padding (`--card-padding`) instead of up to 64px above and below, by its own width, and keeps its roomy padding as a wide band. A container's padding steps follow its own width also when its width setting, its maximum width or the containers beside it on one line make it narrower than the box it sits in. Padding in pixels, styles and custom CSS still win.
 - Writes warn (`navigation_heading_font_small`) when menu links use the heading font (`core/navigation_links`, `font: "heading"`) below about 24 px and that font is known to be narrow or heavy. The write is saved. The header and footer starters use the body font, as before.
 - The routines for new sites and migrations, the QA checklist and the docs say to give a site its own media host (`media.example.com`) in the same step as its domain, when that is possible, so image addresses change once at most. The platform behaves as before.
+- The form of a record without a page of its own shows **Where it is shown**: links to the pages whose lists include it, the templates, header and footer that do, and the records that refer to it. It says when a list leaves the record out and why, and when nothing shows it. Agents and the API read the same with `find_record_appearances` and `GET /pages/{pageId}/appearances`. At most 300 pages' blocks are read for one answer, and the answer says when that was not all of them.
 
 ## 0.3.155
 

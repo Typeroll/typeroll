@@ -68,6 +68,7 @@ import { copiedLine, copyBlocksToClipboard, installClipboardShortcuts, pasteClip
 import { defaultPlacementKey, placementOptions, slotNames, takesChildren, type InsertTarget, type SlotTarget } from '../lib/editor-insert-placement';
 import { askInPage, confirmInPage, type ConfirmationQuestion } from '../lib/confirm-dialog';
 import { useUnsavedGuard } from './use-unsaved-guard';
+import RecordAppearancesPanel from './RecordAppearancesPanel';
 
 interface Props {
   responsiveBreakpoints?: ResponsiveBreakpoints | null;
@@ -2693,7 +2694,8 @@ function RecordForm({ siteId, page, draft, contentType, hasUnsaved, onChange, be
       <h2 className="block-editor__record-heading">{contentType.label_singular}</h2>
       <p className="block-editor__record-note" role="note">
         This {kind} has no page of its own. It appears in lists on other pages, so it has no preview, address,
-        template or SEO settings. Edit its fields here and save; its status is under <strong>Publish</strong>.
+        template or SEO settings. Edit its fields here and save; its status is under <strong>Publish</strong>. The pages are
+        listed under <a href="#record-appearances-heading">Where it is shown</a>.
       </p>
       <div style={fieldGroup}>
         <label htmlFor="block-page-title" style={fieldLabel}>Title</label>
@@ -2713,6 +2715,7 @@ function RecordForm({ siteId, page, draft, contentType, hasUnsaved, onChange, be
       <label style={fieldLabel} htmlFor="page-sort-order">Order in lists</label>
       <input id="page-sort-order" type="number" step="any" style={textInput} value={draft.sort_order ?? ''} onChange={e => onChange('sort_order', e.target.value === '' ? null : Number(e.target.value))} />
       <p style={{ color: '#a1a1aa', fontSize: '.85rem' }}>Lower numbers come first when a list sorts by page order. Empty values come last.</p>
+      <RecordAppearancesPanel siteId={siteId} pageId={page.id} kind={kind} savedAt={draft.date_updated} />
       <div style={{ borderTop: '1px solid #2a2a30', paddingTop: '0.85rem' }}>
         {!structureLocked && canWrite && <PageSettingsActions siteId={siteId} page={{ ...page, title: draft.title, status: draft.status, date_published: draft.date_published }} hasUnsaved={hasUnsaved} beforeLeave={beforeLeave} />}
         <p>Content type: <a style={{ color: '#a5b4fc' }} href={`/app/sites/${siteId}/content-types/${contentType.name}`}>{contentType.label_singular}</a></p>

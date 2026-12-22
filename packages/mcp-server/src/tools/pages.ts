@@ -109,6 +109,16 @@ export const pageTools: ToolDef[] = [
     }))),
   },
   {
+    name: 'find_record_appearances',
+    description: 'Where a record without a page of its own (own_page false, or a content type with no route_template, such as a match or a partner) is shown. ' +
+      'places lists the pages, page templates, header and footer whose saved lists include it, with addresses; state says shown, outside_limit (the list shows only its first records), other_dates (upcoming or past only) or missing_image (a logo list). ' +
+      'referenced_by lists the records whose fields refer to it. For an unpublished record the answer says where it will be shown once published. ' +
+      'complete: false means that only pages_checked of pages_total pages were read, so places on the others are missing. ' +
+      'Use it when an editor thinks such a record is gone, and before unpublishing or deleting one. A record with a page of its own answers record_has_own_page with its address.',
+    inputSchema: { page_id: z.string(), version: versionParam },
+    handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.get(siteId, `pages/${encodeURIComponent(args.page_id)}/appearances`, v(args.version)))),
+  },
+  {
     name: 'batch_read_pages',
     description:
       'Read up to 200 pages in a single call. Returns pages_by_id — a map keyed by page_id for easy lookup — plus a not_found list. Use to bulk-load context before a redesign sweep.',

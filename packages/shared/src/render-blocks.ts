@@ -3615,7 +3615,7 @@ export function fnv1aHex(input: string): string {
 }
 
 /** A list's `filter_values` from render version 36: nonempty strings, or none. */
-function listFilterValues(data: Record<string, unknown>, renderVersion: number | undefined): string[] | undefined {
+export function listFilterValues(data: Record<string, unknown>, renderVersion: number | undefined): string[] | undefined {
   if (resolveRenderVersion(renderVersion) < LIST_FILTER_VALUES_RENDER_VERSION || !Array.isArray(data.filter_values)) return undefined;
   const values = data.filter_values.filter((value): value is string => typeof value === 'string' && value !== '');
   return values.length ? values : undefined;

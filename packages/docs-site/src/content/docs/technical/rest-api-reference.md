@@ -3464,6 +3464,19 @@ Read the page as it was last verifiably published in this version: public title,
 | `include_html` | query | boolean | no | Also return body.html for the same part. Default false. |
 | `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
 
+### `find_record_appearances`
+
+`GET /api/v1/sites/{siteId}/pages/{page_id}/appearances`
+
+Permission: `read`
+
+Where a record without a page of its own (own_page false, or a content type with no route_template, such as a match or a partner) is shown. places lists the pages, page templates, header and footer whose saved lists include it, with addresses; state says shown, outside_limit (the list shows only its first records), other_dates (upcoming or past only) or missing_image (a logo list). referenced_by lists the records whose fields refer to it. For an unpublished record the answer says where it will be shown once published. complete: false means that only pages_checked of pages_total pages were read, so places on the others are missing. Use it when an editor thinks such a record is gone, and before unpublishing or deleting one. A record with a page of its own answers record_has_own_page with its address.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `page_id` | path | string | yes |  |
+| `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
+
 ### `batch_read_pages`
 
 `POST /api/v1/sites/{siteId}/pages/batch-read`
