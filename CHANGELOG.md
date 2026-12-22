@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.161
+
+- The Site logo can play a brand's frame animation: the frames step forward when a visitor points at the logo or reaches it with the keyboard, and backwards after, also when it is left halfway. Choose an SVG under **Animation on hover (SVG)** (`hover_animation`, and `hover_duration_ms` for the time). Its frames are groups directly under the root whose id starts with `frame`. The picture stays a sharp vector, `currentColor` follows the text, and there is no JavaScript. Touch screens, visitors who prefer reduced motion and sites with reduced motion see the first frame. It works at every render version, also with SVGs that are in the library already. A logo without it renders byte for byte as before.
+- The SVG is written into the page, so it passes the upload sanitizer again there, with stricter rules: no script, event handler or outside reference, no id or class name from the file, and CSS that applies inside the picture only. The portal, `read_media` (`logo_animation`), the write warning `site_logo_animation_unusable` and the publication say when a file cannot be used and why. The page then shows the ordinary logo.
+- A picture can always be shown as its original file, without a `<picture>` or smaller versions and also as a background, for film strips and the like: **Always show the original file** in the media library, `use_original` in `update_media` and the API, or the attribute `data-use-original` on one `<img>` in HTML.
+- `read_media` and `list_media` return `original_url`, the public address of the original file as the latest publication serves it, or `null` with the reason in `original_url_note`. The file's details in the portal say the same.
+- Render version 42 (Image files that match the width in the HTML): an `<img>` in HTML with a `width` in pixels and no `sizes` loads a file for that width, at most the width of the screen, instead of the general size. Only a width the author wrote counts. Sites on version 41 or earlier render byte for byte as before.
+
 ## 0.3.159
 
 - Render version 41 (Form buttons follow the site's button style): the submit button of a form takes the site's first style with the role Button, as other blocks' buttons do since render version 33. Earlier it had the corners of the form's fields. Another style can be chosen for one form or for all. Sites on version 40 or earlier render byte for byte as before.
