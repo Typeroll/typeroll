@@ -32,8 +32,12 @@ export interface SourceProposalView extends SourceRecordView {
   /** Why it could not be done the last time someone tried. */
   problem: string | null;
 }
+/** Something you turned down. It comes back when the source says something else, or when you ask for it again. */
+export interface SourceDeclinedView extends SourceRecordView { source_id: string; kind: 'changed' | 'new' | 'removed'; fields: SourceFieldView[] }
 export interface SourceDraftView extends SourceRecordView {
   fields: Array<{ label: string; text: string }>;
+  /** What the app says about it. */
+  note: string | null;
   /** Someone has changes of it that are not saved, so it cannot be shown yet. */
   unsaved_changes: boolean;
   visibility: Visibility;
@@ -41,10 +45,14 @@ export interface SourceDraftView extends SourceRecordView {
 export interface SourceResult {
   record_id: string;
   title: string;
-  /** `added`, `updated`, `shown`, `already_visible`, `kept`, `asked_again`, or `failed` with `code` and `message`. */
-  result: 'added' | 'updated' | 'shown' | 'already_visible' | 'kept' | 'asked_again' | 'failed';
+  /** `added`, `updated`, `shown`, `already_visible`, `kept`, `declined`, `asked_again`, or `failed` with `code` and `message`. */
+  result: 'added' | 'updated' | 'shown' | 'already_visible' | 'kept' | 'declined' | 'asked_again' | 'failed';
   code?: string;
   message?: string;
+  /** `needs_records`: show these in the same request, and it can be shown too. */
+  needs?: Array<{ record_id: string; title: string }>;
+  /** Done, but worth looking at: a record it points to is a draft or has no picture. */
+  warnings?: string[];
   visibility?: Visibility;
 }
 export interface ContentSourceSummary {
@@ -75,7 +83,8 @@ export interface ContentSourceView extends ContentSourceSummary {
   your_changes: Array<SourceRecordView & { fields: SourceFieldView[] }>;
   /** Items you answered "keep mine" about. */
   keep_mine: Array<SourceRecordView & { source_id: string }>;
-  counts: { drafts: number; new: number; changed: number; questions: number; removed: number; your_changes: number; unchanged: number; not_listed: number };
+  declined: SourceDeclinedView[];
+  counts: { drafts: number; new: number; changed: number; questions: number; removed: number; your_changes: number; declined: number; unchanged: number; not_listed: number };
   /** What the request did, record by record. */
   results?: SourceResult[];
   /** All of this in one or two sentences. */

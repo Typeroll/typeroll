@@ -249,3 +249,130 @@ describe('fetching from a source', () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe('answers that are remembered', () => {
+  it('turns down a change for exactly that value, shows it, and takes the no back', async () => {
+    await site();
+    says(item('1', 'A – B')); await fetchNow(); await show(['league-1']);
+    says(item('1', 'A – B', { kickoff: '17:00' }));
+    const view = await fetchNow();
+    const done = await accept({ decline: [view.proposals[0]!.id] });
+    expect(done).toMatchObject({ results: [{ result: 'declined' }], proposals: [], declined: [{ source_id: '1', kind: 'changed', record_id: 'league-1', fields: [{ name: 'kickoff', yours: '15:00', theirs: '17:00' }] }] });
+    expect(await fetchNow()).toMatchObject({ proposals: [], your_changes: [], declined: [{ source_id: '1' }] });
+    // Another field changes: only that one is asked about, and using it leaves the no in place.
+    says(item('1', 'A – B', { kickoff: '17:00', home_goals: 1, away_goals: 0 }));
+    const goals = await fetchNow();
+    expect(goals.proposals[0]!.fields.map(field => field.name)).toEqual(['starts', 'kickoff', 'home_goals', 'away_goals'].slice(2));
+    await accept({ use: [goals.proposals[0]!.id] });
+    expect((await page('league-1'))!.fields).toMatchObject({ kickoff: '15:00', home_goals: 1 });
+    expect(await fetchNow()).toMatchObject({ proposals: [], your_changes: [], declined: [{ fields: [{ name: 'kickoff' }] }] });
+    // The source says something else about it: asked again.
+    says(item('1', 'A – B', { kickoff: '18:00', home_goals: 1, away_goals: 0 }));
+    expect(await fetchNow()).toMatchObject({ declined: [], proposals: [{ fields: [{ name: 'kickoff', theirs: '18:00' }] }] });
+    says(item('1', 'A – B', { kickoff: '17:00', home_goals: 1, away_goals: 0 }));
+    expect((await fetchNow()).declined).toHaveLength(1);
+    expect(await accept({ ask_again: ['1'] })).toMatchObject({ declined: [], results: [{ result: 'asked_again' }] });
+    expect((await fetchNow()).proposals).toHaveLength(1);
+  });
+
+  it('asks once about a deleted record, and again only for another value', async () => {
+    await site();
+    says(item('1', 'A – B')); await fetchNow(); await show(['league-1']);
+    await (await import('../../lib/version-store')).vstore.deletePage(ORG, SITE, MAIN_VERSION_ID, 'league-1');
+    expect((await fetchNow()).proposals).toMatchObject([{ kind: 'removed' }]);
+    expect(await fetchNow()).toMatchObject({ proposals: [], declined: [{ source_id: '1', kind: 'removed', title: 'A – B' }] });
+    says(item('1', 'A – B', { starts: '2099-07-01' }));
+    const again = await fetchNow();
+    expect(again.proposals).toMatchObject([{ kind: 'removed' }]);
+    await accept({ use: [again.proposals[0]!.id] });
+    expect(await page('league-1')).toMatchObject({ status: 'draft', fields: { starts: '2099-07-01' } });
+    expect(await fetchNow()).toMatchObject({ proposals: [], declined: [] });
+  });
+
+  it('takes away a new draft that is not wanted, but never one that someone has worked on', async () => {
+    await site();
+    says(item('1', 'A – B'), item('2', 'C – D')); await fetchNow();
+    await save('league-2', { title: 'C – D, our words' });
+    const { commitWorkingCopy, mergeWorkingCopy } = await import('../../lib/working-copy');
+    await mergeWorkingCopy(editor, { kind: 'page', id: 'league-2' }, { title: 'Our words' }, 'e'); await commitWorkingCopy(editor, { kind: 'page', id: 'league-2' }, 'e', 'portal');
+    const view = await accept({ decline_records: ['league-1', 'league-2'] });
+    expect(view.results).toMatchObject([{ record_id: 'league-1', result: 'declined' }, { record_id: 'league-2', result: 'failed', code: 'changed_here' }]);
+    expect(await page('league-1')).toBeNull(); expect(await page('league-2')).toMatchObject({ title: 'Our words' });
+    expect(view.declined).toMatchObject([{ source_id: '1', title: 'A – B' }]);
+    expect(await fetchNow()).toMatchObject({ results: [], declined: [{ source_id: '1' }] });
+    expect(await page('league-1')).toBeNull();
+    await accept({ ask_again: ['1'] });
+    expect((await fetchNow()).proposals).toMatchObject([{ kind: 'removed', record_id: 'league-1' }]);
+    await expect(accept({ decline_records: [] })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('adds the source\'s as its own draft when the two are different ones', async () => {
+    await site([fixture('league-1', 'Made by hand')]);
+    says(item('1', 'A – B'));
+    const view = await fetchNow();
+    const done = await accept({ separate: [view.proposals[0]!.id] });
+    expect(done.results).toMatchObject([{ result: 'added' }]);
+    expect(await page('league-1')).toMatchObject({ title: 'Made by hand', status: 'published' }); expect(await page('league-1-2')).toMatchObject({ title: 'A – B', status: 'draft' });
+    expect(await fetchNow()).toMatchObject({ proposals: [], counts: { drafts: 1, unchanged: 1 } });
+  });
+});
+
+describe('records that need each other', () => {
+  const club = (id: string, title: string, extra: Record<string, unknown> = {}) => ({ source_id: `t${id}`, record_id: `team-${id}`, content_type: 'team', title, fields: {}, ...extra });
+  async function required() { await site(); const s = await store(), { id: _id, ...type } = (await s.getDoc<any>(paths.contentType(ORG, SITE, 'fixture')))!; await s.setDoc(paths.contentType(ORG, SITE, 'fixture'), { ...type, fields: type.fields.map((field: any) => field.name === 'home' ? { ...field, required: true } : field) }); }
+
+  it('are added in the right order, with what the app says about them', async () => {
+    await site();
+    says(item('1', 'A – B', { home: 'team-a' }, { note: 'Moved to a neutral ground.' }), club('a', 'Alfa'));
+    const view = await fetchNow();
+    expect(view.results).toMatchObject([{ record_id: 'team-a', result: 'added' }, { record_id: 'league-1', result: 'added' }]);
+    expect(view.drafts.find(draft => draft.record_id === 'league-1')).toMatchObject({ note: 'Moved to a neutral ground.', fields: expect.arrayContaining([{ label: 'Home', text: 'Alfa' }]) });
+  });
+
+  it('are not added or changed when the one they point to is missing', async () => {
+    await site();
+    says(item('1', 'A – B', { home: 'team-x' }));
+    const view = await fetchNow();
+    expect(view.results).toMatchObject([{ record_id: 'league-1', result: 'failed', code: 'reference_missing', message: 'Its Home “team-x” is not on the site.' }]);
+    expect(await page('league-1')).toBeNull(); expect(view.proposals[0]!.problem).toContain('is not on the site');
+    says(item('1', 'A – B')); await fetchNow();
+    says(item('1', 'A – B', { home: 'team-x' }));
+    const changed = await fetchNow(), done = await accept({ use: [changed.proposals[0]!.id] });
+    expect(done.results).toMatchObject([{ result: 'failed', code: 'reference_missing' }]);
+    expect((await page('league-1'))!.fields!.home).toBeUndefined();
+  });
+
+  it('wait for the answer to a question, and then point to the record the editor chose', async () => {
+    await site([team('mine', 'Alfa FC')]);
+    says(item('1', 'A – B', { home: 'team-a' }), club('a', 'Alfa', { same_as: 'mine' }));
+    const view = await fetchNow();
+    expect(view.results).toMatchObject([{ record_id: 'league-1', result: 'failed', message: expect.stringContaining('Answer the question about it first') }]);
+    const question = view.proposals.find(proposal => proposal.kind === 'question')!, waiting = view.proposals.find(proposal => proposal.kind === 'new')!;
+    expect((await accept({ keep: [question.id], use: [waiting.id] })).results).toMatchObject([{ result: 'kept' }, { result: 'added' }]);
+    expect((await page('league-1'))!.fields!.home).toBe('mine');
+    expect(await fetchNow()).toMatchObject({ proposals: [], your_changes: [], counts: { unchanged: 1 } });
+  });
+
+  it('are not shown without what they need, which can be shown with them', async () => {
+    await required();
+    const s = await store(), { id: _id, ...type } = (await s.getDoc<any>(paths.contentType(ORG, SITE, 'team')))!;
+    await s.setDoc(paths.contentType(ORG, SITE, 'team'), { ...type, fields: [...type.fields, { name: 'crest', type: 'image', label: 'Crest' }] });
+    says(club('a', 'Alfa'), club('b', 'Beta'), item('1', 'A – B', { home: 'team-a', away: 'team-b' }));
+    await fetchNow();
+    const refused = await show(['league-1']);
+    expect(refused.results).toEqual([{ record_id: 'league-1', title: 'A – B', result: 'failed', code: 'needs_records', message: 'Its Home “Alfa” is a draft, so visitors would see it without one.', needs: [{ record_id: 'team-a', title: 'Alfa' }] }]);
+    expect((await page('league-1'))!.status).toBe('draft');
+    const both = await show(['league-1', 'team-a']);
+    expect(both.results).toMatchObject([{ record_id: 'league-1', result: 'shown', warnings: ['“Alfa” has no picture (Crest).', 'Its Away “Beta” is a draft, so visitors do not see it.'] }, { record_id: 'team-a', result: 'shown' }]);
+    await save('league-1', { status: 'draft', date_published: undefined } as never);
+    await (await import('../../lib/version-store')).vstore.deletePage(ORG, SITE, MAIN_VERSION_ID, 'team-a');
+    expect((await show(['league-1'])).results).toMatchObject([{ result: 'failed', code: 'needs_missing' }]);
+  });
+
+  it('an ordinary save is not refused for a draft reference, as before', async () => {
+    await required();
+    says(club('a', 'Alfa'), item('1', 'A – B', { home: 'team-a' })); await fetchNow();
+    await (await import('../../lib/content-write')).applyContentWrite(editor, { kind: 'page', id: 'league-1' }, { status: 'published' }, { updatedBy: 'e', actor: 'portal' });
+    expect((await page('league-1'))!.status).toBe('published');
+  });
+});

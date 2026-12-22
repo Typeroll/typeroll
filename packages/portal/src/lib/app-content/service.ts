@@ -14,7 +14,7 @@
 // has changed since.
 
 import { createHash, randomUUID } from 'node:crypto';
-import { MAIN_VERSION_ID, paths, type ContentType, type ExtensionInstallation, type ExtensionVersion, type Page, type SharePermission } from '@typeroll/shared';
+import { DEFAULT_CONTENT_TYPE, MAIN_VERSION_ID, paths, refFields, refIds, type ContentType, type ExtensionInstallation, type ExtensionVersion, type Page, type SharePermission } from '@typeroll/shared';
 import { AppNotRunnable, appContentType, callRecords, enabledInstallations, namedContentTypes, recordsOfTypes, runnableRelease, siteContentTypes, type AppRecords, type AppWarning } from '../app-records/load';
 import { appSiteContext } from '../app-files/input';
 import { callProblem } from '../app-files/service';
@@ -28,13 +28,14 @@ import { versionedExtensionInstallation } from '../extensions/version-config';
 import type { WriteActor } from '../field-authority';
 import { createPage } from '../page-create';
 import { visibilitiesAfterWrite } from '../page-visibility';
+import { listRevisions } from '../revisions';
 import { validatePageFields } from '../page-fields';
 import { logWarning } from '../runtime/error-log';
 import { decryptSecret } from '../secret-crypto';
 import { structureLockApplies, STRUCTURE_LOCKED_MESSAGE } from '../structure-lock';
-import { PageWriteConflict } from '../version-store';
-import { commitWorkingCopy, listWorkingCopies, WorkingCopyError, type WcCtx } from '../working-copy';
-import { acceptedValues, compareWithSite, heldValues, sameValue, seenValues, type KeptRecord, type Proposal, type ProposedField, type SourceLink } from './compare';
+import { PageWriteConflict, vstore } from '../version-store';
+import { commitWorkingCopy, listWorkingCopies, readWorkingCopy, WorkingCopyError, type WcCtx } from '../working-copy';
+import { acceptedValues, compareWithSite, heldValues, inOrder, itemDigest, recordAliases, sameValue, seenDigest, seenValues, valueDigest, withAliases, type DeclinedItem, type KeptRecord, type Proposal, type ProposedField, type SourceLink } from './compare';
 import { CONTENT_SYNC_LIMITS, namedSecrets, sourceAnswer } from './contract';
 import { MAX_PER_REQUEST, type ContentSourceSummary, type ContentSourceView, type SourceFieldView, type SourceRecordView, type SourceResult } from './view';
 
@@ -65,6 +66,7 @@ interface SourceState {
   warnings?: AppWarning[];
   proposals?: Array<Proposal & { problem?: string }>;
   kept?: KeptRecord[];
+  declined?: DeclinedItem[];
   unchanged?: number;
   /** Proposals that did not fit. */
   left_out?: number;
@@ -179,14 +181,14 @@ function describe({ source, pages }: Pick<Loaded, 'source' | 'pages'>, siteId: s
 
 async function present(ctx: SourceCtx, loaded: Loaded, results?: SourceResult[]): Promise<ContentSourceView> {
   const { source, state, links, pages } = loaded, about = describe(loaded, ctx.siteId), time = Date.now();
-  const linked = [...links.values()].filter(link => !link.keep_mine);
+  const linked = [...links.values()].filter(link => !link.keep_mine), notes = new Map(linked.map(link => [link.record_id, link.note ?? null]));
   // A record that was visible and is a draft again was hidden by someone: it is not waiting to be shown.
   const waiting = linked.flatMap(link => { const page = pages.get(link.record_id); return page && page.status !== 'published' && page.status !== 'unlisted' && !page.date_published ? [page] : []; });
   const [visibilities, drafted] = await Promise.all([visibilitiesAfterWrite(ctx, waiting.map(page => ({ page }))), waiting.length ? listWorkingCopies(ctx).then(copies => new Set(copies.filter(copy => copy.kind === 'page').map(copy => copy.target_id))) : new Set<string>()]);
   const drafts = waiting.map((page, index) => ({ ...about.record(page.id, page.content_type ?? 'page', page.title),
     fields: (source.types.find(type => type.id === (page.content_type ?? 'page'))?.fields ?? []).filter(field => field.rendered !== false).map(field => ({ label: field.label || field.name, text: about.say(page.content_type ?? 'page', field.name, page.fields?.[field.name]) })).filter(field => field.text).slice(0, 8),
-    unsaved_changes: drafted.has(page.id), visibility: visibilities[index]! })).sort((a, b) => a.title.localeCompare(b.title));
-  const proposals = (state.proposals ?? []).map(({ id, kind, record_id, content_type, title, status, fields, note, problem }) => ({ ...about.record(record_id, content_type, title), id, kind, status: pages.get(record_id)?.status ?? status, fields: about.fields(content_type, fields), note: note ?? null, problem: problem ?? null }));
+    note: notes.get(page.id) ?? null, unsaved_changes: drafted.has(page.id), visibility: visibilities[index]! })).sort((a, b) => a.title.localeCompare(b.title));
+  const proposals = (state.proposals ?? []).map(({ id, kind, record_id, content_type, title, status, fields, note, problem }) => ({ ...about.record(record_id, content_type, title), id, kind, status: pages.get(record_id)?.status ?? status, fields: about.fields(content_type, fields.filter(field => !field.declined)), note: note ?? null, problem: problem ?? null }));
   const fetching = (state.lease_until ?? 0) > time, expires = state.fetched_at ? Date.parse(state.fetched_at) + PROPOSALS_LAST_MS : null;
   const of = (kind: Proposal['kind']) => proposals.filter(proposal => proposal.kind === kind).length;
   const view: Omit<ContentSourceView, 'message'> = {
@@ -196,7 +198,8 @@ async function present(ctx: SourceCtx, loaded: Loaded, results?: SourceResult[])
     report: state.report || null, warnings: state.warnings ?? [], drafts, proposals,
     your_changes: (state.kept ?? []).map(({ record_id, content_type, title, fields }) => ({ ...about.record(record_id, content_type, title), fields: about.fields(content_type, fields) })),
     keep_mine: [...links.values()].filter(link => link.keep_mine).map(link => ({ ...about.record(link.record_id, link.content_type, link.record_id), source_id: link.source_id })),
-    counts: { drafts: drafts.length, new: of('new'), changed: of('changed'), questions: of('question'), removed: of('removed'), your_changes: state.kept?.length ?? 0, unchanged: state.unchanged ?? 0, not_listed: state.left_out ?? 0 },
+    declined: (state.declined ?? []).map(({ source_id, record_id, content_type, title, kind, fields }) => ({ ...about.record(record_id, content_type, title), source_id, kind, fields: about.fields(content_type, fields) })),
+    counts: { drafts: drafts.length, new: of('new'), changed: of('changed'), questions: of('question'), removed: of('removed'), your_changes: state.kept?.length ?? 0, declined: state.declined?.length ?? 0, unchanged: state.unchanged ?? 0, not_listed: state.left_out ?? 0 },
     ...(results ? { results } : {}),
   };
   return { ...view, message: message(view) };
@@ -257,13 +260,14 @@ export async function fetchContentSource(ctx: SourceCtx, installationId: string)
     let size = 0;
     const fits = compared.proposals.filter(proposal => (size += JSON.stringify(proposal).length) <= STATE_CHARACTERS);
     const stored = await updateState(path, state => state.lease === lease ? { ...state, problem: null, report: answer.report, warnings: answer.warnings.slice(0, 100), fetched_at: now(), fetched_by: ctx.actorId,
-      proposals: fits, kept: compared.kept.slice(0, 200), unchanged: compared.unchanged, left_out: compared.proposals.length - fits.length } : null);
+      proposals: fits, kept: compared.kept.slice(0, 200), declined: compared.declined.slice(0, 200), unchanged: compared.unchanged, left_out: compared.proposals.length - fits.length } : null);
     if (!stored) throw new ContentSourceError('Someone else fetched at the same time. Read the proposals again.', 409, 'fetch_running');
-    for (const link of compared.seen) await getStore().setDoc(linkPath(ctx, installation.extension_id, link.source_id), link as unknown as Record<string, unknown>);
+    for (const link of compared.seen) await getStore().setDoc(linkPath(ctx, installation.extension_id, link.source_id), plain(link));
 
-    const fresh = fits.filter(proposal => proposal.kind === 'new').slice(0, DRAFTS_PER_FETCH), results: SourceResult[] = [];
+    // One that waited since it could not be added is tried again: what it points to may be here now.
+    const fresh = inOrder(fits, types).filter(proposal => proposal.kind === 'new').slice(0, DRAFTS_PER_FETCH), results: SourceResult[] = [];
     const locked = fresh.length > 0 && await structureLockApplies(ctx);
-    for (const proposal of fresh) results.push(locked ? failedResult(proposal, 'structure_locked', STRUCTURE_LOCKED_MESSAGE) : await attempt(proposal, () => addDraft(ctx, source, proposal, null)));
+    for (const proposal of fresh) results.push(locked ? failedResult(proposal, 'structure_locked', STRUCTURE_LOCKED_MESSAGE) : await attempt(proposal, () => addDraft(ctx, source, proposal, fits)));
     await settle(path, results, fresh);
     await recordExtensionAudit({ ownerOrgId: ctx.orgId, siteId: ctx.siteId, extensionId: installation.extension_id, installationId, action: 'extension.content_fetched', actorId: ctx.actorId,
       metadata: { version: release.version, items: answer.items.length, added: results.filter(result => result.result === 'added').length } });
@@ -304,7 +308,7 @@ const failedResult = (proposal: Pick<Proposal, 'record_id' | 'title'>, code: str
 async function attempt(proposal: Pick<Proposal, 'record_id' | 'title'>, work: () => Promise<SourceResult['result']>): Promise<SourceResult> {
   try { return { record_id: proposal.record_id, title: proposal.title, result: await work() }; }
   catch (error) {
-    if (error instanceof WorkingCopyError || error instanceof ContentSourceError) return failedResult(proposal, error.code ?? 'refused', error.message);
+    if (error instanceof WorkingCopyError || error instanceof ContentSourceError) return { ...failedResult(proposal, error.code ?? 'refused', error.message), ...(error.code === 'needs_records' ? { needs: error.details!.needs as SourceResult['needs'] } : {}) };
     if (error instanceof PageWriteConflict) return failedResult(proposal, 'outdated', OUTDATED);
     logWarning('content_source_write_failed', error, { record: proposal.record_id });
     return failedResult(proposal, 'write_failed', 'It could not be saved. Try again.');
@@ -322,27 +326,59 @@ async function settle(path: string, results: SourceResult[], proposals: readonly
 }
 
 const provenance = (source: Source) => `app:${source.installation.extension_id}`;
-const linkEffect = async (ctx: SourceCtx, source: Source, link: SourceLink): Promise<ConditionalEffect> => {
-  const path = linkPath(ctx, source.installation.extension_id, link.source_id);
-  return { path, data: link as unknown as Record<string, unknown>, expected: await getStore().getDoc(path), replace: true };
-};
+const plain = (link: SourceLink) => JSON.parse(JSON.stringify(link)) as Record<string, unknown>;
+interface StoredLink { path: string; link: SourceLink | null; expected: Record<string, unknown> | null }
+async function readLink(ctx: SourceCtx, source: Source, sourceId: string): Promise<StoredLink> {
+  const path = linkPath(ctx, source.installation.extension_id, sourceId), expected = await getStore().getDoc<SourceLink>(path);
+  return { path, expected: expected as Record<string, unknown> | null, link: expected };
+}
+const linkEffect = ({ path, expected }: StoredLink, link: SourceLink): ConditionalEffect => ({ path, data: plain(link), expected, replace: true });
+/** Only an answer is remembered; the record is not written. */
+async function writeLink(stored: StoredLink, link: SourceLink): Promise<void> {
+  if (!await getStore().compareAndReplaceDoc(stored.path, stored.expected, plain(link))) throw new ContentSourceError('It was answered a moment ago.', 409, 'outdated');
+}
+const newLink = (ctx: SourceCtx, proposal: Proposal, record_id: string): SourceLink => ({ source_id: proposal.source_id, record_id, content_type: proposal.content_type, seen: {}, by: ctx.actorId, at: now(),
+  ...(record_id === proposal.item.record_id ? {} : { asked_id: proposal.item.record_id }), ...(proposal.note ? { note: proposal.note } : {}) });
+
+const typeOf = (source: Source, id: string) => source.types.find(type => type.id === id)!;
+const pageAt = (ctx: SourceCtx, id: string) => vstore.page(ctx.orgId, ctx.siteId, MAIN_VERSION_ID, id);
+
+/** The proposal with its references at the records that stand for them now: a question about one of them may have been answered since. */
+async function settled(ctx: SourceCtx, source: Source, proposal: Proposal, others: readonly Proposal[]): Promise<Proposal> {
+  const links = await getStore().listDocs<SourceLink>(`${root(ctx, source.installation.extension_id)}/links`), aliases = recordAliases(links), type = typeOf(source, proposal.content_type);
+  const item = withAliases(proposal.item, type, aliases);
+  const next = item === proposal.item ? proposal : { ...proposal, item, fields: proposal.fields.map(field => field.name in item.fields ? { ...field, theirs: item.fields[field.name] } : field) };
+  // Never a record that points at nothing: a match without its team is worse than one that waits.
+  const written = next.kind === 'changed' || next.kind === 'question' ? acceptedValues(next).fields : item.fields;
+  for (const { field } of refFields(type)) for (const id of refIds(written[field.name])) {
+    if (await pageAt(ctx, id)) continue;
+    const other = others.find(entry => entry.item.record_id === id || entry.record_id === id);
+    throw new ContentSourceError(`Its ${field.label || field.name} “${other?.title ?? id}” is not on the site${other?.kind === 'question' ? ' yet. Answer the question about it first.' : other ? ', because it could not be added. See what is wrong with it first.' : '.'}`, 409, 'reference_missing');
+  }
+  return next;
+}
 
 /** A new record is always a draft, whatever the app says. The link is written with it or not at all. */
-async function addDraft(ctx: SourceCtx, source: Source, proposal: Proposal, link: SourceLink | null): Promise<'added'> {
-  const { item } = proposal;
-  const next: SourceLink = { source_id: item.source_id, record_id: item.record_id, content_type: item.content_type, seen: seenValues(item), by: ctx.actorId, at: now() };
-  const effect = await linkEffect(ctx, source, next);
-  if (Boolean(effect.expected) !== Boolean(link)) throw new ContentSourceError('It was added a moment ago.', 409, 'outdated');
-  await createPage(ctx, { id: item.record_id, title: item.title, content_type: item.content_type, status: 'draft', fields: Object.fromEntries(Object.entries(item.fields).filter(([, value]) => value !== null && value !== '')), ...(item.own_page === false ? { own_page: false } : {}) } as Partial<Page>,
-    ctx.actor, ctx.actorId, undefined, undefined, { effects: [effect], importRunId: provenance(source) });
+async function addDraft(ctx: SourceCtx, source: Source, proposal: Proposal, others: readonly Proposal[]): Promise<'added'> {
+  if (await structureLockApplies(ctx)) throw new ContentSourceError(STRUCTURE_LOCKED_MESSAGE, 403, 'structure_locked');
+  const { item } = await settled(ctx, source, proposal, others), stored = await readLink(ctx, source, proposal.source_id);
+  if (stored.link && (stored.link.keep_mine || await pageAt(ctx, stored.link.record_id))) throw new ContentSourceError('It is on the site already.', 409, 'outdated');
+  // Its own id, or the next free one when a record of the editor has it.
+  let id = stored.link && !stored.link.never_added ? stored.link.record_id : item.record_id;
+  for (let n = 2; await pageAt(ctx, id); n++) id = `${item.record_id.slice(0, 94)}-${n}`;
+  const link: SourceLink = { ...newLink(ctx, proposal, id), seen: seenValues(item) };
+  await createPage(ctx, { id, title: item.title, content_type: item.content_type, status: 'draft', fields: Object.fromEntries(Object.entries(item.fields).filter(([, value]) => value !== null && value !== '')), ...(item.own_page === false ? { own_page: false } : {}) } as Partial<Page>,
+    ctx.actor, ctx.actorId, undefined, undefined, { effects: [linkEffect(stored, link)], importRunId: provenance(source) });
   return 'added';
 }
 
 /** Writes what the editor accepted, unless anything it rests on has changed. */
-async function applyProposal(ctx: SourceCtx, source: Source, proposal: Proposal, link: SourceLink | null): Promise<'updated'> {
-  const values = acceptedValues(proposal), all = seenValues(proposal.item), stays = new Set(proposal.fields.filter(field => field.stays).map(field => field.name));
-  const seen = { ...link?.seen, ...Object.fromEntries(Object.entries(all).filter(([name]) => !stays.has(name))) };
-  const effect = await linkEffect(ctx, source, { source_id: proposal.source_id, record_id: proposal.record_id, content_type: proposal.content_type, seen, by: ctx.actorId, at: now() });
+async function applyProposal(ctx: SourceCtx, source: Source, raw: Proposal, others: readonly Proposal[]): Promise<'updated'> {
+  const proposal = await settled(ctx, source, raw, others), stored = await readLink(ctx, source, proposal.source_id);
+  if (proposal.kind === 'changed' ? !stored.link || stored.link.keep_mine : stored.link) throw new ContentSourceError(OUTDATED, 409, 'outdated');
+  const values = acceptedValues(proposal), unwritten = new Set(proposal.fields.filter(field => field.stays || field.declined).map(field => field.name));
+  const link: SourceLink = { ...(stored.link ?? newLink(ctx, proposal, proposal.record_id)), seen: { ...stored.link?.seen, ...Object.fromEntries(Object.entries(seenValues(proposal.item)).filter(([name]) => !unwritten.has(name))) } };
+  const effect = linkEffect(stored, link);
   const check = (page: Page) => {
     const held = heldValues(proposal.item, page);
     if ((page.content_type ?? 'page') !== proposal.content_type || Object.entries(proposal.expect).some(([name, value]) => !sameValue(held[name], value))) throw new ContentSourceError(OUTDATED, 409, 'outdated');
@@ -352,12 +388,37 @@ async function applyProposal(ctx: SourceCtx, source: Source, proposal: Proposal,
   if (Object.keys(update).length) await commitWorkingCopy(ctx, { kind: 'page', id: proposal.record_id }, ctx.actorId, ctx.actor, undefined, { fields: update, check, sources, effects: [effect] });
   else {
     // Nothing differs: only that the two are the same is new.
-    const page = await getStore().getDoc<Page>(paths.page(ctx.orgId, ctx.siteId, proposal.record_id));
+    const page = await pageAt(ctx, proposal.record_id);
     if (!page) throw new ContentSourceError('The record is gone.', 409, 'outdated');
     check(page);
-    if (!await getStore().compareAndReplaceDoc(effect.path, effect.expected ?? null, effect.data)) throw new ContentSourceError(OUTDATED, 409, 'outdated');
+    await writeLink(stored, link);
   }
   return 'updated';
+}
+
+/** Turned down for as long as the source says exactly this. */
+async function declineProposal(ctx: SourceCtx, source: Source, proposal: Proposal): Promise<'declined'> {
+  const stored = await readLink(ctx, source, proposal.source_id), { link } = stored;
+  if (proposal.kind === 'question') throw new ContentSourceError('Answer the question instead: use the source\'s data, keep yours, or say that they are two different ones.', 400, 'not_a_proposal');
+  if (link?.keep_mine || (proposal.kind !== 'new' && !link)) throw new ContentSourceError(OUTDATED, 409, 'outdated');
+  if (proposal.kind === 'changed') await writeLink(stored, { ...link!, declined: { ...link!.declined, ...Object.fromEntries(proposal.fields.filter(field => !field.stays).map(field => [field.name, valueDigest(field.theirs)])) } });
+  else await writeLink(stored, { ...(link ?? { ...newLink(ctx, proposal, proposal.item.record_id), never_added: true }), turned_down: itemDigest(proposal.item) });
+  return 'declined';
+}
+
+/** Takes away a draft nobody has worked on, and remembers the no. Whatever someone wrote is never deleted here. */
+async function declineDraft(ctx: SourceCtx, source: Source, id: string, { links, state, pages }: Loaded): Promise<{ result: 'declined'; item: DeclinedItem }> {
+  const link = [...links.values()].find(entry => entry.record_id === id && !entry.keep_mine), page = pages.get(id);
+  if (!link || !page) throw new ContentSourceError('It is not a new record from this source.', 404, 'not_found');
+  if (page.status === 'published' || page.status === 'unlisted' || page.date_published) throw new ContentSourceError('It has been visible. Open it to hide or delete it.', 409, 'not_new');
+  if (await structureLockApplies(ctx)) throw new ContentSourceError(STRUCTURE_LOCKED_MESSAGE, 403, 'structure_locked');
+  const touched = await readWorkingCopy(ctx, { kind: 'page', id }) ?? (await listRevisions({ orgId: ctx.orgId, siteId: ctx.siteId, versionId: MAIN_VERSION_ID, kind: 'page', resourceIds: [id] }))[0];
+  if (touched) throw new ContentSourceError('Someone has changed it. Open it and delete it there if you do not want it.', 409, 'changed_here');
+  const proposal = state.proposals?.find(entry => entry.source_id === link.source_id), stored = await readLink(ctx, source, link.source_id), type = typeOf(source, link.content_type);
+  await writeLink(stored, { ...link, turned_down: proposal ? itemDigest(proposal.item) : seenDigest(link.seen) });
+  await vstore.deletePage(ctx.orgId, ctx.siteId, MAIN_VERSION_ID, id);
+  return { result: 'declined', item: { source_id: link.source_id, record_id: id, content_type: link.content_type, title: page.title, kind: 'removed',
+    fields: Object.keys(link.seen).filter(name => name !== '$title').flatMap(name => { const value = page.fields?.[name]; return value === undefined || value === null || value === '' ? [] : [{ name, label: type.fields.find(field => field.name === name)?.label || name, yours: null, theirs: value }]; }) } };
 }
 
 export interface AcceptInput {
@@ -365,7 +426,13 @@ export interface AcceptInput {
   use?: unknown;
   /** Questions answered "keep mine". Not asked again. */
   keep?: unknown;
-  /** source_ids of `keep_mine` to ask about again at the next fetch. */
+  /** Questions answered "these are two different ones": the source's is added as a draft of its own. */
+  separate?: unknown;
+  /** Proposals turned down. They come back when the source says something else. */
+  decline?: unknown;
+  /** New drafts turned down: taken away, and not added again while the source says the same. */
+  decline_records?: unknown;
+  /** source_ids of `keep_mine` or `declined`: forget the answer and ask at the next fetch. */
   ask_again?: unknown;
 }
 const ids = (value: unknown, name: string): string[] => {
@@ -375,41 +442,66 @@ const ids = (value: unknown, name: string): string[] => {
 };
 
 export async function acceptProposals(ctx: SourceCtx, installationId: string, input: AcceptInput): Promise<ContentSourceView> {
-  const source = await sourceFor(ctx, installationId), extensionId = source.installation.extension_id;
+  const source = await sourceFor(ctx, installationId), statePath = root(ctx, source.installation.extension_id);
   requireEditor(ctx, source);
-  const use = ids(input.use, 'use'), keep = ids(input.keep, 'keep'), again = ids(input.ask_again, 'ask_again');
-  const total = use.length + keep.length + again.length;
+  const answers = (['use', 'keep', 'separate', 'decline'] as const).flatMap(answer => ids(input[answer], answer).map(id => ({ id, answer })));
+  const drafts = ids(input.decline_records, 'decline_records'), again = ids(input.ask_again, 'ask_again'), total = answers.length + drafts.length + again.length;
   if (!total) throw new ContentSourceError('Choose at least one proposal.', 400, 'invalid_request');
   if (total > MAX_PER_REQUEST) throw new ContentSourceError(`Send at most ${MAX_PER_REQUEST} at a time.`, 400, 'too_many');
-  if (use.some(id => keep.includes(id))) throw new ContentSourceError('A proposal cannot be both used and kept.', 400, 'invalid_request');
-  const loaded = await load(ctx, source), { state, links } = loaded;
-  if (use.length + keep.length && (!state.fetched_at || Date.parse(state.fetched_at) + PROPOSALS_LAST_MS <= Date.now())) throw new ContentSourceError('The proposals are too old. Fetch again.', 409, 'proposals_expired');
-  const known = new Map((state.proposals ?? []).map(proposal => [proposal.id, proposal])), results: SourceResult[] = [], handled: Proposal[] = [];
-  for (const id of [...use, ...keep]) {
-    const proposal = known.get(id);
-    if (!proposal) { results.push({ record_id: '', title: id, result: 'failed', code: 'outdated', message: 'It is not among the proposals of the last fetch. Read them again.' }); continue; }
-    const link = links.get(proposal.source_id) ?? null;
-    handled.push(proposal);
-    results.push(await attempt(proposal, async () => {
-      if (keep.includes(id)) {
-        if (proposal.kind !== 'question') throw new ContentSourceError('Only a question can be answered with “Keep mine”. A change you do not accept changes nothing.', 400, 'not_a_question');
-        const effect = await linkEffect(ctx, source, { source_id: proposal.source_id, record_id: proposal.record_id, content_type: proposal.content_type, seen: {}, keep_mine: true, by: ctx.actorId, at: now() });
-        if (effect.expected || !await getStore().compareAndReplaceDoc(effect.path, null, effect.data)) throw new ContentSourceError('It was answered a moment ago.', 409, 'outdated');
+  if (new Set(answers.map(({ id }) => id)).size !== answers.length) throw new ContentSourceError('A proposal can have only one answer.', 400, 'invalid_request');
+  const loaded = await load(ctx, source), { state, links } = loaded, all = state.proposals ?? [];
+  if (answers.length && (!state.fetched_at || Date.parse(state.fetched_at) + PROPOSALS_LAST_MS <= Date.now())) throw new ContentSourceError('The proposals are too old. Fetch again.', 409, 'proposals_expired');
+  const known = new Map(all.map(proposal => [proposal.id, proposal])), results: SourceResult[] = [], handled: Proposal[] = [], outcome: SourceResult[] = [], declined: DeclinedItem[] = [];
+  for (const { id } of answers) if (!known.has(id)) results.push({ record_id: '', title: id, result: 'failed', code: 'outdated', message: 'It is not among the proposals of the last fetch. Read them again.' });
+  const answerOf = new Map(answers.map(({ id, answer }) => [id, answer]));
+  // Answers about records come before the records that point to them.
+  for (const proposal of inOrder(all, new Map(source.types.map(type => [type.id, type])))) {
+    const answer = answerOf.get(proposal.id);
+    if (!answer) continue;
+    const result = await attempt(proposal, async (): Promise<SourceResult['result']> => {
+      if (answer === 'decline') return declineProposal(ctx, source, proposal);
+      if (answer !== 'use') {
+        if (proposal.kind !== 'question') throw new ContentSourceError('Only a question can be answered like that. Use the proposal or turn it down.', 400, 'not_a_question');
+        if (answer === 'separate') return addDraft(ctx, source, proposal, all);
+        const stored = await readLink(ctx, source, proposal.source_id);
+        if (stored.link) throw new ContentSourceError('It was answered a moment ago.', 409, 'outdated');
+        await writeLink(stored, { ...newLink(ctx, proposal, proposal.record_id), keep_mine: true });
         return 'kept';
       }
-      if (proposal.kind === 'new' || proposal.kind === 'removed') return addDraft(ctx, source, proposal, proposal.kind === 'removed' ? link : null);
-      if (proposal.kind === 'changed' ? !link || link.keep_mine : link || [...links.values()].some(other => other.record_id === proposal.record_id && !other.keep_mine)) throw new ContentSourceError(OUTDATED, 409, 'outdated');
-      return applyProposal(ctx, source, proposal, link);
-    }));
+      if (proposal.kind === 'new' || proposal.kind === 'removed') return addDraft(ctx, source, proposal, all);
+      if (proposal.kind === 'question' && [...links.values()].some(other => other.record_id === proposal.record_id && !other.keep_mine)) throw new ContentSourceError(OUTDATED, 409, 'outdated');
+      return applyProposal(ctx, source, proposal, all);
+    });
+    if (result.result === 'declined') declined.push({ source_id: proposal.source_id, record_id: proposal.record_id, content_type: proposal.content_type, title: proposal.title, kind: proposal.kind as DeclinedItem['kind'], fields: proposal.fields.filter(field => !field.stays) });
+    handled.push(proposal); outcome.push(result); results.push(result);
   }
-  const outcome = results.filter(result => result.record_id || result.result !== 'failed');
-  for (const sourceId of again) {
-    const link = links.get(sourceId);
-    if (link?.keep_mine) await getStore().deleteDoc(linkPath(ctx, extensionId, sourceId));
-    results.push(link?.keep_mine ? { record_id: link.record_id, title: loaded.pages.get(link.record_id)?.title ?? link.record_id, result: 'asked_again' } : { record_id: '', title: sourceId, result: 'failed', code: 'not_found', message: 'There is no such answer to take back.' });
-  }
-  await settle(root(ctx, extensionId), outcome, handled);
+  for (const id of drafts) results.push(await attempt({ record_id: id, title: loaded.pages.get(id)?.title ?? id }, async () => {
+    const done = await declineDraft(ctx, source, id, loaded);
+    declined.push(done.item);
+    return done.result;
+  }));
+  const forgotten = new Set<string>();
+  for (const sourceId of again) results.push(await attempt({ record_id: links.get(sourceId)?.record_id ?? '', title: state.declined?.find(entry => entry.source_id === sourceId)?.title ?? loaded.pages.get(links.get(sourceId)?.record_id ?? '')?.title ?? sourceId }, async () => {
+    const stored = await readLink(ctx, source, sourceId);
+    if (!stored.link || !(stored.link.keep_mine || stored.link.declined || stored.link.turned_down)) throw new ContentSourceError('There is no such answer to take back.', 404, 'not_found');
+    const { declined: _values, turned_down: _item, ...link } = stored.link;
+    if (link.keep_mine || link.never_added) await getStore().deleteDoc(stored.path); else await writeLink(stored, link);
+    forgotten.add(sourceId);
+    return 'asked_again';
+  }));
+  await settle(statePath, outcome, handled);
+  const gone = new Set(declined.map(entry => entry.source_id));
+  if (declined.length || forgotten.size) await updateState(statePath, current => ({ ...current, declined: [...(current.declined ?? []).filter(entry => !forgotten.has(entry.source_id) && !gone.has(entry.source_id)), ...declined],
+    // A draft that was taken away has nothing left to change.
+    proposals: (current.proposals ?? []).filter(proposal => !drafts.includes(proposal.record_id) || !gone.has(proposal.source_id)) }));
   return present(ctx, await load(ctx, source), await withVisibility(ctx, results));
+}
+
+/** What a record must have visible beside it, and what is only worth knowing. */
+interface Neighbours { needs: Array<{ label: string; id: string }>; notes: Array<{ label: string; id: string }> }
+function neighbours(page: Page, type: ContentType): Neighbours {
+  const all = refFields(type).flatMap(({ field }) => refIds(page.fields?.[field.name]).map(id => ({ label: field.label || field.name, id, required: field.required === true })));
+  return { needs: all.filter(entry => entry.required), notes: all.filter(entry => !entry.required) };
 }
 
 /** Makes chosen records from the source visible, as saving them with the status Visible would. */
@@ -419,20 +511,51 @@ export async function showSourceRecords(ctx: SourceCtx, installationId: string, 
   const chosen = ids(recordIds, 'record_ids');
   if (!chosen.length) throw new ContentSourceError('Choose at least one record.', 400, 'invalid_request');
   if (chosen.length > MAX_PER_REQUEST) throw new ContentSourceError(`Send at most ${MAX_PER_REQUEST} at a time.`, 400, 'too_many');
-  const { pages, links } = await load(ctx, source), linked = new Set([...links.values()].filter(link => !link.keep_mine).map(link => link.record_id));
-  const drafted = new Set((await listWorkingCopies(ctx)).filter(copy => copy.kind === 'page').map(copy => copy.target_id)), results: SourceResult[] = [];
-  for (const id of chosen) {
-    const page = pages.get(id), about = { record_id: id, title: page?.title || id };
-    results.push(await attempt(about, async () => {
-      if (!page || !linked.has(id)) throw new ContentSourceError(`It is not a record from ${source.release.manifest.content_sync!.source_name ?? source.release.manifest.name}.`, 404, 'not_found');
+  const { links } = await load(ctx, source), linked = new Set([...links.values()].filter(link => !link.keep_mine).map(link => link.record_id));
+  const types = new Map((await siteContentTypes(ctx.orgId, ctx.siteId)).map(type => [type.id, type])), pages = new Map<string, Page | null>();
+  const read = async (id: string) => { if (!pages.has(id)) pages.set(id, await pageAt(ctx, id)); return pages.get(id)!; };
+  const kindOf = (page: Page) => types.get(page.content_type ?? DEFAULT_CONTENT_TYPE.id);
+  // A record of the editor may be shown here only because one from the source cannot be without it.
+  const needed = new Set<string>();
+  for (const id of chosen) { const page = linked.has(id) ? await read(id) : null, type = page && kindOf(page); if (page && type) for (const need of neighbours(page, type).needs) needed.add(need.id); }
+  const results = new Map<string, SourceResult>();
+  const show = async (id: string, above: readonly string[]): Promise<void> => {
+    if (results.has(id) || above.includes(id)) return;
+    const page = await read(id), type = page && kindOf(page), about = { record_id: id, title: page?.title || id }, beside = page && type ? neighbours(page, type) : { needs: [], notes: [] };
+    for (const { id: other } of beside.needs) if (chosen.includes(other)) await show(other, [...above, id]);
+    const result = await attempt(about, async () => {
+      if (!page || !type || !(linked.has(id) || needed.has(id))) throw new ContentSourceError(`It is not a record from ${source.release.manifest.content_sync!.source_name ?? source.release.manifest.name}.`, 404, 'not_found');
+      if (!mayEdit(ctx, type.id)) throw new ContentSourceError(`You cannot change ${type.label_plural}. Ask an administrator of the site.`, 403, 'content_permission');
       if (page.status === 'published') return 'already_visible';
-      if (drafted.has(id)) throw new ContentSourceError('It has unsaved changes. Open it, save or discard them, and try again.', 409, 'unsaved_changes');
+      if (await readWorkingCopy(ctx, { kind: 'page', id })) throw new ContentSourceError('It has unsaved changes. Open it, save or discard them, and try again.', 409, 'unsaved_changes');
+      const hidden: Array<{ label: string; id: string; page: Page | null }> = [];
+      for (const need of beside.needs) { const other = await read(need.id); if (other?.status !== 'published') hidden.push({ ...need, page: other }); }
+      if (hidden.length) {
+        const [first] = hidden, gone = hidden.find(entry => !entry.page);
+        if (gone) throw new ContentSourceError(`Its ${gone.label} is no longer on the site, so visitors would see it without one. Open it and choose another.`, 409, 'needs_missing');
+        const failed = hidden.find(entry => results.get(entry.id)?.result === 'failed');
+        if (failed) throw new ContentSourceError(`Its ${failed.label} “${failed.page!.title}” could not be shown, so visitors would see it without one.`, 409, 'needs_failed');
+        throw new ContentSourceError(`Its ${first!.label} “${first!.page!.title}” is a draft, so visitors would see it without one.`, 409, 'needs_records', { needs: [...new Map(hidden.map(entry => [entry.id, { record_id: entry.id, title: entry.page!.title }])).values()] });
+      }
       await applyContentWrite(ctx, { kind: 'page', id }, { status: 'published' }, { updatedBy: ctx.actorId, actor: ctx.actor });
+      pages.set(id, { ...page, status: 'published' });
       return 'shown';
-    }));
-  }
-  if (results.some(result => result.result === 'shown')) await markSiteDirty(ctx.orgId, ctx.siteId, ctx.versionId);
-  return present(ctx, await load(ctx, source), await withVisibility(ctx, results));
+    });
+    if (result.result === 'shown') {
+      const warnings: string[] = [];
+      for (const { label, id: other } of [...beside.needs, ...beside.notes]) {
+        const target = await read(other), pictures = target ? kindOf(target)?.fields.filter(field => field.type === 'image' && field.rendered !== false) ?? [] : [];
+        if (target?.status !== 'published') warnings.push(`Its ${label} “${target?.title ?? other}” is ${target ? 'a draft' : 'no longer on the site'}, so visitors do not see it.`);
+        else if (pictures.length && pictures.every(field => !target.fields?.[field.name])) warnings.push(`“${target.title}” has no picture (${pictures.map(field => field.label || field.name).join(', ')}).`);
+      }
+      if (warnings.length) result.warnings = [...new Set(warnings)];
+    }
+    results.set(id, result);
+  };
+  for (const id of chosen) await show(id, []);
+  const listed = chosen.map(id => results.get(id)!);
+  if (listed.some(result => result.result === 'shown')) await markSiteDirty(ctx.orgId, ctx.siteId, ctx.versionId);
+  return present(ctx, await load(ctx, source), await withVisibility(ctx, listed));
 }
 
 /** What visitors see now of every record the request wrote. */

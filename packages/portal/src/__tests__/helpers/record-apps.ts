@@ -14,7 +14,7 @@ export const FILES = 'inst_calendar', SOURCE = 'inst_fixtures', FILES_APP = 'org
 export const base = 'https://media.example.com/live';
 export const store = async () => (await import('../../lib/datastore')).getStore();
 
-const shared = { schema_version: 3, version: '1.0.0', runtime_compatibility: '>=0.46.0 <1.0.0', distribution: 'private', developer: { name: 'Example', support_url: 'https://example.com', privacy_url: 'https://example.com' } };
+const shared = { schema_version: 3, version: '1.0.0', runtime_compatibility: '>=0.50.0 <1.0.0', distribution: 'private', developer: { name: 'Example', support_url: 'https://example.com', privacy_url: 'https://example.com' } };
 export const filesManifest = {
   ...shared, id: FILES_APP, name: 'Example calendar', permissions: [{ scope: 'content:read', reason: 'Read what visitors see.' }],
   record_types: [{ type: 'calendar', label: 'Calendar', description: 'A calendar.', shape: 'entry', title_field: 'name', permissions: { read: 'read', write: 'admin' },

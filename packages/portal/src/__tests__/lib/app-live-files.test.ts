@@ -205,6 +205,21 @@ describe('live files of an app', () => {
     expect(await seen('a')).toMatchObject({ state: 'draft', earlier_version_visible: false });
   });
 
+  it('come back after the site moved, with the first publication at its new organization', async () => {
+    await site();
+    // The state stays with the source's storage; the installation and its settings move.
+    await (await store()).deleteDoc(`${paths.site(ORG, SITE)}/live_files/apps`); objects.clear();
+    await (await import('../../lib/live-lists')).refreshLiveListsAfterPublication(ORG, SITE, MAIN_VERSION_ID); await runWork();
+    expect(ics()).toContain('SUMMARY:Alfa');
+  });
+
+  it('never get configuration that is not public', async () => {
+    await site();
+    await (await store()).updateDoc(paths.extensionInstallation(ORG, SITE, FILES), { public_config: { heading: 'Shown' }, private_config: { internal: 'PRIVATE-CONFIG' } });
+    await save('a', { title: 'x' }); await runWork();
+    expect(calls.at(-1)!.body.config).toEqual({ heading: 'Shown' }); expect(calls.at(-1)!.text).not.toContain('PRIVATE-CONFIG');
+  });
+
   it('link to a page only while visitors can open it at that address', async () => {
     await site([fixture('p', 'With page', {}, { own_page: true })]);
     const s = await store();

@@ -173,7 +173,7 @@ export async function refreshLiveListsAfterPublication(orgId: string, siteId: st
   try { await refreshLiveLists(orgId, siteId); }
   catch (error) { console.warn(`[live-lists] site ${siteId}: not refreshed after the publication`, error instanceof Error ? error.message : error); }
   // Apps' files link to the pages of the publication that is live now. Only asked for here; the work runs by itself.
-  try { await (await import('./app-files/service')).appFilesSiteChanged(orgId, siteId); }
+  try { await (await import('./app-files/service')).appFilesSiteChanged(orgId, siteId, { installation: true }); }
   catch (error) { ignoreError('live-lists/appFilesSiteChanged')(error); }
 }
 

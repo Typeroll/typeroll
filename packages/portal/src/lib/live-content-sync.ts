@@ -19,7 +19,7 @@ export async function republishSiteLiveFiles(orgId: string, siteId: string): Pro
   const live = await publishLiveSiteFields({ orgId, siteId, versionId: MAIN_VERSION_ID }, fields, null);
   if (live && !('removed' in live)) count(live);
   await refreshLiveLists(orgId, siteId, { rewrite: true });
-  await appFilesSiteChanged(orgId, siteId);
+  await appFilesSiteChanged(orgId, siteId, { installation: true });
   return { published, failed };
 }
 
