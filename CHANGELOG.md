@@ -6,6 +6,7 @@
 - Without a subscription, the publication plan still lists the rest of the setup, such as domains and the build engine, so everything can be done in one go. Earlier it named only the missing subscription.
 - The Builds card does its own steps around the Cloudflare build token: it prepares the build project, notices the token without **Refresh status** and then finishes the setup with a test build. The steps match Cloudflare's current dashboard and name the GitHub account to choose there, and when GitHub is already connected the card suggests GitHub Actions, which needs no build token.
 - A checkbox in a form, such as **Keep the build engine updated automatically**, sits beside its label instead of in the middle of a full-width row. The choice shows once the build engine exists.
+- The HTML parser (parse5) is updated to 8.1.1, which fixes crashes, slow parsing and altered output from malformed HTML.
 
 ## 0.3.154
 
