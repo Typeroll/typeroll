@@ -274,7 +274,7 @@ export const navigationLinks: BlockType = {
     { name:'justify', type:'select', label:'Row alignment', options:['start','center','end','space-between'], default:'start', responsive:true, min_render_version:16 },
     // Render version 24: where each link and the group label sit across the block, such as centred footer columns on phones.
     { name:'link_align', type:'select', label:'Link alignment', options:['start','center','end'], option_labels:['Start','Centre','End'], default:'start', responsive:true, min_render_version:24 },
-    { name:'font', type:'select',label:'Font',options:['inherit','body','heading'],default:'inherit' },
+    { name:'font', type:'select',label:'Font',options:['inherit','body','heading'],default:'inherit', help:'A narrow or heavy heading font is hard to read in a menu below about 24 px. Choose Body there.' },
     pixels('icon_size_px','Link icon size (px)',8,96),pixels('icon_gap_px','Icon gap (px)',0,80),
     { name:'color', type:'color', label:'Link color' },
     { name:'density', type:'select', label:'Link density', options:['comfortable','compact-desktop','compact'], option_labels:['Comfortable','Compact on desktop','Compact at every width'], default:'comfortable', editor_group:'appearance' },

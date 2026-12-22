@@ -20,6 +20,10 @@ blocks need render version 15: read `read_site_settings` → `render.version`
 and raise it with `tr-upgrade-rendering` if it is lower. Below 15, or for a
 one-off link list, use inline `links` instead.
 
+Keep menus in the body font: leave `core/navigation_links` → `font` at its
+default. A narrow or heavy heading font below about 24 px is hard to read, and
+writes warn with `navigation_heading_font_small`.
+
 ## Preconditions
 
 1. Read `get_site_capabilities`, `read_site_settings`, `list_partials`, and

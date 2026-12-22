@@ -93,6 +93,13 @@ From render version 16, `core/navigation_links.justify` places a row of links:
 a header row can centre its links on phones and push them to the end on wider
 screens without a wrapping container.
 
+Links follow the body font unless `core/navigation_links.font` says
+`"heading"`. A narrow (condensed) or heavy heading font is hard to read at menu
+sizes, so a write that uses one below about 24px is saved with the warning
+`navigation_heading_font_small`. It is given only when the font is known to be
+narrow or heavy: from the font catalog, from the site's uploaded files or from
+the family's name. Set `font: "body"`, or `font_size_px` to 24 or more.
+
 From render version 24, `core/navigation_links.link_align` places each link and
 the group label across the block: `start` (the default), `center` or `end`. It
 is responsive too, so a footer column can centre every line on phones and keep
