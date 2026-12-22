@@ -31,7 +31,7 @@ export class ContractCallError extends Error {
 export async function callContractApp(
   installation: ExtensionInstallation,
   release: ExtensionVersion,
-  purpose: 'component_variants' | 'default_markup' | 'email_queue' | 'app_invocation',
+  purpose: 'component_variants' | 'default_markup' | 'email_queue' | 'app_invocation' | 'live_files' | 'content_sync',
   path: string,
   body: Record<string, unknown>,
   limits = { requestBytes: 262144, responseBytes: 262144 },
@@ -71,7 +71,9 @@ export async function listExtensionVariants(
   if (!release || !component) throw new ContractCallError('Component not found', 404, 'not_found');
   if (component.render_mode !== 'contract_component') throw new ContractCallError('Only app contract components have variants', 409, 'not_a_contract_component');
   if (!component.variants) return { variants: STANDARD_VARIANTS, source: 'standard' };
-  const data = await callContractApp(installation, release, 'component_variants', component.variants.path, { component_id: component.id });
+  const context = await (await import('../app-files/component-context')).componentContext(installation, release);
+  const data = await callContractApp(installation, release, 'component_variants', component.variants.path, { component_id: component.id, ...context },
+    context ? { requestBytes: 1024 * 1024, responseBytes: 262144 } : undefined);
   if (!Array.isArray(data.variants) || data.variants.length > 500) throw new ContractCallError('The app returned invalid variants');
   const variants = data.variants.map((raw) => {
     const item = raw as { id?: unknown; label?: unknown };

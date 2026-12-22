@@ -35,6 +35,7 @@ import {
 import { getStore } from '../datastore';
 import { ConnectionError } from '../publishing/connections';
 import { pagePathSegment } from '../site-urls';
+import { componentContext, type FrozenAddresses } from '../app-files/component-context';
 import { callContractApp, ContractCallError } from './contract-calls';
 
 export const MAX_MARKUP_BYTES = 256 * 1024;
@@ -182,8 +183,11 @@ export type ContractMarkupRequest = (
   installation: ExtensionInstallation, release: ExtensionVersion, path: string, body: Record<string, unknown>,
 ) => Promise<Record<string, unknown>>;
 
-const defaultRequest: ContractMarkupRequest = (installation, release, path, body) => callContractApp(installation, release, 'default_markup', path, body,
-  { requestBytes: 1024 * 1024, responseBytes: 16 * 1024 * 1024 });
+const markupRequest = (frozen?: FrozenAddresses): ContractMarkupRequest => async (installation, release, path, body) => {
+  const context = await componentContext(installation, release, frozen);
+  return callContractApp(installation, release, 'default_markup', path, { ...body, ...context }, { requestBytes: (context ? 2 : 1) * 1024 * 1024, responseBytes: 16 * 1024 * 1024 });
+};
+const defaultRequest = markupRequest();
 
 /** One app call's validated answer for the mounts it was asked about. */
 export type ContractMarkupAnswer = (
@@ -330,7 +334,7 @@ export async function prepareExtensionMarkup(args: {
 }): Promise<{ markup?: FrozenExtensionMarkup; warnings: string[] }> {
   const { mounts, defaultLanguage, locations } = collectContractMounts(args.frozen, args.snapshot);
   if (!mounts.size) return { warnings: [] };
-  return requestContractMarkup({ ...args, mounts, defaultLanguage, retryDelaysMs: args.retryDelaysMs ?? PUBLICATION_RETRY_DELAYS_MS, failClosed: { locations } });
+  return requestContractMarkup({ ...args, request: args.request ?? markupRequest(args.frozen), mounts, defaultLanguage, retryDelaysMs: args.retryDelaysMs ?? PUBLICATION_RETRY_DELAYS_MS, failClosed: { locations } });
 }
 
 /**
@@ -350,6 +354,6 @@ export async function estimateExtensionMarkup(args: {
 }): Promise<FrozenExtensionMarkup | undefined> {
   const { mounts, defaultLanguage } = collectContractMounts(args.frozen, args.snapshot);
   if (!mounts.size) return undefined;
-  try { return (await requestContractMarkup({ ...args, mounts, defaultLanguage, retryDelaysMs: [] })).markup; }
+  try { return (await requestContractMarkup({ ...args, request: args.request ?? markupRequest(args.frozen), mounts, defaultLanguage, retryDelaysMs: [] })).markup; }
   catch (error) { logSkipped('contract-markup/estimateExtensionMarkup/requestContractMarkup', error); return args.prior?.extension_markup; }
 }

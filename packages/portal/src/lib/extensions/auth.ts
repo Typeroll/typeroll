@@ -351,7 +351,7 @@ export function signInstallationAssertion(args: {
    * Narrows what the proof may be used for. A derivation token must not be
    * replayable as a documentation read, or the reverse.
    */
-  purpose?: 'documentation' | 'build_derivation' | 'form_action' | 'form_options' | 'component_variants' | 'default_markup' | 'email_queue' | 'app_invocation';
+  purpose?: 'documentation' | 'build_derivation' | 'form_action' | 'form_options' | 'component_variants' | 'default_markup' | 'email_queue' | 'app_invocation' | 'live_files' | 'content_sync';
   bodySha256?: string;
   version?: string;
   now?: Date;

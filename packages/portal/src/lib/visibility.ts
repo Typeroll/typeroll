@@ -30,9 +30,10 @@ export type VisibilityState =
 
 export interface VisibilityPlace {
   /** `own_page`: the record's page; `lists`: every list that includes it; `references`: pages that refer to it; `search`: search on the site and search engines. */
-  kind: 'own_page' | 'page' | 'template' | 'header' | 'footer' | 'lists' | 'references' | 'search';
+  kind: 'own_page' | 'page' | 'template' | 'header' | 'footer' | 'lists' | 'references' | 'search' | 'file';
   id: string;
   title: string;
+  /** `file`: a file beside the site's pages, such as a calendar people subscribe to; its address is absolute. */
   /** The page's address, or null for a place that several pages share. */
   address: string | null;
 }
@@ -120,7 +121,7 @@ export function visibilityMessage(facts: VisibilityFacts, words: VisibilityWords
         return `Visible ${site.version ? `at the address of the version “${site.version}”` : 'on the site'} since ${time(facts.visible_since!)}${own || !facts.shown_in.length ? '' : ` in ${placeNames(facts.shown_in)}`}.${record.status === 'unlisted' ? ' Only people who have its address find it.' : ''}${laterText}${searchText}${problem}${schedule}${version}`;
       }
       case 'waiting': return site.publishing_now ? 'Saved. The site is being published now, and this shows when that is finished.'
-        : `Saved. Waits until ${publish}${site.published_at ? '' : ' for the first time'}.${facts.earlier_version_visible === true ? ' Visitors see the earlier version until then.' : facts.earlier_version_visible === false ? ' Visitors do not see it until then.' : ''}${schedule}${version}`;
+        : `Saved. Waits until ${publish}${site.published_at ? '' : ' for the first time'}.${facts.earlier_version_visible === true ? ' Visitors see the earlier version until then.' : facts.earlier_version_visible === false ? ' Visitors do not see it until then.' : ''}${problem}${schedule}${version}`;
       case 'updating': return `Saved. It is being shown on the live site now, which takes about a minute.${facts.earlier_version_visible ? ' Visitors see the earlier version until then.' : ''}`;
       case 'failed': return `Saved, but not shown on the live site.${facts.earlier_version_visible ? ' Visitors see the earlier version.' : ''}${problem}`;
       case 'not_listed': return `Saved. No list on the site shows it now. A list can leave it out by its filter, its dates or its number of items.${laterText}${schedule}`;

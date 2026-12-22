@@ -93,6 +93,9 @@ export async function changeSiteLifecycle(input: {
   if (action === 'archive' && archived) return { status: 200, body: { status: 'archived', site: site.id } };
   if (action === 'restore' && !archived) return { status: 200, body: { status: 'active', site: site.id } };
 
+  // Files that apps keep up to date, such as a calendar people subscribe to,
+  // would go stale unseen: they leave with the archiving and return with it undone.
+  const followed = async () => (await import('./app-files/service')).appFilesSiteChanged(ownerOrgId, site.id);
   if (action === 'archive') {
     // A live custom domain still serves visitors from the last published
     // artifact, and archiving does not take it down — publishing is what stops.
@@ -122,6 +125,7 @@ export async function changeSiteLifecycle(input: {
     // Conditional: a transfer freezing the site meanwhile wins, and archiving waits for it.
     const won = await getStore().compareAndUpdateDoc<Site>(paths.site(ownerOrgId, site.id), current => !siteTransferFrozen(current), { lifecycle });
     if (!won) return { status: 409, body: { error: SITE_TRANSFER_FROZEN_MESSAGE, code: 'site_transfer_in_progress' } };
+    await followed();
     return { status: 200, body: { status: 'archived', site: site.id, message: ARCHIVED_SITE_MESSAGE } };
   }
 
@@ -141,5 +145,6 @@ export async function changeSiteLifecycle(input: {
   // Restore. `null` rather than a deleted key so the write is a plain field
   // update on every datastore backend.
   await getStore().updateDoc(paths.site(ownerOrgId, site.id), { lifecycle: null });
+  await followed();
   return { status: 200, body: { status: 'active', site: site.id } };
 }

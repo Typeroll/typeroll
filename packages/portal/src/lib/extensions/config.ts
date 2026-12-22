@@ -40,13 +40,14 @@ export function buildExtensionConfig(
     if (property.format === 'secret') {
       const previous = existing?.secret_config_enc?.[key];
       if (typeof value === 'string' && value && value !== SECRET_MASK) secrets[key] = encryptSecret(value);
-      else if (previous) secrets[key] = previous;
+      // Null takes a stored value away; leaving it out keeps it.
+      else if (previous && value !== null) secrets[key] = previous;
       if (required.has(key) && !secrets[key]) return `${property.title ?? key} is required`;
       continue;
     }
 
     const previous = property.public ? existing?.public_config?.[key] : existing?.private_config?.[key];
-    const resolved = value === undefined || value === '' ? previous ?? property.default : value;
+    const resolved = value === null ? undefined : value === undefined || value === '' ? previous ?? property.default : value;
     if (required.has(key) && (resolved === undefined || resolved === null || resolved === '')) {
       return `${property.title ?? key} is required`;
     }

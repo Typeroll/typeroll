@@ -25,6 +25,7 @@ import {
   type FrozenExtensionMarkup,
   type FrozenExtensionMarkupApp,
 } from '@typeroll/shared';
+import { componentContext } from '../app-files/component-context';
 import {
   LANGUAGE,
   requestContractMarkup,
@@ -56,11 +57,13 @@ function prune(now: number): void {
 }
 
 function cachedAnswer(orgId: string, siteId: string, answer: ContractMarkupAnswer): ContractMarkupAnswer {
-  return (installation, release, path, requested) => {
+  return async (installation, release, path, requested) => {
+    // An app that links to its live files shows its settings as they are now.
+    const context = await componentContext(installation, release);
     const now = Date.now();
     prune(now);
     const key = createHash('sha256').update(JSON.stringify([orgId, siteId, installation.id, installation.updated_at ?? '', release.version, path,
-      requested.map((mount) => mount.key).sort()])).digest('hex');
+      requested.map((mount) => mount.key).sort(), context])).digest('hex');
     const hit = cache.get(key);
     if (hit && hit.expires > now) return hit.answer;
     const entry: CacheEntry = { answer: answer(installation, release, path, requested), expires: now + CACHE_TTL_MS, bytes: 0 };

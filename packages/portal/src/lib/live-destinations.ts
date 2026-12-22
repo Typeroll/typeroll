@@ -1,10 +1,11 @@
 // Live destinations: files on the live site that change when a record is
 // saved, without a publication. Today that is the lists with `live_updates`
-// (live-lists.ts). A destination answers two questions about a record: may a
+// (live-lists.ts) and the files apps have Core write (app-files). A destination answers two questions about a record: may a
 // save change what visitors see, and what do its files hold now. Whatever
 // writes files of its own when a record is saved is one more entry in
 // DESTINATIONS; saving, the editor, REST and MCP then speak about it the same.
 
+import { appFileAnswer, appFilesRecordsChanged, appFileTypes, readAppFilesState, requestAppFiles } from './app-files/service';
 import { hasOwnPage, MAIN_VERSION_ID, type ContentType, type Page, type PageSummary } from '@typeroll/shared';
 import { liveListRecordsChanged, liveListVisibility, refreshLiveLists, retryLiveLists, writtenVersion } from './live-lists';
 import { placesShowing, type PublishedPlace } from './published-places';
@@ -40,6 +41,12 @@ export interface LiveAnswer {
 export interface LiveDestinationState {
   /** Content types whose records it shows. */
   types: readonly string[];
+  /**
+   * Its files stand beside the site's pages and lists: they show the saved
+   * version also of a record with its own page, and a record they leave out
+   * may still show in a list.
+   */
+  beside?: true;
   /** What its files hold is recorded. False once: after an update, until they are looked at again. */
   known: boolean;
   /** `hidden`: the record is a draft, unlisted or deleted now, so no file should show it. */
@@ -117,11 +124,32 @@ const lists: LiveDestination = {
 const distinct = (places: PublishedPlace[]): VisibilityPlace[] => places.filter((place, index) => places.findIndex(other => other.kind === place.kind && other.id === place.id) === index)
   .map(({ kind, id, title, address }) => ({ kind, id, title, address }));
 
-export const DESTINATIONS: readonly LiveDestination[] = [lists];
+/** Files that apps return, such as a calendar people subscribe to. The app names the records each file shows. */
+const appFiles: LiveDestination = {
+  id: 'app_files',
+  recordsChanged: appFilesRecordsChanged,
+  refresh: async () => undefined,
+  retried: async (orgId, siteId) => { if (await readAppFilesState(orgId, siteId)) await requestAppFiles(orgId, siteId); },
+  async read(orgId, siteId) {
+    const state = await readAppFilesState(orgId, siteId);
+    return {
+      types: appFileTypes(state), beside: true, known: true,
+      answer(record, _type, { hidden, now }) {
+        const found = state && appFileAnswer(state, record, { hidden, saved: savedAt(record), now, patience: LIVE_WRITE_PATIENCE_MS });
+        const places: VisibilityPlace[] = (found?.places ?? []).map(({ name, title, url }) => ({ kind: 'file' as const, id: name, title, address: url }));
+        if (!found) return { state: 'absent', held: false, since: null, problem: null, shown_in: [], expected: [], later: [] };
+        const current = found.state === 'current';
+        return { state: found.state, held: places.length > 0, since: found.since, problem: found.problem, shown_in: current ? places : [], expected: places, later: [] };
+      },
+    };
+  },
+};
+
+export const DESTINATIONS: readonly LiveDestination[] = [lists, appFiles];
 
 /** Everything on the live site that follows saves is brought up to date after the answer. Never fails or delays the save. */
 export async function recordsChanged(orgId: string, siteId: string, versionId: string, types: Array<string | undefined>): Promise<void> {
-  if (versionId !== MAIN_VERSION_ID || types.every(type => !type || type === 'page')) return;
+  if (versionId !== MAIN_VERSION_ID) return;
   for (const destination of DESTINATIONS) await destination.recordsChanged(orgId, siteId, types).catch(ignoreError(`live-destinations/${destination.id}/recordsChanged`));
 }
 

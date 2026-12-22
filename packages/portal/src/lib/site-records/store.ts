@@ -179,6 +179,13 @@ async function pruneRevisions(scope: SiteRecordScope, definition: SiteRecordType
   });
 }
 
+/** An app's own records are its settings: the files it has Core write follow them. Never fails the write. */
+async function settingsChanged(scope: SiteRecordScope, definition: SiteRecordTypeDefinition): Promise<void> {
+  if (definition.namespace === NOTEBOOK_NAMESPACE) return;
+  try { await (await import('../app-files/service')).appFilesSiteChanged(scope.orgId, scope.siteId, { installation: true }); }
+  catch (error) { ignoreError('store/settingsChanged')(error); }
+}
+
 /**
  * Write records of one namespace in a transaction guarded by its index.
  * `plan` reads what it needs and returns the effects and the index change;
@@ -440,6 +447,7 @@ export async function addSiteRecord(scope: SiteRecordScope, definition: SiteReco
     }
     return { effects, index: touchIndex(index, definition.type, { count: 1, chars, seq }, caller.actor, at), result: { ...stored, id } };
   });
+  await settingsChanged(scope, definition);
   return view(definition, result as StoredRecord & { id: string }, callerAccess(caller), 'read');
 }
 
@@ -476,6 +484,7 @@ async function replaceRecord(scope: SiteRecordScope, definition: SiteRecordTypeD
     };
   });
   await pruneRevisions(scope, definition, id);
+  await settingsChanged(scope, definition);
   return view(definition, result as StoredRecord & { id: string }, callerAccess(caller), 'read');
 }
 
