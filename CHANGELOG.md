@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.156
+
+- Colours of the site's own palette (`colors.<name>`, render version 23 and later) are published. Earlier they were saved and shown in the preview, but left out of the publication, so text, styles and blocks that used such a colour fell back to another colour on the live site. A site that uses its own colours gets them the next time it is published.
+
 ## 0.3.155
 
 - The first Cloudflare sign-in of an Organization also approves Workers Builds, as Cloudflare is the default build provider. Earlier the Builds card asked for a second approval. An Organization that builds on GitHub Actions is not asked.

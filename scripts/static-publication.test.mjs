@@ -217,6 +217,16 @@ test('publishes explicit text colours on theme colours and drops invalid ones', 
   assert.equal(colors.on_primary, undefined);
 });
 
+test("publishes the site's own palette colours that styles and blocks use by name, and drops invalid ones", () => {
+  const value = input();
+  Object.assign(value.settings.colors, { overprint_blue: '#000088', tint: 'color-mix(in srgb, #000088 20%, white)', broken: 'red;}</style>', alias: 'primary', bg: '#ffffff', 'Not-A-Name': '#123456' });
+  value.settings.render_version = 39;
+  value.settings.styles = [{ id: 'eyebrow', name: 'Eyebrow', targets: ['text'], base: { color: 'overprint_blue' } }];
+  const { settings } = projectStaticPublication(value, identity);
+  assert.equal(settings.styles[0].base.color, 'overprint_blue');
+  assert.deepEqual(settings.colors, { primary: '#112233', overprint_blue: '#000088', tint: 'color-mix(in srgb, #000088 20%, white)' });
+});
+
 // Every SiteSettings field, read from the type itself, and whether a
 // publication carries it. A new setting fails here until someone decides:
 // add it to FULL_SETTINGS (and to the projection), or list it as unpublished
@@ -234,7 +244,7 @@ const FULL_SETTINGS = {
   responsive_breakpoints: { tablet: 600, laptop: 1000, desktop: 1300, wide: 1600 },
   trailing_slash: 'never', iframe_allowed_hosts: ['www.youtube.com'],
   taxonomies: [{ id: 'topics', label: 'Topics', archive_path: '/topics/{term}/', terms: [{ id: 'sport', label: 'Sport', slug: 'sport' }] }],
-  colors: { primary: '#111111', secondary: '#222222', accent: '#333333', background: '#ffffff', surface: '#eeeeee', surface_hover:'#dddddd', text: '#000000', text_light: '#555555', on_primary: '#ffffff', on_secondary: '#fff', on_accent: '#111827' },
+  colors: { primary: '#111111', secondary: '#222222', accent: '#333333', background: '#ffffff', surface: '#eeeeee', surface_hover:'#dddddd', text: '#000000', text_light: '#555555', on_primary: '#ffffff', on_secondary: '#fff', on_accent: '#111827', overprint_blue: '#000088' },
   typography: {ratio_mobile:1.2,ratio_desktop:1.25,rhythm:1.1,line_length:70},
   design_scales: { type_size:{xl:'1.5rem'}, space:{md:'1rem'}, leading:{normal:'1.5'} },
   fonts: { heading: 'Inter', body: 'Inter', mono:'Roboto Mono', display: 'Fraunces', accent: 'proxima-nova', size_base: 17, smoothing: 'antialiased', heading_wrap: 'wrap', delivery: 'google',
