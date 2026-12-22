@@ -54,6 +54,23 @@ describe('requests', () => {
     expect(await request!.text()).toBe('{}');
   });
 
+  it('gives a streamed upload its length where the runtime would otherwise send it in chunks', async () => {
+    const requests = storage(() => new Response(null, { status: 200, headers: { etag: '"abc"' } }));
+    const lengths: number[] = [];
+    vi.stubGlobal('FixedLengthStream', class extends TransformStream { constructor(length: number) { super(); lengths.push(length); } });
+    await client().send(new PutObjectCommand({ Bucket: 'b', Key: 'k', Body: new Response('hello').body!, ContentLength: 5 }));
+    await client().send(new PutObjectCommand({ Bucket: 'b', Key: 'k', Body: 'hello', ContentLength: 5 }));
+    expect(lengths).toEqual([5]);
+    expect(await requests[0]!.text()).toBe('hello');
+  });
+
+  it('lists objects with the checksums storage answers, and reads how a file is to be shown', async () => {
+    storage(request => request.url.includes('list-type') ? new Response('<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>a.ics</Key><Size>5</Size><ETag>&quot;5d41&quot;</ETag></Contents></ListBucketResult>')
+      : new Response('hello', { headers: { 'content-disposition': 'inline; filename="a.ics"' } }));
+    expect(await client(true).listObjects('b', '')).toEqual({ objects: [{ key: 'a.ics', size: 5, etag: '"5d41"' }], next: null });
+    expect(await client(true).send(new GetObjectCommand({ Bucket: 'b', Key: 'a.ics' }))).toMatchObject({ ContentDisposition: 'inline; filename="a.ics"' });
+  });
+
   it('gets an object as a body with the SDK helpers and metadata', async () => {
     storage(() => new Response('hello', { headers: { 'content-type': 'text/plain', 'content-length': '5', etag: '"e"' } }));
     const result = await client(true).send(new GetObjectCommand({ Bucket: 'b', Key: 'k' }));

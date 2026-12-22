@@ -95,7 +95,7 @@ export type ObjectBody = ReadableStream<Uint8Array> & AsyncIterable<Uint8Array> 
   transformToByteArray(): Promise<Uint8Array>;
   transformToString(encoding?: string): Promise<string>;
 };
-export interface GetObjectOutput { Body?: ObjectBody; ContentLength?: number; ContentType?: string; ETag?: string; CacheControl?: string; LastModified?: Date }
+export interface GetObjectOutput { Body?: ObjectBody; ContentLength?: number; ContentType?: string; ETag?: string; CacheControl?: string; ContentDisposition?: string; LastModified?: Date }
 export interface PutObjectOutput { ETag?: string }
 export interface CopyObjectOutput { CopyObjectResult?: { ETag?: string; LastModified?: Date } }
 export type DeleteObjectOutput = Record<string, never>;
@@ -164,6 +164,15 @@ function withHelpers(stream: ReadableStream<Uint8Array>): ObjectBody {
 }
 
 interface SendOptions { abortSignal?: AbortSignal }
+
+/**
+ * The Workers runtime sends a stream made in JavaScript in chunks and drops its Content-Length header, which storage
+ * refuses (411 MissingContentLength). A FixedLengthStream carries the length; other runtimes keep the header.
+ */
+function withLength(body: unknown, length: string | undefined): unknown {
+  const Fixed = (globalThis as { FixedLengthStream?: new (length: number) => ReadableWritablePair<Uint8Array, Uint8Array> }).FixedLengthStream;
+  return Fixed && length !== undefined && body instanceof ReadableStream ? body.pipeThrough(new Fixed(Number(length))) : body;
+}
 
 export class S3Client {
   private readonly aws: AwsClient;
@@ -278,7 +287,7 @@ export class S3Client {
 
   private async sendOnce<C extends Command>(command: C, options: SendOptions): Promise<Output<C>> {
     const { method, url, headers, body } = this.request(command);
-    const response = await this.aws.fetch(url.toString(), { method, headers, body: body as BodyInit | undefined, signal: options.abortSignal });
+    const response = await this.aws.fetch(url.toString(), { method, headers, body: withLength(body, headers['content-length']) as BodyInit | undefined, signal: options.abortSignal });
     if (!response.ok) {
       const text = method === 'HEAD' ? '' : await response.text().catch(() => '');
       throw new S3ServiceError(tag(text, 'Code') ?? (response.status === 404 ? 'NotFound' : `Http${response.status}`), tag(text, 'Message') ?? '', response.status);
@@ -292,6 +301,7 @@ export class S3Client {
         ...(length !== null ? { ContentLength: Number(length) } : {}),
         ContentType: response.headers.get('content-type') ?? undefined,
         CacheControl: response.headers.get('cache-control') ?? undefined,
+        ...(response.headers.get('content-disposition') ? { ContentDisposition: response.headers.get('content-disposition')! } : {}),
         ...(modified ? { LastModified: new Date(modified) } : {}),
         ETag: etag,
       } as Output<C>;
@@ -334,7 +344,7 @@ export class S3Client {
    * One page of ListObjectsV2 beneath `prefix`: keys with their sizes, and the
    * token of the next page (null on the last one).
    */
-  async listObjects(bucket: string, prefix: string, options: { continuationToken?: string | null; maxKeys?: number } = {}): Promise<{ objects: Array<{ key: string; size: number }>; next: string | null }> {
+  async listObjects(bucket: string, prefix: string, options: { continuationToken?: string | null; maxKeys?: number } = {}): Promise<{ objects: Array<{ key: string; size: number; etag?: string }>; next: string | null }> {
     const url = this.url(bucket, '');
     url.pathname = url.pathname.replace(/\/+$/, '') || '/';
     url.searchParams.set('list-type', '2');
@@ -344,7 +354,7 @@ export class S3Client {
     const response = await this.aws.fetch(url.toString(), { method: 'GET' });
     const text = await response.text();
     if (!response.ok) throw new S3ServiceError(tag(text, 'Code') ?? `Http${response.status}`, tag(text, 'Message') ?? '', response.status);
-    const objects = [...text.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)].map(match => ({ key: tag(match[1]!, 'Key') ?? '', size: Number(tag(match[1]!, 'Size') ?? 0) }))
+    const objects = [...text.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)].map(match => ({ key: tag(match[1]!, 'Key') ?? '', size: Number(tag(match[1]!, 'Size') ?? 0), ...(tag(match[1]!, 'ETag') ? { etag: tag(match[1]!, 'ETag')! } : {}) }))
       .filter(item => item.key);
     const truncated = /<IsTruncated>true<\/IsTruncated>/.test(text);
     return { objects, next: truncated ? tag(text, 'NextContinuationToken') ?? null : null };
