@@ -36,6 +36,10 @@ real deploy:
 4. Run `trigger_deploy` with `dry_run: true`. It validates the saved source
    and records the same blockers as `build_outlook`.
 
+In the plan and in `get_publication_impact`, `changes` marks a record that visitors see already with `already_live: true`, and
+`already_live_total` counts them. For those the publication updates the other pages
+that show them, search on the site and what search engines read.
+
 After switching an app's version, dry-run and publish soon: the live site keeps
 the version it was published with until the next publication.
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.157
+
+- The editor, the Pages list, the publish menu, the API and MCP say what visitors see now and what waits for a publication, in the same words. A page or record is **Visible** or a **Draft**; only the whole site is published. Stored status values and API values are unchanged (`published` is the value behind **Visible**). Earlier a match in a list that updates without publishing was already public while the editor said "Saved · pending deploy".
+- The save button says what a save does: **Save draft**, **Save**, or **Save and show on the site** when visitors see the change at once. The status line follows the save: it says **Visible on the site since** a time, and where, only when the list's file was written with exactly the saved version or the last publication includes it. While a file is being written it says so, and a write that failed is shown with **Try again**. A save never waits for this and never fails because of it.
+- A record without a page of its own has a **Visibility** choice at the top of its form.
+- Every write to a page or record through the API and MCP answers with `visibility`: `state`, `visible_since`, `shown_in`, `waits_for_publication`, `earlier_version_visible`, `live_on_save`, `settled`, `problem` and a `message` in plain sentences. So do `read_page`, `batch_read_pages`, bulk replacement, a merged branch and the in-app assistant. The new `read_page_visibility` gives the outcome of a save (`GET /pages/{pageId}/visibility`), and `retry_page_visibility` (`POST`) writes again what failed. Existing response fields are unchanged. Tool descriptions, server instructions and skills no longer tell agents that saved means not public.
+- What waits for a publication no longer counts records that visitors see already. The publish menu, the overview, `get_publication_impact` and `get_publication_plan` name them apart (`already_live`, `already_live_total`), and say what the publication still updates for them: other pages that show them, search on the site and what search engines read. The buttons say **Publish** where they said **Deploy**.
+- A page that a merged branch or a schedule changed counts as changed since the last publication, although it keeps its date. Imported answers, moved answers, approved owner reviews and a changed content type reach lists that update without publishing at once, like other saves; earlier they came with the next save of any record.
+- **Where it is shown** counts the 12 items that a list shows when its limit is not set, so a record beyond them is said to be left out.
+
 ## 0.3.156
 
 - Colours of the site's own palette (`colors.<name>`, render version 23 and later) are published. Earlier they were saved and shown in the preview, but left out of the publication, so text, styles and blocks that used such a colour fell back to another colour on the live site. A site that uses its own colours gets them the next time it is published.

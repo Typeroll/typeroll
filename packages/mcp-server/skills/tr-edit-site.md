@@ -42,8 +42,13 @@ description: Edit or create Typeroll pages with a person’s usual AI assistant.
    save immediately: explain their impact before applying broad changes.
 6. Save what the editor asked for: their request to make the change
    authorizes saving it. Pass `save: true` on the write (or call
-   `commit_working_copy` after block edits) and tell them the change is saved
-   but not published. Keep it as an unsaved draft with a preview only when
+   `commit_working_copy` after block edits) and tell them what visitors see,
+   from `visibility.message` in the answer. `state: "visible"` means they see
+   it now, without a publication (a record in a list that updates at once);
+   `"waiting"` means it shows when the site is published; `settled: false`
+   means ask `read_page_visibility` in a few seconds. Before you save or
+   change the status of a record with `live_on_save: true`, be sure the editor
+   wants it public. Keep it as an unsaved draft with a preview only when
    they asked to review first. A `working_copy_unsaved` warning means the
    write is not saved yet; saving and deploying are different actions. Publish only
    when authorized and readiness passes. Report the actual result and URL.

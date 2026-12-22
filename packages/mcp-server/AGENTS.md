@@ -629,9 +629,17 @@ maps to one HTTP endpoint; the actual logic runs in the customer's portal
        transform, redirect hygiene. Rejected → `discard_working_copy`.
   **When an editor asks you to make a change, save it.** The request is the
   approval: pass `save: true` (or call `commit_working_copy` after block
-  edits, which have no save flag) in the same turn, then tell the editor the
-  change is saved but not published; publishing is a separate, authorized
-  deploy. Leave a draft unsaved only when the editor wants to review it
+  edits, which have no save flag) in the same turn, then tell the editor what
+  visitors see now: `visibility.message` in the answer. Most changes wait
+  until the site is published, which is a separate, authorized deploy. A
+  visible record in a list that updates at once (`live_updates`) is public as
+  soon as it is saved: `visibility.live_on_save` is true for it, also while it
+  is a draft, so changing its status needs the editor's decision like a
+  publication does. `settled: false` means that the live file is still being
+  written: ask `read_page_visibility` for the outcome, and
+  `retry_page_visibility` after `state: "failed"`. Say "visible" only when
+  `state` is `visible`, and never "saved but not published" without reading
+  it. Call a record visible or a draft; only the site is published. Leave a draft unsaved only when the editor wants to review it
   first, and say so. Every write that leaves an unsaved draft answers with
   the warning `working_copy_unsaved` (`target`, what is unsaved, and
   `save_with: ["save: true", "commit_working_copy"]`); a write that saved
@@ -1489,7 +1497,7 @@ preview.
 | **Access** | `list_api_keys`, `revoke_api_key` (site admin), `list_organization_api_keys`, `revoke_organization_api_key` (organization key; new keys are created only in the portal), `list_site_shares`, `share_site`, `update_site_share`, `revoke_site_share` (site admin), `create_organization_invite`, `list_organization_invites`, `revoke_organization_invite` (organization key), `read_organization_ai_settings`, `set_organization_ai_key`, `remove_organization_ai_key`, `set_organization_ai_site_access` (the portal AI chat's own key and Sites; organization key) |
 | **Organization publishing** | `read_organization_publishing_connections`, `diagnose_organization_github_connection`, `diagnose_organization_cloudflare_connection`, `disconnect_organization_publishing_provider`, `connect_organization_cloudflare`, `prepare_organization_media_storage`, `save_organization_media_access`, plus builds, Hosting Groups, domains and media migration tools (organization key) |
 | **Insights** | `get_site_insights` — traffic, AI-assistant referrals, and first-party conversion events over 7/30/90 days. Read-only. Traffic is powered by Cloudflare Web Analytics in the account that hosts the site; a non-ok `status` carries a `reason` with the next step. Conversion rows come from validated Analytics attribution `click_event` targets and can be present even when the traffic provider is unavailable. |
-| **Pages — reads** | `list_pages`, `read_page`, `batch_read_pages`, `find_record_appearances` (where a record without its own page is shown) |
+| **Pages — reads** | `list_pages`, `read_page`, `batch_read_pages`, `find_record_appearances` (where a record without its own page is shown), `read_page_visibility` (what visitors see now and what waits for a publication; `retry_page_visibility` writes again what failed) |
 | **Pages — writes** | `create_page`, `update_page`, `replace_page`, `batch_update_pages`, `delete_page`, `clone_page` |
 | **Pages — structured data** | `add_faq_schema`, `add_recipe_schema`, `add_event_schema`: validated FAQPage, Recipe and Event JSON-LD merged into the page's `json_ld` (same type replaced, other nodes kept), as a draft. Other types: `update_page` `json_ld`. See `tr-seo`. |
 | **Pages — blocks** | `get_page_blocks`, `add_block`, `update_block`, `move_block`, `remove_block`, `duplicate_block`, `set_block_responsive`, `set_page_mode` (existing HTML page → blocks only; never converts HTML into blocks) |

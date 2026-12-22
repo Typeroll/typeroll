@@ -77,7 +77,7 @@ export const pageTools: ToolDef[] = [
   },
   {
     name: 'read_page',
-    description: 'Fetch one page in full — title, slug, status, html_content, SEO fields. Returns the DRAFT VIEW: the saved page with any unsaved draft (working copy) overlaid, plus has_unsaved_changes. Use it to edit a page; to read what visitors see, use read_published_page.',
+    description: 'Fetch one page in full — title, slug, status, html_content, SEO fields. Returns the DRAFT VIEW: the saved page with any unsaved draft (working copy) overlaid, plus has_unsaved_changes, and `visibility` beside the page: what visitors see of the saved version now and what waits for a publication (see read_page_visibility). Use it to edit a page; for the published text itself, use read_published_page.',
     inputSchema: {
       page_id: z.string(),
       version: versionParam,
@@ -112,22 +112,38 @@ export const pageTools: ToolDef[] = [
     name: 'find_record_appearances',
     description: 'Where a record without a page of its own (own_page false, or a content type with no route_template, such as a match or a partner) is shown. ' +
       'places lists the pages, page templates, header and footer whose saved lists include it, with addresses; state says shown, outside_limit (the list shows only its first records), other_dates (upcoming or past only) or missing_image (a logo list). ' +
-      'referenced_by lists the records whose fields refer to it. For an unpublished record the answer says where it will be shown once published. ' +
+      'referenced_by lists the records whose fields refer to it. For a draft the answer says where it will be shown once it is visible. ' +
       'complete: false means that only pages_checked of pages_total pages were read, so places on the others are missing. ' +
-      'Use it when an editor thinks such a record is gone, and before unpublishing or deleting one. A record with a page of its own answers record_has_own_page with its address.',
+      'Use it when an editor thinks such a record is gone, and before hiding or deleting one. A record with a page of its own answers record_has_own_page with its address.',
     inputSchema: { page_id: z.string(), version: versionParam },
     handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.get(siteId, `pages/${encodeURIComponent(args.page_id)}/appearances`, v(args.version)))),
   },
   {
+    name: 'read_page_visibility',
+    description: 'What visitors see of a page or record now, and what waits for a publication. The same `visibility` object as in the answer of every write to a page. ' +
+      'state: visible (visitors see the saved version), waiting (saved; shows when the site is published), updating (a live file is being written; settled: false, ask again in a few seconds), failed (it did not reach the live site; problem says why and what to do), not_listed (no list shows it), leaving (a draft or deleted, but still on the site), draft, scheduled, deleted or unknown. ' +
+      'visible_since, shown_in (lists and pages that show it now), waits_for_publication (pages and lists that keep the earlier version until the site is published, and search), earlier_version_visible, unsaved_changes, scheduled. ' +
+      'live_on_save: true means that saving or changing the status of this record is public at once, without a publication, so it needs the editor\'s decision like a publication does. ' +
+      'Never call a record "saved, not published" when state is visible, and never say visitors see a change unless state is visible: pass on `message`.',
+    inputSchema: { page_id: z.string(), version: versionParam },
+    handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.get(siteId, `pages/${encodeURIComponent(args.page_id)}/visibility`, v(args.version)))),
+  },
+  {
+    name: 'retry_page_visibility',
+    description: 'Write again what did not reach the live site for a record in a list that updates at once (state failed, or leaving with a problem), and answer with its visibility. Changes no content and publishes nothing. When it fails again, publishing the site also shows the saved version.',
+    inputSchema: { page_id: z.string(), version: versionParam },
+    handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.post(siteId, `pages/${encodeURIComponent(args.page_id)}/visibility`, {}, v(args.version)))),
+  },
+  {
     name: 'batch_read_pages',
     description:
-      'Read up to 200 pages in a single call. Returns pages_by_id — a map keyed by page_id for easy lookup — plus a not_found list. Use to bulk-load context before a redesign sweep.',
+      'Read up to 200 pages in a single call. Returns pages_by_id — a map keyed by page_id for easy lookup — plus a not_found list. Each page has `visibility` (see read_page_visibility). Use to bulk-load context before a redesign sweep.',
     inputSchema: {
       page_ids: z.array(z.string()).min(1).max(200),
       version: versionParam,
     },
     handler: withErrorBoundary(async (args, { client, siteId }) => {
-      const res = await client.post<{ pages: { page_id: string; found: boolean; page?: Record<string, unknown> }[] }>(
+      const res = await client.post<{ pages: { page_id: string; found: boolean; page?: Record<string, unknown>; visibility?: unknown }[] }>(
         siteId,
         'pages/batch-read',
         { page_ids: args.page_ids },
@@ -137,7 +153,7 @@ export const pageTools: ToolDef[] = [
       const pages_by_id: Record<string, unknown> = {};
       const not_found: string[] = [];
       for (const entry of res.pages ?? []) {
-        if (entry.found && entry.page) pages_by_id[entry.page_id] = entry.page;
+        if (entry.found && entry.page) pages_by_id[entry.page_id] = entry.visibility ? { ...entry.page, visibility: entry.visibility } : entry.page;
         else not_found.push(entry.page_id);
       }
       return ok({ pages_by_id, not_found });
@@ -149,7 +165,7 @@ export const pageTools: ToolDef[] = [
       'Create a new page. Every new page is built with blocks inside its content type\'s template (same as the portal UI\'s "New page" button); never choose a format. ' +
       'Send the body as `blocks`, or as `body_html`: HTML without the title, which becomes one Text block (core/prose) inside the template\'s content area. ' +
       'Without either, the tree is seeded with an empty Text block (and the title as H1 when there is no template). ' +
-      'A created page is saved (not published). Warning page_looks_empty means the page has only its title (no body, no template, the plain page content type): finish it with update_page (blocks or body_html, save:true) or remove it with delete_page; for a news item or other record, create it with its content_type instead. ' +
+      'A created page is saved; `visibility` in the answer says whether visitors see it now or when the site is published (a published record in a list that updates at once is public immediately). Warning page_looks_empty means the page has only its title (no body, no template, the plain page content type): finish it with update_page (blocks or body_html, save:true) or remove it with delete_page; for a news item or other record, create it with its content_type instead. ' +
       'The template shows the title, date, featured image and other parts from the page\'s own fields, so put the title in `title` and images in the field the template reads (e.g. og_image or the type\'s image field), not in the body. ' +
       'Whole-page HTML is not available for new pages: content_mode "html" or html_content is refused with 400 { code: "html_mode_removed" }. ' +
       'When the template already shows the title as H1, an H1 in body_html that repeats the title is removed and other H1s become H2 (warning duplicate_h1). ' +
@@ -228,7 +244,7 @@ export const pageTools: ToolDef[] = [
   {
     name: 'update_page',
     description:
-      'Shallow-merge update on a page, including its short breadcrumb label and excerpt (only the fields you pass change). BUFFER MODEL: content fields land in the page\'s unsaved DRAFT (working copy) — invisible to deploys and default previews until saved; `status`/`date_published` apply immediately; the first publication of an undated page sets `date_published`. A slug or path another page already holds is refused (code slug_in_use or path_in_use, with the id and path of the page that holds it). Returns the draft view of the page.' + SAVE_WHEN_ASKED + ' For "replace this page entirely", use replace_page. This tool does not accept content_mode; an existing HTML page can switch to blocks with `set_page_mode`, never back. body_html replaces the body of a blocks page with one Text block (warning duplicate_h1 when the template already shows the title as H1). html_content edits an existing HTML page; on a blocks page a new html_content is refused (html_mode_removed). A new core/html block needs approval: { approved_by, reason } on the block. Warnings may include featured_image_not_rendered.',
+      'Shallow-merge update on a page, including its short breadcrumb label and excerpt (only the fields you pass change). BUFFER MODEL: content fields land in the page\'s unsaved DRAFT (working copy) — invisible to deploys and default previews until saved; `status`/`date_published` apply immediately, and for a record in a list that updates at once that changes what visitors see at once (read `visibility.live_on_save` first); the first publication of an undated page sets `date_published`. A slug or path another page already holds is refused (code slug_in_use or path_in_use, with the id and path of the page that holds it). Returns the draft view of the page.' + SAVE_WHEN_ASKED + ' For "replace this page entirely", use replace_page. This tool does not accept content_mode; an existing HTML page can switch to blocks with `set_page_mode`, never back. body_html replaces the body of a blocks page with one Text block (warning duplicate_h1 when the template already shows the title as H1). html_content edits an existing HTML page; on a blocks page a new html_content is refused (html_mode_removed). A new core/html block needs approval: { approved_by, reason } on the block. Warnings may include featured_image_not_rendered.',
     inputSchema: {
       page_id: z.string(),
       patch: z
@@ -241,7 +257,7 @@ export const pageTools: ToolDef[] = [
           blocks: z.array(z.any()).optional().describe('Block tree, only used when content_mode="blocks". A new core/html block needs approval: { approved_by, reason } on the block. A select value the write sets or changes outside the field\'s options (e.g. level 2 instead of "h2") is refused with 400 invalid_field_value; one a block already held is only warned about (field_type_mismatch). From Core 0.3.45, retitling core/heading or core/rich_heading preserves its existing anchor by default; supply anchor_id to change it, or null to request generated ids. Prose/HTML heading changes still warn heading_anchor_changed.'),
           status: z.enum(['draft', 'review', 'unlisted', 'published']).optional(),
           publish_at: z.string().nullable().optional().describe(
-            'Scheduled publishing (0.29.0+): ISO datetime at which the platform flips status → published AND deploys the site. Applies immediately (publish state, never drafted); null clears the schedule. Requires the SAVED content to be ready — schedule after save_changes/commit.',
+            'Scheduled publishing (0.29.0+): ISO datetime at which the platform flips status → published AND publishes the site; a record in a list that updates at once shows there right away. Applies immediately (publish state, never drafted); null clears the schedule. Requires the SAVED content to be ready — schedule after save_changes/commit.',
           ),
           date_published: z.string().optional().describe('Publication date as an ISO date or datetime, such as the original date of an imported article. Applies immediately, like status.'),
           unpublish_at: z.string().nullable().optional().describe(
@@ -337,7 +353,7 @@ export const pageTools: ToolDef[] = [
   {
     name: 'batch_update_pages',
     description:
-      'Apply per-page patches in one call (up to 200 entries). Each entry is { page_id, patch, save?, answer_sources? }; failures are reported per-row, the rest still apply. BUFFER MODEL: content patches land in each page\'s unsaved draft; per-entry save:true (or the top-level save flag) commits — use it when the editor asked for the change, and tell them it is saved but not published; an unsaved row carries the warning working_copy_unsaved. Returns results with saved (whether this patch reached saved storage), staged (draft field names), applied_immediately (status/schedule field names) and, when the content of the entry has malformed links or linked images without a name, validation_issues (see create_page). A status-only patch is saved immediately and does not commit earlier drafts. content_mode is rejected per-row; switch an existing HTML page to blocks with set_page_mode. A patch may carry body_html (one Text block, as in update_page); html_content is only for existing HTML pages.',
+      'Apply per-page patches in one call (up to 200 entries). Each entry is { page_id, patch, save?, answer_sources? }; failures are reported per-row, the rest still apply. BUFFER MODEL: content patches land in each page\'s unsaved draft; per-entry save:true (or the top-level save flag) commits — use it when the editor asked for the change, and tell them what visitors see, from each row\'s `visibility.message`; an unsaved row carries the warning working_copy_unsaved. Returns results with saved (whether this patch reached saved storage), staged (draft field names), applied_immediately (status/schedule field names) and, when the content of the entry has malformed links or linked images without a name, validation_issues (see create_page). A status-only patch is saved immediately and does not commit earlier drafts. content_mode is rejected per-row; switch an existing HTML page to blocks with set_page_mode. A patch may carry body_html (one Text block, as in update_page); html_content is only for existing HTML pages.',
     inputSchema: {
       updates: z
         .array(
@@ -441,7 +457,7 @@ export const pageTools: ToolDef[] = [
   },
   {
     name: 'delete_page',
-    description: 'Delete a page (tombstoned on branches, removed on main).',
+    description: 'Delete a page or record (tombstoned on branches, removed on main). `visibility` in the answer says whether visitors still see it: it leaves lists that update at once within about a minute, its page and other lists when the site is published. Tell the editor that.',
     inputSchema: {
       page_id: z.string(),
       version: versionParam,

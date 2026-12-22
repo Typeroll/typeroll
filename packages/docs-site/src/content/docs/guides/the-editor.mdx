@@ -78,14 +78,24 @@ The editor displays three panels when the screen is wide enough:
 | Right  | Fields for the selected block, or the page's details when none is selected. |
 
 The header provides undo/redo, preview devices, **Page settings** for the page's details and
-**Publish** for saving, status and deployment.
+**Publish** for saving, visibility and publishing the site. The save button says
+what a save does: **Save draft**, **Save**, or **Save and show on the site** for a
+record that visitors see at once.
 
 ## Records without their own page
 
 A record that appears only in lists (its content type has no URL pattern, or
 **Has its own page** is off) opens as a form of its fields instead of a
-preview, with **Save** and **Publish** in the header. Turn on **Has its own
+preview, with the save button and **Publish** in the header. Turn on **Has its own
 page**, when offered, to get the full editor.
+
+**Visibility** at the top of the form shows or hides the record. The line under it
+says what visitors see now, such as "Visible on the site since 14:32 in Fixtures".
+In a [list that updates without publishing](../lists/#update-without-publishing)
+the choice and every save reach visitors within about a minute, so the button says
+**Save and show on the site**. Other lists follow when the site is published. If
+the live site could not be updated, the line says so and **Try again** writes it
+again.
 
 **Where it is shown** under the fields links to the pages whose lists include
 the record, and says why a list leaves it out, or that no list has it. See
@@ -97,7 +107,7 @@ Narrow screens show one panel at a time. Use **Content**, **Preview** and
 **Edit block** or **Details** to switch panels. Select a block from **Structure**
 to open its fields, or `⋯` on its row to duplicate, copy, paste or delete it. The
 first row in **Structure** opens the page's details, such as a news item's title,
-picture and category. **Publish** stays in the header, including the deploy control
+picture and category. **Publish** stays in the header, including the publish button
 when publishing setup and your permissions allow it.
 
 <img
@@ -367,26 +377,42 @@ website. Going back in the browser does not commit your changes. Autosave keeps
 them available for recovery; only **Save** promotes them to the saved Page.
 This choice applies to both the block and HTML editors.
 
-Content edits are kept in a **working copy**. They do not change the saved
-publication input or the live site until you save and deploy. Read the save state
-in the header, then open **Publish**:
+Content edits are kept in a **working copy** until you save. The line in the header
+says what visitors see now:
+
+| The line says                                                                                               | It means                                                                           |
+| ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Unsaved changes. Visitors see the earlier version.                                                          | Nothing you typed is saved or public yet.                                          |
+| Draft. Visitors do not see it.                                                                              | It is left out when the site is published.                                         |
+| Visible on the site since 14:32.                                                                            | Visitors see what is saved.                                                        |
+| Visible on the site since 14:32 in Fixtures. Archive keeps the earlier version until the site is published. | A record is visible in one list, and another page still has the published version. |
+| Saved. Waits until the site is published.                                                                   | The change is saved. Publish the site to show it.                                  |
+| Saved. It is being shown on the live site now, which takes about a minute.                                  | The line changes by itself when it is there.                                       |
+| Saved, but not shown on the live site.                                                                      | The live site could not be updated. Select **Try again**, or publish the site.     |
+| Draft. Visitors still see its page until the site is published.                                             | You hid or deleted something that was published.                                   |
+
+Then open **Publish**:
 
 <Steps>
 
 1. **Changes** — Save (commits the draft) or Discard (throws it away).
 
-2. **Status** — Draft, In review, Unlisted, or Published. Status changes apply
-   to the saved page. They control inclusion in the next deployment; changing
-   status does not by itself deploy the site.
+2. **Visibility** — Draft, In review, Unlisted or Visible. The choice applies to
+   the saved page at once. A page shows when the site is published; choosing
+   **Visible** does not publish the site. A record in a list that updates without
+   publishing shows right away.
 
-3. **Deploy** — rebuilds the static site from saved, published content. The panel
-   summarizes pending changes below the deploy control. Open the change list
-   for details. Build and distribution progress appear here; a public link is
-   shown only after the deployment has been verified.
+3. **Live site** — publishes the whole site from saved content that is not a
+   draft. The panel sums up what waits for that. Records that visitors see already
+   are counted apart: publishing updates the other pages that show them, search on
+   the site and what search engines read. Open the change list for details. Build
+   and distribution progress appear here; a public link is shown only after the
+   publication has been verified.
 
 </Steps>
 
-The Pages list also provides a site publishing control. If deployment is locked,
+The Pages list shows the same for every page: **Visible**, **Draft**, **Visible,
+earlier version** or **Not visible yet**. If publishing is locked,
 follow the link to [Publishing setup](../customer-publishing/). You can keep
 editing and use expiring previews while setup is incomplete.
 
