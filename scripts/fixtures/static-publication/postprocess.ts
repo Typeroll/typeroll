@@ -14,7 +14,7 @@ import { extractSharedStylesheets, minifiesSharedStylesheets, withPlannedLinks }
 // @ts-ignore -- the validator is plain JavaScript; planned links resolve exactly as it does.
 import { artifactIndex, artifactTargets, externalRouteOwners, plannedTarget } from '../packages/site-template/src/lib/publication-validation.mjs';
 
-export async function postprocess(dist: string, publication: { bulk_redirects_enabled?: boolean; publication_id: string; previous_website_hosts?: string[]; transport_compression?: { hosts?: string[] } | null; robots_blocked?: boolean; site: { domain?: string; domain_alias?: string }; settings: { render_version?: number; sitewide_noindex?: boolean; sitewide_nofollow?: boolean; ai_crawler_policy?: string; trailing_slash?: TrailingSlashPolicy; fonts?: { heading?: string; body?: string; mono?: string; delivery?: 'self_hosted' | 'google' } }; redirects?: Redirect[]; extensions?: ExtensionRuntimeSnapshot; theme_fonts?: FrozenThemeFonts; extension_markup?: FrozenExtensionMarkup }) {
+export async function postprocess(dist: string, publication: { bulk_redirects_enabled?: boolean; publication_id: string; previous_website_hosts?: string[]; transport_compression?: { hosts?: string[] } | null; pages_dev_compression?: boolean; robots_blocked?: boolean; site: { domain?: string; domain_alias?: string }; settings: { render_version?: number; sitewide_noindex?: boolean; sitewide_nofollow?: boolean; ai_crawler_policy?: string; trailing_slash?: TrailingSlashPolicy; fonts?: { heading?: string; body?: string; mono?: string; delivery?: 'self_hosted' | 'google' } }; redirects?: Redirect[]; extensions?: ExtensionRuntimeSnapshot; theme_fonts?: FrozenThemeFonts; extension_markup?: FrozenExtensionMarkup }) {
   // App contract default markup was frozen with the publication: write it (and its files) before search indexing.
   if (publication.extension_markup) await writeExtensionMarkup(dist, publication.extension_markup);
   await bundleBlockAssets(dist);
@@ -30,7 +30,7 @@ export async function postprocess(dist: string, publication: { bulk_redirects_en
     if (fonts.error) throw new Error(`theme_fonts_unavailable: ${fonts.error}`);
   }
   if (!/^[a-f0-9]{64}$/.test(publication.publication_id)) throw new Error('Invalid publication identity');
-  // Hosts with Typeroll's verified Configuration Rule (transport_compression) may drop no-transform; every other host keeps it.
+  // Hosts with Typeroll's verified Configuration Rule (transport_compression) may drop no-transform, and so may the project's own pages.dev addresses (pages_dev_compression); every other host keeps it.
   const headers = publicationPagesHeaders({
     global: {
       'X-Typeroll-Publication': publication.publication_id,
@@ -38,7 +38,7 @@ export async function postprocess(dist: string, publication: { bulk_redirects_en
       // Cloudflare (Markdown for Agents) treats an origin Content-Signal header as authoritative.
       ...(aiContentSignal(publication.settings.ai_crawler_policy) ? { 'Content-Signal': aiContentSignal(publication.settings.ai_crawler_policy)! } : {}),
     },
-    website_host: publication.site.domain, previous_website_hosts: publication.previous_website_hosts, transport_compression: publication.transport_compression,
+    website_host: publication.site.domain, previous_website_hosts: publication.previous_website_hosts, transport_compression: publication.transport_compression, pages_dev_compression: publication.pages_dev_compression === true,
   });
   await fs.writeFile(path.join(dist, '_headers'), headers);
   const routes: string[] = [], markdownRoutes: string[] = [];

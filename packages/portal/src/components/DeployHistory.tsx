@@ -21,7 +21,7 @@ import { PublicationReceiptView } from './PublicationReceiptView';
 import type { PublicationReceipt } from '../lib/publishing/publication-receipt';
 import { DEPLOY_RETRY_EVENT, RETRY_LABEL, RETRY_TITLE, UPLOAD_RETRY_PHASE, VERIFICATION_RETRY_PHASE, requestPublicationRetry, retryKind, uploadedPartsText, type RetryKind } from './publicationRetry';
 import type { DeployProgress } from './useDeployProgress';
-import { customerDeployError, customerDeployWarnings, customerJobStatus, customerJobTarget, customerPhase, customerTriggeredBy, publishingSettingsHref } from '../lib/publishing/customer-messages';
+import { customerDeployError, customerDeployWarnings, customerJobStatus, customerJobTarget, customerPhase, customerTriggeredBy, isCompressionPermissionWarning, publishingSettingsHref } from '../lib/publishing/customer-messages';
 
 /** Dispatched on window when a publication starts, changes phase or finishes on this page. */
 export const DEPLOY_JOB_EVENT = 'typeroll:deploy-job';
@@ -66,13 +66,16 @@ type Compression = NonNullable<DeployJob['transport_compression']>;
 
 /** The compression result for a person: nothing when it worked, one sentence when pages go out uncompressed. */
 function compressionNote(compression: Compression): string | null {
-  if (compression.action === 'approve_update') return 'Pages are sent uncompressed, so they load a little slower. Approve the update of the Cloudflare connection in Publishing settings to send them compressed.';
+  if (compression.action === 'approve_update') return 'Pages are sent uncompressed, so they load slower. Approve the update of the Cloudflare connection in Publishing settings to send them compressed.';
+  if (compression.state === 'permission_required') return 'Pages are sent uncompressed, so they load slower. The Cloudflare connection lacks a permission, Config Settings. An organization owner or admin can add it in Publishing settings.';
+  if (compression.code === 'external_dns') return 'Pages are sent uncompressed, so they load a little slower, because the domain’s DNS is managed outside Typeroll.';
+  if (compression.code === 'pages_web_analytics') return 'Pages are sent uncompressed, so they load a little slower, because Web Analytics is turned on for the Cloudflare Pages project. Turn it off there and publish again.';
   if (compression.state === 'degraded' || compression.state === 'unavailable') return 'Pages are sent uncompressed, so they load a little slower. The website itself is fine.';
   return null;
 }
 
 function compressionTechnical(compression: Compression): string | null {
-  if (!(['enabled', 'unavailable', 'degraded'].includes(compression.state) || compression.action === 'approve_update')) return null;
+  if (!(['enabled', 'unavailable', 'degraded', 'permission_required'].includes(compression.state) || compression.code === 'external_dns')) return null;
   return compression.state === 'enabled' ? `Compressed HTML on ${compression.hosts?.join(', ')}`
     : compression.state === 'degraded' ? `Compression rule changed before going live: ${compression.message}`
     : `HTML sent uncompressed: ${compression.message}`;
@@ -162,7 +165,8 @@ export default function DeployHistory({ siteId }: Props) {
         const target = customerJobTarget(j);
         const by = customerTriggeredBy(j.triggered_by);
         const phase = j.status === 'running' ? customerPhase(j) : null;
-        const warnings = customerDeployWarnings(j.warnings);
+        // The compression note below says the same, with a link.
+        const warnings = customerDeployWarnings(j.transport_compression?.state === 'permission_required' ? j.warnings?.filter(warning => !isCompressionPermissionWarning(warning)) : j.warnings);
         const runner = runnerLine(j);
         const compression = j.transport_compression ? { note: compressionNote(j.transport_compression), technical: compressionTechnical(j.transport_compression) } : null;
         const error = j.error ? customerDeployError(j, j.error, siteId) : null;
@@ -198,7 +202,7 @@ export default function DeployHistory({ siteId }: Props) {
               {j.status === 'failed' && <BuildFailureDetails failure={j.failure} />}
               {compression?.note && (
                 <div className="text-sm dh__note">
-                  {compression.note}{j.transport_compression?.action === 'approve_update' && <> <a href={publishingSettingsHref(siteId)}>Open Publishing settings</a></>}
+                  {compression.note}{j.transport_compression?.state === 'permission_required' && <> <a href={publishingSettingsHref(siteId)}>Open Publishing settings</a></>}
                 </div>
               )}
               {warnings.notes.map((note) => (

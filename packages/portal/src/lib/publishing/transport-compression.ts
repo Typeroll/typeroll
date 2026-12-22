@@ -15,6 +15,13 @@
 // and drop `no-transform` for that host's text responses. Anything else keeps
 // `no-transform`.
 //
+// `<project>.pages.dev` and its version addresses need no such rule. They are
+// in Cloudflare's own zone, so the features above, which a customer turns on
+// in a zone, do not apply there, and Cloudflare compresses text on them by
+// default. The one Pages feature that adds a script to the HTML is Web
+// Analytics of the Pages project. While a project has it, or cannot be read,
+// `no-transform` stays (pagesDevCompression).
+//
 // Typeroll never modifies, reorders or deletes another rule. A rule with the
 // Core 0.3.79 Site-only ref is Typeroll's only while its expression is this
 // Site's exact host set; it is then moved to the current ref in one write.
@@ -39,6 +46,10 @@ const ACTION_PARAMETERS = JSON.stringify({ response_body_buffering: 'none' });
 export type TransportCompressionState = 'enabled' | 'permission_required' | 'unavailable' | 'not_applicable' | 'degraded';
 export type TransportCompressionCode =
   | 'rule_verified'
+  /** `enabled`: the website host is the Pages project's own pages.dev address, which needs no rule. */
+  | 'pages_dev'
+  /** `unavailable`, on a pages.dev website host: the project adds the Web Analytics script, or could not be read. */
+  | 'pages_web_analytics' | 'pages_project_unreadable'
   | 'version_address' | 'fallback_host' | 'domain_not_active' | 'external_dns' | 'zone_unavailable' | 'dry_run'
   | 'permission_required'
   | 'invalid_hosts' | 'duplicate_rule' | 'conflicting_rule' | 'read_back_mismatch' | 'provider_error'
@@ -69,6 +80,8 @@ export interface TransportCompressionReport {
   /** With code provider_error: what Cloudflare answered (HTTP status, numeric error codes, operation), when it answered. */
   provider_error?: TransportProviderFailure;
   checked_at: string;
+  /** Whether text on the Pages project's own pages.dev and version addresses is sent compressed, or why it is not. */
+  pages_dev?: PagesDevCompression;
   /** What the home page answered once, right after the publication went live (observeTransportCompression). */
   observed?: TransportCompressionObservation;
   /** The heaviest other page of the publication, read in the same single check (at most one entry). */
@@ -76,6 +89,8 @@ export interface TransportCompressionReport {
   /** One of the publication's own stylesheets or scripts, read in the same single check (at most one entry). */
   observed_assets?: TransportCompressionObservation[];
 }
+
+export type PagesDevCompression = 'compressed' | 'web_analytics' | 'project_unreadable';
 
 export interface TransportCompressionObservation {
   checked_at: string;
@@ -124,7 +139,7 @@ export function compressionTargets(files: BuiltFile[]): CompressionTargets {
 export interface TransportProviderFailure { status: number; codes: number[]; operation: string | null }
 
 export type TransportRuleResult = { proof: TransportCompressionProof; reason: null } |
-  { proof: null; reason: Exclude<TransportCompressionCode, 'rule_verified' | 'version_address' | 'fallback_host' | 'domain_not_active' | 'external_dns' | 'zone_unavailable' | 'dry_run' | 'rule_changed' | 'next_publication'> | 'rule_in_use'; provider?: TransportProviderFailure };
+  { proof: null; reason: Exclude<TransportCompressionCode, 'rule_verified' | 'version_address' | 'fallback_host' | 'domain_not_active' | 'external_dns' | 'zone_unavailable' | 'dry_run' | 'rule_changed' | 'next_publication' | 'pages_dev' | 'pages_web_analytics' | 'pages_project_unreadable'> | 'rule_in_use'; provider?: TransportProviderFailure };
 
 /**
  * The deterministic `ref` of a Site's rule. Site ids are unique only within an Organization, and one Cloudflare zone
@@ -295,11 +310,30 @@ export interface TransportCompressionContext {
   previousHosts?: string[] | null;
   dnsMode: 'automatic' | 'external';
   dryRun: boolean;
+  /** What pagesDevCompression found; absent in a dry run. */
+  pagesDev?: PagesDevCompression;
   jobPath: string;
   beforeWrite?: () => Promise<void>;
 }
 
 const now = () => new Date().toISOString();
+
+/**
+ * Whether text on a Pages project's own addresses may be sent without `no-transform`. A project that does not exist
+ * yet is created by this publication, without Web Analytics. Reads the project once; never throws.
+ */
+export async function pagesDevCompression(connect: () => Promise<Provider>, accountId: string, project: string): Promise<PagesDevCompression> {
+  try {
+    const found = await (await connect())(`/accounts/${accountId}/pages/projects/${project}`, { missing: true });
+    return found?.build_config?.web_analytics_tag || found?.build_config?.web_analytics_token ? 'web_analytics' : 'compressed';
+  } catch (error) { logSkipped('transport-compression/pagesDevCompression/project', error); return 'project_unreadable'; }
+}
+
+/** The line in a publication's `warnings` when only a missing permission keeps its HTML uncompressed; null otherwise. */
+export function compressionPermissionWarning(report: TransportCompressionReport): string | null {
+  if (report.state !== 'permission_required') return null;
+  return `HTML on ${report.hosts?.join(', ') ?? 'the website host'} is sent uncompressed, often four to five times larger, because the Cloudflare connection lacks the Config Settings permission.${report.next_step ? ` ${report.next_step}` : ''} The next publication then sends it compressed.`;
+}
 
 /**
  * Decide whether this publication may send compressed HTML on its website host, and ensure the rule when it may.
@@ -309,6 +343,14 @@ export async function prepareTransportCompression(ctx: TransportCompressionConte
   const report = (state: TransportCompressionState, code: TransportCompressionCode, message: string, extra: Partial<TransportCompressionReport> = {}) =>
     ({ frozen: null, report: { state, code, message, checked_at: now(), ...extra } });
   const keeps = 'HTML keeps no-transform and is sent uncompressed.';
+  // The website host, or a Version's address, is one of the Pages project's own addresses.
+  if (ctx.host.endsWith('.pages.dev')) {
+    if (ctx.dryRun) return report('not_applicable', 'dry_run', 'A dry run does not read the Pages project.');
+    if (ctx.pagesDev === 'compressed') return report('enabled', 'pages_dev', `${ctx.host} is in Cloudflare's own zone, where no zone feature changes HTML, so it is sent compressed.`, { hosts: [ctx.host] });
+    if (ctx.pagesDev === 'web_analytics') return report('unavailable', 'pages_web_analytics', `Web Analytics is turned on for the Cloudflare Pages project, which adds a script to its HTML. ${keeps}`,
+      { hosts: [ctx.host], next_step: 'Turn off Web Analytics for the project in Cloudflare → Workers & Pages → the project → Metrics, then publish again.' });
+    return report('unavailable', 'pages_project_unreadable', `Typeroll could not read the Cloudflare Pages project to see whether Web Analytics changes its HTML. ${keeps}`, { hosts: [ctx.host], next_step: 'Publish again; the next publication checks it again.' });
+  }
   if (ctx.versionId !== 'main') return report('not_applicable', 'version_address', `A Version address is not the live website host. ${keeps}`);
   if (!transportCompressionHosts([ctx.host])) return report('not_applicable', 'fallback_host', `${ctx.host} is not a host in a zone Typeroll manages. ${keeps}`);
   // The Site's temporary address (its label under the Hosting Group's site address base) is live while the Site has
@@ -322,7 +364,7 @@ export async function prepareTransportCompression(ctx: TransportCompressionConte
   // switch: the switch then ensures the rule when it makes the host live (switchedHostCompression).
   const ahead = ctx.preparingDomain && ctx.dnsMode === 'automatic' && ctx.host !== ctx.fallbackHost;
   if ((ctx.preparingDomain && !ahead) || (!ctx.preparingDomain && !live)) return report('not_applicable', 'domain_not_active', `${ctx.host} is not the active website host yet. ${keeps}`);
-  if (ctx.dnsMode === 'external') return report('not_applicable', 'external_dns', `DNS of ${ctx.host} is managed outside Typeroll. ${keeps}`);
+  if (ctx.dnsMode === 'external') return report('not_applicable', 'external_dns', `DNS of ${ctx.host} is managed outside Typeroll, so Typeroll can neither see nor stop Cloudflare or proxy features there that change HTML. ${keeps}`);
   if (ctx.dryRun) return report('not_applicable', 'dry_run', 'A dry run changes no Cloudflare rule.');
   const hosts = [ctx.host];
   try {

@@ -30,7 +30,7 @@ export type CloudflareCapabilityId = 'analytics_provisioning' | 'analytics_repor
  */
 export type CloudflareCapabilityState = 'available' | 'approval_required' | 'not_offered' | 'unknown' | 'connection_required';
 
-export const CLOUDFLARE_CAPABILITIES: Record<CloudflareCapabilityId, { scopes: string[]; permission: string; token_permission: string; enables: string }> = {
+export const CLOUDFLARE_CAPABILITIES: Record<CloudflareCapabilityId, { scopes: string[]; permission: string; token_permission: string; enables: string; without?: string }> = {
   bulk_redirects: {
     scopes: CLOUDFLARE_BULK_REDIRECT_SCOPES, permission: 'Bulk URL Redirects and Account Filter Lists (read and edit)',
     token_permission: 'Account → Bulk URL Redirects → Edit and Account → Account Filter Lists → Edit',
@@ -51,6 +51,7 @@ export const CLOUDFLARE_CAPABILITIES: Record<CloudflareCapabilityId, { scopes: s
   transport_compression: {
     scopes: CLOUDFLARE_TRANSPORT_SCOPES, permission: 'Config Settings (read and edit)', token_permission: 'Zone → Config Rules → Edit',
     enables: 'Send published HTML compressed on a Site’s website host, with a Configuration Rule that stops Cloudflare from changing the HTML',
+    without: 'Pages on a Site’s own domain are sent uncompressed, often four to five times larger, and load slower on a phone',
   },
 };
 const CAPABILITY_IDS = Object.keys(CLOUDFLARE_CAPABILITIES) as CloudflareCapabilityId[];
@@ -59,6 +60,8 @@ export interface CloudflareCapabilityStatus {
   capability: CloudflareCapabilityId;
   status: CloudflareCapabilityState;
   enables: string;
+  /** What visitors notice while the connection lacks it; absent once it is available, and for permissions nobody notices. */
+  without?: string;
   required_scopes: string[];
   missing_scopes: string[];
   next_step: string | null;
@@ -132,12 +135,13 @@ export const approvedOnCard = (report: Pick<CloudflarePermissionReport, 'auth_me
 function capabilityStatus(id: CloudflareCapabilityId, granted: string[] | null | 'unreadable' | undefined, enabled: string[], groupName: string, groupId: string): CloudflareCapabilityStatus {
   const definition = CLOUDFLARE_CAPABILITIES[id];
   const base = { capability: id, enables: definition.enables, required_scopes: definition.scopes };
+  const lacking = { ...base, ...(definition.without ? { without: definition.without } : {}) };
   if (granted === undefined) {
     return { ...base, status: 'connection_required', missing_scopes: definition.scopes,
       next_step: `Connect Cloudflare for ${groupId === 'default' ? 'the Organization' : `Hosting Group “${groupName}”`} in Account → Publishing.` };
   }
   if (granted === null) {
-    return { ...base, status: 'unknown', missing_scopes: [],
+    return { ...lacking, status: 'unknown', missing_scopes: [],
       next_step: signInAdds(definition.scopes, enabled)
         ? `Select “Approve in Cloudflare” on ${cardName(groupId, groupName)} in Account → Publishing and sign in once. It replaces the API token of this connection and includes this permission; the account, Sites, media and R2 keys stay connected.`
         : `This connection uses an API token; Cloudflare checks it when used. The token needs ${definition.token_permission}.` };
@@ -148,9 +152,9 @@ function capabilityStatus(id: CloudflareCapabilityId, granted: string[] | null |
   const missing = definition.scopes.filter(scope => !granted.includes(scope));
   if (!missing.length) return { ...base, status: 'available', missing_scopes: [], next_step: null };
   if (missing.every(scope => enabled.includes(scope))) {
-    return { ...base, status: 'approval_required', missing_scopes: missing, next_step: permissionUpdateStep(groupId, groupName, missing) };
+    return { ...lacking, status: 'approval_required', missing_scopes: missing, next_step: permissionUpdateStep(groupId, groupName, missing) };
   }
-  return { ...base, status: 'not_offered', missing_scopes: missing, next_step: notOfferedStep(id, missing) };
+  return { ...lacking, status: 'not_offered', missing_scopes: missing, next_step: notOfferedStep(id, missing) };
 }
 
 /**

@@ -320,6 +320,9 @@ function linkWarningTexts(warning: string): string[] | null {
   return texts.length ? texts : null;
 }
 
+/** The warning transport-compression.ts writes for a missing permission. Publish history says the same beside its link to the settings. */
+export const isCompressionPermissionWarning = (warning: string): boolean => /^HTML on .+ is sent uncompressed, .+ lacks the Config Settings permission\./.test(warning);
+
 /** One publication warning in plain language. Unknown warnings keep their text, without internal ids or tool calls. */
 export function customerDeployWarning(warning: string): CustomerWarning {
   const technical = { technical: warning };
@@ -331,6 +334,7 @@ export function customerDeployWarning(warning: string): CustomerWarning {
   if ((match = warning.match(UNSAFE_SVG))) return { text: `“${match[1]}” was not published: the SVG image could not be made safe for the website. Export it again as a plain SVG, upload it and select the new file.`, ...technical };
   if (OBSOLETE_MEDIA.test(warning)) return { text: 'Files that were deleted, or that no page uses any more, were left out. There is nothing you need to do.', ...technical };
   if (IMAGE_PREPARATION.test(warning)) return { text: 'Image preparation in the background stopped, so this publication prepared the remaining images itself. That took longer; there is nothing you need to do.', ...technical };
+  if (isCompressionPermissionWarning(warning)) return { text: 'Pages are sent uncompressed, so they load slower. The Cloudflare connection lacks a permission: an organization owner or admin approves it in Publishing settings, and the next publication then sends pages compressed.', ...technical };
   const links = linkWarningTexts(warning);
   if (links) return { text: links.join(' '), ...technical };
   const text = withoutToolReferences(warning.replace(MEDIA_REFERENCE, (_match, file: string) => `“${file}”`));

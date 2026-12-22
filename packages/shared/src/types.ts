@@ -2378,10 +2378,14 @@ export interface DeployJob {
   /**
    * Whether this publication sends compressed HTML on its website host. `enabled`: Typeroll's Configuration Rule
    * (`response_body_buffering: "none"`) was read back in the host's zone and the publication drops `no-transform` for
-   * `hosts`. Every other state keeps `no-transform`: HTML stays byte-exact and uncompressed. Never blocks a publication.
+   * `hosts`, or (code `pages_dev`) the website host is the project's own pages.dev address, which needs no rule. Every
+   * other state keeps `no-transform` on the website host: HTML stays byte-exact and uncompressed. Never blocks a
+   * publication. A missing permission is also a line in `warnings`.
    */
   transport_compression?: { state: 'enabled' | 'permission_required' | 'unavailable' | 'not_applicable' | 'degraded'; code: string; message: string;
     hosts?: string[]; zone_id?: string; rule_ref?: string; next_step?: string | null; action?: 'approve_update' | null; checked_at: string;
+    /** Text on the Pages project's own `pages.dev` and version addresses: compressed, or not because the project adds the Web Analytics script or could not be read. */
+    pages_dev?: 'compressed' | 'web_analytics' | 'project_unreadable';
     /** With code provider_error: Cloudflare's HTTP status, numeric error codes and the operation, when it answered. */
     provider_error?: { status: number; codes: number[]; operation: string | null };
     /**

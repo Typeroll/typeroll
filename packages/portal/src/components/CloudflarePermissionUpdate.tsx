@@ -20,7 +20,13 @@ export default function CloudflarePermissionUpdate({ groupId, report, disabled }
   const [error, setError] = useState('');
   const update = report.permission_update;
   const token = report.auth_method === 'api_token';
-  if (!report.connected || (!update.required && !token)) return null;
+  if (!report.connected) return null;
+  // Missing compression is noticed by every visitor, so it is a warning, not one more thing the connection could do.
+  const compression = report.capabilities.find(item => item.capability === 'transport_compression');
+  const warning = compression?.without && <p className="cloudflare-connection__warning" role="note" data-cloudflare-uncompressed>
+    <strong>{token ? 'Pages may be sent uncompressed.' : 'Pages are sent uncompressed.'}</strong> {compression.without}.{token ? ' An API token needs Zone → Config Rules → Edit to send them compressed.' : ''}
+  </p>;
+  if (!update.required && !token) return warning ? <section className="cloudflare-connection__update">{warning}{compression!.next_step && <p>{compression!.next_step}</p>}</section> : null;
   const missing = report.capabilities.filter(item => item.status === 'approval_required');
   const others = update.hosting_group_ids.length - 1;
   const account = report.account_name ?? 'this Cloudflare account';
@@ -42,6 +48,7 @@ export default function CloudflarePermissionUpdate({ groupId, report, disabled }
   // Nobody can read what an API token may do, so the sign-in that replaces it is offered as it is.
   if (token) return <section className="cloudflare-connection__update" aria-labelledby={titleId} data-cloudflare-token-upgrade>
     <h3 id={titleId}>Connected with an API token</h3>
+    {warning}
     <p>Approve once in Cloudflare instead, and Typeroll gets every permission it uses. Your sites and media stay as they are.</p>
     <div className="cloudflare-connection__actions">
       <button type="button" className="btn btn--secondary" disabled={disabled || busy} onClick={() => void approve()}>{busy ? 'Opening Cloudflare…' : 'Approve in Cloudflare'}</button>
@@ -50,6 +57,7 @@ export default function CloudflarePermissionUpdate({ groupId, report, disabled }
   </section>;
   return <section className="cloudflare-connection__update" aria-labelledby={titleId} data-cloudflare-permission-update>
     <h3 id={titleId}>Permission update available</h3>
+    {warning}
     <p>Typeroll can do more with {account} after one approval:</p>
     <ul>{missing.map(item => <li key={item.capability}><strong>{CAPABILITY_TITLES[item.capability] ?? item.capability}</strong> — {item.enables}.</li>)}</ul>
     {!confirming ? <div className="cloudflare-connection__actions">

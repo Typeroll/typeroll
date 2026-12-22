@@ -7,7 +7,7 @@ import { getStore } from '../../lib/datastore';
 import { connectionPath, sealCredentials } from '../../lib/publishing/connections';
 import { ProviderError } from '../../lib/publishing/providers.mjs';
 import {
-  TRANSPORT_RULE_DESCRIPTION, ensureTransportCompressionRule, journaledTransportProvider, legacyTransportRuleRef, prepareTransportCompression, observeTransportCompression, withCompressionObservation, recheckTransportCompression, compressionTargets, observePublicationCompression,
+  TRANSPORT_RULE_DESCRIPTION, ensureTransportCompressionRule, journaledTransportProvider, legacyTransportRuleRef, pagesDevCompression, prepareTransportCompression, observeTransportCompression, withCompressionObservation, recheckTransportCompression, compressionTargets, observePublicationCompression,
   transportCompressionHosts, transportRuleExpression, transportRuleRef,
 } from '../../lib/publishing/transport-compression';
 import { ConnectionError } from '../../lib/publishing/connections';
@@ -416,16 +416,44 @@ describe('prepareTransportCompression', () => {
   it.each([
     [{ versionId: 'draft' }, 'version_address'],
     [{ host: 'site.sites.example.net' }, 'domain_not_active'],
-    [{ host: 'site.pages.dev', activeHost: 'site.pages.dev' }, 'fallback_host'],
     [{ preparingDomain: true, dnsMode: 'external' as const }, 'domain_not_active'],
     [{ activeHost: 'old.example.com' }, 'domain_not_active'],
     [{ dnsMode: 'external' as const }, 'external_dns'],
     [{ dryRun: true }, 'dry_run'],
+    [{ host: 'site.pages.dev', activeHost: 'site.pages.dev', dryRun: true }, 'dry_run'],
   ])('does not apply to %j', async (change, code) => {
     await connect(`${BASE} config-settings.read config-settings.write`);
     const result = await prepareTransportCompression({ ...ctx, ...change });
     expect(result).toMatchObject({ frozen: null, report: { state: 'not_applicable', code } });
     expect(dns.provider).not.toHaveBeenCalled();
+  });
+});
+
+describe('pages.dev addresses', () => {
+  const ctx = { orgId: 'org', siteId: 'site', groupId: 'default', versionId: 'main', host: 'site.pages.dev', fallbackHost: 'site.pages.dev', activeHost: null,
+    preparingDomain: false, dnsMode: 'automatic' as const, dryRun: false, jobPath: 'job' };
+
+  it('are compressed without a rule or permission, on the main website and on a Version', async () => {
+    dns.provider.mockReset();
+    for (const change of [{}, { versionId: 'spring', host: 'version-spring.site.pages.dev' }]) {
+      expect(await prepareTransportCompression({ ...ctx, ...change, pagesDev: 'compressed' })).toMatchObject({ frozen: null, report: { state: 'enabled', code: 'pages_dev', hosts: [change.host ?? ctx.host] } });
+    }
+    expect(dns.provider).not.toHaveBeenCalled();
+  });
+
+  it('keep no-transform, and say why, when the project adds a script or cannot be read', async () => {
+    expect((await prepareTransportCompression({ ...ctx, pagesDev: 'web_analytics' })).report).toMatchObject({ state: 'unavailable', code: 'pages_web_analytics', next_step: expect.stringContaining('Turn off Web Analytics') });
+    expect((await prepareTransportCompression({ ...ctx, pagesDev: 'project_unreadable' })).report).toMatchObject({ state: 'unavailable', code: 'pages_project_unreadable' });
+    expect((await prepareTransportCompression(ctx)).report.state).toBe('unavailable');
+  });
+
+  it('are decided from the project once, and never throw', async () => {
+    const read = (answer: () => unknown) => pagesDevCompression(async () => async () => answer(), 'account', 'site');
+    expect(await read(() => null)).toBe('compressed');
+    expect(await read(() => ({ build_config: { web_analytics_tag: '' } }))).toBe('compressed');
+    expect(await read(() => ({ build_config: { web_analytics_tag: 'tag' } }))).toBe('web_analytics');
+    expect(await read(() => { throw new Error('down'); })).toBe('project_unreadable');
+    expect(await pagesDevCompression(async () => { throw new Error('no connection'); }, 'account', 'site')).toBe('project_unreadable');
   });
 });
 

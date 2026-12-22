@@ -182,6 +182,47 @@ describe('publicationPagesHeaders', () => {
     expect(effectiveHeaders(crowded, 'https://www.example.com/')['cache-control']).toMatch(/no-transform$/);
   });
 
+  describe('on the Pages project\'s own addresses', () => {
+    const MUTABLE = 'public, no-cache, max-age=0, must-revalidate', IMMUTABLE = 'public, max-age=31536000, immutable';
+    const PAGES_DEV = ['https://typeroll-x.pages.dev', 'https://abc123.typeroll-x.pages.dev', 'https://version-spring.typeroll-x.pages.dev'];
+    const cacheOf = (headers: string) => (url: string) => effectiveHeaders(headers, url)['cache-control'];
+
+    it.each([['no other host', undefined], ['the website host too', { hosts: ['www.example.com'] }]])('drops no-transform for text and keeps it for binaries, with %s', (_name, transport_compression) => {
+      const headers = publicationPagesHeaders({ ...base, transport_compression, pages_dev_compression: true });
+      const cache = cacheOf(headers);
+      const hosts = [...PAGES_DEV, ...(transport_compression ? ['https://www.example.com'] : [])];
+      for (const host of hosts) {
+        for (const path of ['/', '/about/', '/sitemap.xml', '/media/logo.svg', '/pagefind/pagefind-ui.js']) expect(cache(`${host}${path}`), `${host}${path}`).toBe(MUTABLE);
+        for (const path of ['/_astro/site.Ab12.css', '/_assets/apps/x/0123456789abcdef/events.css']) expect(cache(`${host}${path}`)).toBe(IMMUTABLE);
+        for (const path of ['/media/photo.jpg', '/media/IMG_0001.JPG', '/files/terms.pdf']) expect(cache(`${host}${path}`)).toBe(`${MUTABLE}, no-transform`);
+        for (const path of ['/_astro/hero.Ef56.avif', '/_assets/fonts/inter-latin.woff2']) expect(cache(`${host}${path}`)).toBe(`${IMMUTABLE}, no-transform`);
+      }
+      // pages.dev stays out of search, and SVG opened directly stays sandboxed.
+      for (const host of PAGES_DEV) expect(effectiveHeaders(headers, `${host}/`)['x-robots-tag']).toContain('noindex');
+      expect(effectiveHeaders(headers, `${PAGES_DEV[0]}/media/logo.svg`)['content-security-policy']).toContain('sandbox');
+      // Every host without proof keeps no-transform on everything.
+      for (const url of ['https://old.example.com/about/', 'https://site.sites.example.net/_astro/site.css', ...(transport_compression ? [] : ['https://www.example.com/']), 'https://pages.dev.example.com/', 'https://a.b.typeroll-x.pages.dev/'])
+        expect(cache(url), url).toMatch(/no-transform/);
+      const patterns = rules(headers).map(rule => rule.split('\n')[0]);
+      expect(new Set(patterns).size).toBe(patterns.length);
+      expect(pagesHeaderRuleCount(headers)).toBeLessThanOrEqual(PAGES_HEADER_RULE_LIMIT);
+    });
+
+    it('gives up pages.dev before the website host, and both before losing a rule', () => {
+      const old = (count: number) => Array.from({ length: count }, (_, index) => `old${index}.example.com`);
+      const build = (count: number) => publicationPagesHeaders({ ...base, previous_website_hosts: old(count), transport_compression: { hosts: ['www.example.com'] }, pages_dev_compression: true });
+      const compressed = (count: number) => { const cache = cacheOf(build(count)); return [cache('https://www.example.com/') === MUTABLE, cache(`${PAGES_DEV[0]}/`) === MUTABLE]; };
+      expect(compressed(8)).toEqual([true, true]);
+      expect(compressed(12)).toEqual([true, false]);
+      expect(compressed(13)).toEqual([false, false]);
+      for (const count of [0, 8, 9, 12, 13, 40]) expect(count > 80 || pagesHeaderRuleCount(build(count)) <= PAGES_HEADER_RULE_LIMIT).toBe(true);
+    });
+
+    it('changes nothing without the frozen decision', () => {
+      expect(publicationPagesHeaders({ ...base, pages_dev_compression: false })).toBe(GOLDEN);
+    });
+  });
+
   it.each([
     [{ hosts: [] }],
     [{ hosts: ['WWW.example.com'] }],
