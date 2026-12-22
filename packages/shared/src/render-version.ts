@@ -463,7 +463,19 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A named style can be chosen for the submit button on a Form block (part_styles.submit_button), or for every form with core/form.submit_button in the style\'s parts.',
     ],
   },
+  {
+    version: 42, core_version: '0.3.161', title: 'Image files that match the width in the HTML',
+    changes: [
+      'An <img> in HTML with a width in pixels and no sizes of its own loads a file for that width, at most the width of the screen. Before, it loaded a file for the general size (800 px on larger screens, the full width for the first image) or the page\'s image_sizes_default. A small picture downloads less and a large one is sharp.',
+      'Only a width that the author wrote counts, not the file\'s own width that Typeroll adds. An <img> with sizes, a hand-written <picture> and the images of blocks are unchanged.',
+    ],
+  },
 ];
+
+/** Render version from which an <img>'s own width in pixels gives its `sizes` when it has none (seo-transform.ts). */
+export const AUTHOR_WIDTH_SIZES_RENDER_VERSION = 42;
+/** On a block's image: its `width` is the file's own, so it says nothing about the page. The SEO transform removes it. */
+export const FILE_WIDTH_MARKER = 'data-tr-file-width';
 
 /** Render version from which a form's submit button is a part of core/form and takes the site's button style (block-parts.ts). */
 export const FORM_BUTTON_STYLE_RENDER_VERSION = 41;

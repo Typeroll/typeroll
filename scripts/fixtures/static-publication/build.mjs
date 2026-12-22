@@ -133,7 +133,9 @@ for (const type of publication.contentTypes) {
 for (const [kind, records] of Object.entries({ pages: publication.pages, partials: publication.partials, menus: publication.menus ?? [], media: publication.media, block_types: publication.blockTypes ?? [], page_templates: publication.pageTemplates ?? [] })) {
   for (const doc of records) {
     if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(doc.id)) throw new Error('Invalid publication document ID');
-    await writeDoc(`${base}/${kind === 'media' ? '' : `versions/${versionId}/`}${kind}/${doc.id}`, doc);
+    // The SVG of a Site logo's hover animation travels beside the media list, so engines that prepare media never handle it.
+    const animation = kind === 'media' && Object.hasOwn(publication.logo_animations ?? {}, doc.id) ? { logo_animation_svg: publication.logo_animations[doc.id] } : {};
+    await writeDoc(`${base}/${kind === 'media' ? '' : `versions/${versionId}/`}${kind}/${doc.id}`, { ...doc, ...animation });
   }
 }
 markPhase('fixtures');

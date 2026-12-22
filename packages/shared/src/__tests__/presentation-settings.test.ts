@@ -266,6 +266,7 @@ describe('every core block field changes what renders', () => {
     'core/embed.consent_placeholder': { consent: 'optional' },
     'template/site_logo.mode': { image:'/logo.svg' },
     // Render version 37: these apply only to a logo with an image in the image and text mode.
+    'template/site_logo.hover_duration_ms': { image: '/logo.svg', hover_animation: '/logo-frames.svg' },
     ...Object.fromEntries(['text_style_id', 'text_position', 'text_gap_px', 'text_hidden_below'].map(name => [`template/site_logo.${name}`, { image: '/logo.svg', mode: 'image_and_text' }])),
     ...Object.fromEntries(['limit', 'sort_by', 'sort_order', 'filter_field', 'filter_value', 'pinned_ids', 'exclude_current', 'paginate']
       .map(name => [`core/repeater.${name}`, { source_type: 'pages', item_block: 'core/post_card' }])),

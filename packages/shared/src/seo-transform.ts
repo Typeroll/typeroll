@@ -19,7 +19,8 @@ import type { Media, MediaVariant } from '@typeroll/shared';
 import { Parser } from 'htmlparser2';
 import { efficientImageVariants, verifiedImageByteCost } from './image-variant-selection.js';
 import { applyMediaFocalPoints, focalPointOf, type FocalPoint } from './media-focal.js';
-import { BACKGROUND_VARIANTS_RENDER_VERSION, LIBRARY_ALT_MARKER, SITE_LOGO_HEIGHT_ATTRIBUTE, SITE_LOGO_VARIANTS_ATTRIBUTE } from './render-version.js';
+import { resolveLogoAnimations } from './logo-animation.js';
+import { AUTHOR_WIDTH_SIZES_RENDER_VERSION, BACKGROUND_VARIANTS_RENDER_VERSION, FILE_WIDTH_MARKER, LIBRARY_ALT_MARKER, SITE_LOGO_HEIGHT_ATTRIBUTE, SITE_LOGO_VARIANTS_ATTRIBUTE } from './render-version.js';
 
 interface MediaLookupEntry {
   width?: number;
@@ -42,7 +43,14 @@ interface MediaLookupEntry {
   logoVariants?: MediaVariant[];
   /** The picture's own focal point (media-focal.ts). Absent without one, so the entry and its render dependency are unchanged. */
   focal?: FocalPoint;
+  /** The picture is always shown as its original file (Media.use_original): no variants anywhere. Absent otherwise. */
+  originalOnly?: boolean;
+  /** The sanitized SVG of a Site logo's hover animation (logo-animation.ts). Absent for every other file. */
+  animationSvg?: string;
 }
+
+/** On an `<img>` in HTML: show the original file, without a <picture> or smaller variants. Removed from the page. */
+export const USE_ORIGINAL_ATTRIBUTE = 'data-use-original';
 
 interface MediaLookup {
   /** cdn_url → media metadata for known media docs on this site. */
@@ -74,14 +82,17 @@ function redundantCurrentVariantProof(proof: unknown, url: string, media: MediaL
 
 export function buildMediaLookup(media: Media[]): MediaLookup {
   const byUrl = new Map<string, MediaLookupEntry>();
+  // Variants that pages no longer show still tell which <picture> in saved HTML is Typeroll's own.
+  const unused = new Map<string, MediaVariant[]>();
   for (const m of media) {
     if (!m.cdn_url) continue;
+    if (m.use_original === true && m.variants?.length) unused.set(m.cdn_url, m.variants);
     byUrl.set(m.cdn_url, {
       width: m.width,
       height: m.height,
       alt: m.alt_text,
       mime_type: m.mime_type,
-      variants: m.variants,
+      variants: m.use_original === true ? undefined : m.variants,
       sourceSha256: m.sha256,
       sourceWidth: 'source_width' in m && typeof m.source_width === 'number' ? m.source_width : undefined,
       sourceHeight: 'source_height' in m && typeof m.source_height === 'number' ? m.source_height : undefined,
@@ -89,8 +100,10 @@ export function buildMediaLookup(media: Media[]): MediaLookup {
       registeredVariantAliases: 'registered_variant_aliases' in m ? m.registered_variant_aliases : undefined,
       animated: 'animated' in m && m.animated === true,
       // Only a site logo has them; every other entry, and its render dependency, is unchanged.
-      ...(Array.isArray(m.logo_variants) && m.logo_variants.length ? { logoVariants: m.logo_variants } : {}),
+      ...(m.use_original !== true && Array.isArray(m.logo_variants) && m.logo_variants.length ? { logoVariants: m.logo_variants } : {}),
       ...(focalPointOf(m.focal_point) ? { focal: focalPointOf(m.focal_point)! } : {}),
+      ...(m.use_original === true ? { originalOnly: true } : {}),
+      ...(typeof m.logo_animation_svg === 'string' ? { animationSvg: m.logo_animation_svg } : {}),
     });
   }
   const variantOwners = new Map<string, number>();
@@ -103,7 +116,7 @@ export function buildMediaLookup(media: Media[]): MediaLookup {
     // adopting its first entries. Its dependency projection must do the same.
     const proofs = Array.isArray(media.generatedVariantSources) && media.generatedVariantSources.length <= 100 ? media.generatedVariantSources : [];
     const aliases = Array.isArray(media.registeredVariantAliases) ? media.registeredVariantAliases.slice(0, 2000) : [];
-    const candidates = new Set([...(media.variants ?? []).map(variant => variant?.cdn_url), ...aliases,
+    const candidates = new Set([...(media.variants ?? unused.get(url) ?? []).map(variant => variant?.cdn_url), ...aliases,
       ...proofs.flatMap(proof => Array.isArray(proof?.variants) ? proof.variants.slice(0, 10).map((variant: { url?: unknown }) => variant?.url) : [])]);
     for (const candidate of candidates) {
       if (typeof candidate !== 'string') continue;
@@ -165,6 +178,18 @@ export interface TransformOptions {
   /** The site's render version. From BACKGROUND_VARIANTS_RENDER_VERSION,
    * inline `--bg-image` backgrounds use their AVIF/WebP variants. */
   renderVersion?: number;
+  /**
+   * The render version for `sizes` from an `<img>`'s own width
+   * (AUTHOR_WIDTH_SIZES_RENDER_VERSION), where `renderVersion` is not given
+   * because backgrounds keep their original (header, footer, live lists).
+   * Defaults to `renderVersion`.
+   */
+  sizesRenderVersion?: number;
+  /**
+   * The markup is a page's saved HTML. Saving wrote the file's own width on
+   * images without one, so that width is not taken for the author's.
+   */
+  savedHtml?: boolean;
 }
 
 /**
@@ -212,11 +237,22 @@ export function transformBodyForSeo(
   if (!html) return html;
   // A saved fragment keeps no point: the picture's can change after the save.
   html = applyMediaFocalPoints(html, opts.deferImageLoading ? undefined : lookup, opts);
+  // A saved fragment keeps the marks: what they name is written into the finished page only.
+  if (!opts.deferImageLoading) html = resolveLogoAnimations(html, lookup, opts.chrome === 'header' ? 'h' : opts.chrome === 'footer' ? 'f' : 'b');
   const protectedMarkup = protectInertImageMarkup(html);
   // Markup the transform leaves alone still gets the library's alt text, and never the marker.
-  if (!protectedMarkup) return resolveLibraryAltMarkers(html, lookup);
+  if (!protectedMarkup) return resolveMarkers(html, lookup, opts);
   const transformed = transformActiveBodyForSeo(protectedMarkup.html, lookup, opts);
-  return protectedMarkup.restore(transformed) ?? resolveLibraryAltMarkers(html, lookup);
+  return protectedMarkup.restore(transformed) ?? resolveMarkers(html, lookup, opts);
+}
+
+const IMAGE_MARKS = new RegExp(`\\s(?:${FILE_WIDTH_MARKER}|${USE_ORIGINAL_ATTRIBUTE})(?:="[^"]*")?(?=[\\s/>])`, 'gi');
+
+/** Markup the transform leaves alone: its images still lose the marks that must never reach a page. */
+function resolveMarkers(html: string, lookup: MediaLookup, opts: TransformOptions): string {
+  const resolved = resolveLibraryAltMarkers(html, lookup);
+  if (opts.deferImageLoading || !resolved.includes(FILE_WIDTH_MARKER) && !resolved.includes(USE_ORIGINAL_ATTRIBUTE)) return resolved;
+  return resolved.replace(/<img\b[^>]*>/gi, tag => tag.replace(IMAGE_MARKS, ''));
 }
 
 const LIBRARY_ALT_IMAGE = new RegExp(`<img\\b[^>]*\\s${LIBRARY_ALT_MARKER}(?:="")?(?=[\\s/>])[^>]*>`, 'gi');
@@ -306,6 +342,7 @@ function protectInertImageMarkup(html: string): { html: string; restore(value: s
 function transformActiveBodyForSeo(html: string, lookup: MediaLookup, opts: TransformOptions): string {
   html = expandArtDirection(html, lookup, opts);
   html = pruneKnownPictureSources(html, lookup);
+  html = revisePreparedPictures(html, lookup, opts);
   let imgIndex = 0;
 
   // Single pass over <img> tags. Don't re-wrap an <img> that is already
@@ -334,6 +371,12 @@ function transformActiveBodyForSeo(html: string, lookup: MediaLookup, opts: Tran
     // From render version 37 it may also list its small logo variants.
     const withLogoVariants = siteLogo && SITE_LOGO_VARIANTS_ATTRIBUTE in attrs;
     delete attrs[SITE_LOGO_VARIANTS_ATTRIBUTE];
+    // The original file, by the author's attribute or the file's own setting. A saved fragment keeps the attribute.
+    const original = asksForOriginal(attrs);
+    if (!opts.deferImageLoading) delete attrs[USE_ORIGINAL_ATTRIBUTE];
+    // The author's own width, before the file's width is added below.
+    const ownWidthSizes = opts.deferImageLoading ? undefined : authorWidthSizes(attrs, lookup, opts);
+    if (FILE_WIDTH_MARKER in attrs) delete attrs[FILE_WIDTH_MARKER];
     if (siteLogo && !opts.deferImageLoading && opts.chrome === 'header') {
       if (!('loading' in attrs)) attrs.loading = 'eager';
       if (!('fetchpriority' in attrs)) attrs.fetchpriority = 'high';
@@ -389,13 +432,13 @@ function transformActiveBodyForSeo(html: string, lookup: MediaLookup, opts: Tran
     //    doc carries them in `variants`, and we wrap the original <img>
     //    in <picture> so modern browsers pick the smallest matching
     //    format/width. Saves ~70-90% on byte transfer for large PNGs.
-    if (!insidePicture && src) {
+    if (!insidePicture && !original && src) {
       const meta = lookup.byUrl.get(src);
       if (meta?.variants && meta.variants.length > 0) {
         // The first image is the largest paint and loads eagerly, so it cannot
         // use `auto`. Without a layout estimate, ask for the full viewport width:
         // it is then sharp on any screen and density, for a few extra kB once.
-        const fallback = siteLogoSizes(siteLogo ? logoHeight : 0, meta) ?? opts.defaultSizes ?? (isLeading ? LEADING_IMAGE_SIZES : DEFAULT_IMAGE_SIZES);
+        const fallback = siteLogoSizes(siteLogo ? logoHeight : 0, meta) ?? ownWidthSizes ?? opts.defaultSizes ?? (isLeading ? LEADING_IMAGE_SIZES : DEFAULT_IMAGE_SIZES);
         // Layout estimates and defaults alike get `auto`; it is removed again
         // below unless the image is lazy with known width and height.
         const sizes = layoutSizes(attrs.sizes ?? fallback);
@@ -422,13 +465,13 @@ function transformActiveBodyForSeo(html: string, lookup: MediaLookup, opts: Tran
     // 4. Cloudflare Image Resizing srcset wrap — fallback for sites that
     //    haven't generated R2 variants yet but DO have CF Image Resizing
     //    enabled on their CDN origin.
-    if (!insidePicture && opts.cfImageOrigin && src && src.startsWith(opts.cfImageOrigin)) {
+    if (!insidePicture && !original && opts.cfImageOrigin && src && src.startsWith(opts.cfImageOrigin) && !lookup.byUrl.get(src)?.originalOnly) {
       const rebuilt = serializeImg(attrs);
       const srcset = CF_RESIZE_WIDTHS.map((w) => {
         const variant = `${opts.cfImageOrigin!.replace(/\/$/, '')}/cdn-cgi/image/width=${w},format=auto/${src.slice(opts.cfImageOrigin!.length).replace(/^\//, '')}`;
         return `${variant} ${w}w`;
       }).join(', ');
-      const sizes = attrs.sizes ?? layoutSizes(siteLogoSizes(siteLogo ? logoHeight : 0, lookup.byUrl.get(src)) ?? opts.defaultSizes ?? DEFAULT_IMAGE_SIZES);
+      const sizes = attrs.sizes ?? layoutSizes(siteLogoSizes(siteLogo ? logoHeight : 0, lookup.byUrl.get(src)) ?? ownWidthSizes ?? opts.defaultSizes ?? DEFAULT_IMAGE_SIZES);
       return `<picture><source type="image/webp" srcset="${escapeAttr(srcset)}" sizes="${escapeAttr(sizes)}" />${rebuilt}</picture>`;
     }
 
@@ -436,6 +479,53 @@ function transformActiveBodyForSeo(html: string, lookup: MediaLookup, opts: Tran
   });
   const result = withoutAutoSizesOnEagerImages(out, opts.deferImageLoading);
   return (opts.renderVersion ?? 0) >= BACKGROUND_VARIANTS_RENDER_VERSION ? withBackgroundVariants(result, lookup) : result;
+}
+
+/** `data-use-original` on the tag. A file with that setting has no variants in the lookup, so it needs no check here. */
+function asksForOriginal(attrs: Record<string, string | undefined>): boolean {
+  return USE_ORIGINAL_ATTRIBUTE in attrs && attrs[USE_ORIGINAL_ATTRIBUTE]!.toLowerCase() !== 'false';
+}
+
+/** The width in pixels an author wrote on an `<img>` without `sizes`, as `sizes`, from render version 42. */
+function authorWidthSizes(attrs: Record<string, string | undefined>, lookup: MediaLookup, opts: TransformOptions): string | undefined {
+  if ((opts.sizesRenderVersion ?? opts.renderVersion ?? 0) < AUTHOR_WIDTH_SIZES_RENDER_VERSION || 'sizes' in attrs || FILE_WIDTH_MARKER in attrs) return undefined;
+  const width = /^\s*(\d{1,5})(?:\.\d+)?(?:px)?\s*$/i.exec(attrs.width ?? '')?.[1];
+  if (!width || Number(width) < 1) return undefined;
+  if (opts.savedHtml && attrs.src) {
+    const meta = lookup.byUrl.get(attrs.src);
+    if (meta && [meta.width, meta.sourceWidth].includes(Number(width))) return undefined;
+  }
+  return `(max-width: ${Number(width)}px) 100vw, ${Number(width)}px`;
+}
+
+/** A <picture> without attributes that holds only typed AVIF or WebP sources and one image: the form Typeroll writes. */
+const PREPARED_PICTURE = /<picture>\s*((?:<source\b[^>]*>\s*(?:<\/source>\s*)?)+)(<img\b[^>]*>)\s*<\/picture>/gi;
+
+/**
+ * Saving a page's HTML may have wrapped its images in a <picture> already.
+ * Those keep the original file and the author's width as an image without one
+ * does. A <picture> somebody wrote is told apart by its sources, which must
+ * all be this image's own prepared variants, and is left alone.
+ */
+function revisePreparedPictures(html: string, lookup: MediaLookup, opts: TransformOptions): string {
+  if (opts.deferImageLoading || !html.includes('<picture>')) return html;
+  return html.replace(PREPARED_PICTURE, (picture, sources: string, img: string) => {
+    const attrs = parseAttrs(img.replace(/^<img\b/i, '').replace(/\/?>$/, ''));
+    const original = asksForOriginal(attrs) || Boolean(attrs.src && lookup.byUrl.get(attrs.src)?.originalOnly), sizes = original ? undefined : authorWidthSizes(attrs, lookup, opts);
+    if (!original && !sizes) return picture;
+    const list = [...sources.matchAll(/<source\b([^>]*?)\/?>/gi)].map(match => parseAttrs(match[1]!));
+    const prepared = list.every(source => Object.keys(source).every(name => ['type', 'srcset', 'sizes'].includes(name)) && /^image\/(?:avif|webp)$/i.test(source.type ?? '') &&
+      (source.srcset ?? '').split(/,\s+/).every(candidate => {
+        const url = candidate.trim().split(/\s+/)[0]!;
+        return Boolean(lookup.byVariantUrl?.get(url)?.some(owner => owner.url === attrs.src)) || Boolean(opts.cfImageOrigin && url.includes('/cdn-cgi/image/width='));
+      }));
+    if (!prepared) return picture;
+    if (original) return img;
+    // Only the general size is replaced; any other was chosen by somebody.
+    const general = new Set([DEFAULT_IMAGE_SIZES, LEADING_IMAGE_SIZES, ...(opts.defaultSizes ? [opts.defaultSizes] : [])].flatMap(value => [value, layoutSizes(value)]));
+    if (!list.every(source => general.has(source.sizes ?? ''))) return picture;
+    return picture.replace(/(<source\b[^>]*\ssizes=")[^"]*(")/gi, (_match, before: string, after: string) => `${before}${escapeAttr(layoutSizes(sizes!))}${after}`);
+  });
 }
 
 /** Phones (below 768px) take the variant at least 1024px wide: a full-width phone at about 2.6 device pixels per CSS pixel. */

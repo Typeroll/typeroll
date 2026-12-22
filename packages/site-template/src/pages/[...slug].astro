@@ -294,7 +294,7 @@ if (bodyHtml) {
     props.page.image_sizes_default ||
     settings.image_sizes_default ||
     undefined;
-  bodyHtml = transformBodyForSeo(bodyHtml, mediaLookup, { defaultSizes, renderVersion });
+  bodyHtml = transformBodyForSeo(bodyHtml, mediaLookup, { defaultSizes, renderVersion, savedHtml: props.page.content_mode === 'html' });
 }
 // From render version 25 the smaller background versions come as one style; it belongs in the head.
 const backgroundVariants = takeBackgroundVariantStyle(bodyHtml ?? '');

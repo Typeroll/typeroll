@@ -158,6 +158,8 @@ export interface PackageMedia {
   title?: string;
   width?: number;
   height?: number;
+  /** Pages always show the original file of this picture, never a smaller variant. */
+  use_original?: boolean;
   /** Demo content: listed for replacement before the site publishes it. */
   demo?: boolean;
 }
