@@ -595,8 +595,9 @@ export async function renderPartialHtml(
   // body images, without taking the body's leading image slot.
   const optimise = async (html: string | null) => {
     if (!html) return html;
-    const { transformBodyForSeo } = await import('@typeroll/shared');
-    return transformBodyForSeo(html, trackedMediaLookup(await getMediaLookup()), { leadingImage: false, chrome: directives?.chrome });
+    const { resolveRenderVersion, transformBodyForSeo } = await import('@typeroll/shared');
+    return transformBodyForSeo(html, trackedMediaLookup(await getMediaLookup()), { leadingImage: false, chrome: directives?.chrome,
+      sizesRenderVersion: resolveRenderVersion((await getSiteSettings()).render_version) });
   };
   const render = async (): Promise<string | null> => optimise(await renderUnoptimised());
   const renderUnoptimised = async (): Promise<string | null> => {

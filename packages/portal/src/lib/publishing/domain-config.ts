@@ -435,6 +435,33 @@ async function settleDomainHostClaims(orgId: string, siteId: string, claims: Arr
 }
 
 /**
+ * The live domain settings of a site whose domain moved to this Organization's hosting account before the site did
+ * (a transfer with move_domain): the hosts are already served there, so they are active at once and claimed. The
+ * first publication of the Organization's own goes straight to them; `published` stays empty until then.
+ */
+export async function adoptSiteDomains(orgId: string, siteId: string, input: { revision: string; hosts: PublicationHosts; dns_mode: 'automatic' | 'external'; www_redirect: boolean; media_aliases?: PublicationHosts[] }): Promise<void> {
+  // Claimed first, like any save: a host another site of the Organization took meanwhile stops the move with its name.
+  const added = hostFields(input.hosts);
+  await assertHostsUnusedByOtherSites(orgId, siteId, added, input.hosts.media_path_prefix);
+  const claims = await claimDomainHosts(orgId, siteId, added, input.hosts.media_path_prefix);
+  await getStore().setDoc(siteDomainConfigPath(orgId, siteId), {
+    revision: input.revision, desired: input.hosts, active: input.hosts, active_dns_mode: input.dns_mode, dns_mode: input.dns_mode, media_aliases: input.media_aliases ?? [], state: 'live',
+    ...(input.www_redirect ? {} : { www_redirect: false }),
+  } satisfies DomainConfiguration as unknown as Record<string, unknown>);
+  for (const { host, claim_id } of claims) await updateOwnClaim(orgId, siteId, host, holder => holder.claim_id === claim_id ? { ...holder, confirmed: true } : undefined);
+}
+
+/** Refuse hosts that another site of the Organization holds, before a site arrives with them. */
+export const assertArrivingHostsFree = (orgId: string, siteId: string, hosts: PublicationHosts): Promise<void> =>
+  assertHostsUnusedByOtherSites(orgId, siteId, hostFields(hosts), hosts.media_path_prefix);
+
+const hostFields = (hosts: PublicationHosts): Array<[HostField, string]> => [
+  ...(hosts.website_host ? [['website_host', hosts.website_host] as [HostField, string]] : []),
+  ...(hosts.redirect_hosts ?? []).map((host): [HostField, string] => ['redirect_hosts', host]),
+  ...(hosts.media_host ? [['media_host', hosts.media_host] as [HostField, string]] : []),
+];
+
+/**
  * Hosts saved before claims existed have no claim document: refuse a host another site's saved settings hold. A media
  * host may be shared only as a media host under separate, non-empty path prefixes.
  */

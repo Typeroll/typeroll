@@ -13,6 +13,9 @@ publication, byte for byte, to a new Pages project in the target account and
 proves that the copy passes the live publication's own checks before anything
 switches. Media stays in the organization's storage.
 
+The site stays in its Organization. To move it to another Organization as well,
+see [Move a site with its domain](../move-a-site-with-its-domain/).
+
 Open **Site settings → Publishing → Hosting Group** and select the new group.
 For a published site the portal opens the migration card. Like the other
 publishing cards it says one sentence about the next step and offers one
@@ -113,7 +116,13 @@ afterwards.
   own rules. If Cloudflare refuses a step while the zone is pending, it is
   listed under `after_activation` and runs as soon as the zone is active; until
   then the host may not answer, and you accept that gap with
-  `accept_activation_gap: true`. Then change the nameservers at the registrar
+  `accept_activation_gap: true`. The same acceptance covers certificates: they do
+  not move between accounts, so redirect hosts such as `www` and other proxied
+  hosts of the zone show a certificate error until Cloudflare has issued the new
+  zone's certificate, 15 minutes to 24 hours after activation. They are listed
+  under `activation_gap` (`edge_certificate`). To avoid it, order an advanced
+  certificate in the new account before you approve; Typeroll then drops the item.
+  The website host has its own certificate from Pages. Then change the nameservers at the registrar
   (for a Cloudflare Registrar domain, move the domain between accounts instead;
   see below) and say so with `expect_activation`. Typeroll checks 2, 10 and 30 minutes
   later and then hourly for a day; `check_activation` checks once at any time.
@@ -150,23 +159,29 @@ Typeroll never deletes records it did not create. If the records in the new
 zone change after the review, `apply_dns` refuses with `dns_revision_conflict`;
 review again.
 
+`approve` reads both zones once more. If a record changed in the current zone
+after it was copied (`dns_revision_conflict`), or a reviewed record is missing in
+the new zone (`target_zone_records_missing`), nothing is approved and the flow
+goes back to `review_dns`. `missing` in the plan lists the records the new zone
+does not hold yet; for a zone that was added earlier it can be all of them.
+
 ### Cloudflare Registrar domains
 
 A domain registered with Cloudflare Registrar has no other registrar where you
 could change its nameservers. It moves between Cloudflare accounts: start the
 move in the current account (Domain Registration), and accept it in the target
 account within 5 days. After the move Cloudflare locks the domain against
-transfers for 30 days. Call `expect_activation` after you have accepted the
-move. `check` detects such a domain when the connection can read the
-registration and then gives these steps in `next_step`; it blocks with
-`registrar_move_ineligible` when Cloudflare names a reason the domain cannot
-move now.
+transfers for 30 days and does not say whether that also stops a move back, so
+treat the move as final. Cloudflare offers it only in its dashboard. Call
+`expect_activation` after you have accepted the move. `check` detects such a
+domain when the connection can read the registration and then gives these steps
+in `next_step`; it blocks with `registrar_move_ineligible` when the registration
+is not active or younger than 10 days. Cloudflare checks its other conditions
+when you start the move.
 
-`check_activation` also reads the registration (in the target account, and
-otherwise still in the current one) and compares its nameservers with the new
-zone's. The result is under `activation.last.registrar` and in `next_step`: the
-move was not accepted yet, the registration uses other nameservers, or it uses
-the new zone's. The zone is active only when Cloudflare says so and public DNS
+`check_activation` also reads which of the two accounts holds the registration.
+The result is under `activation.last.registrar` and in `next_step`: the move was
+not accepted yet, or the registration is in the target account. The zone is active only when Cloudflare says so and public DNS
 uses the new nameservers.
 
 Cloudflare Registrar manages the DS record itself. Do not enable DNSSEC in the
@@ -252,7 +267,9 @@ resumes its verification once when its status or the migration is read.
 Until `cleanup`, `rollback` with `confirm_live_domains: true` returns the site to
 its previous group, project and DNS record. Before the nameservers move in
 `zone_moves`, `rollback` simply withdraws the approval. After the zone moved,
-set the nameservers back at the registrar first (`zone_move_back_required`):
+set the nameservers back at the registrar first (`zone_move_back_required`; a
+Cloudflare Registrar domain has to be moved back, which Cloudflare may refuse for
+30 days):
 Cloudflare removes a moved zone from the old account after some days, so roll
 back early. A rollback is refused while a publication runs, and once the site
 was published again in the new account (`rollback_superseded`). The new project

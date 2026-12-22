@@ -36,7 +36,8 @@ export function createRenderPlan(publication, manifest, runtime = process.versio
   // Site field values and live snippets are tracked per route (site_fields and
   // snippet receipts), so they are not globals; a rebase still needs them unchanged.
   // The live base URL travels in `site`, a global.
-  const proof = { globals, pages, media: publication.media ?? [], derived: publication.derived ?? {}, siteFields: publication.siteFields ?? null, snippets: publication.snippets ?? null };
+  const proof = { globals, pages, media: publication.media ?? [], derived: publication.derived ?? {}, siteFields: publication.siteFields ?? null, snippets: publication.snippets ?? null,
+    ...(publication.logo_animations ? { logo_animations: publication.logo_animations } : {}) };
   // The proof covers ALL render inputs, not just the current Page. Rebase is
   // allowed only for an origin substitution with no content or policy change.
   const normalized = normalizeOrigins(proof, origins);

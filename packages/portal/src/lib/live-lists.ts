@@ -32,7 +32,7 @@ import { applySiteMediaReplacements } from './media/replacement';
 import { privateMediaReferences } from './media/readiness';
 import { siteMediaPrefix } from './media-keys';
 import { readOrganizationAccess } from './organization-access';
-import { deleteLiveFile, deleteLiveImage, liveFilesTarget, liveImageUrl, liveStatePath, publishLiveFile, publishLiveImage } from './publishing/live-files';
+import { deleteLiveFile, deleteLiveImage, liveFilesTarget, liveImageUrl, liveStatePath, movedLiveContent, publishLiveFile, publishLiveImage } from './publishing/live-files';
 import { preparedImageMetadata } from './publishing/media-storage';
 import { readSnapshot, type SnapshotReference } from './publishing/publication-snapshot';
 import { runMaintenance } from './runtime/background-tasks';
@@ -131,7 +131,8 @@ export async function retryLiveLists(orgId: string, siteId: string): Promise<voi
 /** What the live lists show now, with the publication they are read by. One small document each. */
 export async function liveListVisibility(orgId: string, siteId: string): Promise<{ state: LiveListVisibility | null; publication_id: string | null }> {
   const [state, target] = await getDocuments<any>([statePath(orgId, siteId), `${paths.site(orgId, siteId)}/publishing_targets/${MAIN_VERSION_ID}`]);
-  return { state: state as LiveListVisibility | null, publication_id: target?.last_publication?.publication_id ?? null };
+  const publication = target?.last_publication?.publication_id ?? (state ? (await movedLiveContent(orgId, siteId))?.publication?.publication_id : null) ?? null;
+  return { state: state as LiveListVisibility | null, publication_id: publication };
 }
 
 /** Images prepared in the background may complete a list that waits for them. */
@@ -170,6 +171,8 @@ export async function refreshLiveLists(orgId: string, siteId: string, options: {
 /** After a successful main publication. Never fails it. */
 export async function refreshLiveListsAfterPublication(orgId: string, siteId: string, versionId: string): Promise<void> {
   if (versionId !== MAIN_VERSION_ID) return;
+  try { await (await import('./live-content-sync')).settleMovedLiveContent(orgId, siteId); }
+  catch (error) { console.warn(`[live-files] site ${siteId}: live files not written to the site's own storage after its first publication`, error instanceof Error ? error.message : error); }
   try { await refreshLiveLists(orgId, siteId); }
   catch (error) { console.warn(`[live-lists] site ${siteId}: not refreshed after the publication`, error instanceof Error ? error.message : error); }
   // Apps' files link to the pages of the publication that is live now. Only asked for here; the work runs by itself.
@@ -180,7 +183,9 @@ export async function refreshLiveListsAfterPublication(orgId: string, siteId: st
 async function writeLists(orgId: string, siteId: string, state: LiveListState, rewrite: boolean): Promise<LiveListState> {
   if (!(await readOrganizationAccess(orgId)).can_publish) return { problem: 'The organization may not publish now, so nothing is changed on the live site.', problem_at: new Date().toISOString() };
   const readAt = new Date().toISOString();
-  const reference = (await getStore().getDoc<{ last_publication?: SnapshotReference & { snapshot_job_id?: string; publication_id?: string } }>(`${paths.site(orgId, siteId)}/publishing_targets/${MAIN_VERSION_ID}`))?.last_publication;
+  const reference = (await getStore().getDoc<{ last_publication?: SnapshotReference & { snapshot_job_id?: string; publication_id?: string } }>(`${paths.site(orgId, siteId)}/publishing_targets/${MAIN_VERSION_ID}`))?.last_publication
+    // A site that arrived with its domain shows the sender's publication until it is published here.
+    ?? (await movedLiveContent(orgId, siteId))?.publication ?? undefined;
   const target = await liveFilesTarget(orgId, siteId);
   const frozen = reference?.snapshot_job_id && target.available ? withSharedLists(await readSnapshot({ orgId, siteId, jobId: reference.snapshot_job_id }, reference) as Publication) : null;
   const types = frozen ? liveListTypes(frozen) : [];
@@ -362,7 +367,7 @@ async function renderLiveLists(orgId: string, siteId: string, frozen: Publicatio
   const updated_at = new Date().toISOString();
   const lookup = await media.lookup([...lists.values()].flatMap(list => list.items));
   const files = [...lists.values()].map((list): LiveListFile => ({ format: 1, key: list.key, updated_at, ...(publication.published_at ? { published_at: publication.published_at } : {}), hash: list.hash, choices: list.choices, items: list.items.map(item =>
-    resolveAuthoredVariables(transformBodyForSeo(sanitizeBody(item, list.settings.iframe_allowed_hosts), lookup.media, { defaultSizes: list.sizes, leadingImage: false }),
+    resolveAuthoredVariables(transformBodyForSeo(sanitizeBody(item, list.settings.iframe_allowed_hosts), lookup.media, { defaultSizes: list.sizes, leadingImage: false, sizesRenderVersion: resolveRenderVersion(list.settings.render_version) }),
       { year: new Date().getUTCFullYear(), renderVersion: resolveRenderVersion(list.settings.render_version), siteName: list.settings.site_name, fields: siteFields.values })) }));
   if (privateMediaReferences(files).length) throw new Error('A live list would name a private file');
   // Read from the stored records: the rendered ones have other image addresses.

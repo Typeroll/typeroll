@@ -798,6 +798,7 @@ const siteImageFields = [
         administrator of the receiving Organization must accept within 14 days before anything moves.
         <a href="https://typeroll.com/docs/guides/transfer-a-site/" target="_blank" rel="noopener">How transfers work</a>
       </p>
+      {site.domain && site.publishing_mode !== 'hosted' && <p class="text-sm" style="margin: 0;"><a href={`/app/sites/${siteId}/move`}>Move the site together with {site.domain}</a>: the domain and its hosting move first, so visitors keep reaching the site.</p>}
       <label class="text-sm" for="transfer-target">Receiving Organization id</label>
       <input id="transfer-target" type="text" autocomplete="off" spellcheck="false" placeholder="client-org" data-transfer-target />
       <fieldset class="text-sm stack" style="border: 0; padding: 0; margin: 0;">

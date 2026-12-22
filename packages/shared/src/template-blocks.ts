@@ -12,6 +12,7 @@
 
 import type { BlockType } from './types.js';
 import { PAGE_TITLE_STYLE_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SITE_LOGO_IMAGE_AND_TEXT_RENDER_VERSION } from './render-version.js';
+import { LOGO_ANIMATION_DEFAULT_MS, LOGO_ANIMATION_DURATION_FIELD, LOGO_ANIMATION_FIELD, LOGO_ANIMATION_MAX_FRAMES, LOGO_ANIMATION_MAX_MS, LOGO_ANIMATION_MIN_FRAMES, LOGO_ANIMATION_MIN_MS } from './logo-animation.js';
 import { SITE_LOGO_IMAGE_AND_TEXT, SITE_LOGO_TEXT_HIDDEN_BELOW, SITE_LOGO_TEXT_POSITION_CSS, SITE_LOGO_TEXT_POSITIONS } from './site-logo.js';
 import { focalPointFields, pixels, typographyFields } from './presentation-fields.js';
 
@@ -299,6 +300,11 @@ const siteLogo: BlockType = {
     pixels('height_px', 'Height (px)', 16, 240),
     { name: 'height', type: 'select', label: 'Height', options: ['sm', 'md', 'lg'], default: 'md' },
     { name: 'link_to_home', type: 'boolean', label: 'Link to home', default: true },
+    // Any render version: without a file the block renders as before (logo-animation.ts).
+    { name: LOGO_ANIMATION_FIELD, type: 'file', media: 'image', label: 'Animation on hover (SVG)', editor_group: 'appearance',
+      help: `Plays when a visitor points at the logo, and back again after. Phones show the first frame. The SVG needs ${LOGO_ANIMATION_MIN_FRAMES} to ${LOGO_ANIMATION_MAX_FRAMES} frames: groups directly under the root with an id that starts with "frame".` },
+    { name: LOGO_ANIMATION_DURATION_FIELD, type: 'number', label: 'Animation time (ms)', min: LOGO_ANIMATION_MIN_MS, max: LOGO_ANIMATION_MAX_MS, placeholder: String(LOGO_ANIMATION_DEFAULT_MS), editor_group: 'appearance',
+      help: `From the first frame to the last. Empty: ${LOGO_ANIMATION_DEFAULT_MS} ms.` },
     // The image and text mode only; the other modes render none of these.
     { name: 'text_style_id', type: 'style', label: 'Text style', style_target: 'text', editor_group: 'appearance', min_render_version: SITE_LOGO_IMAGE_AND_TEXT_RENDER_VERSION,
       help: 'Image and text mode: the style of the text. Its sizes per screen width apply. Without one the text takes the logo link\'s look.' },

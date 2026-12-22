@@ -13,6 +13,7 @@ import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-
 import { mediaRecords, mediaSummaries } from '../../../../../../lib/media/media-list';
 import { importStatus, type ImportingMedia } from '../../../../../../lib/media/import-retry';
 import { mediaReadiness } from '../../../../../../lib/media/readiness';
+import { originalAddress } from '../../../../../../lib/media/presentation';
 import { mediaPage, mediaSearch } from '../../../../../../lib/media/media-search';
 
 const DEFAULT_LIMIT = 50;
@@ -29,7 +30,7 @@ export const GET: APIRoute = async ({ request, params }) => {
   if (!search.ok) return apiError(search.error, 400, ctx, { code: search.code });
   const page = mediaPage(await mediaSummaries(ctx.orgId, ctx.siteId), search, url.searchParams.get('cursor'), limit);
   const media = await mediaRecords(ctx.orgId, ctx.siteId, page.media);
-  return apiResponse(ctx, { media: media.map(media => ({ ...media, import: importStatus(media as ImportingMedia), readiness: mediaReadiness(media) })),
+  return apiResponse(ctx, { media: media.map(media => ({ ...media, ...originalAddress(media), import: importStatus(media as ImportingMedia), readiness: mediaReadiness(media) })),
     next_cursor: page.next_cursor, preparation: await mediaPreparationStatus(ctx.orgId, ctx.siteId) });
 };
 

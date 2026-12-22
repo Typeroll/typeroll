@@ -24,6 +24,11 @@ A move has four stages, always in this order:
    site removed from the sender, part right away and the rest once the
    receiver serves the site.
 
+The custom domain stays with the sender. To take the live domain along to the
+receiver's own Cloudflare account, use
+[Move a site with its domain](../move-a-site-with-its-domain/): the same transfer
+with the domain moved first.
+
 Before the backup, the site is frozen and Typeroll waits until nothing else
 works on it: no publication, media migration, media preparation or import.
 Then it reads every media and font record of the site to find each storage
@@ -325,6 +330,12 @@ Organization. Organization and site API keys are refused, because a transfer is
 the decision of a person who owns or runs the Organization and its record names
 that person. Proposing needs an owner (403 `owner_authority_required`
 otherwise); the other steps an owner or administrator.
+
+`create_site_transfer` with `accept: true` proposes and accepts in one call, when
+the same person is an owner of the sender and an owner or administrator of the
+receiver (403 `site_transfer_permission` otherwise). It confirms the same
+inventory and digest, and takes `hosting_group_id` and `new_site_id` like an
+acceptance.
 
 An agent must show the inventory to the person and get their explicit
 confirmation before `create_site_transfer` and before `accept_site_transfer`.

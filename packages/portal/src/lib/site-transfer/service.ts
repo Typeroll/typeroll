@@ -43,6 +43,7 @@ import {
 import { buildTransferInventory } from './inventory';
 import { requestSiteTransferCancel, runSiteTransfer, type RunOptions, type SiteTransferOutcome } from './execute';
 import { confirmDomainMoved, runSiteTransferUpkeep, servedHosts } from './upkeep';
+import { cancelDomainMove, domainModeOf, domainMovePreflight } from './domain-move';
 
 const DAY = 86_400_000;
 const REASON_MAX = 500;
@@ -64,15 +65,23 @@ function targetOrgOf(value: unknown): string {
   return value.trim();
 }
 
+/** `move_domain`: absent or false keeps today's transfer, where the domain stays with the sender. */
+function moveDomainOf(value: unknown): boolean {
+  if (value === undefined || value === null || value === '' || value === false || value === 'false') return false;
+  if (value === true || value === 'true') return true;
+  throw new SiteTransferError('move_domain must be true (the live domain moves to the receiver with the site) or false.', 400, 'invalid_move_domain');
+}
+
 /** The site's inventory for a proposed transfer, with exactly what to send to propose it. */
-export async function readSiteTransferInventory(input: { orgId: string; site: Site & { id: string }; query: { target_organization_id?: unknown; submissions?: unknown }; confirmPath: string }): Promise<SiteTransferInventory & { confirm?: unknown }> {
+export async function readSiteTransferInventory(input: { orgId: string; site: Site & { id: string }; query: { target_organization_id?: unknown; submissions?: unknown; move_domain?: unknown }; confirmPath: string }): Promise<SiteTransferInventory & { confirm?: unknown }> {
   const targetOrgId = targetOrgOf(input.query.target_organization_id);
   const submissions = submissionsOf(input.query.submissions ?? 'follow');
   const target = await organizationExists(targetOrgId);
-  const { inventory } = await buildTransferInventory({ orgId: input.orgId, site: input.site, target, targetOrgId, submissions });
+  const moveDomain = moveDomainOf(input.query.move_domain);
+  const { inventory } = await buildTransferInventory({ orgId: input.orgId, site: input.site, target, targetOrgId, submissions, moveDomain });
   return {
     ...inventory,
-    ...(inventory.blockers.length ? {} : { confirm: { method: 'POST', path: input.confirmPath, body: { target_organization_id: targetOrgId, submissions, confirm_digest: inventory.digest } } }),
+    ...(inventory.blockers.length ? {} : { confirm: { method: 'POST', path: input.confirmPath, body: { target_organization_id: targetOrgId, submissions, ...(moveDomain ? { move_domain: true } : {}), confirm_digest: inventory.digest } } }),
   };
 }
 
@@ -114,7 +123,7 @@ async function notifyTarget(transfer: StoredTransfer): Promise<SiteTransfer['not
     try {
       await sendAccountMail(siteTransferMail(member.email, {
         siteName: transfer.source_site_name, fromOrganization: source?.name ?? transfer.source_org_id, toOrganization: transfer.target_org_name,
-        url: `${base}/app/settings/transfers?transfer=${encodeURIComponent(transfer.id)}`, expiresAt: transfer.expires_at,
+        url: transfer.move_domain ? `${base}/app/settings/transfers/${encodeURIComponent(transfer.id)}` : `${base}/app/settings/transfers?transfer=${encodeURIComponent(transfer.id)}`, expiresAt: transfer.expires_at,
       }));
       sent++;
     } catch (error) {
@@ -131,15 +140,24 @@ async function notifyTarget(transfer: StoredTransfer): Promise<SiteTransfer['not
  */
 export async function createSiteTransfer(input: {
   orgId: string; site: Site & { id: string }; actor: SiteTransferActor; body: unknown; now?: number; operator?: SiteTransferOperatorAuthority;
+  inviteActor?: SiteMemberActor | null; run?: Omit<RunOptions, 'inviteActor' | 'viewerOrg'>;
 }): Promise<SiteTransferOutcome> {
   const now = input.now ?? Date.now();
   if (!input.operator) await assertMemberRole(input.actor, input.orgId, 'owner', 'Only an owner of the Organization that owns the site can transfer it.');
   const request = body(input.body);
   const targetOrgId = targetOrgOf(request.target_organization_id);
   const submissions = submissionsOf(request.submissions);
+  const moveDomain = moveDomainOf(request.move_domain);
+  if (moveDomain && input.operator) throw new SiteTransferError('A platform administrator cannot move a site with its domain: the switch and the hand-over need an owner of the sending Organization. Nothing was changed.', 409, 'site_transfer_domain_needs_owner');
+  // One person who runs both Organizations decides once, on the same inventory and digest.
+  const acceptNow = request.accept === true;
+  if (acceptNow) {
+    if (input.operator) throw new SiteTransferError('Only a member of both Organizations can propose and accept at once.', 403, 'site_transfer_permission');
+    await assertMemberRole(input.actor, targetOrgId, 'manager', 'To propose and accept at once you must also be an owner or administrator of the receiving Organization. Leave accept out, and let them accept.');
+  }
   const target = await organizationExists(targetOrgId);
   const transferId = newTransferId();
-  const { inventory } = await buildTransferInventory({ orgId: input.orgId, site: input.site, target, targetOrgId, submissions, transferId });
+  const { inventory } = await buildTransferInventory({ orgId: input.orgId, site: input.site, target, targetOrgId, submissions, transferId, moveDomain });
   if (inventory.blockers.length) {
     throw new SiteTransferError('This site cannot be transferred yet. Nothing was changed.', 409, 'site_transfer_blocked', { blockers: inventory.blockers });
   }
@@ -152,7 +170,7 @@ export async function createSiteTransfer(input: {
     schema_version: 1, status: 'pending',
     source_org_id: input.orgId, source_site_id: input.site.id, source_site_name: input.site.name || input.site.id,
     target_org_id: targetOrgId, target_org_name: target!.name, target_site_id: null, target_hosting_group_id: null,
-    submissions, digest: inventory.digest, inventory,
+    submissions, ...(moveDomain ? { move_domain: true, domain: null } : {}), digest: inventory.digest, inventory,
     created_at: new Date(now).toISOString(), created_by: input.actor, expires_at: new Date(now + SITE_TRANSFER_TTL_DAYS * DAY).toISOString(),
     operator: input.operator ?? null, execution: null,
   };
@@ -160,6 +178,18 @@ export async function createSiteTransfer(input: {
   const reason = reasonOf(request.reason);
   await recordTransferAudit([input.orgId, targetOrgId], { transfer_id: transferId, event: 'created', actor: input.actor, detail: reason || null }, now);
   const stored = { ...record, id: transferId };
+  if (acceptNow) {
+    try {
+      const accepted = await acceptSiteTransfer({ transferId, orgId: targetOrgId, actor: input.actor, now, inviteActor: input.inviteActor ?? null, run: input.run,
+        body: { confirm_digest: inventory.digest, new_site_id: request.new_site_id, hosting_group_id: request.hosting_group_id, domain_mode: request.domain_mode } });
+      return { ...accepted, status: accepted.status === 200 ? 201 : accepted.status };
+    } catch (error) {
+      // Nothing was accepted: the proposal made for it goes too, so the person can correct the choice and try again.
+      const current = await readTransfer(transferId);
+      if (current.status === 'pending') await close(current, 'cancelled', input.actor, 'It could not be accepted.', now).catch(fallBack('service/createSiteTransfer/close', null));
+      throw error;
+    }
+  }
   // The target is told either way: an operator's proposal still waits for its acceptance.
   stored.notification = await notifyTarget(stored).catch(fallBack('service/createSiteTransfer/notifyTarget', { sent: 0, status: 'failed' as const }));
   await getStore().updateDoc(siteTransferPaths.transfer(transferId), { notification: stored.notification });
@@ -215,7 +245,7 @@ async function describeTransfer(transfer: StoredTransfer, orgId: string | null, 
   const site = await getStore().getDoc<Site>(paths.site(transfer.source_org_id, transfer.source_site_id));
   if (!site) return { ...view, audit, current_digest: null, inventory_changed: true };
   const { inventory, facts } = await buildTransferInventory({
-    orgId: transfer.source_org_id, site, target: await organizationExists(transfer.target_org_id), targetOrgId: transfer.target_org_id, submissions: transfer.submissions, transferId: transfer.id,
+    orgId: transfer.source_org_id, site, target: await organizationExists(transfer.target_org_id), targetOrgId: transfer.target_org_id, submissions: transfer.submissions, transferId: transfer.id, moveDomain: transfer.move_domain,
   });
   const out: Record<string, unknown> = { ...view, audit, current_digest: inventory.digest, inventory_changed: inventory.digest !== transfer.digest, current_blockers: inventory.blockers };
   if (orgId === transfer.target_org_id) {
@@ -229,8 +259,9 @@ async function describeTransfer(transfer: StoredTransfer, orgId: string | null, 
       hosting_groups: groups.map(group => ({ id: group.id, name: group.name })),
       media_copy_needed: facts.organizationStorageRecords > 0,
       target_media_storage_ready: requirements.targetMediaReady,
+      ...(transfer.move_domain ? { hosting_group_required: true } : {}),
     };
-    out.accept = { method: 'POST', path: `/api/v1/organization/site-transfers/${transfer.id}/accept`, body: { confirm_digest: transfer.digest, ...(requirements.idTaken ? { new_site_id: requirements.suggestion } : {}) } };
+    out.accept = { method: 'POST', path: `/api/v1/organization/site-transfers/${transfer.id}/accept`, body: { confirm_digest: transfer.digest, ...(transfer.move_domain ? { hosting_group_id: groups[0]?.id ?? 'default' } : {}), ...(requirements.idTaken ? { new_site_id: requirements.suggestion } : {}) } };
   }
   return out;
 }
@@ -259,6 +290,7 @@ export async function acceptSiteTransfer(input: {
   if (transfer.target_org_id !== input.orgId) throw new SiteTransferError('Transfer not found', 404, 'site_transfer_not_found');
   if (!input.operator) await assertMemberRole(input.actor, input.orgId, 'manager', 'Only an owner or administrator of the receiving Organization can accept a transfer.');
   const request = body(input.body ?? {});
+  if (transfer.move_domain && input.operator) throw new SiteTransferError('A platform administrator cannot accept a transfer that moves the live domain: its switch and hand-over need the parties themselves. Nothing was changed.', 409, 'site_transfer_domain_needs_owner');
   if (transfer.status === 'executing' || transfer.status === 'completed') {
     return runSiteTransfer(transfer.id, { ...input.run, viewerOrg: input.orgId, inviteActor: input.inviteActor ?? null });
   }
@@ -277,7 +309,7 @@ export async function acceptSiteTransfer(input: {
   if (!site) throw new SiteTransferError('The site no longer exists in the source Organization.', 409, 'site_not_found');
   const target = await organizationExists(transfer.target_org_id);
   if (!target) throw new SiteTransferError('The receiving Organization no longer exists.', 409, 'target_not_found');
-  const { inventory, facts } = await buildTransferInventory({ orgId: transfer.source_org_id, site, target, targetOrgId: transfer.target_org_id, submissions: transfer.submissions, transferId: transfer.id });
+  const { inventory, facts } = await buildTransferInventory({ orgId: transfer.source_org_id, site, target, targetOrgId: transfer.target_org_id, submissions: transfer.submissions, transferId: transfer.id, moveDomain: transfer.move_domain });
   if (inventory.blockers.length) throw new SiteTransferError('The transfer cannot start right now. Nothing was changed.', 409, 'site_transfer_blocked', { blockers: inventory.blockers });
   // The operator too: both parties approved exactly this inventory, not whatever the site holds now.
   if (inventory.digest !== transfer.digest) {
@@ -304,6 +336,10 @@ export async function acceptSiteTransfer(input: {
   if (facts.organizationStorageRecords > 0 && !requirements.targetMediaReady) {
     throw new SiteTransferError(`${facts.organizationStorageRecords} files of the site must be copied into the receiving Organization's own R2 storage, which is not connected yet. Connect Cloudflare media storage in Publishing first.`, 409, 'target_media_storage_required');
   }
+
+  // The domain move's own requirements (accounts, zone, artifact…) before anything is reserved or approved.
+  if (transfer.move_domain && hostingGroupId === null) throw new SiteTransferError('Choose the Hosting Group that receives the site and its domain (hosting_group_id).', 400, 'hosting_group_required');
+  const domain = transfer.move_domain ? await domainMovePreflight(transfer, siteId, hostingGroupId!, domainModeOf(request.domain_mode)) : null;
 
   // Reserve the id in the target before anything else: site creation there refuses a held id.
   // What this call creates it also removes when the accept does not go through,
@@ -344,12 +380,12 @@ export async function acceptSiteTransfer(input: {
   }
   const at = new Date(now).toISOString();
   const execution: SiteTransferExecution = {
-    step: 'freeze', done: [], cursor: null, uid, counts: { copied: 0, removed: 0, media_objects: 0, media_records: 0, exported: 0 },
+    step: domain ? 'move_domain' : 'freeze', done: [], cursor: null, uid, counts: { copied: 0, removed: 0, media_objects: 0, media_records: 0, exported: 0 },
     notes: [], runs: 0, lease_id: null, lease_until: 0, started_at: at, updated_at: at, waiting: null,
   };
   const won = await store.compareAndUpdateDoc<SiteTransfer>(siteTransferPaths.transfer(transfer.id), current => current.status === 'pending' && current.digest === transfer.digest, {
     status: 'executing', accepted_at: at, accepted_by: input.actor, target_site_id: siteId, target_hosting_group_id: hostingGroupId,
-    source_storage: facts.organizationStorageRecords > 0 ? facts.sourceStorage : null, execution,
+    source_storage: facts.organizationStorageRecords > 0 ? facts.sourceStorage : null, execution, ...(domain ? { domain } : {}),
     ...(input.operator ? { operator: input.operator } : {}),
   });
   if (!won) {
@@ -457,6 +493,8 @@ export async function cancelSiteTransfer(input: { transferId: string; orgId: str
   if (input.operator && !reason) throw new SiteTransferError('A reason is required.', 400, 'reason_required');
   const now = input.now ?? Date.now();
   if (transfer.status === 'executing') {
+    // Before the cancellation is recorded: it is refused while visitors may reach the receiver's project.
+    if (transfer.domain && !transfer.domain.hand_over) await cancelDomainMove(transfer);
     await requestSiteTransferCancel(transfer.id, input.actor, reason || null, now);
     const outcome = await runSiteTransfer(transfer.id, { viewerOrg: input.orgId });
     // The cancellation is recorded either way: a run under way now rolls back on its next slice.

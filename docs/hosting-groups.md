@@ -115,6 +115,21 @@ Organization refuses to be proposed, accepted or to freeze the site while a
 migration is open (`hosting_migration_in_progress`, also in the freeze's
 compare-and-set), and a migration refuses to start on a frozen site.
 
+A transfer with `move_domain` runs the same migration with its target in the
+receiving Organization (`transfer_id`, `target.org_id`, `target.site_id`; the
+migration has the transfer's id). It assigns nothing to the site: a proven move
+stops in `proven`, publishing stays held, and the hand-over sets `handing_over`
+and transfers the site (`lib/site-transfer/domain-move.ts`,
+`docs/plans/move-site-with-domain.md`). Certificates do not follow a zone to
+another account; `activation_gap` lists the hosts without one, for both kinds of
+move. Registrations are read from `/registrar/registrations`; the older
+`/registrar/domains` reached its end of life on 2026-09-27.
+
+Within one Organization a zone still cannot move away from its media host. In a
+transfer the site's own media hosts move with the zone: the receiver's public
+bucket gets a copy, live files are written to both buckets, and the hosts are
+connected there (`lib/publishing/media-host-move.ts`).
+
 Organization admins manage groups/connections; site admins may only select
 eligible organization groups for a site within their scope. UI, authenticated
 API, and MCP use the same validation. Reject cross-organization identifiers,

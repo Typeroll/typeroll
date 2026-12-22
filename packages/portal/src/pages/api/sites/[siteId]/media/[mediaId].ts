@@ -7,8 +7,9 @@ import { connectionFailure } from '../../../../../lib/publishing/http';
 import { assertMediaNameUpdate } from '../../../../../lib/media/file-types';
 import type { Media } from '@typeroll/shared';
 import { deleteMediaItem } from '../../../../../lib/media-deletion';
+import { useOriginalError } from '../../../../../lib/media/presentation';
 
-const EDITABLE: Array<keyof Media> = ['filename', 'alt_text', 'title', 'caption', 'width', 'height', 'public_path', 'focal_point'];
+const EDITABLE: Array<keyof Media> = ['filename', 'alt_text', 'title', 'caption', 'width', 'height', 'public_path', 'focal_point', 'use_original'];
 
 export const GET: APIRoute = async ({ cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -49,6 +50,10 @@ export const PUT: APIRoute = async ({ request, cookies, params, locals }) => {
   const docPath = `${paths.media(owner_org_id, site.id)}/${mediaId}`;
   const existing = await getStore().getDoc<Media>(docPath);
   if (!existing) return json({ error: 'Not found' }, 404);
+  if ('use_original' in update) {
+    const problem = useOriginalError(update.use_original, existing);
+    if (problem) return json({ error: problem, code: 'media_use_original_invalid' }, 400);
+  }
 
   if (update.public_path !== undefined) {
     try { update.public_path = update.public_path === null ? null : publicMediaPath(update.public_path); }

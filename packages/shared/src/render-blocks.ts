@@ -2,6 +2,7 @@ import { footerSpacingAttributes } from './footer-spacing.js';
 import { HEADING_SPACE_RENDER_VERSION, headingSpaceCss } from './content-well.js';
 import { EMPTY_STATE_ALIGN_RENDER_VERSION } from './repeater-blocks.js';
 import { IMAGE_SHAPE_CSS, imageShapeOf, usesImageShape } from './image-shape.js';
+import { logoAnimationAttributes, logoAnimationCss, logoAnimationSource, withAnimatedLogoPart } from './logo-animation.js';
 import { SITE_LOGO_TEXT_FIELDS, SITE_LOGO_TYPE_ID, siteLogoAttributes, siteLogoImageAndTextCss, siteLogoImageAndTextHtml, siteLogoRenderBlock, siteLogoShowsImageAndText, usesSiteLogoImageAndText } from './site-logo.js';
 import type { SiteStyle } from './site-styles.js';
 import { colorCss, tokenScale, scaleValue } from './design-tokens.js';
@@ -95,7 +96,7 @@ import { renderFieldList } from './field-list.js';
 import { STYLE_ID_PATTERN, styleClassName, surfaceToneOfBlock, type SiteColors } from './site-styles.js';
 import { defaultSiteSettings } from './defaults.js';
 import { clickableCardContent } from './clickable-cards.js';
-import { HERO_RESPONSIVE_ASPECT_RENDER_VERSION, BLOCK_ROOT_NAME_RENDER_VERSION, BUTTON_SURFACE_COLORS_RENDER_VERSION, CATEGORY_PAGES_RENDER_VERSION, COMPOSED_LIST_PAGES_RENDER_VERSION, CARD_TITLE_DISPLAY_RENDER_VERSION, LONG_MONTH_DATE_RENDER_VERSION, SITE_LOGO_HEIGHT_ATTRIBUTE, SITE_LOGO_SIZES_RENDER_VERSION, LOGO_VARIANTS_RENDER_VERSION, SITE_LOGO_VARIANTS_ATTRIBUTE, SPACING_DEFAULTS_RENDER_VERSION, STACKED_HERO_GAP_RENDER_VERSION, CARD_WIDTH_PADDING_RENDER_VERSION, MOBILE_DIVIDERS_RENDER_VERSION, EMBED_FALLBACK_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion, GROUP_CHOICE_ORDER_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, REFERENCE_LIST_FILTER_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, COMPOSED_BLOCK_LAYOUT_RENDER_VERSION, CONDITION_BINDINGS_RENDER_VERSION, EMPTY_HEADING_HIDDEN_RENDER_VERSION, EMPTY_IMAGE_HIDDEN_RENDER_VERSION } from './render-version.js';
+import { AUTHOR_WIDTH_SIZES_RENDER_VERSION, FILE_WIDTH_MARKER, HERO_RESPONSIVE_ASPECT_RENDER_VERSION, BLOCK_ROOT_NAME_RENDER_VERSION, BUTTON_SURFACE_COLORS_RENDER_VERSION, CATEGORY_PAGES_RENDER_VERSION, COMPOSED_LIST_PAGES_RENDER_VERSION, CARD_TITLE_DISPLAY_RENDER_VERSION, LONG_MONTH_DATE_RENDER_VERSION, SITE_LOGO_HEIGHT_ATTRIBUTE, SITE_LOGO_SIZES_RENDER_VERSION, LOGO_VARIANTS_RENDER_VERSION, SITE_LOGO_VARIANTS_ATTRIBUTE, SPACING_DEFAULTS_RENDER_VERSION, STACKED_HERO_GAP_RENDER_VERSION, CARD_WIDTH_PADDING_RENDER_VERSION, MOBILE_DIVIDERS_RENDER_VERSION, EMBED_FALLBACK_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion, GROUP_CHOICE_ORDER_RENDER_VERSION, LIST_FILTER_VALUES_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, REFERENCE_LIST_FILTER_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION, REPEATER_RESPONSIVE_ROOTS_RENDER_VERSION, RESPONSIVE_CHOICE_RENDER_VERSION, COMPOSITION_STYLES_RENDER_VERSION, COMPOSED_BLOCK_LAYOUT_RENDER_VERSION, CONDITION_BINDINGS_RENDER_VERSION, EMPTY_HEADING_HIDDEN_RENDER_VERSION, EMPTY_IMAGE_HIDDEN_RENDER_VERSION } from './render-version.js';
 import { FEATURED_IMAGE_ASPECTS } from './template-blocks.js';
 import { styleElementText } from './custom-css.js';
 import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, type GlobalBlockSource } from './reusable-blocks.js';
@@ -602,7 +603,8 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   if (effectiveBlock.type === 'template/page_author' && !String((options.context?.page?.author as { name?: string } | undefined)?.name ?? '').trim()) return '';
   if (effectiveBlock.type === 'template/site_logo') {
     const site = options.context?.site;
-    const logo = compiled.flatData.image || site?.logo;
+    // An animated logo without an ordinary image shows the animation's own file until it is written into the page (logo-animation.ts).
+    const logo = compiled.flatData.image || site?.logo || logoAnimationSource(compiled.flatData);
     const name = compiled.flatData.text || site?.name || 'Home';
     // From render version 36 the image carries its displayed height, so the
     // SEO transform can ask for a file of the logo's own width (seo-transform.ts).
@@ -614,7 +616,8 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
       ? siteLogoHeight(compiled.flatData, [...Object.values(effectiveBlock.responsive ?? {}).map(override => override?.data_overrides ?? {}), ...breakpointHeights]) : 0;
     // From render version 37 it may also list its small logo variants.
     const logoVariants = logoHeight && resolveRenderVersion(options.renderVersion) >= LOGO_VARIANTS_RENDER_VERSION;
-    const imageAttributes = `${logoHeight ? ` ${SITE_LOGO_HEIGHT_ATTRIBUTE}="${logoHeight}"` : ''}${logoVariants ? ` ${SITE_LOGO_VARIANTS_ATTRIBUTE}="1"` : ''}`;
+    const imageAttributes = `${logoHeight ? ` ${SITE_LOGO_HEIGHT_ATTRIBUTE}="${logoHeight}"` : ''}${logoVariants ? ` ${SITE_LOGO_VARIANTS_ATTRIBUTE}="1"` : ''}`
+      + logoAnimationAttributes(compiled.flatData, site?.motion === 'reduced', value => escapeHtml(value));
     // From render version 37 the image and the text share the link; the text
     // names it, so the image's alt text is empty (site-logo.ts). Below 37 the
     // mode renders as the Image mode.
@@ -846,7 +849,9 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
     const sizes = maximum ? ` sizes="(max-width: ${maximum}px) 100vw, ${maximum}px"` : '';
     // From render version 31 an image without alt text of its own is marked, and the SEO transform gives it the media library's (LIBRARY_ALT_MARKER).
     const libraryAlt = d.src && !d.alt && resolveRenderVersion(options.renderVersion) >= LIBRARY_ALT_RENDER_VERSION ? ` ${LIBRARY_ALT_MARKER}` : '';
-    const img = `<img src="${escapeHtml(d.src ?? '')}" alt="${escapeHtml(d.alt ?? '')}"${libraryAlt}${w ? ` width="${w}"` : ''}${h ? ` height="${h}"` : ''}${sizes} loading="lazy" decoding="async" />`;
+    // This width is the file's own, not one the author chose for the page (render version 42, seo-transform.ts).
+    const fileWidth = w && !sizes && resolveRenderVersion(options.renderVersion) >= AUTHOR_WIDTH_SIZES_RENDER_VERSION ? ` ${FILE_WIDTH_MARKER}` : '';
+    const img = `<img src="${escapeHtml(d.src ?? '')}" alt="${escapeHtml(d.alt ?? '')}"${libraryAlt}${w ? ` width="${w}"` : ''}${h ? ` height="${h}"` : ''}${sizes}${fileWidth} loading="lazy" decoding="async" />`;
     // The marker lets the SEO transform add AVIF/WebP sources for both images.
     const picture = d.mobile_src ? `<picture data-tr-art-direction><source media="${mobileImageMedia(effectiveBlock.data, options)}" srcset="${escapeHtml(d.mobile_src)}" />${img}</picture>` : img;
     const frame = `<span class="block-image-frame">${picture}</span>`;
@@ -975,7 +980,7 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   if (options.sharedFocalItem !== block.id && ownFocalWins(block, blockType)) rootAttrs[OWN_FOCAL_MARKER] = '';
   Object.assign(rootAttrs, versionSettingAttributes(blockType, compiled.flatData, options.renderVersion));
   // Render version 37: the layout of a Site logo in the image and text mode (site-logo.ts).
-  if (effectiveBlock.type === SITE_LOGO_TYPE_ID) Object.assign(rootAttrs, siteLogoAttributes(compiled.flatData, Boolean(compiled.flatData.image || options.context?.site?.logo), options.renderVersion));
+  if (effectiveBlock.type === SITE_LOGO_TYPE_ID) Object.assign(rootAttrs, siteLogoAttributes(compiled.flatData, Boolean(compiled.flatData.image || options.context?.site?.logo || logoAnimationSource(compiled.flatData)), options.renderVersion));
   // data-bid is normally only needed when responsive overrides target it —
   // but an instance script's IIFE resolves its own element by this selector,
   // so a block carrying code in a declared script_field needs it too or its
@@ -3294,12 +3299,13 @@ export function collectUsedBlockTypeIds(blocks: Block[], out: Set<string> = new 
 }
 
 /** Include types instantiated by aliases and repeaters, as well as authored nodes. */
-function collectBlockAssetTypeIds(blocks: Block[], registry: RenderBlocksOptions['registry'], renderVersion?: number, onList?: (data: Record<string, unknown>) => void): Set<string> {
+function collectBlockAssetTypeIds(blocks: Block[], registry: RenderBlocksOptions['registry'], renderVersion?: number, onList?: (data: Record<string, unknown>) => void, onBlock?: (block: Block) => void): Set<string> {
   const used = collectUsedBlockTypeIds(blocks);
   const activeItems = new Set<object>();
   const compositionPath = new Set<string>();
   function visit(block: Block, defaultPath = new Set<string>()): void {
     const expanded = expandBlockAlias(block, registry, used);
+    if (expanded) onBlock?.(expanded.block);
     // Page titles render the heading markup even when the page body contains
     // no standalone heading block. Keep its typography in that page's bundle.
     if (expanded?.block.type === 'template/page_title') used.add('core/heading');
@@ -3420,8 +3426,9 @@ export function collectBlockAssets(
   opts?: CollectAssetsOptions,
 ): BlockAssetBundle {
   blocks = applyRouteOverridesToTree(withGlobalBlockContent(blocks, opts?.globalBlockSource), opts?.route);
-  let listViews = false, liveLists = false, categoryLists = false;
-  const ids = [...collectBlockAssetTypeIds(blocks, registry, opts?.renderVersion, data => { listViews ||= usesListView(data); liveLists ||= isLiveList(data); categoryLists ||= usesCategoryPages(data, opts?.renderVersion); })].sort();
+  let listViews = false, liveLists = false, categoryLists = false, animatedLogo = false;
+  const ids = [...collectBlockAssetTypeIds(blocks, registry, opts?.renderVersion, data => { listViews ||= usesListView(data); liveLists ||= isLiveList(data); categoryLists ||= usesCategoryPages(data, opts?.renderVersion); },
+    block => { animatedLogo ||= block.type === SITE_LOGO_TYPE_ID && logoAnimationSource(block.data) !== ''; })].sort();
   const css: string[] = [];
   const js: string[] = [];
   const used: string[] = [];
@@ -3462,7 +3469,9 @@ export function collectBlockAssets(
     : blocks;
   if (resolveRenderVersion(opts?.renderVersion) >= COMPOSED_BLOCK_LAYOUT_RENDER_VERSION && used.some(id => isComposedBlockType(getRegistryEntry(registry, id)))) css.push(`/* custom block layout */\n${COMPOSED_BLOCK_CSS_V36}`);
   if (opts?.siteStyles) {
-    const partCss = blockPartStylesCss(styledBlocks, registry, used, { ...opts.siteStyles, renderVersion: opts.renderVersion, ...(opts.siteStyles.colors ? { colors: surfacePalette(opts.siteStyles.colors) } : {}) });
+    // An animated logo's picture is not an <img>, and takes the image's part style too.
+    const partRegistry = animatedLogo ? new Map(registry instanceof Map ? registry : Object.entries(registry)).set(SITE_LOGO_TYPE_ID, withAnimatedLogoPart(getRegistryEntry(registry, SITE_LOGO_TYPE_ID)!)) : registry;
+    const partCss = blockPartStylesCss(styledBlocks, partRegistry, used, { ...opts.siteStyles, renderVersion: opts.renderVersion, ...(opts.siteStyles.colors ? { colors: surfacePalette(opts.siteStyles.colors) } : {}) });
     if (partCss) css.push(`/* block parts */\n${partCss}`);
   }
 
@@ -3484,6 +3493,11 @@ export function collectBlockAssets(
   if (usesImageShape(blocks, type => getRegistryEntry(registry, type)?.container === 'repeater', opts?.renderVersion)) css.push(`/* image shape */\n${IMAGE_SHAPE_CSS}`);
   // Render version 37: a Site logo with its image and text in one link; other logos add no CSS.
   if (used.includes(SITE_LOGO_TYPE_ID) && usesSiteLogoImageAndText(styledBlocks, opts?.renderVersion)) css.push(`/* template/site_logo image and text */\n${siteLogoImageAndTextCss(opts?.siteStyles?.breakpoints)}`);
+  // A Site logo with an animation, at any render version; other logos add no CSS (logo-animation.ts).
+  if (animatedLogo) {
+    const type = getRegistryEntry(registry, SITE_LOGO_TYPE_ID)!;
+    css.push(`/* template/site_logo animation */\n${logoAnimationCss(blockCssForVersion(type, blockOutputForVersion(type, opts?.renderVersion).styles, opts?.renderVersion, opts?.siteStyles?.breakpoints))}`);
+  }
   // Today's opening hours and the like refresh in the browser; other site fields need no script.
   if (used.includes('core/site_field') && usesSiteFieldClock(blocks, opts?.siteFieldValues)) {
     js.push(`/* core/site_field opening hours */\n${SITE_FIELD_CLOCK_SCRIPT}`);

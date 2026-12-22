@@ -7,7 +7,7 @@
 // strings. Audit trails are copied verbatim (registry.ts `history`).
 
 import { randomBytes } from 'node:crypto';
-import { paths, type Site } from '@typeroll/shared';
+import { paths, type Site, type SiteTransferDomainResult } from '@typeroll/shared';
 
 export interface TransferIds { fromOrg: string; fromSite: string; toOrg: string; toSite: string }
 
@@ -82,6 +82,8 @@ export interface TargetSiteOptions {
   hostingGroupId: string | null;
   /** The source slug is taken in the target: the site uses its id instead. */
   dropSlug: boolean;
+  /** The live domain already moved to the target's hosting account (domain-move.ts). */
+  domain?: SiteTransferDomainResult | null;
   now: string;
 }
 
@@ -103,7 +105,12 @@ export function targetSiteDocument(source: Site & { id?: string }, ids: Transfer
       void _project;
       site.hosting_config = config;
     }
-    if (source.domain) notes.push(`The custom domain ${source.domain} was not moved. The source's deployment keeps serving it until the target sets the domain up and cuts over.`);
+    if (options.domain) {
+      Object.assign(site, { domain: options.domain.website_host, domain_status: 'live', hosting_assignment_locked: true });
+      for (const field of ['domain_added_at', 'domain_verified_at'] as const) if (source[field]) site[field] = source[field];
+      notes.push(`${options.domain.website_host} is served from the target's own hosting account, project ${options.domain.project}. Publish the site once: until then the live pages load images from the sender's storage, and the sender's old deployment is kept.`);
+      if (options.domain.dns_mode === 'external') notes.push(`The DNS record of ${options.domain.website_host} stays in the zone ${options.domain.zone_name ?? ''} of the sending Organization, so the site uses external DNS.`);
+    } else if (source.domain) notes.push(`The custom domain ${source.domain} was not moved. The source's deployment keeps serving it until the target sets the domain up and cuts over.`);
   } else {
     for (const field of ['pending_deploy_at', 'pending_deploy_revision', 'scheduled_publish_pending_at', 'scheduled_publish_revision'] as const) delete site[field];
   }

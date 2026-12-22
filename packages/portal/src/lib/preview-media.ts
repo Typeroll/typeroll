@@ -133,16 +133,17 @@ function serializePreviewFileLink(attribs: Record<string, string>, href: string 
  * publication's loading rules, by running the publication's image transform.
  * Publishing prepares every still image, so one that is not prepared yet gets
  * the same markup here with its original file in place of each variant.
- * `imageSizes` is the page's own or the site's default `sizes`, as published.
+ * `imageSizes` is the page's own or the site's default `sizes`, as published;
+ * `savedHtml` says that the page is saved HTML, not blocks.
  */
-export async function withPreviewResponsiveImages(html: string, orgId: string, siteId: string, token: string, imageSizes?: string, renderVersion?: number): Promise<string> {
+export async function withPreviewResponsiveImages(html: string, orgId: string, siteId: string, token: string, imageSizes?: string, renderVersion?: number, savedHtml = false): Promise<string> {
   const { measureRequestStep } = await import('./runtime/request-timing');
-  return measureRequestStep('preview_responsive_media', () => responsiveImages(html, orgId, siteId, token, imageSizes, renderVersion));
+  return measureRequestStep('preview_responsive_media', () => responsiveImages(html, orgId, siteId, token, imageSizes, renderVersion, savedHtml));
 }
 
-async function responsiveImages(html: string, orgId: string, siteId: string, token: string, imageSizes?: string, renderVersion?: number): Promise<string> {
+async function responsiveImages(html: string, orgId: string, siteId: string, token: string, imageSizes: string | undefined, renderVersion: number | undefined, savedHtml: boolean): Promise<string> {
   const { getDocuments } = await import('./datastore');
-  const { buildMediaLookup, paths, transformBodyForSeo, takeBackgroundVariantStyle, pageImagePriority, withPageImagePreconnect } = await import('@typeroll/shared');
+  const { buildMediaLookup, logoAnimationUrls, paths, transformBodyForSeo, takeBackgroundVariantStyle, pageImagePriority, withPageImagePreconnect } = await import('@typeroll/shared');
   const { preparedVariantSlots, preparedImageMetadata, hydratePreparedWidths } = await import('./publishing/media-storage');
   const { registeredVariantAliases, generatedVariantSourcesFor, mediaVariantCandidates, CURRENT_RASTER_TYPES } = await import('../../../../scripts/fixtures/static-publication/media-recipe.mjs');
   const { runMaintenance } = await import('./runtime/background-tasks');
@@ -155,12 +156,12 @@ async function responsiveImages(html: string, orgId: string, siteId: string, tok
     // leading image. Header/footer retain authored loading and priorities.
     const body = priority.body;
     // As published: only the body's backgrounds take their smaller versions, and their style goes in the head.
-    const main = body ? takeBackgroundVariantStyle(transformBodyForSeo(html.slice(body.start, body.end), lookup, { defaultSizes: imageSizes, renderVersion })) : { html: '', style: '' };
+    const main = body ? takeBackgroundVariantStyle(transformBodyForSeo(html.slice(body.start, body.end), lookup, { defaultSizes: imageSizes, renderVersion, savedHtml })) : { html: '', style: '' };
     const out = body
-      ? withHeadStyle(transformBodyForSeo(html.slice(0, body.start), lookup, { leadingImage: false, chrome: 'header' }), main.style)
+      ? withHeadStyle(transformBodyForSeo(html.slice(0, body.start), lookup, { leadingImage: false, chrome: 'header', sizesRenderVersion: renderVersion }), main.style)
         + main.html
-        + transformBodyForSeo(html.slice(body.end), lookup, { leadingImage: false, chrome: 'footer' })
-      : transformBodyForSeo(html, lookup, { leadingImage: !priority.document, renderVersion });
+        + transformBodyForSeo(html.slice(body.end), lookup, { leadingImage: false, chrome: 'footer', sizesRenderVersion: renderVersion })
+      : transformBodyForSeo(html, lookup, { leadingImage: !priority.document, renderVersion, savedHtml });
     return withPageImagePreconnect(out, pageUrl);
   };
   const ids = new Set<string>();
@@ -196,7 +197,9 @@ async function responsiveImages(html: string, orgId: string, siteId: string, tok
   // Workers keep bounded receipt hydration alive after sending the response.
   // New preparations capture widths when they finish, before a preview needs them.
   await runMaintenance(() => hydratePreparedWidths(orgId, siteId, items.filter(item => item !== null)), 'image dimensions will be retried on the next preview');
-  return transform(buildMediaLookup(media));
+  // A Site logo's hover animation is written into the page, as published.
+  const animations = logoAnimationUrls(html);
+  return transform(buildMediaLookup(animations.length ? await (await import('./media/logo-animation')).withLogoAnimations(orgId, media, animations) : media));
 }
 
 /** Put a style before the document's </head>, or in front when there is none. */

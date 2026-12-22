@@ -14,6 +14,7 @@ import type { ImportingMedia } from '../media/import-retry';
 import { privateMediaReferences } from '../media/readiness';
 import { publicationHeicWarnings } from '../media/image-content';
 import { assertReadablePictures } from '../media/unreadable-pictures';
+import { publicationLogoAnimations } from '../media/logo-animation';
 import { allocatePublicMediaPaths, wordpressMediaPath } from '../media/public-path';
 export { privateMediaReferences } from '../media/readiness';
 
@@ -146,7 +147,7 @@ export async function publicationMediaManifest<T extends Record<string, any>>(or
     for (const item of deleted) if (!dropped.ids.has(item.id)) forwardWarnings.push(`Content still uses the deleted file ${item.filename ?? item.id} (${item.id}). It is not published again, so its old address shows no file; replace it under Media → Deleted files.`);
     if (deleted.length) media = media.filter(item => stored.has(item.id));
   }
-  if (!media.length) { assertPublicMediaReferences(authored); return { content, media: [], sourceMedia: [], libraryIds, forwardedMediaIds, warnings: forwardWarnings, manifest: null }; }
+  if (!media.length) { assertPublicMediaReferences(authored); return { content, media: [], sourceMedia: [], libraryIds, forwardedMediaIds, warnings: forwardWarnings, logoAnimations: null, manifest: null }; }
   if (!connection.cloudflare?.public_bucket || !connection.media_ready) throw new ConnectionError('Complete private and public R2 storage setup in Publishing.', 409, 'media_storage_required');
   const organizationHost = organization.media_host;
   // Images are served from the organization's public R2 bucket on a media
@@ -315,7 +316,7 @@ export async function publicationMediaManifest<T extends Record<string, any>>(or
     // Existing responsive URLs remain valid aliases; the current build regenerates its own variant list.
     for (const variant of item.variants ?? []) if (generated.exec(variant.cdn_url)?.[1] !== item.sha256?.slice(0, 16)) replacements.set(variant.cdn_url, url);
     const entry: Record<string, any> = { id: item.id, filename: item.filename, mime_type: safe.mime_type, alt_text: item.alt_text, title: item.title, caption: item.caption,
-      ...(focalPointOf(item.focal_point) ? { focal_point: focalPointOf(item.focal_point) } : {}),
+      ...(focalPointOf(item.focal_point) ? { focal_point: focalPointOf(item.focal_point) } : {}), ...(item.use_original === true ? { use_original: true } : {}),
       cdn_url: url, variants: [], media_recipe: MEDIA_RECIPE_VERSION, generated_variant_sources: generatedVariantSources(item), registered_variant_aliases: registeredVariantAliases(item),
       ...(legacyPreparedSource(item) ? { legacy_prepared_source: legacyPreparedSource(item) } : {}), source_key: item.storage.key, source_generation: item.storage.generation,
       source_account_id: item.storage.account_id, source_bucket: item.storage.bucket, sha256: item.sha256, size_bytes: item.size_bytes,
@@ -331,6 +332,10 @@ export async function publicationMediaManifest<T extends Record<string, any>>(or
     byPath.set(publicPath, entry);
     return entry;
   }).filter((entry): entry is Record<string, any> => entry !== null);
+  // A Site logo's hover animation: its SVG is frozen beside the media list, by published id. A domain change keeps the last publication's.
+  const logoAnimations = fromPrevious ? { animations: null, warnings: [] } : await publicationLogoAnimations(orgId, content, media, references,
+    item => entries.find(entry => entry.cdn_url === replacements.get(item.cdn_url))?.id);
+  warnings.push(...logoAnimations.warnings);
   for (const warning of warnings) console.warn(`[media-manifest] site ${siteId}: ${warning}`);
   for (const [alias, previousTarget] of previousPublication?.reference_mapping?.media ?? []) {
     const nextTarget = replacements.get(previousTarget);
@@ -346,7 +351,7 @@ export async function publicationMediaManifest<T extends Record<string, any>>(or
     if (privateMediaReferences(authored).length) assertPublicMediaReferences(replacePublicationReferences(authored, replacements));
   } else assertPublicMediaReferences(authoredMediaContent(publicContent));
   await markOrganizationMediaHostUsed(orgId, organization);
-  return { content: publicContent, media: entries, sourceMedia: media, libraryIds, forwardedMediaIds, warnings,
+  return { content: publicContent, media: entries, sourceMedia: media, libraryIds, forwardedMediaIds, warnings, logoAnimations: logoAnimations.animations,
     manifest: { delivery, media_recipe: MEDIA_RECIPE_VERSION, account_id: connection.cloudflare.account_id, original_bucket: connection.cloudflare.bucket, public_bucket: connection.cloudflare.public_bucket,
       media_host: host, website_host: websiteHost, dns_mode: domains.dns_mode, media_path_prefix: publicPrefix, site_prefix: prefix,
       // Share copies on a media host are keyed by their card background, so their exact objects can be granted before the build.

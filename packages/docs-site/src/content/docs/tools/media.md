@@ -43,14 +43,15 @@ library item removes its explicit public copy as well. See the
 
 ## Which address should an agent use?
 
-| Value              | Meaning                                                                                                                                |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `media_id`         | Stable library identity. Keep it for reads, finalization, replacement and removal.                                                     |
-| `cdn_url`          | Reference to use in saved content after upload verification. In connected storage it is an authenticated editor URL, despite the name. |
-| `public_path`      | Preferred or allocated path within the Site's media area. It is not a hostname or proof of public delivery.                            |
-| `published_url`    | Address recorded by the latest main website publication that included the file. It may be absent before publication.                   |
-| `file_publication` | Separate PDF publication state; only `state: "public"` with the current byte identity is a verified sharing link.                      |
-| `public_url`       | Verified public address returned by `publish_media_file`.                                                                              |
+| Value              | Meaning                                                                                                                                                     |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `media_id`         | Stable library identity. Keep it for reads, finalization, replacement and removal.                                                                          |
+| `cdn_url`          | Reference to use in saved content after upload verification. In connected storage it is an authenticated editor URL, despite the name.                      |
+| `public_path`      | Preferred or allocated path within the Site's media area. It is not a hostname or proof of public delivery.                                                 |
+| `original_url`     | Public address of the original file as the latest publication serves it, or `null` with `original_url_note` saying why. Use it in CSS and outside the site. |
+| `published_url`    | Address recorded by the latest main website publication that included the file. It may be absent before publication.                                        |
+| `file_publication` | Separate PDF publication state; only `state: "public"` with the current byte identity is a verified sharing link.                                           |
+| `public_url`       | Verified public address returned by `publish_media_file`.                                                                                                   |
 
 `readiness.selectable: true` permits use in content; it does not mean that the
 file is public. HTTP 202/pending and failed imports are not usable assets.
@@ -497,6 +498,8 @@ The library includes unfinished imports so they can be inspected or repaired;
 their presence does not mean a file exists. Only choose entries whose
 `readiness.selectable` is `true`.
 
+From Core 0.3.161, each entry also has [`original_url`](#public-address-of-the-original).
+
 From Core 0.3.122, a direct upload is listed only after finalize has verified
 it, here, in the media picker and in the Media library. An upload that was never
 finalized, or whose finalize failed, is not a library item; `read_media` and
@@ -523,6 +526,18 @@ HTTP 409 `media_not_ready` and `details.media_id` / `details.state`. Existing
 broken references remain editable so they can be repaired or removed. The
 publication check still refuses missing referenced files unless the caller
 explicitly accepts publishing without them.
+
+From Core 0.3.161, `media.original_url` is the
+[public address of the original](#public-address-of-the-original). For an SVG,
+`logo_animation` says whether a [Site logo can play it on
+hover](../blocks/library/#animation-on-hover): `{ usable: true, frames, width,
+height, size_bytes, notes }`, or `{ usable: false, code, reason }`.
+
+## `update_media`
+
+Changes a file's `alt_text`, `filename`, `public_path`, `focal_point` or
+`use_original`. Over REST: `PATCH /api/v1/sites/{siteId}/media/{mediaId}`. See
+[use the original file](#use-the-original-file) for `use_original`.
 
 ## `upload_media_inline`
 
@@ -876,6 +891,63 @@ is in `file_publication`, even if a website publication clears `published_url`.
 Being omitted from a build is not removal of an existing public R2 object or
 CDN response; use the deletion/cleanup endpoints and inspect their result.
 
+### Public address of the original
+
+From Core 0.3.161, `read_media` and `list_media` (and the REST answers behind
+them) return `original_url`: the public address of the original file, byte for
+byte as stored, as the latest publication serves it. It is for places Typeroll
+does not write itself, such as a stylesheet on another website, an email or an
+app. The file's details in the media library show the same address with **Copy
+address**.
+
+It is `null` while there is none, and `original_url_note` then says why: the
+file is not published yet, the latest publication does not use it, or its
+upload or public copy is not finished. Use the file on the site and publish to
+give it an address.
+
+In the site's own content and CSS, use `cdn_url` instead. A publication finds
+that address in custom CSS, publishes the file and writes its public address:
+
+```css
+.film {
+  background-image: url("https://…/api/sites/<site>/media/<id>/content");
+}
+```
+
+`original_url` also works there, and keeps pointing at the file when it moves,
+as long as the file is in the library.
+
+The address can change at a publication when the file gets another `filename`
+or `public_path`, when another file replaces it, or when the site gets another
+media host. A file that the site no longer uses loses it. The value is worked
+out for each answer from what the publication recorded; `published_url` is that
+record.
+
+## Use the original file
+
+Typeroll shows smaller AVIF and WebP versions of a picture where they fit. A
+film strip, a sprite or pixel art must keep its exact pixels. From Core 0.3.161
+there are two ways to always show the original file:
+
+- **For the file:** `update_media { media_id, use_original: true }`, or **Always
+  show the original file** in the file's details. It holds everywhere on the
+  site: blocks, lists, HTML and backgrounds. `false` ends it.
+- **For one `<img>` in HTML:** the attribute `data-use-original`, such as
+  `<img src="…" alt="…" data-use-original>`. It is removed from the published
+  page.
+
+The page then has the `<img>` alone, without a `<picture>` and without
+`srcset`, and visitors download the whole file. A `<picture>` that Typeroll
+wrote into a saved page earlier is removed too. Both work at every render
+version and reach visitors with the next publication. Share images keep their
+own copy.
+
+Two ways to stay in charge of the versions without giving them up:
+
+- An `<img>` with its own `sizes` keeps it, and Typeroll adds the versions for
+  that size.
+- A `<picture>` you wrote yourself is left alone, with its own sources.
+
 ## Image recommendations
 
 | Use                 | Recommended size                              |
@@ -989,6 +1061,24 @@ and files. Older safe image paths are retained for included media.
 The API/MCP `generate_image_variants` endpoint reports pending work; calling it
 again does not regenerate metadata or force synchronous encoding. Verify the
 new publication and its chosen derivatives; no customer CSS patch is needed.
+
+### Image size from the width
+
+From [render version 42](../settings/#render-versions), an `<img>` in HTML with
+a `width` in pixels and no `sizes` gets its size from that width:
+`<img src="…" alt="…" width="360">` is published with
+`sizes="(max-width: 360px) 100vw, 360px"`, so the browser loads a file for
+360 px, or for the screen when that is narrower. Before version 42 it used the
+page's or site's `image_sizes_default`, else 800 px on larger screens and the
+full width for the first image on the page.
+
+- Only a width you wrote counts. Typeroll adds the file's own `width` and
+  `height` to images without them, to keep their space, and those do not count.
+  A saved HTML page cannot tell the two apart when they are equal, so there a
+  width equal to the file's own is not used.
+- When CSS shows the image larger than its `width`, write `sizes` yourself. An
+  `<img>` with `sizes` keeps it.
+- An image inside a grid or columns keeps the size of its cell.
 
 ### Older image variants during publication
 

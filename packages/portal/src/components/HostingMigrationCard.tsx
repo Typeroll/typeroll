@@ -13,8 +13,9 @@ type Migration = {
   id: string; state: string; mode: 'dns_switch' | 'zone_moves'; error: { code: string; message: string } | null;
   source: { website_host: string }; target: { hosting_group_id: string; project: string };
   copy: { unique: number; cursor: number };
-  zone: { name: string; target_name_servers: string[]; plan: { digest: string; items: Array<{ action: string; record: { type: string; name: string; content: string; proxied?: boolean } }>; manual?: Array<{ item: string; reason: string }>; warnings: string[] } | null } | null;
+  zone: { name: string; target_name_servers: string[]; plan: { digest: string; items: Array<{ action: string; record: { type: string; name: string; content: string; proxied?: boolean } }>; manual?: Array<{ item: string; reason: string }>; warnings: string[]; missing?: string[] } | null } | null;
   proof: Proof | null; warnings: string[]; leftovers: string[]; after_activation: string[];
+  activation_gap?: Array<{ code: string; message: string }>; transfer_id?: string | null;
 };
 type View = {
   migration: Migration | null; next_action: string; next_step: string; rollback_available?: boolean; cancel_available?: boolean; finish_available?: boolean;
@@ -113,6 +114,13 @@ export function HostingMigrationCard({ siteId, targetGroupId, onClose, canPublis
   const manual = plan?.manual ?? [];
   const status = migration ? `${STATE_LABEL[migration.state] ?? migration.state}${migration.state === 'copying' ? ` · ${migration.copy.cursor}/${migration.copy.unique} files` : ''}` : check?.ready ? 'Ready to start' : 'Not ready';
 
+  // A move to another Organization is decided by both of them, on the transfer's own page.
+  if (open && migration!.transfer_id) return <div className="card stack hosting-migration" aria-label="Hosting migration" data-hosting-migration-state={migration!.state}>
+    <h3>This site is moving to another Organization</h3>
+    <p>Its domain moves with it. Publishing waits until the move is done.</p>
+    <p><a className="btn" href={`/app/settings/transfers/${encodeURIComponent(migration!.transfer_id)}`}>Open the move</a></p>
+  </div>;
+
   // The single primary action, with the confirmations it needs right above it.
   let primary: ReactNode = null;
   if (!open && check?.ready) primary = <button className="btn" disabled={busy} onClick={() => act('start', { hosting_group_id: targetGroupId, mode })}>{BUTTON_LABEL.start}</button>;
@@ -120,6 +128,7 @@ export function HostingMigrationCard({ siteId, targetGroupId, onClose, canPublis
     primary = <button className="btn" disabled={busy} onClick={() => act(next)}>{BUTTON_LABEL[next]}</button>;
   } else if (open && next === 'apply_dns' && plan) {
     primary = <>
+      {!!plan.missing?.length && <p>The new zone lacks {plan.missing.length === 1 ? 'one record' : `${plan.missing.length} records`}. Mail and other services need them before the domain moves.</p>}
       {manual.length > 0 && <label className="hosting-migration__confirm"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.currentTarget.checked)} />
         <span>I will set up the {manual.length === 1 ? 'item' : `${manual.length} items`} that do not move with the zone myself (listed under Details).</span></label>}
       <button className="btn" disabled={busy || (manual.length > 0 && !acknowledged)} onClick={() => act('apply_dns', { plan_digest: plan.digest, ...(acknowledged ? { acknowledge_manual_items: true } : {}) })}>{BUTTON_LABEL.apply_dns}</button>
@@ -128,12 +137,13 @@ export function HostingMigrationCard({ siteId, targetGroupId, onClose, canPublis
     primary = <p className="muted" role="note">{HOSTING_NO_PUBLISH_TEXT}</p>;
   } else if (open && LIVE_STEP.has(next)) {
     const needsWindow = next === 'approve' && migration?.mode === 'dns_switch';
-    const offersGap = next === 'approve' && migration?.mode === 'zone_moves' && migration.after_activation.length > 0;
+    const offersGap = next === 'approve' && migration?.mode === 'zone_moves' && (migration.after_activation.length > 0 || Boolean(migration.activation_gap?.length));
     primary = <>
       {needsWindow && <label className="hosting-migration__confirm"><input type="checkbox" checked={acceptWindow} onChange={event => setAcceptWindow(event.currentTarget.checked)} />
         <span>I accept that {migration!.source.website_host} may not answer for a short time while Cloudflare validates it for the new project.</span></label>}
       {offersGap && <label className="hosting-migration__confirm"><input type="checkbox" checked={acceptGap} onChange={event => setAcceptGap(event.currentTarget.checked)} />
-        <span>I accept that {migration!.source.website_host} may not answer between the zone’s activation and the steps Cloudflare refuses until then.</span></label>}
+        <span>{migration!.activation_gap?.length ? <>I accept what visitors may notice right after the move: {migration!.activation_gap.map(item => item.message).join(' ')}</>
+          : <>I accept that {migration!.source.website_host} may not answer between the zone’s activation and the steps Cloudflare refuses until then.</>}</span></label>}
       <label className="hosting-migration__confirm"><input type="checkbox" checked={approved} onChange={event => setApproved(event.currentTarget.checked)} /><span>I approve this change to the published site.</span></label>
       <button className="btn" disabled={busy || !approved || (needsWindow && !acceptWindow)}
         onClick={() => act(next, next === 'approve' ? { ...(acceptWindow ? { accept_validation_window: true } : {}), ...(acceptGap ? { accept_activation_gap: true } : {}) } : {})}>{BUTTON_LABEL[next]}</button>

@@ -10,6 +10,9 @@
 // overwrite with the same data, deletions of what is gone do nothing, and the
 // steps check what they find.
 //
+//   move_domain      only with `move_domain`: the live domain moves to the
+//                    target's hosting account (domain-move.ts). It waits for
+//                    people, so the site is not frozen and nothing is scheduled;
 //   freeze           mark the source site: writes, publishing and media work
 //                    wait; public form posts are held (held-posts.ts);
 //   drain            wait while a publication is queued, running or waiting
@@ -96,7 +99,8 @@ import { scanSourceStoragesPage, sameLocation, type BucketLocation } from './med
 import { siteMediaWorkBusy } from '../media/site-media-work';
 import { siteDomainConfigPath } from '../publishing/domain-config';
 import { DOMAIN_CUTOVER_PENDING_MESSAGE, domainCutoverPending } from './cutover';
-import { hostingMigrationRefusal, isOpenMigration } from '../publishing/hosting-migration-guard';
+import { hostingMigrationRefusal, migrationBlocksTransfer } from '../publishing/hosting-migration-guard';
+import { cancelDomainMove, moveDomainStep, refreshMovedLiveContent, resumeDomainMove, writeTargetDomains } from './domain-move';
 import { deleteKeys, storageDeletesHeld } from '../net/s3-batch';
 
 /** Store operations one call may spend before answering 202. */
@@ -246,14 +250,14 @@ async function freeze(run: Run): Promise<boolean> {
     throw new SiteTransferError(DOMAIN_CUTOVER_PENDING_MESSAGE, 409, 'domain_cutover_pending', { retryable: true });
   }
   // A hosting migration that started after the acceptance: nothing has moved, the transfer waits until it is completed or cancelled.
-  const migrating = hostingMigrationRefusal(site, 'transfer');
+  const migrating = migrationBlocksTransfer(site.hosting_migration, run.transfer.id) ? hostingMigrationRefusal(site, 'transfer') : null;
   if (migrating) {
     await deliverHeldPosts(run, { orgId: run.ids.fromOrg, siteId: run.ids.fromSite });
     throw new SiteTransferError(migrating.message, 409, migrating.code, { ...migrating.details, retryable: true });
   }
   const marker = { id: run.transfer.id, status: 'executing' as const, started_at: new Date(run.now()).toISOString() };
   // The migration's start sets its marker only on a site without a transfer, so the two never both hold the site.
-  const won = await store.compareAndUpdateDoc<Site>(sitePath, current => !current.transfer && !isOpenMigration(current.hosting_migration) && current.lifecycle?.status !== 'archived' && !current.lifecycle?.deletion, { transfer: marker });
+  const won = await store.compareAndUpdateDoc<Site>(sitePath, current => !current.transfer && !migrationBlocksTransfer(current.hosting_migration, run.transfer.id) && current.lifecycle?.status !== 'archived' && !current.lifecycle?.deletion, { transfer: marker });
   if (!won) throw new SiteTransferError('The site changed (archived, deleted, frozen or moving to another hosting account) while the transfer started. Nothing was moved.', 409, 'site_changed');
   run.ops += 2;
   return true;
@@ -502,9 +506,10 @@ async function writeSite(run: Run): Promise<boolean> {
   const siblings = source.slug ? await store.listDocs<Site>(paths.sites(run.ids.toOrg)) : [];
   const dropSlug = siblings.some(other => other.id !== run.ids.toSite && other.slug === source.slug);
   const { site, notes } = targetSiteDocument(source, run.ids, {
-    transferId: run.transfer.id, hostingGroupId: run.transfer.target_hosting_group_id ?? null, dropSlug, now: new Date(run.now()).toISOString(),
+    transferId: run.transfer.id, hostingGroupId: run.transfer.target_hosting_group_id ?? null, dropSlug, domain: run.transfer.domain?.result ?? null, now: new Date(run.now()).toISOString(),
   });
   await store.setDoc(paths.site(run.ids.toOrg, run.ids.toSite), site);
+  if (run.transfer.domain?.result) run.ops += await writeTargetDomains(run.ids, run.transfer.domain.result);
   for (const note of notes) if (!run.execution.notes.includes(note)) run.execution.notes.push(note);
   run.ops += 4;
   return true;
@@ -759,6 +764,13 @@ async function finalize(run: Run): Promise<boolean> {
 }
 
 async function hooks(run: Run): Promise<boolean> {
+  if (run.transfer.domain?.result && !run.execution.cursor) {
+    const note = await refreshMovedLiveContent(run.ids);
+    if (note && !run.execution.notes.includes(note)) run.execution.notes.push(note);
+    // Once: a deployment hook that is tried again later does not write them again.
+    run.execution.cursor = 'live_content';
+    await save(run);
+  }
   const installations = await getStore().listDocs<ExtensionInstallation>(paths.extensionInstallations(run.ids.toOrg, run.ids.toSite));
   const grants = await carryTrustedAppGrants(run, installations);
   if (grants.length) {
@@ -839,7 +851,7 @@ async function unfreeze(run: Run): Promise<boolean> {
 const FROZEN_STEPS = new Set<string>(['backup', 'export_submissions', 'copy_documents', 'copy_media', 'write_site', 'write_indexes', 'verify', 'revoke_access']);
 
 const STEPS: Record<SiteTransferStep, (run: Run) => Promise<boolean>> = {
-  freeze, drain, backup, export_submissions: exportSubmissions, copy_documents: copyDocuments, copy_media: copyMedia,
+  move_domain: run => moveDomainStep(run.transfer), freeze, drain, backup, export_submissions: exportSubmissions, copy_documents: copyDocuments, copy_media: copyMedia,
   write_site: writeSite, write_indexes: writeIndexes, verify, revoke_access: revokeAccess, remove_source: removeSource, finalize, unfreeze, hooks,
 };
 
@@ -900,6 +912,8 @@ async function rollback(run: Run): Promise<boolean> {
   for (;;) {
     const cursor = run.execution.cursor ?? 'indexes';
     if (cursor === 'indexes') {
+      // A domain move that began is undone first: the target's project may still serve the site. Refuses while it does.
+      if (run.transfer.domain && !run.transfer.domain.hand_over) await cancelDomainMove(run.transfer);
       if (ours) await forgetSiteMembers({ orgId: toOrg, siteId: toSite });
       run.ops += 4;
       run.execution.cursor = 'tree:';
@@ -913,9 +927,11 @@ async function rollback(run: Run): Promise<boolean> {
       run.execution.cursor = 'site';
     } else if (cursor === 'site') {
       if (target && ours) await store.deleteDoc(paths.site(toOrg, toSite));
-      const owner = await store.getDoc<{ transfer_id?: string }>(ownerPath(toOrg, toSite));
+      // A cancelled hand-over keeps the transfer, and with it the site id reserved in the target.
+      const keep = Boolean(run.transfer.domain?.hand_over);
+      const owner = keep ? null : await store.getDoc<{ transfer_id?: string }>(ownerPath(toOrg, toSite));
       if (owner?.transfer_id === run.transfer.id) await store.deleteDoc(ownerPath(toOrg, toSite));
-      for (const [org, site] of [[toOrg, toSite], [fromOrg, fromSite]] as const) {
+      for (const [org, site] of keep ? [[fromOrg, fromSite]] as const : [[toOrg, toSite], [fromOrg, fromSite]] as const) {
         const hold = await store.getDoc<SiteTransferHold>(siteTransferPaths.hold(org, site));
         if (hold?.transfer_id === run.transfer.id) await store.deleteDoc(siteTransferPaths.hold(org, site));
       }
@@ -950,6 +966,19 @@ async function rollback(run: Run): Promise<boolean> {
     } else if (cursor === 'held') {
       if (!await deliverHeldPosts(run, { orgId: fromOrg, siteId: fromSite })) { if (exhausted(run)) return false; continue; }
       run.execution.cursor = 'close';
+    } else if (run.transfer.domain?.hand_over) {
+      // Only the hand-over ends: the domain is still served by the target's account, and the transfer waits
+      // for the sender to hand over again or to roll the domain back and cancel.
+      await resumeDomainMove(run.transfer);
+      const request = run.transfer.cancel_requested!;
+      // The next hand-over takes a new backup and verifies anew.
+      if (run.state.backup) run.state.backup.status = 'failed';
+      run.state.verification = null; run.state.cleanup = null;
+      run.execution = { ...run.execution, step: 'move_domain', done: [], cursor: null, waiting: null, committed_at: null };
+      const domain = { ...run.transfer.domain, hand_over: null, result: null };
+      await save(run, { cancel_requested: null, domain }, true);
+      await recordTransferAudit([fromOrg, toOrg], { transfer_id: run.transfer.id, event: 'hand_over_cancelled', actor: request.actor, detail: 'The target\'s copy was deleted and the site unfrozen with the sender. The target\'s hosting account still serves the domain.' }, run.now());
+      return true;
     } else {
       const request = run.transfer.cancel_requested!;
       const now = new Date(run.now()).toISOString();
@@ -1008,6 +1037,8 @@ export async function scheduleSiteTransferRun(transfer: Pick<StoredTransfer, 'id
 function nextRunAfter(outcome: SiteTransferOutcome, now: number): number | null {
   const status = outcome.body.status;
   if (status === 'completed' || status === 'cancelled') return null;
+  // The domain move waits for people; the hand-over (or a cancellation) runs the transfer again. The pending run is parked.
+  if (outcome.body.step === 'move_domain' && outcome.status === 200) return Number.MAX_SAFE_INTEGER;
   if (outcome.status === 202) return now + SITE_TRANSFER_CONTINUE_SECONDS * 1000;
   const code = String(outcome.body.code ?? '');
   if (code === 'site_transfer_running') return now + 60_000;
@@ -1107,6 +1138,12 @@ export async function runSiteTransfer(transferId: string, options: RunOptions = 
   return outcome;
 }
 
+/** The answer while the domain moves: nothing for this executor to do until the hand-over. */
+const domainWaiting = (transfer: StoredTransfer, viewerOrg: string | null): SiteTransferOutcome => ({
+  status: 200,
+  body: { status: 'executing', step: 'move_domain', transfer: transferView(transfer, viewerOrg), message: 'The domain moves first. The site stays with the sender, unfrozen, until its domain is served by the receiving account and an owner of the sender hands the site over (guide_site_transfer_domain).' },
+});
+
 async function runSlice(transferId: string, options: RunOptions = {}): Promise<SiteTransferOutcome> {
   const now = options.now ?? Date.now;
   const store = getStore();
@@ -1150,6 +1187,7 @@ async function runSlice(transferId: string, options: RunOptions = {}): Promise<S
     if (transfer.cancel_requested) {
       if (await rollback(run)) {
         const cancelled = await readTransfer(transferId);
+        if (cancelled.status === 'executing') return domainWaiting(cancelled, options.viewerOrg ?? null);
         return { status: 200, body: { status: 'cancelled', transfer: transferView(cancelled, options.viewerOrg ?? null), message: 'The transfer was cancelled. The target\'s copy was deleted and the site is unfrozen where it was; form posts received meanwhile were delivered there.' } };
       }
       await save(run, {}, true);
@@ -1168,6 +1206,7 @@ async function runSlice(transferId: string, options: RunOptions = {}): Promise<S
       assertGuarantees(run);
       if (FROZEN_STEPS.has(step)) await assertFrozen(run);
       const finished = await STEPS[step](run);
+      if (!finished && step === 'move_domain') { await save(run, {}, true); return domainWaiting(await readTransfer(transferId), options.viewerOrg ?? null); }
       if (finished) await finishStep(run, step);
       if ((run.execution.step as SiteTransferExecution['step']) === 'done') break;
       if (!finished || exhausted(run)) {

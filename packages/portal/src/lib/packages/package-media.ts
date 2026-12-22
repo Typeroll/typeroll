@@ -35,6 +35,7 @@ export interface StoreMediaInput {
   width?: number;
   height?: number;
   demo?: boolean;
+  useOriginal?: boolean;
   /** Recorded on the media document: which package and file it came from. */
   source: { package_id: string; package_version: string; media_id: string };
   actor: string;
@@ -114,6 +115,7 @@ export const defaultPackageMediaIO: PackageMediaIO = {
       ...(input.width ? { width: input.width } : {}),
       ...(input.height ? { height: input.height } : {}),
       ...(input.demo ? { demo: true } : {}),
+      ...(input.useOriginal ? { use_original: true } : {}),
       package_source: input.source,
     });
     return { id: upload.mediaId, cdn_url: upload.cdnUrl };

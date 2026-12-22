@@ -696,7 +696,7 @@ export async function importSitePackageIntoVersion(ctx: ImportCtx, prepared: Pre
       if (existing) { tokens.set(packageMediaUrl(planned.id), existing.cdn_url); report.reused.media.push(existing.id); continue; }
       const stored = await io.store(orgId, siteId, {
         bytes: await files.read(entry.path), sha256: entry.sha256, filename: entry.filename, contentType: entry.content_type,
-        altText: entry.alt_text, title: entry.title, width: entry.width, height: entry.height, demo: entry.demo === true,
+        altText: entry.alt_text, title: entry.title, width: entry.width, height: entry.height, demo: entry.demo === true, useOriginal: entry.use_original === true,
         source: { package_id: pkg.id, package_version: pkg.version, media_id: entry.id }, actor: ctx.actor,
       });
       tokens.set(packageMediaUrl(planned.id), stored.cdn_url);

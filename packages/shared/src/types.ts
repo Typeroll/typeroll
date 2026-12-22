@@ -1144,6 +1144,18 @@ export interface Media {
   /** The spot every crop of the picture keeps in view, in percent from the left and the top (media-focal.ts). */
   focal_point?: { x: number; y: number } | null;
   /**
+   * Pages always show the original file of this picture, never a smaller
+   * variant: a film strip, for example, whose frames must keep their exact
+   * pixels. Absent or false for ordinary pictures.
+   */
+  use_original?: boolean;
+  /**
+   * The sanitized SVG of a Site logo's hover animation. Only on the copy of
+   * the record that a frozen publication or a preview renders from
+   * (portal lib/media/logo-animation.ts); never stored.
+   */
+  logo_animation_svg?: string;
+  /**
    * Demo content from a template package: listed for replacement before a
    * publication uses it. Cleared when the file is replaced or the editor
    * keeps it.

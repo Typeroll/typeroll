@@ -632,6 +632,7 @@ export async function buildSitePackage(ctx: ExportCtx, selection: PackageExportS
           ...(media.title ? { title: media.title } : {}),
           ...(media.width ? { width: media.width } : {}),
           ...(media.height ? { height: media.height } : {}),
+          ...(media.use_original === true ? { use_original: true } : {}),
           ...(demo.has(media.id) || media.demo ? { demo: true } : {}),
         });
       }

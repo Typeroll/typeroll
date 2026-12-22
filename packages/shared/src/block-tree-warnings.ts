@@ -42,8 +42,10 @@ export interface BlockTreeWarning {
    * version (site-logo.ts); the portal adds it the same way.
    * `navigation_heading_font_small` needs the site's heading family and
    * uploaded fonts (navigation-font.ts); the portal adds it the same way.
+   * `site_logo_animation_unusable` needs the animation's file
+   * (logo-animation.ts); the portal adds it the same way.
    */
-  code: 'ineffective_whole_card_link' | 'unknown_icon' | 'flow_container_background' | 'children_in_slot_block' | 'unknown_style_override' | 'heading_part_as_text' | 'field_type_mismatch' | 'unknown_field' | 'unknown_style' | 'style_target_mismatch' | 'part_style_contrast' | 'part_style_needs_render_version' | 'consent_embed_without_banner' | 'embed_iframe_host_blocked' | 'custom_css_outside_rule' | 'tabs_choices_not_shown' | 'site_logo_mode_unavailable' | 'navigation_heading_font_small';
+  code: 'ineffective_whole_card_link' | 'site_logo_animation_unusable' | 'unknown_icon' | 'flow_container_background' | 'children_in_slot_block' | 'unknown_style_override' | 'heading_part_as_text' | 'field_type_mismatch' | 'unknown_field' | 'unknown_style' | 'style_target_mismatch' | 'part_style_contrast' | 'part_style_needs_render_version' | 'consent_embed_without_banner' | 'embed_iframe_host_blocked' | 'custom_css_outside_rule' | 'tabs_choices_not_shown' | 'site_logo_mode_unavailable' | 'navigation_heading_font_small';
   /** The block's id where it has one; a tree may be written before ids exist. */
   block_id?: string;
   /** Path to the offending key, e.g. `blocks[0].style_overrides.class`. */
