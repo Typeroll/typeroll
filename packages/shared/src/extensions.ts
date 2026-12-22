@@ -13,7 +13,7 @@ export {
 } from './network-address.js';
 
 export const EXTENSION_MANIFEST_SCHEMA_VERSION = 3 as const;
-export const EXTENSION_RUNTIME_VERSION = '0.49.0';
+export const EXTENSION_RUNTIME_VERSION = '0.50.0';
 export const EXTENSION_HOST_PROTOCOL_VERSION = 3 as const;
 /**
  * Block data field in which the page author binds an Extension block instance
