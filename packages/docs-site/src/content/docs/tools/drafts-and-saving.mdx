@@ -1,6 +1,6 @@
 ---
 title: Drafts & Saving
-description: Every content change lands in a draft first. Nothing reaches your visitors until you save and deploy.
+description: Every content change lands in a draft first. Saving shows some records at once; everything else waits until the site is published.
 ---
 
 import { Aside, Steps } from "@astrojs/starlight/components";
@@ -10,7 +10,8 @@ the portal editor, from the REST API — lands in a **working copy**: a per-docu
 draft layer that sits on top of the saved content.
 
 Think of it like a text editor. The working copy is the buffer, the saved
-document is the file on disk, and deploying is publishing that file.
+document is the file on disk, and publishing the site puts that file on the
+web.
 
 <Aside type="tip" title="Why it works this way">
   It means an agent can restructure ten pages, show you the result, and throw it
@@ -30,18 +31,58 @@ document is the file on disk, and deploying is publishing that file.
    changes" marker.
 
 3. **The change is saved.** When you ask an AI agent to make a change, it saves
-   it (`save: true` on the write, or `commit_working_copy`) and tells you it is
-   saved but not published. To review a draft first, say so: the agent then
+   it (`save: true` on the write, or `commit_working_copy`) and tells you what
+   visitors see. To review a draft first, say so: the agent then
    leaves it unsaved until you say "save it". In the portal, click
-   **Save changes** in the editor's top bar (or press ⌘S / Ctrl+S). The draft is written into the real
-   document and a revision snapshot is taken.
+   **Save draft**, **Save** or **Save and show on the site** in the editor's
+   top bar (or press ⌘S / Ctrl+S); the button says what the save does. The
+   draft is written into the real document and a revision snapshot is taken.
 
-4. **You deploy.** Saved content reaches visitors on the next deploy.
+4. **You publish the site.** Saved content reaches visitors then. A record in a
+   [list that updates without publishing](../../guides/lists/#update-without-publishing)
+   is the exception: visitors see it as soon as it is saved.
 
 </Steps>
 
-Steps 3 and 4 are separate on purpose: saving makes a change permanent, deploying
-makes it public.
+Steps 3 and 4 are separate on purpose: saving makes a change permanent, publishing
+the site makes it public.
+
+## What visitors see now
+
+Two words are kept apart. A page or record is **Visible** or a **Draft** (or in
+review, unlisted or scheduled). Only the whole site is **published**. The stored
+status values are unchanged: `published` is the value behind **Visible**.
+
+The editor's header says what visitors see, and every write to a page through
+the API or MCP answers with the same facts in `visibility`:
+
+| `state`      | What it means                                                                                                                    |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `visible`    | Visitors see the saved version, since `visible_since`, in `shown_in`.                                                            |
+| `waiting`    | Saved. It shows when the site is published. `earlier_version_visible` says whether visitors see an earlier version until then.   |
+| `updating`   | It is being shown on the live site. `settled` is `false`: ask again in a few seconds.                                            |
+| `failed`     | It did not reach the live site. `problem` says why and what to do: try again, or publish the site.                               |
+| `not_listed` | Visible by its status, but no list on the site shows it, because of the list's filter, dates or number of items.                 |
+| `leaving`    | A draft or deleted, but visitors still see it, until the live file is written (`settled: false`) or until the site is published. |
+| `draft`      | Visitors do not see it.                                                                                                          |
+| `scheduled`  | A draft that becomes visible at `scheduled.at`.                                                                                  |
+| `deleted`    | Deleted, and no longer on the site.                                                                                              |
+| `unknown`    | What visitors see could not be checked. The save itself succeeded.                                                               |
+
+`waits_for_publication` lists what keeps the earlier version until the site is
+published: the record's own page, other lists and pages, and search on the site
+and search engines. A record can be visible in one list while another still shows
+the earlier version; both are said. `live_on_save: true` means that saving this
+record as visible is public at once, also when it is a draft now. `message` says
+all of it in plain sentences.
+
+"Visible" is said only when the live file was really written with the saved
+version, or when the last publication includes it. Saving never waits for that and
+never fails because of it. Read the outcome with
+[`read_page_visibility`](../pages/#read_page_visibility)
+(`GET /pages/{pageId}/visibility`), and write again what failed with
+`retry_page_visibility` (`POST` to the same address). The editor does both by
+itself: the status line follows the save, and shows **Try again** after a failure.
 
 ## What this means in practice
 
@@ -50,8 +91,8 @@ the saved one, along with a `has_unsaved_changes` flag. So "add a section" then
 "now make its heading shorter" works exactly as you'd expect — the second edit
 sees the first.
 
-**Deploys never carry unsaved work.** A deploy builds from _saved_ content only.
-If you deploy with a draft outstanding, the draft stays behind, waiting. This is
+**Publishing never carries unsaved work.** A publication is built from _saved_
+content only. If you publish with unsaved changes outstanding, the draft stays behind, waiting. This is
 deliberate: an unreviewed edit can never ride along with an unrelated publish.
 
 **Plain preview links show saved content too.** To see your drafts you need a
@@ -76,7 +117,7 @@ A few things apply immediately, because they're not content edits:
 
 | Applies immediately                                                | Why                                                                |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------ |
-| Page status (`draft` / `published`) and `date_published`           | These _are_ the publish decision — drafting them would be circular |
+| Page status (`draft` / `published`) and `date_published`           | They decide what visitors may see; drafting them would be circular |
 | Creating and deleting pages and partials                           | There's no prior version to buffer against                         |
 | Switching an existing HTML page to blocks                          | Structural, not a content edit                                     |
 | Site settings, redirects, block types, media, content type schemas | Configuration, not page content                                    |
@@ -98,7 +139,7 @@ through the draft layer.
   (see [compact write answers](../blocks/#compact-write-answers)).
 - Commit with `commit_working_copy`, or pass `save: true` on the write call to
   write and commit in one step. When an editor asked for the change, save it
-  and tell them it is saved but not published.
+  and tell them what visitors see, from `visibility.message` in the answer.
 - A write that leaves an unsaved draft answers with the warning
   `working_copy_unsaved`: `target` (`{ kind, id }`), a message naming the
   unsaved fields, and `save_with: ["save: true", "commit_working_copy"]`. In a

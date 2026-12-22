@@ -12,6 +12,7 @@
 import { pageEmptyFieldsWarnings } from '../../../../../../lib/required-fields';
 import { writtenValidationIssues } from '../../../../../../lib/written-validation';
 import type { APIRoute } from 'astro';
+import { visibilityAfterWrite } from '../../../../../../lib/page-visibility';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
 import { vstore } from '../../../../../../lib/version-store';
 import { apiWriteAuthority } from '../../../../../../lib/field-authority';
@@ -95,7 +96,7 @@ export const POST: APIRoute = async ({ request, params }) => {
     const saved = target.kind === 'page' ? await vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, target.id) : null;
     const written = saved ? writtenValidationIssues(saved, saved) : {};
     const warnings = await pageEmptyFieldsWarnings(ctx, saved);
-    return apiResponse(ctx, { ok: true, ...result, ...(warnings.length ? { warnings } : {}), ...written }, 200, {});
+    return apiResponse(ctx, { ok: true, ...result, ...(saved ? { visibility: await visibilityAfterWrite(ctx, { page: saved }) } : {}), ...(warnings.length ? { warnings } : {}), ...written }, 200, {});
   } catch (e) {
     if (e instanceof WorkingCopyError) return apiError(e.message, e.status, ctx, e);
     throw e;

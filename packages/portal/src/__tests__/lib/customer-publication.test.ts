@@ -480,6 +480,19 @@ it('preserves the build failure after long media preparation instead of reportin
   expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'failed', failure: { code: 'artifact_static_output_size_limit' } });
 });
 
+it('names the picture that stopped the build, what uses it and what to do', async () => {
+  const { saveSnapshot } = await import('../../lib/publishing/publication-snapshot');
+  const key = 'e'.repeat(64), url = 'https://media.example.net/logo.png', diagnostic = { cause: 'Error: PNG animation could not be verified · step=inspect_image media="logo" file="/logo.png" object="logo.png" attempts=1', lines: [] };
+  const reference = await saveSnapshot(args, { pages: [{ id: 'home', title: 'Home', html_content: `<img src="${url}">` }], media_manifest: { entries: [{ id: 'logo', sha256: 'a'.repeat(64), cdn_url: url, public_path: '/logo.png' }] } });
+  await getStore().updateDoc(jobPath, { git_publication: { build_task_key: key, ...reference } });
+  await getStore().setDoc(`organizations/org/build_tasks/${key}`, { status: 'failed', error_code: 'media_build_process_exit_1', error_detail: diagnostic, deadline: Date.now() + 3600000 });
+  mocks.built.mockRejectedValueOnce(new ConnectionError('PNG animation could not be verified.', 502, 'media_build_process_exit_1', { build_diagnostic: diagnostic }));
+  expect(await executeCustomerPublication(args)).toBe('ran');
+  const job = await getStore().getDoc<any>(jobPath);
+  expect(job).toMatchObject({ status: 'failed', failure: { code: 'media_unreadable', diagnostic, unreadable_media_total: 1, unreadable_media: [{ media_id: 'logo', filename: 'logo.png', used_by: [{ kind: 'page', id: 'home', title: 'Home' }] }] } });
+  expect(job.error).toBe('The site was not published: the picture logo.png, used in “Home”, cannot be read. Its file is probably damaged or incomplete. Upload the picture again or choose another one, save, and publish again. The live site has not changed.');
+});
+
 it('keeps the cause a failed build step printed on the failed job', async () => {
   const key = 'd'.repeat(64), diagnostic = { cause: 'Error: Invalid media completion receipt', lines: ['Error: Invalid media completion receipt', '    at prepareEntry (file:///work/scripts/media.mjs:141:120)'] };
   await getStore().updateDoc(jobPath, { git_publication: { build_task_key: key } });

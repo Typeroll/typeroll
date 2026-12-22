@@ -63,6 +63,8 @@ async function type(input: HTMLInputElement, value: string): Promise<void> {
   });
 }
 
+const saveDraft = () => document.querySelector<HTMLButtonElement>('button[aria-label="Save draft"], button[aria-label="Save"]');
+
 describe('records without a page of their own', () => {
   it('decides by the content type and own_page, never for ordinary pages', () => {
     expect(isRecordOnly(record(), matches)).toBe(true);
@@ -94,7 +96,7 @@ describe('records without a page of their own', () => {
   it('saves edits through the working copy and changes status on the saved page', async () => {
     await open(record(), matches);
     await type(document.getElementById('block-page-title') as HTMLInputElement, 'Away game');
-    const save = button('Save changes')!;
+    const save = saveDraft()!;
     expect(save.disabled).toBe(false);
     await act(async () => save.click());
     await flush();
@@ -106,7 +108,7 @@ describe('records without a page of their own', () => {
     await act(async () => button('Publish')!.click());
     // No preview of an address the record does not have.
     expect([...document.querySelectorAll('a')].some(link => link.textContent?.includes('Preview'))).toBe(false);
-    const status = document.querySelector('select[aria-label="Publishing status"]') as HTMLSelectElement;
+    const status = document.querySelector('select[aria-label="Visibility"]') as HTMLSelectElement;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(status, 'published');
       status.dispatchEvent(new Event('change', { bubbles: true }));
@@ -121,7 +123,7 @@ describe('records without a page of their own', () => {
     expect(document.querySelector('[data-record-form]')).not.toBeNull();
     const ownPage = [...document.querySelectorAll('label')].find(label => label.textContent?.trim() === 'Has its own page')!.querySelector('input')!;
     await act(async () => ownPage.click());
-    await act(async () => button('Save changes')!.click());
+    await act(async () => saveDraft()!.click());
     await flush();
     expect(requests.find(request => request.method === 'PUT' && request.url.includes('/working-copy/'))?.body).toEqual({ fields: { own_page: true } });
     expect(reload).toHaveBeenCalledTimes(1);

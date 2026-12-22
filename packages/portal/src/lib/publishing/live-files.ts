@@ -56,7 +56,7 @@ export type LiveTarget =
 
 export type LiveWriteResult =
   | { published: true; url: string; warning?: string }
-  | { published: false; reason: string; code: LiveUnavailableReason | 'write_failed' };
+  | { published: false; reason: string; code: LiveUnavailableReason | 'write_failed'; /** `reason` without what to do about it. */ problem?: string };
 
 const MESSAGES: Record<LiveUnavailableReason, string> = {
   site_not_found: 'The site was not found.',
@@ -136,7 +136,8 @@ export async function publishLiveFile(orgId: string, siteId: string, name: strin
       ContentType: 'application/json; charset=utf-8', CacheControl: LIVE_FILE_CACHE_CONTROL }), { abortSignal: AbortSignal.timeout(15_000) });
   } catch (error) {
     console.warn(`[live-files] site ${siteId}: ${file}.json not written`, errorText(error));
-    return { published: false, code: 'write_failed', reason: `The live file could not be written to the media bucket (${errorText(error)}). The saved content shows at the next publication; save again to retry.` };
+    const problem = `The live file could not be written to the media bucket (${errorText(error)}).`;
+    return { published: false, code: 'write_failed', problem, reason: `${problem} The saved content shows at the next publication; save again to retry.` };
   } finally { client.destroy(); }
   await getStore().setDoc(liveStatePath(orgId, siteId, 'files'), { ...(await liveFiles(orgId, siteId)), [file]: new Date().toISOString() }).catch(ignoreError('live-files/publishLiveFile/setDoc'));
   return { published: true, url: `${target.base_url}/${file}.json`, ...(warning ? { warning } : {}) };

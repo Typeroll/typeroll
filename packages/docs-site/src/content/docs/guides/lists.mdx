@@ -237,10 +237,10 @@ it, work.
 ## Update without publishing
 
 Set `live_updates: true` (**Update without publishing**). When a record is
-saved as published, scheduled, unpublished or deleted on the main version, the
-list on the live site follows within about a minute, without a publication:
+saved as visible, scheduled, hidden or deleted on the main version, the list on
+the live site follows within about a minute, without a publication:
 
-| Record                 | Saved as published                            | Unpublished or deleted                                              |
+| Record                 | Saved as visible (`published`)                | Hidden or deleted                                                   |
 | ---------------------- | --------------------------------------------- | ------------------------------------------------------------------- |
 | Without its own page   | Appears or changes at once                    | Leaves at once                                                      |
 | With its own page      | Appears or changes when the site is published | Leaves the list at once; its page stays until the site is published |
@@ -255,6 +255,14 @@ never run a script.
 A save to a listed record is public within a minute. Do not use `live_updates`
 for content that must wait for an approved publication.
 :::
+
+The editor and the API say what visitors see after each save. For a record without
+its own page the button says **Save and show on the site**, and the status line
+says **Visible** only when the list's file was written with the saved version. If
+that failed, both say so, and **Try again** (or `retry_page_visibility`) writes it
+again. The save itself has succeeded either way. Other lists that show the record,
+search on the site and search engines keep the published version until the site is
+published. See [What visitors see now](../../tools/drafts-and-saving/#what-visitors-see-now).
 
 A list is live when:
 

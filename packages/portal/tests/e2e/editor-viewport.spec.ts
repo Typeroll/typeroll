@@ -278,7 +278,7 @@ test('the canvas and the inspector sit side by side from 1024 px on an iPad', as
     await field.fill('Edited beside the canvas');
     await field.press('Tab');
     await expect(heading).toHaveText('Edited beside the canvas');
-    const save = page.getByRole('button', { name: 'Save changes', exact: true });
+    const save = page.getByRole('button', { name: 'Save draft', exact: true });
     await expect(save).toBeInViewport();
     await save.tap();
     await expect(page.getByRole('button', { name: 'Saved', exact: true })).toBeDisabled();
@@ -314,7 +314,7 @@ for (const [width, height] of [[390, 664], [734, 343]] as const) {
       expect(Math.round(box.y + box.height)).toBe(height);
       expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
       // Everything in it can be reached by scrolling inside the sheet, never the page.
-      const status = sheet.getByRole('combobox', { name: 'Publishing status' });
+      const status = sheet.getByRole('combobox', { name: 'Visibility' });
       await status.scrollIntoViewIfNeeded();
       await expect(status).toBeInViewport();
       await expect(sheet.getByText('Live site', { exact: true })).toBeAttached();

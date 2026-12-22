@@ -6,6 +6,7 @@ import { useEffect, useId, useState } from 'react';
 import { slugError, type PageAddressSource } from '../lib/page-address';
 import { confirmInPage, type ConfirmationText } from '../lib/confirm-dialog';
 import { announceSaved, announceSavedOnNextPage } from './saved-notice';
+import { seenByVisitors, type Visibility } from '../lib/visibility';
 
 export interface PageActionTarget {
   id: string;
@@ -23,7 +24,11 @@ export interface PageActionTarget {
   date_published?: string | null;
   /** An HTML page (kept from an import) cannot be duplicated: new pages are built with blocks. */
   content_mode?: string;
+  /** What visitors see of it now, when that is known. */
+  visibility?: SeenPage | null;
 }
+/** The part of a page's visibility that these actions speak about. */
+export type SeenPage = Pick<Visibility, 'state' | 'live_on_save' | 'earlier_version_visible' | 'record'>;
 
 const api = (siteId: string, pageId: string, tail = '') => `/api/sites/${encodeURIComponent(siteId)}/pages/${encodeURIComponent(pageId)}${tail}`;
 const visible = (status: string) => status === 'published' || status === 'unlisted';
@@ -34,18 +39,21 @@ async function errorOf(response: Response, fallback: string): Promise<string> {
 }
 
 /** What deleting a page does, for the confirmation. */
-export function deleteConfirmation(page: Pick<PageActionTarget, 'title' | 'status' | 'address'>): ConfirmationText {
+export function deleteConfirmation(page: Pick<PageActionTarget, 'title' | 'status' | 'address' | 'visibility'>): ConfirmationText {
   const name = page.title || 'this page';
-  const live = visible(page.status);
+  // A draft can still be on the site: visitors see it until the site is published.
+  const live = visible(page.status) || Boolean(page.visibility && seenByVisitors(page.visibility));
   return {
     title: `Delete “${name}”?`,
     body: [
-      'The page, its unsaved changes and its revision history are removed from Typeroll. This cannot be undone.',
+      `${page.visibility?.record.has_own_page === false ? 'The record' : 'The page'}, its unsaved changes and its revision history are removed from Typeroll. This cannot be undone.`,
       live
-        ? `The live website keeps showing it until the next publication. After that, ${page.address ?? 'its address'} shows “Page not found” and links to it from menus and other pages stop working. To send visitors to another page instead, add a redirect under Redirects.`
-        : 'It is not published, so visitors of the live website are not affected.',
+        ? page.visibility?.live_on_save ? 'Lists that update at once stop showing it within about a minute. Other lists and search on the site stop when the site is published.'
+          : page.visibility?.record.has_own_page === false ? 'Lists on the website show it until the site is published.'
+            : `Visitors see it until the site is published. After that, ${page.address ?? 'its address'} shows “Page not found” and links to it from menus and other pages stop working. To send visitors to another page instead, add a redirect under Redirects.`
+        : 'Visitors do not see it, so the live website is not affected.',
     ],
-    confirmLabel: 'Delete page',
+    confirmLabel: page.visibility?.record.has_own_page === false ? 'Delete' : 'Delete page',
     live,
     danger: true,
   };
@@ -56,7 +64,8 @@ export async function deletePage(siteId: string, page: PageActionTarget, listUrl
   if (!(await confirmInPage(deleteConfirmation(page)))) return null;
   const response = await fetch(api(siteId, page.id), { method: 'DELETE' });
   if (!response.ok) return errorOf(response, 'Could not delete the page.');
-  announceSavedOnNextPage({ action: 'deleted', status: page.status });
+  const { visibility } = await response.json().catch(() => ({})) as { visibility?: Visibility };
+  announceSavedOnNextPage({ action: 'deleted', status: page.status, page_id: page.id, visibility });
   // Replaces this page: Back does not open the settings of a page that is gone.
   window.location.replace(listUrl);
   return '';
@@ -97,7 +106,7 @@ export function PageAddressForm({ siteId, page, disabled = false, onSaved }: { s
       {unchanged ? <>Address: <code>{page.address}</code></> : <>New address: <code>{next}</code></>}
       {!byPath && <> · Lowercase letters, digits and hyphens.</>}
     </p>
-    <p className="muted text-sm">When you change it, Typeroll adds a permanent redirect (301) from <code>{page.address}</code> to the new address, so links and search results keep working. The live website changes at the next publication.</p>
+    <p className="muted text-sm">When you change it, Typeroll adds a permanent redirect (301) from <code>{page.address}</code> to the new address, so links and search results keep working. Visitors see the new address when the site is published.</p>
     {disabled && <p className="muted text-sm">Save or discard your changes before changing the address.</p>}
     <button type="submit" className="btn btn--sm" disabled={disabled || busy || unchanged || !!local}>{busy ? 'Saving…' : 'Change address'}</button>
   </form>;
@@ -106,7 +115,7 @@ export function PageAddressForm({ siteId, page, disabled = false, onSaved }: { s
 /** The date part of a stored date, as the site shows it (UTC). */
 const dateOnly = (value: string | null | undefined) => (value ?? '').slice(0, 10);
 
-export function PublicationDateForm({ siteId, page, onSaved }: { siteId: string; page: PageActionTarget; onSaved: (value: string | null) => void }) {
+export function PublicationDateForm({ siteId, page, onSaved }: { siteId: string; page: PageActionTarget; onSaved: (value: string | null, visibility?: Visibility) => void }) {
   const id = useId();
   const [value, setValue] = useState(dateOnly(page.date_published));
   const [error, setError] = useState('');
@@ -119,8 +128,9 @@ export function PublicationDateForm({ siteId, page, onSaved }: { siteId: string;
       const date_published = !next ? null : next === stored ? page.date_published : `${next}T00:00:00.000Z`;
       const response = await fetch(api(siteId, page.id), { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ date_published }) });
       if (!response.ok) { setError(await errorOf(response, 'Could not save the publication date.')); return; }
+      const { visibility } = await response.json().catch(() => ({})) as { visibility?: Visibility };
       setValue(next);
-      onSaved(date_published ?? null);
+      onSaved(date_published ?? null, visibility);
     } finally { setBusy(false); }
   }
   return <form className="page-actions__form" onSubmit={event => { event.preventDefault(); void save(value); }}>
@@ -128,7 +138,7 @@ export function PublicationDateForm({ siteId, page, onSaved }: { siteId: string;
     <input id={`${id}-date`} type="date" value={value} disabled={busy} aria-describedby={`${id}-date-help`} aria-invalid={error ? 'true' : undefined}
       onChange={event => { setValue((event.target as HTMLInputElement).value); setError(''); }} />
     {error && <p className="page-actions__error" role="alert">{error}</p>}
-    <p id={`${id}-date-help`} className="muted text-sm">Shown by date blocks and used by lists sorted by publication date. Set automatically the first time the page is published. The live website changes at the next publication.</p>
+    <p id={`${id}-date-help`} className="muted text-sm">Shown by date blocks and used by lists sorted by publication date. Set automatically the first time it becomes visible. {page.visibility?.live_on_save ? 'If it is visible, lists that update at once follow within about a minute; the rest of the website when the site is published.' : 'Visitors see the change when the site is published.'}</p>
     <div className="page-actions__row">
       <button type="submit" className="btn btn--sm" disabled={busy || value === stored}>{busy ? 'Saving…' : 'Save date'}</button>
       {stored && <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={() => void save('')}>Remove date</button>}
@@ -166,7 +176,7 @@ export async function duplicatePageAndOpen(siteId: string, pageId: string, befor
 }
 
 /** The settings themselves: address, publication date, duplicate and delete. */
-function PageSettingsBody({ siteId, page, hasUnsaved, locked = false, listUrl, beforeLeave, onChanged }: { siteId: string; page: PageActionTarget; hasUnsaved?: boolean; locked?: boolean; listUrl?: string; beforeLeave?: () => Promise<unknown>; onChanged: (message: string, change: Partial<PageActionTarget>) => void }) {
+function PageSettingsBody({ siteId, page, hasUnsaved, locked = false, listUrl, beforeLeave, onChanged }: { siteId: string; page: PageActionTarget; hasUnsaved?: boolean; locked?: boolean; listUrl?: string; beforeLeave?: () => Promise<unknown>; onChanged: (message: string, change: Partial<PageActionTarget>, saved?: Visibility) => void }) {
   const [error, setError] = useState('');
   const [copying, setCopying] = useState(false);
   const canCopy = page.source !== 'fields' && page.content_mode !== 'html';
@@ -174,7 +184,7 @@ function PageSettingsBody({ siteId, page, hasUnsaved, locked = false, listUrl, b
     {locked ? <p className="muted text-sm">This site’s structure is locked: its pages keep their addresses, and pages cannot be duplicated or deleted. You can set the publication date.</p> : <PageAddressForm siteId={siteId} page={page} disabled={hasUnsaved} onSaved={(address, redirects, value) => onChanged(
       redirects.length ? `The address is now ${address}. A redirect from ${redirects.map(rule => rule.from_path).join(', ')} was added.` : `The address is now ${address}.`,
       { address, ...(page.source === 'path' ? { path: value } : { slug: value }) })} />}
-    <PublicationDateForm siteId={siteId} page={page} onSaved={value => onChanged(value ? 'Publication date saved.' : 'Publication date removed.', { date_published: value })} />
+    <PublicationDateForm siteId={siteId} page={page} onSaved={(value, visibility) => onChanged(value ? 'Publication date saved.' : 'Publication date removed.', { date_published: value, ...(visibility ? { visibility } : {}) }, visibility)} />
     {!locked && <div className="page-actions__footer">
       {canCopy && <button type="button" className="btn btn--secondary btn--sm" disabled={copying} onClick={async () => {
         setError(''); setCopying(true);
@@ -194,10 +204,10 @@ export function PageSettingsForms({ siteId, page: initial, locked = false, listU
   return <div className="card form-page">
     <style dangerouslySetInnerHTML={{ __html: CSS }} />
     <p className="page-actions__status" role="status" data-empty={message ? undefined : ''}>{message}</p>
-    <PageSettingsBody siteId={siteId} page={page} locked={locked} listUrl={listUrl} onChanged={(text, change) => {
+    <PageSettingsBody siteId={siteId} page={page} locked={locked} listUrl={listUrl} onChanged={(text, change, saved) => {
       setMessage(text);
       setPage(current => ({ ...current, ...change }));
-      announceSaved({ status: page.status });
+      announceSaved({ status: page.status, page_id: page.id, visibility: saved });
     }} />
   </div>;
 }
@@ -235,7 +245,7 @@ export default function PageListActions({ siteId, pages }: { siteId: string; pag
  * Address, publication date, duplicate and delete for a page editor's
  * settings panel. Reads the page's address on mount.
  */
-export function PageSettingsActions({ siteId, page, hasUnsaved = false, locked = false, beforeLeave }: { siteId: string; page: { id: string; title: string; status: string; date_published?: string | null; content_mode?: string }; hasUnsaved?: boolean; locked?: boolean; beforeLeave?: () => Promise<unknown> }) {
+export function PageSettingsActions({ siteId, page, hasUnsaved = false, locked = false, beforeLeave }: { siteId: string; page: { id: string; title: string; status: string; date_published?: string | null; content_mode?: string; visibility?: SeenPage | null }; hasUnsaved?: boolean; locked?: boolean; beforeLeave?: () => Promise<unknown> }) {
   const [target, setTarget] = useState<PageActionTarget | null>(null);
   const [message, setMessage] = useState('');
   useEffect(() => {
@@ -249,10 +259,11 @@ export function PageSettingsActions({ siteId, page, hasUnsaved = false, locked =
     return () => controller.abort();
   }, [siteId, page.id, page.title, page.status, page.date_published, page.content_mode]);
   if (!target) return null;
+  const shown: PageActionTarget = { ...target, visibility: page.visibility };
   return <section className="page-settings-actions" aria-label="Address and page actions">
     <style dangerouslySetInnerHTML={{ __html: CSS }} />
     {message && <p role="status">{message}</p>}
-    <PageSettingsBody siteId={siteId} page={target} hasUnsaved={hasUnsaved} locked={locked} beforeLeave={beforeLeave} onChanged={text => {
+    <PageSettingsBody siteId={siteId} page={shown} hasUnsaved={hasUnsaved} locked={locked} beforeLeave={beforeLeave} onChanged={text => {
       setMessage(text);
       // The editor holds the old slug: reload so its next save keeps the new one.
       announceSavedOnNextPage({ settings: true });

@@ -9,6 +9,8 @@ import { loadSiteContext } from '../../../../../lib/access';
 import { getStore } from '../../../../../lib/datastore';
 import { pagePreviewUrl, pageLiveUrl } from '../../../../../lib/site-urls';
 import { readWorkingCopy } from '../../../../../lib/working-copy';
+import { readPageVisibility } from '../../../../../lib/page-visibility';
+import { fallBack } from '../../../../../lib/runtime/error-log';
 import { pageAddress } from '../../../../../lib/page-fields';
 import { paths, resolveRenderVersion, structureLocked } from '@typeroll/shared';
 import type { Page, SiteVersion } from '@typeroll/shared';
@@ -51,10 +53,13 @@ const previewUrl = pagePreviewUrl(siteId, addressed);
 const recordOnly = isRecordOnly(page, contentType);
 
 // The editor's status indicator compares each page's date_updated to the
-// version's last_deployed_at to surface "pending deploy" state.
+// version's last_deployed_at where it has no answer of its own (visibility).
 const versionDoc = await store.getDoc<SiteVersion>(paths.version(orgId, siteId, versionId));
 // Compare edits with the build snapshot, not its later completion time.
 const lastDeployedAt = versionDoc?.last_deployed_content_at ?? versionDoc?.last_deployed_at ?? null;
+
+// What visitors see now. The editor asks again after a save.
+const visibility = await readPageVisibility({ orgId, siteId, versionId }, pageId).catch(fallBack('pages/[pageId]/readPageVisibility', null));
 
 // Only expose saved content known to be included in the last live deploy.
 const liveUrl = pageLiveUrl(site, versionDoc ?? null, addressed);
@@ -84,9 +89,9 @@ const readOnlyNotice = permission !== 'read' ? null : ctx.content_types?.length
 ---
 <AppLayout title={`${page.title} — ${site.name}`} siteId={siteId} bare>
   {page.content_mode === 'blocks' || recordOnly ? (
-    <BlockPageEditor responsiveBreakpoints={editorSettings?.responsive_breakpoints} siteStyles={editorSettings?.styles ?? []} renderVersion={resolveRenderVersion(editorSettings?.render_version)} siteFonts={editorSettings?.fonts} siteColors={editorSettings?.colors} globalBlocks={globalBlocks} blockTemplates={blockTemplates} canManageBlockTypes={permission !== 'read' && !locked} structureLocked={locked} address={address} canWrite={permission !== 'read'} permission={permission} client:load siteId={siteId} page={page} contentType={contentType ?? undefined} workingCopy={workingCopy} previewUrl={previewUrl} previewOrigin={previewOrigin} liveUrl={liveUrl} lastDeployedAt={lastDeployedAt} />
+    <BlockPageEditor responsiveBreakpoints={editorSettings?.responsive_breakpoints} siteStyles={editorSettings?.styles ?? []} renderVersion={resolveRenderVersion(editorSettings?.render_version)} siteFonts={editorSettings?.fonts} siteColors={editorSettings?.colors} globalBlocks={globalBlocks} blockTemplates={blockTemplates} canManageBlockTypes={permission !== 'read' && !locked} structureLocked={locked} address={address} canWrite={permission !== 'read'} permission={permission} client:load siteId={siteId} page={page} contentType={contentType ?? undefined} workingCopy={workingCopy} previewUrl={previewUrl} previewOrigin={previewOrigin} liveUrl={liveUrl} visibility={visibility} lastDeployedAt={lastDeployedAt} />
   ) : (
-    <HtmlPageEditor client:load structureLocked={locked} canWrite={permission !== 'read'} permission={permission} siteId={siteId} aiChatEnabled={aiChatEnabled} ownPageOptional={Boolean(contentType && contentType.id !== 'page' && contentType.route_template)} contentTypeHasExcerpt={contentType?.fields.some(field => field.name === 'excerpt') ?? false} page={page} workingCopy={workingCopy} previewUrl={previewUrl} previewOrigin={previewOrigin} liveUrl={liveUrl} lastDeployedAt={lastDeployedAt} />
+    <HtmlPageEditor client:load structureLocked={locked} canWrite={permission !== 'read'} permission={permission} siteId={siteId} aiChatEnabled={aiChatEnabled} ownPageOptional={Boolean(contentType && contentType.id !== 'page' && contentType.route_template)} contentTypeHasExcerpt={contentType?.fields.some(field => field.name === 'excerpt') ?? false} page={page} workingCopy={workingCopy} previewUrl={previewUrl} previewOrigin={previewOrigin} liveUrl={liveUrl} visibility={visibility} lastDeployedAt={lastDeployedAt} />
   )}
   {readOnlyNotice && (
     <div class="slug-adjusted-notice" role="status" id="read-only-notice" data-read-only-page>

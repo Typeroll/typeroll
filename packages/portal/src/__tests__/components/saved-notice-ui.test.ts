@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 // The notice after a save: publish now or go on editing. Every API call is a mocked fetch.
+import { publicationVisibility, visibleTime } from '../../lib/visibility';
+import { VISIBILITY_EVENT } from '../../components/useVisibility';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -45,7 +47,6 @@ beforeEach(() => {
     if (url.endsWith('/publishing') || url.endsWith('/publishing?content=unchecked')) return reply(200, { ready, mode: 'hosted', required: ready ? [] : [{ code: 'x', message: 'Connect a host', settings_url: '/setup' }] });
     if (url.endsWith('/deploy')) { deploys.push(JSON.parse(String(init!.body))); return deployAnswer(); }
     if (url.includes('/deploys/')) return reply(200, jobs.length > 1 ? jobs.shift() : jobs[0]);
-    if (url.endsWith('/live-lists')) return reply(200, { types: ['event'] });
     throw new Error(`unexpected ${url}`);
   }));
 });
@@ -62,7 +63,7 @@ it('publishes from the notice and tells the editors', async () => {
   const published = vi.fn();
   window.addEventListener(PUBLISHED_EVENT, published);
   await mount(); await save({ status: 'published' });
-  expect(container.textContent).toContain('Visitors see it after the next publication.');
+  expect(container.textContent).toContain('Visitors see it when the site is published.');
   await click('Publish now');
   expect(deploys).toEqual([{ environment: 'production' }]);
   expect(container.textContent).toContain('You can keep working.');
@@ -144,7 +145,7 @@ it('shows why a publication failed and can try again', async () => {
   jobs = [{ status: 'failed', error: 'No space left' }];
   await mount(); await save(); await click('Publish now');
   expect(container.querySelector('[role="alert"]')!.textContent).toBe('No space left');
-  expect(container.textContent).toContain('saved but not published');
+  expect(container.textContent).toContain('The changes are saved, but the site was not published.');
   expect(button('Try again')).toBeDefined();
   expect(button('Close')).toBeDefined();
   deployAnswer = () => reply(500, { error: 'Not now' });
@@ -178,12 +179,18 @@ it('does not offer to publish without the right or the setup', async () => {
   expect(container.querySelector('a')!.getAttribute('href')).toBe('/setup');
 });
 
-it('reads the live lists only for a record without its own page', async () => {
-  await mount(); await save({ status: 'published', record: { content_type: 'event', own_page: true } });
-  expect(vi.mocked(fetch).mock.calls.some(call => String(call[0]).endsWith('/live-lists'))).toBe(false);
-  await save({ status: 'published', record: { content_type: 'event', own_page: false } });
-  await flush();
-  expect(container.textContent).toContain('within about a minute');
+it('follows a save until it is known that visitors see it', async () => {
+  const at = new Date().toISOString(), visible = publicationVisibility({ status: 'published', publishedAt: at });
+  await mount(); await save({ status: 'published', page_id: 'match', visibility: { ...visible, state: 'updating', visible_since: null, settled: false } });
+  expect(container.textContent).toContain('It is being shown on the live site now');
+  expect(container.textContent).not.toContain('Visible on the site');
+  const outcome = (page_id: string) => act(async () => { window.dispatchEvent(new CustomEvent(VISIBILITY_EVENT, { detail: { page_id, visibility: visible } })); });
+  await outcome('another');
+  expect(container.textContent).toContain('It is being shown on the live site now');
+  await outcome('match');
+  expect(container.textContent).toContain(`Visible on the site since ${visibleTime(at)}.`);
+  expect(button('Publish now')).toBeUndefined();
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 it('tells about a deletion on the page that opens next, once', async () => {
@@ -236,7 +243,7 @@ it('stays while a publication runs and after it fails', async () => {
   jobs = [{ status: 'failed', error: 'No space left' }];
   await next();
   await act(async () => { await vi.advanceTimersByTimeAsync(SAVED_NOTICE_VISIBLE_MS * 2); });
-  expect(container.textContent).toContain('saved but not published');
+  expect(container.textContent).toContain('The changes are saved, but the site was not published.');
 });
 
 // UX audit F019: "Publish now" looked disabled for a second or two while the setup was checked.

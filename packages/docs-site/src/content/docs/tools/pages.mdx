@@ -7,9 +7,11 @@ import { Aside } from "@astrojs/starlight/components";
 
 <Aside type="note" title="Content edits are drafts until you save">
   `update_page`, `replace_page` and every block edit land in a working copy, not
-  on the page itself. Say "save it" when you're happy, then deploy. See [Drafts
-  & Saving](../drafts-and-saving/). Page **status** is the exception —
-  publishing or unpublishing applies immediately.
+  on the page itself. Say "save it" when you're happy, then publish the site.
+  See [Drafts & Saving](../drafts-and-saving/). Page **status** is the
+  exception: showing or hiding applies to the saved page immediately. Every
+  write answers with `visibility`: what visitors see now, and what waits for a
+  publication.
 </Aside>
 
 Core 0.2.0 uses one Page model for all content. See [Content types](../content-types/) and the [upgrade guide](../../guides/unified-pages-upgrade/) for existing installations.
@@ -582,6 +584,73 @@ Blocks are read for at most 300 pages, ordinary pages first. On a larger site
 places and 50 references are listed; the totals count all. A record that has its
 own page answers `409` with `record_has_own_page` and its address.
 
+## `read_page_visibility`
+
+What visitors see of a page or record now, and what waits for a publication:
+`GET /pages/{pageId}/visibility`. The answer is the `visibility` object that every
+write to a page, `read_page` and `batch_read_pages` also give. Its states and
+fields are described in
+[What visitors see now](../drafts-and-saving/#what-visitors-see-now).
+
+```json
+{
+  "page_id": "matches-home-game",
+  "visibility": {
+    "state": "visible",
+    "visible_since": "2026-12-22T13:32:05.120Z",
+    "shown_in": [
+      {
+        "kind": "page",
+        "id": "fixtures",
+        "title": "Fixtures",
+        "address": "/fixtures"
+      }
+    ],
+    "waits_for_publication": [
+      {
+        "kind": "page",
+        "id": "archive",
+        "title": "Archive",
+        "address": "/archive"
+      },
+      {
+        "kind": "search",
+        "id": "search",
+        "title": "Search on the site and search engines",
+        "address": null
+      }
+    ],
+    "earlier_version_visible": true,
+    "live_on_save": true,
+    "unsaved_changes": false,
+    "settled": true,
+    "problem": null,
+    "scheduled": null,
+    "record": {
+      "status": "published",
+      "has_own_page": false,
+      "deleted": false
+    },
+    "site": {
+      "published_at": "2026-12-20T08:00:00.000Z",
+      "publishing_now": false,
+      "version": null
+    },
+    "message": "Visible on the site since 2026-12-22T13:32:05.120Z in Fixtures. Archive keeps the earlier version until the site is published. Search on the site and search engines follow when the site is published."
+  }
+}
+```
+
+Ask again after a write that answered `settled: false`. `shown_in` names the lists
+of the published design, so a list you added since then is not in it.
+`bulk_replace_text` with `save: true` and `merge_branch` write many pages at once:
+their `visibility` counts the pages per state and lists at most 50 of them.
+
+## `retry_page_visibility`
+
+`POST /pages/{pageId}/visibility` writes again what did not reach the live site,
+and answers with the same object. It changes no content and publishes nothing.
+
 ## `batch_read_pages`
 
 Reads multiple pages by ID in one call. Returns `{ pages_by_id: { id: page }, not_found: [] }`.
@@ -638,11 +707,13 @@ these limits.
 
 ## `delete_page`
 
-Permanently deletes a page. This also removes it from the next deploy.
+Permanently deletes a page. Its page leaves the site when the site is published. A
+record in a list that updates without publishing leaves that list within about a
+minute. `visibility` in the answer says which, and where visitors still see it.
 
 ## Scheduled publishing
 
-Set `publish_at` on a draft and it goes live on its own — no one has to be at a
+Set `publish_at` on a draft and it becomes visible on its own, with no one at a
 keyboard:
 
 ```

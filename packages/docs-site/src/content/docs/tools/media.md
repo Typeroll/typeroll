@@ -527,9 +527,11 @@ explicitly accepts publishing without them.
 ## `upload_media_inline`
 
 Uploads an image or PDF from base64 bytes: `filename`, `content_type`,
-`data_base64` and an optional `alt_text`. Use it only for files of a few
-kilobytes. Base64 text that passes through a model can be altered without an
-error, which leaves a file that uploads at the right size but renders broken.
+`data_base64` and an optional `alt_text`. It is the last choice, for files of a few
+kilobytes. Base64 text that passes through a model can be altered without anyone
+noticing, also in a very small PNG. Send `expected_sha256` (or `expected_bytes`) of
+the original file: when the data that arrives is not that file, nothing is uploaded.
+Text that is not valid base64 is refused too.
 For anything larger, and always for SVG files, logos and generated images, use
 [direct file uploads](#direct-file-uploads-through-the-api) or
 [`upload_media_from_url`](#upload_media_from_url), then render the result
@@ -553,8 +555,19 @@ verified is not ready to select.
 A picture whose bytes are not image data, such as a text file named
 `photo.jpg`, is refused with HTTP 422 and `media_not_an_image`; a HEIC photo
 uploaded under another picture type (an iPhone photo renamed to `.jpg`) is
-refused with 422 and `media_heic_renamed`. Finalize reads only the first 64
-bytes for this check. Upload the picture again as JPEG, PNG, WebP, AVIF or GIF.
+refused with 422 and `media_heic_renamed`. Upload the picture again as JPEG,
+PNG, WebP, AVIF or GIF.
+
+A PNG, JPEG, GIF or WebP whose file is damaged or cut off is refused with 422 and
+`media_damaged`, through every upload path: the portal, the API, inline and URL
+uploads, batches, upload links and WordPress imports. One such picture would stop
+every publication of the site. The check follows the format's own structure: the
+chunks of a PNG up to its end with their checksums, the end marker of a JPEG, the
+blocks of a GIF and the length a WebP states. Data after the end, which cameras and
+editors add, is fine. AVIF, HEIC, TIFF, BMP and ICO files are not checked for this.
+`picture_check` in the answer says how much was looked at: `whole_file`,
+`first_and_last_bytes` for a picture above 256 KB that the transfer Worker hashed
+(then `not_checked` says what was left out), or `format`.
 
 Finalize verifies the file through the organization's media transfer Worker in
 its Cloudflare account. From Core 0.3.122, when that Worker was deleted in

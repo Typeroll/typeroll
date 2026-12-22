@@ -73,8 +73,8 @@ for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
       await page.getByRole('button', { name: 'Close', exact: true }).click();
       // Save sits in the top bar; a phone in portrait keeps it first under More actions.
       if (width < 600) await more.click();
-      await page.getByRole('button', { name: 'Save changes', exact: true }).click();
-      await expect(page.locator('.block-editor__status')).toContainText('Saved · draft');
+      await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+      await expect(page.locator('.block-editor__status')).toContainText('Draft. Visitors do not see it');
       if (width >= 600) await expect(page.getByRole('button', { name: 'Saved', exact: true })).toBeDisabled();
       await page.getByRole('button', { name: 'Publish', exact: true }).click();
       await expect(page.getByText('All changes saved', { exact: true })).toBeVisible();
@@ -84,7 +84,7 @@ for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
       const preview = page.frameLocator('iframe[title="Preview"]');
       await expect(preview.getByRole('heading', { name: 'Edited on mobile', level: 2, exact: true })).toBeVisible();
       await expect(preview.getByText('Added with touch', { exact: true })).toBeVisible();
-      await expect(page.locator('.block-editor__status')).toContainText('Saved · draft');
+      await expect(page.locator('.block-editor__status')).toContainText('Draft. Visitors do not see it');
       await page.screenshot({ path: testInfo.outputPath(`mobile-preview-${width}.png`) });
       // A larger screen restores simultaneous panels without losing editor state.
       await page.setViewportSize({ width: 1440, height: 900 });
@@ -93,7 +93,7 @@ for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
       await expect(page.locator('.block-editor__preview')).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath(`desktop-restored-${width}.png`) });
       await reloadReady(page);
-      await expect(page.locator('.block-editor__status')).toContainText('Saved · draft');
+      await expect(page.locator('.block-editor__status')).toContainText('Draft. Visitors do not see it');
       await expect(page.getByLabel('Page title', { exact: true })).toHaveValue('Mobile draft title');
       await expect(page.frameLocator('iframe[title="Preview"]').getByRole('heading', { name: 'Edited on mobile', level: 2, exact: true })).toBeVisible();
     } finally { await e2eStore.deleteTree(pageDoc); }

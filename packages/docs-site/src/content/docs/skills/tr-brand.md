@@ -228,7 +228,7 @@ size and format from one image: the ICO favicon, the 192 and 512 pixel app
 icons and the 180 pixel home screen icon (opaque, on the site background).
 
 1. **Brand assets exist** (symbol, favicon, app icon): upload one square
-   image via `upload_media_inline` (SVG, or a PNG of at least 512 pixels) and
+   image with `create_upload_url` (SVG, or a PNG of at least 512 pixels) and
    set `update_site_settings { "favicon": "<url>" }`. Set `icon_192` or
    `apple_touch_icon` only to use a different image for those surfaces.
 2. **No icon assets:** derive a proposal instead of skipping — crop the

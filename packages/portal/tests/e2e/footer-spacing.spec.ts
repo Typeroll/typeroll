@@ -31,7 +31,7 @@ test('shared footer spacing persists and the editor explains a zero-space ending
     const edge = page.getByLabel('Meet the footer edge to edge');
     await edge.check(); await edge.uncheck();
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.locator('.pmenu__panel').getByRole('button', { name: /^Save/ }).click();
     await expect(page.locator('[data-layout-warnings]')).toContainText('Saved. Check this:');
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
     await page.setViewportSize({ width: 375, height: 844 });
@@ -40,7 +40,7 @@ test('shared footer spacing persists and the editor explains a zero-space ending
     await page.setViewportSize({ width: 1280, height: 900 });
     await edge.check();
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.locator('.pmenu__panel').getByRole('button', { name: /^Save/ }).click();
     await expect(page.locator('[data-layout-warnings]')).toHaveCount(0);
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
     expect((await e2eStore.read(pageDoc)).footer_spacing).toBe('none');

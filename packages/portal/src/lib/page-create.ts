@@ -1,9 +1,8 @@
-import { ignoreError } from './runtime/error-log';
 import { CONTENT_LIMIT_CODE, contentLimitMessage, contentTypeAllowed } from './content-limit';
 import { pageFooterSpacingWarnings } from './footer-spacing-warnings';
 import type { FooterSpacingWarning } from '@typeroll/shared';
 import { customCssWriteError } from './custom-css-write';
-import { paths, slugify, escapeHtml, pageAuthorityFields, ensureBlockIds, oneQuoteFormat, contentPagePath, DEFAULT_CONTENT_TYPE, MAIN_VERSION_ID, type ContentType, type Page, type PageRecord } from '@typeroll/shared';
+import { paths, slugify, escapeHtml, pageAuthorityFields, ensureBlockIds, oneQuoteFormat, contentPagePath, DEFAULT_CONTENT_TYPE, type ContentType, type Page, type PageRecord } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { vstore } from './version-store';
 import { pageContentType, routePageExcerpt, validatePageFields, validatePagePresentation } from './page-fields';
@@ -17,7 +16,7 @@ import { sanitizeBody } from './sanitize';
 import { buildMediaLookup, transformBodyForSeo } from './seo-transform';
 import { isLivePageStatus, retireRedirectsShadowingUrl } from './redirect-hygiene';
 import { markSiteDirty } from './auto-deploy';
-import { liveListRecordsChanged } from './live-lists';
+import { recordsChanged } from './live-destinations';
 import { repeatedPageWarning, type RepeatedPageWarning } from './missing-template';
 import { mediaSummaries } from './media/media-list';
 import { mediaReferenceIssue } from './media/write-readiness';
@@ -246,6 +245,6 @@ export async function createPage(ctx: WcCtx, input: Partial<Page> & { body_html?
   if (!created) throw new WorkingCopyError('A page with this address was just created. Reload and try again.', 409);
   const retired = url && isLivePageStatus(page.status) ? await retireRedirectsShadowingUrl(ctx.orgId, ctx.siteId, ctx.versionId, url) : [];
   await markSiteDirty(ctx.orgId, ctx.siteId, ctx.versionId);
-  if (ctx.versionId === MAIN_VERSION_ID && type.id !== 'page') await liveListRecordsChanged(ctx.orgId, ctx.siteId, [type.id]).catch(ignoreError('page-create/createPage/liveListRecordsChanged'));
+  await recordsChanged(ctx.orgId, ctx.siteId, ctx.versionId, [type.id]);
   return { page, ...(layout_warnings.length ? { layout_warnings } : {}), retired_redirects: retired.map(redirect => ({ from_path: redirect.from_path, to_path: redirect.to_path })), ...(warnings.length ? { warnings } : {}) };
 }

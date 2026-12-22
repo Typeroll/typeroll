@@ -59,7 +59,7 @@ export function syncConfirmation(action: SyncAction, name: string, diff: Version
   return action === 'promote'
     ? {
       title: `Promote “${name}” to Main?`,
-      body: ['Everything changed or deleted on this branch is applied to Main, and the next publication of Main includes it. The branch stays, so you can keep working on it.'],
+      body: ['Everything changed or deleted on this branch is applied to Main, and the next publication of Main includes it. Records in lists that update at once are visible to visitors right away. The branch stays, so you can keep working on it.'],
       items: diffLines(diff), confirmLabel: `Promote ${changes}`, live: true,
     }
     : {

@@ -66,7 +66,7 @@ export const versionTools: ToolDef[] = [
   {
     name: 'merge_branch',
     description:
-      'Promote a branch\'s overrides + tombstones onto main (diff_version shows exactly what will land). The branch is left in place so you can keep iterating; delete_branch removes it when you\'re done. Admin permission required.',
+      'Promote a branch\'s overrides + tombstones onto main (diff_version shows exactly what will land). The branch is left in place so you can keep iterating; delete_branch removes it when you\'re done. Nothing is published, but merged records in lists that update at once are public right away: `visibility` in the answer counts and names them. Admin permission required.',
     inputSchema: { version_id: z.string() },
     handler: withErrorBoundary(async (args, { client, siteId }) => {
       const res = await client.post(

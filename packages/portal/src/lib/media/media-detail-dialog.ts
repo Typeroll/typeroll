@@ -8,7 +8,7 @@ import {
 } from './media-actions';
 import { describeLibraryFile, sendToLibrary, uploadProblem, verifyLibraryUpload } from './library-upload';
 import { mediaKind, type MediaKind } from './media-search';
-import { mediaReadiness } from './readiness';
+import { mediaReadiness, unreadablePicture } from './readiness';
 import { announceSaved } from '../../components/saved-notice';
 import { thumbnailSource } from './thumbnail-source';
 import { publicMediaUrl } from './presentation';
@@ -89,8 +89,8 @@ export function mediaWarnings(item: Media): string[] {
   const warnings: string[] = [];
   const heic = heicWarning(item);
   if (heic) warnings.push(heic);
-  else if (item.preparation?.state === 'unreadable' && item.preparation.source_sha256 === item.sha256) {
-    warnings.push('This picture could not be read when its web versions were prepared, so the file may be damaged. Open the original in an image app, export it as JPEG or PNG and upload that file.');
+  else if (unreadablePicture(item)) {
+    warnings.push('This picture’s file cannot be read, so the site cannot be published with it. It is probably damaged or incomplete. Open the original in an image app, export it as JPEG or PNG and replace the file here.');
   }
   return warnings;
 }

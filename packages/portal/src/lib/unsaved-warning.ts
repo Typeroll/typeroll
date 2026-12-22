@@ -18,7 +18,7 @@ export interface WorkingCopyUnsavedWarning {
   message: string;
   /** The draft that is unsaved; null when the answer does not name it. */
   target: { kind: string; id: string } | null;
-  /** How to save it. Saving does not publish. */
+  /** How to save it. What visitors then see is in the save's own `visibility`. */
   save_with: ['save: true', 'commit_working_copy'];
 }
 
@@ -31,7 +31,7 @@ export function workingCopyUnsavedWarning(target: { kind: string; id: string } |
     code: WORKING_COPY_UNSAVED,
     message: `This change${fields} is in ${what}: it is not saved, and only the portal editor and draft previews show it. ` +
       `When the editor asked for the change, save it now: repeat the write with save: true, or call ${commit} (block tools have no save flag). ` +
-      'Saving does not publish; tell the editor it is saved but not yet published.',
+      'Then pass on `visibility.message` from its answer: some records are public once saved.',
     target,
     save_with: ['save: true', 'commit_working_copy'],
   };

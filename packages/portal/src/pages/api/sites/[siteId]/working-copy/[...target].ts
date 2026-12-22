@@ -13,6 +13,7 @@
 import { pageContentType } from '../../../../../lib/page-fields';
 import { emptyFieldNotices } from '../../../../../lib/required-fields';
 import type { APIRoute } from 'astro';
+import { visibilityAfterWrite } from '../../../../../lib/page-visibility';
 import { requireSiteAccess, requirePermission, json } from '../../../../../lib/access';
 import { vstore } from '../../../../../lib/version-store';
 import { writtenValidationIssues } from '../../../../../lib/written-validation';
@@ -97,7 +98,7 @@ export const POST: APIRoute = async ({ cookies, params, locals }) => {
     const saved = target.kind === 'page' ? await vstore.page(owner_org_id, site.id, versionId, target.id) : null;
     const written = saved ? writtenValidationIssues(saved, saved) : {};
     const type = saved ? await pageContentType({ orgId: owner_org_id, siteId: site.id, versionId }, saved) : null;
-    return json({ ok: true, ...result, ...written, field_notices: saved && type ? emptyFieldNotices(type, saved) : [] });
+    return json({ ok: true, ...result, ...written, ...(saved ? { visibility: await visibilityAfterWrite({ orgId: owner_org_id, siteId: site.id, versionId }, { page: saved }) } : {}), field_notices: saved && type ? emptyFieldNotices(type, saved) : [] });
   } catch (e) {
     if (e instanceof WorkingCopyError) return json(e.toBody(), e.status);
     throw e;

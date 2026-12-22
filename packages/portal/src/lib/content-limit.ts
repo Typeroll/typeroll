@@ -46,7 +46,7 @@ const SESSION_ROUTES: ContentRoute[] = [
   route('POST', '/pages/create', open),
   route('PUT DELETE', `/pages/${ID}`, page),
   route('POST PATCH PUT DELETE', `/pages/${ID}/blocks`, page),
-  route('POST', `/pages/${ID}/(?:address|blocks/reusable|duplicate|mode|revisions)`, page),
+  route('POST', `/pages/${ID}/(?:address|blocks/reusable|duplicate|mode|revisions|visibility)`, page),
 ];
 
 /** The public API (/api/v1/sites/{siteId}…), which MCP calls. */
@@ -56,7 +56,7 @@ const API_ROUTES: ContentRoute[] = [
   route('POST', '/pages/batch-write', open),
   route('PATCH PUT DELETE', `/pages/${ID}`, page),
   route('POST PATCH PUT DELETE', `/pages/${ID}/blocks`, page),
-  route('POST', `/pages/${ID}/(?:mode|blocks/(?:responsive|duplicate|detach|insert-template)|revisions/[^/]+/restore)`, page),
+  route('POST', `/pages/${ID}/(?:mode|visibility|blocks/(?:responsive|duplicate|detach|insert-template)|revisions/[^/]+/restore)`, page),
   route('POST PATCH PUT DELETE', `/containers/page/${ID}/blocks`, page),
   route('POST', `/containers/page/${ID}/blocks/(?:responsive|duplicate)`, page),
   route('POST', '/media/(?:import|upload-links)', open),

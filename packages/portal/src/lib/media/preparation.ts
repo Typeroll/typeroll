@@ -161,7 +161,7 @@ export async function runPendingMediaPreparation(org?: string): Promise<boolean>
           const entry = item.entries?.find(value => value.id === id);
           if (!entry) throw Object.assign(new Error('preparation round failed'), { round: { error, task: failed } });
           await store.compareAndUpdateDoc<Media>(`${paths.media(item.org, item.site)}/${entry.id}`, value => value.sha256 === entry.sha256,
-            { preparation_pending: false, preparation: { state: 'unreadable', source_sha256: entry.sha256, recipe: item.recipe ?? MEDIA_RECIPE_VERSION } });
+            { preparation_pending: false, unreadable_picture: true, preparation: { state: 'unreadable', source_sha256: entry.sha256, recipe: item.recipe ?? MEDIA_RECIPE_VERSION } });
           const unreadable = [...new Set([entry.id, ...(item.unreadable ?? [])])].slice(0, UNREADABLE_LIMIT);
           console.warn(`[media-preparation] skipped an image that could not be decoded org=${item.org} site=${item.site} media=${entry.id}`);
           await store.compareAndUpdateDoc<Preparation>(path, value => value.lease === lease,

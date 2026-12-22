@@ -6,6 +6,7 @@
 // is refused (html_mode_removed): no page switches to HTML. convert=true is
 // refused: this route never rewrites an HTML body into blocks.
 
+import { visibilityAfterWrite } from '../../../../../../../lib/page-visibility';
 import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../../lib/api-auth';
 import { apiStructureLockRefusal } from '../../../../../../../lib/structure-lock';
@@ -58,5 +59,6 @@ export const POST: APIRoute = async ({ request, params }) => {
     ok: true,
     content_mode: body.to,
     converted: false,
+    visibility: await visibilityAfterWrite(ctx, { page: await vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, pageId) ?? page, before: page }),
   });
 };

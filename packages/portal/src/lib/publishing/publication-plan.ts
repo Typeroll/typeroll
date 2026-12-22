@@ -5,6 +5,8 @@ import { unsavedPublicationTargets } from '../deploy/unsaved';
 import { publicationBuildOutlook } from './build-outlook';
 import { previewPublicationImpact } from './impact-preview';
 import { publicationTargets } from './publication-targets';
+import { unreadableInUse, unreadableMessage } from '../media/unreadable-pictures';
+import { fallBack } from '../runtime/error-log';
 
 /** Reports on a publication job that a time estimate does not read. */
 const JOB_DETAILS = ['seo_report', 'render_report', 'build_report', 'build_impact', 'git_publication', 'warnings', 'link_warnings', 'empty_required_fields', 'link_check'];
@@ -55,18 +57,21 @@ async function typicalDuration(orgId: string, siteId: string, versionId: string)
 export async function publicationPlan(orgId: string, siteId: string, versionId: string,
   { owner = false, comparison }: { owner?: boolean; comparison?: ReturnType<typeof previewPublicationImpact> } = {}) {
   const compared = comparison ?? previewPublicationImpact(orgId, siteId, versionId);
-  const [targets, outlook, unsaved, activity, duration, impact] = await Promise.all([
+  const [targets, outlook, unsaved, activity, duration, impact, unreadable] = await Promise.all([
     publicationTargets(orgId, siteId, versionId),
     // A comparison with a verified publication has read and projected all saved content, so it can be exported.
     publicationBuildOutlook(orgId, siteId, versionId, { contentRead: compared.then(value => value.comparison === 'verified_snapshot', () => false) }),
     unsavedPublicationTargets(orgId, siteId, versionId),
     buildActivity(orgId), typicalDuration(orgId, siteId, versionId),
     compared.then(value => ({ ok: true as const, value }), () => ({ ok: false as const })),
+    unreadableInUse(orgId, siteId, versionId).catch(fallBack('publication-plan/unreadableInUse', [])),
   ]);
   const ownJob = activity.active_jobs.find(job => job.site_id === siteId && job.kind === 'publication');
   const otherBuilds = activity.active_jobs.filter(job => job !== ownJob);
   const blockers = [...outlook.blockers.map(({ code, message }) => ({ code, message }))];
   if (!impact.ok) blockers.push({ code: 'content_comparison_failed', message: 'Saved content could not be compared with the verified publication. Check content and template validity before publishing.' });
+  // The publication refuses these too; here they are named before it is started.
+  if (unreadable.length) blockers.push({ code: 'media_unreadable', message: unreadableMessage(unreadable).replace(/^The site was not published: the/, 'The site cannot be published: the').replace(/ The live site has not changed\.$/, '') });
   const notes = [...outlook.notes];
   if (ownJob) notes.push({ code: 'publication_running', message: `This site is being published now (job ${ownJob.job_id}). Another publication starts when it has finished and includes everything saved until then.` });
   if (otherBuilds.length) notes.push({ code: 'other_builds_running', message: `${otherBuilds.length} other build${otherBuilds.length === 1 ? '' : 's'} in this organization run first.` });
@@ -74,6 +79,7 @@ export async function publicationPlan(orgId: string, siteId: string, versionId: 
 
   const steps: PublicationPlanStep[] = [];
   if (unsaved.length) steps.push({ code: 'unsaved_content', message: `${unsaved.length} page${unsaved.length === 1 ? ' or shared block has' : 's or shared blocks have'} unsaved edits: save or discard them, or publish the saved content only (allow_unsaved: true).` });
+  if (unreadable.length) steps.push({ code: 'replace_unreadable_media', message: 'Replace the pictures in unreadable_media, or choose others where they are used, and save.', tool: 'replace_media' });
   for (const blocker of outlook.blockers) {
     steps.push(blocker.code === 'build_engine_update_required'
       ? { code: blocker.code, message: 'An organization admin updates the build engine and waits for its verification.', tool: 'setup_organization_build_engine' }
@@ -91,6 +97,7 @@ export async function publicationPlan(orgId: string, siteId: string, versionId: 
   return {
     version_id: versionId, verdict, ...targets, blockers, notes, steps,
     unsaved: unsaved.length,
+    ...(unreadable.length ? { unreadable_media: unreadable } : {}),
     builds_ahead: otherBuilds.filter(job => owner || job.site_id === siteId).map(job => ({ job_id: job.job_id, site_id: job.site_id, kind: job.kind, status: job.status })),
     estimate: duration ? { ...duration, longer_because: notes.filter(note => ['build_engine_update_first', 'build_engine_update_running', 'media_preparation_running', 'media_preparation_stopped', 'publication_running', 'other_builds_running', 'render_time_exceeds_run'].includes(note.code)).map(note => note.code) } : null,
     build_engine: outlook.build_engine,

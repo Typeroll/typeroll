@@ -69,7 +69,7 @@ for (const width of [390, 1440]) test(`Page template choices and manual order sa
   const metadata = async () => { if (width < 800) await page.getByRole('navigation', { name: 'Editor panels' }).getByRole('button', { name: 'Details', exact: true }).click(); await openDetailsGroup(page, 'Address, date and template'); };
   const save = async () => {
     await page.locator('.pmenu__trigger').click();
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.locator('.pmenu__panel').getByRole('button', { name: /^Save/ }).click();
   };
   try {
     await page.setViewportSize({ width, height: 1000 });

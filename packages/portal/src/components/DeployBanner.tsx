@@ -4,9 +4,11 @@ import { canRetryUpload, UPLOAD_RETRY_PHASE } from './publicationRetry';
  * Dashboard-level summary of what's not yet on the live site.
  *
  * Three states:
- *  - Never deployed     → amber banner, "Deploy now"
- *  - Pending changes    → amber banner with counts + "Deploy"
- *  - Up to date         → quiet line with the last deploy time + "Redeploy"
+ *  - Never published    → amber banner, "Publish"
+ *  - Waiting changes    → amber banner with counts + "Publish"
+ *  - Up to date         → quiet line with the last publication + "Publish again"
+ * Records that visitors see already, in lists that update at once, are not
+ * counted as waiting but named beside it.
  */
 import { useState } from 'react';
 import { DeployButton } from './EditorStatus';
@@ -18,6 +20,8 @@ interface Props {
   pendingPages: number;
   pendingPartials: number;
   totalPending: number;
+  /** Changed records that visitors see already. */
+  visibleNow?: number;
   lastDeployedAt: string | null;
   distributing?: boolean;
   staticPreview?: boolean;
@@ -41,6 +45,7 @@ export default function DeployBanner({
   pendingPages,
   pendingPartials,
   totalPending,
+  visibleNow = 0,
   lastDeployedAt,
   distributing = false,
   staticPreview = false,
@@ -60,15 +65,16 @@ export default function DeployBanner({
     : active && (job?.phase === UPLOAD_RETRY_PHASE || job?.build_progress?.upload_recovery?.uploading_again) ? 'Publication in progress — uploading the built site again.'
     : active ? (customerQueueNotice(job) ? 'Publication in progress — waiting to start.' : 'Publication in progress — waiting for verification.')
     : distributing ? 'Distributing… The link will appear automatically when ready.' : neverDeployed
-    ? (staticPreview ? 'This version has no static preview. Use Preview site to review its saved content.' : 'This site has never been deployed.')
+    ? (staticPreview ? 'This version has no static preview. Use Preview site to review its saved content.' : 'This site has never been published.')
     : pending
       ? staticPreview ? 'Saved changes are ready to preview.' : buildPendingLabel(pendingPages, pendingPartials)
-      : `${staticPreview ? 'Static preview' : 'Live site'} is up to date · last deployed ${relTime(lastDeployedAt)}.`;
+      : `${staticPreview ? 'Static preview' : 'Live site'} is up to date · last published ${relTime(lastDeployedAt)}.`;
+  const seen = visibleNow > 0 && !staticPreview && !failed && !active && !distributing ? `${visibleNow} changed ${visibleNow === 1 ? 'record is' : 'records are'} already visible in lists that update at once. Publishing updates search and other pages too.` : null;
 
   return (
     <div className={`deploy-banner ${accent ? 'deploy-banner--accent' : 'deploy-banner--quiet'}`}>
       <div className="deploy-banner__pip" aria-hidden />
-      <div className="deploy-banner__text">{headline}</div>
+      <div className="deploy-banner__text">{headline}{seen && <span className="deploy-banner__seen">{seen}</span>}</div>
       <div className="deploy-banner__actions">
         <DeployButton siteId={siteId} staticPreview={staticPreview} pendingDeploy={accent} onProgress={setJob} />
       </div>
@@ -91,6 +97,7 @@ export default function DeployBanner({
         }
         .deploy-banner--accent .deploy-banner__pip { background: #f6c177; }
         .deploy-banner__text { min-width: 0; flex: 1 1 14rem; font-size: 0.95rem; color: var(--color-text); }
+        .deploy-banner__seen { display: block; font-size: 0.875rem; color: var(--color-text-muted); }
         /* The buttons sit beside the headline; status lines and errors (deploy-control__details) take a full-width row below both. */
         .deploy-banner__actions { display: contents; }
         .deploy-banner .deploy-control__details { padding-inline-start: calc(10px + 0.75rem); font-size: 0.9rem; }
@@ -112,5 +119,5 @@ function buildPendingLabel(pages: number, partials: number): string {
   const parts: string[] = [];
   if (pages > 0) parts.push(`${pages} ${pages === 1 ? 'page' : 'pages'}`);
   if (partials > 0) parts.push(`${partials} ${partials === 1 ? 'block' : 'blocks'}`);
-  return `${parts.join(' and ')} edited since the last deploy — visitors don't see the changes yet.`;
+  return `${parts.join(' and ')} edited since the last publication. Visitors do not see the changes yet.`;
 }

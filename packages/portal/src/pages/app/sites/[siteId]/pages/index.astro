@@ -5,6 +5,7 @@ import { listContentPages } from '../../../../../lib/content-pages';
 import DeploymentNotice from '../../../../../components/DeploymentNotice.tsx';
 import PageListActions from '../../../../../components/PageActions.tsx';
 import { pageActionTarget } from '../../../../../lib/page-action-target';
+import { visibilityLabel } from '../../../../../lib/visibility';
 import { withReturn } from '../../../../../lib/site-return-path';
 import AppLayout from '../../../../../layouts/AppLayout.astro';
 import Icon from '../../../../../components/Icon.astro';
@@ -67,13 +68,13 @@ const settingsHref = (pageId: string) => {
     <table class="pages-table">
       <thead>
         <tr style="text-align: left; background: var(--color-bg);">
-          <th style="padding: 0.75rem 1rem;">Title</th>
-          <th style="padding: 0.75rem 1rem;">URL</th>
-          <th style="padding: 0.75rem 1rem;">Content type</th>
-          <th style="padding: 0.75rem 1rem;">Status</th>
-          <th style="padding: 0.75rem 1rem;">Page order</th>
-          <th style="padding: 0.75rem 1rem;">Updated</th>
-          <th style="padding: 0.75rem 1rem;"><span class="page-row__hidden-label">Actions</span></th>
+          <th>Title</th>
+          <th>URL</th>
+          <th>Content type</th>
+          <th>Visibility</th>
+          <th>Page order</th>
+          <th>Updated</th>
+          <th><span class="page-row__hidden-label">Actions</span></th>
         </tr>
       </thead>
       <tbody>
@@ -88,7 +89,7 @@ const settingsHref = (pageId: string) => {
               </a>
             </td>
             <td class="muted" data-label="Content type">{page.content_type_label}</td>
-            <td data-label="Status">{page.status}</td>
+            <td data-label="Visibility">{(() => { const row = visibilityLabel(page.visibility, page.status); return <div class="page-row__visibility" data-visibility={page.visibility?.state ?? 'unknown'} title={page.visibility?.message}><span class="page-row__dot" data-tone={row.tone} aria-hidden="true"></span><span>{row.label}{row.note && <span class="muted text-sm page-row__note">{row.note}</span>}</span></div>; })()}</td>
             <td class="muted" data-label="Page order">{page.sort_order ?? '—'}</td>
             <td class="muted text-sm" data-label="Updated">
               {page.updated_at ? new Date(page.updated_at).toLocaleDateString() : '—'}
@@ -127,12 +128,13 @@ const settingsHref = (pageId: string) => {
       border-collapse: collapse;
     }
     .page-row { border-top: 1px solid var(--color-border); }
-    .page-row > td { padding: 0.75rem 1rem; }
+    .pages-table th, .page-row > td { padding: 0.75rem 1rem; }
     .page-row__actions {
       text-align: right;
       white-space: nowrap;
     }
     .page-row > td.page-row__actions { padding-inline: 0.5rem; }
+    @media (max-width: 1100px) { .pages-table th, .page-row > td { padding-inline: 0.5rem; } }
     /* Long addresses wrap anywhere, so the row actions keep their place. */
     .page-row__url { overflow-wrap: anywhere; }
     .page-row__action {
@@ -145,6 +147,16 @@ const settingsHref = (pageId: string) => {
     button.page-row__action { border: 0; background: transparent; cursor: pointer; font: inherit; }
     .page-row__action-list { display: flex; justify-content: flex-end; gap: 0.15rem; }
     .page-row__inline-form { display: contents; }
+    .page-row__visibility { display: flex; gap: .5rem; align-items: baseline; }
+    .page-row__note { display: block; }
+    .page-row__action { flex: none; }
+    /* The global max-width would let the table count an icon as no width at all and lay it over the date. */
+    .page-row__action :global(svg) { flex: none; min-width: 16px; max-width: none; }
+    .page-row > td[data-label="Updated"] { white-space: nowrap; }
+    .page-row__dot { flex: none; width: .5rem; height: .5rem; border-radius: 50%; background: var(--color-text-muted); }
+    .page-row__dot[data-tone="visible"] { background: var(--color-success); }
+    .page-row__dot[data-tone="waiting"] { background: #d97706; }
+    .page-row__dot[data-tone="problem"] { background: var(--color-danger); }
     .page-row__hidden-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     .page-row__action--danger:hover { color: var(--color-danger); }
     @media (pointer: coarse) { .page-row__action { min-width: 44px; min-height: 44px; align-items: center; justify-content: center; } }

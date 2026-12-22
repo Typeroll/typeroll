@@ -43,7 +43,10 @@ import {
   ArrowLeft, FileText, SlidersHorizontal, Undo2, Redo2, ClipboardCopy, ClipboardPaste, MoreHorizontal, Save, Check,
 } from 'lucide-react';
 import { DocStatus } from './EditorStatus';
-import PublishMenu, { PAGE_STATUS_OPTIONS } from './PublishMenu';
+import PublishMenu, { PAGE_STATUS_OPTIONS, recordStatusOptions } from './PublishMenu';
+import RecordVisibility from './RecordVisibility';
+import { useVisibility } from './useVisibility';
+import { saveLabel, type Visibility } from '../lib/visibility';
 import { pageWorkingCopyDiffers, stableJson } from '../lib/editor-saved-state';
 import TemplatePicker from './TemplatePicker';
 import { PageSettingsActions } from './PageActions';
@@ -93,6 +96,8 @@ interface Props {
   /** Permalink on the deployed site (null when the site has no live base). */
   liveUrl?: string | null;
   lastDeployedAt: string | null;
+  /** What visitors see of the saved page (lib/page-visibility.ts). */
+  visibility?: Visibility | null;
   /** Site editors and admins may create block types ("Turn into block type…"). */
   canManageBlockTypes?: boolean;
   /**
@@ -188,8 +193,9 @@ function stableBlocks(blocks: readonly Block[] | undefined): string {
   return stableJson(blocks ?? []);
 }
 
-function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, contentType, responsiveBreakpoints, siteStyles, renderVersion, siteFonts, siteColors, globalBlocks: initialGlobalBlocks = [], blockTemplates: initialTemplates = [], canManageBlockTypes = false, structureLocked = false, address = null, canWrite = true, permission }: Props) {
+function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, visibility: initialVisibility = null, contentType, responsiveBreakpoints, siteStyles, renderVersion, siteFonts, siteColors, globalBlocks: initialGlobalBlocks = [], blockTemplates: initialTemplates = [], canManageBlockTypes = false, structureLocked = false, address = null, canWrite = true, permission }: Props) {
   const lastDeployedAt = useLastDeployedAt(initialDeployedAt);
+  const { visibility, setVisibility, retry: retryVisibility, retrying } = useVisibility(siteId, page.id, initialVisibility);
   // A record without a page of its own (its content type has no URL pattern,
   // or own_page is off) is only shown in lists: the editor shows its fields,
   // without a canvas, address, template or SEO settings that would do nothing.
@@ -1286,8 +1292,6 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
    *  path (revision snapshot, SEO transform, redirect hygiene — same as
    *  agents use via the v1 API). Status is deliberately excluded — it has
    *  its own action below and never rides along with a content save. */
-  const savedRecord = { content_type: draft.content_type, own_page: draft.own_page !== false && Boolean(contentType?.route_template) };
-
   /** Saves the working copy; `announce: false` leaves the notice to a caller that saves more. Resolves with success. */
   async function saveAll({ announce = true }: { announce?: boolean } = {}): Promise<boolean> {
     if (metaSaveTimer.current) window.clearTimeout(metaSaveTimer.current);
@@ -1306,6 +1310,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         throw new Error(j.error ?? `Save failed (${res.status})`);
       }
       const saved = await res.json();
+      setVisibility(saved.visibility);
       setLayoutWarnings([...(saved.field_notices ?? []), ...(saved.layout_warnings ?? []).map((warning: { message: string }) => warning.message), ...savedLinkWarnings(saved.validation_issues)]);
       // An edit stored while the commit ran may have missed it: keep it unsaved.
       if (wcGeneration.current === generation) setHasWc(false);
@@ -1313,11 +1318,11 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       setDraft((d) => ({ ...d, date_updated: new Date().toISOString() }));
       // Turning "Has its own page" on or off changes what the editor shows: open the saved record again.
       if (isRecordOnly(draftRef.current, contentType) !== recordOnly) {
-        if (announce) announceSavedOnNextPage({ status: draft.status, record: savedRecord });
+        if (announce) announceSavedOnNextPage({ status: draft.status, page_id: page.id, visibility: saved.visibility });
         window.location.reload();
         return true;
       }
-      if (announce) announceSaved({ status: draft.status, record: savedRecord });
+      if (announce) announceSaved({ status: draft.status, page_id: page.id, visibility: saved.visibility });
       setStatus('saved');
       window.setTimeout(() => setStatus('idle'), 1200);
       // The flush above may already have reloaded the canvas, but that render
@@ -1360,6 +1365,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         const j = await res.json().catch(() => ({})) as { error?: string };
         throw new Error(j.error ?? `Scheduling failed (${res.status})`);
       }
+      setVisibility(((await res.json().catch(() => ({}))) as { visibility?: Visibility }).visibility);
       setDraft((d) => ({ ...d, [field]: iso }));
       setStatus('saved');
       window.setTimeout(() => setStatus('idle'), 1200);
@@ -1386,7 +1392,9 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         throw new Error(j.error ?? `Status change failed (${res.status})`);
       }
       setDraft((d) => ({ ...d, status: next as Page['status'], date_updated: new Date().toISOString() }));
-      announceSaved({ status: next, was: draft.status, record: savedRecord });
+      const { visibility: seen } = await res.json().catch(() => ({})) as { visibility?: Visibility };
+      setVisibility(seen);
+      announceSaved({ status: next, was: draft.status, page_id: page.id, visibility: seen });
       setStatus('saved');
       window.setTimeout(() => setStatus('idle'), 1200);
       reloadPreview();
@@ -1411,17 +1419,20 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   const frameW: number | string = numericW ?? '100%';
   const frameH: number | string = numericW ? availH / previewScale : '100%';
   const selectedBlockType = selected ? registry.get(selected.block.type) : undefined;
+  // What the save will do. A record that no list shows, or that gets a page of its own with this save, changes nothing visitors see at once.
+  const saveText = saveLabel({ status: draft.status, live: visibility?.live_on_save === true && visibility.state !== 'not_listed' && isRecordOnly(draft, contentType) });
   // The top bar's Save (and its copy under More actions on a narrow phone).
   const saveButtonProps = {
     disabled: !hasWc || committing,
     'data-unsaved': hasWc ? '' : undefined,
     onClick: () => { void saveAll(); },
-    title: hasWc ? 'Save your changes to the page (⌘S). Going live is in Publish.' : 'All changes are saved',
+    title: hasWc ? `${saveText.full} (⌘S)` : 'All changes are saved',
+    'aria-label': hasWc && !committing ? saveText.full : undefined,
     'aria-keyshortcuts': 'Meta+S Control+S',
   };
   const saveButtonContent = <>
     {hasWc || committing ? <Save size={14} aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
-    <span>{committing ? 'Saving…' : hasWc ? 'Save changes' : 'Saved'}</span>
+    <span className="save-text">{committing ? 'Saving…' : hasWc ? saveText.full : 'Saved'}</span>{!committing && hasWc && <span className="save-text--short">{saveText.short}</span>}
   </>;
 
   /** URL values for the Extension preview. Kept in this tab only, never in block data. */
@@ -1444,6 +1455,10 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
             dirty={hasWc}
             error={error}
             pubStatus={draft.status}
+            compact
+            visibility={visibility}
+            onRetry={canWrite ? () => { void retryVisibility(); } : undefined}
+            retrying={retrying}
             docUpdatedAt={draft.date_updated ?? null}
             lastDeployedAt={lastDeployedAt}
           /></div>
@@ -1455,7 +1470,9 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
             saveInToolbar
             siteId={siteId}
             pubStatus={draft.status}
-            statusOptions={PAGE_STATUS_OPTIONS}
+            statusOptions={recordStatusOptions(visibility?.live_on_save === true)}
+            visibility={visibility}
+            saveText={saveText.full}
             hasUnsaved={hasWc}
             saving={status === 'saving'}
             onSave={saveAll}
@@ -1483,6 +1500,11 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
           beforeLeave={flushPendingDraft}
           canWrite={canWrite}
           structureLocked={structureLocked}
+          visibility={visibility}
+          busy={status === 'saving'}
+          onStatusChange={(next) => { void changeStatus(next); }}
+          onRetry={() => { void retryVisibility(); }}
+          retrying={retrying}
         />
       </div>
     </div>
@@ -1508,6 +1530,9 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
             dirty={hasWc}
             error={error}
             pubStatus={draft.status}
+            visibility={visibility}
+            onRetry={canWrite ? () => { void retryVisibility(); } : undefined}
+            retrying={retrying}
             docUpdatedAt={draft.date_updated ?? null}
             lastDeployedAt={lastDeployedAt}
           /></div>
@@ -1559,13 +1584,15 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
             </div>
           </div>
           <div className="block-editor__desktop-devices"><DeviceToggle responsiveBreakpoints={effectiveWidths} activeBp={activeBp} onChange={setActiveBp} /></div>
-          {/* Save commits the working copy to the page; going live stays in Publish (F011). */}
+          {/* Save commits the working copy to the page, and says what that does; publishing the site stays in Publish (F011). */}
           <button type="button" className="block-editor__save" {...saveButtonProps}>{saveButtonContent}</button>
           <PublishMenu
             saveInToolbar
             siteId={siteId}
             pubStatus={draft.status}
             statusOptions={PAGE_STATUS_OPTIONS}
+            visibility={visibility}
+            saveText={saveText.full}
             hasUnsaved={hasWc}
             saving={status === 'saving'}
             onSave={saveAll}
@@ -2676,7 +2703,7 @@ export function isRecordOnly(page: Pick<Page, 'own_page'>, contentType: Pick<Con
  * and page actions. Status and Save stay in the top bar. The same Page and
  * working copy as the full editor; only the layout is reduced.
  */
-function RecordForm({ siteId, page, draft, contentType, hasUnsaved, onChange, beforeLeave, canWrite = true, structureLocked = false }: {
+function RecordForm({ siteId, page, draft, contentType, hasUnsaved, onChange, beforeLeave, canWrite = true, structureLocked = false, visibility, busy, onStatusChange, onRetry, retrying }: {
   siteId: string;
   page: Page;
   draft: Page;
@@ -2686,6 +2713,11 @@ function RecordForm({ siteId, page, draft, contentType, hasUnsaved, onChange, be
   beforeLeave?: () => Promise<unknown>;
   canWrite?: boolean;
   structureLocked?: boolean;
+  visibility: Visibility | null;
+  busy: boolean;
+  onStatusChange: (status: string) => void;
+  onRetry: () => void;
+  retrying: boolean;
 }) {
   const kind = contentType.label_singular.toLowerCase();
   const imageGuides = useImageGuides(siteId, contentType, draft.template);
@@ -2694,9 +2726,9 @@ function RecordForm({ siteId, page, draft, contentType, hasUnsaved, onChange, be
       <h2 className="block-editor__record-heading">{contentType.label_singular}</h2>
       <p className="block-editor__record-note" role="note">
         This {kind} has no page of its own. It appears in lists on other pages, so it has no preview, address,
-        template or SEO settings. Edit its fields here and save; its status is under <strong>Publish</strong>. The pages are
-        listed under <a href="#record-appearances-heading">Where it is shown</a>.
+        template or SEO settings. The pages are listed under <a href="#record-appearances-heading">Where it is shown</a>.
       </p>
+      <RecordVisibility status={draft.status} visibility={visibility} hasUnsaved={hasUnsaved} busy={busy} canWrite={canWrite} onChange={onStatusChange} onRetry={onRetry} retrying={retrying} />
       <div style={fieldGroup}>
         <label htmlFor="block-page-title" style={fieldLabel}>Title</label>
         <input id="block-page-title" style={textInput} value={draft.title ?? ''} onChange={(e) => onChange('title', e.target.value)} placeholder={contentType.label_singular} />
@@ -2717,7 +2749,7 @@ function RecordForm({ siteId, page, draft, contentType, hasUnsaved, onChange, be
       <p style={{ color: '#a1a1aa', fontSize: '.85rem' }}>Lower numbers come first when a list sorts by page order. Empty values come last.</p>
       <RecordAppearancesPanel siteId={siteId} pageId={page.id} kind={kind} savedAt={draft.date_updated} />
       <div style={{ borderTop: '1px solid #2a2a30', paddingTop: '0.85rem' }}>
-        {!structureLocked && canWrite && <PageSettingsActions siteId={siteId} page={{ ...page, title: draft.title, status: draft.status, date_published: draft.date_published }} hasUnsaved={hasUnsaved} beforeLeave={beforeLeave} />}
+        {!structureLocked && canWrite && <PageSettingsActions siteId={siteId} page={{ ...page, title: draft.title, status: draft.status, date_published: draft.date_published, visibility }} hasUnsaved={hasUnsaved} beforeLeave={beforeLeave} />}
         <p>Content type: <a style={{ color: '#a5b4fc' }} href={`/app/sites/${siteId}/content-types/${contentType.name}`}>{contentType.label_singular}</a></p>
       </div>
     </div>

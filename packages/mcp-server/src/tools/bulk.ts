@@ -18,7 +18,7 @@ export const bulkTools: ToolDef[] = [
   {
     name: 'bulk_replace_text',
     description:
-      'Replace a literal substring or regex across Page bodies, custom Page fields, and partials. ALWAYS run with dry_run=true first and show sample_diffs before the real call. Defaults to scope=pages. BUFFER MODEL: replacements land in unsaved DRAFTS; save=true commits each touched resource through the canonical save path.',
+      'Replace a literal substring or regex across Page bodies, custom Page fields, and partials. ALWAYS run with dry_run=true first and show sample_diffs before the real call. Defaults to scope=pages. BUFFER MODEL: replacements land in unsaved DRAFTS; save=true commits each touched resource through the canonical save path, and `visibility` in the answer then says how many of the saved pages visitors see at once and how many wait for a publication.',
     inputSchema: {
       pattern: z.string().min(1).describe('Literal substring (default) or JS regex source if regex=true.'),
       replacement: z.string(),

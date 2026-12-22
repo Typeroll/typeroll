@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { S3Client, GetObjectCommand, CopyObjectCommand } from '../../lib/net/s3';
 import { paths, type Media } from '@typeroll/shared';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
+import { jpeg, png, PNG_SIGNATURE, pngChunk } from '../helpers/pictures';
 import { getStore } from '../../lib/datastore';
 import { connectionPath, sealCredentials } from '../../lib/publishing/connections';
 import { createMediaUpload, finalizeStoredMedia } from '../../lib/publishing/media-storage';
@@ -18,14 +19,14 @@ import {
 import { sendToLibrary } from '../../lib/media/library-upload';
 
 const bytes = (...values: number[]) => new Uint8Array(values);
+const join = (...parts: ArrayLike<number>[]) => Uint8Array.from(parts.flatMap(part => Array.from(part)));
 const text = (value: string) => new TextEncoder().encode(value);
 const sha = (value: Uint8Array) => createHash('sha256').update(value).digest('hex');
 /** The 13-byte "broken.jpg" of the UX audit: a text file with a picture's name. */
 const BROKEN_JPG = text('not an image\n');
 /** The first 40 bytes of an iPhone HEIC photo (IMG_2043.HEIC). */
 const IPHONE_HEIC = Uint8Array.from(Buffer.from('00000024667479706865696300000000' + '6d6966314d6950726d6961664d694842' + '686569630000' + '0c236d657461', 'hex'));
-const PNG = bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52);
-const JPEG = bytes(0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46);
+const PNG = png(), JPEG = jpeg() as Uint8Array<ArrayBuffer>;
 const AVIF = Uint8Array.from(Buffer.from('0000001c6674797061766966000000006176696' + '66d6966316d696166', 'hex'));
 const MP4 = Uint8Array.from(Buffer.from('000000206674797069736f6d0000020069736f6d69736f32617663316d703431', 'hex'));
 
@@ -78,7 +79,7 @@ describe('imageContentProblem', () => {
     expect(problem?.message).toContain(HEIC_WARNING);
   });
 
-  it('checks a chosen file from its first bytes only', async () => {
+  it('checks a chosen file before it is sent', async () => {
     expect((await fileImageContentProblem(new File([BROKEN_JPG], 'broken.jpg', { type: 'image/jpeg' }), 'image/jpeg'))?.code).toBe('media_not_an_image');
     expect(await fileImageContentProblem(new File([JPEG], 'photo.jpg', { type: 'image/jpeg' }), 'image/jpeg')).toBeNull();
     expect(await fileImageContentProblem(new File([text('%PDF')], 'menu.pdf', { type: 'application/pdf' }), 'application/pdf')).toBeNull();
@@ -122,8 +123,8 @@ describe('finalizing an upload', () => {
       if (command instanceof GetObjectCommand) {
         reads.push(command);
         if (!object) throw Object.assign(new Error('NoSuchKey'), { name: 'NoSuchKey' });
-        const range = /^bytes=0-(\d+)$/.exec(command.input.Range ?? '');
-        const body = range ? object.body.subarray(0, Number(range[1]) + 1) : object.body;
+        const range = /^bytes=(\d+)-(\d+)$/.exec(command.input.Range ?? '');
+        const body = range ? object.body.subarray(Number(range[1]), Number(range[2]) + 1) : object.body;
         return { Body: { transformToByteArray: async () => body }, ContentLength: body.length, ETag: object.etag } as never;
       }
       if (command instanceof CopyObjectCommand) objects.set(command.input.Key, objects.get(command.input.CopySource.split('/').slice(1).join('/'))!);
@@ -146,19 +147,46 @@ describe('finalizing an upload', () => {
     expect(vi.mocked(S3Client.prototype.send).mock.calls.some(([command]) => command instanceof CopyObjectCommand)).toBe(false);
   });
 
-  it('freezes real pictures, HEIC included', async () => {
-    const png = await uploaded('logo.png', 'image/png', PNG);
-    await expect(finalizeStoredMedia('org', 'site', png.mediaId)).resolves.toMatchObject({ sha256: sha(PNG) });
-    const heic = await uploaded('IMG_2043.heic', 'image/heic', IPHONE_HEIC);
-    await expect(finalizeStoredMedia('org', 'site', heic.mediaId)).resolves.toMatchObject({ sha256: sha(IPHONE_HEIC) });
+  it('refuses a damaged picture with 422, what is wrong and what to do', async () => {
+    const wrong = PNG.slice(); wrong[43]! ^= 1;
+    for (const [name, body, reason] of [['wrong.png', wrong, 'does not match the file’s own checksum'], ['cut.png', PNG.subarray(0, 48), 'part of it is missing'], ['cut.jpg', JPEG.subarray(0, -2), 'part of it is missing']] as const) {
+      const upload = await uploaded(name, name.endsWith('.jpg') ? 'image/jpeg' : 'image/png', body);
+      const error = await finalizeStoredMedia('org', 'site', upload.mediaId).catch(problem => problem);
+      expect(error).toMatchObject({ status: 422, code: 'media_damaged' });
+      expect(error.message).toContain(`${name} is damaged`);
+      expect(error.message).toContain(reason);
+      expect(error.message).toContain('export it as PNG or JPEG and upload that file');
+      expect((await getStore().getDoc<Media>(`${paths.media('org', 'site')}/${upload.mediaId}`))?.storage?.state).toBe('uploading');
+    }
   });
 
-  it('reads only the header, pinned to the verified version, when the transfer service hashed the file', async () => {
+  it('freezes real pictures, HEIC included', async () => {
+    const png = await uploaded('logo.png', 'image/png', PNG);
+    await expect(finalizeStoredMedia('org', 'site', png.mediaId)).resolves.toMatchObject({ sha256: sha(PNG), picture_check: { checked: 'whole_file' } });
+    const heic = await uploaded('IMG_2043.heic', 'image/heic', IPHONE_HEIC);
+    await expect(finalizeStoredMedia('org', 'site', heic.mediaId)).resolves.toMatchObject({ sha256: sha(IPHONE_HEIC), picture_check: { checked: 'format', not_checked: expect.stringContaining('HEIC') } });
+  });
+
+  it('reads only what it needs, pinned to the verified version, when the transfer service hashed the file', async () => {
     vi.mocked(remoteTransfersEnabled).mockResolvedValue(true);
     const upload = await uploaded('broken.jpg', 'image/jpeg', BROKEN_JPG);
     vi.mocked(verifyWithTransferService).mockResolvedValue({ protocol: 1, id: 'synthetic', sha256: sha(BROKEN_JPG), size: BROKEN_JPG.length, etag: '"put"' } as never);
     await expect(finalizeStoredMedia('org', 'site', upload.mediaId)).rejects.toMatchObject({ status: 422, code: 'media_not_an_image' });
-    expect(reads.map(read => [read.input.Range, read.input.IfMatch])).toEqual([['bytes=0-63', '"put"']]);
+    expect(reads.map(read => [read.input.Range, read.input.IfMatch])).toEqual([['bytes=0-12', '"put"']]);
+    // A large picture: its first and last bytes, and what was not looked at is said.
+    const noise = new Uint8Array(400_000).map((_, index) => (index * 7919) % 251), whole = join(PNG_SIGNATURE, PNG.subarray(8, 33), pngChunk('IDAT', noise), pngChunk('IEND'));
+    const finish = async (name: string, body: Uint8Array) => {
+      reads.length = 0;
+      const upload = await uploaded(name, 'image/png', body);
+      vi.mocked(verifyWithTransferService).mockResolvedValue({ protocol: 1, id: 'synthetic', sha256: sha(body), size: body.length, etag: '"put"' } as never);
+      return finalizeStoredMedia('org', 'site', upload.mediaId) as Promise<{ picture_check?: unknown }>;
+    };
+    expect((await finish('large.png', whole)).picture_check).toMatchObject({ checked: 'first_and_last_bytes', not_checked: expect.stringContaining('between the first and last bytes') });
+    expect(reads.map(read => read.input.Range)).toEqual(['bytes=0-63', `bytes=${whole.length - 65536}-${whole.length - 1}`]);
+    // Without an end in sight, only the whole file can tell a cut file from data added after the picture.
+    await expect(finish('cut.png', whole.subarray(0, 390_000))).rejects.toMatchObject({ status: 422, code: 'media_damaged' });
+    expect(reads.map(read => read.input.Range)).toEqual(['bytes=0-63', 'bytes=324464-389999', 'bytes=0-389999']);
+    expect((await finish('extra.png', join(whole, new Uint8Array(100_000)))).picture_check).toEqual({ checked: 'whole_file' });
     // A PDF is not read again at all.
     reads.length = 0;
     const pdf = await uploaded('menu.pdf', 'application/pdf', text('%PDF-1.7'));

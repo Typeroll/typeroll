@@ -10,6 +10,7 @@ vi.mock('../../lib/publishing/media-migration-queue', () => ({ enqueueMediaMigra
 // someone who cannot read the source site leaves its image out, a paste into
 // the same site imports nothing, and the API keys decide what they may read.
 
+import { png } from '../helpers/pictures';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { APIRoute } from 'astro';
 import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '../../lib/net/s3';
@@ -24,7 +25,7 @@ import { copyBlocks, parseCopyRequest, parsePasteRequest, pasteBlocks, siteKey, 
 
 const ORG = 'agency', SRC = 'studio', DST = 'bakery', PORTAL = 'https://cms.example.com';
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
-const photo = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5, 6, 7, 8]);
+const photo = png('photo');
 const objects = new Map<string, Uint8Array>();
 const hero: SiteStyle = { id: 'hero', name: 'Hero', targets: ['heading'], base: { weight: 800 } };
 const otherHero: SiteStyle = { id: 'hero', name: 'Hero', targets: ['heading'], base: { weight: 300 } };

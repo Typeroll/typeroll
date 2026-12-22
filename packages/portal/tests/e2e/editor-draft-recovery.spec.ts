@@ -64,7 +64,7 @@ for (const mode of ['blocks', 'html']) {
       // A deliberate save, unlike autosave or Back, updates the canonical page.
       await page.getByLabel('Page title', { exact: true }).fill('Explicitly saved');
       await page.getByRole('button', { name: 'Publish', exact: true }).click();
-      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await page.locator('.pmenu__panel').getByRole('button', { name: /^Save/ }).click();
       await expect.poll(async () => (await e2eStore.read(pageDoc)).title).toBe('Explicitly saved');
       await reloadReady(page);
       await expect(page.getByLabel('Page title', { exact: true })).toHaveValue('Explicitly saved');

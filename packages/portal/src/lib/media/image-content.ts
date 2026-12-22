@@ -2,10 +2,10 @@
 //
 // A file's name and the type the browser sends for it say nothing about its
 // content: a text file renamed broken.jpg arrives as image/jpeg. Finalizing an
-// upload therefore reads the stored file's header (IMAGE_HEADER_BYTES, never
-// the whole file) and refuses a picture whose bytes are not image data
-// (lib/publishing/media-storage.ts, lib/media-finalize.ts). The library and
-// the picker run the same check on the chosen file before sending it.
+// upload therefore refuses a picture whose first bytes are not image data, and
+// one whose file is damaged or cut off (image-integrity.ts), before anything
+// uses it (lib/publishing/media-storage.ts, lib/media-finalize.ts). The library
+// and the picker run the same checks on the chosen file before sending it.
 //
 // HEIC (the iPhone camera's default) is image data, but only Safari shows it
 // and the build engine's image library cannot decode it, so no web versions
@@ -14,7 +14,9 @@
 //
 // Browser-safe: no Node or framework imports.
 
-/** How many leading bytes the checks read. */
+import { CHECKED_FORMATS, damageText, imageDamage, type DamageReason } from './image-integrity';
+
+/** How many leading bytes tell the format. */
 export const IMAGE_HEADER_BYTES = 64;
 
 export type ImageFormat = 'jpeg' | 'png' | 'gif' | 'webp' | 'avif' | 'heic' | 'bmp' | 'tiff' | 'ico' | 'jxl';
@@ -72,7 +74,7 @@ export function checksImageContent(type: string | null | undefined): boolean {
   return value.startsWith('image/') && !value.endsWith('+xml') && value !== 'image/svg';
 }
 
-export interface ImageContentProblem { code: 'media_not_an_image' | 'media_heic_renamed'; message: string }
+export interface ImageContentProblem { code: 'media_not_an_image' | 'media_heic_renamed' | 'media_damaged'; message: string }
 
 /**
  * Whether the leading bytes of a file uploaded as `type` are a picture. Null
@@ -95,13 +97,37 @@ export function imageContentProblem(type: string | null | undefined, filename: s
   return null;
 }
 
+/** What a person or an agent is told about a damaged picture. */
+export const damagedMessage = (filename: string, reason: DamageReason): string =>
+  `${filename || 'The file'} is damaged: ${damageText(reason)}. It was not saved. Open the original in an image app, export it as PNG or JPEG and upload that file. If the file was sent as text (base64), send the file itself instead, through an upload address or a public URL.`;
+
+/** The largest picture that is read whole in the browser; the server refuses larger files. */
+const MAX_PICTURE_BYTES = 25 * 1024 * 1024;
+
+/** Whether a whole file uploaded as `type` is a picture that can be shown: its format, and that nothing is missing or changed in it. */
+export function imageFileProblem(type: string | null | undefined, filename: string, bytes: Uint8Array): ImageContentProblem | null {
+  const problem = imageContentProblem(type, filename, bytes);
+  if (problem || !checksImageContent(type)) return problem;
+  const damage = imageDamage(sniffImageFormat(bytes.subarray(0, IMAGE_HEADER_BYTES)), bytes);
+  return damage ? { code: 'media_damaged', message: damagedMessage(filename, damage) } : null;
+}
+
+/** How much of a picture was looked at, for the answer of an upload. */
+export interface PictureCheck { checked: 'whole_file' | 'first_and_last_bytes' | 'format'; not_checked?: string }
+export const wholeFileCheck = (type: string | null | undefined, header: Uint8Array): PictureCheck | null => {
+  if (!checksImageContent(type)) return null;
+  const format = sniffImageFormat(header.subarray(0, IMAGE_HEADER_BYTES));
+  return format && CHECKED_FORMATS.has(format) ? { checked: 'whole_file' }
+    : { checked: 'format', not_checked: `Whether the ${(format ?? 'picture').toUpperCase()} file is complete: only PNG, JPEG, GIF and WebP files are checked for that.` };
+};
+
 /** The same check for a file chosen in the browser, before it is sent. */
 export async function fileImageContentProblem(file: Blob & { name?: string }, type: string): Promise<ImageContentProblem | null> {
   if (!checksImageContent(type) || typeof file.slice !== 'function') return null;
-  let header: Uint8Array;
-  try { header = new Uint8Array(await file.slice(0, IMAGE_HEADER_BYTES).arrayBuffer()); }
+  let bytes: Uint8Array;
+  try { bytes = new Uint8Array(await file.slice(0, file.size > MAX_PICTURE_BYTES ? IMAGE_HEADER_BYTES : file.size).arrayBuffer()); }
   catch { return null; } // The server checks the stored file anyway.
-  return imageContentProblem(type, file.name ?? '', header);
+  return file.size > MAX_PICTURE_BYTES ? imageContentProblem(type, file.name ?? '', bytes) : imageFileProblem(type, file.name ?? '', bytes);
 }
 
 /** Deploy warning for published HEIC pictures; empty when there are none. */

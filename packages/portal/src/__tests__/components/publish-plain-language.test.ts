@@ -179,7 +179,7 @@ describe('Publish menu', () => {
     const onSchedule = vi.fn();
     const at = new Date(Date.now() + 86_400_000).toISOString();
     const container = await openMenu({ onSchedule, pubStatus: 'published', hasUnsaved: false, scheduledUnpublishAt: at });
-    expect(container.querySelector('[data-schedule-state]')?.textContent).toBe(`Goes back to draft, and the site is deployed, ${scheduleText(at)}.`);
+    expect(container.querySelector('[data-schedule-state]')?.textContent).toBe(`Becomes a draft again, and the site is published, ${scheduleText(at)}.`);
     await act(async () => buttonNamed(container, 'Clear').click());
     expect(onSchedule).toHaveBeenCalledWith('unpublish_at', null);
     await act(async () => buttonNamed(container, 'Change').click());

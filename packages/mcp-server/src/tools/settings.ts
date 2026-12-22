@@ -21,7 +21,7 @@ export function pageBuildingRules(htmlBlockAllowed: boolean): string {
     'The template shows the title, date, featured image and other parts from the page\'s own fields: put the title in title and the image in the field the template reads, not in the body. ' +
     'Whole-page HTML is not available for new pages (html_mode_removed); existing HTML pages stay editable through html_content and can switch to blocks. ' +
     'Create a page with its content type and body in one call; a title-only page answers page_looks_empty (finish it or delete_page it). ' +
-    'When an editor asks for a change, save it (save:true, or commit_working_copy after block edits) and tell them it is saved but not published; the warning working_copy_unsaved means a write is not saved yet. ' +
+    'When an editor asks for a change, save it (save:true, or commit_working_copy after block edits) and tell them what visitors see, from visibility.message in the answer; the warning working_copy_unsaved means a write is not saved yet. ' +
     (htmlBlockAllowed
       ? 'A raw HTML block (core/html) is an exception for specially designed pages: add one only when the editor approved it, with approval: { approved_by, reason } on the block, and only where the template allows it.'
       : 'This site has turned the raw HTML block (core/html) off: build everything with native or custom blocks.');

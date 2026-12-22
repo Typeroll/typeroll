@@ -183,7 +183,9 @@ Add `core/page_list` with `content_type: "articles"` to any Page. The listing
 reads saved Pages at preview/build time, so adding, changing or deleting an
 article is reflected on the next build without regenerating listing HTML. A list
 with [`live_updates`](../../guides/lists/#update-without-publishing) follows saved
-records without a build.
+records without a build: for a record without its own page, saving it as visible is
+public at once, and the answer of the write says so in
+[`visibility`](../drafts-and-saving/#what-visitors-see-now).
 Set `sort_by`, `sort_order` and `limit` to control the list. `paginate`
 (**Items per page** in the editor) replaces `limit` with an archive: the build
 adds `/page/2/`, `/page/3/` and so on for the Page that holds the list, as many

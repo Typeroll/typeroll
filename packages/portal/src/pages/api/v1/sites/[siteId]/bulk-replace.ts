@@ -8,6 +8,7 @@
 // before re-calling without dry_run. Writes use the shared working-copy and
 // commit path, preserving revision, SEO and field-authority invariants.
 
+import { summarizeVisibility } from '../../../../../lib/page-visibility';
 import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../lib/api-auth';
 import { workingCopyUnsavedWarning } from '../../../../../lib/unsaved-warning';
@@ -36,7 +37,7 @@ export const POST: APIRoute = async ({ request, params }) => {
   if (body.scope !== undefined && !scopes.has(body.scope)) return apiError('Invalid scope');
 
   try {
-    const r = await bulkReplaceText(ctx.orgId, ctx.siteId, ctx.versionId, {
+    const { saved_page_ids: savedPages, ...r } = await bulkReplaceText(ctx.orgId, ctx.siteId, ctx.versionId, {
       pattern: body.pattern,
       replacement: body.replacement,
       regex: Boolean(body.regex),
@@ -60,7 +61,8 @@ export const POST: APIRoute = async ({ request, params }) => {
     };
     // Drafts written but not saved: say so, with how to save (lib/unsaved-warning.ts).
     const unsaved = !r.dry_run && r.updated > r.saved ? [workingCopyUnsavedWarning(null)] : [];
-    return apiResponse(ctx, unsaved.length ? { ...r, warnings: unsaved } : r, 200, audit);
+    const visibility = savedPages.length ? await summarizeVisibility(ctx, savedPages) : null;
+    return apiResponse(ctx, { ...r, ...(visibility ? { visibility } : {}), ...(unsaved.length ? { warnings: unsaved } : {}) }, 200, audit);
   } catch (e) {
     return apiError(e instanceof Error ? e.message : 'Bulk replace failed', 400);
   }

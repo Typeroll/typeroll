@@ -37,7 +37,7 @@ for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
       expect(pageErrors, 'The editor must hydrate without recovering from a rendering mismatch').toEqual([]);
       await page.getByRole('button', { name: 'Publish', exact: true }).click();
       await expect(page.getByRole('link', { name: 'Live URL' })).toHaveCount(0);
-      const deploy = page.getByRole('button', { name: 'Deploy site', exact: true });
+      const deploy = page.getByRole('button', { name: 'Publish the site', exact: true });
       await expect(deploy).toBeInViewport({ ratio: 1 });
       // The build forecast is engine detail: one plain sentence first, the forecast under Technical details.
       await expect(page.locator('.pmenu__summary')).toHaveText(/go into the first publication\.$/);
@@ -46,13 +46,13 @@ for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
       await page.locator('[data-impact-details] summary').click();
       await expect(forecast).toBeVisible();
       await page.locator('[data-impact-details] summary').click();
-      const status = page.getByRole('combobox', { name: 'Publishing status' });
-      await expect(status.locator('option:checked')).toHaveText('Published');
+      const status = page.getByRole('combobox', { name: 'Visibility' });
+      await expect(status.locator('option:checked')).toHaveText('Visible');
       await status.scrollIntoViewIfNeeded();
       await page.screenshot({ path: testInfo.outputPath(`deploy-menu-${width}.png`) });
       const details = page.locator('.pmenu__change-details');
       const summary = details.locator('summary');
-      await expect(summary).toContainText('Content for first deploy');
+      await expect(summary).toContainText('Content for the first publication');
       await expect(details).not.toHaveAttribute('open', '');
       const buttonBox = await deploy.boundingBox();
       const summaryBox = await summary.boundingBox();
@@ -60,7 +60,7 @@ for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
       await summary.click();
       await expect(details.locator('li').filter({ hasText: 'Example content' })).toHaveCount(24);
       await expect(details).toContainText('Each item appears once');
-      await expect(details).toContainText('Not included: draft');
+      await expect(details).toContainText('Left out: draft');
       await expect(deploy).toBeInViewport({ ratio: 1 });
       await page.screenshot({ path: testInfo.outputPath(`deploy-changes-${width}.png`) });
       await details.locator('li').last().scrollIntoViewIfNeeded();
@@ -98,7 +98,7 @@ for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
       await reloadReady(page);
       await page.getByRole('button', { name: 'Publish', exact: true }).click();
       await expect(page.getByRole('link', { name: 'Live URL' })).toHaveAttribute('href', 'https://test-site.example.com/deploy-visibility');
-      await expect(page.locator('.pmenu__change-details summary')).toContainText('Changes since last deploy');
+      await expect(page.locator('.pmenu__change-details summary')).toContainText('Changes since the last publication');
       await page.goto('/app/sites/default/pages');
       await expect(page.getByRole('row').filter({ hasText: 'Deploy visibility' }).getByTitle('Open live URL')).toHaveCount(1);
       await gotoReady(page, '/app/sites/default/pages/deploy-visibility');
@@ -107,7 +107,7 @@ for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
       await expect(page.locator('.pmenu__body select').first()).toBeEnabled();
       await page.locator('.pmenu__body select').first().selectOption('published');
       await expect(page.locator('.pmenu__body select').first()).toHaveValue('published');
-      await expect(page.locator('.block-editor__status')).toContainText('pending deploy');
+      await expect(page.locator('.block-editor__status')).toContainText('Waits until the site is published');
       await expect(page.getByRole('link', { name: 'Live URL' })).toHaveCount(0);
 
 

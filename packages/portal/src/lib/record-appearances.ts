@@ -75,7 +75,7 @@ const isBound = (value: unknown): boolean => JSON.stringify(value ?? '').include
 const STATE_RANK: Record<AppearanceState, number> = { shown: 0, outside_limit: 1, other_dates: 2, missing_image: 3 };
 
 /** `{{props.x}}` (or `{{page.x}}`) in a setting, from the values given. Other bindings stay. */
-function bind(data: Values, scope: 'props' | 'page', values: Values): Values {
+export function bind(data: Values, scope: 'props' | 'page', values: Values): Values {
   const pattern = new RegExp(`\\{\\{\\s*${scope}\\.([\\w]+)\\s*\\}\\}`, 'g');
   const one = (value: unknown): unknown => {
     if (typeof value !== 'string' || !value.includes('{{')) return Array.isArray(value) ? value.map(one) : value;
@@ -97,7 +97,8 @@ export function listsInTree(blocks: readonly Block[] | undefined, registry: Read
       type = registry.get(type.expand_to.target);
     }
     if (props) data = bind(data, 'props', props);
-    const own = type?.id === 'core/repeater' ? [data] : [];
+    // As rendered: a setting that is left out has its default, such as at most 12 items.
+    const own = type?.id === 'core/repeater' ? [{ ...Object.fromEntries((type.schema ?? []).flatMap(field => field.default === undefined ? [] : [[field.name, field.default]])), ...data }] : [];
     if (type?.composition?.length && !stack.includes(type.id) && stack.length < 4) {
       const defaults = Object.fromEntries((type.schema ?? []).flatMap(field => field.default === undefined ? [] : [[field.name, field.default]]));
       return [...own, ...listsInTree(type.composition, registry, { ...defaults, ...data }, [...stack, type.id])];
@@ -106,7 +107,7 @@ export function listsInTree(blocks: readonly Block[] | undefined, registry: Read
   });
 }
 
-interface Evaluation {
+export interface Evaluation {
   record: Page;
   source: PageSource;
   types: Map<string, ContentType>;
@@ -116,11 +117,11 @@ interface Evaluation {
   answers: Map<string, AppearanceState | null>;
 }
 /** The settings that decide which records a list shows. */
-const QUERY_SETTINGS = ['content_type', 'content_types', 'filter_field', 'filter_value', 'filter_values', 'order_by_filter_values', 'page_ids', 'pinned_ids', 'limit', 'paginate',
+export const QUERY_SETTINGS = ['content_type', 'content_types', 'filter_field', 'filter_value', 'filter_values', 'order_by_filter_values', 'page_ids', 'pinned_ids', 'limit', 'paginate',
   'sort_by', 'sort_order', 'date_condition', 'date_start_field', 'date_end_field', 'item_block', 'logo_field'] as const;
 
 /** Whether a list of Pages includes the record, for the page it is on (null for a place many pages share). */
-function pageListState(data: Values, page: Page | null, scope: Evaluation): AppearanceState | null {
+export function pageListState(data: Values, page: Page | null, scope: Evaluation): AppearanceState | null {
   const { record, renderVersion } = scope;
   const recordType = record.content_type ?? 'page';
   const listed = listedContentTypes(data, renderVersion);
@@ -174,7 +175,7 @@ function hasLogo(data: Values, record: Page | Values): boolean {
 }
 
 /** The fields of `page` that refer to `id`. */
-function fieldsReferringTo(page: Pick<Page, 'fields'>, type: ContentType | undefined, id: string) {
+export function fieldsReferringTo(page: Pick<Page, 'fields'>, type: ContentType | undefined, id: string) {
   return type ? refFields(type).filter(({ field }) => refIds(page.fields?.[field.name]).includes(id)) : [];
 }
 
@@ -288,7 +289,7 @@ export async function recordAppearances(ctx: Ctx, pageId: string): Promise<Recor
   };
 }
 
-const editorPath = (siteId: string, pageId: string) => `/app/sites/${siteId}/pages/${encodeURIComponent(pageId)}`;
+export const editorPath = (siteId: string, pageId: string) => `/app/sites/${siteId}/pages/${encodeURIComponent(pageId)}`;
 
 /** The answer of both routes: a record with a page of its own is opened there instead, so it is refused with its address. */
 export async function recordAppearancesAnswer(ctx: Ctx, pageId: string): Promise<{ value: RecordAppearances } | { error: string; code: string; status: number }> {

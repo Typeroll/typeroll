@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, json, requirePermission } from '../../../../../../lib/access';
 import { promoteBranch } from '../../../../../../lib/version-promote';
+import { promotedVisibility } from '../../../../../../lib/page-visibility';
 import { MAIN_VERSION_ID } from '@typeroll/shared';
 
 /**
@@ -21,5 +22,6 @@ export const POST: APIRoute = async ({ cookies, params, locals }) => {
     return json({ error: 'Main cannot be promoted onto itself.' }, 400);
   }
   const applied = await promoteBranch(owner_org_id, site.id, versionId, MAIN_VERSION_ID, session.email);
-  return json({ ok: true, applied });
+  const visibility = await promotedVisibility({ orgId: owner_org_id, siteId: site.id }, applied);
+  return json({ ok: true, applied, ...(visibility ? { visibility } : {}) });
 };

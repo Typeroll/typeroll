@@ -14,6 +14,7 @@ vi.mock('../../lib/access', async (importOriginal) => ({ ...(await importOrigina
 // rewrites the content to the new ids. The full design needs admin and fonts
 // need the importer's licence confirmation. Demo media is flagged and listed.
 
+import { png } from '../helpers/pictures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CopyObjectCommand, DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, PutObjectCommand, S3Client } from '../../lib/net/s3';
 import type { APIRoute } from 'astro';
@@ -34,7 +35,7 @@ import { demoMediaReferenced, publicationDemoMediaWarnings } from '../../lib/pac
 const SRC_ORG = 'authororg', SRC = 'studio';
 const DST_ORG = 'buyerorg', DST = 'bakery';
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
-const photo = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5, 6, 7, 8]);
+const photo = png('photo');
 const objects = new Map<string, Uint8Array>();
 
 const hero: SiteStyle = { id: 'hero', name: 'Hero', targets: ['heading'], base: { weight: 800 } };

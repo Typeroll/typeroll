@@ -1,3 +1,4 @@
+import { png } from '../helpers/pictures';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 vi.mock('../../lib/media/remote-transfer', () => ({ remoteTransfersEnabled: vi.fn(async () => false) }));
 vi.mock('../../lib/publishing/media-migration-queue', () => ({ enqueueMediaMigration: vi.fn(async () => {}) }));
@@ -12,8 +13,8 @@ import { connectionPath, sealCredentials } from '../../lib/publishing/connection
 
 const account = 'a'.repeat(32);
 /** A picture's first bytes (finalize checks that an image is image data); any image format passes for image/png. */
-const PICTURE = 'GIF89a';
-const sha = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
+const PICTURE = Buffer.from(png());
+const sha = (value: string | Buffer) => crypto.createHash('sha256').update(value).digest('hex');
 type Context = Parameters<APIRoute>[0];
 const call = async (handler: APIRoute, request: Request, params: Record<string, string>) =>
   await handler({ request, params, url: new URL(request.url), cookies: {}, locals: {} } as unknown as Context) as Response;
@@ -48,7 +49,7 @@ async function makeLink(body: Record<string, unknown> = {}) {
   return await response.json() as { upload_url: string; link_id: string; status: string; expires_at: string };
 }
 
-async function put(uploadUrl: string, body: string, headers: Record<string, string>) {
+async function put(uploadUrl: string, body: string | Buffer<ArrayBuffer>, headers: Record<string, string>) {
   const { PUT } = await import('../../pages/upload/[token]');
   return call(PUT, new Request(uploadUrl, { method: 'PUT', headers, body }), { token: new URL(uploadUrl).pathname.split('/').pop()! });
 }

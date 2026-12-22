@@ -10,6 +10,7 @@ import { requiredFieldsRefusal } from './required-fields';
 import { sanitizeBody } from './sanitize';
 import { resolveMediaFields } from './media/media-field-writes';
 import { markSiteDirty } from './auto-deploy';
+import { recordsChanged } from './live-destinations';
 
 type Scope = { orgId: string; siteId: string; versionId: string };
 export class PageImportError extends Error {
@@ -149,5 +150,6 @@ export async function importPageFields(scope: Scope, pageId: string, input: unkn
   if (!await getStore().compareAndReplaceDoc(state.saved.destination, state.saved.physical, next, effects))
     throw new PageImportError('Page, schema or draft changed during import. Read authority again.', 409);
   await markSiteDirty(scope.orgId, scope.siteId, scope.versionId);
+  await recordsChanged(scope.orgId, scope.siteId, scope.versionId, [next.content_type]);
   return { page_id: pageId, changed: true, revision: revisionFor(scope, next, state.type, null) };
 }

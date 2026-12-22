@@ -34,7 +34,7 @@ for (const width of [390, 1280]) test(`retries the same failed verification twic
   expect(bodies).toEqual([{ retry_verification_job_id: 'retry-test' }, { retry_verification_job_id: 'retry-test' }]);
   ready = true;
   await expect(retry).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Deployed ✓', exact: true })).toBeVisible({ timeout: 6000 });
+  await expect(page.getByRole('button', { name: 'Published ✓', exact: true })).toBeVisible({ timeout: 6000 });
 });
 
 for (const width of [390, 1280]) test(`offers only a verification retry for a stale upstream cache at ${width}px`, async ({ page }, info) => {

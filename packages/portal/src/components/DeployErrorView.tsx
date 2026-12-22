@@ -12,23 +12,23 @@ export function DeployErrorView({ error, className }: { error: CustomerDeployErr
     <div role="alert" className={`deploy-error-view${className ? ` ${className}` : ''}`}>
       <p className="deploy-error-view__text">{error.text}{error.href && <> <a href={error.href}>{error.hrefLabel ?? 'Open Publishing settings'}</a></>}</p>
       {error.issues.length > 0 && (
-        <ul className="deploy-error-view__issues" aria-label="Problems to fix before deploying">
+        <ul className="deploy-error-view__issues" aria-label="Problems to fix before publishing">
           {error.issues.map((issue, index) => {
             const count = issue.pages.length + issue.more;
             return (
               <li key={index}>
-                <strong>{issue.text}</strong> {issue.action}
+                <strong>{issue.text}</strong> {issue.action}{issue.link && <> <a href={issue.link.href}>{issue.link.label}</a></>}
                 {count > 0 && (
                   <span className="deploy-error-view__pages">
-                    {count === 1 ? 'Found on ' : `Found on ${count} pages: `}
+                    {issue.used ? 'Used in ' : count === 1 ? 'Found on ' : `Found on ${count} pages: `}
                     {issue.pages.map((page, pageIndex) => (
-                      <span key={page.path}>
+                      <span key={page.href ?? page.path}>
                         {pageIndex > 0 && ', '}
-                        {page.href ? <a href={page.href} title="Open this page in the editor">{page.path}</a> : page.path}
+                        {page.href ? <a href={page.href} title={issue.used ? 'Open it in the editor' : 'Open this page in the editor'}>{page.path}</a> : page.path}
                       </span>
                     ))}
                     {issue.more > 0 && ` and ${issue.more} more`}.
-                    {count > 1 && ' When the same link is on several pages, it is usually in a menu, header or footer.'}
+                    {!issue.used && count > 1 && ' When the same link is on several pages, it is usually in a menu, header or footer.'}
                   </span>
                 )}
                 {issue.others && issue.others.length > 0 && (
@@ -47,7 +47,7 @@ export function DeployErrorView({ error, className }: { error: CustomerDeployErr
         </ul>
       )}
       {(error.unlisted ?? 0) > 0 && (
-        <p className="deploy-error-view__unlisted">{error.unlisted} more {error.unlisted === 1 ? 'problem was' : 'problems were'} found. Fix these first; the next deploy lists the rest.</p>
+        <p className="deploy-error-view__unlisted">{error.unlisted} more {error.unlisted === 1 ? 'problem was' : 'problems were'} found. Fix these first; the next publication lists the rest.</p>
       )}
       {error.technical && error.technical !== error.text && (
         <details className="deploy-error-view__technical">

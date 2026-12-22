@@ -3,10 +3,17 @@ import type { ImportingMedia } from './import-retry';
 
 export type MediaReadiness = { state: 'ready' | 'pending' | 'failed'; selectable: boolean; message: string | null };
 
+/** What is said about a stored picture whose file cannot be read. */
+export const UNREADABLE_PICTURE = 'This picture’s file cannot be read, so the site cannot be published with it. It is probably damaged or incomplete. Upload the picture again, or choose another one.';
+
+/** Whether the current file of this picture was found to be unreadable. */
+export const unreadablePicture = (media: Pick<Media, 'preparation' | 'sha256'>): boolean => media.preparation?.state === 'unreadable' && Boolean(media.sha256) && media.preparation.source_sha256 === media.sha256;
+
 /** A reserved media identity is not a file. Keep this check usable in the browser. */
 export function mediaReadiness(media: Media): MediaReadiness {
   const item = media as ImportingMedia;
   // A verified copy wins over failure flags left by an earlier migration pass.
+  if (item.storage?.state === 'ready' && unreadablePicture(item)) return { state: 'failed', selectable: false, message: UNREADABLE_PICTURE };
   if (item.storage?.state === 'ready') return { state: 'ready', selectable: true, message: null };
   if (item.import_rejected || item.migration_failed) return { state: 'failed', selectable: false,
     message: 'This file could not be imported or copied. Check its source and retry the import, or replace the file.' };

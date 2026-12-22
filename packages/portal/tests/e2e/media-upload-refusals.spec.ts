@@ -57,6 +57,13 @@ for (const name of ['iPhone 13', 'iPad Pro 11'] as const) {
       await form.getByRole('button', { name: 'Cancel', exact: true }).click();
       await expect(form).toBeHidden();
 
+      // A picture that lost its end on the way.
+      await input.setInputFiles({ name: 'cut.png', mimeType: 'image/png', buffer: PNG.subarray(0, -12) });
+      await expect(form.getByRole('alert')).toContainText('cut.png is damaged: the file ends before the picture does');
+      await expect(form.getByRole('button', { name: 'Upload', exact: true })).toBeDisabled();
+      if (process.env.TYPEROLL_E2E_SCREENSHOTS) await page.screenshot({ path: `${process.env.TYPEROLL_E2E_SCREENSHOTS}/16-damaged-upload-${page.viewportSize()!.width}.png` });
+      await form.getByRole('button', { name: 'Cancel', exact: true }).click();
+
       await input.setInputFiles(huge('poster.jpg', 'image/jpeg'));
       await expect(form.getByRole('alert')).toHaveText('This file is 26 MB; the library takes files up to 25 MB.');
       await expect(form.getByRole('button', { name: 'Upload', exact: true })).toBeDisabled();

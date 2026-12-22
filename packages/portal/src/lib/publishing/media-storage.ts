@@ -12,7 +12,8 @@ import { r2Endpoint } from '../r2-endpoint';
 
 import { requiresSvgSanitization, withMediaExtension } from '../media/file-types';
 import { sweepAbandonedUploads } from '../media/abandoned-uploads';
-import { checksImageContent, IMAGE_HEADER_BYTES, imageContentProblem } from '../media/image-content';
+import { checksImageContent, damagedMessage, IMAGE_HEADER_BYTES, imageContentProblem, imageFileProblem, sniffImageFormat, wholeFileCheck, type PictureCheck } from '../media/image-content';
+import { CHECKED_FORMATS, imageEnds } from '../media/image-integrity';
 import { preparedImageReceiptKey, validPreparedImageReceipt } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
 
 type Location = NonNullable<Media['storage']>;
@@ -125,45 +126,66 @@ export async function finalizeStoredMedia(orgId: string, siteId: string, mediaId
   }
   const r2 = await storageClient(orgId, location);
   try {
-    let sha256: string, size: number, etag: string;
+    let sha256: string, size: number, etag: string, check: PictureCheck | null;
     if (await remoteTransfersEnabled(orgId)) {
       const receipt = await verifyWithTransferService(orgId, r2, location.bucket, location.key, expectedSha256, media.size_bytes);
       ({ sha256, size, etag } = receipt);
-      // The transfer service hashed the file; a picture's header is read here, pinned to the verified version.
-      await assertStoredImageContent(r2, media, etag);
+      // The transfer service hashed the file; what tells whether a picture is whole is read here, pinned to the verified version.
+      check = await checkStoredPicture(r2, media, etag, size);
     } else {
       const object = await r2.send(new GetObjectCommand({ Bucket: location.bucket, Key: location.key }), { abortSignal: AbortSignal.timeout(30_000) });
       if (!object.Body || !object.ETag || !object.ContentLength || object.ContentLength > MAX_BYTES || (media.size_bytes && media.size_bytes !== object.ContentLength)) throw new ConnectionError('The uploaded file has an unexpected size. Upload it again.', 422, 'media_integrity_failed');
       const bytes = await object.Body.transformToByteArray();
       sha256 = createHash('sha256').update(bytes).digest('hex'); size = bytes.length; etag = object.ETag;
       if (expectedSha256 && expectedSha256.toLowerCase() !== sha256) throw new ConnectionError('The stored image does not match expected_sha256. Upload it again.', 422, 'media_integrity_failed');
-      assertImageContent(media, bytes);
+      const problem = imageFileProblem(media.mime_type, media.filename, bytes);
+      if (problem) throw new ConnectionError(problem.message, 422, problem.code);
+      check = wholeFileCheck(media.mime_type, bytes);
     }
-    return await freezeVerifiedMedia(orgId, siteId, mediaId, r2, media, { sha256, size, etag });
+    return { ...await freezeVerifiedMedia(orgId, siteId, mediaId, r2, media, { sha256, size, etag }, check !== null), ...(check ? { picture_check: check } : {}) };
   } finally { r2.destroy(); }
 }
 
-/**
- * A picture whose bytes are not image data (a text file named photo.jpg) is
- * refused before it is frozen: 422, and the uploaders delete the record again.
- */
-function assertImageContent(media: Media, bytes: Uint8Array): void {
-  const problem = imageContentProblem(media.mime_type, media.filename, bytes.subarray(0, IMAGE_HEADER_BYTES));
-  if (problem) throw new ConnectionError(problem.message, 422, problem.code);
-}
+/** A picture up to this size is read whole; of a larger one, its first and last bytes tell whether it is complete. */
+const WHOLE_PICTURE_BYTES = 256 * 1024;
+const PICTURE_END_BYTES = 64 * 1024;
 
-/** The same check for a file hashed elsewhere: only its header is read, pinned to the verified version (`etag`). */
-async function assertStoredImageContent(r2: S3Client, media: Media, etag: string): Promise<void> {
-  if (!checksImageContent(media.mime_type)) return;
+/**
+ * A picture that is not image data (a text file named photo.jpg), or that is
+ * damaged or cut off, is refused before it is frozen: 422, and the uploaders
+ * delete the record again. For a file hashed elsewhere: it reads no more than
+ * it needs, pinned to the verified version (`etag`), and says what it left out.
+ */
+export async function checkStoredPicture(r2: S3Client, media: Pick<Media, 'mime_type' | 'filename' | 'storage'>, etag: string | undefined, size: number): Promise<PictureCheck | null> {
+  if (!checksImageContent(media.mime_type)) return null;
   const location = media.storage!;
-  const head = await r2.send(new GetObjectCommand({ Bucket: location.bucket, Key: location.key, Range: `bytes=0-${IMAGE_HEADER_BYTES - 1}`, IfMatch: etag }), { abortSignal: AbortSignal.timeout(30_000) });
-  assertImageContent(media, head.Body ? await head.Body.transformToByteArray() : new Uint8Array());
+  const read = async (from: number, to: number) => {
+    const object = await r2.send(new GetObjectCommand({ Bucket: location.bucket, Key: location.key, Range: `bytes=${from}-${to}`, ...(etag ? { IfMatch: etag } : {}) }), { abortSignal: AbortSignal.timeout(30_000) });
+    return object.Body ? await object.Body.transformToByteArray() : new Uint8Array();
+  };
+  const refuse = (problem: { message: string; code: string } | null) => { if (problem) throw new ConnectionError(problem.message, 422, problem.code); };
+  const whole = async () => {
+    const bytes = await read(0, size - 1);
+    refuse(imageFileProblem(media.mime_type, media.filename, bytes));
+    return wholeFileCheck(media.mime_type, bytes);
+  };
+  if (size <= WHOLE_PICTURE_BYTES) return whole();
+  const head = await read(0, IMAGE_HEADER_BYTES - 1);
+  refuse(imageContentProblem(media.mime_type, media.filename, head));
+  const format = sniffImageFormat(head);
+  if (!format || !CHECKED_FORMATS.has(format)) return wholeFileCheck(media.mime_type, head);
+  const ends = imageEnds(format, head, format === 'webp' ? new Uint8Array() : await read(size - PICTURE_END_BYTES, size - 1), size);
+  if (ends === 'damaged') refuse({ code: 'media_damaged', message: damagedMessage(media.filename, 'cut_off') });
+  // Only the whole file can tell a missing end from data that was added after it.
+  if (ends === 'unclear') return whole();
+  return { checked: 'first_and_last_bytes', not_checked: 'Whether the data between the first and last bytes is undamaged. The copy matches the source file byte for byte, and image preparation reads all of it before a publication.' };
 }
 
 /**
  * Internal importer entry point: callers must obtain the receipt from the
  * authenticated transfer service. A picture whose bytes are not image data
- * is refused like an upload (422 media_not_an_image or media_heic_renamed);
+ * is refused like an upload (422 media_not_an_image, media_heic_renamed or
+ * media_damaged);
  * the importer then deletes the record as it does for other refused sources.
  */
 export async function finalizeTransferredMedia(orgId: string, siteId: string, mediaId: string, receipt: TransferReceipt) {
@@ -171,11 +193,11 @@ export async function finalizeTransferredMedia(orgId: string, siteId: string, me
   if (!media?.storage || media.storage.state !== 'uploading') throw new ConnectionError('Media upload changed before transfer completed.', 409, 'media_revision_conflict');
   const r2 = await storageClient(orgId, media.storage);
   try {
-    await assertStoredImageContent(r2, media, receipt.etag);
-    return await freezeVerifiedMedia(orgId, siteId, mediaId, r2, media, receipt);
+    const check = await checkStoredPicture(r2, media, receipt.etag, receipt.size);
+    return await freezeVerifiedMedia(orgId, siteId, mediaId, r2, media, receipt, check !== null);
   } finally { r2.destroy(); }
 }
-async function freezeVerifiedMedia(orgId: string, siteId: string, mediaId: string, r2: S3Client, media: Media, { sha256, size, etag }: Pick<TransferReceipt, 'sha256' | 'size' | 'etag'>) {
+async function freezeVerifiedMedia(orgId: string, siteId: string, mediaId: string, r2: S3Client, media: Media, { sha256, size, etag }: Pick<TransferReceipt, 'sha256' | 'size' | 'etag'>, pictureChecked = false) {
   const location = media.storage!, store = getStore(), path = `${paths.media(orgId, siteId)}/${mediaId}`;
     // SVG is frozen only as the exact bytes the sanitizer wrote (lib/media/svg-media.ts).
     if (requiresSvgSanitization(media) && (media as Media & { svg_sanitized?: { sha256?: string } }).svg_sanitized?.sha256 !== sha256) {
@@ -186,7 +208,7 @@ async function freezeVerifiedMedia(orgId: string, siteId: string, mediaId: strin
     await r2.send(new CopyObjectCommand({ Bucket: location.bucket, Key: key, CopySource: `${location.bucket}/${location.key}`,
       CopySourceIfMatch: etag, MetadataDirective: 'REPLACE', ContentType: media.mime_type, CacheControl: 'private, no-store' }), { abortSignal: AbortSignal.timeout(30_000) });
     const changed = await store.compareAndUpdateDoc<Media>(path, current => current.storage?.generation === location.generation && current.storage?.key === location.key,
-      { storage: { ...location, key, state: 'ready' }, r2_key: key, sha256, size_bytes: size });
+      { storage: { ...location, key, state: 'ready' }, r2_key: key, sha256, size_bytes: size, ...(pictureChecked ? { picture_checked: sha256 } : {}) });
     if (!changed) throw new ConnectionError('Media storage changed during upload verification. Retry finalizing the upload.', 409, 'media_revision_conflict');
     if (location.provider === 'draft_r2') {
       const { requestMediaMigration } = await import('./media-migration');

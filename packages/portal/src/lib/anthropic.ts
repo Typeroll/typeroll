@@ -1,3 +1,4 @@
+import { readPageVisibility, visibilityAfterWrite } from './page-visibility';
 import { STRUCTURE_LOCKED_CODE, STRUCTURE_LOCKED_MESSAGE, structureLockApplies } from './structure-lock';
 import { pageEmptyFieldsWarnings, requiredFieldsRefusal } from './required-fields';
 import { pageContentType } from './page-fields';
@@ -905,7 +906,9 @@ EVERY content edit you make (page bodies, blocks, SEO fields, partials and custo
 - \`discard_changes\` throws a draft away.
 - Status changes (\`update_page_status\`) and structural operations (create/delete, mode switches, templates, settings, redirects) apply immediately — they are not content drafts.
 
-Workflow: make the edits → point the user at the preview link → on approval, \`save_changes\` → if it should go live, deploy. If the user asks you to "publish" something, that means: save_changes + set status published (+ deploy if they want it live now). The editor shows your drafts as "Unsaved changes" in its Publish menu, so the user can also Save or Discard your work from there.
+Workflow: make the edits → point the user at the preview link → on approval, \`save_changes\` → if it should go live, deploy. If the user asks you to "publish" something, that means: save_changes + set status published (+ deploy if they want it live now).
+
+A page or record is visible or a draft; only the whole site is published. \`save_changes\`, \`update_page_status\` and \`create_page\` answer with \`visibility\`: what visitors see now and what waits until the site is published. Pass on \`visibility.message\` in the user's language. A visible record in a list that updates at once is public as soon as it is saved, so never say "saved, not published" without reading it, and say "visible" only when \`visibility.state\` is "visible". Ask before you show a draft whose \`visibility.live_on_save\` is true. The editor shows your drafts as "Unsaved changes" in its Publish menu, so the user can also Save or Discard your work from there.
 
 **The live site is the source of truth.** The current page/partial/settings content you read back through the tools is canonical — always \`read_page\` (or \`get_page_blocks\`) before editing and base your changes on what's actually there, not on memory, an earlier version, or a document the user pasted earlier in the chat. If the user wants to apply text from an external draft, they'll say so explicitly; otherwise preserve the live wording and structure and change only what was asked.
 
@@ -1411,6 +1414,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
         result: {
           id: page.id,
           has_unsaved_changes: !!pageWc,
+          visibility: await readPageVisibility(ctx, id),
           title: page.title,
           slug: page.slug,
           content_type: page.content_type ?? 'page',
@@ -1534,7 +1538,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
         if (url) await retireRedirectsShadowingUrl(ctx.orgId, ctx.siteId, ctx.versionId, url);
       }
       return {
-        result: { ok: true },
+        result: { ok: true, visibility: await visibilityAfterWrite(ctx, { page: { ...existing, ...update }, before: existing }) },
         action: {
           type: 'update_page_status',
           description: `Set "${existing.title}" to ${status}.`,
@@ -1564,6 +1568,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
         const commit = await commitWorkingCopy(wcCtx(ctx), target, 'chat-ai', 'agent');
         return {
           result: {
+            ...(kind === 'page' ? { visibility: await readPageVisibility(ctx, id) } : {}),
             ok: true,
             saved: commit.committed,
             seo_warnings: commit.seo_warnings,
@@ -1585,7 +1590,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       try {
         const { page, warnings: created } = await createPage(ctx, permitted, 'agent', 'chat-ai');
         const warnings = [...created ?? [], ...await pageEmptyFieldsWarnings(ctx, page)];
-        return { result: { page, page_id: page.id, ...(warnings.length ? { warnings } : {}) }, action: { type: 'create_page', target: page.id, description: `Created "${page.title}".`, preview_url: absolutePreviewUrl(ctx, await addressed(ctx, page)), ...chatEditLink(ctx.siteId, 'page', page.id) } };
+        return { result: { page, page_id: page.id, visibility: await visibilityAfterWrite(ctx, { page }), ...(warnings.length ? { warnings } : {}) }, action: { type: 'create_page', target: page.id, description: `Created "${page.title}".`, preview_url: absolutePreviewUrl(ctx, await addressed(ctx, page)), ...chatEditLink(ctx.siteId, 'page', page.id) } };
       } catch (error) {
         if (error instanceof WorkingCopyError) return { result: error.toBody() };
         throw error;

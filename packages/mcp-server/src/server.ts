@@ -397,8 +397,13 @@ The full playbook ships with this server — use it:
    include_working_copy on the preview tools, then SAVE explicitly:
    commit_working_copy (or save:true on the write call). When an editor asks
    you to make a change, that request is the approval: save it in the same
-   turn and tell them it is saved but not published (publishing is a
-   separate, authorized deploy). A write that leaves an unsaved draft answers
+   turn and tell them what visitors see now, from visibility.message in the
+   answer. Most changes wait until the site is published (a separate,
+   authorized deploy), but a visible record in a list that updates at once is
+   public as soon as it is saved (visibility.live_on_save), so saving it or
+   changing its status needs the editor's decision like a publication does.
+   settled: false means the outcome is not known yet: read_page_visibility.
+   Never say saved but not published without reading visibility. A write that leaves an unsaved draft answers
    with the warning working_copy_unsaved; never end a turn with it unresolved
    unless the editor asked for a draft to review. Status changes and
    structural ops apply immediately, including Content type and Page template
@@ -406,7 +411,8 @@ The full playbook ships with this server — use it:
    title answers page_looks_empty: finish the page or delete_page it.
 4. Branch first for anything larger than a small edit: create_branch, pass
    version=<id> on every subsequent call, merge_branch once approved. Nothing
-   touches the live site until then.
+   touches the live site until then; merging shows records in lists that
+   update at once.
 5. Pages are built with blocks inside their content type's template; editors
    never have to name a format. Send a body as blocks or as body_html (one Text
    block); the template shows the title, date and featured image from the

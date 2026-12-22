@@ -79,7 +79,7 @@ describe('Save in the page editor top bar', () => {
     expect(saveButton().disabled).toBe(true);
 
     await typeTitle('Renamed');
-    expect(saveButton().textContent).toBe('Save changes');
+    expect(saveButton().getAttribute('aria-label')).toBe('Save draft');
     expect(saveButton().disabled).toBe(false);
     expect(status()).toContain('Unsaved changes');
     expect(status()).not.toContain('Publish');
@@ -90,7 +90,7 @@ describe('Save in the page editor top bar', () => {
     expect(saved.title).toBe('Renamed');
     expect(saveButton().textContent).toBe('Saved');
     expect(saveButton().disabled).toBe(true);
-    expect(status()).toContain('Saved · draft');
+    expect(status()).toContain('Draft. Visitors do not see it.');
   });
 
   it('saves with ⌘S while a text field has focus', async () => {
@@ -132,7 +132,7 @@ describe('Save in the page editor top bar', () => {
     await flush();
     expect(copy?.blocks).toEqual([]);
     expect(status()).toContain('Unsaved changes');
-    expect(saveButton().textContent).toBe('Save changes');
+    expect(saveButton().getAttribute('aria-label')).toBe('Save draft');
   });
 
   it('keeps the working copy when the undo does not reach the saved page', async () => {

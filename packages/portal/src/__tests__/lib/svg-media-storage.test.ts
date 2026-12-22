@@ -3,6 +3,7 @@
 // platform (legacy) storage whose keys are all public.
 vi.mock('../../lib/media/remote-transfer', () => ({ remoteTransfersEnabled: vi.fn(async () => false), copyWithTransferService: vi.fn(), verifyWithTransferService: vi.fn() }));
 vi.mock('../../lib/publishing/media-migration-queue', () => ({ enqueueMediaMigration: vi.fn(async () => {}) }));
+import { png as pngFile } from '../helpers/pictures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { S3Client, GetObjectCommand, PutObjectCommand, CopyObjectCommand, DeleteObjectCommand } from '../../lib/net/s3';
@@ -142,7 +143,7 @@ describe('organization storage uploads', () => {
   });
 
   it('leaves other media byte-identical', async () => {
-    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('synthetic-png-bytes')]);
+    const png = Buffer.from(pngFile('synthetic'));
     const created = await upload(png, 'image/png', 'photo.png');
     await finalizeOrganizationMedia('org', 'site', created.mediaId, sha(png));
     const saved = await mediaDoc(created.mediaId);

@@ -860,6 +860,8 @@ export interface Page {
   fields?: Record<string, unknown>;
   /** Internal editorial provenance. Excluded from rendered context and exports. */
   _provenance?: Record<string, { source: 'portal' | 'api' | 'owner' | 'agent' | 'app' | 'import'; actor: string; updated_at: string; source_url?: string; import_run_id?: string; override_reason?: string }>;
+  /** When the page was last written, also by writes that keep `date_updated`. Internal, like `_provenance`. */
+  _saved_at?: string;
   title: string;
   /**
    * Single URL path segment used to derive the live URL when `path` is
@@ -1102,6 +1104,10 @@ export interface Media {
   preparation_pending?: boolean;
   /** `unreadable`: the stored file did not decode; background preparation skips these bytes. */
   preparation?: { state: 'ready' | 'unreadable'; source_sha256: string; recipe: string };
+  /** Set with `preparation.state: 'unreadable'`, to find those records. It counts only while `source_sha256` is the current file. */
+  unreadable_picture?: boolean;
+  /** The sha256 of the bytes that were found to be a whole picture (portal lib/media/image-integrity.ts). */
+  picture_checked?: string;
   /** Width of the prepared original (from its preparation receipt), for images stored without `width`. */
   prepared_width?: number;
   /** Source-bound, verified preparation metadata; originals remain unchanged. */
@@ -2323,6 +2329,8 @@ export interface DeployJob {
   failure?: { stage: string; code: string; diagnostic?: BuildDiagnostic; provider_log?: BuildFailureLog;
     /** media_missing: referenced files whose copy to organization storage failed (at most 100), and their total. */
     missing_media?: Array<{ media_id: string; filename: string; source_host: string | null; code: string; reason: string }>; missing_media_total?: number;
+    /** media_unreadable: pictures whose file is damaged, with what uses them (at most 50 pictures and 20 uses each), and their total. */
+    unreadable_media?: Array<{ media_id: string; filename: string; reason: string; used_by: Array<{ kind: 'page' | 'partial' | 'template' | 'settings' | 'site_fields'; id: string; title: string }>; used_by_total: number }>; unreadable_media_total?: number;
     /**
      * publication_validation_failed: every finding that stopped validation (at most 100) with the page, block and field
      * it is in, and their total. From the build's validation report or a dry run's source checks. See portal validation-issues.ts.

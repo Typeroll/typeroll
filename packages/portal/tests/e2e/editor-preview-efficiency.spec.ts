@@ -23,7 +23,7 @@ test('metadata edits share a draft request and Save refreshes the canvas once', 
     await page.waitForTimeout(350);
     expect(drafts).toBe(1); expect(previews).toBe(0);
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.locator('.pmenu__panel').getByRole('button', { name: /^Save/ }).click();
     await expect.poll(() => previews).toBe(1);
     await page.waitForTimeout(350);
     expect(previews).toBe(1);
@@ -51,7 +51,7 @@ test('HTML metadata autosave sends one changed field and Save does not resend th
     await saved;
     expect(patches).toEqual([{ fields: { og_title: 'Sharing title' } }]);
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.locator('.pmenu__panel').getByRole('button', { name: /^Save/ }).click();
     await expect.poll(async () => (await e2eStore.read(doc)).og_title).toBe('Sharing title');
     expect(patches).toHaveLength(1);
     expect((await e2eStore.read(doc)).html_content).toBe(body);

@@ -60,6 +60,7 @@ import { readSnapshot, saveSnapshot, type SnapshotReference } from './publicatio
 import { jsonDigest, priorPublicationView } from './publication-identity';
 import { publicationExtensionVersions } from '../extensions/published-version';
 import { resolvePublicationVersion } from './publication-version';
+import { unreadableError, unreadableInBuild } from '../media/unreadable-pictures';
 import { publicationCookieReopenWarnings, publicationSiteFieldWarnings, publicationSnippetWarnings, publicationGlobalBlockWarnings, publicationLiveListWarnings } from './content-preflight';
 import { publicationDemoMediaWarnings } from '../packages/demo-media';
 import { publicationPlaceholderWarnings } from '../placeholder-content';
@@ -398,7 +399,8 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
     await store.updateDoc(jobPath, { status: 'succeeded', phase: 'live', deploy_url: `https://${host}`, verification_message: null, hosted_verification: verification, finished_at: finished });
     terminal = true;
     return 'ran';
-  } catch (error) {
+  } catch (caught) {
+    let error: unknown = caught;
     const target = await store.getDoc<Target>(targetPath);
     if (leaseLost || target?.lease_id !== lease || target.lease_until <= Date.now()) return 'deferred';
     const failedJob = await store.getDoc<HostedJob>(jobPath);
@@ -413,6 +415,8 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       const failedTask = await store.getDoc<BuildTask>(`${buildTasksPath(args.orgId)}/${key}`);
       if (failedTask?.seo_report) await store.updateDoc(jobPath, { seo_report: failedTask.seo_report });
       failedReport = failedTask?.seo_report ?? null;
+      const picture = await unreadableInBuild(args, failedTask, () => readSnapshot(args, failedJob!.git_publication!));
+      if (picture) error = Object.assign(unreadableError([picture]), error instanceof ConnectionError && error.details?.build_diagnostic ? { details: { unreadable_media: [picture], unreadable_media_total: 1, build_diagnostic: error.details.build_diagnostic } } : {});
       if (!failedJob?.git_publication?.deployed) await new OrganizationBuildQueue().cancel(args.orgId, key);
     }
     const failure = { stage: failedJob?.phase ?? 'preparing the publication',
@@ -420,6 +424,7 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       ...(error instanceof DerivationError ? { provider: error.provider } : {}),
       ...(error instanceof ConnectionError && error.details?.build_diagnostic ? { diagnostic: error.details.build_diagnostic } : {}),
       ...(error instanceof ConnectionError && Array.isArray(error.details?.missing_media) ? { missing_media: error.details.missing_media, missing_media_total: error.details.missing_media_total } : {}),
+      ...(error instanceof ConnectionError && Array.isArray(error.details?.unreadable_media) ? { unreadable_media: error.details.unreadable_media, unreadable_media_total: error.details.unreadable_media_total } : {}),
       ...(error instanceof ConnectionError && Array.isArray(error.details?.missing_extension_markup) ? { missing_extension_markup: error.details.missing_extension_markup } : {}),
       ...(error instanceof ConnectionError && error.code === 'publication_validation_failed' ? failureValidationIssues(error.details, failedReport) : {}),
       ...(error instanceof ConnectionError && error.details?.cloudflare_errors ? { provider: 'Cloudflare', provider_operation: error.details.operation, http_status: error.details.http_status } : {}) };
