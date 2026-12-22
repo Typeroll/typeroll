@@ -68,7 +68,7 @@ const inventory = { moves: [{ kind: 'content', message: 'Pages move with the sit
 const transfer = (extra: Record<string, unknown> = {}) => ({ id: transferId, status: 'executing', direction: 'outgoing', digest: 'sha256:1', inventory, expires_at: '2027-01-05T00:00:00Z', source: { site_id: site, site_name: 'Moving site', organization_id: org },
   target: { organization_name: 'Receiving company', site_id: site }, execution: { step: 'move_domain', notes: [], waiting: null }, cancellable: true, cancel_requested: null, cleanup: null, domain: {}, ...extra });
 const zone = { name: 'moving.example', target_name_servers: ['cat.ns.cloudflare.com', 'dan.ns.cloudflare.com'], plan: null, applied: null, registrar: { registrar: 'cloudflare' } };
-const plan = { digest: 'p1', warnings: [], manual: [{ item: 'Email Routing', reason: 'Enable it in the new zone.' }],
+const plan = { digest: 'p1', warnings: [], missing: ['MX moving.example → mx.mail.example', 'TXT moving.example → v=DKIM1'], manual: [{ item: 'Email Routing', reason: 'Enable it in the new zone.' }],
   items: [{ action: 'switch', record: { type: 'CNAME', name: 'moving.example', content: 'typeroll-aaaaaaaaaaaaaaaaaaaaaaaa.pages.dev', proxied: true } }, { action: 'copy', record: { type: 'TXT', name: 'moving.example', content: `v=DKIM1; p=${'A'.repeat(200)}` } }] };
 const migration = (extra: Record<string, unknown> = {}) => ({ state: 'ready', mode: 'zone_moves', error: null, warnings: [], leftovers: [], source: { website_host: 'moving.example' }, copy: { unique: 4, cursor: 4 }, zone, activation_gap: [], proof: null, ...extra });
 const gap = [{ code: 'validate_pages_domain', hosts: ['moving.example'], message: 'Expect a possible short interruption.' }, { code: 'edge_certificate', hosts: ['www.moving.example'], message: 'www.moving.example has no certificate until Cloudflare issues one.' }];
@@ -103,6 +103,7 @@ test('each step of the move has one action, names what visitors may meet and ask
   await now.getByRole('button', { name: 'Read the DNS records' }).click();
   await expect(page.getByLabel('DNS records').getByText('Points at the new hosting')).toBeVisible();
   await fits(page);
+  await expect(now.getByText('The new zone lacks 2 records.')).toBeVisible();
   await expect(now.getByRole('button', { name: 'Copy the records' })).toBeDisabled();
   await now.getByLabel('I take care of this.').check();
   const ready = { ...view, next_action: 'approve', decided_by: 'sender_owner', migration: migration({ zone: { ...zone, plan, applied: {} }, activation_gap: gap }) };
@@ -132,7 +133,7 @@ test('each step of the move has one action, names what visitors may meet and ask
   await now.getByLabel('I approve handing over the site.').check();
   answers.hand_over = { ...proven, next_action: 'wait', next_step: 'Moving.', transfer: transfer({ status: 'completed', direction: 'incoming', execution: { step: 'done', notes: [], waiting: null }, cancellable: false, cleanup: { serving_released: null } }) };
   await now.getByRole('button', { name: 'Hand over the site' }).click();
-  await expect(summary).toHaveText('The site is yours. Publish it once, so its images no longer come from the sender.');
+  await expect(summary).toHaveText('The site is yours. Publish it once, so nothing depends on the sender any more.');
   await expect(now.getByRole('link', { name: 'Open the site' })).toBeVisible();
   await fits(page);
 
@@ -165,4 +166,45 @@ test('the receiver chooses its hosting, reads what is missing and accepts on the
   await now.getByRole('button', { name: 'Accept and start' }).click();
   await expect(now.getByRole('alert')).toHaveText('The site changed since the transfer was proposed.');
   expect(accepted).toEqual({ confirm_digest: 'sha256:1', hosting_group_id: 'group-b', new_site_id: `${site}-2` });
+});
+
+test('a site with a media host of its own: the receiver chooses whether the whole domain moves, and what stays behind is accepted by name', async ({ page }) => {
+  const host = 'media.moving.example', website = 'shop.moving.example', stays = `${host} stays with the sender, because the zone does not move. Images and live lists keep answering there.`;
+  let accepted: Record<string, unknown> | null = null;
+  const posts: Array<Record<string, unknown>> = [];
+  await page.route(`**/api/orgs/*/site-transfers/${transferId}/domain**`, route => {
+    const url = new URL(route.request().url());
+    if (route.request().method() === 'POST') posts.push(route.request().postDataJSON() as Record<string, unknown>);
+    if (accepted) return route.fulfill({ json: { migration: migration({ mode: 'dns_switch', zone: null, source: { website_host: website }, activation_gap: [{ code: 'media_host_stays', hosts: [host], message: stays }] }), next_action: 'approve', next_step: 'x', decided_by: 'sender_owner', you_decide: true, ...owner, transfer: transfer() } });
+    const mode = url.searchParams.get('domain_mode') ?? 'zone_moves';
+    return route.fulfill({ json: { migration: null, next_action: 'accept', next_step: 'x', decided_by: 'receiver_manager', you_decide: true, transfer: transfer({ status: 'pending', direction: 'incoming', execution: null, cancellable: false }),
+      ...(url.searchParams.has('hosting_group_id') ? { check: { ready: true, mode, modes: { zone_moves: true, dns_switch: true }, media_hosts: { hosts: [host], move: mode === 'zone_moves' }, zone: { name: 'moving.example' }, source: { website_host: website }, blockers: [],
+        warnings: mode === 'dns_switch' ? [{ code: 'media_host_stays', message: stays }] : [], steps: ['Typeroll copies the live site.'] } } : {}) } });
+  });
+  await page.route(`**/api/orgs/*/site-transfers/${transferId}`, route => route.fulfill({ json: { requirements: { site_id: site, site_id_available: true, hosting_groups: [{ id: 'default', name: 'Default' }] } } }));
+  await page.route(`**/api/orgs/*/site-transfers/${transferId}/accept`, route => { accepted = route.request().postDataJSON() as Record<string, unknown>; return route.fulfill({ json: {} }); });
+  await authenticatePersona(page, 'owner');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await gotoReady(page, `/app/settings/transfers/${transferId}`);
+  const now = page.getByLabel('Now');
+  await expect(now.getByLabel(`The whole domain. ${host} keeps working.`)).toBeChecked();
+  await expect(now.getByText(stays)).toHaveCount(0);
+  const agree = now.getByLabel('I have read what moves and accept it for Receiving company.');
+  await agree.check();
+  // Another choice is another thing to accept.
+  await now.getByLabel(`Only ${website}. ${host} stays with the sender.`).check();
+  await expect(now.getByText(stays)).toBeVisible();
+  await expect(agree).not.toBeChecked();
+  await fits(page);
+  await agree.check();
+  await now.getByRole('button', { name: 'Accept and start' }).click();
+  await expect(page.locator('[data-site-move-summary]')).toHaveText(`The copy is ready. Approve switching ${website} to it.`);
+  expect(accepted).toEqual({ confirm_digest: 'sha256:1', hosting_group_id: 'default', domain_mode: 'dns_switch' });
+  await expect(now.getByText(stays)).toBeVisible();
+  await now.getByLabel('I approve this change to the live site.').check();
+  await expect(now.getByRole('button', { name: 'Approve the switch' })).toBeDisabled();
+  await now.getByLabel(/^I accept this\./).check();
+  await fits(page);
+  await now.getByRole('button', { name: 'Approve the switch' }).click();
+  await expect.poll(() => posts).toEqual([{ action: 'approve', confirm_live_domains: true, accept_validation_window: true, accept_activation_gap: true }]);
 });

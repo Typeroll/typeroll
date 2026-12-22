@@ -9,10 +9,10 @@ import './SiteMove.css';
 // visitors meet name it and need a tick. Everything technical is under Details.
 
 type Item = { code: string; message: string };
-type Plan = { digest: string; warnings: string[]; manual?: Array<{ item: string; reason: string }>; items: Array<{ action: string; record: { type: string; name: string; content: string; proxied?: boolean } }> };
+type Plan = { digest: string; warnings: string[]; missing?: string[]; manual?: Array<{ item: string; reason: string }>; items: Array<{ action: string; record: { type: string; name: string; content: string; proxied?: boolean } }> };
 type Migration = {
-  state: string; mode: 'dns_switch' | 'zone_moves'; error: Item | null; warnings: string[]; leftovers: string[];
-  source: { website_host: string }; copy: { unique: number; cursor: number };
+  state: string; step?: string | null; mode: 'dns_switch' | 'zone_moves'; error: Item | null; warnings: string[]; leftovers: string[];
+  source: { website_host: string }; copy: { unique: number; cursor: number }; media?: { checked: number } | null;
   zone: { name: string; target_name_servers: string[]; source_name_servers?: string[]; plan: Plan | null; applied: unknown; registrar?: { registrar: string } | null } | null;
   activation_gap?: Array<{ code: string; hosts: string[]; message: string }>;
   proof: { ok: boolean; items: Array<{ id: string; ok: boolean; required: boolean; message: string }> } | null;
@@ -21,7 +21,7 @@ export type MoveView = {
   migration: Migration | null; next_action: string; next_step: string; rollback_available?: boolean; pending_zone_expires_at?: string;
   decided_by: 'sender_owner' | 'receiver_manager' | 'either_manager' | null; you_decide: boolean; your_roles?: { sender_owner: boolean; receiver_manager: boolean };
   current_inventory?: TransferInventory;
-  check?: { ready: boolean; mode: string | null; blockers: Item[]; warnings: Item[]; steps: string[] };
+  check?: { ready: boolean; mode: string | null; modes?: { zone_moves: boolean; dns_switch: boolean }; media_hosts?: { hosts: string[]; move: boolean }; zone?: { name: string } | null; source?: { website_host: string | null }; blockers: Item[]; warnings: Item[]; steps: string[] };
   transfer: { id: string; status: string; direction: 'incoming' | 'outgoing' | null; digest: string; inventory: TransferInventory; expires_at: string; close_reason?: string | null;
     source: { site_id: string; site_name: string; organization_id: string }; target: { organization_name: string; site_id: string | null };
     execution: { step: string; notes: string[]; waiting: { message: string } | null } | null; cancellable: boolean; cancel_requested: unknown;
@@ -60,7 +60,7 @@ export function moveSummary(view: MoveView): string {
   if (transfer.status === 'pending') return view.check && !view.check.ready ? firstSentence(view.check.blockers[0]?.message ?? view.next_step)
     : transfer.direction === 'incoming' ? 'Choose where the site will be hosted, then accept.' : `Waiting for ${transfer.target.organization_name} to accept.`;
   if (transfer.status === 'completed') return transfer.cleanup?.serving_released ? 'The site and its domain have moved.'
-    : transfer.direction === 'incoming' ? 'The site is yours. Publish it once, so its images no longer come from the sender.' : `Waiting for ${transfer.target.organization_name} to publish once. Then your old hosting is removed.`;
+    : transfer.direction === 'incoming' ? 'The site is yours. Publish it once, so nothing depends on the sender any more.' : `Waiting for ${transfer.target.organization_name} to publish once. Then your old hosting is removed.`;
   if (transfer.status !== 'executing') return 'The transfer ended. The site and its domain stayed where they were.';
   if (transfer.cancel_requested) return 'Cancelling. The site goes back to the sender.';
   if (transfer.execution && transfer.execution.step !== 'move_domain') return transfer.execution.waiting ? firstSentence(transfer.execution.waiting.message) : 'The site is being handed over. Visitors notice nothing.';
@@ -74,8 +74,8 @@ export function moveSummary(view: MoveView): string {
     case 'expect_activation': return zone?.registrar?.registrar === 'cloudflare' ? `Move ${zone.name} in Cloudflare, then confirm here.` : `Change the nameservers of ${zone?.name}, then confirm here.`;
     case 'check_activation': return `${zone?.name} is not active in the new account yet. The old hosting still serves the site.`;
     case 'hand_over': return `${host} is served by the new account. Hand the site over when you are ready.`;
-    case 'wait': return migration?.state === 'copying' ? `Copying the live site (${migration.copy.cursor} of ${migration.copy.unique} files).`
-      : migration?.state === 'armed' ? `Checking whether ${zone?.name} is active in the new account.` : migration?.error?.code === 'edge_certificate_pending' ? 'The site is served. Redirect addresses wait for their certificate.' : `Checking who serves ${host}.`;
+    case 'wait': return migration?.state === 'copying' && migration.step === 'media' ? `Copying images and files (${migration.media?.checked ?? 0} checked).` : migration?.state === 'copying' ? `Copying the live site (${migration.copy.cursor} of ${migration.copy.unique} files).`
+      : migration?.state === 'armed' ? `Checking whether ${zone?.name} is active in the new account.` : migration?.error?.code === 'edge_certificate_pending' ? 'The site is served. Its other addresses wait for Cloudflare.' : `Checking who serves ${host}.`;
     default: return firstSentence(view.next_step);
   }
 }
@@ -90,6 +90,7 @@ export function SiteMoveSteps({ orgId, transferId }: { orgId: string; transferId
   const [requirements, setRequirements] = useState<Requirements | null>(null);
   const [group, setGroup] = useState('');
   const [siteName, setSiteName] = useState('');
+  const [mode, setMode] = useState('');
   const [approved, setApproved] = useState(false);
   const [gap, setGap] = useState(false);
   const [manual, setManual] = useState(false);
@@ -105,7 +106,7 @@ export function SiteMoveSteps({ orgId, transferId }: { orgId: string; transferId
   }, [base]);
   const load = useCallback(async () => {
     try {
-      const next = await request(`/domain${group ? `?${new URLSearchParams({ hosting_group_id: group, ...(siteName ? { new_site_id: siteName } : {}) })}` : ''}`) as MoveView;
+      const next = await request(`/domain${group ? `?${new URLSearchParams({ hosting_group_id: group, ...(siteName ? { new_site_id: siteName } : {}), ...(mode ? { domain_mode: mode } : {}) })}` : ''}`) as MoveView;
       setView(next);
       if (next.transfer.status === 'pending' && next.transfer.direction === 'incoming' && !group) {
         const found = (await request('') as { requirements?: Requirements }).requirements ?? null;
@@ -113,8 +114,8 @@ export function SiteMoveSteps({ orgId, transferId }: { orgId: string; transferId
         if (found) { setGroup(found.hosting_groups[0]?.id ?? 'default'); if (!found.site_id_available) setSiteName(found.suggested_site_id ?? ''); }
       }
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'The move could not be read.'); }
-  }, [request, group, siteName]);
-  useEffect(() => { void load(); }, [request, group]);
+  }, [request, group, siteName, mode]);
+  useEffect(() => { void load(); }, [request, group, mode]);
   // Read again while Typeroll works by itself; nothing is polled while it waits for a person.
   const working = view?.next_action === 'wait' && view.transfer.status === 'executing';
   useEffect(() => {
@@ -135,7 +136,7 @@ export function SiteMoveSteps({ orgId, transferId }: { orgId: string; transferId
   const step = (action: string, extra: Record<string, unknown> = {}) => act('/domain', { action, ...extra });
 
   if (!view) return <div className="site-move">{error ? <p role="alert" className="site-move__error">{error}</p> : <p className="muted">Reading the move…</p>}</div>;
-  const { transfer, migration } = view, next = view.next_action, plan = migration?.zone?.plan ?? null, items = plan?.manual ?? [], gaps = migration?.activation_gap ?? [];
+  const { transfer, migration } = view, next = view.next_action, plan = migration?.zone?.plan ?? null, items = plan?.manual ?? [], gaps = migration?.activation_gap ?? [], check = view.check, missing = plan?.missing?.length ?? 0;
   const { steps, now } = moveSteps(view);
   const moving = transfer.status === 'executing' && transfer.execution?.step === 'move_domain' && !transfer.cancel_requested;
   const button = (label: string, action: () => void, disabled = false) => <button type="button" className="btn" disabled={busy || disabled} onClick={action}>{busy ? 'Working…' : label}</button>;
@@ -149,10 +150,16 @@ export function SiteMoveSteps({ orgId, transferId }: { orgId: string; transferId
         {!requirements.site_id_available && <label className="site-move__field">Site id here ({requirements.site_id} is taken)
           <input value={siteName} autoComplete="off" spellCheck={false} onChange={event => setSiteName(event.currentTarget.value)} /></label>}
       </>}
+      {check?.modes?.zone_moves && check.modes.dns_switch && check.media_hosts && <fieldset className="site-move__group">
+        <legend>What moves of {check.zone?.name}</legend>
+        <label className="site-move__confirm"><input type="radio" name="domain-mode" checked={(mode || check.mode) === 'zone_moves'} disabled={busy} onChange={() => { setMode('zone_moves'); setApproved(false); }} /><span>The whole domain. {check.media_hosts.hosts.join(', ')} keeps working.</span></label>
+        <label className="site-move__confirm"><input type="radio" name="domain-mode" checked={(mode || check.mode) === 'dns_switch'} disabled={busy} onChange={() => { setMode('dns_switch'); setApproved(false); }} /><span>Only {check.source?.website_host}. {check.media_hosts.hosts.join(', ')} stays with the sender.</span></label>
+      </fieldset>}
+      {check?.ready && check.warnings.filter(item => item.code === 'media_host_stays').map(item => <p key={item.code}>{item.message}</p>)}
       {view.check && !view.check.ready && <ul className="site-move__error">{view.check.blockers.map(item => <li key={item.code + item.message}>{item.message}</li>)}</ul>}
       {view.check?.ready && <Tick checked={approved} onChange={setApproved}>I have read what moves and accept it for {transfer.target.organization_name}.</Tick>}
       <div className="site-move__actions">
-        {view.check && !view.check.ready ? button('Check again', () => { void load(); }) : button('Accept and start', () => { void act('/accept', { confirm_digest: transfer.digest, hosting_group_id: group || 'default', ...(siteName ? { new_site_id: siteName } : {}) }); }, !approved)}
+        {view.check && !view.check.ready ? button('Check again', () => { void load(); }) : button('Accept and start', () => { void act('/accept', { confirm_digest: transfer.digest, hosting_group_id: group || 'default', ...(siteName ? { new_site_id: siteName } : {}), ...(mode ? { domain_mode: mode } : {}) }); }, !approved || (!!mode && check?.mode !== mode))}
       </div>
     </>;
   } else if (transfer.status === 'completed' && transfer.direction === 'incoming' && transfer.target.site_id && !transfer.cleanup?.serving_released) {
@@ -164,6 +171,7 @@ export function SiteMoveSteps({ orgId, transferId }: { orgId: string; transferId
       case 'create_zone': primary = button('Add the domain', () => { void step('create_zone'); }); break;
       case 'review_dns': primary = button('Read the DNS records', () => { void step('review_dns'); }); break;
       case 'apply_dns': primary = <>
+        {missing > 0 && <p>The new zone lacks {missing === 1 ? 'one record' : `${missing} records`}. Mail and other services need them before the domain moves.</p>}
         {items.length > 0 && <><h3>Not copied: set up yourself</h3><ul>{items.map(item => <li key={item.item}><strong>{item.item}</strong>. {item.reason}</li>)}</ul>
           <Tick checked={manual} onChange={setManual}>I take care of {items.length === 1 ? 'this' : `these ${items.length}`}.</Tick></>}
         <div className="site-move__actions">{button('Copy the records', () => { void step('apply_dns', { plan_digest: plan!.digest, ...(manual ? { acknowledge_manual_items: true } : {}) }); }, items.length > 0 && !manual)}
@@ -172,11 +180,12 @@ export function SiteMoveSteps({ orgId, transferId }: { orgId: string; transferId
       case 'approve': {
         const switches = migration!.mode === 'dns_switch';
         primary = <>
-          {switches ? <Tick checked={gap} onChange={setGap}>{migration!.source.website_host} may be unavailable for a short time while Cloudflare checks it. If it is not served in time, Typeroll switches back.</Tick>
+          {switches && gaps.length > 0 && <><h3>What visitors may notice</h3><ul>{gaps.map(item => <li key={item.code}>{item.message}</li>)}</ul></>}
+          {switches ? <Tick checked={gap} onChange={setGap}>{gaps.length > 0 && 'I accept this. '}{migration!.source.website_host} may be unavailable for a short time while Cloudflare checks it. If it is not served in time, Typeroll switches back.</Tick>
             : gaps.length > 0 && <><h3>What visitors may notice</h3><ul>{gaps.map(item => <li key={item.code}>{item.message}</li>)}</ul><Tick checked={gap} onChange={setGap}>I accept this.</Tick></>}
           {!switches && <p>{migration!.zone?.registrar?.registrar === 'cloudflare' ? '' : `If ${migration!.zone?.name} is registered with Cloudflare: `}Cloudflare locks the domain for 30 days after a move. Treat this step as final.</p>}
           <Tick checked={approved} onChange={setApproved}>I approve this change to the live site.</Tick>
-          <div className="site-move__actions">{button(switches ? 'Approve the switch' : 'Approve the move', () => { void step('approve', { confirm_live_domains: true, ...(switches ? { accept_validation_window: gap } : gaps.length ? { accept_activation_gap: gap } : {}) }); }, !approved || ((switches || gaps.length > 0) && !gap))}</div>
+          <div className="site-move__actions">{button(switches ? 'Approve the switch' : 'Approve the move', () => { void step('approve', { confirm_live_domains: true, ...(switches ? { accept_validation_window: gap } : {}), ...(gaps.length ? { accept_activation_gap: gap } : {}) }); }, !approved || ((switches || gaps.length > 0) && !gap))}</div>
         </>; break;
       }
       case 'expect_activation': {

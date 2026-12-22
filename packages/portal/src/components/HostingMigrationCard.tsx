@@ -13,7 +13,7 @@ type Migration = {
   id: string; state: string; mode: 'dns_switch' | 'zone_moves'; error: { code: string; message: string } | null;
   source: { website_host: string }; target: { hosting_group_id: string; project: string };
   copy: { unique: number; cursor: number };
-  zone: { name: string; target_name_servers: string[]; plan: { digest: string; items: Array<{ action: string; record: { type: string; name: string; content: string; proxied?: boolean } }>; manual?: Array<{ item: string; reason: string }>; warnings: string[] } | null } | null;
+  zone: { name: string; target_name_servers: string[]; plan: { digest: string; items: Array<{ action: string; record: { type: string; name: string; content: string; proxied?: boolean } }>; manual?: Array<{ item: string; reason: string }>; warnings: string[]; missing?: string[] } | null } | null;
   proof: Proof | null; warnings: string[]; leftovers: string[]; after_activation: string[];
   activation_gap?: Array<{ code: string; message: string }>; transfer_id?: string | null;
 };
@@ -128,6 +128,7 @@ export function HostingMigrationCard({ siteId, targetGroupId, onClose, canPublis
     primary = <button className="btn" disabled={busy} onClick={() => act(next)}>{BUTTON_LABEL[next]}</button>;
   } else if (open && next === 'apply_dns' && plan) {
     primary = <>
+      {!!plan.missing?.length && <p>The new zone lacks {plan.missing.length === 1 ? 'one record' : `${plan.missing.length} records`}. Mail and other services need them before the domain moves.</p>}
       {manual.length > 0 && <label className="hosting-migration__confirm"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.currentTarget.checked)} />
         <span>I will set up the {manual.length === 1 ? 'item' : `${manual.length} items`} that do not move with the zone myself (listed under Details).</span></label>}
       <button className="btn" disabled={busy || (manual.length > 0 && !acknowledged)} onClick={() => act('apply_dns', { plan_digest: plan.digest, ...(acknowledged ? { acknowledge_manual_items: true } : {}) })}>{BUTTON_LABEL.apply_dns}</button>
