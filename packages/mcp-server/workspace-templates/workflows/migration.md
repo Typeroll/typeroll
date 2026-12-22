@@ -122,6 +122,12 @@ hero files and every embed, in Chromium and WebKit; until it passes, the site is
 not ready to deliver (scripts/README.md). Check whole-card targets with
 card-stacking-check.cjs and inspect actual desktop/mobile screenshots. Record a
 QA round and platform findings. Review on the owner's phone when possible.
+When you save the future hosts with `set_publishing_domains`, before
+`prepare_publishing_domain_change`, set `media_host` to
+`media.<registrable domain>` in the same call, on the conditions in "The site's own
+media host" (workflows/new-site.md). Look for an existing `media` DNS record in
+the old site's zone first. Added later, it takes a second production publication
+and changes every image address again.
 Domain preparation/cutover and production indexing follow their own explicit
 approval scope and the platform's current guided flow; do not bypass readiness.
 Do not request a second approval for a step the owner has already authorized.

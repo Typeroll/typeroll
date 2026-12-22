@@ -100,6 +100,9 @@ indexing have distinct effects but do not require repeated approval if covered.
 - [ ] Fonts on the published address: `/_typeroll/fonts/fonts.css` has `@font-face`
   rules for each chosen family, every font file returns 200, no request goes to
   fonts.googleapis.com/fonts.gstatic.com, and `document.fonts` shows each family loaded.
+- [ ] The site's own domain is saved together with its own media host,
+  `media.<registrable domain>`, or the notebook says why it is not
+  (workflows/new-site.md, "The site's own media host").
 - [ ] Read domain publication intent before deployment; distinguish test-host
   updates, future-host candidates and explicit traffic approval.
 - [ ] Inspect the frozen candidate's noindex/robots output, not only current CMS settings.

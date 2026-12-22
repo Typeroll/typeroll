@@ -71,6 +71,16 @@ checks, URL parity and screenshot runs slowly: home ISPs, routers and DNS
 resolvers can throttle or block rapid requests from one machine. The workspace
 starter's scripts pace themselves; prefer a cloud session for full-site checks.
 
+## Before you switch the domain
+
+Save the site's own domain and its own media host in the same step, for example
+`www.example.com` and `media.example.com`. Then there is one switch, and image
+addresses never change afterwards. It needs automatic DNS and the domain's zone
+in the organization's connected Cloudflare account; otherwise leave the media
+host empty and the organization's shared one is used. The report does not check
+this. See
+[Give each site its own media host](../../publishing/domains/#give-each-site-its-own-media-host).
+
 ## Share image
 
 The image social networks and chat apps show when someone shares a page that

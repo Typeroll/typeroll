@@ -154,6 +154,30 @@ website host and optional media host. Choose the media path prefix: a separate
 media hostname can use an empty prefix, while sharing the website host can use
 `/media`.
 
+### Give each site its own media host
+
+Set the media host when you save the site's own domain, in the same
+`set_publishing_domains` call or form: `media.` and the registrable domain, so
+`www.example.com` gets `media.example.com`. The site then has one switch, and its
+image addresses never change afterwards.
+
+- **What it needs:** automatic DNS, and the domain's zone in the organization's
+  connected Cloudflare account. Otherwise leave the media host empty, and the
+  organization's shared media host serves the images. Typeroll never replaces an
+  existing DNS record for a media host; when `media.` already has one, choose
+  another name or leave it empty.
+- **On a site that is already live,** saving changes nothing by itself. Normal
+  publications keep the current image addresses until you prepare the domain
+  change and approve it. Preparing publishes the live site again. Old addresses on
+  the shared media host keep working.
+- **It does not make pages faster.** A browser opens one extra connection to a
+  separate media host, whether it is the site's own or shared. Only media on the
+  website host with the path prefix `/media` avoids that connection. The images
+  are then part of the website's deployment, so every image file, its prepared
+  sizes included, counts towards the 20,000 files one publication can hold. That
+  is the limit of Cloudflare Pages on its Free plan, and Typeroll applies it to
+  every site.
+
 ### Media host readiness
 
 A separate media host serves the organization's public R2 bucket through an R2
