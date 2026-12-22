@@ -253,9 +253,29 @@ export interface SiteTransferDomainResult {
   deployment_id: string;
   /** The copied publication both accounts served at the hand-over; cleanup waits for another one. */
   publication_id: string;
+  /** What the pages now online read besides the site itself, until the receiver has published it. */
+  media?: SiteTransferDomainMedia | null;
   /** The sender's project, which gives the site's hosts up before it is removed. */
   source: { hosting_group_id: string; account_id: string; project: string };
   proven_at: string;
+}
+
+/** The site's own media hosts after a domain move, and where its live files are written. */
+export interface SiteTransferDomainMedia {
+  /** Media hosts of the site's own. `moved`: the receiver's storage serves them now; otherwise they stay with the sender. */
+  hosts: Array<{ host: string; rooted: boolean }>;
+  moved: boolean;
+  /** `media/<media_id>` in every bucket. */
+  prefix: string;
+  /** The site's media host setting, when it moved. */
+  media_host: string | null;
+  media_path_prefix: string;
+  /** Hosts of earlier publications that moved too. */
+  aliases: Array<{ website_host: string | null; media_host: string | null; media_path_prefix: string }>;
+  source: { account_id: string; bucket: string } | null;
+  target: { account_id: string; bucket: string } | null;
+  /** Where the live files of the pages now online are; null when the site has none that can change. */
+  live: { base_url: string; host: string; org_id: string; account_id: string; bucket: string; key_prefix: string } | null;
 }
 
 /** The domain move of a transfer with `move_domain`. Its progress is the site's hosting migration, whose id is the transfer's. */

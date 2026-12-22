@@ -9,178 +9,16 @@
 // executor are real.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { APIRoute } from 'astro';
-import { MAIN_VERSION_ID, paths, siteTransferPaths, type Site } from '@typeroll/shared';
-import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
-import { A, B, NS_A, NS_B, PUBLICATION, world as createWorld, worldRuntime, type World } from '../helpers/hosting-world';
-import { generatedCloudflareNames } from '../../lib/publishing/cloudflare-account-claims';
+import { paths, siteTransferPaths, type Site } from '@typeroll/shared';
+import { A, B, NS_A, NS_B, PUBLICATION, worldRuntime } from '../helpers/hosting-world';
+import {
+  DAY, NEW, OLD, SITE, SOURCE, TARGET, accepted, action, activate, armed, begin, call, domain, drain, end, events, finish, handOver, inventory, moving, names, postForm, prepare, propose, proven, senderServes, sourceSite, status, store, stored,
+} from '../helpers/site-move';
 
-const SOURCE = 'source-org';
-const TARGET = 'target-org';
-const SITE = 'shop';
-const OLD = generatedCloudflareNames(SOURCE, SITE).pages_project!;
-const NEW = generatedCloudflareNames(TARGET, SITE).pages_project!;
-const DAY = 86_400_000;
+vi.mock('../../lib/publishing/cloudflare-oauth', async () => ({ cloudflareClient: (await import('../helpers/site-move')).cloudflareClientFor }));
 
-const fake = vi.hoisted(() => ({ state: null as any }));
-vi.mock('../../lib/publishing/cloudflare-oauth', () => ({
-  cloudflareClient: vi.fn(async (org: string) => fake.state.client(org === 'target-org' ? fake.state.B : fake.state.A)),
-}));
-
-async function store() { return (await import('../../lib/datastore')).getStore(); }
-async function stored(id: string) { return (await import('../../lib/site-transfer/core')).readTransfer(id); }
-async function events(id: string) { return (await (await import('../../lib/site-transfer/core')).listTransferAudit(SOURCE, id)).map(entry => entry.event); }
-const sourceSite = async () => (await store()).getDoc<Site>(paths.site(SOURCE, SITE));
-
-/** The world, both Organizations and the site as it is published: with a www redirect when the domain is an apex. */
-async function prepare(options: { apex?: boolean; config?: Record<string, unknown>; site?: Record<string, unknown> } = {}): Promise<World> {
-  const w: World = fake.state = createWorld({ apex: options.apex !== false, project: OLD });
-  if (options.apex !== false) {
-    w.records['zone-a'].push({ id: 'r-www', type: 'CNAME', name: 'www.example.com', content: `${OLD}.pages.dev`, proxied: true, ttl: 1 });
-    w.rulesets['zone-a/http_request_dynamic_redirect'] = { id: 'rs-redirect', rules: [{ id: 'y1', ref: 'typeroll_previous_t_1', description: 'Typeroll: www', expression: 'http.host in {"www.example.com"}', action: 'redirect', action_parameters: {}, enabled: true }] };
-    w.hosts['www.example.com'] = url => new Response(null, { status: 301, headers: { location: `https://example.com${url.pathname}${url.search}` } });
-  }
-  const { setHostingMigrationRuntime } = await import('../../lib/publishing/hosting-migration');
-  setHostingMigrationRuntime(worldRuntime(w));
-  const s = await store();
-  const { connectionPath } = await import('../../lib/publishing/connections');
-  const { organizationDomainConfigPath, siteDomainConfigPath } = await import('../../lib/publishing/domain-config');
-  const { claimCloudflareResource } = await import('../../lib/publishing/cloudflare-account-claims');
-  await s.setDoc(paths.org(SOURCE), { name: 'Source agency' });
-  await s.setDoc(paths.org(TARGET), { name: 'Customer AB' });
-  for (const [org, id, role] of [[SOURCE, 'owner', 'owner'], [SOURCE, 'admin', 'admin'], [TARGET, 'towner', 'owner'], [TARGET, 'tadmin', 'admin'], [TARGET, 'teditor', 'editor'], [SOURCE, 'both', 'owner'], [TARGET, 'both', 'admin']] as const) {
-    await s.setDoc(`${paths.members(org)}/${id}`, { role, email: `${id}@${org}.test` });
-  }
-  await s.setDoc(connectionPath(SOURCE, 'cloudflare'), { status: 'connected', revision: 'r1', cloudflare: { account_id: A, account_name: 'Old' } });
-  await s.setDoc(connectionPath(TARGET, 'cloudflare'), { status: 'connected', revision: 'r2', cloudflare: { account_id: B, account_name: 'New' } });
-  await s.setDoc(organizationDomainConfigPath(SOURCE), { revision: 'o1', default_domain: null, sites_domain: 'sites.old-host.com', media_host: null, dns_mode: 'automatic', verified_at: null });
-  await s.setDoc(organizationDomainConfigPath(TARGET), { revision: 'o2', default_domain: null, sites_domain: 'sites.new-host.com', media_host: null, dns_mode: 'automatic', verified_at: null });
-  await s.setDoc(paths.site(SOURCE, SITE), { name: 'Shop', created_at: '2026-01-01', hosting_adapter: 'cloudflare', hosting_assignment_locked: true, domain: w.website, domain_status: 'live', ...options.site });
-  await s.setDoc(paths.version(SOURCE, SITE, MAIN_VERSION_ID), { name: 'Main', kind: 'main', created_at: '2026-01-01' });
-  for (let i = 0; i < 5; i++) await s.setDoc(paths.page(SOURCE, SITE, `page-${i}`), { title: `Page ${i}`, slug: `p${i}` });
-  await s.setDoc(`${paths.forms(SOURCE, SITE)}/contact`, { name: 'Contact', actions: [], created_at: '2026-01-01T00:00:00Z', steps: [{ id: 'main', blocks: [{ id: 'n', type: 'form/text', data: { name: 'name', label: 'Name' } }] }] });
-  await s.setDoc(`${paths.submissions(SOURCE, SITE)}/sub-1`, { form_id: 'contact', status: 'complete', data: { name: 'Ada' }, created_at: '2026-02-01T00:00:00Z' });
-  const hosts = { website_host: w.website, media_host: null, media_path_prefix: '' };
-  await s.setDoc(siteDomainConfigPath(SOURCE, SITE), { revision: 'c1', desired: hosts, active: hosts, published: { hosts, dns_mode: 'automatic', publication_id: PUBLICATION, job_id: 'job-1' }, dns_mode: 'automatic', state: 'live', media_aliases: [],
-    ...(options.apex !== false ? { implicit_redirects: [{ host: 'www.example.com', target_host: 'example.com', source: 'default', status: 'verified', message: '', issue: null, next_action: null }] } : {}), ...options.config });
-  await s.setDoc(`${paths.site(SOURCE, SITE)}/publishing_targets/main`, { job_id: null, lease_id: null, lease_until: 0, last_publication: {
-    publication_id: PUBLICATION, hosting_group_id: 'default', hosting_group_revision: 'o1', account_id: A, project: OLD, owner: 'gh', repo: OLD, branch: 'main', commit: 'c0ffee', deployment_id: 'dep-old', candidate_verified_id: 'dep-old',
-    deployment_receipt: { id: 'dep-old', url: `https://abc123.${OLD}.pages.dev`, uses_functions: false }, build_engine_revision: 'e1', build_task_key: 'task-1', static_checks_key: 'x.json', website_host: w.website } });
-  await s.setDoc(paths.deploy(SOURCE, SITE, 'job-1'), { status: 'succeeded', phase: 'live', environment: 'production' });
-  await claimCloudflareResource(SOURCE, A, 'pages_project', OLD, { siteId: SITE });
-  return w;
-}
-
-type Reply = { status: number; json: any };
-const tokenOf: Record<string, string> = {};
-async function token(user: string) { return tokenOf[user] ??= (await (await import('../../lib/api-keys')).createPersonalConnection(user, user)).token; }
-async function call(handler: APIRoute, method: string, url: string, user: string, org: string, params: Record<string, string>, body?: unknown): Promise<Reply> {
-  const request = new Request(url, { method, headers: { authorization: `Bearer ${await token(user)}`, 'Typeroll-Organization': org, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
-  const response = await handler({ request, params, url: new URL(url), cookies: { get: () => undefined }, locals: {} } as never) as Response;
-  return { status: response.status, json: await response.json().catch(() => null) };
-}
-async function inventory(user = 'owner', query: Record<string, string> = {}) {
-  const { GET } = await import('../../pages/api/v1/sites/[siteId]/transfer');
-  return call(GET, 'GET', `https://portal.test/api/v1/sites/${SITE}/transfer?${new URLSearchParams({ target_organization_id: TARGET, submissions: 'follow', move_domain: 'true', ...query })}`, user, SOURCE, { siteId: SITE });
-}
-async function propose(user = 'owner', extra: Record<string, unknown> = {}) {
-  const read = await inventory(user);
-  expect(read.json.blockers).toEqual([]);
-  const { POST } = await import('../../pages/api/v1/sites/[siteId]/transfer');
-  return call(POST, 'POST', `https://portal.test/api/v1/sites/${SITE}/transfer`, user, SOURCE, { siteId: SITE }, { ...read.json.confirm.body, ...extra });
-}
-async function action(id: string, name: string, user: string, org: string, body: Record<string, unknown> = {}) {
-  const { POST } = await import('../../pages/api/v1/organization/site-transfers/[transferId]/[action]');
-  return call(POST, 'POST', `https://portal.test/api/v1/organization/site-transfers/${id}/${name}`, user, org, { transferId: id, action: name }, body);
-}
-async function domain(id: string, user: string, org: string, body: Record<string, unknown>) {
-  const { POST } = await import('../../pages/api/v1/organization/site-transfers/[transferId]/domain');
-  return call(POST, 'POST', `https://portal.test/api/v1/organization/site-transfers/${id}/domain`, user, org, { transferId: id }, body);
-}
-async function status(id: string, user = 'owner', org = SOURCE, query = '') {
-  const { GET } = await import('../../pages/api/v1/organization/site-transfers/[transferId]/domain');
-  return call(GET, 'GET', `https://portal.test/api/v1/organization/site-transfers/${id}/domain${query}`, user, org, { transferId: id });
-}
-
-/** Deliver the migration's scheduled runs until it waits for someone. */
-async function drain(id: string, at = 0, limit = 30) {
-  const { hostingMigrationPath, readHostingMigration } = await import('../../lib/publishing/hosting-migration');
-  const { workPath } = await import('../../lib/scheduling/index');
-  const { executeScheduledWork } = await import('../../lib/scheduling/worker');
-  const path = workPath(hostingMigrationPath(SOURCE, SITE, id), 'hosting_migration_run');
-  for (let i = 0; i < limit; i++) {
-    const before = await readHostingMigration(SOURCE, SITE, id);
-    const work = await (await store()).getDoc<any>(path);
-    if (!work || work.due_at >= Number.MAX_SAFE_INTEGER) return before!;
-    await executeScheduledWork(path.split('/').pop()!, work.generation, new Date(Math.max(Date.now(), work.due_at, at)));
-    if ((await readHostingMigration(SOURCE, SITE, id))?.revision === before?.revision) return before!;
-  }
-  return (await readHostingMigration(SOURCE, SITE, id))!;
-}
-
-/** Propose and accept; the copy is done and the move waits for people. */
-async function accepted(): Promise<string> {
-  const created = await propose();
-  expect(created.status).toBe(201);
-  const id = created.json.transfer.id;
-  const reply = await action(id, 'accept', 'tadmin', TARGET, { confirm_digest: created.json.transfer.digest, hosting_group_id: 'default' });
-  expect(reply.status).toBe(200);
-  expect(reply.json).toMatchObject({ status: 'executing', step: 'move_domain' });
-  expect((await drain(id)).state).toBe('ready');
-  return id;
-}
-/** The receiver prepares the zone and the sender's owner approves with the listed gap. */
-async function armed(): Promise<string> {
-  const id = await accepted();
-  expect((await domain(id, 'tadmin', TARGET, { action: 'create_zone' })).status).toBe(200);
-  const plan = (await domain(id, 'tadmin', TARGET, { action: 'review_dns' })).json.migration.zone.plan;
-  expect((await domain(id, 'tadmin', TARGET, { action: 'apply_dns', plan_digest: plan.digest, acknowledge_manual_items: true })).status).toBe(200);
-  const reply = await domain(id, 'owner', SOURCE, { action: 'approve', confirm_live_domains: true, accept_activation_gap: true });
-  expect(reply.json.migration.state).toBe('armed');
-  return id;
-}
-function activate(w: World) {
-  w.publicNs['example.com'] = NS_B;
-  w.zones.find(zone => zone.account === B)!.status = 'active';
-  w.zones.find(zone => zone.account === A)!.status = 'moved';
-}
-async function proven(w: World): Promise<string> {
-  const id = await armed();
-  activate(w);
-  await domain(id, 'owner', SOURCE, { action: 'expect_activation' });
-  expect((await drain(id)).state).toBe('proven');
-  return id;
-}
-const handOver = (id: string, user = 'owner') => domain(id, user, user === 'both' ? TARGET : SOURCE, { action: 'hand_over', confirm_live_domains: true });
-async function finish(id: string) {
-  const { continueSiteTransfer } = await import('../../lib/site-transfer/service');
-  let outcome = await continueSiteTransfer({ transferId: id, orgId: TARGET, actor: { kind: 'org_member', id: 'towner', role: 'owner', via: 'api' } });
-  for (let i = 0; i < 100 && outcome.status === 202; i++) outcome = await continueSiteTransfer({ transferId: id, orgId: TARGET, actor: { kind: 'org_member', id: 'towner', role: 'owner', via: 'api' } });
-  return outcome;
-}
-async function postForm(name: string, org = SOURCE) {
-  const { signFormToken } = await import('../../lib/forms-signing');
-  const { POST: submit } = await import('../../pages/api/forms/submit');
-  const body = new FormData();
-  body.set('_token', signFormToken(org, SITE, 'contact')); body.set('_protocol', '1'); body.set('name', name);
-  return submit({ request: new Request('http://localhost/api/forms/submit', { method: 'POST', headers: { 'x-forwarded-for': '10.0.0.22', accept: 'application/json' }, body }) } as never) as Promise<Response>;
-}
-const names = async (org: string) => (await (await store()).listDocs<{ data: { name: string } }>(paths.submissions(org, SITE))).map(item => item.data.name).sort();
-/** What visitors depend on in the sender's account. */
-const senderServes = (w: World) => ({ project: w.projects.has(`${A}/${OLD}`), domains: [...w.projects.get(`${A}/${OLD}`)?.domains.keys() ?? []], record: w.records['zone-a'].find(record => record.id === 'r-web') });
-
-beforeEach(async () => {
-  makeTmpFixtures();
-  await resetDatastore();
-  for (const key of Object.keys(tokenOf)) delete tokenOf[key];
-  vi.stubEnv('INTEGRATIONS_SECRET_KEY', 'synthetic-encryption-key-for-tests-only-32chars');
-  process.env.FORMS_HMAC_SECRET = 'f'.repeat(48);
-});
-afterEach(async () => {
-  (await import('../../lib/publishing/hosting-migration')).setHostingMigrationRuntime(null);
-  vi.unstubAllEnvs();
-  vi.restoreAllMocks();
-});
+beforeEach(begin);
+afterEach(end);
 
 describe('proposing and accepting', () => {
   it('puts the domain in the inventory and digest both sides approve, and leaves a transfer without it as it was', async () => {
@@ -223,7 +61,7 @@ describe('proposing and accepting', () => {
     expect(await (await store()).getDoc(siteTransferPaths.hold(TARGET, SITE))).toBeNull();
   });
 
-  it('refuses what would break images, a host the receiver already uses, and one shared account', async () => {
+  it('refuses a media host without storage on both sides, a host the receiver already uses, and one shared account', async () => {
     const w = await prepare();
     const s = await store();
     const { siteDomainConfigPath } = await import('../../lib/publishing/domain-config');
@@ -236,7 +74,7 @@ describe('proposing and accepting', () => {
     const hosts = { website_host: 'example.com', media_host: 'media.example.com', media_path_prefix: '' };
     const live = (await s.getDoc<any>(siteDomainConfigPath(SOURCE, SITE)))!;
     await s.updateDoc(siteDomainConfigPath(SOURCE, SITE), { active: hosts, published: { ...live.published, hosts } });
-    expect(await codes()).toEqual(['media_host_zone_moves']);
+    expect(await codes()).toEqual(['source_media_storage_unavailable', 'target_media_storage_required']);
     await s.updateDoc(siteDomainConfigPath(SOURCE, SITE), { active: live.active, published: live.published });
     await s.setDoc(paths.site(TARGET, 'other'), { name: 'Other', created_at: '2026-01-01' });
     await s.setDoc(siteDomainConfigPath(TARGET, 'other'), { revision: 'x', desired: { website_host: 'www.example.com', media_host: null, media_path_prefix: '' }, active: null, media_aliases: [], dns_mode: 'automatic', state: 'declared' });
@@ -245,7 +83,7 @@ describe('proposing and accepting', () => {
     expect(await codes()).toEqual(['domain_host_in_use']);
     await s.deleteDoc(siteDomainConfigPath(TARGET, 'other'));
     await s.updateDoc(connectionPath(TARGET, 'cloudflare'), { cloudflare: { account_id: A, account_name: 'Shared' } });
-    fake.state.B = A;
+    moving.state.B = A;
     expect(await codes()).toContain('same_hosting_account');
     expect(w.calls.filter(item => !item.startsWith('GET'))).toEqual([]);
   });

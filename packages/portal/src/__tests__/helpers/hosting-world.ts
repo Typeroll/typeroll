@@ -3,6 +3,8 @@
 // holds the live site and its zone; account B is where it moves.
 
 import { createHash } from 'node:crypto';
+import { vi } from 'vitest';
+import { DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client, S3ServiceError } from '../../lib/net/s3';
 import type { HostingMigrationRuntime } from '../../lib/publishing/hosting-migration';
 import { ProviderError } from '../../lib/publishing/providers.mjs';
 
@@ -70,6 +72,11 @@ export function world(options: { apex?: boolean; project?: string } = {}) {
     zoneCreateError: null as null | ProviderError,
     /** Cloudflare Registrar registrations per account (absent: 404, a number: that HTTP error). */
     registrar: {} as Record<string, Record<string, any>>,
+    /** R2: objects per `account/bucket`, custom domains per `account/bucket/host`, CORS per bucket. */
+    buckets: new Map<string, Map<string, StoredObject>>(), mediaDomains: new Map<string, { zoneId: string; enabled: boolean }>(), cors: {} as Record<string, any[]>,
+    refuseMediaDomain: false, mediaPending: false,
+    /** Storage calls that fail: a test on `METHOD account/bucket/key`. */
+    storageFails: null as null | ((call: string) => boolean), storageCalls: [] as string[],
     /** The same in the Registrar API that replaced it (`/registrar/registrations`). */
     registrations: {} as Record<string, Record<string, any>>,
     /** Certificates of a zone (absent: Cloudflare refuses the read). */
@@ -95,6 +102,24 @@ export function world(options: { apex?: boolean; project?: string } = {}) {
           const entry = state.registrar[account]?.[decodeURIComponent(m[2])];
           if (typeof entry === 'number') throw new ProviderError('Cloudflare', entry, [10000]);
           return entry ? structuredClone(entry) : missing();
+        }
+        m = /^\/accounts\/([a-f0-9]{32})\/r2\/buckets\/([a-z0-9-]+)\/(cors|domains\/custom)(?:\/([^/]+))?$/.exec(route);
+        if (m) {
+          if (m[1] !== account) throw new ProviderError('Cloudflare', 403, [10000]);
+          if (m[3] === 'cors') { if (method === 'PUT') state.cors[m[2]] = opts.body.rules; return { rules: state.cors[m[2]] ?? [] }; }
+          const at = `${account}/${m[2]}`;
+          if (method === 'POST') {
+            const zone = zones.find(item => item.id === opts.body.zoneId && item.account === account);
+            if (!zone || state.refuseMediaDomain) throw new ProviderError('Cloudflare', 400, [10048]);
+            state.mediaDomains.set(`${at}/${opts.body.domain}`, { zoneId: zone.id, enabled: true });
+            (records[zone.id] ??= []).push({ id: `r2-${opts.body.domain}-${zone.id}`, type: 'CNAME', name: opts.body.domain, content: 'public.r2.dev', proxied: true, ttl: 1, meta: { read_only: true } });
+            return { domain: opts.body.domain, enabled: true };
+          }
+          const name = decodeURIComponent(m[4]!), found = state.mediaDomains.get(`${at}/${name}`);
+          if (!found) return missing();
+          if (method === 'DELETE') { state.mediaDomains.delete(`${at}/${name}`); records[found.zoneId] = (records[found.zoneId] ?? []).filter(record => record.id !== `r2-${name}-${found.zoneId}`); return { domain: name }; }
+          const active = zones.some(item => item.id === found.zoneId && item.status === 'active') && !state.mediaPending;
+          return { domain: name, ...found, status: { ownership: active ? 'active' : 'pending', ssl: active ? 'active' : 'pending' } };
         }
         m = /^\/zones\?account\.id=([^&]+)&name=([^&]+)/.exec(route);
         if (m) return zones.filter(zone => zone.account === account && zone.account === decodeURIComponent(m![1]) && zone.name === decodeURIComponent(m![2]))
@@ -178,6 +203,18 @@ export function world(options: { apex?: boolean; project?: string } = {}) {
         throw new Error(`Unexpected Cloudflare call ${method} ${route} for ${account}`);
       };
     },
+    bucket(account: string, name: string) { const at = `${account}/${name}`; if (!state.buckets.has(at)) state.buckets.set(at, new Map()); return state.buckets.get(at)!; },
+    /** What a visitor gets from a media host: the active zone's account, its R2 domain and its path rule decide. */
+    visitMedia(url: string): Response {
+      const { hostname, pathname } = new URL(url);
+      const zone = zones.find(item => item.status === 'active' && hostname.endsWith(`.${item.name}`) && JSON.stringify(item.name_servers) === JSON.stringify(state.publicNs[item.name]));
+      const at = zone && [...state.mediaDomains].find(([key, value]) => key.startsWith(`${zone.account}/`) && key.endsWith(`/${hostname}`) && value.zoneId === zone.id && value.enabled)?.[0];
+      if (!zone || !at || state.mediaPending) return new Response('error code: 1016', { status: 530 });
+      const rule = rulesets[`${zone.id}/http_request_transform`]?.rules.find(item => item.expression === `http.host eq "${hostname}"` && item.enabled !== false);
+      const prefix = /^concat\("\/([^"]+)", /.exec(rule?.action_parameters.uri.path.expression ?? '')?.[1];
+      const object = state.buckets.get(at.slice(0, -hostname.length - 1))?.get(`${prefix ? `${prefix}` : ''}${prefix ? pathname : pathname.slice(1)}`);
+      return object ? new Response(object.body as BodyInit, { status: 200, headers: { 'content-type': object.type ?? 'application/octet-stream', ...(object.cache ? { 'cache-control': object.cache } : {}), ...(object.disposition ? { 'content-disposition': object.disposition } : {}) } }) : new Response('not found', { status: 404 });
+    },
     /** Where the active, publicly delegated zone sends a host. */
     pointsAt(host: string): string | null {
       const zone = zones.find(item => item.status === 'active' && (host === item.name || host.endsWith(`.${item.name}`)) && JSON.stringify(item.name_servers) === JSON.stringify(state.publicNs[item.name]));
@@ -189,6 +226,39 @@ export function world(options: { apex?: boolean; project?: string } = {}) {
 }
 
 export type World = ReturnType<typeof world>;
+export interface StoredObject { body: Uint8Array; type?: string; cache?: string; disposition?: string; etag: string }
+
+/** Every S3Client talks to the world's buckets: by the account of its endpoint, as R2 does. */
+export function installR2(w: World) {
+  const account = (client: S3Client) => /^([a-f0-9]{32})\./.exec(new URL(String(client.config.endpoint)).hostname)![1];
+  const fail = (call: string) => { w.storageCalls.push(call); if (w.storageFails?.(call)) throw new S3ServiceError('InternalError', 'storage is away', 500); };
+  const absent = () => { throw new S3ServiceError('NoSuchKey', '', 404); };
+  vi.spyOn(S3Client.prototype, 'send').mockImplementation((async function (this: S3Client, command: any) {
+    const { Bucket, Key } = command.input, bucket = w.bucket(account(this), Bucket), at = `${account(this)}/${Bucket}`;
+    if (command instanceof PutObjectCommand) {
+      fail(`PUT ${at}/${Key}`);
+      const { Body, ContentType, CacheControl, ContentDisposition } = command.input;
+      const body = new Uint8Array(await new Response(Body as BodyInit).arrayBuffer());
+      const etag = createHash('md5').update(body).digest('hex');
+      bucket.set(Key!, { body, etag, ...(ContentType ? { type: ContentType } : {}), ...(CacheControl ? { cache: CacheControl } : {}), ...(ContentDisposition ? { disposition: ContentDisposition } : {}) });
+      return { ETag: `"${etag}"` };
+    }
+    if (command instanceof DeleteObjectCommand) { fail(`DELETE ${at}/${Key}`); bucket.delete(Key!); return {}; }
+    if (command instanceof DeleteObjectsCommand) { for (const object of command.input.Delete.Objects) { fail(`DELETE ${at}/${object.Key}`); bucket.delete(object.Key); } return { Deleted: [], Errors: [] }; }
+    if (command instanceof ListObjectsV2Command) { fail(`LIST ${at}/${command.input.Prefix}`); return { Contents: [...bucket].filter(([key]) => key.startsWith(command.input.Prefix ?? '')).sort().slice(0, command.input.MaxKeys ?? 1000).map(([key, object]) => ({ Key: key, Size: object.body.length })) }; }
+    if (command instanceof GetObjectCommand || command instanceof HeadObjectCommand) {
+      fail(`${command instanceof GetObjectCommand ? 'GET' : 'HEAD'} ${at}/${Key}`);
+      const object = bucket.get(Key!) ?? absent()!;
+      return { ...(command instanceof GetObjectCommand ? { Body: Object.assign(new Response(object.body as BodyInit).body!, { transformToByteArray: async () => object.body, transformToString: async () => new TextDecoder().decode(object.body) }) } : {}), ContentLength: object.body.length, ContentType: object.type, CacheControl: object.cache, ContentDisposition: object.disposition, ETag: `"${object.etag}"` };
+    }
+    throw new Error('Unexpected S3 operation');
+  }) as never);
+  vi.spyOn(S3Client.prototype, 'listObjects').mockImplementation(async function (this: S3Client, name: string, prefix: string, options: { continuationToken?: string | null; maxKeys?: number } = {}) {
+    fail(`LIST ${account(this)}/${name}/${prefix}`);
+    const all = [...w.bucket(account(this), name)].filter(([key]) => key.startsWith(prefix)).sort(([a], [b]) => a < b ? -1 : 1), from = Number(options.continuationToken ?? 0), size = options.maxKeys ?? 1000;
+    return { objects: all.slice(from, from + size).map(([key, object]) => ({ key, size: object.body.length, etag: `"${object.etag}"` })), next: from + size < all.length ? String(from + size) : null };
+  });
+}
 
 /** The migration's injected I/O over a world. */
 export function worldRuntime(w: World): Partial<HostingMigrationRuntime> & { servingFetch: typeof fetch } {

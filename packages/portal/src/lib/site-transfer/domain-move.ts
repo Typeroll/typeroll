@@ -24,13 +24,16 @@
 // the person has selected, so one person who runs both can take every step.
 
 import { randomUUID } from 'node:crypto';
-import { paths, siteTransferPaths, type Site, type SiteTransferActor, type SiteTransferDomainMove, type SiteTransferDomainResult } from '@typeroll/shared';
-import { fallBack } from '../runtime/error-log';
+import { MAIN_VERSION_ID, paths, siteTransferPaths, type Site, type SiteTransferDomainMedia, type SiteTransferActor, type SiteTransferDomainMove, type SiteTransferDomainResult } from '@typeroll/shared';
+import { fallBack, logSkipped } from '../runtime/error-log';
 import { getStore } from '../datastore';
 import type { SiteMemberActor } from '../site-members';
 import { ConnectionError } from '../publishing/connections';
 import { ProviderError } from '../publishing/providers.mjs';
 import { adoptSiteDomains, getSiteDomains } from '../publishing/domain-config';
+import { liveFilesTarget, liveStatePath, liveStorageKey, type MovedLiveContent } from '../publishing/live-files';
+import { snapshotChunkPath } from '../publishing/publication-snapshot';
+import { mapPublicationParts } from '../publishing/parallel';
 import { checkHostingMigration, hostingMigrationAction, hostingMigrationView, proveTransferMigration, readHostingMigration, removeMigrationReceipt, setHandOver, startTransferMigration,
   type HostingMigration, type MoveTarget } from '../publishing/hosting-migration';
 import { isOpenMigration } from '../publishing/hosting-migration-guard';
@@ -61,17 +64,24 @@ async function hosting<T>(work: () => Promise<T>): Promise<T> {
   try { return await work(); } catch (error) { throw refusal(error); }
 }
 
+/** `domain_mode`: how the domain moves, when a person chose; Typeroll proposes one otherwise. */
+export function domainModeOf(value: unknown): 'zone_moves' | 'dns_switch' | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (value === 'zone_moves' || value === 'dns_switch') return value;
+  throw new SiteTransferError('domain_mode must be zone_moves (the whole zone) or dns_switch (one DNS record).', 400, 'invalid_domain_mode');
+}
+
 /** What moving the domain into this Hosting Group needs. Read-only. */
-export function checkDomainMove(transfer: StoredTransfer, siteId: string, hostingGroupId: string) {
+export function checkDomainMove(transfer: StoredTransfer, siteId: string, hostingGroupId: string, mode?: 'zone_moves' | 'dns_switch') {
   return hosting(async () => {
-    const { facts: _facts, receipt: _receipt, hits: _hits, ...check } = await checkHostingMigration(transfer.source_org_id, transfer.source_site_id, { hosting_group_id: hostingGroupId }, { forStart: true, target: target(transfer, siteId) });
+    const { facts: _facts, receipt: _receipt, hits: _hits, media: _media, ...check } = await checkHostingMigration(transfer.source_org_id, transfer.source_site_id, { hosting_group_id: hostingGroupId, ...(mode ? { mode } : {}) }, { forStart: true, target: target(transfer, siteId) });
     return check;
   });
 }
 
 /** Refuse an acceptance whose domain cannot move, with every reason; otherwise the domain record to save. */
-export async function domainMovePreflight(transfer: StoredTransfer, siteId: string, hostingGroupId: string): Promise<SiteTransferDomainMove> {
-  const check = await checkDomainMove(transfer, siteId, hostingGroupId);
+export async function domainMovePreflight(transfer: StoredTransfer, siteId: string, hostingGroupId: string, mode?: 'zone_moves' | 'dns_switch'): Promise<SiteTransferDomainMove> {
+  const check = await checkDomainMove(transfer, siteId, hostingGroupId, mode);
   if (check.blockers.length || !check.mode) {
     throw new SiteTransferError(`The domain cannot move yet. Nothing was changed. ${check.blockers[0]?.message ?? 'Typeroll could not decide how the domain moves.'}`, 409, 'site_transfer_domain_blocked', { blockers: check.blockers });
   }
@@ -117,11 +127,65 @@ export async function cancelDomainMove(transfer: StoredTransfer): Promise<void> 
 }
 
 /** The receiver's domain settings for the domain its account already serves; written with its site document. */
-export async function writeTargetDomains(ids: TransferIds, result: SiteTransferDomainResult, now: number): Promise<void> {
+export async function writeTargetDomains(ids: TransferIds, result: SiteTransferDomainResult, now: number): Promise<number> {
   await adoptSiteDomains(ids.toOrg, ids.toSite, {
-    revision: randomUUID(), hosts: { website_host: result.website_host, media_host: null, media_path_prefix: '', ...(result.redirect_hosts.length ? { redirect_hosts: result.redirect_hosts } : {}) },
-    dns_mode: result.dns_mode, www_redirect: result.www_redirect,
+    revision: randomUUID(), hosts: { website_host: result.website_host, media_host: result.media?.moved ? result.media.media_host : null, media_path_prefix: result.media?.moved ? result.media.media_path_prefix : '', ...(result.redirect_hosts.length ? { redirect_hosts: result.redirect_hosts } : {}) },
+    dns_mode: result.dns_mode, www_redirect: result.www_redirect, media_aliases: result.media?.moved ? result.media.aliases : [],
   }, now);
+  return carryLiveContent(ids, result);
+}
+
+/**
+ * Live content after the hand-over. The pages now online are the sender's
+ * publication and read its live files where it wrote them, so the receiver's
+ * saves must keep reaching exactly those files until it has published the site
+ * itself: the record of where they are, what they hold, and the design the
+ * live lists are written with (the frozen source of that publication).
+ * Returns the store operations it spent.
+ */
+async function carryLiveContent(ids: TransferIds, result: SiteTransferDomainResult): Promise<number> {
+  const store = getStore(), live = result.media?.live ?? null;
+  const from = (doc: 'files' | 'lists' | 'apps') => store.getDoc<Record<string, any>>(liveStatePath(ids.fromOrg, ids.fromSite, doc));
+  const [files, lists, apps, main] = await Promise.all([from('files'), from('lists'), from('apps'), store.getDoc<{ last_publication?: Record<string, any> }>(`${paths.site(ids.fromOrg, ids.fromSite)}/publishing_targets/${MAIN_VERSION_ID}`)]);
+  const last = main?.last_publication;
+  const publication: MovedLiveContent['publication'] = lists && live && typeof last?.snapshot_job_id === 'string' && Number.isSafeInteger(last.snapshot_chunks)
+    ? { publication_id: last.publication_id, snapshot_job_id: last.snapshot_job_id, snapshot_chunks: last.snapshot_chunks, snapshot_digest: last.snapshot_digest, ...(last.snapshot_format ? { snapshot_format: last.snapshot_format } : {}) } : null;
+  if (publication) {
+    await mapPublicationParts(Array.from({ length: publication.snapshot_chunks }, (_, index) => index), async index => {
+      const chunk = await store.getDoc<Record<string, unknown>>(snapshotChunkPath({ orgId: ids.fromOrg, siteId: ids.fromSite, jobId: publication.snapshot_job_id }, publication, index));
+      if (!chunk) throw new SiteTransferError('The frozen source of the live publication is incomplete, so live lists could not be kept up to date after the move. Nothing was moved.', 409, 'publication_snapshot_missing', { retryable: true });
+      const { id: _id, ...data } = chunk;
+      await store.setDoc(snapshotChunkPath({ orgId: ids.toOrg, siteId: ids.toSite, jobId: publication.snapshot_job_id }, publication, index), data);
+    });
+  }
+  if (live) await store.setDoc(liveStatePath(ids.toOrg, ids.toSite, 'moved'), { publication, live } as unknown as Record<string, unknown>);
+  const write = async (doc: 'files' | 'lists' | 'apps', value: Record<string, any> | null, change: Record<string, unknown> = {}) => {
+    if (!value || !live) return;
+    const { id: _id, ...data } = value;
+    await store.setDoc(liveStatePath(ids.toOrg, ids.toSite, doc), { ...data, ...change });
+  };
+  await write('files', files);
+  await write('lists', lists, { lease: null, lease_until: 0 });
+  // The same files under the same keys, in the storage that serves them now.
+  await write('apps', apps, { lease: null, lease_until: 0, base_url: live?.base_url ?? null,
+    ...(apps?.apps && live ? { apps: (apps.apps as Array<Record<string, unknown>>).map(app => ({ ...app, storage: app.storage ? liveStorageKey({ available: true, ...live }) : app.storage })) } : {}) });
+  return 8 + 2 * (publication?.snapshot_chunks ?? 0);
+}
+
+/**
+ * After the site is the receiver's: everything live is written once more from
+ * the saved content, so a save whose file was still being written when the
+ * site was frozen reaches visitors too.
+ */
+export async function refreshMovedLiveContent(ids: TransferIds): Promise<string | null> {
+  const { republishSiteLiveFiles } = await import('../live-content-sync');
+  try {
+    const { failed } = await republishSiteLiveFiles(ids.toOrg, ids.toSite);
+    return failed ? `${failed} live file(s) could not be written after the move. They are written at the next save, or when the site is published.` : null;
+  } catch (error) {
+    logSkipped('domain-move/refreshMovedLiveContent', error);
+    return 'The live files could not be written after the move. They are written at the next save, or when the site is published.';
+  }
 }
 
 async function mayAct(actor: SiteTransferActor, transfer: StoredTransfer, decider: Decider): Promise<boolean> {
@@ -193,7 +257,7 @@ export async function domainMoveAction(input: { transferId: string; orgId: strin
     const siteId = typeof body.new_site_id === 'string' && body.new_site_id ? body.new_site_id : transfer.source_site_id;
     // The receiver's own accounts are its business until it has accepted: only its people check a Hosting Group.
     if (group) await assertDecider(input.actor, transfer, 'create_zone');
-    const check = group ? await checkDomainMove(transfer, siteId, group) : null;
+    const check = group ? await checkDomainMove(transfer, siteId, group, domainModeOf(body.domain_mode)) : null;
     return { status: 200, body: { migration: null, next_run_at: null, transfer: transferView(transfer, input.orgId), decided_by: 'receiver_manager', you_decide: await mayAct(input.actor, transfer, 'receiver_manager'),
       next_action: check && !check.ready ? 'resolve_blockers' : 'accept', next_step: check && !check.ready ? check.blockers[0]!.message : 'The receiver chooses a Hosting Group and accepts the transfer (accept_site_transfer with hosting_group_id).', ...(check ? { check } : {}) } };
   }
@@ -264,6 +328,25 @@ async function handOver(transfer: StoredTransfer, input: { orgId: string; actor:
   return runSiteTransfer(transfer.id, { viewerOrg: input.orgId, inviteActor: receiver === 'owner' || receiver === 'admin' ? input.inviteActor ?? null : null });
 }
 
+/** The site's media hosts and live files as the receiver takes them over. */
+async function movedMedia(transfer: StoredTransfer, record: HostingMigration, config: Awaited<ReturnType<typeof getSiteDomains>>): Promise<SiteTransferDomainMedia | null> {
+  const target = await liveFilesTarget(transfer.source_org_id, transfer.source_site_id);
+  const move = record.media ?? null, hosts = move?.hosts ?? (record.media_hosts_stay ?? []).map(host => ({ host, rooted: false }));
+  if (!hosts.length && !target.available) return null;
+  const own = (host: string | null | undefined) => hosts.some(item => item.host === host && !item.rooted);
+  return {
+    hosts, moved: Boolean(move), prefix: move?.prefix ?? (target.available ? target.key_prefix.replace(/\/live$/, '') : ''),
+    media_host: move && own(config.active?.media_host) ? config.active!.media_host : null, media_path_prefix: move && own(config.active?.media_host) ? config.active!.media_path_prefix ?? '' : '',
+    aliases: move ? (config.media_aliases ?? []).filter(alias => own(alias.media_host)).map(({ website_host, media_host, media_path_prefix }) => ({ website_host, media_host, media_path_prefix })) : [],
+    source: move ? { account_id: move.source.account_id, bucket: move.source.bucket } : target.available ? { account_id: target.account_id, bucket: target.bucket } : null,
+    target: move ? { account_id: move.target.account_id, bucket: move.target.bucket } : null,
+    // A host that moved is served from the receiver's bucket; any other stays where the sender writes it.
+    live: !target.available ? null : move && hosts.some(item => item.host === target.host)
+      ? { base_url: target.base_url, host: target.host, org_id: transfer.target_org_id, account_id: move.target.account_id, bucket: move.target.bucket, key_prefix: target.key_prefix }
+      : { base_url: target.base_url, host: target.host, org_id: transfer.source_org_id, account_id: target.account_id, bucket: target.bucket, key_prefix: target.key_prefix },
+  };
+}
+
 /** What the receiver's site needs to know about the domain its account serves. */
 async function movedDomain(transfer: StoredTransfer, record: HostingMigration, provenAt: string): Promise<SiteTransferDomainResult> {
   const config = await getSiteDomains(transfer.source_org_id, transfer.source_site_id);
@@ -274,6 +357,6 @@ async function movedDomain(transfer: StoredTransfer, record: HostingMigration, p
     dns_mode: record.mode === 'zone_moves' || website?.zone_org_id === transfer.target_org_id ? 'automatic' : 'external',
     zone_name: record.zone?.name ?? website?.zone_name ?? null,
     hosting_group_id: record.target.hosting_group_id, account_id: record.target.account_id, project: record.target.project, deployment_id: record.target.deployment_id!,
-    publication_id: record.source.publication_id, source: { hosting_group_id: record.source.hosting_group_id, account_id: record.source.account_id, project: record.source.project }, proven_at: provenAt,
+    publication_id: record.source.publication_id, media: await movedMedia(transfer, record, config), source: { hosting_group_id: record.source.hosting_group_id, account_id: record.source.account_id, project: record.source.project }, proven_at: provenAt,
   };
 }

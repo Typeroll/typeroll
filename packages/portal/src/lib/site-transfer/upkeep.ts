@@ -49,7 +49,7 @@ import { fallBack, ignoreError } from '../runtime/error-log';
 import { randomUUID } from 'node:crypto';
 import {
   SITE_TRANSFER_FORWARDING_GRACE_DAYS, SITE_TRANSFER_FORWARDING_RELEASE_MARGIN_DAYS, SITE_TRANSFER_UPKEEP_INTERVAL_HOURS, paths, siteTransferPaths,
-  type Site, type SiteTransfer, type SiteTransferActor, type SiteTransferCleanup, type SiteTransferCleanupItem, type SiteTransferHold,
+  type Site, type SiteTransfer, type SiteTransferActor, type SiteTransferCleanup, type SiteTransferCleanupItem, type SiteTransferDomainMedia, type SiteTransferHold,
 } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { S3ServiceError, type S3Client } from '../net/s3';
@@ -72,6 +72,7 @@ import { checkDomainReleaseSnapshot, snapshotDomainRelease, type DomainReleaseSn
 import type { TransferIds } from './transform';
 import { observeWebsiteHost } from '../publishing/serving-host';
 import { wwwCounterpart } from '../publishing/www-redirect';
+import { detachMediaHosts, proveMediaHosts } from '../publishing/media-host-move';
 
 const HOUR = 3_600_000;
 const SOON = 5 * 60_000;
@@ -81,8 +82,12 @@ const UPKEEP_LEASE_MS = 120_000;
 
 /** Replaceable in tests: the outside services the cleanup talks to. */
 export const siteTransferCleanupRuntime = {
-  bucketClient: (orgId: string, location: { account_id: string; bucket: string }): Promise<Pick<S3Client, 'send' | 'listObjects'>> =>
-    storageClient(orgId, { provider: 'organization_r2', ...location }),
+  bucketClient: async (orgId: string, location: { account_id: string; bucket: string }): Promise<Pick<S3Client, 'send' | 'listObjects'>> => {
+    // One connection reaches both of the Organization's buckets; storageClient knows it by the private one.
+    const cloudflare = (await getStore().getDoc<Connection>(connectionPath(orgId, 'cloudflare')))?.cloudflare;
+    const bucket = cloudflare?.account_id === location.account_id && cloudflare.public_bucket === location.bucket ? cloudflare.bucket : location.bucket;
+    return storageClient(orgId, { provider: 'organization_r2', account_id: location.account_id, bucket });
+  },
   github: async (orgId: string): Promise<{ owner: string; client: ProviderClient }> => {
     const connection = await getStore().getDoc<Connection>(connectionPath(orgId, 'github'));
     const identity = connection?.github;
@@ -96,9 +101,11 @@ export const siteTransferCleanupRuntime = {
   },
   pages: undefined as ((orgId: string, hostingGroupId: string) => Promise<ProviderClient>) | undefined,
   pruneBulkRedirects: async (orgId: string): Promise<boolean> => (await import('../publishing/bulk-redirects')).pruneBulkRedirects(orgId),
-  /** The live check behind confirm_domain_moved (publishing/domain-release.ts). */
+  /** The target's own account, for its media hosts. */
+  targetAccount: undefined as ((orgId: string) => Promise<ProviderClient>) | undefined,
   /** Which publication answers a public host now (a transfer whose domain moved first). */
   serving: (host: string, publication: string) => observeWebsiteHost(host, publication),
+  /** The live check behind confirm_domain_moved (publishing/domain-release.ts). */
   domainMoved: (orgId: string, snapshot: DomainReleaseSnapshot) => checkDomainReleaseSnapshot(orgId, snapshot),
 };
 
@@ -323,6 +330,29 @@ async function releaseMovedHosts(run: UpkeepRun, target: { account_id: string; p
   for (const host of attached) await pages(`${root}/${encodeURIComponent(host)}`, { method: 'DELETE', missing: true });
   run.cleanup.progress = { ...run.cleanup.progress, released_hosts: [...new Set([...released, ...attached])] };
   return { status: 'pending', message: `${attached.join(', ')} ${attached.length === 1 ? 'was' : 'were'} removed from ${target.project}. Typeroll checks the public address again before it deletes the project.` };
+}
+
+/** The target's account, which holds the moved media hosts. */
+async function targetCloudflare(run: UpkeepRun): Promise<ProviderClient> {
+  if (siteTransferCleanupRuntime.targetAccount) return siteTransferCleanupRuntime.targetAccount(run.ids.toOrg);
+  return (await import('../publishing/cloudflare-oauth')).cloudflareClient(run.ids.toOrg, fetch, undefined, 'default');
+}
+
+/**
+ * The site's own media hosts moved with the zone: the source's bucket is
+ * emptied only while they are proven to be served from the target's, first
+ * with the source's R2 domain still there and, on a later run, without it.
+ */
+async function releaseMovedMedia(run: UpkeepRun, media: SiteTransferDomainMedia): Promise<{ status: 'pending'; message: string } | null> {
+  const names = media.hosts.map(item => item.host).join(', ');
+  const proofs = await proveMediaHosts(await targetCloudflare(run), { hosts: media.hosts, prefix: media.prefix, target: { org_id: run.ids.toOrg, ...media.target! } });
+  const failed = proofs.find(proof => !proof.ok);
+  if (failed) return { status: 'pending', message: `The public files are kept: ${failed.message}` };
+  if (run.cleanup.progress?.released_media) return null;
+  const pages = siteTransferCleanupRuntime.pages ? await siteTransferCleanupRuntime.pages(run.ids.fromOrg, 'default') : await (await import('../publishing/cloudflare-oauth')).cloudflareClient(run.ids.fromOrg, fetch, undefined, 'default');
+  await detachMediaHosts(pages, media, { org_id: run.ids.fromOrg, ...media.source! });
+  run.cleanup.progress = { ...run.cleanup.progress, released_media: true };
+  return { status: 'pending', message: `${names} was removed from ${media.source!.bucket}. Typeroll checks the address again before it deletes the files.` };
 }
 
 async function servingReleased(run: UpkeepRun): Promise<SiteTransferCleanup['serving_released']> {
@@ -597,13 +627,20 @@ export async function runSiteTransferUpkeep(transferId: string, options: { now?:
     if (run.cleanup.serving_released) {
       const publicMedia = find('public_media');
       if (!held && due(publicMedia) && run.cleanup.plan.public_media && run.cleanup.plan.media_id) {
+        const media = run.transfer.domain?.result?.media ?? null;
         const location = run.cleanup.plan.public_media, prefix = `media/${run.cleanup.plan.media_id}/`, mediaId = run.cleanup.plan.media_id;
-        await attempt(run, publicMedia, async () => {
+        if (media && !media.moved && media.hosts.length) {
+          // The zone stayed with the source, and with it the site's own media host.
+          update(run, publicMedia, 'not_applicable', `The public files are kept: ${media.hosts.map(item => item.host).join(', ')} stays in this Organization's zone and still answers old image addresses and subscriptions from ${location.bucket}. Remove the custom domain and ${prefix} in Cloudflare R2 when they are no longer needed.`);
+        } else await attempt(run, publicMedia, async () => {
+          const waiting = media?.moved ? await releaseMovedMedia(run, media) : null;
+          if (waiting) return waiting;
           const result = await sweep(run, location, prefix, targetBuckets.public);
           if (result.deleted.length && run.cleanup.plan.site_domains) {
             const scope = scopeFromDomains(`media/${mediaId}`, await getOrganizationDomains(run.ids.fromOrg), run.cleanup.plan.site_domains as never);
             const report = await purgeSitePrefixes(run.ids.fromOrg, run.ids.fromSite, scope, result.deleted.flatMap(key => urlsForKey(key, scope)));
-            const unpurged = [...report.unavailable.map(entry => entry.host), ...report.failed.map(entry => entry.host)];
+            // A media host that moved left this account with its zone; nothing of it is cached here.
+            const unpurged = [...report.unavailable.map(entry => entry.host), ...report.failed.map(entry => entry.host)].filter(host => !media?.moved || !media.hosts.some(item => item.host === host));
             if (unpurged.length && result.status === 'removed') {
               return { status: 'remaining', message: `The files were deleted, but the cache of ${unpurged.join(', ')} could not be purged.`, instruction: `Purge the cache of ${unpurged.join(', ')} for media/${mediaId}/ in Cloudflare, or wait until it expires.` };
             }

@@ -20,7 +20,7 @@ export const GET: APIRoute = async ({ request, params }) => {
   const { ctx, person } = guard.value;
   const query = new URL(request.url).searchParams;
   const outcome = await runTransferDomainAction({ transferId: params.transferId ?? '', orgId: ctx.tokenOrgId, person, via: 'api',
-    body: { action: 'check', hosting_group_id: query.get('hosting_group_id') ?? undefined, new_site_id: query.get('new_site_id') ?? undefined } });
+    body: { action: 'check', hosting_group_id: query.get('hosting_group_id') ?? undefined, new_site_id: query.get('new_site_id') ?? undefined, domain_mode: query.get('domain_mode') ?? undefined } });
   const response = apiResponse(ctx, outcome.body, outcome.status);
   response.headers.set('Cache-Control', 'no-store');
   return response;

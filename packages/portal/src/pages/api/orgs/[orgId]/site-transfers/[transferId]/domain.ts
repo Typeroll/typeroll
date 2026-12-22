@@ -21,5 +21,5 @@ async function handle(context: Parameters<APIRoute>[0], body: unknown): Promise<
   return noStore(json(outcome.body, outcome.status));
 }
 
-export const GET: APIRoute = context => handle(context, { action: 'check', hosting_group_id: context.url.searchParams.get('hosting_group_id') ?? undefined, new_site_id: context.url.searchParams.get('new_site_id') ?? undefined });
+export const GET: APIRoute = context => handle(context, { action: 'check', hosting_group_id: context.url.searchParams.get('hosting_group_id') ?? undefined, new_site_id: context.url.searchParams.get('new_site_id') ?? undefined, domain_mode: context.url.searchParams.get('domain_mode') ?? undefined });
 export const POST: APIRoute = async context => handle(context, await context.request.json().catch(() => null) ?? {});

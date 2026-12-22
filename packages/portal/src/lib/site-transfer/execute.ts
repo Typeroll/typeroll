@@ -100,7 +100,7 @@ import { siteMediaWorkBusy } from '../media/site-media-work';
 import { siteDomainConfigPath } from '../publishing/domain-config';
 import { DOMAIN_CUTOVER_PENDING_MESSAGE, domainCutoverPending } from './cutover';
 import { hostingMigrationRefusal, migrationBlocksTransfer } from '../publishing/hosting-migration-guard';
-import { cancelDomainMove, moveDomainStep, resumeDomainMove, writeTargetDomains } from './domain-move';
+import { cancelDomainMove, moveDomainStep, refreshMovedLiveContent, resumeDomainMove, writeTargetDomains } from './domain-move';
 import { deleteKeys, storageDeletesHeld } from '../net/s3-batch';
 
 /** Store operations one call may spend before answering 202. */
@@ -509,7 +509,7 @@ async function writeSite(run: Run): Promise<boolean> {
     transferId: run.transfer.id, hostingGroupId: run.transfer.target_hosting_group_id ?? null, dropSlug, domain: run.transfer.domain?.result ?? null, now: new Date(run.now()).toISOString(),
   });
   await store.setDoc(paths.site(run.ids.toOrg, run.ids.toSite), site);
-  if (run.transfer.domain?.result) await writeTargetDomains(run.ids, run.transfer.domain.result, run.now());
+  if (run.transfer.domain?.result) run.ops += await writeTargetDomains(run.ids, run.transfer.domain.result, run.now());
   for (const note of notes) if (!run.execution.notes.includes(note)) run.execution.notes.push(note);
   run.ops += 4;
   return true;
@@ -764,6 +764,13 @@ async function finalize(run: Run): Promise<boolean> {
 }
 
 async function hooks(run: Run): Promise<boolean> {
+  if (run.transfer.domain?.result && !run.execution.cursor) {
+    const note = await refreshMovedLiveContent(run.ids);
+    if (note && !run.execution.notes.includes(note)) run.execution.notes.push(note);
+    // Once: a deployment hook that is tried again later does not write them again.
+    run.execution.cursor = 'live_content';
+    await save(run);
+  }
   const installations = await getStore().listDocs<ExtensionInstallation>(paths.extensionInstallations(run.ids.toOrg, run.ids.toSite));
   const grants = await carryTrustedAppGrants(run, installations);
   if (grants.length) {

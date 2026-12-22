@@ -439,17 +439,18 @@ async function settleDomainHostClaims(orgId: string, siteId: string, claims: Arr
  * (a transfer with move_domain): the hosts are already served there, so they are active at once and claimed. The
  * first publication of the Organization's own goes straight to them; `published` stays empty until then.
  */
-export async function adoptSiteDomains(orgId: string, siteId: string, input: { revision: string; hosts: PublicationHosts; dns_mode: 'automatic' | 'external'; www_redirect: boolean }, now: number): Promise<void> {
+export async function adoptSiteDomains(orgId: string, siteId: string, input: { revision: string; hosts: PublicationHosts; dns_mode: 'automatic' | 'external'; www_redirect: boolean; media_aliases?: PublicationHosts[] }, now: number): Promise<void> {
   const store = getStore();
   await store.setDoc(siteDomainConfigPath(orgId, siteId), {
-    revision: input.revision, desired: input.hosts, active: input.hosts, active_dns_mode: input.dns_mode, dns_mode: input.dns_mode, media_aliases: [], state: 'live',
+    revision: input.revision, desired: input.hosts, active: input.hosts, active_dns_mode: input.dns_mode, dns_mode: input.dns_mode, media_aliases: input.media_aliases ?? [], state: 'live',
     ...(input.www_redirect ? {} : { www_redirect: false }),
   } satisfies DomainConfiguration as unknown as Record<string, unknown>);
-  for (const host of [input.hosts.website_host, ...(input.hosts.redirect_hosts ?? [])].filter((value): value is string => Boolean(value))) {
+  const exclusive = new Set([input.hosts.website_host, ...(input.hosts.redirect_hosts ?? [])].filter((value): value is string => Boolean(value)));
+  for (const host of new Set([...exclusive, ...(input.hosts.media_host ? [input.hosts.media_host] : [])])) {
     const path = domainHostClaimPath(orgId, host);
     for (let attempt = 0; attempt < HOST_CLAIM_ATTEMPTS; attempt++) {
       const current = await store.getDoc<DomainHostClaim>(path);
-      const holders = [...(current?.holders ?? []).filter(holder => holder.site_id !== siteId), { site_id: siteId, claim_id: randomUUID(), exclusive: true, media_path_prefix: null, claimed_at: now, confirmed: true }];
+      const holders = [...(current?.holders ?? []).filter(holder => holder.site_id !== siteId), { site_id: siteId, claim_id: randomUUID(), exclusive: exclusive.has(host), media_path_prefix: host === input.hosts.media_host ? input.hosts.media_path_prefix : null, claimed_at: now, confirmed: true }];
       if (await store.compareAndReplaceDoc(path, current, { host, holders })) break;
     }
   }

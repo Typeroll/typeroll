@@ -62,7 +62,7 @@ import { ConnectionError, getConnection } from './connections';
 import { cloudflareClient } from './cloudflare-oauth';
 import { claimCloudflareResource, cloudflareResourceRecord, generatedCloudflareNames } from './cloudflare-account-claims';
 import { getHostingGroup, hostingGroupId, type HostingGroup } from './hosting-groups';
-import { getSiteDomains, hasPendingPublishedDomains, siteDomainConfigPath, type DomainConfiguration } from './domain-config';
+import { getOrganizationDomains, getSiteDomains, hasPendingPublishedDomains, siteDomainConfigPath, type DomainConfiguration } from './domain-config';
 import { applyPreparedTraffic, findZone, preparePagesDomain, trafficFingerprint, validationWindowAllowed, type DomainPreparation, type ZoneSummary } from './domain-provider';
 import { dnsRecordBody } from './domain-cutover-journal';
 import { observePagesDomain, hostPointsAtProject, type PagesDomainObservation } from './pages-domain-status';
@@ -77,6 +77,10 @@ import { assertSuccessfulStaticDeployment, ProviderError, type ProviderClient } 
 import { CLOSED_STATES, isOpenMigration, type HostingMigrationState } from './hosting-migration-guard';
 import { implicitRedirectHosts } from './www-redirect';
 import { siteDomainHosts } from './domain-config';
+import { siteMediaPrefix } from '../media-keys';
+import { sitesSharingMediaId } from '../media/site-media-sweep';
+import { connectionSummary } from './connections';
+import { attachMediaHosts, copyMediaBatch, detachMediaHosts, proveMediaHosts, removeMediaCopies, startLiveMirror, stopLiveMirror, syncLiveFiles, type MediaMove, type MovingMediaHost } from './media-host-move';
 import { observeRemovedPreviousHost, previousHostSummary, type PreviousHost, type RetiredPreviousHost } from './previous-hosts';
 import { resumeStoppedPreviousHostVerification } from './verification-retry';
 import { DEPLOYMENT_READ_GRACE_MS } from './customer-runner';
@@ -134,7 +138,7 @@ export interface HostingMigrationHost {
 /** The receiving side when a site transfer moves the domain: its Organization and the id reserved for the site there. */
 export interface MoveTarget { transfer_id: string; org_id: string; site_id: string }
 /** Something visitors can notice between the new zone's activation and the moment Cloudflare has finished it. */
-export interface ActivationGapItem { code: 'attach_pages_domain' | 'copy_rules' | 'validate_pages_domain' | 'edge_certificate'; hosts: string[]; message: string }
+export interface ActivationGapItem { code: 'attach_pages_domain' | 'copy_rules' | 'validate_pages_domain' | 'edge_certificate' | 'attach_media_domain' | 'validate_media_domain' | 'media_host_stays'; hosts: string[]; message: string }
 
 export interface HostingMigration {
   id: string;
@@ -182,6 +186,10 @@ export interface HostingMigration {
     target_created_on?: string | null; target_plan?: string | null;
     create_refusal?: { code: string; message: string; at: string; retry_after_seconds: number | null } | null;
   } | null;
+  /** Transfers: the site's own media hosts and files that move with the zone. */
+  media?: MediaMove | null;
+  /** Transfers: the site's own media hosts in a zone that stays where it is (one record is switched). */
+  media_hosts_stay?: string[];
   /** Steps Cloudflare refused while the target zone was pending; they run right after activation. */
   after_activation: string[];
   /** Everything Cloudflare finishes only after activation, as the owner sees and accepts it. */
@@ -395,7 +403,9 @@ const inZone = (host: string | null | undefined, zone: string) => !!host && (nor
 /** Other sites, organization addresses and the media host that live in a zone that would move. */
 async function zoneSharers(org: string, site: string, zone: string, mediaHost: string | null): Promise<MigrationItem[]> {
   const store = getStore(), items: MigrationItem[] = [];
-  if (inZone(mediaHost, zone)) items.push({ code: 'media_host_zone_moves', message: `The media host ${mediaHost} is in ${zone}. Its storage stays in the organization account, so the zone cannot move with the site. Use the DNS switch mode.` });
+  for (const host of new Set([mediaHost, (await getOrganizationDomains(org)).media_host])) {
+    if (inZone(host, zone)) items.push({ code: 'media_host_zone_moves', message: `The media host ${host} is in ${zone}. Its storage stays in the organization account, so the zone cannot move with the site. Use the DNS switch mode.` });
+  }
   const groups = await store.listDocs<HostingGroup & { id: string }>(`${paths.org(org)}/hosting_groups`);
   const organization = await getHostingGroup(org, 'default');
   for (const group of [organization, ...groups]) if (inZone(group.sites_domain, zone)) items.push({ code: 'zone_shared_with_other_sites', message: `${zone} also holds the sites domain ${group.sites_domain} of Hosting Group ${group.name ?? group.id}, so it cannot move with one site. Use the DNS switch mode.` });
@@ -430,11 +440,15 @@ export interface HostingMigrationCheck {
   source: { hosting_group_id: string; account_id: string | null; website_host: string | null; publication_id: string | null };
   target: { hosting_group_id: string; account_id: string | null; project: string | null } | null;
   zone: { name: string; status: string; account_id: string; in_target_account: boolean } | null;
+  /** Transfers: which ways the domain can move; both when a person may choose. */
+  modes?: { zone_moves: boolean; dns_switch: boolean };
+  /** Transfers: the site's own media hosts and what happens to them. */
+  media_hosts?: { hosts: string[]; move: boolean };
   steps: string[];
 }
 
 /** Read-only: what a migration to `hosting_group_id` needs, with only the problems that apply to that target. */
-export async function checkHostingMigration(org: string, siteId: string, input: Record<string, unknown>, opts: { forStart?: boolean; target?: MoveTarget } = {}): Promise<HostingMigrationCheck & { facts?: SourceFacts; receipt?: DirectReceipt; hits?: Map<string, ZoneHit> }> {
+export async function checkHostingMigration(org: string, siteId: string, input: Record<string, unknown>, opts: { forStart?: boolean; target?: MoveTarget } = {}): Promise<HostingMigrationCheck & { facts?: SourceFacts; receipt?: DirectReceipt; hits?: Map<string, ZoneHit>; media?: MediaMove | null }> {
   const blockers: MigrationItem[] = [], warnings: MigrationItem[] = [];
   const block = (code: string, message: string, details?: Record<string, unknown>) => blockers.push({ code, message, ...(details ? { details } : {}) });
   const move = opts.target ?? null, receiver = move?.org_id ?? org;
@@ -498,7 +512,18 @@ export async function checkHostingMigration(org: string, siteId: string, input: 
   const websiteHit = website ? hits.get(website) : undefined;
   let registrar: RegistrarInfo | null = null;
   const apexInOther = [...hits.entries()].some(([host, hit]) => normal(host) === hit.zone.name && hit.accountId !== targetAccount);
-  const suggested: HostingMigrationMode | null = !websiteHit ? null : websiteHit.accountId === targetAccount || !apexInOther ? 'dns_switch' : 'zone_moves';
+  const byAddress: HostingMigrationMode | null = !websiteHit ? null : websiteHit.accountId === targetAccount || !apexInOther ? 'dns_switch' : 'zone_moves';
+  // A transfer: media hosts of the site's own in the same zone can only be served by the receiver if the zone moves
+  // too (R2 needs the zone in the bucket's account), so then that is proposed also for a subdomain, when it can.
+  const media = move && websiteHit && websiteHit.orgId === org ? await movingMediaHosts(org, siteId, websiteHit.zone.name, config, website) : [];
+  let modes: HostingMigrationCheck['modes'], suggested = byAddress;
+  if (move && websiteHit) {
+    const obstacles = websiteHit.orgId !== org || websiteHit.accountId === targetAccount ? [{ code: 'zone' }]
+      : [...(await zoneSharers(org, siteId, websiteHit.zone.name, null)).filter(item => item.code !== 'media_host_zone_moves'), ...await dnssecBlockers(websiteHit.provider, websiteHit.zone.id, websiteHit.zone.name, runtime.dsRecords)];
+    modes = { zone_moves: apexInOther || !obstacles.length, dns_switch: !apexInOther };
+    if (media.length && modes.zone_moves) suggested = 'zone_moves';
+  }
+  let mediaMove: MediaMove | null = null;
   const mode = requested ?? suggested;
   if (mode === 'dns_switch') {
     for (const [host, hit] of hits) {
@@ -516,12 +541,15 @@ export async function checkHostingMigration(org: string, siteId: string, input: 
       if (existing?.name === websiteHit.zone.name && existing.status === 'active') block('target_zone_already_active', `${websiteHit.zone.name} is already active in the target account. Use mode dns_switch.`);
     }
     for (const item of await zoneSharers(org, siteId, websiteHit.zone.name, config.active?.media_host ?? null)) {
-      block(item.code, item.code === 'media_host_zone_moves' && move
-        ? `The site's own media host ${config.active!.media_host} is in ${websiteHit.zone.name} and serves images from the sending Organization's storage. Images would break when the zone moves. Set the site's media host to the Organization's shared one in Publishing → Domain, publish, then start again. Set up a media host in the zone again after the move; old image addresses on ${config.active!.media_host} stop at the move.`
-        : item.code === 'zone_shared_with_other_sites' && move ? item.message.replace(' Use the DNS switch mode.', ' Move or remove what else uses it first.') : item.message);
+      // The receiver's storage takes over the site's media hosts (media-host-move.ts).
+      if (move && item.code === 'media_host_zone_moves') continue;
+      block(item.code, item.code === 'zone_shared_with_other_sites' && move ? item.message.replace(' Use the DNS switch mode.', ' Move or remove what else uses it first.') : item.message);
     }
-    const oldMedia = [...new Set((config.media_aliases ?? []).map(alias => alias.media_host).filter((host): host is string => inZone(host, websiteHit.zone.name) && host !== config.active?.media_host && host !== website))];
-    if (move && oldMedia.length) warnings.push({ code: 'old_media_hosts_stop', message: `Image addresses on ${oldMedia.join(', ')} from earlier publications stop answering when ${websiteHit.zone.name} moves: they are served from the sending Organization's storage.` });
+    if (move && media.length) {
+      const planned = await planMediaMove(org, siteId, move, media, targetAccount);
+      for (const item of planned.blockers) block(item.code, item.message);
+      mediaMove = planned.move;
+    }
     for (const item of await dnssecBlockers(websiteHit.provider, websiteHit.zone.id, websiteHit.zone.name, runtime.dsRecords)) block(item.code, item.message);
     registrar = await readRegistrar(websiteHit.provider, websiteHit.accountId, websiteHit.zone.name);
     if (registrar.registrar === 'cloudflare') {
@@ -530,6 +558,9 @@ export async function checkHostingMigration(org: string, siteId: string, input: 
     } else if (registrar.registrar === 'unknown') {
       warnings.push({ code: 'registrar_unverified', message: `Typeroll could not read how ${websiteHit.zone.name} is registered (${registrar.error ?? 'unavailable'}; the connection needs Registrar read access to tell). If it is registered with Cloudflare Registrar, the nameservers change by moving the domain between Cloudflare accounts, not at a registrar.` });
     }
+  }
+  if (move && mode === 'dns_switch' && media.length) {
+    warnings.push({ code: 'media_host_stays', message: `${media.map(item => item.host).join(', ')} ${media.length === 1 ? 'stays' : 'stay'} with the sending Organization, because the zone does not move. Images and live lists keep answering there. After the receiver has published the site its pages use its own media host, and nothing new is written to the old one: files people subscribe to there, such as calendars, stop changing.${modes?.zone_moves ? ' Move the whole zone instead to keep these addresses.' : ''}` });
   }
   if (move) {
     // The receiver must be free to serve these hosts: no site of its own may hold them already.
@@ -565,7 +596,41 @@ export async function checkHostingMigration(org: string, siteId: string, input: 
       ? 'Move the domain to the target Cloudflare account (Cloudflare Registrar: start the move in the current account, accept it in the target account within 5 days), then tell Typeroll (expect_activation); it checks for up to a day. Leave DNSSEC off until the migration has committed.'
       : 'Change the nameservers at the registrar, then tell Typeroll (expect_activation); it checks for up to a day.', 'Typeroll proves who serves the site, then commits it to the new Hosting Group.', 'Clean up the old project when you are satisfied (confirm_live_domains).']
     : ['Copy the live output to a new Pages project in the target account and verify it.', 'Review the website host\'s one DNS record.', 'Approve with confirm_live_domains and accept the validation window: Typeroll registers the host on the new project and switches the one reviewed record.', 'Typeroll proves who serves the site, then commits it to the new Hosting Group; it restores the record if Cloudflare does not validate in time.', 'Clean up the old project when you are satisfied (confirm_live_domains).'];
-  return { ...result({ mode, suggested_mode: suggested, target: targetSummary, zone: zoneSummary, steps: move ? moveSteps(mode, websiteHit?.zone.name ?? 'the zone', website ?? 'the website host', registrar) : steps }), facts, receipt, hits };
+  return { ...result({ mode, suggested_mode: suggested, target: targetSummary, zone: zoneSummary, ...(modes ? { modes } : {}), ...(media.length ? { media_hosts: { hosts: media.map(item => item.host), move: mode === 'zone_moves' } } : {}), steps: move ? moveSteps(mode, websiteHit?.zone.name ?? 'the zone', website ?? 'the website host', registrar) : steps }), facts, receipt, hits, media: mediaMove };
+}
+
+/** The site's own media hosts in a zone, live or kept from earlier publications, that the sender's storage serves. */
+async function movingMediaHosts(org: string, siteId: string, zone: string, config: DomainConfiguration, website: string | null): Promise<MovingMediaHost[]> {
+  const shared = normal((await getOrganizationDomains(org)).media_host);
+  const candidates = [...new Set([config.active?.media_host, ...(config.media_aliases ?? []).map(alias => alias.media_host), shared || null].map(host => normal(host)).filter(host => host && host !== normal(website) && inZone(host, zone)))];
+  if (!candidates.length) return [];
+  const connection = await getConnection(org, 'cloudflare'), cloudflare = connection.cloudflare;
+  if (!connectionSummary(connection).media_ready || !cloudflare?.public_bucket) return candidates.map(host => ({ host, rooted: host === shared }));
+  const provider = await runtime.cloudflare(org, 'default'), found: MovingMediaHost[] = [];
+  for (const host of candidates) {
+    // An address of an earlier publication whose R2 domain is gone answers nothing today either.
+    if (host === normal(config.active?.media_host) || await provider(`/accounts/${cloudflare.account_id}/r2/buckets/${cloudflare.public_bucket}/domains/custom/${encodeURIComponent(host)}`, { missing: true })) found.push({ host, rooted: host === shared });
+  }
+  return found;
+}
+
+/** Where the site's public files are and where they go, or why the receiver's storage cannot take them. */
+async function planMediaMove(org: string, siteId: string, target: MoveTarget, hosts: MovingMediaHost[], targetAccount: string | null): Promise<{ move: MediaMove | null; blockers: MigrationItem[] }> {
+  const blockers: MigrationItem[] = [], names = hosts.map(item => item.host).join(', ');
+  const [from, to] = await Promise.all([getConnection(org, 'cloudflare'), getConnection(target.org_id, 'cloudflare')]);
+  if (!connectionSummary(from).media_ready) blockers.push({ code: 'source_media_storage_unavailable', message: `${names} ${hosts.length === 1 ? 'is' : 'are'} served from the sending Organization's media storage, which is not connected. Reconnect it in Publishing, so the files can be copied.` });
+  if (!connectionSummary(to).media_ready) blockers.push({ code: 'target_media_storage_required', message: `The site has its own media host ${names}. The receiving Organization connects its media storage in Publishing first, so its storage can take over the images.` });
+  else if (targetAccount && to.cloudflare!.account_id !== targetAccount) blockers.push({ code: 'media_account_mismatch', message: `Cloudflare serves ${names} only from storage in the account that receives the domain. The receiving Organization's media storage is in another account than this Hosting Group. Choose the Hosting Group that uses the same account as the media storage.` });
+  if (hosts.some(item => item.rooted)) {
+    const others = (await getStore().listDocs<Site & { id: string }>(paths.sites(org))).filter(other => other.id !== siteId && !isHostedSite(other));
+    if (others.length) blockers.push({ code: 'organization_media_host_in_zone', message: `${hosts.find(item => item.rooted)!.host} is the shared media host of the sending Organization and also serves ${others.slice(0, 3).map(other => other.name ?? other.id).join(', ')}${others.length > 3 ? ` and ${others.length - 3} more` : ''}. Their images would break when the zone moves. Give the Organization another shared media host and publish those sites first.` });
+  }
+  const prefix = await siteMediaPrefix(org, siteId);
+  const sharing = (await sitesSharingMediaId(org, siteId, prefix.slice('media/'.length))).filter(other => other.org_id === target.org_id && other.site_id !== target.site_id);
+  if (sharing.length) blockers.push({ code: 'media_prefix_in_use', message: `The site ${sharing[0].site_id} of the receiving Organization uses the same media namespace, so its files would be mixed with this site's. Contact support.` });
+  if (blockers.length) return { move: null, blockers };
+  return { blockers, move: { hosts, prefix, source: { org_id: org, account_id: from.cloudflare!.account_id, bucket: from.cloudflare!.public_bucket! },
+    target: { org_id: target.org_id, account_id: to.cloudflare!.account_id, bucket: to.cloudflare!.public_bucket! }, cursor: null, checked: 0, copied: 0, bytes: 0, copied_at: null } };
 }
 
 /** The steps of a move with a site transfer, as both parties read them before deciding. */
@@ -585,7 +650,8 @@ function nextAction(record: HostingMigration | null): { next_action: string; nex
   if (!record) return { next_action: 'check', next_step: 'Choose the target Hosting Group and check what the migration needs.' };
   const zone = record.zone;
   switch (record.state) {
-    case 'copying': return { next_action: 'wait', next_step: `Copying the live output to ${pagesDev(record.target.project)} (${record.copy.cursor}/${record.copy.unique} files).` };
+    case 'copying': if (record.step === 'media') return { next_action: 'wait', next_step: `Copying the public files of ${record.media!.hosts.map(item => item.host).join(', ')} to the receiver's storage (${record.media!.checked} checked).` };
+      return { next_action: 'wait', next_step: `Copying the live output to ${pagesDev(record.target.project)} (${record.copy.cursor}/${record.copy.unique} files).` };
     case 'preparing': return { next_action: 'wait', next_step: 'Reviewing the website host’s DNS record.' };
     case 'ready':
       if (reviewOutdated(record)) return { next_action: 'retry', next_step: `${record.error!.message.replace(/ Nothing was switched;.*$/, '')} Nothing was switched. Review the record again (retry), then approve the new review.` };
@@ -680,6 +746,7 @@ async function startMigration(org: string, siteId: string, input: Record<string,
     zone: check.mode === 'zone_moves' ? { name: websiteHit.zone.name, source_zone_id: websiteHit.zone.id, source_account_id: websiteHit.accountId, source_group_id: websiteHit.groupId,
       source_name_servers: websiteHit.zone.name_servers ?? [], target_zone_id: null, target_status: null, target_name_servers: [], created_by_migration: false, plan: null, applied: null, rules: null,
       registrar: (check.zone as { registrar?: RegistrarInfo } | null)?.registrar ?? null } : null,
+    ...(check.media ? { media: check.media } : {}), ...(check.media_hosts && !check.media_hosts.move ? { media_hosts_stay: check.media_hosts.hosts } : {}),
     after_activation: [], approval: null, activation: null, proof: null, committed_at: null, journal: null, cleanup: null,
     warnings: check.warnings.map(item => item.message), leftovers: [], error: null, transient_failures: 0, history: [{ at: now, state: 'copying', note: `Started (${check.mode}).` }],
     previous_hosts: previousHostSummary(facts.config).map(item => ({ host: item.host, mode: item.mode, status: item.status, issue: item.issue?.code ?? null })),
@@ -859,21 +926,22 @@ async function zonePlan(record: HostingMigration) {
   const zone = record.zone!;
   const source = await runtime.cloudflare(record.org_id, zone.source_group_id);
   const records = await zoneRecords(source, zone.source_zone_id);
-  const { items, warnings } = buildDnsPlan({ records, zoneName: zone.name, websiteHost: record.source.website_host, redirectHosts: redirectHosts(record), oldProject: record.source.project, newProject: record.target.project });
-  const manual = await zoneInventory(source, zone.source_zone_id, records);
+  const { items, warnings } = buildDnsPlan({ records, zoneName: zone.name, websiteHost: record.source.website_host, redirectHosts: redirectHosts(record), oldProject: record.source.project, newProject: record.target.project, mediaHosts: record.media?.hosts.map(item => item.host) });
+  const manual = await zoneInventory(source, zone.source_zone_id, records.filter(item => !record.media?.hosts.some(host => normal(item.name) === host.host)));
+  let missing: string[] = [];
   // What the pending target zone already holds (a zone added outside Typeroll may have records) is part of the review.
   if (zone.target_zone_id) {
-    const staged = reviewTargetRecords(await zoneRecords(await targetClient(record), zone.target_zone_id), items, zone.name);
-    manual.push(...staged.manual); warnings.push(...staged.warnings);
+    const staged = reviewTargetRecords(await zoneRecords(await targetClient(record), zone.target_zone_id), items, zone.name, record.media?.hosts.map(item => item.host));
+    manual.push(...staged.manual); warnings.push(...staged.warnings); missing = staged.missing;
   }
-  return { source, items, manual, warnings, digest: planDigest(items, manual) };
+  return { source, items, manual, warnings, missing, digest: planDigest(items, manual) };
 }
 
 async function reviewDns(record: HostingMigration) {
   requireState(record, ['ready'], 'review_dns');
   if (!record.zone?.target_zone_id) throw new ConnectionError('Create the zone in the target account first (create_zone).', 409, 'domain_zone_required');
-  const { items, manual, warnings, digest } = await zonePlan(record);
-  const plan: DnsPlan = { digest, zone_name: record.zone.name, source_zone_id: record.zone.source_zone_id, target_zone_id: record.zone.target_zone_id, items, manual, warnings, reviewed_at: nowIso(), expires_at: runtime.now() + 3_600_000 };
+  const { items, manual, warnings, missing, digest } = await zonePlan(record);
+  const plan: DnsPlan = { digest, zone_name: record.zone.name, source_zone_id: record.zone.source_zone_id, target_zone_id: record.zone.target_zone_id, items, manual, warnings, missing, reviewed_at: nowIso(), expires_at: runtime.now() + 3_600_000 };
   return save(record, { zone: { ...record.zone, plan, applied: null } }, `Reviewed ${items.length} records${manual.length ? ` and ${manual.length} items that do not move` : ''}.`);
 }
 
@@ -890,7 +958,7 @@ async function applyDns(record: HostingMigration, input: Record<string, unknown>
   const fresh = await zonePlan(record);
   if (fresh.digest !== zone.plan.digest) throw new ConnectionError('The current zone or the records already in the new zone changed after review. Review the plan again; nothing was written.', 409, 'dns_revision_conflict');
   const target = await targetClient(record);
-  const applied = await applyDnsPlan(target, zone.target_zone_id, zone.plan.items, zone.name);
+  const applied = await applyDnsPlan(target, zone.target_zone_id, zone.plan.items, zone.name, record.media?.hosts.map(item => item.host));
   const rules = await copyTyperollRules(fresh.source, zone.source_zone_id, target, zone.target_zone_id);
   const after = new Set(record.after_activation);
   if (rules.refused) after.add('copy_rules'); else after.delete('copy_rules');
@@ -909,6 +977,12 @@ async function activationGap(record: HostingMigration, target: ProviderClient, a
   const zone = record.zone!, website = record.source.website_host, gap: ActivationGapItem[] = [];
   if (after.has('attach_pages_domain')) gap.push({ code: 'attach_pages_domain', hosts: [website], message: `Cloudflare does not accept adding ${website} to the new Pages project while the new zone is pending, so Typeroll does it right after the zone becomes active. Until then (usually minutes) ${website} may not answer.` });
   if (after.has('copy_rules')) gap.push({ code: 'copy_rules', hosts: redirectHosts(record), message: 'Cloudflare does not accept Typeroll’s redirect and HTML rules while the new zone is pending, so Typeroll writes them right after activation. Until then redirect hosts may not redirect.' });
+  if (record.media) {
+    const hosts = record.media.hosts.map(item => item.host), one = hosts.length === 1;
+    const avoid = 'To avoid it, let the site use a shared media host in another domain and publish it before the move; its pages then do not depend on this address.';
+    if (after.has('attach_media_domain')) gap.push({ code: 'attach_media_domain', hosts, message: `Cloudflare does not accept connecting ${hosts.join(', ')} to the receiver's storage while the new zone is pending, so Typeroll does it right after the zone becomes active. Until Cloudflare has confirmed ${one ? 'it' : 'them'} and issued a certificate (usually minutes) images, live lists and files on ${one ? 'that address' : 'those addresses'} may not answer. ${avoid}` });
+    else gap.push({ code: 'validate_media_domain', hosts, message: `All files of ${hosts.join(', ')} are in the receiver's storage already. Cloudflare confirms ${one ? 'the address' : 'the addresses'} there only once the new zone is active. The sender's storage keeps ${one ? 'it' : 'them'} meanwhile, but Cloudflare does not promise that it answers: images, live lists and files there may be missing for a short time. ${avoid}` });
+  }
   if (record.transfer_id && !after.has('attach_pages_domain')) gap.push({ code: 'validate_pages_domain', hosts: [website], message: `Cloudflare confirms ${website} for the new project only once the new zone is active. The old project keeps the address meanwhile, but Cloudflare does not promise that it answers. Expect a possible short interruption.` });
   const proxied = [...new Set([...redirectHosts(record), ...(zone.plan?.items ?? []).filter(item => item.action !== 'skip' && item.record.proxied === true).map(item => normal(item.record.name))])].filter(host => host !== normal(website));
   if (proxied.length) {
@@ -930,8 +1004,21 @@ async function attachPagesDomain(record: HostingMigration, target: ProviderClien
   }
 }
 
+const mediaStaysMessage = (hosts: string[]) => `${hosts.join(', ')} ${hosts.length === 1 ? 'stays' : 'stay'} with the sender, because the zone does not move. Images and live lists keep answering there. Once the receiver has published the site, nothing new is written there: files people subscribe to on that address, such as calendars, stop changing. To avoid it, move the whole zone.`;
+
+/** Bring the receiver's live files level with the sender's and record when. */
+async function syncMedia(record: HostingMigration): Promise<HostingMigration> {
+  if (!record.media) return record;
+  const result = await syncLiveFiles(record.media);
+  return save(record, { media: { ...record.media, synced_at: nowIso() } }, result.copied.length || result.removed.length ? `Brought ${result.copied.length} live file(s) over and removed ${result.removed.length} from the receiver's storage.` : undefined);
+}
+
 /** Remove the website host from the new project again (rollback, cancel, a refused or timed-out switch). */
 async function detachTargetDomain(record: HostingMigration): Promise<HostingMigration> {
+  if (record.media?.attached) {
+    await detachMediaHosts(await runtime.cloudflare(targetOrg(record), 'default'), record.media, record.media.target);
+    record = await save(record, { media: { ...record.media, attached: false } }, `Removed ${record.media.hosts.map(item => item.host).join(', ')} from the receiver's storage.`);
+  }
   if (!record.target.domain_attached) return record;
   const target = await targetClient(record);
   await target(`/accounts/${record.target.account_id}/pages/projects/${record.target.project}/domains/${encodeURIComponent(record.source.website_host)}`, { method: 'DELETE', missing: true });
@@ -958,6 +1045,16 @@ async function approve(record: HostingMigration, input: Record<string, unknown>)
     const zone = record.zone!;
     if (!zone.applied) throw new ConnectionError('Apply the reviewed DNS plan to the new zone first (apply_dns).', 409, 'dns_plan_not_applied');
     const source = await runtime.cloudflare(record.org_id, zone.source_group_id);
+    // The new zone must hold everything reviewed at the moment it may go live, and the current zone nothing newer.
+    const fresh = await zonePlan(record);
+    if (planDigest(fresh.items) !== planDigest(zone.plan!.items)) {
+      await save(record, { zone: { ...zone, plan: null, applied: null } });
+      throw new ConnectionError(`The DNS records of ${zone.name} changed after they were copied. Nothing was approved. Review them again (review_dns), so the new zone gets the change too.`, 409, 'dns_revision_conflict');
+    }
+    if (fresh.missing.length) {
+      await save(record, { zone: { ...zone, plan: null, applied: null } });
+      throw new ConnectionError(`The new zone ${zone.name} does not have ${fresh.missing.length === 1 ? 'this record' : `these ${fresh.missing.length} records`} any more: ${fresh.missing.slice(0, 5).join('; ')}${fresh.missing.length > 5 ? '; …' : ''}. Nothing was approved; mail or other services would stop. Review the DNS records again (review_dns) and copy them.`, 409, 'target_zone_records_missing', { missing: fresh.missing });
+    }
     const signed = await dnssecBlockers(source, zone.source_zone_id, zone.name, runtime.dsRecords);
     if (signed.length) throw new ConnectionError(signed[0].message, 409, signed[0].code, { blockers: signed });
     // Nothing is registered on the new project before approval; now it is, or listed for right after activation.
@@ -965,6 +1062,11 @@ async function approve(record: HostingMigration, input: Record<string, unknown>)
     record = await save(record, { target: { ...record.target, domain_attached: true } });
     const after = new Set(record.after_activation);
     if (await attachPagesDomain(record, target)) after.delete('attach_pages_domain'); else after.add('attach_pages_domain');
+    if (record.media) {
+      record = await syncMedia(record);
+      record = await save(record, { media: { ...record.media!, attached: true } });
+      if (await attachMediaHosts(await runtime.cloudflare(targetOrg(record), 'default'), record.media!, zone.target_zone_id!)) after.delete('attach_media_domain'); else after.add('attach_media_domain');
+    }
     let rules = zone.rules;
     if (after.has('copy_rules')) {
       rules = await copyTyperollRules(source, zone.source_zone_id, target, zone.target_zone_id!);
@@ -988,6 +1090,12 @@ async function approve(record: HostingMigration, input: Record<string, unknown>)
     }
     return save(record, { state: 'armed', approval: { approved_at: nowIso(), accept_validation_window: false, accept_activation_gap: gap.length > 0, validation_timeout_minutes: minutes, deadline_at: null }, activation: null, error: null },
       zone.registrar?.registrar === 'cloudflare' ? 'Approved; waiting for the domain to move between the Cloudflare accounts.' : 'Approved; waiting for the nameserver change.');
+  }
+  if (record.media_hosts_stay?.length) {
+    const gap: ActivationGapItem[] = [{ code: 'media_host_stays', hosts: record.media_hosts_stay, message: mediaStaysMessage(record.media_hosts_stay) }];
+    const shown = record.activation_gap?.some(item => item.code === 'media_host_stays');
+    if (!shown) record = await save(record, { activation_gap: gap });
+    if (!shown || input.accept_activation_gap !== true) throw new ConnectionError(`${gap[0].message} Approve with accept_activation_gap: true to accept this.`, 409, 'activation_gap_acceptance_required', { activation_gap: gap, after_activation: [] });
   }
   // Cloudflare validates the host for the new project only after its record points there.
   if (input.accept_validation_window !== true) {
@@ -1021,8 +1129,8 @@ async function retry(record: HostingMigration) {
     }
     return step(await save(record, { transient_failures: 0 }), { manual: true });
   }
-  const state: HostingMigrationState = record.copy.verified_at ? 'preparing' : 'copying';
-  const saved = await save(record, { state, step: state === 'copying' ? (record.target.project_created || record.target.deployment_id ? record.step ?? 'upload' : 'project') : null, error: null, transient_failures: 0,
+  const state: HostingMigrationState = record.copy.verified_at && (!record.media || record.media.copied_at) ? 'preparing' : 'copying';
+  const saved = await save(record, { state, step: state === 'copying' ? (record.copy.verified_at ? 'media' : record.target.project_created || record.target.deployment_id ? record.step ?? 'upload' : 'project') : null, error: null, transient_failures: 0,
     copy: { ...record.copy, deploy_waits: 0, verify_attempts: 0 } }, 'Retrying.');
   return saved;
 }
@@ -1065,7 +1173,10 @@ async function step(record: HostingMigration, opts: { manual?: boolean } = {}): 
       case 'preparing': result = await prepareStep(record); break;
       case 'armed': result = await activationStep(record, opts.manual === true); break;
       case 'switching': result = await switchStep(record); break;
-      case 'validating': case 'attention': result = record.committed_at && record.state === 'attention' ? record : await validateStep(record, opts.manual === true); break;
+      // Something Cloudflare refused after activation (a rule, the media or website host) is done again, not only checked.
+      case 'attention': if (record.mode === 'zone_moves' && record.step === 'activate' && !record.committed_at) { result = await switchStep(record); break; }
+      // fallthrough
+      case 'validating': result = record.committed_at && record.state === 'attention' ? record : await validateStep(record, opts.manual === true); break;
       case 'cleaning': result = await cleanupStep(record); break;
       default:
         if (opts.manual) throw new ConnectionError(`Nothing to check while the migration is ${record.state}. ${nextAction(record).next_step}`, 409, 'hosting_migration_state');
@@ -1102,6 +1213,14 @@ async function step(record: HostingMigration, opts: { manual?: boolean } = {}): 
 async function copyStep(record: HostingMigration): Promise<HostingMigration> {
   const target = await targetClient(record);
   const root = `/accounts/${record.target.account_id}/pages/projects/${record.target.project}`;
+  if (record.step === 'media') {
+    // Mirrored from before the first file is copied: a save during the copy reaches both buckets.
+    if (!record.media!.cursor && !record.media!.checked) await startLiveMirror(record.org_id, record.site_id, record.id, record.media!);
+    const { done, ...media } = await copyMediaBatch(record.media!);
+    if (!done) return save(record, { media, error: null });
+    record = await syncMedia(await save(record, { media: { ...media, copied_at: nowIso() } }));
+    return save(record, { state: 'preparing', step: null, error: null }, `The public files are in the receiver's storage (${media.checked} files).`);
+  }
   if (record.step === 'project') return save(record, { step: 'upload', target: { ...record.target, project_created: await ensureTargetProject(record) } });
   const readReceipt = async () => {
     const bytes = await runtime.storage(record.org_id, storage => storage.read(record.receipt_key, 64 * 1024 * 1024));
@@ -1153,7 +1272,7 @@ async function copyStep(record: HostingMigration): Promise<HostingMigration> {
   const verified = await runtime.verifyStatic(record.org_id, path, record.source.static_checks_key, record.target.deployment_url!);
   const after = (await getStore().getDoc<HostingMigration>(path))!;
   record = { ...record, static_probe: after.static_probe, verification_message: after.verification_message ?? null };
-  if (verified) return save(record, { state: 'preparing', step: null, copy: { ...record.copy, verified_at: nowIso() }, verification_message: null, error: null }, 'The copied deployment matches the live publication.');
+  if (verified) return save(record, { ...(record.media ? { step: 'media' } : { state: 'preparing' as const, step: null }), copy: { ...record.copy, verified_at: nowIso() }, verification_message: null, error: null }, 'The copied deployment matches the live publication.');
   if (!after.static_probe) return save(record, { step: 'verify' });
   const attempts = record.copy.verify_attempts + 1;
   if (attempts >= COPY_VERIFY_ATTEMPTS) throw new ConnectionError(`The copied deployment does not match the live publication: ${after.verification_message ?? 'a static check failed'} Nothing changed for visitors. Cancel the migration, publish the site again and start a new migration.`, 409, 'artifact_verification_failed');
@@ -1186,7 +1305,7 @@ async function prepareStep(record: HostingMigration): Promise<HostingMigration> 
     // Everything the fingerprint covers is kept, so a restore puts back exactly the reviewed record.
     hosts[index] = { ...host, preparation: null, before: records.map(({ id, type, name, content, proxied, ttl, comment, tags, settings }: any) => ({ id, type, name, content, proxied, ttl, comment: comment ?? null, tags: tags ?? [], settings: settings ?? {} })), fingerprint: trafficFingerprint(records) };
   }
-  return save(record, { state: 'ready', step: null, hosts }, 'The website record is reviewed; ready for the switch.');
+  return save(record, { state: 'ready', step: null, hosts, ...(record.media_hosts_stay?.length ? { activation_gap: [{ code: 'media_host_stays' as const, hosts: record.media_hosts_stay, message: mediaStaysMessage(record.media_hosts_stay) }] } : {}) }, 'The website record is reviewed; ready for the switch.');
 }
 
 async function activationStep(record: HostingMigration, manual: boolean): Promise<HostingMigration> {
@@ -1245,6 +1364,11 @@ async function switchStep(record: HostingMigration): Promise<HostingMigration> {
       rules = await copyTyperollRules(source, record.zone!.source_zone_id, target, record.zone!.target_zone_id!);
       if (rules.refused) throw new ConnectionError(`${rules.refused} Grant the Hosting Group connection rule permissions for the zone, then check again.`, 409, 'rules_copy_refused');
       after.delete('copy_rules');
+    }
+    if (record.media) {
+      record = await syncMedia(record);
+      if (!await attachMediaHosts(await runtime.cloudflare(targetOrg(record), 'default'), record.media!, record.zone!.target_zone_id!)) throw new ConnectionError(`Cloudflare refused to connect ${record.media!.hosts.map(item => item.host).join(', ')} to the receiver's storage after activation. Check R2 in the receiving account. If Cloudflare says the address is in use, remove it in the sending account under R2 → ${record.media!.source.bucket} → Settings → Custom Domains. Then check again.`, 409, 'media_domain_refused');
+      after.delete('attach_media_domain');
     }
     if (!await attachPagesDomain(record, target)) throw new ConnectionError(`Cloudflare refused to add ${record.source.website_host} to the new Pages project after activation. Check the zone in the target account, then check again.`, 409, 'pages_domain_refused');
     after.delete('attach_pages_domain');
@@ -1308,6 +1432,13 @@ export async function whoServes(record: HostingMigration, opts: { requireNewDoma
     const observed = await observeRedirectHost(host, website, publication, runtime.servingFetch);
     items.push({ id: `redirect:${host}`, required: true, ok: observed.status === 'serving', message: observed.status === 'serving' ? `${host} redirects to ${website}.` : `${host} does not redirect to ${website} (HTTP ${observed.http_status ?? 'none'}).` });
   }
+  if (record.media) {
+    const live = await syncLiveFiles(record.media).then(() => true, error => { logSkipped('hosting-migration/whoServes/syncLiveFiles', error); return false; });
+    items.push({ id: 'live_files', required: true, ok: live, message: live ? 'The live files are the same in both storages.' : 'The live files could not be compared between the two storages.' });
+    for (const proof of await proveMediaHosts(await runtime.cloudflare(targetOrg(record), 'default'), record.media).catch((error): Array<{ host: string; ok: boolean; message: string }> => { logSkipped('hosting-migration/whoServes/proveMediaHosts', error); return record.media!.hosts.map(({ host }) => ({ host, ok: false, message: `Typeroll could not check who serves ${host}.` })); })) {
+      items.push({ id: `media:${proof.host}`, required: true, ok: proof.ok, message: proof.message });
+    }
+  }
   if (record.mode === 'zone_moves') {
     const zone = await findZone(target, record.target.account_id, record.zone!.name).catch(fallBack('hosting-migration/whoServes/findZone', null));
     const ns = await runtime.nameServers(record.zone!.name);
@@ -1338,11 +1469,11 @@ async function validateStep(record: HostingMigration, manual: boolean): Promise<
   const stamped = { checked_at: nowIso(), ok: proof.ok, items: proof.items };
   if (proof.ok) return commit(await save(record, { proof: stamped, hosts, error: null }));
   if (!expired || (manual && record.state === 'validating')) return save(record, { proof: stamped, hosts });
-  // The website is served; only redirect hosts still wait for the new zone's certificate, which takes up to a day.
+  // The website is served; only redirect and media hosts still wait for Cloudflare, which takes up to a day for certificates.
   const failing = proof.items.filter(item => item.required && !item.ok);
   const activated = Date.parse(record.activated_at ?? '');
-  if (failing.every(item => item.id.startsWith('redirect:')) && runtime.now() < activated + CERTIFICATE_WAIT_MS) {
-    return save(record, { state: 'validating', proof: stamped, hosts, error: { code: 'edge_certificate_pending', message: `The new account serves ${record.source.website_host}. ${failing.map(item => item.message).join(' ')} Cloudflare issues the new zone's certificate within 24 hours of its activation; Typeroll checks every 10 minutes until then.` } });
+  if (failing.every(item => item.id.startsWith('redirect:') || item.id.startsWith('media:')) && runtime.now() < activated + CERTIFICATE_WAIT_MS) {
+    return save(record, { state: 'validating', proof: stamped, hosts, error: { code: 'edge_certificate_pending', message: `The new account serves ${record.source.website_host}. ${failing.map(item => item.message).join(' ')} Cloudflare issues certificates for a new zone within 24 hours of its activation; Typeroll checks every 10 minutes until then.` } });
   }
   return save(record, { state: 'attention', proof: stamped, hosts, error: { code: 'zone_activation_unproven', message: `The new zone is active but the new project is not proven to serve ${record.source.website_host}: ${proof.items.filter(item => item.required && !item.ok).map(item => item.message).join(' ')} Run check_activation after fixing it, or roll back (which first needs the nameservers moved back).` } });
 }
@@ -1703,8 +1834,16 @@ async function cancel(record: HostingMigration): Promise<HostingMigration> {
   } catch (error) {
     leftovers.push(`The new Pages project ${record.target.project} could not be removed (${failure(error, 'cancel').message}). Delete it in the target account.`);
   }
+  if (record.media) {
+    try {
+      if (record.media.attached) await detachMediaHosts(await runtime.cloudflare(targetOrg(record), 'default'), record.media, record.media.target);
+      // Not written there again, then removed. The copy starts once the deployment is verified, whatever it recorded.
+      await stopLiveMirror(record.org_id, record.site_id);
+      if (record.copy.verified_at && !await removeMediaCopies(record.media)) leftovers.push(`Copies of the site's public files are left under ${record.media.prefix}/ in ${record.media.target.bucket}. Delete them in the receiving account.`);
+    } catch (error) { leftovers.push(`The copies of the site's public files under ${record.media.prefix}/ in ${record.media.target.bucket} could not be removed (${failure(error, 'cancel').message}). Delete them in the receiving account.`); }
+  }
   const removed = await runtime.storage(record.org_id, storage => storage.remove([record.receipt_key])).catch(fallBack('hosting-migration/cancel/storage', { failed: [{ key: record.receipt_key, reason: 'unavailable' }] }));
   if (removed.failed.length) leftovers.push(`The stored receipt copy ${record.receipt_key} could not be deleted; it is private and harmless.`);
   if (record.zone?.target_zone_id) leftovers.push(`${record.zone.name} stays pending in the target account${record.zone.applied ? ' with the copied records' : ''}. Delete it there if you do not need it; it serves nothing.`);
-  return save(record, { state: 'cancelled', leftovers, step: null, target: { ...record.target, domain_attached: false } }, 'Cancelled; the live site never changed.');
+  return save(record, { state: 'cancelled', leftovers, step: null, target: { ...record.target, domain_attached: false }, ...(record.media ? { media: { ...record.media, attached: false } } : {}) }, 'Cancelled; the live site never changed.');
 }

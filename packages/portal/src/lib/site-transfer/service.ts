@@ -43,7 +43,7 @@ import {
 import { buildTransferInventory } from './inventory';
 import { requestSiteTransferCancel, runSiteTransfer, type RunOptions, type SiteTransferOutcome } from './execute';
 import { confirmDomainMoved, runSiteTransferUpkeep, servedHosts } from './upkeep';
-import { cancelDomainMove, domainMovePreflight } from './domain-move';
+import { cancelDomainMove, domainModeOf, domainMovePreflight } from './domain-move';
 
 const DAY = 86_400_000;
 const REASON_MAX = 500;
@@ -181,7 +181,7 @@ export async function createSiteTransfer(input: {
   if (acceptNow) {
     try {
       const accepted = await acceptSiteTransfer({ transferId, orgId: targetOrgId, actor: input.actor, now, inviteActor: input.inviteActor ?? null, run: input.run,
-        body: { confirm_digest: inventory.digest, new_site_id: request.new_site_id, hosting_group_id: request.hosting_group_id } });
+        body: { confirm_digest: inventory.digest, new_site_id: request.new_site_id, hosting_group_id: request.hosting_group_id, domain_mode: request.domain_mode } });
       return { ...accepted, status: accepted.status === 200 ? 201 : accepted.status };
     } catch (error) {
       // Nothing was accepted: the proposal made for it goes too, so the person can correct the choice and try again.
@@ -339,7 +339,7 @@ export async function acceptSiteTransfer(input: {
 
   // The domain move's own requirements (accounts, zone, artifact…) before anything is reserved or approved.
   if (transfer.move_domain && hostingGroupId === null) throw new SiteTransferError('Choose the Hosting Group that receives the site and its domain (hosting_group_id).', 400, 'hosting_group_required');
-  const domain = transfer.move_domain ? await domainMovePreflight(transfer, siteId, hostingGroupId!) : null;
+  const domain = transfer.move_domain ? await domainMovePreflight(transfer, siteId, hostingGroupId!, domainModeOf(request.domain_mode)) : null;
 
   // Reserve the id in the target before anything else: site creation there refuses a held id.
   // What this call creates it also removes when the accept does not go through,

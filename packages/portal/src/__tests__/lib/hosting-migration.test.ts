@@ -142,6 +142,15 @@ describe('check', () => {
     const view: any = await act({ action: 'check', hosting_group_id: 'group-b', mode: 'zone_moves' });
     expect(view.check.blockers.map((item: any) => item.code)).toContain('zone_shared_with_other_sites');
   });
+
+  it('refuses zone_moves within one Organization when its shared media host is in the zone', async () => {
+    const w = world({ apex: true }); await runtime(w); await seed(w);
+    const { organizationDomainConfigPath } = await import('../../lib/publishing/domain-config');
+    const check = async () => (await act({ action: 'check', hosting_group_id: 'group-b', mode: 'zone_moves' }) as any).check.blockers.map((item: any) => item.code);
+    expect(await check()).toEqual([]);
+    await (await store()).updateDoc(organizationDomainConfigPath(ORG), { media_host: 'media.example.com' });
+    expect(await check()).toEqual(['media_host_zone_moves']);
+  });
 });
 
 describe('dns_switch', () => {
@@ -404,8 +413,13 @@ describe('zone_moves', () => {
     w.refuse = null;
     view = await act({ action: 'check_activation' });
     expect(view.migration.state).toBe('switching');
+    // Refused once more after activation: checking again adds the host, instead of only looking whether it answers.
+    w.refuse = new RegExp(`POST-DOMAIN ${project}`);
+    expect(await drain()).toMatchObject({ state: 'attention', error: { code: 'pages_domain_refused' } });
+    w.refuse = null;
+    await act({ action: 'check_activation' });
     const live = await drain();
-    expect(live.state).toBe('live');
+    expect(live).toMatchObject({ state: 'live', after_activation: [] });
     expect((await readSite()).hosting_group_id).toBe('group-b');
     expect(w.projects.get(`${B}/${project}`)!.domains.get('example.com')!.status).toBe('active');
 

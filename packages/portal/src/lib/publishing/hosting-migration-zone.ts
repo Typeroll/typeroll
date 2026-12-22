@@ -11,6 +11,9 @@ import { dnsRecordBody } from './domain-cutover-journal';
 import { findZone, type ZoneSummary } from './domain-provider';
 import { REDIRECT_PHASE } from './redirect-hosts';
 import { TRANSPORT_PHASE } from './transport-compression';
+
+/** The phase of the path rule of a site's own media host (media-domain.ts). */
+export const MEDIA_PATH_PHASE = 'http_request_transform';
 import { ProviderError, type ProviderClient } from './providers.mjs';
 import { withoutRedirects } from '../net/no-redirect.mjs';
 
@@ -23,10 +26,10 @@ export interface DnsPlanItem {
 }
 /** Something in the zone that does not move with it; the owner acknowledges each and handles it in the new account. */
 export interface ManualItem { kind: 'record' | 'rule' | 'page_rule' | 'setting' | 'email_routing' | 'workers_route' | 'unreadable'; item: string; reason: string }
-export interface DnsPlan { digest: string; zone_name: string; source_zone_id: string; target_zone_id: string; items: DnsPlanItem[]; manual: ManualItem[]; warnings: string[]; reviewed_at: string; expires_at: number }
+export interface DnsPlan { digest: string; zone_name: string; source_zone_id: string; target_zone_id: string; items: DnsPlanItem[]; manual: ManualItem[]; warnings: string[]; /** Reviewed records the pending target zone does not hold; apply_dns adds them. */ missing?: string[]; reviewed_at: string; expires_at: number }
 
 /** Phases whose Typeroll-owned rules (ref `typeroll_…`) move with the zone. */
-export const COPIED_RULE_PHASES = [REDIRECT_PHASE, TRANSPORT_PHASE] as const;
+export const COPIED_RULE_PHASES = [REDIRECT_PHASE, TRANSPORT_PHASE, MEDIA_PATH_PHASE] as const;
 const copiedTypes = new Set(['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'SRV', 'CAA', 'NS', 'HTTPS', 'SVCB', 'PTR', 'LOC', 'NAPTR', 'CERT', 'DS', 'DNSKEY', 'SSHFP', 'TLSA', 'URI', 'SMIMEA']);
 const normal = (value: unknown) => String(value ?? '').toLowerCase().replace(/\.$/, '');
 const pagesDev = (project: string) => `${project}.pages.dev`;
@@ -48,7 +51,7 @@ export async function zoneRecords(provider: ProviderClient, zoneId: string): Pro
  * traffic to the old Pages project are switched to the new project; every
  * other record is copied with its proxy status, TTL and comment unchanged.
  */
-export function buildDnsPlan(input: { records: any[]; zoneName: string; websiteHost: string; redirectHosts: string[]; oldProject: string; newProject: string }): { items: DnsPlanItem[]; warnings: string[] } {
+export function buildDnsPlan(input: { records: any[]; zoneName: string; websiteHost: string; redirectHosts: string[]; oldProject: string; newProject: string; mediaHosts?: string[] }): { items: DnsPlanItem[]; warnings: string[] } {
   const items: DnsPlanItem[] = [], warnings: string[] = [];
   const website = normal(input.websiteHost);
   const websiteRecords = input.records.filter(record => normal(record.name) === website && ['A', 'AAAA', 'CNAME'].includes(record.type));
@@ -57,6 +60,7 @@ export function buildDnsPlan(input: { records: any[]; zoneName: string; websiteH
     const body = dnsRecordBody(record) as DnsPlanItem['record'];
     if (record.type === 'NS' && name === normal(input.zoneName)) { items.push({ action: 'skip', record: body, reason: 'Cloudflare assigns the zone nameservers.' }); continue; }
     if (record.type === 'SOA') { items.push({ action: 'skip', record: body, reason: 'Cloudflare manages the SOA record.' }); continue; }
+    if (input.mediaHosts?.includes(name) && ADDRESS.has(record.type)) { items.push({ action: 'skip', record: body, reason: 'The site\'s media host. Typeroll connects it to the receiver\'s storage, which creates its record.' }); continue; }
     if (record.meta?.read_only === true) {
       items.push({ action: 'skip', record: body, reason: 'Cloudflare manages this record for a product in the current account; it is listed for you to set up again.' }); continue;
     }
@@ -107,18 +111,22 @@ function conflictingRecords(current: any[], wanted: Array<{ type: string; name: 
  * apply_dns makes the plan stale). Clashing records are named now; apply_dns
  * refuses until they are removed. Typeroll never deletes them.
  */
-export function reviewTargetRecords(targetRecords: any[], items: DnsPlanItem[], zoneName: string): { manual: ManualItem[]; warnings: string[] } {
+export function reviewTargetRecords(targetRecords: any[], items: DnsPlanItem[], zoneName: string, mediaHosts: string[] = []): { manual: ManualItem[]; warnings: string[]; missing: string[] } {
   const wanted = items.filter(item => item.action !== 'skip').map(item => item.record);
   const own = targetRecords.filter(record => record.type !== 'SOA' && !(record.type === 'NS' && normal(record.name) === normal(zoneName)));
   const conflicts = conflictingRecords(own, wanted, zoneName);
-  const clashing = new Set(conflicts.map(record => normal(record.name)));
+  // A media host needs its name free: connecting it to the receiver's storage creates the record.
+  const mediaHost = (record: any) => mediaHosts.includes(normal(record.name)) && ADDRESS.has(record.type);
+  const blocking = own.filter(record => mediaHost(record) && record.meta?.read_only !== true);
+  const clashing = new Set([...conflicts, ...blocking].map(record => normal(record.name)));
   const manual: ManualItem[] = [];
   for (const record of own) {
-    if (wanted.some(item => identity(item) === identity(record)) || clashing.has(normal(record.name))) continue;
+    if (wanted.some(item => identity(item) === identity(record)) || clashing.has(normal(record.name)) || mediaHost(record)) continue;
     manual.push({ kind: 'record', item: `${record.type} ${record.name} → ${record.content} (already in the new zone)`, reason: 'It was added to the new zone before this migration (not by Typeroll) and is not in the current zone. It stays and goes live when the new zone becomes active; delete it in the new account if it should not, then review again.' });
   }
-  const warnings = conflicts.length ? [`The new zone already has different records for ${[...clashing].join(', ')}. apply_dns refuses until you remove them in the new account (Typeroll does not delete records it did not create); then review again.`] : [];
-  return { manual: manual.sort((a, b) => a.item.localeCompare(b.item)), warnings };
+  const missing = wanted.filter(item => !own.some(record => identity(record) === identity(item))).map(item => `${item.type} ${item.name} → ${item.content}`.slice(0, 300));
+  const warnings = conflicts.length || blocking.length ? [`The new zone already has different records for ${[...clashing].join(', ')}. apply_dns refuses until you remove them in the new account (Typeroll does not delete records it did not create); then review again.`] : [];
+  return { manual: manual.sort((a, b) => a.item.localeCompare(b.item)), warnings, missing };
 }
 
 /**
@@ -126,10 +134,10 @@ export function reviewTargetRecords(targetRecords: any[], items: DnsPlanItem[], 
  * already there is kept; a different record with the same name and type (or a
  * CNAME clash) stops before anything is written.
  */
-export async function applyDnsPlan(provider: ProviderClient, zoneId: string, items: DnsPlanItem[], zoneName: string): Promise<{ created: Array<{ id: string; type: string; name: string }>; kept: number }> {
+export async function applyDnsPlan(provider: ProviderClient, zoneId: string, items: DnsPlanItem[], zoneName: string, mediaHosts: string[] = []): Promise<{ created: Array<{ id: string; type: string; name: string }>; kept: number }> {
   const current = await zoneRecords(provider, zoneId);
   const wanted = items.filter(item => item.action !== 'skip').map(item => item.record);
-  const conflicts = conflictingRecords(current, wanted, zoneName);
+  const conflicts = [...conflictingRecords(current, wanted, zoneName), ...current.filter(record => mediaHosts.includes(normal(record.name)) && ADDRESS.has(record.type) && record.meta?.read_only !== true)];
   if (conflicts.length) throw new ConnectionError(`The new zone already has different records for ${[...new Set(conflicts.map(record => record.name))].join(', ')}. Remove them in the new account or review the DNS plan again; nothing was written.`, 409, 'target_zone_records_conflict');
   const created: Array<{ id: string; type: string; name: string }> = [];
   let kept = 0;

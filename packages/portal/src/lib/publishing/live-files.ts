@@ -24,6 +24,15 @@
 // into an opaque origin, so the portal is not one of those addresses. The rule is merged into the bucket's existing rules,
 // refreshed when the site's addresses change (checked before every write)
 // and when the organization's media storage is prepared or connected.
+//
+// A site that moves to another Organization with its domain (site-transfer):
+// - while its media host moves with the zone, every write and removal goes to
+//   the sender's bucket first and then to the receiver's (`moving`), so both
+//   answer the same whichever serves (media-host-move.ts);
+// - once the site is the receiver's and until the receiver has published it,
+//   visitors still read the pages the sender published, and with them the
+//   addresses in those pages. `moved` says which those are, so a save reaches
+//   them also when the files are still in the sender's bucket.
 // The read-only rule for all media (public-media-cors.ts) stays first in the
 // policy and answers for every origin; these rules are kept beside it.
 
@@ -38,6 +47,8 @@ import { publishingRuntimeOrigins } from './runtime-origins';
 import { getConnection, openCredentials, type Connection } from './connections';
 import { activePublicationDomains, getOrganizationDomains, getSiteDomains } from './domain-config';
 import type { CloudflareCredentials } from './cloudflare-connection';
+import type { LiveMirror } from './media-host-move';
+import { isOpenMigration } from './hosting-migration-guard';
 
 /** The page shows its own content while it asks, so a browser never needs an expired copy. */
 export const LIVE_FILE_CACHE_CONTROL = 'public, max-age=60';
@@ -51,7 +62,11 @@ const LIVE_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 export type LiveUnavailableReason = 'site_not_found' | 'hosted_site' | 'media_storage_not_ready' | 'no_media_host';
 
 export type LiveTarget =
-  | { available: true; base_url: string; host: string; account_id: string; bucket: string; key_prefix: string }
+  | { available: true; base_url: string; host: string; account_id: string; bucket: string; key_prefix: string;
+      /** The Organization whose connection reaches the bucket, when it is not the site's own. */
+      org_id?: string;
+      /** The bucket every write goes to as well while the media host moves. */
+      mirror?: LiveMirror }
   | { available: false; reason: LiveUnavailableReason; message: string };
 
 export type LiveWriteResult =
@@ -76,10 +91,17 @@ function liveName(name: string): string {
  * Where this site's live files are published, or why they cannot be. Uses
  * the media hosts the site's publications serve images from.
  */
-export async function liveFilesTarget(orgId: string, siteId: string): Promise<LiveTarget> {
+export async function liveFilesTarget(orgId: string, siteId: string, options: {
+  /** Where the next publication of this Organization reads them, whatever the pages now online use. */
+  own?: boolean } = {}): Promise<LiveTarget> {
   const site = await getStore().getDoc<Site>(paths.site(orgId, siteId));
   if (!site) return unavailable('site_not_found');
   if (!usesCustomerPublishing(site)) return unavailable('hosted_site');
+  if (!options.own && Array.isArray((site as { transferred_from?: unknown }).transferred_from)) {
+    const moved = await movedLiveContent(orgId, siteId);
+    if (moved?.live) return { available: true, ...moved.live };
+  }
+  const mirror = isOpenMigration(site.hosting_migration) ? await getStore().getDoc<LiveMirror>(liveStatePath(orgId, siteId, 'moving')) : null;
   const connection = await getConnection(orgId, 'cloudflare');
   if (connection.status !== 'connected' || !connection.cloudflare?.public_bucket || !connection.cloudflare.account_id) return unavailable('media_storage_not_ready');
   const [domains, organization] = await Promise.all([getSiteDomains(orgId, siteId), getOrganizationDomains(orgId)]);
@@ -89,7 +111,7 @@ export async function liveFilesTarget(orgId: string, siteId: string): Promise<Li
   const host = own ?? organization.media_host;
   if (!host) return unavailable('no_media_host');
   const path = own ? '/live' : `/${prefix}/live`;
-  return { available: true, base_url: `https://${host}${path}`, host, account_id: connection.cloudflare.account_id, bucket: connection.cloudflare.public_bucket, key_prefix: `${prefix}/live` };
+  return { available: true, base_url: `https://${host}${path}`, host, account_id: connection.cloudflare.account_id, bucket: connection.cloudflare.public_bucket, key_prefix: `${prefix}/live`, ...(mirror ? { mirror } : {}) };
 }
 
 /**
@@ -98,9 +120,38 @@ export async function liveFilesTarget(orgId: string, siteId: string): Promise<Li
  * them; its snippets then show the value of the latest publication.
  */
 export async function liveBaseUrl(orgId: string, siteId: string): Promise<string | null> {
-  const target = await liveFilesTarget(orgId, siteId);
+  const target = await liveFilesTarget(orgId, siteId, { own: true });
   return target.available ? target.base_url : null;
 }
+
+/** What the pages now online read, for a site that arrived with its domain and has not been published here yet. */
+export interface MovedLiveContent {
+  /** The sender's last publication: the design its live lists are written with (live-lists.ts). */
+  publication: { publication_id: string; snapshot_job_id: string; snapshot_chunks: number; snapshot_digest: string; snapshot_format?: 1 | 2 } | null;
+  live: { base_url: string; host: string; org_id: string; account_id: string; bucket: string; key_prefix: string } | null;
+}
+export async function movedLiveContent(orgId: string, siteId: string): Promise<MovedLiveContent | null> {
+  const store = getStore();
+  const moved = await store.getDoc<MovedLiveContent>(liveStatePath(orgId, siteId, 'moved'));
+  if (!moved) return null;
+  const main = await store.getDoc<{ last_publication?: unknown }>(`${paths.site(orgId, siteId)}/publishing_targets/${MAIN_VERSION_ID}`);
+  return main?.last_publication ? null : moved;
+}
+
+/** Writes to the target's bucket and then, while its media host moves, to the other one. A failure of either is thrown. */
+async function onEachBucket(orgId: string, target: AvailableTarget, work: (client: S3Client, bucket: string, keyPrefix: string) => Promise<void>): Promise<boolean> {
+  const owner = target.org_id ?? orgId, client = r2Client(owner, await getConnection(owner, 'cloudflare'), target.bucket);
+  if (!client) return false;
+  try { await work(client, target.bucket, target.key_prefix); } finally { client.destroy(); }
+  const mirror = target.mirror;
+  if (!mirror) return true;
+  const second = r2Client(mirror.org_id, await getConnection(mirror.org_id, 'cloudflare'), mirror.bucket);
+  if (!second) throw new Error('the storage the site is moving to is not connected');
+  try { await work(second, mirror.bucket, mirror.key_prefix); } finally { second.destroy(); }
+  return true;
+}
+
+export const publicBucketClient = (orgId: string, connection: Connection, bucket: string): S3Client | null => r2Client(orgId, connection, bucket);
 
 function r2Client(orgId: string, connection: Connection, bucket: string): S3Client | null {
   if (!connection.media_ready || !connection.encrypted_credentials || !connection.cloudflare) return null;
@@ -122,23 +173,26 @@ export async function publishLiveFile(orgId: string, siteId: string, name: strin
   try { target = await liveFilesTarget(orgId, siteId); }
   catch (error) { return { published: false, code: 'write_failed', reason: `The live file could not be written: ${errorText(error)}` }; }
   if (!target.available) return { published: false, code: target.reason, reason: target.message };
-  const connection = await getConnection(orgId, 'cloudflare');
-  const client = r2Client(orgId, connection, target.bucket);
+  const owner = target.org_id ?? orgId, connection = await getConnection(owner, 'cloudflare');
+  const client = r2Client(owner, connection, target.bucket);
   if (!client) return { published: false, code: 'media_storage_not_ready', reason: MESSAGES.media_storage_not_ready };
+  client.destroy();
   let warning: string | undefined;
-  try { await ensureLiveCors(orgId, siteId, { fetchImpl: options.fetchImpl }); }
+  // The pages the sender published are allowed already.
+  if (owner === orgId) try { await ensureLiveCors(orgId, siteId, { fetchImpl: options.fetchImpl }); }
   catch (error) {
     console.warn(`[live-files] site ${siteId}: CORS rule not updated`, errorText(error));
     warning = 'The live file was written, but the media bucket\'s CORS rule for this site could not be updated, so pages may keep showing the published value. Check the Cloudflare connection in Publishing.';
   }
   try {
-    await client.send(new PutObjectCommand({ Bucket: target.bucket, Key: `${target.key_prefix}/${file}.json`, Body: JSON.stringify(json),
-      ContentType: 'application/json; charset=utf-8', CacheControl: LIVE_FILE_CACHE_CONTROL }), { abortSignal: AbortSignal.timeout(15_000) });
+    const body = JSON.stringify(json);
+    await onEachBucket(orgId, target, async (storage, bucket, prefix) => { await storage.send(new PutObjectCommand({ Bucket: bucket, Key: `${prefix}/${file}.json`, Body: body,
+      ContentType: 'application/json; charset=utf-8', CacheControl: LIVE_FILE_CACHE_CONTROL }), { abortSignal: AbortSignal.timeout(15_000) }); });
   } catch (error) {
     console.warn(`[live-files] site ${siteId}: ${file}.json not written`, errorText(error));
     const problem = `The live file could not be written to the media bucket (${errorText(error)}).`;
     return { published: false, code: 'write_failed', problem, reason: `${problem} The saved content shows at the next publication; save again to retry.` };
-  } finally { client.destroy(); }
+  }
   await getStore().setDoc(liveStatePath(orgId, siteId, 'files'), { ...(await liveFiles(orgId, siteId)), [file]: new Date().toISOString() }).catch(ignoreError('live-files/publishLiveFile/setDoc'));
   return { published: true, url: `${target.base_url}/${file}.json`, ...(warning ? { warning } : {}) };
 }
@@ -148,13 +202,11 @@ export async function deleteLiveFile(orgId: string, siteId: string, name: string
   const file = liveName(name);
   const target = await liveFilesTarget(orgId, siteId).catch(fallBack('live-files/deleteLiveFile/liveFilesTarget', null));
   if (!target?.available) return { deleted: false, reason: target ? target.message : 'The live file target could not be read.' };
-  const client = r2Client(orgId, await getConnection(orgId, 'cloudflare'), target.bucket);
-  if (!client) return { deleted: false, reason: MESSAGES.media_storage_not_ready };
   try {
-    await client.send(new DeleteObjectCommand({ Bucket: target.bucket, Key: `${target.key_prefix}/${file}.json` }), { abortSignal: AbortSignal.timeout(15_000) });
+    if (!await onEachBucket(orgId, target, async (storage, bucket, prefix) => { await storage.send(new DeleteObjectCommand({ Bucket: bucket, Key: `${prefix}/${file}.json` }), { abortSignal: AbortSignal.timeout(15_000) }); })) return { deleted: false, reason: MESSAGES.media_storage_not_ready };
   } catch (error) {
     return { deleted: false, reason: `The live file could not be removed (${errorText(error)}).` };
-  } finally { client.destroy(); }
+  }
   const { [file]: _removed, ...rest } = await liveFiles(orgId, siteId);
   await getStore().setDoc(liveStatePath(orgId, siteId, 'files'), rest).catch(ignoreError('live-files/deleteLiveFile/setDoc'));
   return { deleted: true };
@@ -173,20 +225,20 @@ export async function publishLiveImage(orgId: string, siteId: string, name: stri
   if (!target.available) return null;
   const connection = await getConnection(orgId, 'cloudflare');
   const source = connection.cloudflare?.bucket;
-  const reader = source ? r2Client(orgId, connection, source) : null, writer = r2Client(orgId, connection, target.bucket);
+  const reader = source ? r2Client(orgId, connection, source) : null;
   try {
-    if (!reader || !writer) return null;
+    if (!reader) return null;
     const object = await reader.send(new GetObjectCommand({ Bucket: source!, Key: sourceKey }), { abortSignal: AbortSignal.timeout(15_000) });
     if (!object.Body || (object.ContentLength ?? 0) > LIVE_IMAGE_MAX_BYTES) { await object.Body?.cancel?.().catch(() => {}); return null; }
     const bytes = await object.Body.transformToByteArray();
     if (!bytes.length || bytes.length > LIVE_IMAGE_MAX_BYTES) return null;
-    await writer.send(new PutObjectCommand({ Bucket: target.bucket, Key: `${target.key_prefix}/images/${name}`, Body: bytes,
-      ContentType: 'image/webp', CacheControl: 'public, max-age=31536000, immutable' }), { abortSignal: AbortSignal.timeout(15_000) });
+    if (!await onEachBucket(orgId, target, async (storage, bucket, prefix) => { await storage.send(new PutObjectCommand({ Bucket: bucket, Key: `${prefix}/images/${name}`, Body: bytes,
+      ContentType: 'image/webp', CacheControl: 'public, max-age=31536000, immutable' }), { abortSignal: AbortSignal.timeout(15_000) }); })) return null;
     return liveImageUrl(target.base_url, name);
   } catch (error) {
     console.warn(`[live-files] site ${siteId}: image ${name} not written`, errorText(error));
     return null;
-  } finally { reader?.destroy(); writer?.destroy(); }
+  } finally { reader?.destroy(); }
 }
 
 /** Removes a live image; a missing file or unavailable storage is not an error. */
@@ -194,10 +246,8 @@ export async function deleteLiveImage(orgId: string, siteId: string, name: strin
   if (!IMAGE_NAME.test(name)) throw new Error('Invalid live image');
   const target = await liveFilesTarget(orgId, siteId).catch(fallBack('live-files/deleteLiveImage/liveFilesTarget', null));
   if (!target?.available) return false;
-  const client = r2Client(orgId, await getConnection(orgId, 'cloudflare'), target.bucket);
-  if (!client) return false;
-  try { await client.send(new DeleteObjectCommand({ Bucket: target.bucket, Key: `${target.key_prefix}/images/${name}` }), { abortSignal: AbortSignal.timeout(15_000) }); return true; }
-  catch (error) { logSkipped('live-files/deleteLiveImage/send', error); return false; } finally { client.destroy(); }
+  try { return await onEachBucket(orgId, target, async (storage, bucket, prefix) => { await storage.send(new DeleteObjectCommand({ Bucket: bucket, Key: `${prefix}/images/${name}` }), { abortSignal: AbortSignal.timeout(15_000) }); }); }
+  catch (error) { logSkipped('live-files/deleteLiveImage/send', error); return false; }
 }
 
 /**
@@ -215,37 +265,31 @@ export const liveStorageKey = (target: AvailableTarget): string => `${target.acc
 export async function publishAppFile(orgId: string, target: AvailableTarget, name: string, body: string): Promise<string | null> {
   const extension = APP_FILE_NAME.exec(name)?.[1];
   if (!extension) throw new Error('Invalid app file name');
-  const client = r2Client(orgId, await getConnection(orgId, 'cloudflare'), target.bucket);
-  if (!client) return MESSAGES.media_storage_not_ready;
   try {
-    await client.send(new PutObjectCommand({ Bucket: target.bucket, Key: `${target.key_prefix}/${name}`, Body: body,
-      ContentType: EXTENSION_LIVE_FILE_TYPES[extension]!, ContentDisposition: `inline; filename="${name}"`, CacheControl: LIVE_FILE_CACHE_CONTROL }), { abortSignal: AbortSignal.timeout(15_000) });
-    return null;
+    const written = await onEachBucket(orgId, target, async (storage, bucket, prefix) => { await storage.send(new PutObjectCommand({ Bucket: bucket, Key: `${prefix}/${name}`, Body: body,
+      ContentType: EXTENSION_LIVE_FILE_TYPES[extension]!, ContentDisposition: `inline; filename="${name}"`, CacheControl: LIVE_FILE_CACHE_CONTROL }), { abortSignal: AbortSignal.timeout(15_000) }); });
+    return written ? null : MESSAGES.media_storage_not_ready;
   } catch (error) {
     logSkipped('live-files/publishAppFile/send', error);
     return `${name} could not be written to the media storage.`;
-  } finally { client.destroy(); }
+  }
 }
 
 /** Removes app files. Returns the names that are still there; without a place for live files there is nothing to remove. */
 export async function deleteAppFiles(orgId: string, target: LiveTarget, names: readonly string[]): Promise<string[]> {
   if (!target.available || !names.length) return [];
   if (names.some(name => !APP_FILE_NAME.test(name))) throw new Error('Invalid app file name');
-  const client = r2Client(orgId, await getConnection(orgId, 'cloudflare'), target.bucket);
-  if (!client) return [...names];
   const left: string[] = [];
-  try {
-    for (const name of names) {
-      try { await client.send(new DeleteObjectCommand({ Bucket: target.bucket, Key: `${target.key_prefix}/${name}` }), { abortSignal: AbortSignal.timeout(15_000) }); }
-      catch (error) { logSkipped('live-files/deleteAppFiles/send', error); left.push(name); }
-    }
-  } finally { client.destroy(); }
+  for (const name of names) {
+    try { if (!await onEachBucket(orgId, target, async (storage, bucket, prefix) => { await storage.send(new DeleteObjectCommand({ Bucket: bucket, Key: `${prefix}/${name}` }), { abortSignal: AbortSignal.timeout(15_000) }); })) left.push(name); }
+    catch (error) { logSkipped('live-files/deleteAppFiles/send', error); left.push(name); }
+  }
   return left;
 }
 
 // ─── CORS ─────────────────────────────────────────────────────────────────
 
-export function liveStatePath(orgId: string, siteId: string, doc: 'cors' | 'files' | 'lists' | 'apps'): string {
+export function liveStatePath(orgId: string, siteId: string, doc: 'cors' | 'files' | 'lists' | 'apps' | 'moving' | 'moved'): string {
   return `${paths.site(orgId, siteId)}/live_files/${doc}`;
 }
 
@@ -312,7 +356,7 @@ async function putCorsRules(provider: Provider, accountId: string, bucket: strin
  */
 export async function ensureLiveCors(orgId: string, siteId: string, options: { force?: boolean; fetchImpl?: typeof fetch; provider?: Provider } = {}): Promise<boolean> {
   const target = await liveFilesTarget(orgId, siteId);
-  if (!target.available) return false;
+  if (!target.available || (target.org_id ?? orgId) !== orgId) return false;
   const origins = await liveSiteOrigins(orgId, siteId);
   const state = await getStore().getDoc<{ bucket?: string; origins?: string[] }>(liveStatePath(orgId, siteId, 'cors'));
   if (!options.force && state?.bucket === target.bucket && JSON.stringify(state.origins ?? []) === JSON.stringify(origins)) return false;
@@ -334,7 +378,8 @@ export async function refreshOrganizationLiveCors(orgId: string, provider: Provi
   for (const site of sites) {
     if (!(await hasLiveContent(orgId, site.id))) continue;
     const siteTarget = await liveFilesTarget(orgId, site.id);
-    if (!siteTarget.available) continue;
+    // A site that arrived with its domain may still write to the bucket of the Organization it came from.
+    if (!siteTarget.available || (siteTarget.org_id ?? orgId) !== orgId) continue;
     target = siteTarget;
     const origins = await liveSiteOrigins(orgId, site.id);
     rules.push(liveCorsRule(site.id, origins));
