@@ -46,6 +46,7 @@ import { siteTools } from './tools/sites.js';
 import { domainTools } from './tools/domain.js';
 import { dnsTools } from './tools/dns.js';
 import { appTools } from './tools/apps.js';
+import { contentSourceTools } from './tools/content-sources.js';
 import { extensionTools, developerExtensionTools } from './tools/extensions.js';
 import { skillTools } from './tools/skills.js';
 import { accessTools } from './tools/access.js';
@@ -94,6 +95,7 @@ export const ALL_TOOLS: ToolDef[] = [
   ...handoverTools,
   ...notebookTools,
   ...siteRecordTools,
+  ...contentSourceTools,
   ...fontTools,
   ...appTools,
   ...extensionTools,
@@ -137,6 +139,7 @@ export function effectFor(name: string): ToolEffect {
     || name === 'update_integration'
     || name === 'install_integration'
     || name === 'remove_integration'
+    || name === 'rewrite_app_files'
     || name === 'list_extension_installations'
     || name === 'read_extension_installation'
     || name === 'update_extension_installation_config'
