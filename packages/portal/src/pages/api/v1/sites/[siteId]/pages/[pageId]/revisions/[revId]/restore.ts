@@ -16,6 +16,7 @@ import { applyContentWrite } from '../../../../../../../../../lib/content-write'
 import { apiWriteAuthority } from '../../../../../../../../../lib/field-authority';
 import { readWorkingCopy, WorkingCopyError } from '../../../../../../../../../lib/working-copy';
 import { pickWritable, REPLACEABLE } from '../../../../../../../../../lib/page-writable';
+import { visibilityAfterWrite } from '../../../../../../../../../lib/page-visibility';
 import type { Page } from '@typeroll/shared';
 
 const KEEP_CURRENT: Array<keyof Page> = ['status', 'content_mode', 'date_published', 'publish_at', 'unpublish_at'];
@@ -62,6 +63,7 @@ export const POST: APIRoute = async ({ request, params }) => {
       restored_revision: revId,
       saved: result.committed,
       has_unsaved_changes: unsaved,
+      visibility: await visibilityAfterWrite(ctx, { page: result.committed ? await vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, pageId) ?? existing : existing, unsaved, before: existing }),
       staged_fields: result.staged,
       sanitization_warnings: result.sanitization_warnings,
       seo_warnings: result.seo_warnings,

@@ -136,7 +136,17 @@ export interface LiveListFile {
   choices: Array<Array<[string, string]>>;
 }
 
-export interface RenderedLiveList { key: string; hash: string; items: string[]; choices: LiveListFile['choices'] }
+export interface RenderedLiveList {
+  key: string; hash: string; items: string[]; choices: LiveListFile['choices'];
+  /** The id of the record behind each item, in the same order; '' for an item without one. */
+  ids: string[];
+  /** Whether each item shows when the page opens, or only later: a date list hides past items and those beyond its limit. */
+  shown: boolean[];
+  /** The list's settings, after a block's own defaults. */
+  list_settings: Values;
+  /** The list changes with publications, not with saves (shareRecordLists). */
+  follows_publication: boolean;
+}
 
 /** The address of a list's live file, or null where the site has no live files. */
 export function liveListAddress(base: unknown, key: string): string | null {

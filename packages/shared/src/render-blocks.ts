@@ -1614,7 +1614,8 @@ function renderRepeaterItems(
   const groupBy = typeof data.group_by === 'string' ? data.group_by.trim() : '';
   if (key) {
     const html = renderItems(items);
-    options.onLiveList?.({ key, hash: liveListHash(renderedItems, liveChoices), items: renderedItems, choices: liveChoices });
+    options.onLiveList?.({ key, hash: liveListHash(renderedItems, liveChoices), items: renderedItems, choices: liveChoices,
+      ids: items.map(item => typeof item.id === 'string' ? item.id : ''), shown: items.map((_item, index) => shown!.has(index)), list_settings: data, follows_publication: followsPublication(data) });
     return inView(wrapRepeater(block, blockType, data, html, options, listed.length));
   }
   if (!groupBy) return inView(wrapRepeater(block, blockType, data, renderItems(items), options, items.length));

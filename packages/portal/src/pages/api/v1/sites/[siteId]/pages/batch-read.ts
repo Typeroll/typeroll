@@ -12,6 +12,8 @@
 import type { APIRoute } from 'astro';
 import { measureRequestStep } from '../../../../../../lib/runtime/request-timing';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
+import { visibilityContext, visibilityOf } from '../../../../../../lib/page-visibility';
+import { listWorkingCopies } from '../../../../../../lib/working-copy';
 import { vstore } from '../../../../../../lib/version-store';
 import { pageExcerpt, type Page } from '@typeroll/shared';
 
@@ -58,10 +60,12 @@ export const POST: APIRoute = async ({ request, params }) => {
 
   // Parallel reads against the chain — chain reads are cheap, and the
   // datastore handles the merge tombstones internally.
+  // What visitors see of each page: one read of the shared documents for all of them.
+  const [context, drafts] = await Promise.all([visibilityContext(ctx).catch(() => null), listWorkingCopies(ctx).then(copies => new Set(copies.filter(copy => copy.kind === 'page').map(copy => copy.target_id)), () => new Set<string>())]);
   const results = await Promise.all(
     ids.map(async (id) => {
       const page = await measureRequestStep('read_page', () => vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, id));
-      return page ? { page_id: id, found: true, page: project(page) } : { page_id: id, found: false };
+      return page ? { page_id: id, found: true, page: project(page), ...(context ? { visibility: visibilityOf({ page, unsaved: drafts.has(id) }, context) } : {}) } : { page_id: id, found: false };
     }),
   );
   return apiResponse(ctx, { pages: results });

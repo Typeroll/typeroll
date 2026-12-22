@@ -3,12 +3,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import { getStore, type ReadWriteStore } from '../datastore';
 import { paths, siteTransferFrozen, siteTransferPaths, type DeployJob, type Site, type SiteTransferHold } from '@typeroll/shared';
 import { ConnectionError } from '../publishing/connections';
-import { liveListRecordsChanged } from '../live-lists';
+import { recordsChanged } from '../live-destinations';
 import { findActiveDeploy } from '../deploy/in-flight';
 import { WORK_COLLECTION, workPath, notifyScheduledWrites, type ScheduledWork } from './index';
 import { objectWorkStore, workLocation } from './objects';
 import type { ScheduledDelivery } from '../store/object-scheduler';
-import { ignoreError, logError, logFailure, redactErrorText } from '../runtime/error-log';
+import { logError, logFailure, redactErrorText } from '../runtime/error-log';
 
 export interface WorkResult { pages_published: number; pages_unpublished: number; deployed: string[]; auto_deployed: string[]; skipped_in_flight: string[]; errors: string[] }
 export const emptyWorkResult = (): WorkResult => ({ pages_published: 0, pages_unpublished: 0, deployed: [], auto_deployed: [], skipped_in_flight: [], errors: [] });
@@ -111,12 +111,12 @@ export async function executeScheduledWork(id: string, generation?: string, now 
       if (page && (publish || unpublish) && await store.getDoc(sitePath)) {
         // The page transition and the site's pending-publication marker commit together.
         const changed = await store.compareAndReplaceDoc(current.source, page, {
-          ...page, status: publish ? 'published' : 'draft',
+          ...page, status: publish ? 'published' : 'draft', _saved_at: now.toISOString(),
           ...(publish ? { publish_at: null, date_published: page.date_published ?? now.toISOString() } : { unpublish_at: null }),
         }, [{ path: sitePath, data: { scheduled_publish_pending_at: now.toISOString(), scheduled_publish_revision: randomUUID() } }]);
         if (changed) {
           if (publish) result.pages_published++; else result.pages_unpublished++;
-          if (current.source === paths.page(org, siteId, page.id)) await liveListRecordsChanged(org, siteId, [page.content_type]).catch(ignoreError('live_list_after_page_schedule'));
+          if (current.source === paths.page(org, siteId, page.id)) await recordsChanged(org, siteId, 'main', [page.content_type]);
         }
       }
     } else if (current.kind === 'application_email_queue') {

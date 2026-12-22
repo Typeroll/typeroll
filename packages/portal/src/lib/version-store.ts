@@ -222,11 +222,11 @@ async function writeTombstone(
   });
 }
 
-/** Lists that update without a publication follow records saved on main. Never fails the save. */
+/** What the live site shows without a publication follows records saved on main. Never fails the save. */
 async function recordsChanged(orgId: string, siteId: string, versionId: string, types: Array<string | undefined>): Promise<void> {
   if (versionId !== MAIN_VERSION_ID || types.every(type => !type || type === 'page')) return;
-  try { await (await import('./live-lists')).liveListRecordsChanged(orgId, siteId, types); }
-  catch (error) { console.warn(`[live-lists] site ${siteId}: not refreshed after a save`, error instanceof Error ? error.message : error); }
+  try { await (await import('./live-destinations')).recordsChanged(orgId, siteId, versionId, types); }
+  catch (error) { console.warn(`[live-destinations] site ${siteId}: not refreshed after a save`, error instanceof Error ? error.message : error); }
 }
 
 /**
@@ -465,6 +465,8 @@ export const vstore = {
     }
     for (const [name, value] of Object.entries(result.update)) if (PAGE_BUILTIN_FIELDS.has(name)) (next as Record<string, unknown>)[name] = value;
     next._provenance = result.provenance;
+    // Also for writes that keep date_updated, such as a merge: tells what the last publication holds (record-version.ts).
+    next._saved_at = new Date().toISOString();
     const changed = !isDeepStrictEqual(existing?._provenance ?? {}, result.provenance);
     const effects: import('./datastore').ConditionalEffect[] = changed ? [{ path: `${destination}/answer_history/${randomUUID()}`, data: {
       actor: context?.actor ?? 'agent', actor_id: context?.actorId ?? 'internal', at: new Date().toISOString(),

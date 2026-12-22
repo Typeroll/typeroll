@@ -860,6 +860,8 @@ export interface Page {
   fields?: Record<string, unknown>;
   /** Internal editorial provenance. Excluded from rendered context and exports. */
   _provenance?: Record<string, { source: 'portal' | 'api' | 'owner' | 'agent' | 'app' | 'import'; actor: string; updated_at: string; source_url?: string; import_run_id?: string; override_reason?: string }>;
+  /** When the page was last written, also by writes that keep `date_updated`. Internal, like `_provenance`. */
+  _saved_at?: string;
   title: string;
   /**
    * Single URL path segment used to derive the live URL when `path` is

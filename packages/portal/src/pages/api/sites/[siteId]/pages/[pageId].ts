@@ -13,6 +13,8 @@ import {
   removeAutoRedirectsTargeting,
   retireRedirectsShadowingUrl,
 } from '../../../../../lib/redirect-hygiene';
+import { visibilityAfterWrite } from '../../../../../lib/page-visibility';
+import { readWorkingCopy } from '../../../../../lib/working-copy';
 import { structureLockRefusal } from '../../../../../lib/structure-lock';
 import type { Page } from '@typeroll/shared';
 import { mediaSummaries } from '../../../../../lib/media/media-list';
@@ -161,7 +163,9 @@ export const PUT: APIRoute = async ({ request, cookies, params, locals }) => {
       if (url) await retireRedirectsShadowingUrl(owner_org_id, site.id, versionId, url);
     }
   }
-  return json({ ok: true, seo_warnings: warnings, ...(layout_warnings.length ? { layout_warnings } : {}) });
+  const [saved, draft] = await Promise.all([vstore.page(owner_org_id, site.id, versionId, pageId), readWorkingCopy(lockCtx, { kind: 'page', id: pageId })]);
+  const visibility = await visibilityAfterWrite(lockCtx, { page: saved ?? existing, unsaved: Boolean(draft), before: existing });
+  return json({ ok: true, visibility, seo_warnings: warnings, ...(layout_warnings.length ? { layout_warnings } : {}) });
 };
 
 export const GET: APIRoute = async ({ cookies, params, locals }) => {
@@ -196,5 +200,6 @@ export const DELETE: APIRoute = async ({ cookies, params, locals }) => {
   // visitors into a 404 — drop them. Manual redirects are kept on purpose.
   const url = await pageAddress({ orgId: owner_org_id, siteId: site.id, versionId }, existing);
   const removed = url ? await removeAutoRedirectsTargeting(owner_org_id, site.id, versionId, url) : [];
-  return json({ ok: true, removed_redirects: removed.map(rule => ({ from_path: rule.from_path, to_path: rule.to_path })) });
+  const visibility = await visibilityAfterWrite({ orgId: owner_org_id, siteId: site.id, versionId }, { page: existing, deleted: true, before: existing });
+  return json({ ok: true, visibility, removed_redirects: removed.map(rule => ({ from_path: rule.from_path, to_path: rule.to_path })) });
 };

@@ -22,6 +22,7 @@ import { proposalCollection, type OwnerProposal } from './owner-proposals';
 import { PageImportError, revisionFor, segments, snapshot } from './page-import';
 import { validatePageFields } from './page-fields';
 import { markSiteDirty } from './auto-deploy';
+import { recordsChanged } from './live-destinations';
 
 type Scope = { orgId: string; siteId: string; versionId: string };
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -205,5 +206,6 @@ export async function relocatePageAnswers(scope: Scope, pageId: string, input: u
   // one submitted in between is not decided against moved values unnoticed.
   const raced = await pendingProposalFields(scope, pageId, roots);
   await markSiteDirty(scope.orgId, scope.siteId, scope.versionId);
+  await recordsChanged(scope.orgId, scope.siteId, scope.versionId, [next.content_type]);
   return { ...result, revision: revisionFor(scope, next, state.type, state.working), ...(raced.length ? { warning: `An owner review of ${raced.join(', ')} was submitted during the relocation; review it against the moved answers.` } : {}) };
 }

@@ -51,6 +51,12 @@ describe('where a record without its own page is shown', () => {
     expect(result).toMatchObject({ page_id: 'home-game', status: 'published', places: [], places_total: 0, referenced_by: [], complete: true, pages_checked: 1, pages_total: 1 });
   });
 
+  it('counts the 12 items a list shows when no limit is set', async () => {
+    await page('fixtures', { title: 'Fixtures', blocks: [list({ sort_by: 'sort_order', sort_order: 'asc' })] });
+    for (let index = 0; index < 12; index++) await page(`earlier-${index}`, { content_type: 'matches', sort_order: index / 10 });
+    expect(states(await answer())).toEqual([['page', 'fixtures', 'list', 'outside_limit']]);
+  });
+
   it('finds lists on pages, in columns, in global blocks and in custom block types', async () => {
     await page('fixtures', { title: 'Fixtures', blocks: [{ id: 'c', type: 'core/columns', data: {}, slots: [[list({})], []] }] });
     await store.setDoc(paths.partial(ORG, SITE, 'next', MAIN_VERSION_ID), { name: 'Next', kind: 'free', status: 'published', content_mode: 'blocks', blocks: [list({})] });

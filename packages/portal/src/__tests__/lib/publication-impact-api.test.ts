@@ -8,7 +8,7 @@ beforeEach(() => { vi.clearAllMocks(); mocks.guard.mockResolvedValue({ ok: true,
 const call = (query = '?version=branch') => GET({ request: new Request(`https://portal.example/api/v1/sites/site/publishing/impact${query}`), url: new URL(`https://portal.example/api/v1/sites/site/publishing/impact${query}`), params: { siteId: 'site' } } as any) as Promise<Response>;
 it('uses the authorized owning organization and selected version', async () => {
   expect(await (await call()).json()).toMatchObject({ version_id: 'branch', total: 1, execution: 'automatic' });
-  expect(mocks.preview).toHaveBeenCalledWith('owner', 'site', 'branch');
+  expect(mocks.preview).toHaveBeenCalledWith('owner', 'site', 'branch', Infinity);
 });
 it('reports where a deploy lands and whether it reaches a live domain', async () => {
   mocks.guard.mockResolvedValue({ ok: true, value: { orgId: 'owner', siteId: 'site', versionId: 'main' } });
@@ -26,7 +26,7 @@ it('does not read source when the caller lacks site access', async () => {
 // query — so a query and a resolved version can no longer disagree here.
 it('compares only the version the guard resolved', async () => {
   expect(await (await call('?version=missing')).json()).toMatchObject({ version_id: 'branch' });
-  expect(mocks.preview).toHaveBeenCalledWith('owner', 'site', 'branch');
+  expect(mocks.preview).toHaveBeenCalledWith('owner', 'site', 'branch', Infinity);
 });
 it('does not reflect internal source data from a comparison failure', async () => {
   mocks.preview.mockRejectedValue(Error('private source payload'));

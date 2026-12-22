@@ -53,7 +53,7 @@ describe('working_copy_unsaved', () => {
     expect(warning).toMatchObject({ target: { kind: 'page', id: 'home' }, save_with: ['save: true', 'commit_working_copy'] });
     expect(warning.message).toContain('(blocks)');
     expect(warning.message).toContain('commit_working_copy');
-    expect(warning.message).toContain('Saving does not publish');
+    expect(warning.message).toContain('visibility.message');
 
     const saved = await patch({ blocks: [{ id: 'p', type: 'core/prose', data: { html: '<p>Old link</p>' } }], save: true });
     expect(saved.body.saved).toBe(true);

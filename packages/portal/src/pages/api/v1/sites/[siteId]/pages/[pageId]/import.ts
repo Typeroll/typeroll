@@ -1,3 +1,4 @@
+import { readPageVisibility } from '../../../../../../../lib/page-visibility';
 import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../../lib/api-auth';
 import { PageImportError, importPageFields } from '../../../../../../../lib/page-import';
@@ -11,7 +12,8 @@ export const POST: APIRoute = async ({ request, params }) => {
   const input = await request.json().catch(() => null);
   try {
     const result = await importPageFields(ctx, params.pageId, input, `api-key:${ctx.keyPrefix}`);
-    return apiResponse(ctx, result, 200, input);
+    const visibility = result.changed ? await readPageVisibility(ctx, params.pageId).catch(() => null) : null;
+    return apiResponse(ctx, { ...result, ...(visibility ? { visibility } : {}) }, 200, input);
   } catch (error) {
     if (error instanceof PageImportError) return apiResponse(ctx, { error: error.message, ...error.details as object }, error.status, input);
     throw error;

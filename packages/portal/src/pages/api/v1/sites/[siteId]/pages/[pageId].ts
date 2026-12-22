@@ -44,6 +44,7 @@ import { contentModeMismatch } from '../../../../../../lib/content-mode-warning'
 import { pageExcerpt, type Page, type PageBody } from '@typeroll/shared';
 import { featuredImageWarnings } from '../../../../../../lib/page-body-policy';
 import { HTML_MODE_REMOVED, htmlModeRemovedMessage } from '../../../../../../lib/html-mode';
+import { readPageVisibility, visibilityAfterWrite } from '../../../../../../lib/page-visibility';
 
 function project(p: Page, hasUnsaved: boolean): Record<string, unknown> {
   return {
@@ -93,11 +94,11 @@ function project(p: Page, hasUnsaved: boolean): Record<string, unknown> {
 async function draftView(
   ctx: { orgId: string; siteId: string; versionId: string },
   pageId: string,
-): Promise<{ page: Page; hasUnsaved: boolean } | null> {
+): Promise<{ page: Page; saved: Page; hasUnsaved: boolean } | null> {
   const page = await measureRequestStep('read_page', () => vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, pageId));
   if (!page) return null;
   const wc = await readWorkingCopy(ctx, { kind: 'page', id: pageId });
-  return { page: overlayWorkingCopy(page, wc), hasUnsaved: !!wc };
+  return { page: overlayWorkingCopy(page, wc), saved: page, hasUnsaved: !!wc };
 }
 
 export const GET: APIRoute = async ({ request, params }) => {
@@ -108,12 +109,14 @@ export const GET: APIRoute = async ({ request, params }) => {
   if (!pageId) return apiError('Missing pageId');
   const view = await measureRequestStep('readback', () => draftView(ctx, pageId));
   if (!view) return apiError('Not found', 404);
-  return apiResponse(ctx, { page: { ...project(view.page, view.hasUnsaved), url: await pageAddress(ctx, view.page) } });
+  const [url, visibility] = await Promise.all([pageAddress(ctx, view.page), measureRequestStep('visibility', () => readPageVisibility(ctx, pageId).catch(() => null))]);
+  return apiResponse(ctx, { page: { ...project(view.page, view.hasUnsaved), url }, ...(visibility ? { visibility } : {}) });
 };
 
 async function handleWrite(
   ctx: { orgId: string; siteId: string; versionId: string; keyPrefix: string },
   pageId: string,
+  existing: Page,
   fields: Record<string, unknown>,
   save: boolean,
   answerSources: unknown,
@@ -129,6 +132,7 @@ async function handleWrite(
   const view = await measureRequestStep('readback', () => draftView(ctx, pageId));
   return {
     page: view ? { ...project(view.page, view.hasUnsaved), url: await pageAddress(ctx, view.page) } : null,
+    ...(view ? { visibility: await measureRequestStep('visibility', () => visibilityAfterWrite(ctx, { page: view.saved, unsaved: view.hasUnsaved, before: existing })) } : {}),
     saved: result.committed,
     staged_fields: result.staged,
     applied_immediately: result.applied_immediately,
@@ -196,7 +200,7 @@ export const PATCH: APIRoute = async ({ request, params }) => {
 
   try {
     const before = await bodyBeforeWrite(ctx, pageId, existing, update);
-    const payload = await handleWrite(ctx, pageId, update, body.save === true, body.answer_sources, authority);
+    const payload = await handleWrite(ctx, pageId, existing, update, body.save === true, body.answer_sources, authority);
     // Reported, not rejected: the write is otherwise fine and the caller has
     // already spent the round trip. It has to travel in the body, because a
     // caller driving the API cannot read our logs.
@@ -253,7 +257,7 @@ export const PUT: APIRoute = async ({ request, params }) => {
 
   try {
     const before = await bodyBeforeWrite(ctx, pageId, existing, update);
-    const payload = await handleWrite(ctx, pageId, update, body.save === true, body.answer_sources, authority);
+    const payload = await handleWrite(ctx, pageId, existing, update, body.save === true, body.answer_sources, authority);
     // Reported, not rejected: the write is otherwise fine and the caller has
     // already spent the round trip. It has to travel in the body, because a
     // caller driving the API cannot read our logs.
@@ -288,6 +292,7 @@ export const DELETE: APIRoute = async ({ request, params }) => {
   );
   return apiResponse(ctx, {
     ok: true,
+    visibility: await visibilityAfterWrite(ctx, { page: existing, deleted: true, before: existing }),
     removed_redirects: removed.map((r) => ({ from_path: r.from_path, to_path: r.to_path })),
   });
 };

@@ -12,6 +12,7 @@
 import { logSkipped } from '../../../../lib/runtime/error-log';
 import type { APIRoute } from 'astro';
 import { previewPublicationImpact } from '../../../../lib/publishing/impact-preview';
+import { withLiveChanges } from '../../../../lib/publishing/live-changes';
 import { impactForViewer, publicationPlan } from '../../../../lib/publishing/publication-plan';
 import { requireSiteAccess, json } from '../../../../lib/access';
 import { vstore } from '../../../../lib/version-store';
@@ -27,12 +28,11 @@ interface Change {
   status?: string;
   /** Whether the next deploy would actually include this doc. */
   will_deploy: boolean;
-  /** For collection_item: which collection it belongs to. */
-  collection?: string;
+  /** On the live site already, in lists that update at once. */
+  already_live?: true;
 }
 
 const SHIPPING_STATUSES = new Set(['published', 'unlisted']);
-const MAX_CHANGES = 50;
 
 export const GET: APIRoute = async ({ request, cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -44,14 +44,14 @@ export const GET: APIRoute = async ({ request, cookies, params, locals }) => {
   );
   const last = version?.last_deployed_at ?? null;
   const cutoff = version?.last_deployed_content_at ?? last;
-  const comparison = previewPublicationImpact(orgId, site.id, versionId);
+  const comparison = previewPublicationImpact(orgId, site.id, versionId, Infinity);
   const pendingPlan = new URL(request.url).searchParams.get('plan') === '1'
     ? publicationPlan(orgId, site.id, versionId, { owner, comparison }).then(({ impact: _impact, ...plan }) => ({ plan }), () => ({ plan: null })) : {};
   let impact;
   // changed_by names the owner organization's actors: a site shared in gets the changes without it.
-  try { impact = impactForViewer(await comparison, owner); }
+  try { impact = await withLiveChanges({ orgId, siteId: site.id, versionId }, impactForViewer(await comparison, owner)); }
   catch (error) { logSkipped('changes-since-deploy/GET/impactForViewer', error); return json({ error: 'Saved content could not be compared with the verified publication. Check content and template validity before deploying.', ...await pendingPlan }, 409); }
-  if (impact.comparison === 'verified_snapshot') return json({ ...await pendingPlan, last_deployed_at: last, never_deployed: !last, total: impact.total, changes: impact.changes, impact });
+  if (impact.comparison === 'verified_snapshot') return json({ ...await pendingPlan, last_deployed_at: last, never_deployed: !last, total: impact.total, already_live_total: impact.already_live_total, changes: impact.changes, impact });
   const changedSince = (stamp?: string) => !!stamp && (!cutoff || stamp > cutoff);
 
   const changes: Change[] = [];
@@ -110,12 +110,14 @@ export const GET: APIRoute = async ({ request, cookies, params, locals }) => {
   }
 
   changes.sort((a, b) => (a.date_updated < b.date_updated ? 1 : -1));
+  const listed = await withLiveChanges({ orgId, siteId: site.id, versionId }, { changes });
   return json({
     ...await pendingPlan,
     last_deployed_at: last,
     never_deployed: !last,
     impact,
     total: changes.length,
-    changes: changes.slice(0, MAX_CHANGES),
+    already_live_total: listed.already_live_total,
+    changes: listed.changes,
   });
 };

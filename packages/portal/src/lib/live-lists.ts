@@ -23,7 +23,7 @@ import {
   buildBacklinkIndex, buildCoreBlockRegistry, buildMediaLookup, composePageWithTemplate, createPageSource, DEFAULT_CONTENT_TYPE, globalBlockSourceFromPartials, hasOwnPage,
   LIVE_LIST_PREFIX, MAIN_VERSION_ID, paths, pageContentValues, publicContentPage, renderBlocks, resolveAuthoredVariables, resolveContentPage, resolveRenderVersion,
   routeKind, settingsForLanguage, sharedRecordLists, shareRecordLists, siteContext, siteTimeZone, snippetFile, snippetSourceFrom, transformBodyForSeo,
-  type Block, type BlockType, type ContentType, type LiveListFile, type Media, type Page, type PageSourceConfig, type PageTemplate, type Partial as PartialDoc, type RenderContext, type RenderedLiveList, type SiteFields, type SiteSettings, type Snippet,
+  type Block, type BlockType, type ContentType, type LiveListFile, type Media, type Page, type PageSourceConfig, type PageSummary, type PageTemplate, type Partial as PartialDoc, type RenderContext, type RenderedLiveList, type SiteFields, type SiteSettings, type Snippet,
 } from '@typeroll/shared';
 import { findReferences, replaceReferences, resolvePublicationReferences } from '../../../../scripts/fixtures/static-publication/references.mjs';
 import { mediaVariantSuffix } from '../../../../scripts/fixtures/static-publication/media-recipe.mjs';
@@ -36,6 +36,8 @@ import { deleteLiveFile, deleteLiveImage, liveFilesTarget, liveImageUrl, liveSta
 import { preparedImageMetadata } from './publishing/media-storage';
 import { readSnapshot, type SnapshotReference } from './publishing/publication-snapshot';
 import { runMaintenance } from './runtime/background-tasks';
+import { listSettings, publishedPlaces, type PublishedPlaces } from './published-places';
+import { recordContent, recordStamp, savedAt } from './record-version';
 import { sanitizeBody } from './sanitize';
 
 const LEASE_MS = 60_000;
@@ -55,10 +57,49 @@ interface LiveListState {
   images?: string[];
   /** Images a list would show once background preparation has handled them. */
   waiting_media?: string[];
+  /**
+   * What the written files hold. Absent until the lists are written by a release that records it.
+   * An array, because the store merges objects: a record or an error that is gone would stay.
+   */
+  lists?: WrittenList[];
+  /** Saves before this moment are in the files, except where a list has an error. */
+  read_at?: string;
+  /** Where the lists of the publication are (published-places.ts). */
+  places?: PublishedPlaces | null;
+  /** Why no list could be written at all. */
+  problem?: string | null;
+  /** When that was tried. */
+  problem_at?: string | null;
+  /** Someone asked to try again. */
+  retry_at?: string;
   requested?: string;
   lease?: string | null;
   lease_until?: number;
 }
+
+/** The records in one list's file as visitors read it: after a failed write, the ones of the file before. */
+export interface WrittenList {
+  key: string;
+  /** The settings that decide what it shows (listSettings), as in PublishedPlace. */
+  settings: Record<string, unknown>;
+  records: Record<string, WrittenRecord>;
+  /** The newest version could not be written. */
+  error?: string;
+  /** Written, but pages may not be allowed to read it. */
+  warning?: string;
+}
+export interface WrittenRecord {
+  /** Its saved version (recordStamp), or `published:<date>` for a record that shows as in the publication. */
+  version: string;
+  /** Since when visitors see what it holds. */
+  since: string;
+  content: string;
+  /** In the file, but the list does not show it when the page opens. */
+  hidden?: true;
+}
+/** More records than this in all lists together are not recorded: their visibility is then unknown. */
+const MAX_WRITTEN_RECORDS = 6000;
+export type LiveListVisibility = Pick<LiveListState, 'publication_id' | 'types' | 'lists' | 'read_at' | 'places' | 'problem' | 'problem_at' | 'retry_at' | 'lease_until'>;
 
 type Publication = {
   pages: Page[]; partials: PartialDoc[]; pageTemplates?: PageTemplate[]; blockTypes?: BlockType[]; contentTypes?: ContentType[]; menus?: unknown[]; settings: SiteSettings;
@@ -79,9 +120,15 @@ export async function liveListRecordsChanged(orgId: string, siteId: string, type
   }, 'live lists will be refreshed at the next save');
 }
 
-/** Content types whose records are in lists that update without a publication, as of the last one. */
-export async function currentLiveTypes(orgId: string, siteId: string): Promise<string[]> {
-  return (await getStore().getDoc<LiveListState>(statePath(orgId, siteId)))?.types ?? [];
+/** Recorded before the work after the answer, so a second try is not answered with the failure of the first. */
+export async function retryLiveLists(orgId: string, siteId: string): Promise<void> {
+  await getStore().compareAndUpdateDoc<LiveListState>(statePath(orgId, siteId), () => true, { retry_at: new Date().toISOString() });
+}
+
+/** What the live lists show now, with the publication they are read by. One small document each. */
+export async function liveListVisibility(orgId: string, siteId: string): Promise<{ state: LiveListVisibility | null; publication_id: string | null }> {
+  const [state, target] = await getDocuments<any>([statePath(orgId, siteId), `${paths.site(orgId, siteId)}/publishing_targets/${MAIN_VERSION_ID}`]);
+  return { state: state as LiveListVisibility | null, publication_id: target?.last_publication?.publication_id ?? null };
 }
 
 /** Images prepared in the background may complete a list that waits for them. */
@@ -108,6 +155,10 @@ export async function refreshLiveLists(orgId: string, siteId: string, options: {
       if (!await store.compareAndUpdateDoc<LiveListState>(path, current => current.lease === lease, { ...next, lease_until: Date.now() + LEASE_MS })) return;
       if (await store.compareAndUpdateDoc<LiveListState>(path, current => current.lease === lease && current.requested === state.requested, { lease: null, lease_until: 0 })) return;
     }
+  } catch (error) {
+    // Kept for the editor and for agents; the next refresh that succeeds clears it.
+    await store.compareAndUpdateDoc<LiveListState>(path, current => current.lease === lease, { problem: 'The lists could not be written to the live site.', problem_at: new Date().toISOString() });
+    throw error;
   } finally {
     await store.compareAndUpdateDoc<LiveListState>(path, current => current.lease === lease, { lease: null, lease_until: 0 });
   }
@@ -121,14 +172,18 @@ export async function refreshLiveListsAfterPublication(orgId: string, siteId: st
 }
 
 async function writeLists(orgId: string, siteId: string, state: LiveListState, rewrite: boolean): Promise<LiveListState> {
-  if (!(await readOrganizationAccess(orgId)).can_publish) return {};
+  if (!(await readOrganizationAccess(orgId)).can_publish) return { problem: 'The organization may not publish now, so nothing is changed on the live site.', problem_at: new Date().toISOString() };
+  const readAt = new Date().toISOString();
   const reference = (await getStore().getDoc<{ last_publication?: SnapshotReference & { snapshot_job_id?: string; publication_id?: string } }>(`${paths.site(orgId, siteId)}/publishing_targets/${MAIN_VERSION_ID}`))?.last_publication;
   const target = await liveFilesTarget(orgId, siteId);
   const frozen = reference?.snapshot_job_id && target.available ? withSharedLists(await readSnapshot({ orgId, siteId, jobId: reference.snapshot_job_id }, reference) as Publication) : null;
   const types = frozen ? liveListTypes(frozen) : [];
   const published = new Set<string>();
   const files: Record<string, string> = {};
-  let images: string[] = [], waiting: string[] = [];
+  const lists: WrittenList[] = [];
+  let images: string[] = [], waiting: string[] = [], tracked = 0;
+  const places = !frozen || !types.length ? null
+    : state.places && state.publication_id === reference?.publication_id ? state.places : publishedPlaces(frozen, frozen.contentTypes ?? [], types);
   if (frozen && target.available && (types.length || holdsSharedLists(frozen))) {
     const rendered = await renderLiveLists(orgId, siteId, frozen, types, target.base_url);
     images = rendered.images; waiting = rendered.waiting;
@@ -136,18 +191,34 @@ async function writeLists(orgId: string, siteId: string, state: LiveListState, r
       published.add(file.key);
       const { updated_at: _at, ...content } = file;
       const current = digest([target.base_url, content]);
-      if (!rewrite && state.files?.[file.key] === current) { files[file.key] = current; continue; }
+      const before = state.lists?.find(list => list.key === file.key);
+      const { records: held, settings = {} } = rendered.records.get(file.key) ?? {};
+      const keep = (list: WrittenList) => { const count = Object.keys(list.records).length; if (held && tracked + count <= MAX_WRITTEN_RECORDS) { lists.push(list); tracked += count; } };
+      const now = () => writtenRecords(held ?? [], before, frozen.published_at);
+      if (!rewrite && state.files?.[file.key] === current) { files[file.key] = current; keep({ key: file.key, settings, records: now(), ...(before?.warning ? { warning: before.warning } : {}) }); continue; }
       let written = await publishLiveFile(orgId, siteId, `${LIVE_LIST_PREFIX}${file.key}`, file);
       // Pages that share a list are not built again for it, so a write that failed for a moment must not leave it until the next publication.
       for (let attempt = 0; !written.published && written.code === 'write_failed' && attempt < 2; attempt++) written = await publishLiveFile(orgId, siteId, `${LIVE_LIST_PREFIX}${file.key}`, file);
       // A failed write is tried again at the next save.
       files[file.key] = written.published ? current : '';
+      keep(written.published ? { key: file.key, settings, records: now(), ...(written.warning ? { warning: written.warning } : {}) }  : { key: file.key, settings, records: before?.records ?? {}, error: written.problem ?? written.reason });
     }
   }
   // Files of lists that are no longer published. A page from before still shows its own list.
   for (const key of Object.keys(state.files ?? {})) if (!published.has(key)) await deleteLiveFile(orgId, siteId, `${LIVE_LIST_PREFIX}${key}`);
   for (const image of state.images ?? []) if (!images.includes(image)) await deleteLiveImage(orgId, siteId, image);
-  return { publication_id: reference?.publication_id ?? '', types, files, images, waiting_media: waiting };
+  return { publication_id: reference?.publication_id ?? '', types, files, images, waiting_media: waiting, lists, read_at: readAt, places, problem: null, problem_at: null };
+}
+
+/** The records a written file holds. `since` stays while a record shows the same. */
+function writtenRecords(held: HeldRecord[], before: WrittenList | undefined, publishedAt: string | undefined): Record<string, WrittenRecord> {
+  const now = new Date().toISOString();
+  return Object.fromEntries(held.map(({ id, version, content, saved_at, hidden }) => {
+    const earlier = before?.records[id];
+    // Nothing recorded yet: it shows since it was saved, or since the publication that has it.
+    const first = before ? now : publishedAt && saved_at <= publishedAt ? publishedAt : saved_at || now;
+    return [id, { version, content, ...(hidden ? { hidden: true as const } : {}), since: earlier?.content === content ? earlier.since : first }];
+  }));
 }
 
 /**
@@ -195,7 +266,12 @@ export function liveListRecords(frozen: Page[], current: Page[], types: ContentT
   })];
 }
 
-async function renderLiveLists(orgId: string, siteId: string, frozen: Publication, typeIds: string[], baseUrl: string): Promise<{ files: LiveListFile[]; images: string[]; waiting: string[] }> {
+interface HeldRecord { id: string; version: string; content: string; saved_at: string; hidden: boolean }
+
+/** The version of a record in a live list: as saved, or as published when it has a page of its own. */
+export const writtenVersion = (page: Page | PageSummary, ownPage: boolean): string => ownPage ? `published:${page.date_updated ?? ''}` : recordStamp(page);
+
+async function renderLiveLists(orgId: string, siteId: string, frozen: Publication, typeIds: string[], baseUrl: string): Promise<{ files: LiveListFile[]; records: Map<string, { records: HeldRecord[]; settings: Record<string, unknown> }>; images: string[]; waiting: string[] }> {
   const publication = resolvePublicationReferences(frozen) as Publication;
   const contentTypes = (publication.contentTypes ?? []).some(type => type.id === 'page') ? publication.contentTypes! : [DEFAULT_CONTENT_TYPE, ...publication.contentTypes ?? []];
   const listed = contentTypes.filter(type => typeIds.includes(type.id));
@@ -283,7 +359,15 @@ async function renderLiveLists(orgId: string, siteId: string, frozen: Publicatio
     resolveAuthoredVariables(transformBodyForSeo(sanitizeBody(item, list.settings.iframe_allowed_hosts), lookup.media, { defaultSizes: list.sizes, leadingImage: false }),
       { year: new Date().getUTCFullYear(), renderVersion: resolveRenderVersion(list.settings.render_version), siteName: list.settings.site_name, fields: siteFields.values })) }));
   if (privateMediaReferences(files).length) throw new Error('A live list would name a private file');
-  return { files, images: lookup.images, waiting: media.waiting };
+  // Read from the stored records: the rendered ones have other image addresses.
+  const live = new Map(listed.map(type => [type.id, type])), asSaved = new Map(stored.map(page => [page.id, page])), asPublished = new Map(frozen.pages.map(page => [page.id, page]));
+  const records = new Map([...lists.values()].filter(list => !list.follows_publication).map(list => [list.key, { settings: listSettings(list.list_settings), records: [...new Set(list.ids)].flatMap((id): HeldRecord[] => {
+    const saved = asSaved.get(id), type = saved && live.get(saved.content_type ?? 'page');
+    if (!saved || !type) return [];
+    const own = hasOwnPage(saved, type), page = own ? asPublished.get(id) ?? saved : saved;
+    return [{ id, version: writtenVersion(page, own), content: own ? page.date_updated ?? '' : recordContent(page), saved_at: savedAt(page), hidden: !list.shown[list.ids.indexOf(id)] }];
+  }) }]));
+  return { files, records, images: lookup.images, waiting: media.waiting };
 }
 
 /**

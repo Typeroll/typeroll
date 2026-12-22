@@ -194,6 +194,8 @@ export interface ReplaceResult {
    * pinned to <0.6.0.
    */
   skipped: number;
+  /** Pages whose saved version changed (only when save=true). */
+  saved_page_ids: string[];
   /** Up to 3 representative diffs. Always present (even on real runs) so the
    *  caller can show the user what changed. */
   sample_diffs: ReplaceDiff[];
@@ -355,6 +357,7 @@ export async function bulkReplaceText(
   const sampleDiffs: ReplaceDiff[] = [];
   let updated = 0;
   let saved = 0;
+  const savedPageIds: string[] = [];
   let skipped = 0;
   let totalMatches = 0;
   let pagesWithMatches = 0;
@@ -427,7 +430,7 @@ export async function bulkReplaceText(
     updated++;
     if (save) {
       const commit = await commitWorkingCopy({ orgId, siteId, versionId }, target, updatedBy, 'api');
-      if (commit.committed) saved++;
+      if (commit.committed) { saved++; if (target.kind === 'page') savedPageIds.push(target.id); }
     }
   }
 
@@ -435,6 +438,7 @@ export async function bulkReplaceText(
     dry_run: dryRun,
     updated,
     saved,
+    saved_page_ids: savedPageIds,
     skipped,
     total_matches: totalMatches,
     pages_with_matches: pagesWithMatches,

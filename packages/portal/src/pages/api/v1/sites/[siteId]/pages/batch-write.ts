@@ -12,6 +12,7 @@ import { validateAnswerSources } from '../../../../../../lib/answer-source-input
 // Each entry is applied independently — one failed page doesn't abort the
 // rest.
 
+import { visibilitiesAfterWrite } from '../../../../../../lib/page-visibility';
 import type { APIRoute } from 'astro';
 import { measureRequestStep } from '../../../../../../lib/runtime/request-timing';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
@@ -73,6 +74,9 @@ interface Item {
   override_reason?: unknown;
 }
 
+/** The saved page behind each successful row, for its `visibility`. */
+type SavedRow = { page: Page; before: Page; unsaved: boolean };
+
 export const POST: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
   if (!guard.ok) return guard.response;
@@ -89,6 +93,7 @@ export const POST: APIRoute = async ({ request, params }) => {
   const ids = body.flatMap(raw => raw && typeof raw === 'object' && typeof raw.page_id === 'string' ? [raw.page_id] : []);
   if (new Set(ids).size !== ids.length) return apiError('Each page_id may occur only once per batch');
 
+  const saved = new Map<string, SavedRow>();
   const results = await mapWrites(body, async (raw): Promise<{ page_id: string; ok: boolean; saved?: boolean; staged?: string[]; applied_immediately?: string[]; error?: string; code?: string; details?: Record<string, unknown>; warnings?: Array<BlockTreeWarning | HeadingAnchorChangedWarning | EmptyFieldsWarning | DuplicateH1Warning | FeaturedImageNotRenderedWarning>; validation_issues?: WrittenValidationIssue[]; validation_issues_total?: number }> => {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { page_id: '', ok: false, error: 'Each entry must be an object' };
       const item = raw as Item;
@@ -135,6 +140,8 @@ export const POST: APIRoute = async ({ request, params }) => {
         const fresh = before ? await measureRequestStep('read_page', () => vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, pageId)) : null;
         if (before && fresh) warnings.push(...await headingAnchorWarnings(ctx, existing, before, await pageDraftBody(ctx, pageId, fresh)));
         // A saved entry is read back as saved; a staged one is the saved page with its draft.
+        const stored = result.committed || result.applied_immediately.length ? fresh ?? await vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, pageId) ?? existing : existing;
+        saved.set(pageId, { page: stored, before: existing, unsaved: !result.committed && result.staged.length > 0 });
         const draft = result.committed ? fresh ?? await vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, pageId)
           : overlayWorkingCopy(existing, await readWorkingCopy(ctx, { kind: 'page', id: pageId }));
         warnings.push(...result.warnings, ...await pageEmptyFieldsWarnings(ctx, draft), ...await featuredImageWarnings(ctx, draft));
@@ -152,5 +159,7 @@ export const POST: APIRoute = async ({ request, params }) => {
     count: body.length,
     page_ids_preview: body.slice(0, 5).map((b) => (b as Item | null)?.page_id),
   };
-  return apiResponse(ctx, { results }, 200, summary);
+  const rows = [...saved.entries()], answers = await visibilitiesAfterWrite(ctx, rows.map(([, row]) => row));
+  const visibility = new Map(rows.map(([id], index) => [id, answers[index]!]));
+  return apiResponse(ctx, { results: results.map(row => row.ok && visibility.has(row.page_id) ? { ...row, visibility: visibility.get(row.page_id) } : row) }, 200, summary);
 };

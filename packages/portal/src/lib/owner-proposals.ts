@@ -1,3 +1,4 @@
+import { recordsChanged } from './live-destinations';
 import { assertOrganizationAccess } from './organization-access';
 import { createHash, randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -276,6 +277,7 @@ export async function decideOwnerProposal(scope: ProposalScope, id: string, auth
       return { proposal_id: id, status: winner.status };
     throw new ProposalError('The profile or proposal changed during review. Reload before deciding.', 409);
   }
+  if (input.action === 'approve') await recordsChanged(scope.orgId, scope.siteId, scope.versionId, [proposal.content_type]);
   // Acceptance never starts a deployment. A normal publication includes these
   // accepted values; pending proposals are outside the publication content tree.
   return { proposal_id: id, status: next.status };

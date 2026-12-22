@@ -108,14 +108,14 @@ export async function comparePublication(orgId: string, siteId: string, versionI
 }
 
 /** A read-only estimate against this version's last verified source, never a failed candidate. */
-export async function previewPublicationImpact(orgId: string, siteId: string, versionId: string) {
+export async function previewPublicationImpact(orgId: string, siteId: string, versionId: string, shown?: number) {
   const baseline = await publishedBaseline(orgId, siteId, versionId);
   if (!baseline.snapshot) {
     const impact = compareImpact(null, { protocol: 2, org_id: orgId, site_id: siteId, version_id: versionId, core_commit: '', entries: [] }, true, baseline.reason);
     return { ...impact, build_forecast: await forecastPublicationBuild(orgId, siteId, versionId, impact) };
   }
   const [{ impact }, preparedForecast] = await Promise.all([
-    compareWithBaseline(orgId, siteId, versionId, baseline), preparePublicationBuildForecast(orgId, siteId, versionId),
+    compareWithBaseline(orgId, siteId, versionId, baseline, shown), preparePublicationBuildForecast(orgId, siteId, versionId),
   ]);
   return { ...impact, build_forecast: completePublicationBuildForecast(preparedForecast, impact), baseline_publication_id: baseline.publication_id, compared_at: new Date().toISOString() };
 }

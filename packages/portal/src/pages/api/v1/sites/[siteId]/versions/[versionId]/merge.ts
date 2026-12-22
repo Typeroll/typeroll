@@ -7,6 +7,7 @@
 import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../../lib/api-auth';
 import { promoteBranch } from '../../../../../../../lib/version-promote';
+import { promotedVisibility } from '../../../../../../../lib/page-visibility';
 import { MAIN_VERSION_ID } from '@typeroll/shared';
 
 export const POST: APIRoute = async ({ request, params }) => {
@@ -25,5 +26,6 @@ export const POST: APIRoute = async ({ request, params }) => {
     ctx.orgId, ctx.siteId, versionId, MAIN_VERSION_ID,
     `api-key:${ctx.keyPrefix}`,
   );
-  return apiResponse(ctx, { ok: true, applied }, 200, { versionId });
+  const visibility = await promotedVisibility(ctx, applied);
+  return apiResponse(ctx, { ok: true, applied, ...(visibility ? { visibility } : {}) }, 200, { versionId });
 };

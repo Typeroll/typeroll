@@ -7,6 +7,7 @@ import { readWorkingCopy, refuseLockedStructure, WorkingCopyError, type WcCtx } 
 import { applyFieldAuthority, conflictResponse, type WriteActor } from './field-authority';
 import { snapshotRevision } from './revisions';
 import { markSiteDirty } from './auto-deploy';
+import { recordsChanged } from './live-destinations';
 
 /** A deliberate structural change, shared by UI, API and MCP. Body, identity,
  * publication state and existing public path survive changing the field schema. */
@@ -57,5 +58,6 @@ export async function changePageContentType(ctx: WcCtx, pageId: string, input: {
     throw new WorkingCopyError('This page changed while its content type was being saved. Reload and try again.', 409);
   }
   await markSiteDirty(ctx.orgId, ctx.siteId, ctx.versionId);
+  await recordsChanged(ctx.orgId, ctx.siteId, ctx.versionId, [currentType.id, nextType.id]);
   return next;
 }
