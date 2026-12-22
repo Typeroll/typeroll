@@ -854,8 +854,8 @@ is revoked.
 - Both take `move_domain`: `true` takes the live domain along
   ([Move a site with its domain](../../guides/move-a-site-with-its-domain/)).
   `create_site_transfer` with `accept: true` also accepts the transfer, when the
-  same person runs both Organizations; `hosting_group_id` and `new_site_id` are
-  then the receiver's choices.
+  same person runs both Organizations; `hosting_group_id`, `domain_mode` and
+  `new_site_id` are then the receiver's choices.
 - `get_site_transfer_inventory` takes `target_organization_id` and
   `submissions` (`follow` or `export_then_delete`) and writes nothing. It
   returns `moves`, `stays`, `revoked`, `needs_reconnect`, `backup` (what the

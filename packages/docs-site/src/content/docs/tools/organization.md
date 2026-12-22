@@ -436,7 +436,7 @@ domain to the receiver's Cloudflare account before the Site.
 `guide_site_transfer_domain` takes `transfer_id` and `action` (`check`,
 `create_zone`, `review_dns`, `apply_dns`, `approve`, `expect_activation`,
 `check_activation`, `rollback`, `retry`, `confirm_inventory`, `hand_over`), and as
-the action needs `hosting_group_id`, `plan_digest`, `acknowledge_manual_items`,
+the action needs `hosting_group_id`, `domain_mode`, `plan_digest`, `acknowledge_manual_items`,
 `confirm_live_domains`, `accept_activation_gap`, `accept_validation_window`,
 `validation_timeout_minutes` and `confirm_digest`. Every answer names the one
 `next_action`, who decides it (`decided_by`) and whether the connected person may

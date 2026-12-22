@@ -38,6 +38,7 @@ handed over, as it does in a hosting migration today. Editing does not wait.
 | Zone | pending zone, adoption, DNS plan and digest, manual items, rule copy | the list of what waits for activation always needs acceptance; certificate cover of redirect hosts; expiry of a pending zone |
 | Activation | `armed`, `expect_activation`, `check_activation`, day of checks | Registrar API that replaced the retired one; instructions per kind of registration |
 | Proof | `whoServes` | implicit www redirects are part of it |
+| Media host in the zone | media id and keys, live files, public bucket | copy to the receiver's public bucket, a second write of every live file, a comparison before each decision, a proof of which bucket serves |
 | Hand-over | freeze … hooks, held form posts, forwarding, 30-day backup | states `proven` and `handing_over`; the receiver starts with the live domain settings |
 | Cleanup | serving release, project, repository, files, claims, redirects | the old project gives its custom domain up only after the public address answers with the receiver's own publication |
 
@@ -84,6 +85,10 @@ start a move with domain: the live steps need the sender's owner.
   DNS when the zone is not in its account. A Cloudflare for SaaS custom hostname
   gives nothing more here: Pages validates its own custom domains, so it is not
   used.
+- **A subdomain with a media host of its own in the zone**: moving the zone is
+  proposed, when nothing else of the sender uses it, because that is the only way
+  the media host can go on. The receiver may choose one record instead
+  (`domain_mode`); then the media host stays with the sender.
 - The zone is already active in the receiver's account and the host is the apex:
   refused, because the sender's project cannot serve it either.
 - Same Cloudflare account on both sides: refused with the ordinary transfer as
@@ -119,12 +124,100 @@ activation three things must work.
    listed; an API token with SSL and Certificates read shows a ready one.
    Typeroll does not order one: it costs money.
 
+4. **The site's own media host.** See the next section: `validate_media_domain`,
+   or `attach_media_domain` when Cloudflare refuses the address for a pending
+   zone.
+
 So the flow cannot promise zero errors for an apex domain with a `www` redirect
-unless a certificate was ordered first. The approval names each item and refuses
+unless a certificate was ordered first, nor for images on a media host inside the
+zone. The approval names each item and refuses
 without `accept_activation_gap: true`.
 
 For one switched record, the existing rules apply: a validation window of 5–45
 minutes that the owner accepts, and an automatic restore.
+
+## A media host inside the zone that moves
+
+`media.<domain>` is the default for new sites, so most sites have one. It is an
+R2 custom domain on the Organization's public bucket. Cloudflare requires the
+domain to be a zone "in the same account as the R2 bucket" [9], so after the
+activation only the receiver's bucket can answer it. A site's files are under
+`media/<media_id>/`; that id and its keys follow the site, so the same keys are
+right in every bucket and no address in a page changes.
+
+**What can be ready before the zone is active**
+
+| Part | Before activation | Why |
+| --- | --- | --- |
+| Files | Yes. Copied object by object, checked against the MD5 storage answers | Two ordinary buckets |
+| Path rule of the host | Tried with the other Typeroll rules; a refusal is `copy_rules` | A zone rule |
+| CORS for browsers that read live files | Yes | A bucket setting |
+| R2 custom domain | Tried at the approval; a refusal is `attach_media_domain` and it is done right after activation | The API takes a zone id of the same account [10]. The documentation names no required zone status |
+| Ownership and certificate of that domain | No | The API reports `ownership` and `ssl` as pending until the zone answers [10]. Cloudflare says the status goes from Initializing to Active in "a few minutes" [9], and a pending zone is not proxied [2] |
+
+So the approval always lists the media host. The sender's bucket keeps its custom
+domain until cleanup, but Cloudflare does not say that it answers after its zone
+has moved. What avoids the gap: publish with a shared media host in another
+domain before the move. The website then does not depend on this address, and old
+image addresses are back within the same minutes.
+
+**What is saved while the move is under way**
+
+Publishing waits, so new images of pages do not appear. Live files do change:
+snippets, site fields, live lists and their images, and the files apps keep
+current. The order of every write is what makes them safe:
+
+1. Before the first file is copied, the site gets a second bucket
+   (`live_files/moving`). Every write and removal of a live file goes to the
+   sender's bucket first and then to the receiver's.
+2. The copy, and every comparison, reads the sender's file again after writing
+   the receiver's. If it changed meanwhile, it is copied again. An older version
+   cannot stay on top of a newer one.
+3. If the second write fails, the content is saved and the editor is told that
+   the live file could not be written. The buckets are compared again before the
+   approval, right after activation, at every proof and at the hand-over. Each of
+   these stops when the comparison cannot be made.
+
+Visitors therefore read a save within the ordinary minute of cache, from the
+sender's bucket before the activation and from the receiver's after it.
+
+**Proof.** Both buckets answer the same, so the content does not show which one
+serves. Typeroll writes a file with a random name only to the receiver's bucket,
+reads it through the host and removes it. A move is `proven` only when that works
+for every media host, and the hand-over proves it again.
+
+**When the receiver takes over.** The pages online are still the sender's
+publication, with its design of the live lists and its addresses. The receiver's
+site starts with a record of both (`live_files/moved`): where those live files
+are, and the frozen source the lists are written from. All live files are written
+once more from the saved content after the hand-over, so a save that was stored
+but not yet written when the site froze is not lost. From then on the receiver's
+saves reach the pages online. Its first publication reads its own address, so the
+live files are written there and the record is removed.
+
+**When the media host stays** (one record is switched, or the sender's shared
+host in another domain): nothing is copied before the hand-over. The receiver's
+saves are written into the sender's bucket until its first publication. After
+that an address of the sender's stops changing, which matters to people who
+subscribe to a calendar there; `media_host_stays` says so and must be accepted.
+The sender's public files are then kept, because its zone still answers.
+
+**Way back.** Rolling back removes the custom domain from the receiver's bucket;
+the sender's never went away and has every save. Cancelling also ends the second
+write and deletes the copies.
+
+**Cleanup.** After the receiver's publication answers, the media host is proven
+again, the custom domain is removed from the sender's bucket, it is proven again
+in a later run, and only then are the sender's files deleted.
+
+## The new zone must be complete
+
+A zone that was added to the receiving account earlier is adopted, also when it
+is empty. The DNS review lists the records it lacks (`missing`), and applying the
+plan adds them. The approval reads both zones again: a reviewed record that is
+not in the new zone (`target_zone_records_missing`) or a record changed in the
+old one (`dns_revision_conflict`) sends the flow back to the review and approves
+nothing. Without this, mail would stop at the activation.
 
 ## Moving a registration at Cloudflare Registrar
 
@@ -174,16 +267,15 @@ serves. Then the old project gives up the site's own hosts, the address is
 checked again, and the transfer's ordinary removal runs. If the check fails the
 hosts are attached again and it is tried later.
 
-Until the receiver publishes, the live pages load images from the sender's public
-bucket and send forms with the sender's tokens, which the transfer forwards. The
-receiver is told to publish once.
+Until the receiver publishes, the live pages send forms with the sender's tokens,
+which the transfer forwards, and load images from the sender's public bucket
+unless the media host moved. The receiver is told to publish once.
 
 ## Refused, with the reason and the next step
 
-- A media host inside the zone that moves. Its bucket is in the sender's account,
-  and an R2 custom domain needs its zone in the bucket's account, so images would
-  break at activation. Turn the site's own media host off, publish, move, and set
-  it up again. Old image addresses on that host stop at the move.
+- A media host inside the zone when the receiver's media storage is not connected
+  or is in another account than the Hosting Group, when the sender's is not
+  connected, or when the host is the sender's shared one and other sites use it.
 - Another site, a sites domain or a mail product of the sender in the zone: as in
   the hosting migration.
 - A signed zone or a DS record, a publication without a retained artifact, Bulk
@@ -211,8 +303,10 @@ receiver is told to publish once.
 ## Could not confirm
 
 - Whether requests are answered between zone activation and Pages validation.
-- Whether Pages accepts a custom domain, and rulesets accept writes, for a
-  pending zone. Both are tried and a refusal is handled.
+- Whether Pages and R2 accept a custom domain, and rulesets accept writes, for a
+  pending zone. All are tried and a refusal is handled.
+- Whether R2 accepts a host that the sender's bucket still has, and whether the
+  sender's bucket answers it between activation and confirmation.
 - How long after the registration is accepted a zone activates.
 - Whether the 30-day lock stops a move back.
 - The number of pending zones an account may have (Cloudflare code 1118).
@@ -228,3 +322,6 @@ receiver is told to publish once.
 7. https://developers.cloudflare.com/registrar/registrar-api/ and the OpenAPI
    description at https://github.com/cloudflare/api-schemas
 8. https://developers.cloudflare.com/fundamentals/api/reference/deprecations/
+9. https://developers.cloudflare.com/r2/buckets/public-buckets/#custom-domains
+10. `POST` and `GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom`
+    in the OpenAPI description of [7]

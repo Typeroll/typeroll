@@ -159,6 +159,12 @@ Typeroll never deletes records it did not create. If the records in the new
 zone change after the review, `apply_dns` refuses with `dns_revision_conflict`;
 review again.
 
+`approve` reads both zones once more. If a record changed in the current zone
+after it was copied (`dns_revision_conflict`), or a reviewed record is missing in
+the new zone (`target_zone_records_missing`), nothing is approved and the flow
+goes back to `review_dns`. `missing` in the plan lists the records the new zone
+does not hold yet; for a zone that was added earlier it can be all of them.
+
 ### Cloudflare Registrar domains
 
 A domain registered with Cloudflare Registrar has no other registrar where you

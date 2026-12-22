@@ -125,6 +125,11 @@ another account; `activation_gap` lists the hosts without one, for both kinds of
 move. Registrations are read from `/registrar/registrations`; the older
 `/registrar/domains` reached its end of life on 2026-09-27.
 
+Within one Organization a zone still cannot move away from its media host. In a
+transfer the site's own media hosts move with the zone: the receiver's public
+bucket gets a copy, live files are written to both buckets, and the hosts are
+connected there (`lib/publishing/media-host-move.ts`).
+
 Organization admins manage groups/connections; site admins may only select
 eligible organization groups for a site within their scope. UI, authenticated
 API, and MCP use the same validation. Reject cross-organization identifiers,
