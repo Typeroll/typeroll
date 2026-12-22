@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.155
 
 - The first Cloudflare sign-in of an Organization also approves Workers Builds, as Cloudflare is the default build provider. Earlier the Builds card asked for a second approval. An Organization that builds on GitHub Actions is not asked.
 - Without a subscription, the publication plan still lists the rest of the setup, such as domains and the build engine, so everything can be done in one go. Earlier it named only the missing subscription.
