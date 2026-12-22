@@ -12,6 +12,7 @@ import Icon from '../../../../../components/Icon.astro';
 import { contentTypeAllowed } from '../../../../../lib/content-limit';
 import { vstore } from '../../../../../lib/version-store';
 import { loadSiteContext } from '../../../../../lib/access';
+import { listContentSources } from '../../../../../lib/app-content/service';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -34,6 +35,9 @@ const archived = isArchivedSite(site);
 const canEdit = (contentType: string | undefined) => !archived && (limit ? contentTypeAllowed(limit, contentType) : permission !== 'read');
 const editable = pages.filter(page => canEdit(page.content_type));
 const creatable = [{ id: 'page', name: 'page', label_singular: 'Page', label_plural: 'Pages' }, ...contentTypes].filter(type => canEdit(type.id));
+// Apps that fetch records of the listed type, for those who may change them. A click there asks the source.
+const sources = archived || versionId !== 'main' ? [] : (await listContentSources({ orgId, siteId, versionId, canDesign: design, contentTypes: limit, permission, actor: 'portal', actorId: ctx.session.email ?? 'portal' }))
+  .filter(source => source.can_edit && source.content_types.some(type => !selectedType || type.id === selectedType));
 const actionTargets = editable.map(pageActionTarget);
 // The settings page returns to this list with its filter.
 const settingsHref = (pageId: string) => {
@@ -61,6 +65,7 @@ const settingsHref = (pageId: string) => {
     <label>Content type <select name="content_type" aria-label="Filter by content type"><option value="">All types ({allPages.length})</option><option value="page" selected={selectedType === 'page'}>Page</option>{contentTypes.map(type => <option value={type.name} selected={selectedType === type.name}>{type.label_singular}</option>)}</select></label>
     <input name="q" aria-label="Search pages" placeholder="Search title or URL" value={query} />
     <button type="submit" class="btn btn--secondary">Filter</button>
+    {sources.map(source => <a href={`/app/sites/${siteId}/sources/${encodeURIComponent(source.id)}#fetch`} class="btn btn--secondary" data-content-source={source.id}>{source.action_label}</a>)}
     <a href={`/app/sites/${siteId}/content-types`} class="btn btn--secondary" style="margin-left:auto">Content types</a>
   </form>
 

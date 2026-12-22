@@ -6,7 +6,7 @@
 
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import {
-  enumLabel, errorsByField, fieldLabel, formData, formErrors, formFields, formValues, recordRequest, recordsApi,
+  contentChoices, enumLabel, errorsByField, fieldLabel, formData, formErrors, formFields, formValues, recordRequest, recordsApi,
   type FormField, type FormValue, type PageOption, type RecordItem, type RecordTypeView,
 } from './site-records-model';
 
@@ -85,7 +85,7 @@ export default function SiteRecordForm({ siteId, view, mode, record, pageId, pag
           {errors.page_id && <p className="records-field__error" id={`${formId}-page_id-error`}>{errors.page_id}</p>}
         </div>
       )}
-      {fields.map(field => <FieldControl key={field.name} formId={formId} field={field} value={values[field.name]} error={errors[field.name]} onChange={value => set(field.name, value)} />)}
+      {fields.map(field => <FieldControl key={field.name} choices={field.control === 'content' ? contentChoices(definition, view.contentTypes ?? [], field.name, values) : undefined} formId={formId} field={field} value={values[field.name]} error={errors[field.name]} onChange={value => set(field.name, value)} />)}
       {errors[''] && <p className="records-form__error" role="alert" id={`${formId}--error`}>{errors['']}</p>}
       <div className="records-form__actions">
         <button type="submit" className="btn btn--sm" disabled={busy}>{busy ? 'Saving…' : label}</button>
@@ -101,13 +101,13 @@ function focusFirstError(formId: string, errors: Record<string, string>) {
   window.setTimeout(() => document.getElementById(first ? `${formId}-${first}` : `${formId}--error`)?.focus(), 0);
 }
 
-function FieldControl({ formId, field, value, error, onChange }: { formId: string; field: FormField; value: FormValue | undefined; error?: string; onChange: (value: FormValue) => void }) {
+function FieldControl({ formId, field, value, error, choices, onChange }: { choices?: ReturnType<typeof contentChoices>; formId: string; field: FormField; value: FormValue | undefined; error?: string; onChange: (value: FormValue) => void }) {
   const id = `${formId}-${field.name}`;
-  const described = [field.hint || field.serverDefault ? `${id}-hint` : '', error ? `${id}-error` : ''].filter(Boolean).join(' ') || undefined;
+  const described = [field.hint || field.serverDefault || choices?.hint ? `${id}-hint` : '', error ? `${id}-error` : ''].filter(Boolean).join(' ') || undefined;
   const common = { id, 'aria-invalid': error ? true : undefined, 'aria-describedby': described, 'aria-required': field.required || undefined };
-  const hint = (field.hint || field.serverDefault) && (
+  const hint = (field.hint || field.serverDefault || choices?.hint) && (
     <p className="records-field__hint" id={`${id}-hint`}>
-      {field.hint}{field.hint && field.serverDefault ? ' ' : ''}{field.serverDefault && `Left empty: ${field.serverDefault.toLowerCase() === 'you' ? 'you' : field.serverDefault.toLowerCase()}.`}
+      {choices?.hint ?? field.hint}{field.hint && field.serverDefault ? ' ' : ''}{field.serverDefault && `Left empty: ${field.serverDefault.toLowerCase() === 'you' ? 'you' : field.serverDefault.toLowerCase()}.`}
     </p>
   );
   const errorText = error && <p className="records-field__error" id={`${id}-error`}>{error}</p>;
@@ -130,6 +130,14 @@ function FieldControl({ formId, field, value, error, onChange }: { formId: strin
         <select {...common} value={text} onChange={event => onChange(event.target.value)}>
           {(!field.required || !field.schema.default) && <option value="">{field.required ? 'Choose' : 'Not set'}</option>}
           {(field.schema.enum ?? []).map(option => <option key={option} value={option}>{enumLabel(option)}</option>)}
+        </select>
+      );
+      break;
+    case 'content':
+      control = (
+        <select {...common} value={text} onChange={event => onChange(event.target.value)}>
+          <option value="">{field.required ? 'Choose' : 'Not set'}</option>
+          {choices!.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
       );
       break;

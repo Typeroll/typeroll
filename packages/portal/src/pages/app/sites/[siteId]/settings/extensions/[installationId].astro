@@ -1,0 +1,56 @@
+---
+// One installed app: the files it has on the site, the source it fetches
+// from, its settings and its own records. Administrators only.
+import { paths, type ExtensionInstallation } from '@typeroll/shared';
+import AppConfigForm from '../../../../../../components/AppConfigForm.tsx';
+import AppFiles from '../../../../../../components/AppFiles.tsx';
+import AppLayout from '../../../../../../layouts/AppLayout.astro';
+import { loadSiteContext, requirePermission } from '../../../../../../lib/access';
+import { readAppFiles } from '../../../../../../lib/app-files/view';
+import { listContentSources } from '../../../../../../lib/app-content/service';
+import { getStore } from '../../../../../../lib/datastore';
+import { maskExtensionConfig } from '../../../../../../lib/extensions/config';
+import { resolveExtensionVersion } from '../../../../../../lib/extensions/resolution';
+import { versionedExtensionInstallation } from '../../../../../../lib/extensions/version-config';
+import '../../../../../../components/AppPages.css';
+
+const ctx = await loadSiteContext(Astro);
+if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
+const { site, owner_org_id: orgId, session } = ctx;
+if (!requirePermission(ctx, 'admin').ok) return Astro.redirect(`/app/sites/${site.id}`);
+const stored = Astro.params.installationId ? await getStore().getDoc<ExtensionInstallation>(paths.extensionInstallation(orgId, site.id, Astro.params.installationId)) : null;
+if (!stored || stored.status === 'revoked') return Astro.redirect(`/app/sites/${site.id}/settings/extensions`);
+const release = (await resolveExtensionVersion(stored)).version, manifest = release?.manifest;
+const schema = manifest?.config_schema, configured = await versionedExtensionInstallation(stored, schema, 'main');
+const [files, sources] = await Promise.all([
+  readAppFiles(orgId, site.id, stored.id),
+  listContentSources({ orgId, siteId: site.id, versionId: 'main', canDesign: ctx.design, contentTypes: ctx.content_types, permission: ctx.permission, actor: 'portal', actorId: session.email ?? 'portal' }),
+]);
+const source = sources.find(entry => entry.id === stored.id);
+const recordHref = (type: string) => `/app/sites/${encodeURIComponent(site.id)}/notebook?namespace=${encodeURIComponent(stored.extension_id)}&kind=${encodeURIComponent(type)}`;
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+---
+<AppLayout title={`${manifest?.name ?? stored.extension_id} — ${site.name}`} siteId={site.id}>
+  <div class="app-header"><div>
+    <a href={`/app/sites/${site.id}/settings/extensions`} class="muted text-sm">← Extensions</a>
+    <h1>{manifest?.name ?? stored.extension_id}</h1>
+    {manifest && <p class="muted">By {manifest.developer.name} · {release!.version}{stored.status !== 'enabled' && ' · turned off'}</p>}
+  </div></div>
+  <div class="app-page">
+    {!manifest && <p class="app-page__problem">No release of this app can run on the site now.</p>}
+    {source && <section class="app-page__section" aria-labelledby="app-source-title">
+      <h2 id="app-source-title">From {source.source_name}</h2>
+      <p class="muted">Fills {source.content_types.map(type => type.label_plural).join(' and ') || 'nothing yet: choose the content types in its settings'}. New records become drafts, and changes wait until someone uses them.</p>
+      <div><a class="btn" href={`/app/sites/${site.id}/sources/${encodeURIComponent(stored.id)}#fetch`}>{source.action_label}</a> <a class="btn btn--secondary" href={`/app/sites/${site.id}/sources/${encodeURIComponent(stored.id)}`}>See the last fetch</a></div>
+    </section>}
+    {files && <AppFiles client:load siteId={site.id} initial={files} canRewrite={true} />}
+    {manifest?.record_types?.length && <section class="app-page__section" aria-labelledby="app-records-title">
+      <h2 id="app-records-title">What it works with</h2>
+      <ul class="app-page__cards">{manifest.record_types.map(type => <li class="app-page__card"><a href={recordHref(type.type)}><strong>{type.label}</strong></a><p class="muted text-sm">{type.description}</p></li>)}</ul>
+    </section>}
+    {schema && Object.keys(schema.properties ?? {}).length > 0 && <section class="app-page__section" aria-labelledby="app-settings-title">
+      <h2 id="app-settings-title">Settings</h2>
+      <AppConfigForm client:load siteId={site.id} installationId={stored.id} schema={schema} initial={maskExtensionConfig(schema, configured)} />
+    </section>}
+  </div>
+</AppLayout>

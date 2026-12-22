@@ -6,7 +6,7 @@
 // without UI code of their own. The notebook's own copy is at the end.
 
 import {
-  NOTEBOOK_NAMESPACE, siteRecordPermits, siteRecordSchemaProperties, validateSiteRecordData,
+  contentTypeFieldFor, NOTEBOOK_NAMESPACE, siteRecordPermits, siteRecordSchemaProperties, validateSiteRecordData,
   type SharePermission, type SiteRecordError, type SiteRecordFieldSchema, type SiteRecordTypeDefinition,
 } from '@typeroll/shared';
 
@@ -19,6 +19,25 @@ export interface RecordTypeView {
   sensitive_readable: boolean;
   /** Restores revisions: Site administrators. */
   restorable: boolean;
+  /** The Site's content types, when a field of the type names one or a field of one. */
+  contentTypes?: ContentTypeOption[];
+}
+
+export interface ContentTypeOption { id: string; label: string; fields: Array<{ name: string; label: string }> }
+/** Whether the form of a type needs the Site's content types. */
+export const namesContentTypes = (definition: SiteRecordTypeDefinition): boolean => Object.values(definition.schema.properties).some(field => field.format === 'content_type' || field.format === 'content_field');
+
+/**
+ * What a `content_type` or `content_field` select offers: the Site's own
+ * names. A stored one the Site no longer has is kept in the list and says so.
+ */
+export function contentChoices(definition: SiteRecordTypeDefinition, contentTypes: readonly ContentTypeOption[], name: string, values: Readonly<Record<string, unknown>>): { options: Array<{ value: string; label: string }>; hint: string | null } {
+  const schema = definition.schema.properties[name]!, stored = typeof values[name] === 'string' ? values[name] as string : '';
+  const keep = (options: Array<{ value: string; label: string }>, missing: string) => stored && !options.some(option => option.value === stored) ? [...options, { value: stored, label: `${stored} (${missing})` }] : options;
+  if (schema.format === 'content_type') return { options: keep(contentTypes.map(type => ({ value: type.id, label: type.label })), 'not on this site'), hint: null };
+  const from = contentTypeFieldFor(definition.schema, schema), type = contentTypes.find(entry => entry.id === values[from ?? '']);
+  if (!type) return { options: keep([], 'content type not chosen'), hint: from ? `Choose ${fieldLabel(from, definition.schema.properties[from])} first.` : null };
+  return { options: keep(type.fields.map(field => ({ value: field.name, label: field.label === field.name ? field.name : `${field.label} (${field.name})` })), `not a field of ${type.label}`), hint: null };
 }
 
 export function recordTypeView(definition: SiteRecordTypeDefinition, permission: SharePermission): RecordTypeView {
@@ -135,7 +154,7 @@ export function detailFields(view: RecordTypeView, record: RecordItem): Array<{ 
 
 // ── Forms ──────────────────────────────────────────────────────────────────
 
-export type FormControl = 'text' | 'textarea' | 'select' | 'date' | 'datetime' | 'url' | 'number' | 'checkbox' | 'lines' | 'objects';
+export type FormControl = 'content' | 'text' | 'textarea' | 'select' | 'date' | 'datetime' | 'url' | 'number' | 'checkbox' | 'lines' | 'objects';
 
 export interface FormField {
   name: string;
@@ -155,6 +174,7 @@ function controlFor(schema: SiteRecordFieldSchema): FormControl | null {
   switch (schema.type) {
     case 'string':
       if (schema.enum?.length) return 'select';
+      if (schema.format === 'content_type' || schema.format === 'content_field') return 'content';
       if (schema.format === 'date') return 'date';
       if (schema.format === 'date-time') return 'datetime';
       if (schema.format === 'uri') return 'url';

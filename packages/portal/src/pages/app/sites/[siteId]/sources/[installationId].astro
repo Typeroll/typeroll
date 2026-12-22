@@ -1,0 +1,33 @@
+---
+// Records an app fetches from a source outside the site (lib/app-content):
+// what is new, what changed and what the editor decides. For everyone who may
+// change those content types, not only administrators.
+import AppLayout from '../../../../../layouts/AppLayout.astro';
+import ContentSource from '../../../../../components/ContentSource.tsx';
+import { loadSiteContext } from '../../../../../lib/access';
+import { ContentSourceError, readContentSource } from '../../../../../lib/app-content/service';
+import type { ContentSourceView } from '../../../../../lib/app-content/view';
+import '../../../../../components/SiteRecords.css';
+
+const ctx = await loadSiteContext(Astro);
+if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
+const { site, versionId, owner_org_id: orgId, permission, design, content_types: contentTypes, session } = ctx;
+let view: ContentSourceView | null = null, problem: string | null = null;
+try {
+  view = await readContentSource({ orgId, siteId: site.id, versionId, canDesign: design, contentTypes, permission, actor: 'portal', actorId: session.email ?? 'portal' }, Astro.params.installationId ?? '');
+} catch (error) {
+  if (!(error instanceof ContentSourceError)) throw error;
+  problem = error.status === 404 ? 'This app is not on the site, or is turned off.' : error.message;
+  Astro.response.status = error.status;
+}
+const list = view?.content_types[0] ? `/app/sites/${site.id}/pages?content_type=${encodeURIComponent(view.content_types[0].id)}` : `/app/sites/${site.id}/pages`;
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+---
+<AppLayout title={`${view?.action_label ?? 'Fetch'} — ${site.name}`} siteId={site.id}>
+  <div class="app-header"><div>
+    <a href={list} class="muted text-sm">← {view?.content_types[0]?.label_plural ?? 'Pages'}</a>
+    <h1>{view?.action_label ?? 'Fetch'}</h1>
+    {view && <p class="muted">From {view.source_name}, with {view.app.name}</p>}
+  </div></div>
+  {view ? <ContentSource client:load siteId={site.id} initial={view} /> : <p class="records-error">{problem}</p>}
+</AppLayout>
