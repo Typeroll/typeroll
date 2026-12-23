@@ -283,7 +283,9 @@ async function writeHostedMirror(orgId: string, site: HostedDomainSite, input: {
     domain_canonical: input.alias ? input.canonicalKind : undefined,
     hosting_config: { ...(site.hosting_config ?? {}), launched: input.launch.launched },
   };
-  await getStore().updateDoc(paths.site(orgId, site.id), update as Record<string, unknown>);
+  // A field that no longer applies is cleared with null: the datastore merges, and what is left out stays.
+  const cleared = Object.fromEntries(Object.entries(update).filter(([key, value]) => value === undefined && (site as Record<string, any>)[key] != null).map(([key]) => [key, null]));
+  await getStore().updateDoc(paths.site(orgId, site.id), { ...update, ...cleared } as Record<string, unknown>);
   return { ...site, ...update } as HostedDomainSite;
 }
 
@@ -358,10 +360,11 @@ async function hostedRemoveDomain(orgId: string, site: HostedDomainSite): Promis
     for (const hostname of [site.domain_alias, site.domain].filter((value): value is string => !!value)) await domains.removeCustomDomain(ref, hostname);
     const wasPrimary = !!before.primary_host && [site.domain, site.domain_alias].includes(before.primary_host);
     if (wasPrimary && before.launched) await domains.setLaunch(ref, { launched: false, primary_host: null });
+    // Null, not undefined: the datastore merges, and a field that is left out stays.
     await getStore().updateDoc(paths.site(orgId, site.id), {
-      domain: undefined, domain_status: undefined, domain_added_at: undefined, domain_verified_at: undefined, domain_dns_target: undefined,
-      domain_failure_reason: undefined, domain_alias: undefined, domain_alias_status: undefined, domain_alias_failure_reason: undefined, domain_canonical: undefined,
-      domain_requirements: undefined, domain_notes: undefined, domain_alias_requirements: undefined, domain_alias_notes: undefined,
+      domain: null, domain_status: null, domain_added_at: null, domain_verified_at: null, domain_dns_target: null,
+      domain_failure_reason: null, domain_alias: null, domain_alias_status: null, domain_alias_failure_reason: null, domain_canonical: null,
+      domain_requirements: null, domain_notes: null, domain_alias_requirements: null, domain_alias_notes: null,
       ...(wasPrimary && before.launched ? { hosting_config: { ...(site.hosting_config ?? {}), launched: false } } : {}),
     });
     return { ok: true as const };

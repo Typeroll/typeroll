@@ -5,7 +5,7 @@ import { getStore } from '../datastore';
 import { ConnectionError } from './connections';
 import { HOSTED_MODE } from './site-hosting';
 import { isGeneratedSiteAddress } from '../site-lifecycle';
-import { domainHostClaimPath, getSiteDomains, releaseSiteHostClaims, siteDomainConfigPath, siteDomainHosts, type DomainConfiguration, type DomainHostClaim } from './domain-config';
+import { domainHostClaimPath, getSiteDomains, releaseSiteHostClaims, replacingHosts, siteDomainConfigPath, siteDomainHosts, type DomainConfiguration, type DomainHostClaim } from './domain-config';
 import { observeRedirectHost, observeWebsiteHost, type ServingObservation } from './serving-host';
 import { pagesDomainRoute } from './pages-domain-status';
 import { ProviderError, ProviderTransportError } from './providers.mjs';
@@ -431,7 +431,7 @@ function releasedConfiguration(config: DomainConfiguration, releaseId: string): 
   const revision = randomUUID();
   return {
     revision, publication_revision: revision, state: 'unconfigured', released_by: releaseId,
-    desired: { website_host: null, media_host: null, media_path_prefix: '' }, active: null, published: null,
+    desired: replacingHosts({ website_host: null, media_host: null, media_path_prefix: '' }, config.desired), active: null, published: null,
     active_dns_mode: config.dns_mode, media_aliases: [], previous_hosts: [], retired_previous_hosts: [], candidate: null,
     preparation: null, media_preparation: null, approved_preparation: null, approved_media_preparation: null,
     redirect_preparations: null, approved_redirect_preparations: null, previous_host_preparations: null, approved_previous_host_preparations: null,

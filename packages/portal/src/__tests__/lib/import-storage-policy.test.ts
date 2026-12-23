@@ -22,7 +22,7 @@ async function connect() { await getStore().setDoc(connectionPath('org', 'cloudf
 it.each(['missing', 'unverified', 'disconnected', 'no-credentials', 'no-bucket'])('blocks imports with %s storage before creating a workflow', async state => {
   if (state !== 'missing') {
     await connect();
-    await getStore().updateDoc(connectionPath('org', 'cloudflare'), state === 'unverified' ? { media_ready: false } : state === 'disconnected' ? { status: 'disconnected' } : state === 'no-credentials' ? { encrypted_credentials: null } : { cloudflare: { account_id: 'a'.repeat(32) } });
+    await getStore().updateDoc(connectionPath('org', 'cloudflare'), state === 'unverified' ? { media_ready: false } : state === 'disconnected' ? { status: 'disconnected' } : state === 'no-credentials' ? { encrypted_credentials: null } : { cloudflare: { bucket: null, public_bucket: null } });
   }
   await expect(create()).rejects.toMatchObject({ code: 'import_storage_required', status: 409 });
   expect(await getStore().listDocs(paths.workflows('org'))).toHaveLength(0);

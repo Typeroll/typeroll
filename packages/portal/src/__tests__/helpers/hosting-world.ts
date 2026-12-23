@@ -68,6 +68,8 @@ export function world(options: { apex?: boolean; project?: string } = {}) {
     /** Reads of a deployment that Cloudflare answers 404 for after creating it (read-after-write lag). */
     hiddenDeploymentReads: 0,
     settings: {} as Record<string, unknown>, pageRules: [] as any[],
+    /** `<zone id>/<phase>` a connection may not read. */
+    unreadableRules: new Set<string>(),
     /** What Cloudflare answers to POST /zones instead of creating the zone. */
     zoneCreateError: null as null | ProviderError,
     /** Cloudflare Registrar registrations per account (absent: 404, a number: that HTTP error). */
@@ -154,7 +156,7 @@ export function world(options: { apex?: boolean; project?: string } = {}) {
           r = /^\/settings\/([a-z_]+)$/.exec(rest);
           if (r) return { id: r[1], value: r[1] in state.settings ? state.settings[r[1]] : ({ ssl: 'full', security_header: { strict_transport_security: { enabled: false } }, always_use_https: 'off', min_tls_version: '1.0' } as Record<string, unknown>)[r[1]] };
           r = /^\/rulesets\/phases\/([a-z_]+)\/entrypoint$/.exec(rest);
-          if (r) return rulesets[`${zoneId}/${r[1]}`] ?? missing();
+          if (r) { if (state.unreadableRules.has(`${zoneId}/${r[1]}`)) throw new ProviderError('Cloudflare', 403, [10000]); return rulesets[`${zoneId}/${r[1]}`] ?? missing(); }
           if (rest === '/rulesets' && method === 'POST') { const set = { id: `rs-${zoneId}-${opts.body.phase}`, rules: opts.body.rules }; rulesets[`${zoneId}/${opts.body.phase}`] = set; return set; }
           r = /^\/rulesets\/([^/]+)\/rules$/.exec(rest);
           if (r && method === 'POST') { Object.values(rulesets).find(set => set.id === r![1])!.rules.push(opts.body); return {}; }

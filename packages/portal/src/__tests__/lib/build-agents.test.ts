@@ -155,7 +155,7 @@ describe('credentials and revocation', () => {
     expect(JSON.stringify(listed)).not.toContain(agent.agent_secret);
     for (const sandbox of ['chroot', 'container']) expect((await heartbeat(agent, heartbeatBody({ container: { ok: true, engine: 'docker', sandbox } }))).status).toBe(400);
     expect((await heartbeat(agent, heartbeatBody({ slots_total: 2, slots_free: 2, container: { ok: true, engine: 'docker', sandbox: 'bubblewrap' } }))).status).toBe(200);
-    expect((await agents.listBuildAgents(org)).agents[0].container).toEqual({ ok: true, engine: 'docker', sandbox: 'bubblewrap' });
+    expect((await agents.listBuildAgents(org)).agents[0].container).toEqual({ ok: true, engine: 'docker', sandbox: 'bubblewrap', version: null });
     advance(30_000);
     expect((await agents.listBuildAgents(org)).agents[0]).toMatchObject({ status: 'offline', online: false, current_work: [] });
   });

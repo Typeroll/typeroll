@@ -72,7 +72,7 @@ describe('GET /extensions/self', () => {
     // The app API follows the change at once; visitors keep the published version until the next publication.
     expect(await self()).toMatchObject({ version: '2.0.0', published_version: '1.0.0' });
     // A publication that predates recorded versions is unknown, not a version.
-    await getStore().updateDoc(target, { last_publication: { publication_id: 'p0' } });
+    await getStore().setDoc(target, { job_id: null, lease_id: null, lease_until: 0, last_publication: { publication_id: 'p0' } });
     expect((await self()).published_version).toBeNull();
   });
 });

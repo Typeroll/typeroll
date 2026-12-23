@@ -155,9 +155,9 @@ it('publication completion never fabricates raster preparation or summary reads 
   const entry = { id: file.id, sha256: source, cdn_url: 'https://media.test/file', public_path: '/file', aliases: [], media_recipe: 'v3',
     source_key: file.storage!.key, source_generation: file.storage!.generation, source_account_id: file.storage!.account_id, source_bucket: file.storage!.bucket };
   for (const mime_type of ['image/svg+xml', 'application/pdf', 'image/x-icon', 'image/heic', 'image/bmp', 'image/jxl']) {
-    await getStore().updateDoc(path, { mime_type, preparation: undefined });
+    await getStore().updateDoc(path, { mime_type, preparation: null });
     await recordPublishedMedia('org', 'site', [entry], { main: false });
-    expect((await getStore().getDoc<Media>(path))?.preparation).toBeUndefined();
+    expect((await getStore().getDoc<Media>(path))?.preparation ?? null).toBeNull();
   }
   expect(send).not.toHaveBeenCalled();
 });

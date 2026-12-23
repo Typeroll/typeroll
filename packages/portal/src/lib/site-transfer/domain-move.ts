@@ -57,6 +57,9 @@ const target = (transfer: Pick<StoredTransfer, 'id' | 'target_org_id' | 'target_
 /** A hosting refusal as a transfer refusal: the same code, message and details. */
 function refusal(error: unknown): unknown {
   if (error instanceof ConnectionError) return new SiteTransferError(error.message, error.status, error.code ?? 'domain_move_refused', { ...(error.details ?? {}), retryable: error.status >= 500 });
+  if (error instanceof ProviderError && error.status === 403) {
+    return new SiteTransferError(`Cloudflare refused this step for the connected account (HTTP 403${error.operation ? `, ${error.operation}` : ''}): the connection lacks a permission. Approve the permissions for the sender's and the receiver's Hosting Group in Publishing, or give their API tokens more access, then repeat the step. Records already copied are kept.`, 409, 'provider_permission_required', { ...(error.operation ? { operation: error.operation } : {}), retryable: false });
+  }
   if (error instanceof ProviderError) return new SiteTransferError(`Cloudflare answered HTTP ${error.status}${error.codes.length ? ` (code ${error.codes.join(', ')})` : ''}. Nothing more was changed; try again.`, 502, 'provider_unavailable', { retryable: true });
   return error;
 }

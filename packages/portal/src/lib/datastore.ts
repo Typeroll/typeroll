@@ -5,6 +5,7 @@
 // use JSON-on-disk fixtures, or one local SQLite file with
 // TYPEROLL_STORE=sqlite:<file>.
 
+import { deepMerge } from './store/sql-engine';
 import fs from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { isDeepStrictEqual } from 'node:util';
@@ -324,7 +325,8 @@ class FixtureStore implements ReadWriteStore {
       const { docPath } = this.resolve(p);
       await fs.promises.mkdir(path.dirname(docPath), { recursive: true });
       const tmpPath = `${docPath}.${process.pid}.${Date.now()}.tmp`;
-      const merged = { ...rest, ...data };
+      // Like the production stores: a field that holds an object keeps the keys the change leaves out.
+      const merged = deepMerge(rest, data);
       const { id: _outId, ...toWrite } = merged;
       void _outId;
       await fs.promises.writeFile(tmpPath, JSON.stringify(toWrite, null, 2));
@@ -435,9 +437,9 @@ class FixtureStore implements ReadWriteStore {
       const { docPath } = this.resolve(p);
       await fs.promises.mkdir(path.dirname(docPath), { recursive: true });
       const tmpPath = `${docPath}.${process.pid}.${Date.now()}.tmp`;
-      await fs.promises.writeFile(tmpPath, JSON.stringify({ ...existing, ...data }, null, 2));
+      await fs.promises.writeFile(tmpPath, JSON.stringify(deepMerge(existing, data), null, 2));
       await fs.promises.rename(tmpPath, docPath);
-      await this.indexWrite(p, current, { ...existing, ...data });
+      await this.indexWrite(p, current, deepMerge(existing, data));
       return current;
     });
   }

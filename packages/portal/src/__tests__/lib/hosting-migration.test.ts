@@ -441,6 +441,19 @@ describe('review fixes', () => {
     return drain();
   }
 
+  it('copies the zone although the connection may not read one kind of rule, and lists it for the owner', async () => {
+    const w = world({ apex: true }); await runtime(w); await seed(w);
+    w.unreadableRules.add('zone-a/http_request_transform');
+    await act({ action: 'start', hosting_group_id: 'group-b', mode: 'zone_moves' });
+    await drain();
+    await act({ action: 'create_zone' });
+    const plan = (await act({ action: 'review_dns' }) as any).migration.zone.plan;
+    expect(plan.manual).toContainEqual(expect.objectContaining({ kind: 'unreadable', item: 'http_request_transform rules' }));
+    const view: any = await act({ action: 'apply_dns', plan_digest: plan.digest, acknowledge_manual_items: true });
+    expect(view.next_action).toBe('approve');
+    expect(view.migration.zone.rules).toMatchObject({ copied: ['typeroll_compression_shop'], refused: null, not_copied: expect.arrayContaining([expect.stringContaining('http_request_transform: the rules could not be read')]) });
+  });
+
   it('refuses every domain write path while a migration is open, whichever route reaches it', async () => {
     const w = world(); await toReady(w);
     const { saveSiteDomains, approveDomainCutover } = await import('../../lib/publishing/domain-config');

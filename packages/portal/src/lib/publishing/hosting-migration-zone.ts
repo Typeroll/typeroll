@@ -164,7 +164,14 @@ const ruleBody = (rule: any) => Object.fromEntries(['ref', 'description', 'expre
 export async function copyTyperollRules(source: ProviderClient, sourceZoneId: string, target: ProviderClient, targetZoneId: string): Promise<{ copied: string[]; not_copied: string[]; refused: string | null }> {
   const copied: string[] = [], notCopied: string[] = [];
   for (const phase of COPIED_RULE_PHASES) {
-    const from = await source(`/zones/${sourceZoneId}/rulesets/phases/${phase}/entrypoint`, { missing: true });
+    let from: any;
+    try { from = await source(`/zones/${sourceZoneId}/rulesets/phases/${phase}/entrypoint`, { missing: true }); }
+    catch (error) {
+      // A connection that may not read one kind of rule does not stop the move: the plan's manual list names it (zoneInventory).
+      if (!(error instanceof ProviderError) || error.status >= 500 || error.status === 429) throw error;
+      notCopied.push(`${phase}: the rules could not be read (HTTP ${error.status})`);
+      continue;
+    }
     const rules: any[] = Array.isArray(from?.rules) ? from.rules : [];
     for (const rule of rules.filter(rule => !typerollRule(rule))) notCopied.push(`${phase}: ${rule.description || rule.ref || rule.id}`);
     const ours = rules.filter(typerollRule);
