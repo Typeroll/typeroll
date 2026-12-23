@@ -183,7 +183,12 @@ export default function PublishingConnections() {
   }
   // Without Cloudflare sign-in, API keys are the way to connect: the form is open and the card does not read as unavailable.
   const apiKeysOnly = Boolean(data && !data.cloudflare_setup?.available && data.encryption_available && data.cloudflare.status !== 'connected');
-  useEffect(() => { if (apiKeysOnly && rotateKeys.current) rotateKeys.current.open = true; }, [apiKeysOnly]);
+  useEffect(() => {
+    if (!apiKeysOnly || !rotateKeys.current) return;
+    rotateKeys.current.open = true;
+    // The form opens above the feedback of a disconnect that was just shown: keep that feedback on screen.
+    feedbackRef.current?.scrollIntoView({ block: 'center', behavior: 'instant' });
+  }, [apiKeysOnly]);
   const mediaBucket = data?.cloudflare.cloudflare?.bucket;
   // The card's status follows the same diagnosis as the next step inside it, including a choice that closes while the page is open.
   const cloudflareServed = data ? data.cloudflare_diagnosis && (data.cloudflare_diagnosis.outcome === 'unavailable'

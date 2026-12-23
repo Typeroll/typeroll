@@ -76,7 +76,10 @@ test('Cloudflare connection form clears credentials after success and retains th
     await route.fulfill({ json: { connected: true } });
   });
   await page.goto('/app/settings/publishing#cloudflare');
-  await page.getByText('Connect with API keys instead', { exact: true }).click();
+  // Without Cloudflare sign-in the API key form is the way in: it is already open and not called an alternative.
+  await expect(page.locator('details:has(> summary:text-is("Connect with API keys"))')).toHaveAttribute('open', '');
+  await expect(page.getByText('Connect with API keys instead', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('Cloudflare Account ID')).toBeVisible();
   await page.getByLabel('Cloudflare Account ID').fill('a'.repeat(32));
   await page.getByLabel('R2 bucket name').fill('agency-media');
   for (const [label, value] of [['Cloudflare API token', 'synthetic-token'], ['R2 Access Key ID', 'synthetic-access'], ['R2 Secret Access Key', 'synthetic-secret']]) {
@@ -168,7 +171,10 @@ for (const accountType of ['Organization', 'User'] as const) test(`GitHub starts
   await expect(card.getByRole('radio')).toHaveCount(0);
   await expect(page.getByRole('alert')).toHaveCount(0);
   await openTab(page, 'Cloudflare');
-  await page.getByText('Connect with API keys instead', { exact: true }).click();
+  // Without Cloudflare sign-in the API key form is the way in: it is already open and not called an alternative.
+  await expect(page.locator('details:has(> summary:text-is("Connect with API keys"))')).toHaveAttribute('open', '');
+  await expect(page.getByText('Connect with API keys instead', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('Cloudflare Account ID')).toBeVisible();
   await page.getByLabel('Cloudflare Account ID').scrollIntoViewIfNeeded();
   await expect(page.locator('#cf-account-help')).toContainText('Search → Copy account ID');
   expect(await noHorizontalScroll(page)).toBe(true);
@@ -954,7 +960,10 @@ test('connecting with API keys asks to confirm an account another Organization u
     return route.fulfill({ json: { connected: true } });
   });
   await page.goto('/app/settings/publishing#cloudflare');
-  await page.getByText('Connect with API keys instead', { exact: true }).click();
+  // Without Cloudflare sign-in the API key form is the way in: it is already open and not called an alternative.
+  await expect(page.locator('details:has(> summary:text-is("Connect with API keys"))')).toHaveAttribute('open', '');
+  await expect(page.getByText('Connect with API keys instead', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('Cloudflare Account ID')).toBeVisible();
   await page.getByLabel('Cloudflare Account ID').fill(staging.id);
   await page.getByLabel('R2 bucket name').fill('company-b-media');
   for (const [label, value] of [['Cloudflare API token', 'synthetic-token'], ['R2 Access Key ID', 'synthetic-access'], ['R2 Secret Access Key', 'synthetic-secret']]) await page.getByLabel(label).fill(value);
