@@ -158,9 +158,9 @@
 [data-block="container"][data-padding-x="xl"] { --block-px:clamp(1.25rem, .5rem + 0.075 * var(--padding-basis), 3rem); }
 
 /* core/container defaults v43 */
-/* Blocks in a flow container keep the tight step of an article apart; a Gap that is chosen, also none, sets it for all of them.
-   The variable is the one a flex container has, so a Gap per screen size works too; a container inside does not inherit it. */
-[data-block="semantic-container"] { --container-gap:initial; }
+/* Blocks in a flow container keep the tight step of an article apart; a Gap that is chosen, also none, sets it for all of them. */
+[data-block="semantic-container"] { --container-gap:initial; --flow-gap:var(--gap_px, var(--container-gap)); }
+[data-block="semantic-container"]:not([data-rhythm="article"]) > [data-block="semantic-container"] { --flow-gap:inherit; --flow-gap-inner:var(--gap_px, var(--container-gap)); }
 [data-block="semantic-container"][data-gap="none"] { --container-gap:0px; }
 [data-block="semantic-container"][data-gap="xs"] { --container-gap:.25rem; }
 [data-block="semantic-container"][data-gap="sm"] { --container-gap:.5rem; }
@@ -170,7 +170,11 @@
 [data-block="semantic-container"]:not([data-rhythm="article"]) > :where(:not([data-block="section"],[data-block="hero"],[data-block="container"][data-width="full"],[data-block="semantic-container"][data-width="full"],style,script)) + [data-block]:where(:not([data-block="section"],[data-block="hero"],[data-block="container"][data-width="full"],[data-block="semantic-container"][data-width="full"],style,script)),
 [data-block="semantic-container"]:not([data-rhythm="article"]) > :where(:not([data-block="section"],[data-block="hero"],[data-block="container"][data-width="full"],[data-block="semantic-container"][data-width="full"],style,script)) + :is(style,script) + [data-block]:where(:not([data-block="section"],[data-block="hero"],[data-block="container"][data-width="full"],[data-block="semantic-container"][data-width="full"],style,script)),
 [data-block="semantic-container"]:not([data-rhythm="article"]):is([data-gap="none"],[data-gap="xs"],[data-gap="sm"],[data-gap="md"],[data-gap="lg"],[data-gap="xl"],[data-gap-px]) > :not(style,script) + [data-block],
-[data-block="semantic-container"]:not([data-rhythm="article"]):is([data-gap="none"],[data-gap="xs"],[data-gap="sm"],[data-gap="md"],[data-gap="lg"],[data-gap="xl"],[data-gap-px]) > :not(style,script) + :is(style,script) + [data-block] { margin-block-start:var(--gap_px, var(--container-gap, var(--block-gap-tight, .75rem))); }
+[data-block="semantic-container"]:not([data-rhythm="article"]):is([data-gap="none"],[data-gap="xs"],[data-gap="sm"],[data-gap="md"],[data-gap="lg"],[data-gap="xl"],[data-gap-px]) > :not(style,script) + :is(style,script) + [data-block] { margin-block-start:var(--flow-gap, var(--block-gap-tight, .75rem)); }
+[data-block="semantic-container"]:not([data-rhythm="article"]) > [data-block="semantic-container"]:not([data-rhythm="article"]) > :where(:not([data-block="section"],[data-block="hero"],[data-block="container"][data-width="full"],[data-block="semantic-container"][data-width="full"],style,script)) + [data-block]:where(:not([data-block="section"],[data-block="hero"],[data-block="container"][data-width="full"],[data-block="semantic-container"][data-width="full"],style,script)),
+[data-block="semantic-container"]:not([data-rhythm="article"]) > [data-block="semantic-container"]:not([data-rhythm="article"]) > :where(:not([data-block="section"],[data-block="hero"],[data-block="container"][data-width="full"],[data-block="semantic-container"][data-width="full"],style,script)) + :is(style,script) + [data-block]:where(:not([data-block="section"],[data-block="hero"],[data-block="container"][data-width="full"],[data-block="semantic-container"][data-width="full"],style,script)),
+[data-block="semantic-container"]:not([data-rhythm="article"]) > [data-block="semantic-container"]:not([data-rhythm="article"]):is([data-gap="none"],[data-gap="xs"],[data-gap="sm"],[data-gap="md"],[data-gap="lg"],[data-gap="xl"],[data-gap-px]) > :not(style,script) + [data-block],
+[data-block="semantic-container"]:not([data-rhythm="article"]) > [data-block="semantic-container"]:not([data-rhythm="article"]):is([data-gap="none"],[data-gap="xs"],[data-gap="sm"],[data-gap="md"],[data-gap="lg"],[data-gap="xl"],[data-gap-px]) > :not(style,script) + :is(style,script) + [data-block] { margin-block-start:var(--flow-gap-inner, var(--block-gap-tight, .75rem)); }
 
 [data-presentation="core%2Fgrid"]{--gap_px:initial}
 
