@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.163
+
+- The receiver of a site that moved with its domain can publish it. Before, the note that the domain was moving came along with the site, so its first publication was refused, and the sender's old deployment was kept waiting for it. Sites that already moved are corrected by the transfer's next follow-up, within six hours or when either Organization continues the transfer.
+- A deploy through the API and MCP that has to wait answers with the reason and what to do, instead of a general error.
+
 ## 0.3.162
 
 - Render version 43 (Space between the blocks in a flow container): blocks in a container with the layout Flow stand apart by `--block-gap-tight`, so a button no longer touches the text above it or the next button. The container's Gap and Gap (px) now apply with that layout, also per screen size; before, they did nothing there. Gap none keeps blocks flush, and sections that follow each other still touch.
