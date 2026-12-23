@@ -83,10 +83,83 @@ describe.each(sanitizers)('%s sanitizeBody — raw-text mutation XSS', (_name, s
   });
 
   it('keeps page-level <style> CSS byte-for-byte, including characters that would be escaped elsewhere', () => {
-    const css = '<style>.a > .b{color:red}.c{&:hover{color:blue}}.d{background:url("data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\'></svg>")}.e::after{content:"&amp; <"}</style>';
+    const css = '<style>.a > .b{color:red}.c{&:hover{color:blue}}.e::after{content:"&amp; <"}@media (width < 600px) and (height <= 400px){.f{color:red}}</style>';
     expect(sanitizeBody(css)).toBe(css);
     expect(sanitizeBody(sanitizeBody(css))).toBe(css);
   });
+
+  it('writes a "<" before a letter, "/", "!" or "?" in page-level <style> as the CSS escape, with the same meaning', () => {
+    const out = sanitizeBody('<style>.d{background:url("data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\'><path d=\'M0 0\'/></svg>")}.e::after{content:"<b> <?x <!y"}</style>');
+    expect(out).toBe('<style>.d{background:url("data:image/svg+xml;utf8,\\3C svg xmlns=\'http://www.w3.org/2000/svg\'>\\3C path d=\'M0 0\'/>\\3C /svg>")}.e::after{content:"\\3C b> \\3C ?x \\3C !y"}</style>');
+    expect(sanitizeBody(out)).toBe(out);
+  });
+
+  it('drops the legacy comment wrapper around page-level CSS', () => {
+    expect(sanitizeBody('<style><!--\n.a{color:red}\n--></style>')).toBe('<style>\n.a{color:red}\n--></style>');
+  });
+
+  // Where a parser does not read <style> as a raw-text element (the "in
+  // select" rules ignore its start tag), the text after it is markup.
+  const styleContexts: Array<[string, (inner: string) => string]> = [
+    ['select', (inner) => `<select><style>${inner}</style></select>`],
+    ['select, closed inside the style text', (inner) => `<select><style></select>${inner}</style></select>`],
+    ['select, left by an input', (inner) => `<select><style><input>${inner}`],
+    ['option', (inner) => `<select><option><style></option></select>${inner}`],
+    ['optgroup', (inner) => `<select><optgroup><style></optgroup></select>${inner}</style>`],
+    ['optgroup and option', (inner) => `<select><optgroup><option><style></option></optgroup></select>${inner}</style>`],
+    ['select after a button', (inner) => `<select><button><style></select>${inner}</style>`],
+    ['select after a paragraph', (inner) => `<select><p><style></select>${inner}</style>`],
+    ['select multiple', (inner) => `<select multiple><style></select>${inner}</style>`],
+    ['select in a table', (inner) => `<table><select><style></select>${inner}</style></table>`],
+    ['select in a table cell', (inner) => `<table><tr><td><select><style></select></td></tr></table>${inner}</style>`],
+    ['select in a form', (inner) => `<form><select name="a"><style></select></form>${inner}</style>`],
+    ['select in a details', (inner) => `<details><summary>x</summary><select><style></select>${inner}</style></details>`],
+    ['nested select', (inner) => `<select><select><style></select>${inner}</style>`],
+    ['uppercase tags', (inner) => `<SELECT><STYLE></SELECT>${inner}</STYLE>`],
+    ['style with attributes', (inner) => `<select><style media="all" data-x="1"></select>${inner}</style>`],
+    ['two style elements', (inner) => `<select><style>.a{}</style><style></select>${inner}</style>`],
+    ['comment opener', (inner) => `<select><style><!--</select>${inner}--></style>`],
+    ['scrubbed CSS next to a "<"', (inner) => `<select><style><@import x;${inner.slice(1)}</style>`],
+    ['table', (inner) => `<table><style></table>${inner}</style></table>`],
+    ['table row', (inner) => `<table><tr><style></tr></table>${inner}</style>`],
+    ['column group', (inner) => `<table><colgroup><style></colgroup></table>${inner}</style>`],
+    ['caption', (inner) => `<table><caption><style></caption></table>${inner}</style>`],
+    ['template', (inner) => `<template><style></template>${inner}</style></template>`],
+    ['consent template', (inner) => `<template data-tr-consent="optional" data-tr-consent-embed-content><select><style></select>${inner}</style></template>`],
+    ['noscript', (inner) => `<noscript><style></noscript>${inner}</style></noscript>`],
+    ['textarea', (inner) => `<textarea><style></textarea>${inner}</style></textarea>`],
+    ['title', (inner) => `<title><style></title>${inner}</style></title>`],
+    ['xmp', (inner) => `<xmp><style></xmp>${inner}</style></xmp>`],
+    ['iframe', (inner) => `<iframe src="https://www.youtube.com/embed/x"><style></iframe>${inner}</style></iframe>`],
+    ['noembed', (inner) => `<noembed><style></noembed>${inner}</style></noembed>`],
+    ['noframes', (inner) => `<noframes><style></noframes>${inner}</style></noframes>`],
+    ['plaintext', (inner) => `<plaintext><style>${inner}</style>`],
+    ['select in svg foreignObject', (inner) => `<svg><foreignObject><select><style></select>${inner}</style></foreignObject></svg>`],
+    ['svg in select', (inner) => `<select><svg><style></svg></select>${inner}</style>`],
+  ];
+  const stylePayloads = [
+    payload,
+    '<script>alert(1)</script>',
+    '<svg onload=alert(1)>',
+    '<a href="javascript:alert(1)">x</a>',
+    '<iframe srcdoc="&lt;script&gt;alert(1)&lt;/script&gt;"></iframe>',
+    '</option></select><img src=x onerror=alert(1)>',
+  ];
+
+  for (const [name, wrap] of styleContexts) {
+    for (const [index, inner] of stylePayloads.entries()) {
+      for (const folds of [0, 1]) {
+        it(`<style> text in ${name} opens no tag (markup ${index}, ${folds}-fold encoded)`, () => {
+          let out = wrap(encode(inner, folds));
+          for (let pass = 1; pass <= 3; pass++) {
+            out = sanitizeBody(out);
+            expect(liveMarkup(out), `pass ${pass}: ${out}`).toEqual([]);
+            for (const [, text] of out.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) expect(text, out).not.toMatch(/<[a-zA-Z/!?]/);
+          }
+        });
+      }
+    }
+  }
 
   it('cannot be steered by content that imitates the internal style placeholder', () => {
     const out = sanitizeBody('<style></tr-style-0><img src=x onerror=alert(1)><tr-style-0></style>');
@@ -117,6 +190,8 @@ describe.each(sanitizers)('%s sanitizeBody — URL attributes and credential fie
 describe('sanitizer copies', () => {
   it('produce identical output', () => {
     const corpus = [
+      '<select><style></select><img src=x onerror=alert(1)></style></select>',
+      '<style><!--.a{content:"<b>"}--></style>',
       '<svg><style>&lt;img src=x onerror=alert(1)&gt;</style></svg>',
       '<style>.a > .b{color:red}</style><p class="a">x</p>',
       '<svg viewBox="0 0 24 24"><style>.s{stroke:#000}</style><path class="s" d="M0 0L24 24"></path></svg>',

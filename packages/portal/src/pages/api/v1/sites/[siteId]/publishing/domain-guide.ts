@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { requireApiKey, apiResponse, apiError } from '../../../../../../lib/api-auth';
+import { requireApiKey, apiResponse, apiError, isApiSiteOwner } from '../../../../../../lib/api-auth';
 import { DOMAIN_TRAFFIC_ACTIONS, DOMAIN_TRAFFIC_REFUSAL, apiPublishRequired } from '../../../../../../lib/site-authority';
 import { connectionFailure, publishingJsonBody } from '../../../../../../lib/publishing/http';
 import { domainGuideAction, readDomainGuide } from '../../../../../../lib/publishing/domain-guide';
@@ -12,7 +12,7 @@ async function handle(request: Request, siteId: string | undefined, write: boole
     const body = await publishingJsonBody(request);
     const refused = DOMAIN_TRAFFIC_ACTIONS.has(String(body.action)) ? apiPublishRequired(ctx, DOMAIN_TRAFFIC_REFUSAL) : null;
     if (refused) return refused;
-    return apiResponse(ctx, await domainGuideAction(ctx.orgId, ctx.siteId, body));
+    return apiResponse(ctx, await domainGuideAction(ctx.orgId, ctx.siteId, body, { owner: await isApiSiteOwner(ctx) }));
   }
   catch (error) { return connectionFailure(error); }
 }

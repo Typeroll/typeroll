@@ -84,6 +84,16 @@ async function keysCreatedBy(member: OrganizationMember): Promise<string[]> {
   } catch { return []; }
 }
 
+/**
+ * The active API keys the API reports for a member it removed or whose role no longer manages keys
+ * (lib/members.ts): organization and site keys they created, which keep working.
+ */
+function keysKeptNotice(value: unknown): string {
+  const keys = Array.isArray(value) ? value as Array<{ name?: unknown; site_id?: unknown }> : [];
+  const names = keys.filter(key => typeof key?.name === 'string').map(key => typeof key.site_id === 'string' ? `${key.name} (site ${key.site_id})` : `${key.name} (organization)`);
+  return names.length ? ` API keys they created keep working: ${names.join(', ')}. Revoke them under API keys if they should stop too.` : '';
+}
+
 function RoleGuide() {
   return (
     <dl className="mb-roles">
@@ -121,7 +131,7 @@ function MemberList({ orgId, currentUserId, currentRole, initial }: { orgId: str
       if (!response.ok || !body?.member) { setError(memberApiError(body, response.status, 'Changing the role')); return; }
       const updated = body.member as OrganizationMember;
       setMembers(list => (list ?? []).map(item => item.id === updated.id ? { ...item, ...updated } : item));
-      setNotice(`${memberName(member)} is now ${roleLabel(updated.role)}.`);
+      setNotice(`${memberName(member)} is now ${roleLabel(updated.role)}.${keysKeptNotice((body.member as { active_api_keys?: unknown }).active_api_keys)}`);
     } catch (caught) { setError(thrown(caught, 'Changing the role failed.')); }
     finally { setBusy(null); }
   }
@@ -136,7 +146,7 @@ function MemberList({ orgId, currentUserId, currentRole, initial }: { orgId: str
       const body = await readJson(response);
       if (!response.ok) { setError(memberApiError(body, response.status, 'Removing the member')); return; }
       setMembers(list => (list ?? []).filter(item => item.id !== member.id));
-      setNotice(`Removed ${memberName(member)}.`);
+      setNotice(`Removed ${memberName(member)}.${keysKeptNotice(body?.active_api_keys)}`);
     } catch (caught) { setError(thrown(caught, 'Removing the member failed.')); }
     finally { setBusy(null); }
   }

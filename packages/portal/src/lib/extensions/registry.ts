@@ -841,3 +841,87 @@ export async function uninstallExtension(args: {
   });
   await (await import('./events')).notifyExtensionLifecycle({ installation, eventType: 'extension.uninstalled' });
 }
+
+/**
+ * Whether the actor recorded as `installed_by` acted for `recipientOrgId` and
+ * not for the owning organization. An installation records the person
+ * (session) or `api:{key prefix}` (public API), not an organization, so this
+ * is worked out from what is known now: an organization key belongs to its
+ * organization; a site key to the organization that created it; a person to
+ * the organizations they are a member of today. An actor that cannot be
+ * placed (a deleted key record, a person who has since left the recipient
+ * organization) is not attributed to it.
+ */
+async function installedForOrganization(actor: string, ownerOrgId: string, siteId: string, recipientOrgId: string): Promise<boolean> {
+  const store = getStore();
+  const { organizationMembership } = await import('../organization-session');
+  const person = async (userId: string) =>
+    Boolean(await organizationMembership(userId, recipientOrgId)) && !await organizationMembership(userId, ownerOrgId);
+  if (!actor.startsWith('api:')) return actor ? person(actor) : false;
+  const { isApiKeyPrefix } = await import('../api-keys');
+  const prefix = actor.slice(4);
+  if (!isApiKeyPrefix(prefix)) return false;
+  const lookup = await store.getDoc<{ org_id?: string; site_id?: string | null; personal_user_id?: string }>(paths.apiKeyLookupEntry(prefix));
+  if (!lookup) return false;
+  if (lookup.personal_user_id) return person(lookup.personal_user_id);
+  if (lookup.site_id == null) return lookup.org_id === recipientOrgId;
+  if (lookup.org_id !== ownerOrgId || lookup.site_id !== siteId) return false;
+  const key = await store.getDoc<{ created_by?: string; created_by_org_id?: string }>(paths.apiKey(ownerOrgId, siteId, prefix));
+  if (!key) return false;
+  if (key.created_by_org_id) return key.created_by_org_id === recipientOrgId;
+  // A key from before the creating organization was recorded: by its creator's email, as api-keys.ts does.
+  const creator = String(key.created_by ?? '').trim().toLowerCase();
+  if (!creator) return false;
+  const { accessDecisions } = await import('../access-provider');
+  const emails = async (orgId: string) => new Set((await accessDecisions().organizationPeople(orgId))
+    .map((entry) => String(entry.email ?? '').trim().toLowerCase()).filter(Boolean));
+  return (await emails(recipientOrgId)).has(creator) && !(await emails(ownerOrgId)).has(creator);
+}
+
+/**
+ * Revoke the credentials of the installations on a site that were made for
+ * `recipientOrgId` (see installedForOrganization), when that organization's
+ * share ends or loses `admin`. Installing is owner-only now; this covers
+ * installations a share recipient made while it could. The installation
+ * itself stays, disconnected: the owning organization connects it again or
+ * uninstalls it. Returns the affected installation ids.
+ */
+export async function revokeInstallationCredentialsForOrg(ownerOrgId: string, siteId: string, recipientOrgId: string): Promise<string[]> {
+  const store = getStore();
+  const installations = (await store.listDocs<ExtensionInstallation>(paths.extensionInstallations(ownerOrgId, siteId)))
+    .filter((installation) => installation.status !== 'revoked');
+  const affected: string[] = [];
+  for (const installation of installations) {
+    if (!await installedForOrganization(String(installation.installed_by ?? ''), ownerOrgId, siteId, recipientOrgId)) continue;
+    const now = new Date().toISOString();
+    const live = (await store.listDocs<InstallationCredential>(paths.extensionCredentials(ownerOrgId, siteId, installation.id)))
+      .filter((credential) => !credential.revoked_at);
+    for (const credential of live) {
+      await store.updateDoc(paths.extensionCredential(ownerOrgId, siteId, installation.id, credential.id), { revoked_at: now });
+    }
+    if (live.length === 0) continue;
+    affected.push(installation.id);
+    await recordExtensionAudit({
+      ownerOrgId, siteId, extensionId: installation.extension_id, installationId: installation.id,
+      action: 'extension.credentials_revoked', metadata: { reason: 'share_ended', credentials: live.length },
+    });
+  }
+  return affected;
+}
+
+/**
+ * Whether a change to an installation (the PATCH body of the installation
+ * routes) gives the Extension more than it has: enabling it, another release,
+ * or a scope it does not hold. Those are for the owning organization, like
+ * installing. Disabling, removing scopes and configuration are not widening.
+ */
+export async function installationChangeWidens(args: {
+  ownerOrgId: string; siteId: string; installationId: string; body: Record<string, unknown>;
+}): Promise<boolean> {
+  const { body } = args;
+  if (body.status === 'enabled' || typeof body.version === 'string') return true;
+  if (!Array.isArray(body.granted_scopes)) return false;
+  const current = await getStore().getDoc<ExtensionInstallation>(paths.extensionInstallation(args.ownerOrgId, args.siteId, args.installationId));
+  const held = new Set<string>(current?.granted_scopes ?? []);
+  return body.granted_scopes.some((scope) => !held.has(String(scope)));
+}

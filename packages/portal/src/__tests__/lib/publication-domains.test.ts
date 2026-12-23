@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { publicationHostname, publicMediaPath, parsePublicationHosts } from '../../lib/publishing/domain-config';
+// The fixtures switch names with existing traffic, which the owning organization approves.
+const OWNER_APPROVES = { owner: true };
 
 describe('publication host and path input', () => {
   it('normalizes public names without accepting URLs, credentials or private targets', () => {
@@ -64,10 +66,10 @@ it('requires a matching verified candidate and certificate before approving exis
   const candidate = { source_publication_id: 'baseline', id: 'publication', revision: initial.revision, commit: 'sha', deployment_id: 'deployment', verified_at: new Date().toISOString() };
   const preparation = { hostname: 'www.example.com', provider_status: 'pending', certificate_ready: false, requirements: [], dns_fingerprint: 'fingerprint', action: 'complete_validation', has_existing_traffic: true };
   await getStore().updateDoc(siteDomainConfigPath('org', 'site'), { candidate, preparation, published: { publication_id: 'publication', hosts: initial.desired, dns_mode: initial.dns_mode } });
-  await expect(approveDomainCutover('org', 'site', { revision: initial.revision, candidate_id: 'stale' })).rejects.toThrow('changed');
-  await expect(approveDomainCutover('org', 'site', { revision: initial.revision, candidate_id: 'publication' })).rejects.toThrow('certificate');
+  await expect(approveDomainCutover('org', 'site', { revision: initial.revision, candidate_id: 'stale' }, OWNER_APPROVES)).rejects.toThrow('changed');
+  await expect(approveDomainCutover('org', 'site', { revision: initial.revision, candidate_id: 'publication' }, OWNER_APPROVES)).rejects.toThrow('certificate');
   await getStore().updateDoc(siteDomainConfigPath('org', 'site'), { preparation: { ...preparation, certificate_ready: true } });
-  const approved = await approveDomainCutover('org', 'site', { revision: initial.revision, candidate_id: 'publication' });
+  const approved = await approveDomainCutover('org', 'site', { revision: initial.revision, candidate_id: 'publication' }, OWNER_APPROVES);
   expect(approved.cutover_approved_revision).toBe(initial.revision);
   expect(approved.approved_preparation?.dns_fingerprint).toBe('fingerprint');
   expect(approved.active).toBeNull();
@@ -86,12 +88,12 @@ it('approves redirect hosts only with their prepared rule and certificate, and f
     action: 'approve_cutover', has_existing_traffic: true, blocker: { code: 'redirect_rule_required', message: 'Create a Single Redirect rule' },
     rule: { zone_name: 'moveria.se', phase: 'http_request_dynamic_redirect', ref: 'typeroll_redirect_x', expression: 'http.host eq "www.moveria.se"', target_url_expression: 'x', status_code: 301, preserve_query_string: true, status: 'required', managed: false } };
   await getStore().updateDoc(siteDomainConfigPath('org', 'site'), { candidate, preparation, published: { publication_id: 'publication', hosts: saved.desired, dns_mode: saved.dns_mode } });
-  await expect(approveDomainCutover('org', 'site', { revision: saved.revision, candidate_id: 'publication' })).rejects.toMatchObject({ code: 'redirect_preparation_pending' });
+  await expect(approveDomainCutover('org', 'site', { revision: saved.revision, candidate_id: 'publication' }, OWNER_APPROVES)).rejects.toMatchObject({ code: 'redirect_preparation_pending' });
   await getStore().updateDoc(siteDomainConfigPath('org', 'site'), { redirect_preparations: [redirect] });
-  await expect(approveDomainCutover('org', 'site', { revision: saved.revision, candidate_id: 'publication' })).rejects.toMatchObject({ code: 'redirect_rule_required' });
+  await expect(approveDomainCutover('org', 'site', { revision: saved.revision, candidate_id: 'publication' }, OWNER_APPROVES)).rejects.toMatchObject({ code: 'redirect_rule_required' });
   const ready = { ...redirect, blocker: null, rule: { ...redirect.rule, status: 'configured', managed: true } };
   await getStore().updateDoc(siteDomainConfigPath('org', 'site'), { redirect_preparations: [ready] });
-  const approved = await approveDomainCutover('org', 'site', { revision: saved.revision, candidate_id: 'publication' });
+  const approved = await approveDomainCutover('org', 'site', { revision: saved.revision, candidate_id: 'publication' }, OWNER_APPROVES);
   expect(approved.approved_redirect_preparations).toEqual([ready]);
 });
 
@@ -260,5 +262,5 @@ it('saves different future hosts without rebuilding or requiring a rebuild confi
   await getStore().setDoc('organizations/org/sites/site/publishing_targets/main', { last_publication: { publication_id: 'new' } });
   const updated = await saveSiteDomains('org', 'site', { revision: saved.revision, website_host: 'example.com', redirect_hosts: ['www.example.com'], dns_mode: 'automatic' });
   expect(updated.state).toBe('outdated');
-  await expect(approveDomainCutover('org', 'site', { revision: updated.revision, candidate_id: 'older' })).rejects.toMatchObject({ code: 'domain_candidate_outdated' });
+  await expect(approveDomainCutover('org', 'site', { revision: updated.revision, candidate_id: 'older' }, OWNER_APPROVES)).rejects.toMatchObject({ code: 'domain_candidate_outdated' });
 });

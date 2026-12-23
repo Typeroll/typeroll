@@ -563,7 +563,22 @@ async function writeSiteDomains(orgId: string, siteId: string, input: Record<str
   return getSiteDomains(orgId, siteId);
 }
 
-export async function approveDomainCutover(orgId: string, siteId: string, input: Record<string, unknown>) {
+/**
+ * Hostnames whose switch takes a name that is in use: their prepared records lead somewhere other than this
+ * site, and the site does not hold them yet (its live website, media and redirect hosts and its previous
+ * addresses are its own). Switching them is approved by an owner or administrator of the owning Organization.
+ */
+export function ownerApprovalHosts(config: DomainConfiguration): string[] {
+  const held = new Set([config.active?.website_host, config.active?.media_host, ...(config.active?.redirect_hosts ?? []), ...(config.previous_hosts ?? []).map(item => item.host)]
+    .filter((host): host is string => Boolean(host)));
+  return [config.preparation, config.media_preparation, ...(config.redirect_preparations ?? [])]
+    // A preparation with existing traffic and no statement was stored before the rule: it is read as in use.
+    .filter((item): item is NonNullable<typeof item> => Boolean(item) && (item!.owner_approval_required ?? item!.has_existing_traffic === true) && !held.has(item!.hostname))
+    .map(item => item.hostname);
+}
+
+/** `approver.owner`: the request comes from an owner or administrator of the owning Organization (its session or its organization key). */
+export async function approveDomainCutover(orgId: string, siteId: string, input: Record<string, unknown>, approver: { owner?: boolean } = {}) {
   await assertSiteNotMigrating(orgId, siteId, 'domain');
   // Readiness is decided on a fresh read of Cloudflare, never on a preparation stored while it was still pending.
   await (await import('./domain-transition')).refreshWaitingCandidate(orgId, siteId, { whenPending: true });
@@ -580,6 +595,16 @@ export async function approveDomainCutover(orgId: string, siteId: string, input:
     if (activeJob && ['queued', 'running'].includes(activeJob.status)) throw new ConnectionError('A publication is in progress. Wait for it to finish, then review the latest publication before switching DNS.', 409, 'publication_in_progress');
   }
   if (['failed', 'live'].includes(current.state)) throw new ConnectionError('Prepare and verify a current candidate before switching traffic.', 409, 'publication_unavailable');
+  // A name that is in use elsewhere is taken over only with the owning Organization's approval. A switch it already approved, unchanged, may be resumed by anyone who may switch.
+  const alreadyApproved = current.cutover_approved_revision === current.revision
+    ? [current.approved_preparation, current.approved_media_preparation, ...(current.approved_redirect_preparations ?? [])] : [];
+  const sameAsApproved = (host: string) => [current.preparation, current.media_preparation, ...(current.redirect_preparations ?? [])]
+    .filter(item => item?.hostname === host).every(item => alreadyApproved.some(approved => JSON.stringify(approved) === JSON.stringify(item)));
+  const inUse = ownerApprovalHosts(current).filter(host => !sameAsApproved(host));
+  if (inUse.length && approver.owner !== true) {
+    throw new ConnectionError(`${inUse.join(', ')} ${inUse.length === 1 ? 'is in use: its DNS record currently leads' : 'are in use: their DNS records currently lead'} somewhere else. An owner or administrator of the Organization that owns this site must approve this traffic switch. An administrator of an Organization the site is shared with, or a site API key created by another Organization, can prepare it, and can switch names that have no record yet.`,
+      403, 'owner_approval_required', { host: inUse.join(', '), reason: 'hostname_in_use' });
+  }
   // The candidate itself or the settings for later publications must not hide the launched site, unless explicitly allowed.
   if (current.state !== 'distributing') await (await import('./launch-robots')).assertIndexableLaunch(orgId, siteId, current, input);
   if (current.candidate.job_id) {

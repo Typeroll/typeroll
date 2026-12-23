@@ -233,8 +233,22 @@ const options: IOptions = {
 //     <style>, so SVG CSS such as `.a > .b` keeps its meaning.
 // The placeholder is renamed back to <style> afterwards. Its random name
 // cannot appear in raw CSS, so the rename cannot be steered by content.
+//
+// Whether <style> content is read as raw text depends on the parsing context,
+// and this parser's view of that context is not every browser's. So emitted
+// style text never holds a `<` that could open a tag, an end tag, a comment
+// or a declaration (`<` followed by a letter, `/`, `!` or `?`), wherever the
+// element is: such a `<` becomes the CSS escape `\3C `, which means the same
+// character in a CSS string or url() (inline SVG data URLs keep working), and
+// the legacy `<!--` wrapper, which CSS ignores, is removed. A media range
+// such as `(width < 600px)` or `(width <= 600px)` is untouched.
 const ESCAPED_TEXT_ENTITY_RE = /&(amp|lt|gt);/g;
 const ESCAPED_TEXT_CHARS: Record<string, string> = { amp: '&', lt: '<', gt: '>' };
+
+/** Style text that opens no tag in any parsing context. */
+function inertStyleText(css: string): string {
+  return css.replace(/<!--/g, '').replace(/<(?=[a-zA-Z/!?])/g, '\\3C ');
+}
 
 function isForeignContentRoot(name: string): boolean {
   return name === 'svg' || name === 'math';
@@ -259,7 +273,7 @@ function guardStyleText(): Pick<IOptions, 'transformTags' | 'onOpenTag' | 'onClo
     textFilter: (text, tagName) => {
       if (tagName !== 'style' || openElements.some(isForeignContentRoot)) return text;
       // sanitize-html (decodeEntities: true) escapes exactly &, < and >.
-      return text.replace(ESCAPED_TEXT_ENTITY_RE, (_m, name: string) => ESCAPED_TEXT_CHARS[name]);
+      return inertStyleText(text.replace(ESCAPED_TEXT_ENTITY_RE, (_m, name: string) => ESCAPED_TEXT_CHARS[name]));
     },
   };
 }
@@ -280,7 +294,8 @@ function stripCssExploits(html: string): string {
       .replace(/-moz-binding\s*:\s*url\([^)]*\)/gi, '/* -moz-binding stripped */')
       .replace(/@import\b[^;]*;?/gi, '/* @import stripped */')
       .replace(/url\(\s*['"]?\s*javascript:[^)]*\)/gi, 'url(/* javascript: stripped */)');
-    return `<style>${scrubbed}</style>`;
+    // Again after scrubbing: a removed construct must not join a `<` to what follows it.
+    return `<style>${inertStyleText(scrubbed)}</style>`;
   });
 }
 

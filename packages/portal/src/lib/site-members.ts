@@ -38,6 +38,7 @@ import { contentTypeOptions, type ContentTypeOption } from './content-type-optio
 import { vstore } from './version-store';
 import { readSiteMember } from './site-member-access';
 import { assertCoreManagesMembership } from './access-provider/managed';
+import { rotateSitePreviewEpoch } from './preview-signing';
 
 export const SITE_INVITE_DEFAULT_TTL_DAYS = 7;
 export const SITE_INVITE_MAX_TTL_DAYS = 30;
@@ -554,7 +555,8 @@ export async function updateSiteMember(args: { ref: SiteRef; actor: SiteMemberAc
 /**
  * Remove a site member, or let a site member leave. Access ends on the next
  * request everywhere (portal sessions, personal tokens, MCP), because every
- * request reads the membership again.
+ * request reads the membership again. The site's preview links end too: a
+ * link names no person, so those the member made cannot be told apart.
  */
 export async function removeSiteMember(args: { ref: SiteRef; actor: SiteMemberActor; via: SiteMemberVia; userId: string; now?: number }): Promise<{ removed: true; user_id: string }> {
   // Core's own people management is off while an external access provider decides access.
@@ -578,6 +580,7 @@ export async function removeSiteMember(args: { ref: SiteRef; actor: SiteMemberAc
     paths.userSiteMembership(current.id, args.ref.orgId, args.ref.siteId),
     paths.orgSiteMemberIndexEntry(args.ref.orgId, args.ref.siteId, current.id),
   ]);
+  await rotateSitePreviewEpoch(args.ref.orgId, args.ref.siteId).catch(ignoreError('site-members/removeSiteMember/rotatePreviewEpoch'));
   return { removed: true, user_id: current.id };
 }
 

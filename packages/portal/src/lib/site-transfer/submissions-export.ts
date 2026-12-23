@@ -123,15 +123,15 @@ export async function exportSubmissionsSlice(input: {
     else { index++; listCursor = ''; }
   }
   if (index >= forms.length) {
-    // Submissions that name no form (no listing shows them) are exported as they are stored.
+    // Submissions that name no form (no listing shows them) are exported as the
+    // administrator's view of them, like every other submission: without the
+    // stored network address, spam signals and required-action state.
     const loose = (await store.listDocs<{ form_id?: unknown }>(paths.submissions(input.orgId, input.siteId)))
       .filter(item => typeof item.form_id !== 'string' || !item.form_id);
     operations++;
     const views = await adminSubmissionViews(input.orgId, input.siteId, loose as Array<Record<string, unknown> & { id: string }>);
-    const looseFingerprints = fingerprintsOf(views);
-    for (const [n, items] of split(loose).entries()) {
-      const data: ExportPart = { form_id: null, fields: null, submissions: items, delete_at: deleteAt,
-        fingerprints: Object.fromEntries((items as Array<{ id: string }>).map(item => [item.id, looseFingerprints[item.id]!])) };
+    for (const [n, items] of split(views).entries()) {
+      const data: ExportPart = { form_id: null, fields: null, submissions: items, delete_at: deleteAt, fingerprints: fingerprintsOf(items) };
       await store.setDoc(siteTransferPaths.exportPart(input.orgId, input.transferId, `9999-without-form-${n}`), data as unknown as Record<string, unknown>);
       operations++;
       exported += items.length;

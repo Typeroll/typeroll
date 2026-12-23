@@ -128,6 +128,56 @@ it('refuses an unknown secret, an expired link and an unsupported type', async (
   expect((await put(link.upload_url, PICTURE, { 'Content-Type': 'image/png' })).status).toBe(410);
 });
 
+/** A body sent in chunks without a Content-Length; `pulled` counts the chunks the server asked for. */
+function chunkedBody(chunks: number, chunkBytes = 1024 * 1024) {
+  const state = { pulled: 0 };
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (state.pulled >= chunks) { controller.close(); return; }
+      state.pulled++;
+      controller.enqueue(new Uint8Array(chunkBytes));
+    },
+  }, { highWaterMark: 0 });
+  return { state, body };
+}
+
+async function putStream(uploadUrl: string, body: ReadableStream<Uint8Array>, headers: Record<string, string>) {
+  const { PUT } = await import('../../pages/upload/[token]');
+  return call(PUT, new Request(uploadUrl, { method: 'PUT', headers, body, duplex: 'half' } as RequestInit), { token: new URL(uploadUrl).pathname.split('/').pop()! });
+}
+
+it('stops reading a body without Content-Length once it passes the 25 MB limit', async () => {
+  const link = await makeLink();
+  const { state, body } = chunkedBody(200);
+  const response = await putStream(link.upload_url, body, { 'Content-Type': 'image/png' });
+  expect(response.status).toBe(413);
+  expect(await response.json()).toMatchObject({ code: 'media_too_large' });
+  // 25 chunks fit; reading ends just past the limit instead of taking all 200.
+  expect(state.pulled).toBeGreaterThan(25);
+  expect(state.pulled).toBeLessThan(40);
+  expect(puts).toHaveLength(0);
+  // The link still takes a file of an accepted size.
+  expect((await put(link.upload_url, PICTURE, { 'Content-Type': 'image/png', 'X-Filename': 'chair.png' })).status).toBe(200);
+});
+
+it('refuses a used or expired link without reading the body', async () => {
+  const used = await makeLink();
+  expect((await put(used.upload_url, PICTURE, { 'Content-Type': 'image/png', 'X-Filename': 'chair.png' })).status).toBe(200);
+  const second = chunkedBody(200);
+  const again = await putStream(used.upload_url, second.body, { 'Content-Type': 'image/png' });
+  expect(again.status).toBe(409);
+  expect(await again.json()).toMatchObject({ code: 'upload_link_used' });
+  expect(second.state.pulled).toBe(0);
+
+  const expired = await makeLink({ minutes: 1 });
+  await getStore().updateDoc(`media_upload_links/${expired.link_id}`, { expires_at: new Date(Date.now() - 1000).toISOString() });
+  const late = chunkedBody(200);
+  const refused = await putStream(expired.upload_url, late.body, { 'Content-Type': 'image/png' });
+  expect(refused.status).toBe(410);
+  expect(await refused.json()).toMatchObject({ code: 'upload_link_expired' });
+  expect(late.state.pulled).toBe(0);
+});
+
 it('reads only links of the site it was made for', async () => {
   const link = await makeLink();
   const other = await createApiKey({ orgId: 'owner', siteId: 'other', name: 'other', createdBy: 'test' });

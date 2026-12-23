@@ -83,6 +83,52 @@ again (`409`). A Site cannot be shared with its own Organization. Revoking ends
 access for the recipient and its keys immediately; the record stays listed with
 `revoked_at`.
 
+### The recipient accepts first
+
+A new share is an offer. It is `pending` and gives the recipient Organization
+no access, in the portal, through its API keys or through MCP, until an owner
+or administrator there accepts it. The recipient can also decline; that ends
+the share, and it can decline a share it accepted earlier to leave the Site.
+The sharing Organization sees where each share stands: every share in
+`GET /sites/{site}/shares` has a `state` of `pending`, `accepted`, `declined`
+or `revoked`, and **Site settings › Sharing** shows the same. Shares made
+before acceptance existed stay in effect and are listed as `accepted`.
+
+In the portal, an offered Site appears on the recipient's dashboard under
+**Sites offered to your organization**, with the sharing Organization's name
+and id, the Site's name and id and the permission, and **Accept** and
+**Decline** for owners and administrators. Check the Organization id before
+accepting: names are chosen by the sharing side.
+
+| Action                             | API route below `/api/v1`                                                  |
+| ---------------------------------- | -------------------------------------------------------------------------- |
+| List accepted and pending shares   | `GET /organization/shared-sites`                                           |
+| Accept or decline a share          | `POST /organization/shared-sites/{share_id}` with `{ "action": "accept" }` or `{ "action": "decline" }` |
+
+Both need an Organization API key of the recipient, or a personal connection
+of an owner or administrator there with `Typeroll-Organization`; a Site key is
+refused. `pending_shares` lists `id`, `site_id`, `site_name`, `owner_org_id`,
+`owner_org_name`, `permission` and `created_at`. These two routes have no MCP
+tool yet.
+
+A Site id is unique within an Organization, not across them, so your
+Organization can reach more than one Site with the same id: its own and one
+shared with it, or Sites of two Organizations that both share theirs.
+Accepting such a share works, and the answer carries `same_site_id` with the
+other owning `organizations` and how to open this one.
+
+- A Site of your own Organization is the one an id opens, unless the request
+  names another owner.
+- Without a Site of your own, an id that names Sites of several Organizations
+  answers `409` `site_owner_ambiguous` with the owning `organizations`.
+- Name the owner with the `Typeroll-Organization` header. In the portal, open
+  the Site from the dashboard: its cards name the owner where ids collide, the
+  choice is kept for that Site id in your browser, and a page that cannot tell
+  which Site is meant sends you to the dashboard to choose.
+
+Naming an owner only selects among Sites you already reach; it gives no
+access.
+
 ## Invite people to the Organization
 
 `create_organization_invite` (`POST /api/v1/organization/invites`, body

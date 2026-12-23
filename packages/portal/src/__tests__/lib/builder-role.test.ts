@@ -158,7 +158,7 @@ describe('members', () => {
     expect(await updateMemberRole(ORG, { userId: USER, role: 'owner' }, USER, 'builder')).toMatchObject({ role: 'builder' });
     await expect(updateMemberRole(ORG, { userId: 'anna', role: 'owner' }, 'anna', 'editor')).rejects.toMatchObject({ code: 'last_owner' });
     await expect(updateMemberRole(ORG, { userId: USER, role: 'builder' }, 'anna', 'editor')).rejects.toMatchObject({ status: 403 });
-    expect(await removeMember(ORG, { userId: USER, role: 'builder' }, USER)).toEqual({ removed: true, id: USER });
+    expect(await removeMember(ORG, { userId: USER, role: 'builder' }, USER)).toEqual({ removed: true, id: USER, active_api_keys: [] });
   });
 });
 

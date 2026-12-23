@@ -5,7 +5,8 @@ import AppLayout from '../../layouts/AppLayout.astro';
 import SiteDeletedNotice from '../../components/SiteDeletedNotice.astro';
 import { getSession } from '../../lib/auth';
 import { getStore } from '../../lib/datastore';
-import { hydrateSharedSites } from '../../lib/shares';
+import { hydrateSharedSites, listPendingShares } from '../../lib/shares';
+import { siteOwnerLink } from '../../lib/access';
 import { paths, isArchivedSite, isDemoSite, SITE_ROLE_LABELS, SITE_CAPABILITY_LABELS } from '@typeroll/shared';
 import { listSiteMemberships } from '../../lib/site-member-access';
 import { pageNavigation } from '../../lib/access-provider/navigation';
@@ -34,6 +35,11 @@ const [memberships, allSites, sharedWithOrganization] = await Promise.all([
   orgId ? hydrateSharedSites(orgId) : [],
 ]);
 if (!orgId && memberships.length === 0) return Astro.redirect('/onboarding');
+// Sites other organizations offered to share and nobody answered yet. They
+// grant nothing; an owner or administrator accepts or declines them here.
+const pendingShares = orgId ? await listPendingShares(orgId).catch(fallBack('app/index/listPendingShares', [])) : [];
+const answersShares = pendingShares.length > 0
+  && ['owner', 'admin'].includes(await accessDecisions().organizationRole(session.userId, orgId) ?? '');
 // Demo sites (Site.kind) have their own list behind ?view=demos, so a few
 // hundred of them never crowd out the sites people work on. Promoting a demo
 // moves it to the main list.
@@ -41,9 +47,22 @@ const view = dashboardView(Astro.url.searchParams.get('view'));
 const { sites: ordinarySites } = splitSitesByKind(allSites);
 // Sites shared in from other organizations; archived ones stay off the dashboard.
 const sharedIn = sharedWithOrganization.filter(({ site }) => !isArchivedSite(site));
-// A site id the person already reaches through their organization opens that site, so it is not listed twice.
-const reachableIds = new Set([...allSites.map(site => site.id), ...sharedIn.map(({ site }) => site.id)]);
-const invitedSites = memberships.filter(entry => !isArchivedSite(entry.site) && !reachableIds.has(entry.siteId));
+// A site the person already reaches through their organization is not listed twice.
+const reachableSites = new Set([...allSites.map(site => `${orgId}/${site.id}`), ...sharedIn.map(({ site, share }) => `${share.owner_org_id}/${site.id}`)]);
+const invitedSites = memberships.filter(entry => !isArchivedSite(entry.site) && !reachableSites.has(`${entry.ownerOrgId}/${entry.siteId}`));
+// Every site the person reaches, by id: a site id is unique within an
+// organization only, so one id can name sites of several organizations. Links
+// to such a site name its owner (lib/access.ts siteOwnerLink).
+const reachedById = new Map<string, Array<{ owner: string; name: string }>>();
+for (const entry of [
+  ...allSites.map(site => ({ id: site.id, owner: orgId, name: site.name })),
+  ...sharedWithOrganization.map(({ site, share }) => ({ id: site.id, owner: share.owner_org_id, name: site.name })),
+  ...memberships.map(membership => ({ id: membership.siteId, owner: membership.ownerOrgId, name: membership.site.name })),
+]) {
+  const known = reachedById.get(entry.id) ?? [];
+  if (!known.some(other => other.owner === entry.owner)) reachedById.set(entry.id, [...known, { owner: entry.owner, name: entry.name }]);
+}
+const siteHref = (siteId: string, owner: string) => siteOwnerLink(siteId, owner, (reachedById.get(siteId)?.length ?? 0) > 1);
 // Demo sites shared in from another organization belong in the demo list too,
 // marked as shared like the main list marks shared sites. `owner` keys each
 // entry: site ids are unique per organization only.
@@ -77,6 +96,10 @@ const addresses = new Map(await Promise.all([
   ...sharedSites.map(async ({ site, share }) => [`${share.owner_org_id}/${site.id}`, await addressLine(share.owner_org_id, site)] as const),
   ...invitedSites.map(async ({ site, ownerOrgId }) => [`${ownerOrgId}/${site.id}`, await addressLine(ownerOrgId, site)] as const),
 ]));
+// A site id that names sites of more than one organization opens none of them by itself (lib/access.ts):
+// the person chooses here. Only sites this page already lists are offered.
+const ambiguousSite = Astro.url.searchParams.get('ambiguous_site')?.slice(0, 128) ?? '';
+const ambiguousChoices = ambiguousSite ? reachedById.get(ambiguousSite) ?? [] : [];
 const createdOn = (site: Site) => (site.created_at ?? '').slice(0, 10);
 ---
 <AppLayout title="Dashboard" preloaded={{ siteMemberships: memberships, ownedSites: allSites, sharedSites: sharedWithOrganization, navigation }}>
@@ -88,6 +111,45 @@ const createdOn = (site: Site) => (site.created_at ?? '').slice(0, 10);
     {orgId && <a href="/app/sites/new" class="btn">+ New site</a>}
   </div>
   <SiteDeletedNotice />
+
+  {ambiguousChoices.length > 1 && (
+    <section class="card text-sm" role="alert" style="margin-bottom: 2rem;" data-ambiguous-site>
+      <p style="margin: 0 0 0.5rem;">More than one organization has a site with the id <code>{ambiguousSite}</code> that you can open. Choose the one you mean:</p>
+      <ul style="margin: 0; padding-left: 1.25rem;">
+        {ambiguousChoices.map(choice => (
+          <li><a href={siteOwnerLink(ambiguousSite, choice.owner, true)} data-ambiguous-choice={choice.owner}>{choice.name}</a> <span class="muted">— organization <code>{choice.owner}</code>{choice.owner === orgId ? ' (yours)' : ''}</span></li>
+        ))}
+      </ul>
+    </section>
+  )}
+
+  {pendingShares.length > 0 && view !== 'demos' && (
+    <section style="margin-bottom: 2rem;" data-pending-shares>
+      <h2 style="font-size: 1rem; margin: 0 0 0.25rem;">Sites offered to your organization</h2>
+      <p class="muted text-sm" style="margin: 0 0 0.75rem;">
+        Another organization wants to share these sites with yours. Nobody here has access until an owner or administrator accepts. Accept only what you expected.
+      </p>
+      <ul style="list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem;">
+        {pendingShares.map(share => (
+          <li class="card" style="display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; justify-content: space-between;" data-pending-share={share.id}>
+            <div style="min-width: 0; overflow-wrap: anywhere;">
+              <strong>{share.site_name}</strong>
+              <div class="muted text-sm">
+                From {share.owner_org_name} (<code>{share.owner_org_id}</code>) · site id <code>{share.site_id}</code> · <span class={`perm perm--${share.permission}`}>{share.permission}</span>
+              </div>
+            </div>
+            {answersShares ? (
+              <div style="display: flex; gap: 0.5rem;">
+                <button type="button" class="btn" data-share-answer="accept">Accept</button>
+                <button type="button" class="btn btn--secondary" data-share-answer="decline">Decline</button>
+              </div>
+            ) : <span class="muted text-sm">An owner or administrator can accept or decline.</span>}
+          </li>
+        ))}
+      </ul>
+      <p class="text-sm" role="alert" style="color: var(--color-danger); margin: 0.5rem 0 0;" data-pending-shares-error hidden></p>
+    </section>
+  )}
 
   {showTabs && (
     <nav class="dashboard-tabs" aria-label="Site lists">
@@ -125,7 +187,7 @@ const createdOn = (site: Site) => (site.created_at ?? '').slice(0, 10);
       ) : (
         <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem;">
           {demoPage.items.map(site => (
-            <a href={`/app/sites/${site.id}`} class="card" style="text-decoration: none; display: block;" data-demo-site-card data-shared={site.share ? 'true' : undefined}>
+            <a href={siteHref(site.id, site.owner)} class="card" style="text-decoration: none; display: block;" data-demo-site-card data-shared={site.share ? 'true' : undefined}>
               <h3>{site.name}</h3>
               <p class="muted text-sm" style="margin-top: 0.25rem; overflow-wrap: anywhere;" data-site-address>{addresses.get(`${site.owner}/${site.id}`)}</p>
               <div style="margin-top: 1rem; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;">
@@ -170,7 +232,7 @@ const createdOn = (site: Site) => (site.created_at ?? '').slice(0, 10);
           {sharedSites.length > 0 && <h2 style="font-size: 1rem; margin: 0 0 0.75rem;">Your sites</h2>}
           <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem;">
             {sites.map(site => (
-              <a href={`/app/sites/${site.id}`} class="card" style="text-decoration: none; display: block;">
+              <a href={siteHref(site.id, orgId)} class="card" style="text-decoration: none; display: block;">
                 <h3>{site.name}</h3>
                 <p class="muted text-sm" style="margin-top: 0.25rem; overflow-wrap: anywhere;" data-site-address>{addresses.get(`${orgId}/${site.id}`)}</p>
                 <div style="margin-top: 1rem; display: flex; gap: 0.5rem; align-items: center;">
@@ -196,7 +258,7 @@ const createdOn = (site: Site) => (site.created_at ?? '').slice(0, 10);
           <h2 style="font-size: 1rem; margin: 0 0 0.75rem;">Shared with you</h2>
           <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem;">
             {sharedSites.map(({ site, share }) => (
-              <a href={`/app/sites/${site.id}`} class="card" style="text-decoration: none; display: block;">
+              <a href={siteHref(site.id, share.owner_org_id)} class="card" style="text-decoration: none; display: block;">
                 <h3>{site.name}</h3>
                 <p class="muted text-sm" style="margin-top: 0.25rem; overflow-wrap: anywhere;" data-site-address>{addresses.get(`${share.owner_org_id}/${site.id}`)}</p>
                 <div style="margin-top: 1rem; display: flex; gap: 0.5rem; align-items: center;">
@@ -215,7 +277,7 @@ const createdOn = (site: Site) => (site.created_at ?? '').slice(0, 10);
           <h2 style="font-size: 1rem; margin: 0 0 0.75rem;">Sites you were invited to</h2>
           <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem;">
             {invitedSites.map(({ site, ownerOrgId, grant }) => (
-              <a href={`/app/sites/${site.id}`} class="card" style="text-decoration: none; display: block;" data-invited-site={site.id}>
+              <a href={siteHref(site.id, ownerOrgId)} class="card" style="text-decoration: none; display: block;" data-invited-site={site.id}>
                 <h3>{site.name}</h3>
                 <p class="muted text-sm" style="margin-top: 0.25rem; overflow-wrap: anywhere;" data-site-address>{addresses.get(`${ownerOrgId}/${site.id}`)}</p>
                 <div style="margin-top: 1rem; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;">
@@ -230,6 +292,28 @@ const createdOn = (site: Site) => (site.created_at ?? '').slice(0, 10);
       )}
     </>
   )}
+
+  <script>
+    // Accept or decline a share offered to the organization, then show the dashboard as it is now.
+    const pending = document.querySelector<HTMLElement>('[data-pending-shares]');
+    pending?.addEventListener('click', async (event) => {
+      const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-share-answer]');
+      const shareId = button?.closest<HTMLElement>('[data-pending-share]')?.dataset.pendingShare;
+      if (!button || !shareId) return;
+      const failure = pending.querySelector<HTMLElement>('[data-pending-shares-error]');
+      button.disabled = true;
+      try {
+        const response = await fetch(`/api/me/shared-sites/${encodeURIComponent(shareId)}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: button.dataset.shareAnswer }),
+        });
+        if (!response.ok) throw new Error((await response.json().catch(() => null))?.error ?? `Request failed (${response.status})`);
+        window.location.assign('/app');
+      } catch (error) {
+        if (failure) { failure.textContent = error instanceof Error ? error.message : 'Request failed'; failure.hidden = false; }
+        button.disabled = false;
+      }
+    });
+  </script>
 
   <style>
     .status {

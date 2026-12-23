@@ -256,7 +256,11 @@ The doctor checks `/api/version` and `/api/readyz` of both Workers: the
 expected release and role, and every required readiness check, which it lists
 by name and reason. Under `notices` it also says what a healthy installation
 cannot do yet, such as publish Sites before the publisher GitHub App is
-configured. You can check the same endpoints yourself:
+configured. With `CLOUDFLARE_DEPLOY_API_TOKEN` exported it also lists the
+portal's secret names and tells you when the temporary
+`TYPEROLL_STORE_TRANSFER_TOKEN` is still set (see
+[Backups and disaster recovery](#backups-and-disaster-recovery)). You can check
+the same endpoints yourself:
 
 ```bash
 curl --fail https://cms.example.org/api/version
@@ -393,13 +397,21 @@ password hashes and encrypted integration secrets. Media files stay in your
 R2 bucket, which you can copy with any S3-compatible tool.
 
 Backups and restores go through the portal's store transfer endpoint, which is
-closed unless `TYPEROLL_STORE_TRANSFER_TOKEN` is set. Add a random value of at
-least 32 characters to `.env.self-host` and apply. When you are done, remove it
-from the file and delete the secret again:
+closed unless `TYPEROLL_STORE_TRANSFER_TOKEN` is set. The token is temporary:
+while it is set, whoever holds it can read the whole store, accounts included,
+and restore into it. Add a random value of at least 32 characters to
+`.env.self-host` and apply, run the backup or restore, then remove it from the
+file and delete the secret from the portal. Removing it from the file alone
+leaves it on the Worker, because apply only sets secrets:
 
 ```bash
 npx wrangler secret delete TYPEROLL_STORE_TRANSFER_TOKEN --name typeroll-portal
 ```
+
+Plan and apply list a notice while the token is set or about to be set, the
+backup and restore commands end with the same reminder, and the doctor reports
+it under `notices` when `CLOUDFLARE_DEPLOY_API_TOKEN` is exported (it needs
+the deploy token to list the secret names of the portal Worker).
 
 ```bash
 npm run self-host:cloudflare:backup
@@ -450,8 +462,31 @@ confirmation link through `ACCOUNT_EMAIL`; until the address is confirmed the
 account sees only **Check your email** and cannot open Organizations, Sites or
 API keys. Password reset uses the same provider.
 
+Opening the confirmation link ends every earlier session of that account. The
+password chosen at sign-up is kept when the link is opened in the browser that
+signed up; opened anywhere else, the link still signs the person in, and they
+set a password with **Forgot password?**.
+
 Sessions are kept in the store and last up to 14 days. **Sign out** ends the
 session on the server at once.
+
+### Who can create an Organization
+
+By default anyone who can reach the portal can sign up and create an
+Organization of their own. Set the optional `vars` entry
+`ORGANIZATION_CREATION` to choose:
+
+| Value     | Effect                                                                                                                                         |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open`    | The default: every confirmed account can create Organizations.                                                                                 |
+| `invited` | Only the installation's first Organization can be created. After that, people join through an Organization or Site invitation and nothing else. |
+
+Use `invited` for an installation that is not meant to be public: set it before
+you deploy, then sign up and create your Organization. With `invited`, signing
+up stays possible, because an invited person needs an account to accept their
+invitation, but an account without an invitation reaches only a page that says
+the installation is by invitation: it cannot create an Organization or open any
+Site. Any other value is treated as `invited`.
 
 ### GitHub sign-in (optional)
 
@@ -1752,7 +1787,8 @@ deployed portal Worker without it fails `/api/readyz` and refuses sign-in.
 | `FORMS_TURNSTILE_SECRET_KEY` (with `FORMS_TURNSTILE_SITE_KEY`; see [Form spam protection](#form-spam-protection))           | portal, Forms | no       |
 | `EXTENSION_SIGNING_PREVIOUS_PUBLIC_JWKS`, `PAGESPEED_API_KEY`, `SCRAPER_API_KEY`                                            | portal        | no       |
 | `SITE_TRANSFER_HOOK_SIGNING_KEY` (signs site transfer hook events; see [Signed hook events](#signed-hook-events))           | portal        | no       |
-| `TYPEROLL_STORE_TRANSFER_TOKEN` (only while backing up or restoring)                                                        | portal        | no       |
+| `GOOGLE_SEARCH_CONSOLE_CREDENTIALS` (Google service account key as JSON, for Search Console imports)                        | portal        | no       |
+| `TYPEROLL_STORE_TRANSFER_TOKEN` (temporary: only while backing up or restoring; delete it afterwards)                       | portal        | no       |
 
 Optional variables go in `vars` and reach both Workers:
 

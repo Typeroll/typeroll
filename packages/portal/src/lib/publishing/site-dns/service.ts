@@ -20,7 +20,8 @@ import { accessDecisions } from '../../access-provider';
 import { rateLimit } from '../../rate-limit';
 import { cloudflareClient } from '../cloudflare-oauth';
 import { ConnectionError, getConnection } from '../connections';
-import { getOrganizationDomains, siteDomainConfigPath, siteDomainHosts, type DomainConfiguration } from '../domain-config';
+import { cloudflareAccountOrganizations } from '../cloudflare-account-claims';
+import { getOrganizationDomains, organizationDomainConfigPath, siteDomainConfigPath, siteDomainHosts, type DomainConfiguration, type OrganizationDomains } from '../domain-config';
 import { listHostingGroups, siteHostingGroup } from '../hosting-groups';
 import { ProviderError, type ProviderClient } from '../providers.mjs';
 import type { SiteDnsActor } from './access';
@@ -164,27 +165,47 @@ async function domainConfig(ref: SiteRef): Promise<DomainConfiguration | null> {
   return getStore().getDoc<DomainConfiguration>(siteDomainConfigPath(ref.orgId, ref.siteId));
 }
 
-/** Addresses of the organization itself (site address bases, the shared media host). A zone holding one is never a customer zone. */
-async function organizationHosts(orgId: string): Promise<string[]> {
-  const domains = await getOrganizationDomains(orgId);
-  const groups = await listHostingGroups(orgId).catch(fallBack('service/organizationHosts/listHostingGroups', []));
-  return [domains.sites_domain, domains.media_host, ...groups.map(group => group.sites_domain)].filter((host): host is string => Boolean(host));
+/**
+ * The organizations whose sites may have records in a zone of this Cloudflare account: the site's own, and every
+ * other organization with sites in the same account. A zone in a shared account can serve several of them.
+ */
+async function zoneOrganizations(orgId: string, accountId: string): Promise<string[]> {
+  return [...new Set([orgId, ...await cloudflareAccountOrganizations(accountId)])];
 }
 
-/** Hosts other sites of the organization use inside `zone`, with their www counterparts. */
-async function foreignHosts(ref: SiteRef, zone: string): Promise<string[]> {
+/** Addresses of an organization itself (site address bases, the shared media host). A zone holding one is never a customer zone. */
+async function organizationHosts(orgId: string, accountId: string): Promise<string[]> {
+  const domains = await getOrganizationDomains(orgId);
+  const groups = await listHostingGroups(orgId).catch(fallBack('service/organizationHosts/listHostingGroups', []));
+  const hosts: Array<string | null | undefined> = [domains.sites_domain, domains.media_host, ...groups.map(group => group.sites_domain)];
+  for (const org of await zoneOrganizations(orgId, accountId)) {
+    if (org === orgId) continue;
+    // Another organization's settings are read as stored: reading them never creates its defaults.
+    const stored = await getStore().getDoc<OrganizationDomains>(organizationDomainConfigPath(org));
+    const others = await getStore().listDocs<{ sites_domain?: string | null }>(`${paths.org(org)}/hosting_groups`);
+    hosts.push(stored && Object.hasOwn(stored, 'sites_domain') ? stored.sites_domain : stored?.default_domain,
+      stored && Object.hasOwn(stored, 'media_host') ? stored.media_host : stored?.default_domain,
+      ...others.filter(group => group.id !== 'default').map(group => group.sites_domain));
+  }
+  return hosts.filter((host): host is string => Boolean(host));
+}
+
+/** Hosts other sites use inside `zone`, with their www counterparts: sites of the organization and of every other organization in the account. */
+async function foreignHosts(ref: SiteRef, zone: string, accountId: string): Promise<string[]> {
   const store = getStore();
   const hosts = new Set<string>();
-  for (const site of await store.listDocs<Site>(paths.sites(ref.orgId))) {
-    if (site.id === ref.siteId) continue;
-    const config = await store.getDoc<DomainConfiguration>(siteDomainConfigPath(ref.orgId, site.id));
-    if (!config) continue;
-    const held = siteDomainHosts(config);
-    for (const host of [...held.exclusive, ...held.media.map(entry => entry.host)]) {
-      if (!under(host, zone)) continue;
-      hosts.add(host);
-      const pair = counterpart(host);
-      if (under(pair, zone) && pair !== zone) hosts.add(pair);
+  for (const org of await zoneOrganizations(ref.orgId, accountId)) {
+    for (const site of await store.listDocs<Site>(paths.sites(org))) {
+      if (org === ref.orgId && site.id === ref.siteId) continue;
+      const config = await store.getDoc<DomainConfiguration>(siteDomainConfigPath(org, site.id));
+      if (!config) continue;
+      const held = siteDomainHosts(config);
+      for (const host of [...held.exclusive, ...held.media.map(entry => entry.host)]) {
+        if (!under(host, zone)) continue;
+        hosts.add(host);
+        const pair = counterpart(host);
+        if (under(pair, zone) && pair !== zone) hosts.add(pair);
+      }
     }
   }
   return [...hosts].sort();
@@ -261,8 +282,8 @@ async function discover(ref: SiteRef, config: DomainConfiguration | null): Promi
   const chosen = active[0] ?? closest[0];
   if (chosen.zone.status !== 'active') return failure('dns_zone_pending', websiteHost, chosen.zone);
   if (chosen.zone.type && chosen.zone.type !== 'full') return failure('dns_partial_zone', websiteHost, chosen.zone);
-  if ((await organizationHosts(ref.orgId)).some(host => under(host, chosen.zone.name))) return failure('dns_zone_ineligible', websiteHost, chosen.zone);
-  const shared = (await foreignHosts(ref, chosen.zone.name)).length > 0;
+  if ((await organizationHosts(ref.orgId, chosen.source.accountId)).some(host => under(host, chosen.zone.name))) return failure('dns_zone_ineligible', websiteHost, chosen.zone);
+  const shared = (await foreignHosts(ref, chosen.zone.name, chosen.source.accountId)).length > 0;
   return { ok: true, source: chosen.source, zone: chosen.zone, websiteHost, shared };
 }
 
@@ -282,7 +303,7 @@ async function rulesFor(ref: SiteRef, config: DomainConfiguration, binding: Site
   return {
     zone, scope,
     scopeHost: scope === 'subtree' ? scopeHostFor(binding.website_host, zone) : null,
-    foreignHosts: await foreignHosts(ref, zone),
+    foreignHosts: await foreignHosts(ref, zone, binding.account_id),
     trafficNames: names.traffic, mediaNames: names.media, validationNames: names.validation,
     rules, level,
   };
@@ -310,7 +331,7 @@ async function openZone(ref: SiteRef, actor: SiteDnsActor): Promise<OpenZone> {
   if (!zone || zone.name !== binding.zone_name || zone.account?.id !== binding.account_id) throw new SiteDnsError(STATE_TEXT.dns_binding_stale.message, 409, 'dns_binding_stale');
   if (zone.status !== 'active') throw new SiteDnsError(STATE_TEXT.dns_zone_pending.message, 409, 'dns_zone_pending');
   if (zone.type && zone.type !== 'full') throw new SiteDnsError(STATE_TEXT.dns_partial_zone.message, 409, 'dns_partial_zone');
-  if ((await organizationHosts(ref.orgId)).some(host => under(host, zone!.name))) throw new SiteDnsError(STATE_TEXT.dns_zone_ineligible.message, 409, 'dns_zone_ineligible');
+  if ((await organizationHosts(ref.orgId, binding.account_id)).some(host => under(host, zone!.name))) throw new SiteDnsError(STATE_TEXT.dns_zone_ineligible.message, 409, 'dns_zone_ineligible');
   const orgRules = (await readOrganizationDnsRules(ref.orgId)).rules;
   const rules = await rulesFor(ref, config, binding, settings.scope, settings.rules, orgRules, actor.level);
   const zoneRef: DnsZoneRef = { id: binding.zone_id, name: binding.zone_name, plan: planOf(zone), created_on: zone.created_on ?? binding.created_on };

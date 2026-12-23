@@ -130,14 +130,39 @@ describe('preview links end with the access that minted them', () => {
     expect(await preview.verifyActivePreviewToken(link)).toBeNull();
   });
 
-  it('keeps links when a member of the recipient organization is removed or given a lower role', async () => {
+  it('ends links of every site an organization reaches when one of its members is removed, not when a role changes', async () => {
     const { preview, mint } = await setup();
-    const link = await mint();
+    const shared = await mint();
+    const unshared = await mint('other');
     const { removeMember, updateMemberRole } = await import('../../lib/members');
     await updateMemberRole('client', { userId: 'keeper', role: 'owner' }, 'person', 'editor');
-    expect(await preview.verifyActivePreviewToken(link)).not.toBeNull();
+    expect(await preview.verifyActivePreviewToken(shared)).not.toBeNull();
     await removeMember('client', { userId: 'keeper', role: 'owner' }, 'person');
-    expect(await preview.verifyActivePreviewToken(link)).not.toBeNull();
+    expect(await preview.verifyActivePreviewToken(shared)).toBeNull();
+    expect(await preview.verifyActivePreviewToken(unshared)).not.toBeNull();
+    expect(await preview.verifyActivePreviewToken(await mint())).not.toBeNull();
+  });
+
+  it('ends links of the organization\'s own sites when a member leaves', async () => {
+    const { preview, mint, store, paths } = await setup();
+    await store.setDoc(`${paths.members('owner')}/boss`, { role: 'owner', email: 'boss@owner.example' });
+    await store.setDoc(`${paths.members('owner')}/editor`, { role: 'editor', email: 'editor@owner.example' });
+    const links = [await mint(), await mint('other')];
+    const { removeMember } = await import('../../lib/members');
+    await removeMember('owner', { userId: 'editor', role: 'editor' }, 'editor');
+    for (const link of links) expect(await preview.verifyActivePreviewToken(link)).toBeNull();
+  });
+
+  it('ends links of the site when a site member is removed, keeping other sites', async () => {
+    const { preview, mint, store, paths } = await setup();
+    await store.setDoc(paths.siteMember('owner', 'site', 'guest'), { user_id: 'guest', site_id: 'site', owner_org_id: 'owner', email: 'guest@example.test', role: 'editor', capabilities: [], added_at: new Date().toISOString(), schema_version: 1 });
+    const link = await mint();
+    const other = await mint('other');
+    const { removeSiteMember } = await import('../../lib/site-members');
+    await removeSiteMember({ ref: { orgId: 'owner', siteId: 'site' }, actor: { kind: 'org_key', id: 'key' }, via: 'api', userId: 'guest' });
+    expect(await preview.verifyActivePreviewToken(link)).toBeNull();
+    expect(await preview.verifyActivePreviewToken(other)).not.toBeNull();
+    expect(await preview.verifyActivePreviewToken(await mint())).not.toBeNull();
   });
 
   it('ends links of the key\'s site when a site API key is revoked, keeping other sites', async () => {

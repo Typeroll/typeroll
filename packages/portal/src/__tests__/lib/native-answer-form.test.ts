@@ -1,7 +1,11 @@
 import { Window } from 'happy-dom';
 import { describe, expect, it } from 'vitest';
-import { FORMS_RUNTIME_JS, renderFormHtml, buildCoreBlockRegistry, type Form } from '@typeroll/shared';
+import { renderFormHtml, buildCoreBlockRegistry, type Form, formsRuntimeScript } from '@typeroll/shared';
 import { validInstallationFormTarget } from '../../lib/apps/form-endpoint';
+
+// The page's forms script as the renderer emits it: the runtime, told the submit URLs of the forms on the page.
+const formsScript = (w: { document: { querySelectorAll(selector: string): ArrayLike<unknown> } }, renderVersion?: number): string =>
+  formsRuntimeScript(renderVersion, Array.from(w.document.querySelectorAll('form'), (form) => (form as { action: string }).action));
 
 async function fixture(initial: boolean | null = null) {
   const window = new Window({ url: 'https://site.example.test/edit?page_id=company' });
@@ -15,7 +19,7 @@ async function fixture(initial: boolean | null = null) {
     if (options?.method === 'POST') { requests.push(Object.fromEntries(options.body!.entries())); return new Response(JSON.stringify({ ok: true, done: true, message: 'Awaiting review' })); }
     return new Response(JSON.stringify({ revision: 'revision-1', fields: [{ name: 'online', type: 'boolean', value: initial }, { name: 'phone', type: 'text', value: 'Imported' }] }));
   }) as any;
-  window.eval(FORMS_RUNTIME_JS); window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
+  window.eval(formsScript(window)); window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
   await new Promise(resolve => setTimeout(resolve, 5));
   return { window, requests, form: window.document.querySelector('form')! };
 }
@@ -64,7 +68,7 @@ it('waits for a user gesture before exchanging a sensitive link by POST', async 
   window.fetch = (async (url: unknown, options?: unknown) => { requests.push({ url: String(url), options }); return new Response(JSON.stringify({ session_token: 'session', fields: [] })); }) as any;
   try {
     window.document.body.innerHTML = renderFormHtml(form, { submit_url: 'https://app.example.test/edit', submit_token: null }, { registry: buildCoreBlockRegistry() });
-    window.eval(FORMS_RUNTIME_JS); window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
+    window.eval(formsScript(window)); window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
     await new Promise(resolve => setTimeout(resolve, 5));
     expect(requests).toHaveLength(0);
     expect(window.location.href).toBe('https://site.example.test/edit#section');

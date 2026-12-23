@@ -6,6 +6,8 @@
 // While an external access provider decides access, organizations are not
 // created here: the page says so and offers the ways on (access from a team's
 // administrator, an account of one's own at the provider, signing out).
+// With ORGANIZATION_CREATION=invited and a first Organization in place, the
+// page says the installation is by invitation and offers only joining.
 import { organizationAccessPolicy } from '../lib/organization-access';
 import MarketingLayout from '../layouts/MarketingLayout.astro';
 import OnboardingForm from '../components/OnboardingForm.tsx';
@@ -19,6 +21,7 @@ import { oidcSignInConfig } from '../lib/identity/portal-auth';
 import { ORGANIZATION_INVITE_PATH } from '../lib/invite';
 import { portalDestination } from '../lib/onboarding';
 import { hasSiteMemberships } from '../lib/site-member-access';
+import { organizationCreationOpen } from '../lib/organization-creation';
 
 const next = safeReturnPath(Astro.url.searchParams.get('next'));
 // Invite links created before /join/organization pointed here.
@@ -41,6 +44,7 @@ const managed = externalAccessActive();
 const destination = portalDestination(session.orgId, siteMember, next, add, managed);
 if (destination) return Astro.redirect(destination);
 const accessPolicy = organizationAccessPolicy();
+const byInvitation = !managed && !await organizationCreationOpen();
 // Without an active organization (e.g. removed from it), offer the others the person still belongs to.
 const otherOrganizations = session.orgId ? [] : (await listOrganizations(session)).map(({ id, name }) => ({ id, name }));
 
@@ -87,6 +91,23 @@ const heading = session.orgId ? 'Join an organization' : otherOrganizations.leng
       </div>
     </div>
     ) : (
+    byInvitation ? (
+    <div class="card stack" data-by-invitation>
+      <div>
+        <h1 style="font-size: 1.5rem; margin-bottom: 0.25rem;">This installation is by invitation</h1>
+        <p class="muted text-sm">
+          New organizations cannot be created here. To get access, ask a member of an organization for an invite link or code, or for an invitation to a site.
+        </p>
+      </div>
+      <p class="muted text-sm" style="overflow-wrap: anywhere;" data-signed-in-as>You are signed in as <strong>{session.email}</strong>.</p>
+      {(session.orgId || siteMember) && <a href="/app">Back to dashboard</a>}
+      <OnboardingForm client:load next={next} joinOnly />
+      {otherOrganizations.length > 0 && <OrganizationContinue client:load organizations={otherOrganizations} />}
+      <form method="POST" action="/api/auth/logout" style="border-top: 1px solid var(--color-border); padding-top: 1rem;">
+        <button type="submit" class="btn btn--ghost">Sign out</button>
+      </form>
+    </div>
+    ) : (
     <div class="card stack">
       <div>
         <h1 style="font-size: 1.5rem; margin-bottom: 0.25rem;">Welcome to Typeroll</h1>
@@ -103,6 +124,6 @@ const heading = session.orgId ? 'Join an organization' : otherOrganizations.leng
         <button type="submit" class="btn btn--ghost">Sign out</button>
       </form>
     </div>
-    )}
+    ))}
   </section>
 </MarketingLayout>

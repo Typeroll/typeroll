@@ -154,21 +154,23 @@ function pointsAtProject(record: { type?: string; content?: string }, project: s
 
 /**
  * Remove the DNS records Core made for `host`: CNAMEs to this project only.
- * Returns what was removed, or a note when the zone is not reachable.
+ * Returns what was removed, and a note for the person when the records could not be read.
  */
 async function removeTrafficRecords(orgId: string, target: SitePagesProject, host: string): Promise<{ removed: string[]; left: string[] }> {
   if (target.dns_mode !== 'automatic') {
     return { removed: [], left: [`DNS for ${host} is managed outside Typeroll. Remove its CNAME record to ${pagesDev(target.project)} at your DNS provider.`] };
   }
+  // A record nobody could read may still exist: the person is told to remove it, as with external DNS.
+  const unread = `Typeroll found no DNS zone for ${host} in the connected Cloudflare account, so it could not check its records. If ${host} still has a CNAME record to ${pagesDev(target.project)}, remove it at your DNS provider.`;
   let dns: Awaited<ReturnType<typeof hostingDns>>;
   try {
     dns = await hostingDns(orgId, target.hosting_group_id, host);
   } catch (error) {
-    if (error instanceof ConnectionError && error.code === 'domain_zone_required') return { removed: [], left: [] };
+    if (error instanceof ConnectionError && error.code === 'domain_zone_required') return { removed: [], left: [unread] };
     throw error;
   }
   const zone = await findZone(dns.provider, dns.accountId, host);
-  if (!zone) return { removed: [], left: [] };
+  if (!zone) return { removed: [], left: [unread] };
   const records: Array<{ id: string; type?: string; name?: string; content?: string }> =
     await dns.provider(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(host)}&per_page=100`);
   const removed: string[] = [];

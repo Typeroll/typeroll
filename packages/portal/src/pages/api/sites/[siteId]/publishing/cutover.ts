@@ -10,6 +10,8 @@ export const POST: APIRoute = async context => {
   const admin = requirePermission(guard.value, 'admin');
   if (!admin.ok) return admin.response;
   if (!canPublishSite(guard.value)) return privateJson(publishRequiredRefusal(DOMAIN_TRAFFIC_REFUSAL), 403);
-  try { return privateJson(await approveDomainCutover(guard.value.owner_org_id, guard.value.site.id, await connectionBody(context.request) as Record<string, unknown>)); }
+  try { return privateJson(await approveDomainCutover(guard.value.owner_org_id, guard.value.site.id, await connectionBody(context.request) as Record<string, unknown>,
+    // A share may switch new names; a name that is in use elsewhere needs the owning organization (approveDomainCutover).
+    { owner: guard.value.is_owner })); }
   catch (error) { return connectionFailure(error); }
 };

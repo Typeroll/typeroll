@@ -113,3 +113,48 @@ describe('reserved preview host', () => {
     } finally { vi.unstubAllEnvs(); }
   });
 });
+
+describe('HTTPS-only installations', () => {
+  const visit = async (address: string, headers: Record<string, string> = {}) => {
+    const url = new URL(address);
+    const context = { url, request: new Request(url, { headers }), cookies: { get: () => undefined }, locals: {}, redirect: () => new Response(null, { status: 302 }) };
+    return await onRequest(context as never, (async () => html()) as never) as Response;
+  };
+
+  it('sends a plain HTTP request to the same address over HTTPS', async () => {
+    vi.stubEnv('PORTAL_PUBLIC_URL', 'https://cms.example.test');
+    const response = await visit('http://cms.example.test/login?next=%2Fapp');
+    expect(response.status).toBe(308);
+    expect(response.headers.get('location')).toBe('https://cms.example.test/login?next=%2Fapp');
+  });
+
+  it('asks the browser to stay on HTTPS and to send only the origin to other sites', async () => {
+    vi.stubEnv('PORTAL_PUBLIC_URL', 'https://cms.example.test');
+    const response = await visit('https://cms.example.test/login');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('strict-transport-security')).toBe('max-age=31536000');
+    expect(response.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
+  });
+
+  it('trusts the scheme a TLS-terminating proxy reports', async () => {
+    vi.stubEnv('PORTAL_PUBLIC_URL', 'https://cms.example.test');
+    expect((await visit('http://cms.example.test/login', { 'x-forwarded-proto': 'https' })).status).toBe(200);
+  });
+
+  it('leaves an installation with a plain HTTP address alone', async () => {
+    vi.stubEnv('PORTAL_PUBLIC_URL', 'http://localhost:4321');
+    const response = await visit('http://localhost:4321/login');
+    expect(response.status).toBe(200);
+    expect(response.headers.has('strict-transport-security')).toBe(false);
+  });
+});
+
+describe('HTTPS-only installations and requests from the machine itself', () => {
+  it('answers a loopback request, such as a container health check, without redirecting', async () => {
+    vi.stubEnv('PORTAL_PUBLIC_URL', 'https://cms.example.test');
+    const url = new URL('http://127.0.0.1:8080/api/healthz');
+    const context = { url, request: new Request(url), cookies: { get: () => undefined }, locals: {}, redirect: () => new Response(null, { status: 302 }) };
+    const response = await onRequest(context as never, (async () => new Response('ok')) as never) as Response;
+    expect(response.status).toBe(200);
+  });
+});

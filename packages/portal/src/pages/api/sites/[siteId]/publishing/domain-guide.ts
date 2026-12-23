@@ -17,7 +17,7 @@ export const POST: APIRoute = async context => {
   try {
     const body = await connectionBody(context.request) as Record<string, unknown>;
     if (DOMAIN_TRAFFIC_ACTIONS.has(String(body.action)) && !canPublishSite(guard.value)) return privateJson(publishRequiredRefusal(DOMAIN_TRAFFIC_REFUSAL), 403);
-    return privateJson(await domainGuideAction(guard.value.owner_org_id, guard.value.site.id, body));
+    return privateJson(await domainGuideAction(guard.value.owner_org_id, guard.value.site.id, body, { owner: guard.value.is_owner }));
   }
   catch (error) { return connectionFailure(error); }
 };

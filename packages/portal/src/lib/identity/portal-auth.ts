@@ -26,6 +26,7 @@
 //   ACCOUNT_EMAIL                provider for confirmation and reset mail
 //   LEGACY_FIREBASE_SCRYPT       only while imported Firebase hashes remain
 
+import crypto from 'node:crypto';
 import { fallBack, logFailure, logSkipped } from '../runtime/error-log';
 import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
@@ -50,6 +51,12 @@ export { PORTAL_AUTH_BASE_PATH, PORTAL_AUTH_PREFIX, PORTAL_COOKIE_PREFIX };
 const SESSION_LIFETIME_S = 14 * 24 * 60 * 60;
 const MIN_SECRET_LENGTH = 32;
 const EXISTING_SIGNUP_NOTICE_WINDOW_MS = 60 * 60 * 1000;
+/** The cookie that remembers which browser signed up (signUpBrowserProof), and how long it does. */
+const SIGN_UP_BROWSER_COOKIE = 'signup_browser';
+const SIGN_UP_BROWSER_LIFETIME_S = 7 * 24 * 60 * 60;
+/** One proof is a base64url SHA-256 HMAC; a browser keeps its latest few sign-ups. */
+const SIGN_UP_BROWSER_PROOF = /^[A-Za-z0-9_-]{43}$/;
+const SIGN_UP_BROWSER_PROOFS = 5;
 /** Every request waits for provider discovery when the instance starts; see externalOidc. */
 const OIDC_DISCOVERY_TIMEOUT_MS = 5_000;
 const OIDC_PROVIDER_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -237,6 +244,8 @@ export function portalAuthOptions(config: PortalAuthConfig) {
       // signs in through the confirmation link (autoSignInAfterVerification).
       // Password sign-in of an unconfirmed account still works and reaches
       // only "Check your email" (lib/auth.ts), so earlier accounts keep access.
+      // Confirming the address ends those sessions, and keeps the password
+      // only in the browser that signed up (endAccessFromBeforeConfirmation).
       autoSignIn: false,
       requireEmailVerification: false,
       onExistingUserSignUp: async ({ user }) => {
@@ -348,6 +357,14 @@ export function portalAuthOptions(config: PortalAuthConfig) {
           // as null too, so a new account's answer has the same keys.
           before: async (user) => ({ data: { ...user, image: user.image ?? null } }),
         },
+        update: {
+          // The confirmation link is about to mark the address confirmed.
+          before: async (data, ctx) => {
+            if (ctx?.path === '/verify-email' && data.emailVerified === true && data.email === undefined) {
+              await endAccessFromBeforeConfirmation(ctx, store, config.secret);
+            }
+          },
+        },
         // An external access provider lets go of the person before their account is deleted.
         delete: { before: async (user) => { await forgetProviderPerson(config.oidc?.providerId, { id: user.id }); } },
       },
@@ -446,10 +463,14 @@ export function portalAuthOptions(config: PortalAuthConfig) {
         // knew the old password. Other browser sessions follow
         // revokeOtherSessions. The new session belongs to the person.
         if (ctx.path === '/change-password') {
-          const userId = changedPasswordUserId(ctx.context.returned);
+          const userId = answeredUserId(ctx.context.returned);
           if (!userId) return;
           await returnPasswordAttempt(store(), userId);
           await revokeDelegatedCredentials(store, userId);
+          return;
+        }
+        if (ctx.path === '/sign-up/email') {
+          await rememberSignUpBrowser(ctx, ctx.context.returned, config.secret);
           return;
         }
         if (ctx.path !== '/sign-in/email') return;
@@ -739,6 +760,64 @@ export async function claimUnconfirmedAccount(adapter: AccountAdapter, store: ()
   return accounts.length > 0;
 }
 
+type HookContext = Parameters<typeof getSessionFromCtx>[0];
+
+/**
+ * What the browser that signed up holds for the account and password its sign-up created. Only the
+ * instance can compute it, and it changes with the account and with the password.
+ */
+function signUpBrowserProof(secret: string, userId: string, passwordHash: string): string {
+  return crypto.createHmac('sha256', secret).update(`sign-up-browser\n${userId}\n${passwordHash}`).digest('base64url');
+}
+
+/** The proofs a browser holds, newest last; anything else in the cookie is dropped. */
+function signUpBrowserProofs(value: string | null | undefined): string[] {
+  return (value ?? '').split('.').filter(entry => SIGN_UP_BROWSER_PROOF.test(entry)).slice(-SIGN_UP_BROWSER_PROOFS);
+}
+
+/**
+ * A successful sign-up adds one entry to the browser's cookie: the proof for the account it created, or a
+ * random value of the same form when the address already had an account, so the two answers stay alike.
+ * Earlier entries stay, so signing up again for the same address does not lose the first sign-up's proof.
+ */
+async function rememberSignUpBrowser(ctx: HookContext, returned: unknown, secret: string): Promise<void> {
+  const userId = answeredUserId(returned);
+  if (!userId) return;
+  const accounts = await ctx.context.internalAdapter.findAccounts(userId);
+  const password = accounts.find(account => account.providerId === 'credential')?.password;
+  const entry = password ? signUpBrowserProof(secret, userId, password) : crypto.randomBytes(32).toString('base64url');
+  const cookie = ctx.context.createAuthCookie(SIGN_UP_BROWSER_COOKIE, { maxAge: SIGN_UP_BROWSER_LIFETIME_S });
+  const entries = [...signUpBrowserProofs(ctx.getCookie(cookie.name)), entry].slice(-SIGN_UP_BROWSER_PROOFS);
+  ctx.setCookie(cookie.name, entries.join('.'), cookie.attributes);
+}
+
+/**
+ * A confirmation link is about to confirm an address. Until now nobody had proved control of it, so the
+ * ways into the account may be someone else's: every session and delegated credential ends, a provider
+ * login goes, and the password stays only when the link opens in the browser whose sign-up set it
+ * (signUpBrowserProof). Anywhere else the password is removed, and the person, signed in by the link,
+ * sets one through a password reset. Better Auth creates the link's own session after this. A failure
+ * refuses the confirmation.
+ */
+async function endAccessFromBeforeConfirmation(ctx: HookContext, store: () => ReadWriteStore, secret: string): Promise<void> {
+  const adapter = ctx.context.internalAdapter;
+  // Better Auth has verified the link's signature and expiry before it updates the user.
+  let email: unknown;
+  try { email = decodeJwt(String((ctx.query as { token?: unknown } | undefined)?.token)).email; } catch { email = undefined; }
+  const found = typeof email === 'string' ? await adapter.findUserByEmail(email) : null;
+  if (!found) throw new APIError('BAD_REQUEST', { code: 'INVALID_TOKEN', message: 'This link cannot be used.' });
+  const userId = found.user.id;
+  const cookie = ctx.context.createAuthCookie(SIGN_UP_BROWSER_COOKIE);
+  const presented = signUpBrowserProofs(ctx.getCookie(cookie.name));
+  for (const account of await adapter.findAccounts(userId)) {
+    const expected = account.providerId === 'credential' && account.password ? Buffer.from(signUpBrowserProof(secret, userId, account.password)) : null;
+    const sameBrowser = !!expected && presented.some(entry => crypto.timingSafeEqual(Buffer.from(entry), expected));
+    if (!sameBrowser) await adapter.deleteAccount(account.id);
+  }
+  await adapter.deleteUserSessions(userId);
+  await revokeDelegatedCredentials(store, userId);
+}
+
 /**
  * Whether the person an address leads to already signs in with another account at the same provider. Addresses
  * are reused: a company gives a former employee's address to someone new. The provider then rightly calls it
@@ -794,8 +873,8 @@ async function mayNotifyExistingSignUp(store: () => ReadWriteStore, email: strin
   }
 }
 
-/** The account whose password changed: only a successful change answers with its user. */
-function changedPasswordUserId(returned: unknown): string | undefined {
+/** The user a successful password change or sign-up answers with; a refusal has none. */
+function answeredUserId(returned: unknown): string | undefined {
   if (!returned || typeof returned !== 'object' || returned instanceof Error) return undefined;
   const id = (returned as { user?: { id?: unknown } }).user?.id;
   return typeof id === 'string' && id ? id : undefined;

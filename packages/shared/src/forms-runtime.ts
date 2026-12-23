@@ -29,6 +29,14 @@
 //     still accepted server-side but under a much stricter rate limit —
 //     no-JS visitors keep working, bulk bots pay either CPU or throttle.
 //   - The runtime only ever posts to the form's baked action URL.
+//
+// Which forms it runs: the renderer lists the submit URLs of the forms it
+// rendered itself in window.__trFormActions, set by the same script that
+// carries the runtime (formsRuntimeScript below, appended after the page body
+// is sanitized). A form whose action is not on that list is left alone and
+// stays a plain HTML form, so the JSON replies the runtime acts on (step
+// markup, redirects, the Turnstile frame) come only from endpoints the
+// renderer chose. A page without the list enhances no form.
 
 export const FORMS_RUNTIME_VERSION = 4;
 
@@ -208,6 +216,19 @@ function previewErrors(step,fd){var errs=[];((step&&step.fields)||[]).forEach(fu
   }
   if(code)errs.push({field:f.name,code:code,message:(f.messages&&f.messages[code])||code});
 });return errs}
+// A form's own completion text (data-msg-done, the form's success message)
+// may hold basic formatting. It is rebuilt from the elements below, links only
+// with an http(s), mailto or tel address; any other element leaves its text.
+var RICH={A:1,B:1,BR:1,EM:1,I:1,LI:1,OL:1,P:1,SMALL:1,SPAN:1,STRONG:1,U:1,UL:1},RICH_SKIP={SCRIPT:1,STYLE:1,TEMPLATE:1,IFRAME:1,OBJECT:1,EMBED:1,NOSCRIPT:1,TEXTAREA:1,TITLE:1,SELECT:1,SVG:1,MATH:1};
+function richInto(target,source){Array.prototype.forEach.call(source.childNodes,function(n){
+  if(n.nodeType===3){target.appendChild(document.createTextNode(n.nodeValue));return}
+  if(n.nodeType!==1)return;var tag=String(n.tagName).toUpperCase();if(RICH_SKIP[tag]===1)return;
+  var el=target;
+  if(RICH[tag]===1){el=document.createElement(tag);
+    if(tag==="A"){var href=n.getAttribute("href");try{if(href&&/^(https?|mailto|tel):$/.test(new URL(href,document.baseURI).protocol)){el.setAttribute("href",href);if(n.getAttribute("target")==="_blank"){el.setAttribute("target","_blank");el.setAttribute("rel","noopener noreferrer")}}}catch(e){}}
+    target.appendChild(el)}
+  richInto(el,n)})}
+function richText(target,html){var doc=null;try{doc=new DOMParser().parseFromString(String(html),"text/html")}catch(e){}if(doc&&doc.body)richInto(target,doc.body);else target.textContent=String(html)}
 function revealDone(region){var done=$(".form-done",region)||region;if(!done.hasAttribute("tabindex"))done.setAttribute("tabindex","-1");if(done.focus)done.focus({preventScroll:true});if(done.scrollIntoView)done.scrollIntoView({block:"center",behavior:"auto"})}
 function previewDone(form){
   var region=wrapOf(form)||form;
@@ -373,7 +394,7 @@ function init(form){
         // Give a provider call made just now a moment to leave before navigating.
         if(/^(https?:\/\/|\/(?![\/\\]))/i.test(redirect)){if(fired)await new Promise(function(r){setTimeout(r,600)});location.assign(redirect);return}
         var region=form.closest("[data-tr-form]")||form;
-        if(out.message){region.replaceChildren();var message=document.createElement("div");message.className="form-done";message.setAttribute("role","status");message.textContent=out.message;region.append(message)}else if(out.html){region.innerHTML=out.html}else{region.innerHTML='<div class="form-done" role="status">'+msg(form,"done","Thanks!")+"</div>"}
+        if(out.message){region.replaceChildren();var message=document.createElement("div");message.className="form-done";message.setAttribute("role","status");message.textContent=out.message;region.append(message)}else if(out.html){region.innerHTML=out.html}else{var doneText=msg(form,"done","Thanks!"),doneEl=document.createElement("div");doneEl.className="form-done";doneEl.setAttribute("role","status");richText(doneEl,doneText);region.replaceChildren(doneEl)}
         revealDone(region);
         return;
       }
@@ -383,7 +404,12 @@ function init(form){
     finally{if(btn)btn.disabled=false;if(ts&&firstStep)ts.reset()}
   });
 }
-function boot(){$all("form[data-tr-form-el]").forEach(init)}
+// The forms of this page: see "Which forms it runs" in forms-runtime.ts.
+var ACTIONS=[];
+function actionKey(url){var u=new URL(url,document.baseURI);return u.origin+u.pathname}
+(function(){var list=window.__trFormActions;if(!Array.isArray(list))return;list.forEach(function(a){if(typeof a!=="string")return;try{ACTIONS.push(actionKey(a))}catch(e){}})})();
+function ownForm(form){try{var a=form.action;return typeof a==="string"&&ACTIONS.indexOf(actionKey(a))!==-1}catch(e){return false}}
+function boot(){$all("form[data-tr-form-el]").filter(ownForm).forEach(init)}
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",boot);else boot();
 })();`;
 
@@ -468,4 +494,39 @@ export const FORMS_RUNTIME_JS_V35 = patch(FORMS_RUNTIME_JS, [
  */
 export function formsRuntimeJs(renderVersion: number | undefined): string {
   return typeof renderVersion === 'number' && renderVersion >= 35 ? FORMS_RUNTIME_JS_V35 : FORMS_RUNTIME_JS;
+}
+
+/**
+ * The submit URL of a form shell exactly as renderFormHtml returned it, or
+ * null when the markup is not one. Only the shell's own <form> tag is read:
+ * the form's stylesheet, which precedes it, is skipped as a whole, so no text
+ * a form carries can stand in for the tag.
+ */
+export function renderedFormAction(shellHtml: string): string | null {
+  const wrapper = /^<div data-tr-form="[^"<>]*"[^<>]*>\s*/.exec(shellHtml);
+  if (!wrapper) return null;
+  let rest = shellHtml.slice(wrapper[0].length);
+  while (/^<style\b[^<>]*>/.test(rest)) {
+    // renderFormHtml leaves no "</style" inside a stylesheet, so the first one ends it.
+    const end = rest.toLowerCase().indexOf('</style>');
+    if (end < 0) return null;
+    rest = rest.slice(end + '</style>'.length).replace(/^\s+/, '');
+  }
+  const form = /^<form data-tr-form-el(?=[\s>])[^<>]*?\saction="([^"<>]*)"/.exec(rest);
+  if (!form) return null;
+  const entities: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" };
+  return form[1]!.replace(/&(amp|lt|gt|quot|#39);/g, (_m, name: string) => entities[name]!);
+}
+
+/**
+ * The content of the page's forms <script>: the submit URLs of the forms the
+ * renderer rendered on this page (window.__trFormActions), then the runtime
+ * for the render version. The runtime enhances only forms that post to one of
+ * these URLs (compared by origin and path), so pass the action of every form
+ * shell the page got from renderFormHtml, and nothing taken from page content.
+ * Emit it after the page body has been sanitized.
+ */
+export function formsRuntimeScript(renderVersion: number | undefined, formActions: Iterable<string>): string {
+  const list = JSON.stringify([...new Set(formActions)]).replace(/[<>&\u2028\u2029]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  return `window.__trFormActions=${list};\n${formsRuntimeJs(renderVersion)}`;
 }

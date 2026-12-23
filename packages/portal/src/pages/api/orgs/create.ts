@@ -9,6 +9,7 @@ import { RESERVED_ORGANIZATION_IDS, slugifyOrgName, resolveUniqueSlug } from '..
 import { paths } from '@typeroll/shared';
 import type { Organization, Member } from '@typeroll/shared';
 import { rememberOrganization, selectOrganization } from '../../../lib/organization-session';
+import { ORGANIZATION_CREATION_BY_INVITATION, ORGANIZATION_CREATION_REFUSAL, organizationCreationOpen } from '../../../lib/organization-creation';
 
 export const POST: APIRoute = async ({ request, cookies }) => {
   // requireSession accepts pending sessions (orgId may be undefined).
@@ -34,6 +35,9 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   const nonce = request.headers.get('Idempotency-Key') ?? name;
   if (!nonce || nonce.length > 128 || /[\x00-\x1f]/.test(nonce)) return json({ error: 'Invalid Idempotency-Key' }, 400);
   const receiptPath = `organization_creation_requests/${createHash('sha256').update(JSON.stringify([userId, nonce])).digest('hex')}`;
+  // ORGANIZATION_CREATION=invited: only the installation's first Organization (lib/organization-creation.ts).
+  // A request that was already claimed is the retry of an interrupted creation and is finished below.
+  if (!await organizationCreationOpen() && !await store.getDoc(receiptPath)) return json({ error: ORGANIZATION_CREATION_REFUSAL, code: ORGANIZATION_CREATION_BY_INVITATION }, 403);
   // The receipt lives in the global object and the organization in its own,
   // so they cannot share one conditional commit. Claim the request globally
   // first; a claim without `org_id` is an interrupted creation that a retry

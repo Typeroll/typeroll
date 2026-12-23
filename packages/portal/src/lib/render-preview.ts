@@ -380,7 +380,18 @@ async function renderPreviewDocument(
     ...(header?.content_mode === 'blocks' ? header.blocks ?? [] : []),
     ...(footer?.content_mode === 'blocks' ? footer.blocks ?? [] : []),
   ];
-  const formSource = await previewFormSource(orgId, siteId, blockRegistry, settings, assetBlocks);
+  const previewForms = await previewFormSource(orgId, siteId, blockRegistry, settings, assetBlocks);
+  // The submit URLs of the forms rendered here. The forms runtime runs only
+  // these, and ships only when there is one: a form in authored HTML is not
+  // one of them.
+  const { renderedFormAction } = await import('@typeroll/shared');
+  const formActions = new Set<string>();
+  const formSource: typeof previewForms = (formId, block) => {
+    const shell = previewForms(formId, block);
+    const action = shell === undefined ? null : renderedFormAction(shell);
+    if (action !== null) formActions.add(action);
+    return shell;
+  };
 
   // Authored HTML: {{site.current_year}}, and from render version 15 {{site.name}} and {{site.fields.*}}, as the build does.
   const authored = (html: string) => resolveAuthoredVariables(html, { year: renderCtx.site?.current_year, renderVersion, siteName: renderCtx.site?.name, fields: renderCtx.site?.fields as Record<string, unknown> | undefined });
@@ -485,9 +496,10 @@ async function renderPreviewDocument(
 
   bodyHtml = prepareHeadingOutline(normalizePageH1s(bodyHtml)).html;
   if (bodyHtml.includes('data-tr-form')) {
-    const { formsRuntimeJs, formShellCss } = await import('@typeroll/shared');
+    const { formsRuntimeScript, formShellCss } = await import('@typeroll/shared');
     const formsVersion = resolveRenderVersion(settings.render_version);
-    bodyHtml += `<style>${platformLayer('blocks', formShellCss(formsVersion), formsVersion)}</style><script>${formsRuntimeJs(formsVersion)}</script>`;
+    bodyHtml += `<style>${platformLayer('blocks', formShellCss(formsVersion), formsVersion)}</style>`;
+    if (formActions.size) bodyHtml += `<script>${formsRuntimeScript(formsVersion, formActions)}</script>`;
   }
   const headerHtml = rewriteIf(renderPartial(header));
   // The cookie banner's "Cookie settings" link ends the footer as on the published site (Footer.astro).

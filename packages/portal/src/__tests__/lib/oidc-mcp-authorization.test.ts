@@ -119,8 +119,10 @@ describe('MCP authorization after provider sign-in', () => {
     // The account was created with a password before the deployment turned passwords off.
     vi.stubEnv('AUTH_PASSWORD_SIGNIN', '');
     _resetPortalAuthForTests();
-    await new Browser(getPortalAuth()!.handler).post('/api/auth/sign-up/email', { email: 'linked@example.test', password: PASSWORD, name: 'Linked' });
-    await new Browser(getPortalAuth()!.handler).request(mail.at(-1)!.text.match(/https?:\/\/\S+/)![0]!.replace(ORIGIN, ''));
+    // The link opens in the browser that signed up, which keeps the password.
+    const signedUp = new Browser(getPortalAuth()!.handler);
+    await signedUp.post('/api/auth/sign-up/email', { email: 'linked@example.test', password: PASSWORD, name: 'Linked' });
+    await signedUp.request(mail.at(-1)!.text.match(/https?:\/\/\S+/)![0]!.replace(ORIGIN, ''));
     const browser = await providerSignIn('linked@example.test');
     const session = (await getSession(requestCookies(browser.cookies)))!;
     const older = { ...session, signedInAtMs: Date.now() - 60 * 60 * 1000 };

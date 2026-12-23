@@ -10,7 +10,7 @@
  * endpoint with a real form token.
  */
 import { test, expect } from '@playwright/test';
-import { buildCoreBlockRegistry, FORM_SHELL_CSS, FORMS_RUNTIME_JS, renderFormHtml, type Form } from '@typeroll/shared';
+import { buildCoreBlockRegistry, FORM_SHELL_CSS, formsRuntimeScript, renderFormHtml, type Form } from '@typeroll/shared';
 
 import { DEFAULT_SITE, e2eStore } from './helpers/store';
 
@@ -48,7 +48,7 @@ test('a required field in step 2 does not block step 1 and is enforced in step 2
       form,
       { submit_url: `${origin}/api/forms/submit`, submit_token: token },
       { registry: buildCoreBlockRegistry(), pow_bits: POW_BITS, lang: 'en' },
-    )}<style>${FORM_SHELL_CSS}</style><script>${FORMS_RUNTIME_JS}</script></main></body></html>`;
+    )}<style>${FORM_SHELL_CSS}</style><script>${formsRuntimeScript(undefined, [`${origin}/api/forms/submit`])}</script></main></body></html>`;
     await page.route(`${origin}/__e2e/forms/${formId}`, (route) => route.fulfill({ contentType: 'text/html', body: html }));
     // Rate limits are per client IP; give this run its own.
     await page.setExtraHTTPHeaders({ 'x-forwarded-for': `10.250.${browserName.length}.${Date.now() % 250}` });
@@ -126,7 +126,7 @@ test('render version 5: Continue, Back with kept answers and one submission', as
       form,
       { submit_url: `${origin}/api/forms/submit`, submit_token: token },
       { registry: buildCoreBlockRegistry(), pow_bits: POW_BITS, lang: 'en', renderVersion: 5 },
-    )}<style>${FORM_SHELL_CSS}</style><script>${FORMS_RUNTIME_JS}</script></main></body></html>`;
+    )}<style>${FORM_SHELL_CSS}</style><script>${formsRuntimeScript(undefined, [`${origin}/api/forms/submit`])}</script></main></body></html>`;
     await page.route(`${origin}/__e2e/forms/${formId}`, (route) => route.fulfill({ contentType: 'text/html', body: html }));
     await page.setExtraHTTPHeaders({ 'x-forwarded-for': `10.251.${browserName.length}.${Date.now() % 250}` });
     let posts = 0;

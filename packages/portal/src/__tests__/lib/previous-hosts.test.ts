@@ -149,7 +149,7 @@ it('prepares the 301 of an address the old project still holds, with ownership c
   const [prepared] = await preparePreviousHosts('org', 'group-b', [old], target, current, 'new-account', 'newproj', [{ pages: oldPages, account: 'old-account', project: 'oldproj' }]);
   expect(oldPages).toHaveBeenCalledWith(`/accounts/old-account/pages/projects/oldproj/domains/${old}`, { missing: true });
   expect(prepared.redirect).toMatchObject({ hostname: old, rule: { status_code: 301 } });
-  expect(mocks.ownership).toHaveBeenLastCalledWith('org', 'account', expect.any(Array), { project: 'oldproj' });
+  expect(mocks.ownership).toHaveBeenLastCalledWith('org', expect.any(Array), { project: 'oldproj' });
   // An old project that cannot be read holds nothing; the address keeps its noindex.
   const [unreadable] = await preparePreviousHosts('org', 'group-b', [old], target, current, 'new-account', 'newproj', [{ pages: vi.fn().mockRejectedValue(new ProviderError('Cloudflare', 403, [10000])), account: 'old-account', project: 'oldproj' }]);
   expect(unreadable.redirect).toBeNull();

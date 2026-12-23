@@ -5,8 +5,12 @@ import { Window } from 'happy-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildCoreBlockRegistry } from '../index.js';
 import { renderFormHtml } from '../render-form.js';
-import { FORMS_RUNTIME_JS, FORMS_RUNTIME_JS_V35, formsRuntimeJs } from '../forms-runtime.js';
+import { FORMS_RUNTIME_JS, FORMS_RUNTIME_JS_V35, formsRuntimeJs, formsRuntimeScript } from '../forms-runtime.js';
 import type { Form } from '../types.js';
+
+// The page's forms script as the renderer emits it: the runtime, told the submit URLs of the forms on the page.
+const formsScript = (w: { document: { querySelectorAll(selector: string): ArrayLike<unknown> } }, renderVersion?: number): string =>
+  formsRuntimeScript(renderVersion, Array.from(w.document.querySelectorAll('form'), (form) => (form as { action: string }).action));
 
 const registry = buildCoreBlockRegistry();
 const form: Form = {
@@ -67,7 +71,7 @@ function page(replies: { ticket: Reply[]; submit: Reply[] }) {
     const out = typeof next === 'function' ? next(body) : next;
     return new Response(JSON.stringify(out), { status: out.ok === false ? 409 : 200 });
   }) as never;
-  window.eval(FORMS_RUNTIME_JS_V35);
+  window.eval(formsScript(window, 35));
   window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
   const el = window.document.querySelector('form')!;
   (window.document.querySelector('[name=name]') as unknown as { value: string }).value = 'Ada';
@@ -146,7 +150,7 @@ describe('render version 35 runtime', () => {
     };
     window.document.body.innerHTML = renderFormHtml(form, embed, { registry, renderVersion: 35 });
     window.fetch = (async () => new Response(JSON.stringify(ticket(1, { site_key: '0x4AAAAAAAownkey' })))) as never;
-    window.eval(FORMS_RUNTIME_JS_V35);
+    window.eval(formsScript(window, 35));
     window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
     window.document.querySelector('form')!.dispatchEvent(new window.Event('focusin'));
     await tick(50);

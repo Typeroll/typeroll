@@ -47,7 +47,7 @@ describe('migration script audit', () => {
   });
 
   it('requires the cookie banner for analytics and advertising integrations', () => {
-    const apps = { apps: { integrations: { enabled: true, config: { google_analytics__measurement_id: 'G-7CSQN7HMGM', google_places__browser_key: 'AIzaSyA5VIsDo6EJD1_nM626lZKWkjeAxnKj2Oc' } } } };
+    const apps = { apps: { integrations: { enabled: true, config: { google_analytics__measurement_id: 'G-TEST000000', google_places__browser_key: 'AIza' + 'b'.repeat(35) } } } };
     expect(audit({ apps })).toEqual([{ id: 'tracking_without_consent_banner', location: 'apps.integrations', match: 'Google Analytics 4' }]);
     expect(audit({ apps, settings: { cookie_consent: { enabled: true } } as never })).toEqual([]);
     expect(audit({ apps: { apps: { integrations: { ...apps.apps.integrations, enabled: false } } } })).toEqual([]);

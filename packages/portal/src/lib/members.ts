@@ -9,6 +9,10 @@
 //   - Only an owner makes someone an owner, or changes or removes an owner.
 //   - The last owner can be neither demoted nor removed (not even by
 //     themselves): an organization always keeps someone who can manage it.
+//   - Removing a member ends the preview links of every site the
+//     organization reaches. API keys the member created keep working, because
+//     integrations may depend on them: removal, and a role change that takes
+//     away managing them, answer with those keys so a manager can revoke them.
 //
 // A change to an owner is guarded on another owner's document staying as it
 // was read, in the same write, so two owners demoting each other at the same
@@ -17,12 +21,14 @@
 import { ignoreError } from './runtime/error-log';
 import {
   ORGANIZATION_ROLES, isOrganizationRole, paths, roleCanManageOrganization,
-  type Member, type MemberRole,
+  type Member, type MemberRole, type Site,
 } from '@typeroll/shared';
 import { getStore, type ConditionalEffect } from './datastore';
 import { assertCoreManagesMembership } from './access-provider/managed';
 import { accessDecisions } from './access-provider';
 import { endSiteMembershipsIn, SiteMemberError } from './site-members';
+import { listApiKeys } from './api-keys';
+import { rotateOrganizationPreviewEpochs } from './preview-signing';
 
 export class MemberError extends Error {
   constructor(message: string, readonly status: number, readonly code: string) { super(message); }
@@ -41,6 +47,13 @@ export interface MemberSummary {
   display_name: string | null;
   role: MemberRole;
   joined_at: string | null;
+}
+
+/** An active API key: `site_id` is null for an organization key. Never the key itself. */
+export interface MemberApiKey {
+  id: string;
+  name: string;
+  site_id: string | null;
 }
 
 const MEMBER_ID = /^[A-Za-z0-9._:@-]{1,128}$/;
@@ -93,8 +106,27 @@ async function anotherOwner(orgId: string, memberId: string, refusal: string): P
   return { path: memberPath(orgId, other.id), data: {}, expected: other as unknown as Record<string, unknown>, guardOnly: true };
 }
 
-/** Change a member's role. */
-export async function updateMemberRole(orgId: string, actor: MemberActor, memberId: string, role: unknown): Promise<MemberSummary> {
+/**
+ * The active organization and site API keys of the organization that this member created. A key records
+ * its creator's email address (older ones may hold the user id).
+ */
+async function activeApiKeysCreatedBy(orgId: string, member: Member & { id: string }): Promise<MemberApiKey[]> {
+  const creators = new Set([member.id, member.email].filter(Boolean).map(value => String(value).toLowerCase()));
+  const sites = await getStore().listDocs<Site>(paths.sites(orgId));
+  const created: MemberApiKey[] = [];
+  for (const siteId of [null, ...sites.map(site => site.id).sort()]) {
+    for (const key of await listApiKeys(orgId, siteId)) {
+      if (!key.revoked_at && creators.has(String(key.created_by ?? '').toLowerCase())) created.push({ id: key.id, name: key.name, site_id: siteId });
+    }
+  }
+  return created;
+}
+
+/**
+ * Change a member's role. When an owner or administrator gets a role that cannot manage API keys, the
+ * answer has `active_api_keys`: the keys they created, which keep working until someone revokes them.
+ */
+export async function updateMemberRole(orgId: string, actor: MemberActor, memberId: string, role: unknown): Promise<MemberSummary & { active_api_keys?: MemberApiKey[] }> {
   // Core's own people management is off while an external access provider decides access.
   assertCoreManagesMembership();
   assertManager(actor);
@@ -108,14 +140,19 @@ export async function updateMemberRole(orgId: string, actor: MemberActor, member
   const { id: _id, ...record } = target;
   void _id;
   const next = { ...record, role };
+  const keys = roleCanManageOrganization(target.role) && !roleCanManageOrganization(role) ? await activeApiKeysCreatedBy(orgId, target) : null;
   if (!await getStore().compareAndReplaceDoc(memberPath(orgId, memberId), target as unknown as Record<string, unknown>, next, guards)) {
     throw new MemberError('The members changed while saving; try again', 409, 'member_conflict');
   }
-  return summary({ ...next, id: memberId } as Member & { id: string });
+  return { ...summary({ ...next, id: memberId } as Member & { id: string }), ...(keys ? { active_api_keys: keys } : {}) };
 }
 
-/** Remove a member from the organization. Their invites and API keys are unaffected; their access ends at once. */
-export async function removeMember(orgId: string, actor: MemberActor, memberId: string): Promise<{ removed: true; id: string }> {
+/**
+ * Remove a member from the organization. Their access ends at once, and so do the preview links of every
+ * site the organization reaches. Their invites and API keys are unaffected: `active_api_keys` lists the
+ * keys they created, which keep working until someone revokes them.
+ */
+export async function removeMember(orgId: string, actor: MemberActor, memberId: string): Promise<{ removed: true; id: string; active_api_keys: MemberApiKey[] }> {
   // Core's own people management is off while an external access provider decides access.
   assertCoreManagesMembership();
   const target = await readTarget(orgId, memberId);
@@ -127,6 +164,8 @@ export async function removeMember(orgId: string, actor: MemberActor, memberId: 
   }
   const guards = target.role === 'owner' ? [await anotherOwner(orgId, memberId, 'The last owner cannot be removed: make someone else an owner first')] : [];
   const store = getStore();
+  // Read before anything changes, so a failure leaves a member who can be removed again.
+  const keys = await activeApiKeysCreatedBy(orgId, target);
   // Someone who was invited to single sites before they joined the organization keeps none of them. First, so a
   // failure leaves a member who can be removed again, never a removed person with access.
   try {
@@ -144,9 +183,12 @@ export async function removeMember(orgId: string, actor: MemberActor, memberId: 
   await store.deleteDoc(memberPath(orgId, memberId));
   // The index only discovers organizations; membership was the member document.
   await store.deleteDoc(organizationIndex(memberId, orgId)).catch(ignoreError('members/removeMember/deleteDoc'));
-  // Preview links, API keys and invites the member created for others stay
-  // valid: they belong to the organization, not to the person who made them.
-  return { removed: true, id: memberId };
+  // A preview link names no person: end those of every site the organization owns or is shared, after
+  // the membership, so the person cannot make another. New links work at once.
+  await rotateOrganizationPreviewEpochs(orgId).catch(ignoreError('members/removeMember/rotatePreviewEpochs'));
+  // API keys and invites the member created for others stay valid: they belong to the organization,
+  // not to the person who made them.
+  return { removed: true, id: memberId, active_api_keys: keys };
 }
 
 /** A refused member request as `{ status, body }`, or null for an unexpected error. */

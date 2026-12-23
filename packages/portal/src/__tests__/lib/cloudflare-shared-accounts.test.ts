@@ -13,6 +13,7 @@ import { cloudflareOrganizationView, composeCloudflareDiagnosis, currentCloudfla
 import { connectCloudflare, prepareCloudflareMedia } from '../../lib/publishing/cloudflare-connection';
 import { updateHostingConnection } from '../../lib/publishing/hosting-connection';
 import { saveHostingGroup } from '../../lib/publishing/hosting-groups';
+import { preparePagesDomain } from '../../lib/publishing/domain-provider';
 
 const account = { id: 'a'.repeat(32), name: 'Shared Account' };
 const owner = { userId: 'owner-of-both', email: 'owner@example.invalid' };
@@ -29,6 +30,8 @@ beforeEach(async () => {
   await store.setDoc('organizations/company-a', { name: 'Company A' });
   await store.setDoc('organizations/company-b', { name: 'Company B' });
   await store.setDoc('organizations/company-c', { name: 'Company C' });
+  // The sites behind the Pages projects the tests record: an ownership record counts while its site uses the project.
+  await store.setDoc('organizations/company-a/sites/site-a', { name: 'Site A', hosting_config: { pages_project: 'typeroll-0123456789abcdef' } });
   // One owner with several companies; another person administers only Company B; a third is only an editor of Company A.
   await store.setDoc('organizations/company-a/members/owner-of-both', { role: 'owner' });
   await store.setDoc('organizations/company-b/members/owner-of-both', { role: 'admin' });
@@ -161,14 +164,15 @@ describe('leaving a shared Cloudflare account', () => {
     await joinCloudflareAccount({ orgId: 'company-b', userId: 'owner-of-both' }, account.id, 'default', { confirmed: true });
   }
 
-  it('removes only the disconnecting Organization and deletes the claim when nobody uses the account', async () => {
+  it('removes only the disconnecting Organization and keeps the claim with its history when nobody uses the account', async () => {
     await bothConnected();
     await disconnect('company-b', 'cloudflare', 'b-revision');
     expect((await cloudflareAccountMembers(account.id)).map(member => member.org_id)).toEqual(['company-a']);
     expect(await getConnection('company-a', 'cloudflare')).toMatchObject({ status: 'connected' });
     expect(await isSharedCloudflareAccount('company-a', account.id)).toBe(false);
     await disconnect('company-a', 'cloudflare', 'a-revision');
-    expect(await getStore().getDoc(cloudflareClaimPath(account.id))).toBeNull();
+    expect(await cloudflareAccountMembers(account.id)).toEqual([]);
+    expect(await getStore().getDoc(cloudflareClaimPath(account.id))).toMatchObject({ schema: 2, members: [], former: [{ org_id: 'company-b' }, { org_id: 'company-a' }] });
     // Ownership records outlive membership: the buckets and projects are still in the account.
     await claimCloudflareResource('company-a', account.id, 'pages_project', 'typeroll-0123456789abcdef');
     expect(await cloudflareResourceOwner(account.id, 'pages_project', 'typeroll-0123456789abcdef')).toBe('company-a');
@@ -180,6 +184,34 @@ describe('leaving a shared Cloudflare account', () => {
     // The editor administers Company B only; Company A's connection still names the account, so it may return.
     expect(await cloudflareAccountAccess({ orgId: 'company-a', userId: 'editor-of-a' }, account.id)).toMatchObject({ state: 'returning', confirmation_required: true, shared_with: [{ name: 'Company B' }] });
     expect(await cloudflareAccountAccess({ orgId: 'company-a', userId: 'api-key:abcdef123456' }, account.id)).toEqual({ state: 'returning', shared_with: [], confirmation_required: false });
+  });
+
+  it('keeps asking after the Organization using the account disconnected, while its connection still names the account', async () => {
+    await companyAConnected();
+    await disconnect('company-a', 'cloudflare', 'a-revision');
+    expect(await cloudflareAccountMembers(account.id)).toEqual([]);
+    // Company A's sites are still in the account: joining it takes the same proof and confirmation as before the disconnect.
+    expect(await cloudflareAccountAccess({ orgId: 'company-b', userId: 'admin-of-b' }, account.id)).toEqual({ state: 'refused', shared_with: [], confirmation_required: false });
+    expect(await cloudflareAccountAccess({ orgId: 'company-b', userId: 'owner-of-both' }, account.id)).toEqual({ state: 'join', shared_with: [{ id: 'company-a', name: 'Company A' }], confirmation_required: true });
+    await expect(joinCloudflareAccount({ orgId: 'company-b', userId: 'admin-of-b' }, account.id, 'default')).rejects.toMatchObject({ code: 'claimed_by_other_organization' });
+    await expect(joinCloudflareAccount({ orgId: 'company-b', userId: 'owner-of-both' }, account.id, 'default')).rejects.toMatchObject({ code: 'shared_account_confirmation_required' });
+    await joinCloudflareAccount({ orgId: 'company-b', userId: 'owner-of-both' }, account.id, 'default', { confirmed: true });
+    expect(await getStore().getDoc(cloudflareClaimPath(account.id))).toMatchObject({ members: [{ org_id: 'company-b' }], former: [{ org_id: 'company-a' }] });
+    // Company A's own buckets were recorded before the other Organization joined.
+    expect(await cloudflareResourceOwner(account.id, 'r2_bucket', 'company-a-originals')).toBe('company-a');
+    // Company A reconnects to its own account without a confirmation and is a member again.
+    expect(await cloudflareAccountAccess({ orgId: 'company-a', userId: 'api-key:abcdef123456' }, account.id)).toMatchObject({ state: 'returning', confirmation_required: false });
+    await joinCloudflareAccount({ orgId: 'company-a', userId: 'api-key:abcdef123456' }, account.id, 'default');
+    expect(await getStore().getDoc(cloudflareClaimPath(account.id))).toMatchObject({ members: [{ org_id: 'company-b' }, { org_id: 'company-a' }], former: [] });
+  });
+
+  it('lets the same Organization reconnect first, and frees the account once its connection names another account', async () => {
+    await companyAConnected();
+    await disconnect('company-a', 'cloudflare', 'a-revision');
+    expect(await cloudflareAccountAccess({ orgId: 'company-a', userId: 'editor-of-a' }, account.id)).toEqual({ state: 'first', shared_with: [], confirmation_required: false });
+    const current = await getConnection('company-a', 'cloudflare');
+    await saveConnection('company-a', 'cloudflare', current.revision, { cloudflare: { ...current.cloudflare!, account_id: 'c'.repeat(32) } });
+    expect(await cloudflareAccountAccess({ orgId: 'company-b', userId: 'admin-of-b' }, account.id)).toEqual({ state: 'first', shared_with: [], confirmation_required: false });
   });
 });
 
@@ -201,10 +233,15 @@ describe('claims written before sharing', () => {
     expect(await cloudflareAccountAccess({ orgId: 'company-a', userId: 'editor-of-a' }, account.id)).toEqual({ state: 'member', shared_with: [], confirmation_required: false });
   });
 
-  it('no longer block anyone once their Organization stopped using the account', async () => {
+  it('keep counting their Organization while its disconnected connection names the account, and no longer once it names another', async () => {
     await companyAConnected({ legacy: true });
     const current = await getConnection('company-a', 'cloudflare');
     await saveConnection('company-a', 'cloudflare', current.revision, { status: 'disconnected', encrypted_credentials: null });
+    expect(await cloudflareAccountMembers(account.id)).toEqual([]);
+    expect(await cloudflareAccountAccess({ orgId: 'company-c', userId: 'nobody' }, account.id)).toMatchObject({ state: 'refused' });
+    expect(await cloudflareAccountAccess({ orgId: 'company-b', userId: 'owner-of-both' }, account.id)).toMatchObject({ state: 'join', confirmation_required: true, shared_with: [{ name: 'Company A' }] });
+    const disconnected = await getConnection('company-a', 'cloudflare');
+    await saveConnection('company-a', 'cloudflare', disconnected.revision, { cloudflare: { ...disconnected.cloudflare!, account_id: 'c'.repeat(32) } });
     expect(await cloudflareAccountAccess({ orgId: 'company-c', userId: 'nobody' }, account.id)).toMatchObject({ state: 'first' });
   });
 });
@@ -247,10 +284,53 @@ describe('isolation inside a shared account', () => {
   it('never prepares a hostname that serves another Organization’s Pages project for replacement', async () => {
     await claimCloudflareResource('company-a', account.id, 'pages_project', 'typeroll-0123456789abcdef');
     const records = [{ type: 'CNAME', content: 'typeroll-0123456789abcdef.pages.dev' }];
-    await expect(assertTrafficNotOwnedByOtherOrganization('company-b', account.id, records)).rejects.toMatchObject({ code: 'hostname_used_by_other_organization' });
-    await expect(assertTrafficNotOwnedByOtherOrganization('company-b', account.id, [{ type: 'CNAME', content: 'version-x.typeroll-0123456789abcdef.pages.dev' }])).rejects.toMatchObject({ code: 'hostname_used_by_other_organization' });
-    await assertTrafficNotOwnedByOtherOrganization('company-a', account.id, records);
-    await assertTrafficNotOwnedByOtherOrganization('company-b', account.id, [{ type: 'CNAME', content: 'unrelated.example.net' }, { type: 'A', content: '192.0.2.1' }]);
+    await expect(assertTrafficNotOwnedByOtherOrganization('company-b', records)).rejects.toMatchObject({ code: 'hostname_used_by_other_organization' });
+    await expect(assertTrafficNotOwnedByOtherOrganization('company-b', [{ type: 'CNAME', content: 'version-x.typeroll-0123456789abcdef.pages.dev' }])).rejects.toMatchObject({ code: 'hostname_used_by_other_organization' });
+    await assertTrafficNotOwnedByOtherOrganization('company-a', records);
+    await assertTrafficNotOwnedByOtherOrganization('company-b', [{ type: 'CNAME', content: 'unrelated.example.net' }, { type: 'A', content: '192.0.2.1' }]);
+  });
+
+  it('finds the owner of a Pages project whichever account hosts it', async () => {
+    // Company A hosts in its own account; the hostname's zone is in another account both Organizations use.
+    const hostingAccount = 'b'.repeat(32);
+    await claimCloudflareResource('company-a', hostingAccount, 'pages_project', 'typeroll-0123456789abcdef', { siteId: 'site-a' });
+    const records = [{ type: 'CNAME', content: 'typeroll-0123456789abcdef.pages.dev' }];
+    await expect(assertTrafficNotOwnedByOtherOrganization('company-b', records, { siteId: 'site-b' })).rejects.toMatchObject({ code: 'hostname_used_by_other_organization' });
+    await expect(assertTrafficNotOwnedByOtherOrganization('company-b', records, { project: 'typeroll-fedcba9876543210' })).rejects.toMatchObject({ code: 'hostname_used_by_other_organization' });
+    await assertTrafficNotOwnedByOtherOrganization('company-a', records, { siteId: 'site-a' });
+  });
+
+  it('stops counting an ownership record once no site stands behind it', async () => {
+    const records = [{ type: 'CNAME', content: 'typeroll-0123456789abcdef.pages.dev' }];
+    await claimCloudflareResource('company-a', account.id, 'pages_project', 'typeroll-0123456789abcdef', { siteId: 'site-a' });
+    await expect(assertTrafficNotOwnedByOtherOrganization('company-b', records, { siteId: 'site-b' })).rejects.toMatchObject({ code: 'hostname_used_by_other_organization',
+      message: expect.not.stringContaining('same Cloudflare account') });
+    // The site now publishes to another project: the old record is history.
+    await getStore().setDoc('organizations/company-a/sites/site-a', { name: 'Site A', hosting_config: { pages_project: 'typeroll-aaaaaaaaaaaaaaaa' } });
+    await assertTrafficNotOwnedByOtherOrganization('company-b', records, { siteId: 'site-b' });
+    await getStore().setDoc('organizations/company-a/sites/site-a', { name: 'Site A', hosting_config: { pages_project: 'typeroll-0123456789abcdef' } });
+    await expect(assertTrafficNotOwnedByOtherOrganization('company-b', records, { siteId: 'site-b' })).rejects.toMatchObject({ code: 'hostname_used_by_other_organization' });
+    // The site was deleted or moved to another Organization: the hostname it left behind can be taken into use.
+    await getStore().deleteDoc('organizations/company-a/sites/site-a');
+    await assertTrafficNotOwnedByOtherOrganization('company-b', records, { siteId: 'site-b' });
+    // The record itself stays, so the project is still not operated on by anyone else.
+    expect(await cloudflareResourceOwner(account.id, 'pages_project', 'typeroll-0123456789abcdef')).toBe('company-a');
+  });
+
+  it('refuses a hostname of another Organization before registering it, when hosting and DNS accounts differ', async () => {
+    const hostingAccount = 'b'.repeat(32);
+    // Company B's site is hosted in the shared account, which also holds the zone. Company A hosts elsewhere.
+    await getStore().setDoc('organizations/company-b/sites/site-b', { name: 'Site B', hosting_config: { pages_project: 'typeroll-0123456789abcdef' } });
+    await getStore().setDoc('organizations/company-a/sites/site-a', { name: 'Site A', hosting_config: { pages_project: 'typeroll-fedcba9876543210' } });
+    await claimCloudflareResource('company-b', account.id, 'pages_project', 'typeroll-0123456789abcdef', { siteId: 'site-b' });
+    await claimCloudflareResource('company-a', hostingAccount, 'pages_project', 'typeroll-fedcba9876543210', { siteId: 'site-a' });
+    const hosting = vi.fn(async (_route: string, options?: any) => options?.missing ? null : { status: 'pending' });
+    const dns = vi.fn(async (route: string, _options?: any) => route.startsWith('/zones?') ? [{ id: 'zone1', name: 'example.com', status: 'active', account: { id: account.id } }]
+      : [{ id: 'record1', type: 'CNAME', name: 'shop.example.com', content: 'typeroll-0123456789abcdef.pages.dev', proxied: true }]);
+    await expect(preparePagesDomain(hosting, { accountId: hostingAccount, project: 'typeroll-fedcba9876543210', branch: 'main', hostname: 'shop.example.com',
+      dnsMode: 'automatic', dnsProvider: dns, dnsAccountId: account.id, orgId: 'company-a' })).rejects.toMatchObject({ status: 409, code: 'hostname_used_by_other_organization' });
+    expect(hosting.mock.calls.some(([, options]) => options?.method)).toBe(false);
+    expect(dns.mock.calls.some(([, options]) => options?.method)).toBe(false);
   });
 
   it('keeps the Organizations a person administers out of the organization-level view', () => {

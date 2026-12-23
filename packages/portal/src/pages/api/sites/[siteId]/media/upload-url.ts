@@ -55,10 +55,17 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   let filename: string;
   try { filename = withMediaExtension(String(requested), contentType); } catch (error) { return connectionFailure(error); }
 
+  // Every grant binds the declared type and exact byte length, so the PUT
+  // cannot store other content (every key in the platform bucket is public)
+  // or a file of another size (organization and draft storage).
+  if (!Number.isSafeInteger(size) || size! < 1 || size! > MAX_SIZE) {
+    return json({ error: `size is required: the file's exact byte length (1 to ${MAX_SIZE}). The upload must send exactly this Content-Length.`, code: 'media_size_required' }, 400);
+  }
+
   const accountId = process.env.R2_ACCOUNT_ID;
   if (await usesPrivateMedia(owner_org_id, site)) {
     try {
-      const uploaded = await createMediaUpload(owner_org_id, site.id, { filename, contentType, size, actor: session.userId });
+      const uploaded = await createMediaUpload(owner_org_id, site.id, { filename, contentType, size: size!, actor: session.userId });
       return json({ ...uploaded, finalizeUrl: `/api/sites/${site.id}/media/${uploaded.mediaId}/finalize` });
     } catch (error) { return connectionFailure(error); }
   }
@@ -70,12 +77,6 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
       503
     );
   }
-  // Every key in the platform bucket is public: the grant binds the declared
-  // type and exact byte length, so the PUT cannot store other content.
-  if (!Number.isSafeInteger(size) || size! < 1 || size! > MAX_SIZE) {
-    return json({ error: `size is required: the file's exact byte length (1 to ${MAX_SIZE}). The upload must send exactly this Content-Length.`, code: 'media_size_required' }, 400);
-  }
-
   // Namespace by the site's anonymous random media_id (see lib/media-keys.ts):
   // unique per site, keeps org/site names out of the public URL, and survives
   // a site moving between orgs. orgId only locates the site doc, not the key.

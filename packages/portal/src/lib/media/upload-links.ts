@@ -114,6 +114,13 @@ export async function openUploadLink(token: string | undefined): Promise<{ id: s
   return expected.length === given.length && crypto.timingSafeEqual(expected, given) ? { id: id!, link } : null;
 }
 
+/** Refuse a link that has taken its file or has expired. Checked before a request's body is read, and again before the file is stored. */
+export function refuseClosedUploadLink(opened: { id: string; link: UploadLink }): void {
+  const view = uploadLinkView(opened.id, opened.link);
+  if (view.status === 'uploaded') throw new ConnectionError('This link has already taken a file. Ask for a new link to upload another.', 409, 'upload_link_used');
+  if (view.status === 'expired') throw new ConnectionError('This link has expired. Ask for a new one.', 410, 'upload_link_expired');
+}
+
 /**
  * Store the one file a link takes. Refuses an expired or used link, a site
  * whose organization can no longer write, and a site being transferred to
@@ -121,9 +128,7 @@ export async function openUploadLink(token: string | undefined): Promise<{ id: s
  */
 export async function receiveUploadLinkFile(opened: { id: string; link: UploadLink }, file: { bytes: Uint8Array; contentType: string; filename?: string; sha256?: string }): Promise<UploadLinkView> {
   const { id, link } = opened;
-  const view = uploadLinkView(id, link);
-  if (view.status === 'uploaded') throw new ConnectionError('This link has already taken a file. Ask for a new link to upload another.', 409, 'upload_link_used');
-  if (view.status === 'expired') throw new ConnectionError('This link has expired. Ask for a new one.', 410, 'upload_link_expired');
+  refuseClosedUploadLink(opened);
   if (!(await readOrganizationAccess(link.org_id)).can_write) throw new ConnectionError('This organization cannot add files right now.', 403, 'organization_read_only');
   const site = await getStore().getDoc<Site>(paths.site(link.org_id, link.site_id));
   if (!site) throw new ConnectionError('The site of this link no longer exists.', 404, 'site_not_found');

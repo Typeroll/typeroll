@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.166
+
+- The portal is used over HTTPS only when its address is HTTPS: a plain HTTP request is sent to the same address over HTTPS, and responses carry `Strict-Transport-Security` and `Referrer-Policy`.
+- Confirming an email address ends every earlier session, provider login, personal API token and MCP connection of that account. The password chosen at sign-up is kept when the address is confirmed in the browser that signed up; confirmed elsewhere, the person is signed in by the link and sets a password with **Forgot password?**.
+- Removing a member or a site member ends the preview links of the sites they could reach. The answer to a removal, and to a change from owner or administrator to a lower role, lists the API keys that person created (`active_api_keys`), and the Members page names them; nothing is revoked automatically.
+- Self-hosting: `ORGANIZATION_CREATION=invited` makes an installation by invitation. The first Organization can be created; after that a person joins through an invitation, and the onboarding page says so. The default `open` is unchanged.
+- A shared site is offered, not given: the receiving Organization's owner or administrator accepts or declines it under **Sites offered to your organization**, and the share grants nothing before that. Shares that exist today stay as they are. The API has `GET /api/v1/organization/shared-sites` and `POST /api/v1/organization/shared-sites/{shareId}`, and share lists carry `state`. When one site id matches sites of several Organizations, the request is refused with `site_owner_ambiguous` (HTTP 409) until the owner is named with the `Typeroll-Organization` header or one share is declined.
+- Only the owning Organization installs Extensions. When a share ends or drops below administrator, credentials of installations the receiving Organization made are revoked.
+- Domains: a shared administrator or a site API key from another Organization manages a site's domains as before, but switching a hostname whose DNS record leads somewhere else needs an owner or administrator of the owning Organization (`owner_approval_required`). A hostname that serves another Organization's site is recognised whichever Cloudflare account hosts that site, before anything is registered. Site DNS editing leaves out names that serve other Organizations in a shared account. Unpublishing names the addresses whose DNS records it could not read. An account that other Organizations have used keeps asking for confirmation after they disconnect.
+- The publication marker `/.well-known/typeroll/publication.json` holds the publication id only, no longer the list of pages.
+- Authored HTML: text in a `<style>` element cannot open markup, wherever the element stands. The forms script enhances only forms the page rendered itself, and a form's success message keeps links and basic formatting only. A form shell pasted by hand into HTML still submits, without the script's enhancements.
+- The API audit log masks secrets and email addresses in its request previews; entries written earlier are unchanged. A site transfer exports form submissions without a form in their sanitised form.
+- Fonts are refused when they would unpack to more than 40 MB. Upload links and font uploads stop reading at their size limit, and a used or expired upload link is refused before its file is read. `create_media_upload` and `POST …/media/upload-url` require `size` for every kind of storage (HTTP 400 `media_size_required` without it).
+- A migration does not hand an address to the scraping service after the portal refused to fetch it.
+- Self-hosting: the installer checks the release attestation against the exact bytes it deploys. The plan, apply, doctor, backup and restore say when `TYPEROLL_STORE_TRANSFER_TOKEN` is still set on the portal, since it is only needed during a backup or restore. `GOOGLE_SEARCH_CONSOLE_CREDENTIALS` is a secret, not a variable.
+- Release jobs install dependencies without a shared cache, and the npm client that publishes is verified by checksum.
+
 ## 0.3.165
 
 - Self-hosting: media uploads work on a new installation. The installer created its buckets in the EU jurisdiction but did not tell the portal, so every upload was signed for an address those buckets do not answer on and was refused (HTTP 403). The profile now sets `R2_EU_BUCKETS` itself. Apply once to repair an existing installation.

@@ -12,6 +12,12 @@ interface Props {
 export const CONFIRMATION_POLL_MS = 10_000;
 export const CONFIRMATION_POLL_WINDOW_MS = 15 * 60_000;
 
+/**
+ * Confirming the address ends the sessions from before it. A password stays only when the link was
+ * opened in the browser that signed up (lib/identity/portal-auth.ts).
+ */
+const SIGNED_OUT = 'Your sign-in has expired. Sign out and sign in again. If you opened the confirmation link in another browser and your password is not accepted, choose “Forgot password?” to set one.';
+
 async function post(path: string, body: unknown = {}) {
   const response = await fetch(path, {
     method: 'POST',
@@ -48,7 +54,7 @@ export default function VerifyEmailPanel({ email, next = null, sent = false }: P
       if (response.ok && data.verified) { continueOn(); return; }
       if (response.status === 401) {
         stopped.current = true;
-        setError('Your sign-in has expired. Sign out and sign in again.');
+        setError(SIGNED_OUT);
       }
       // Not confirmed yet, rate limited or a transient failure: stay quiet and
       // ask again on the next tick or when the tab is shown.
@@ -88,7 +94,7 @@ export default function VerifyEmailPanel({ email, next = null, sent = false }: P
       }
       setError(response.status === 429
         ? 'Too many attempts. Please wait a few minutes and try again.'
-        : response.status === 401 ? 'Your sign-in has expired. Sign out and sign in again.'
+        : response.status === 401 ? SIGNED_OUT
         : 'Could not send a confirmation email. Please try again later.');
     } catch {
       setError('Could not connect. Check your connection and try again.');

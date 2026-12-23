@@ -20,6 +20,8 @@ interface ShareRow {
   created_by: string;
   revoked_at?: number | null;
   label?: string;
+  /** pending until the recipient organization accepts; then accepted, or declined. */
+  state?: 'pending' | 'accepted' | 'declined' | 'revoked';
 }
 
 interface Props {
@@ -91,7 +93,7 @@ export default function SharingManager({ siteId, initialShares }: Props) {
       if (!res.ok) throw new Error(`Revoke failed (${res.status})`);
       const revokedAt = Date.now();
       setShares((existing) =>
-        existing.map((s) => (s.id === shareId ? { ...s, revoked_at: revokedAt } : s)),
+        existing.map((s) => (s.id === shareId ? { ...s, revoked_at: revokedAt, state: 'revoked' as const } : s)),
       );
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Revoke failed');
@@ -109,6 +111,7 @@ export default function SharingManager({ siteId, initialShares }: Props) {
             <h2 style={{ fontSize: '1.125rem', margin: 0 }}>Sharing</h2>
             <p className="muted text-sm" style={{ margin: '0.25rem 0 0' }}>
               Grant another organization access to this site without adding their users to your org.
+              Access starts when an owner or administrator there accepts.
             </p>
           </div>
           {!creating && (
@@ -192,7 +195,8 @@ export default function SharingManager({ siteId, initialShares }: Props) {
                   </div>
                   <div className="shares__meta muted text-sm">
                     org <code>{s.shared_with_org_id}</code>
-                    {' · '}granted {new Date(s.created_at).toLocaleDateString()}
+                    {' · '}{s.state === 'pending' ? 'offered' : 'granted'} {new Date(s.created_at).toLocaleDateString()}
+                    {s.state === 'pending' && <>{' · '}<span data-share-state="pending">waiting for them to accept; no access yet</span></>}
                   </div>
                 </div>
                 <select
@@ -219,7 +223,7 @@ export default function SharingManager({ siteId, initialShares }: Props) {
 
         {revoked.length > 0 && (
           <details>
-            <summary className="muted text-sm">Revoked ({revoked.length})</summary>
+            <summary className="muted text-sm">Revoked or declined ({revoked.length})</summary>
             <ul className="shares">
               {revoked.map((s) => (
                 <li key={s.id} className="shares__row shares__row--revoked">
@@ -229,7 +233,7 @@ export default function SharingManager({ siteId, initialShares }: Props) {
                     </div>
                     <div className="shares__meta muted text-sm">
                       <code>{s.permission}</code>
-                      {' · revoked '}
+                      {s.state === 'declined' ? ' · declined by the organization ' : ' · revoked '}
                       {s.revoked_at && new Date(s.revoked_at).toLocaleString()}
                     </div>
                   </div>

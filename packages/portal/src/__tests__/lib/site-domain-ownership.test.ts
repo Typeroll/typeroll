@@ -19,7 +19,7 @@ import { declareDomainAtCreation } from '../../lib/site-domain';
 beforeEach(async () => {
   makeTmpFixtures(); await resetDatastore();
   for (const [org, site] of [['org', 'site-a'], ['org', 'site-b'], ['other-org', 'site-c']]) {
-    await getStore().setDoc(paths.site(org, site), { name: site });
+    await getStore().setDoc(paths.site(org, site), { name: site, hosting_config: { pages_project: `typeroll-${site}` } });
   }
 });
 
@@ -202,18 +202,18 @@ describe('switching traffic within one Organization', () => {
   });
 
   it('refuses a record that points at another site of the Organization', async () => {
-    await expect(assertTrafficNotOwnedByOtherOrganization('org', account, cname('typeroll-site-b'), { project: 'typeroll-site-a' }))
+    await expect(assertTrafficNotOwnedByOtherOrganization('org', cname('typeroll-site-b'), { project: 'typeroll-site-a' }))
       .rejects.toMatchObject({ status: 409, code: 'hostname_used_by_other_site' });
-    await expect(assertTrafficNotOwnedByOtherOrganization('org', account, [{ type: 'CNAME', content: 'main.typeroll-site-b.pages.dev.' }], { siteId: 'site-a' }))
+    await expect(assertTrafficNotOwnedByOtherOrganization('org', [{ type: 'CNAME', content: 'main.typeroll-site-b.pages.dev.' }], { siteId: 'site-a' }))
       .rejects.toMatchObject({ code: 'hostname_used_by_other_site' });
-    await expect(assertTrafficNotOwnedByOtherOrganization('other-org', account, cname('typeroll-site-b'), { siteId: 'site-c' }))
+    await expect(assertTrafficNotOwnedByOtherOrganization('other-org', cname('typeroll-site-b'), { siteId: 'site-c' }))
       .rejects.toMatchObject({ code: 'hostname_used_by_other_organization' });
   });
 
   it('allows the same site, projects recorded without a site, and callers that name no site', async () => {
-    await expect(assertTrafficNotOwnedByOtherOrganization('org', account, cname('typeroll-site-a'), { project: 'typeroll-site-a' })).resolves.toBeUndefined();
-    await expect(assertTrafficNotOwnedByOtherOrganization('org', account, cname('typeroll-site-a'), { siteId: 'site-a' })).resolves.toBeUndefined();
-    await expect(assertTrafficNotOwnedByOtherOrganization('org', account, cname('typeroll-legacy'), { siteId: 'site-a' })).resolves.toBeUndefined();
-    await expect(assertTrafficNotOwnedByOtherOrganization('org', account, cname('typeroll-site-b'))).resolves.toBeUndefined();
+    await expect(assertTrafficNotOwnedByOtherOrganization('org', cname('typeroll-site-a'), { project: 'typeroll-site-a' })).resolves.toBeUndefined();
+    await expect(assertTrafficNotOwnedByOtherOrganization('org', cname('typeroll-site-a'), { siteId: 'site-a' })).resolves.toBeUndefined();
+    await expect(assertTrafficNotOwnedByOtherOrganization('org', cname('typeroll-legacy'), { siteId: 'site-a' })).resolves.toBeUndefined();
+    await expect(assertTrafficNotOwnedByOtherOrganization('org', cname('typeroll-site-b'))).resolves.toBeUndefined();
   });
 });

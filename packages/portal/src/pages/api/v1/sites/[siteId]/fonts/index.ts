@@ -15,8 +15,8 @@
 import type { APIRoute } from 'astro';
 import { apiCanDesign, apiError, apiResponse, requireApiKey, type ApiContext } from '../../../../../../lib/api-auth';
 import { apiUpdatedBy } from '../../../../../../lib/snippet-write';
-import { addSiteFont, fontFailureBody, siteFontsResponse } from '../../../../../../lib/fonts/font-library';
-import { checkUploadLength, decodeBase64Font } from '../../../../../../lib/fonts/font-requests';
+import { addSiteFont, fontFailureBody, FontLibraryError, siteFontsResponse } from '../../../../../../lib/fonts/font-library';
+import { checkUploadLength, decodeBase64Font, readUploadBody } from '../../../../../../lib/fonts/font-requests';
 import { fetchFontSource } from '../../../../../../lib/fonts/font-services';
 
 const ACCEPTED = ['filename', 'data_base64', 'source_url', 'family', 'weight', 'style', 'category', 'licence_confirmed', 'licence_note'];
@@ -41,7 +41,7 @@ export const POST: APIRoute = async ({ request, params }) => {
   if (!apiCanDesign(ctx)) return apiError('Insufficient permission (design required: an administrator or builder)', 403, ctx);
   try {
     checkUploadLength(request, 1.4);
-    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    const body = (await readUploadBody(request, received => received.json(), 1.4).catch((error) => { if (error instanceof FontLibraryError) throw error; return null; })) as Record<string, unknown> | null;
     if (!body || typeof body !== 'object' || Array.isArray(body)) return apiError('Invalid JSON body', 400, ctx);
     const unknown = Object.keys(body).filter(key => !ACCEPTED.includes(key));
     if (unknown.length) return apiError(`Unknown body keys: ${unknown.join(', ')}. Accepted keys: ${ACCEPTED.join(', ')}.`, 400, ctx, { code: 'font_details_invalid' });

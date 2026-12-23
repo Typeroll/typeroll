@@ -171,7 +171,8 @@ export async function readDomainGuide(org: string, site: string) {
       rollback: config.dns_mode === 'automatic' ? 'Typeroll records the previous DNS and restores it on failed verification or deadline. This does not restore an older site publication. Later external edits stop automatic restoration and are reported.' : 'Your DNS administrator or agent applies and restores external DNS. Typeroll verifies the result.' } };
 }
 
-export async function domainGuideAction(org: string, site: string, input: Record<string, unknown>) {
+/** `approver.owner`: the request comes from the owning Organization; see approveDomainCutover. */
+export async function domainGuideAction(org: string, site: string, input: Record<string, unknown>, approver: { owner?: boolean } = {}) {
   // Every write below refuses while a hosting migration is open (assertSiteNotMigrating).
   switch (input.action) {
     case 'check': return readDomainGuide(org, site);
@@ -184,7 +185,7 @@ export async function domainGuideAction(org: string, site: string, input: Record
       if (!await refreshWaitingCandidate(org, site)) throw new ConnectionError('Refresh applies to a domain change that is published and waits for approval. Prepare the domain change instead.', 409, 'domain_refresh_not_applicable');
       return readDomainGuide(org, site);
     }
-    case 'approve': return approveDomainCutover(org, site, input);
+    case 'approve': return approveDomainCutover(org, site, input, approver);
     case 'rollback': return requestDomainRollback(org, site, await getSiteDomains(org, site), input);
     case 'retry_validation': {
       // Idempotent: one check now, with Cloudflare's validation retry when the live host's Pages domain is pending or deactivated.

@@ -402,7 +402,9 @@ test('generated renderer builds with no HOME and an unusable package-manager shi
   const pixel = await sharp(favicon.subarray(icon32Offset, icon32Offset + icon32Size)).resize(1, 1).removeAlpha().raw().toBuffer();
   assert.deepEqual([...pixel], [255, 0, 255]);
   const marker = JSON.parse(await fs.readFile(path.join(destination, 'dist/.well-known/typeroll/publication.json'), 'utf8'));
-  assert.deepEqual(marker.paths.sort(), ['/', '/about/']);
+  // The marker names the publication only; it carries no list of page routes.
+  assert.deepEqual(Object.keys(marker), ['id']);
+  assert.match(marker.id, /^[a-f0-9]{64}$/);
   assert.match(await fs.readFile(path.join(destination, 'dist/_headers'), 'utf8'), new RegExp('X-Typeroll-Publication: ' + marker.id));
   const headers = await fs.readFile(path.join(destination, 'dist/_headers'), 'utf8');
   assert.ok(headers.includes('https://old.sites.example.com/*\n  X-Robots-Tag: noindex, nofollow'));
@@ -464,7 +466,7 @@ test('real Core blocks build portable assets and last-page removal produces an e
       assert.ok(html.includes(':where([data-block="rich_heading"]:not([data-part-link]) a)'), 'site-wide part style');
       assert.ok(html.includes(':where([data-block="rich_heading"][data-part-link="loud-link"] a)'), 'instance part style');
       assert.ok(!html.includes('private-value'));
-      assert.deepEqual(marker.paths, ['/']);
+      assert.deepEqual(marker, { id: publication.publication_id });
       const expectedVersion = name === 'branch' ? 'design' : 'main';
       assert.equal(publication.version_id, expectedVersion);
       assert.equal(publication.git_branch, name === 'branch' ? 'version-design' : 'main');
@@ -472,7 +474,7 @@ test('real Core blocks build portable assets and last-page removal produces an e
       assert.equal(frozen.blocks[0].children[0].data.text, 'Portable real Core blocks');
     } else {
       await assert.rejects(fs.readFile(path.join(destination, 'dist/index.html')), { code: 'ENOENT' });
-      assert.deepEqual(marker.paths, ['/.well-known/typeroll/publication.json']);
+      assert.deepEqual(marker, { id: publication.publication_id });
     }
   }
 });
@@ -770,7 +772,7 @@ test('portable source renders typed Pages, form runtime and language metadata wh
   assert.match(notFound, /Sidan hittades inte/);
   assert.match(notFound, /href="\/sv\/"/);
   const marker = JSON.parse(await fs.readFile(path.join(tmp, 'dist/.well-known/typeroll/publication.json'), 'utf8'));
-  assert.ok(marker.paths.includes('/sv/') && !marker.paths.some(route => route.endsWith('/404')), 'not-found pages are not publication routes');
+  assert.deepEqual(marker, { id: publication.publication_id }, 'the marker lists no page routes');
 });
 
 test('publication keeps each page language', () => {

@@ -469,6 +469,16 @@ site hosted by Typeroll (`remove_domain`, `DELETE /api/v1/sites/{siteId}/domain`
 `403 capability_required`. Reading domains, checks, previews and saving future
 hosts stay at site admin. See the [API and MCP mapping](../../guides/customer-publishing/#api-and-mcp).
 
+An Organization a site is shared with (with admin permission), and a site API
+key that another Organization created, can set, prepare and switch its domains
+too, with one exception. When a
+hostname already has a DNS record that leads somewhere other than this site,
+the name is in use: an owner or administrator of the Organization that owns
+the site approves that traffic switch, signed in or with an organization key.
+Anyone else gets `403 owner_approval_required`, which names the hostname. A
+hostname without a record yet, and hostnames the site already holds, need no
+such approval.
+
 ## Different generators under one hostname
 
 Domain settings select a website host, not which repository serves each path.

@@ -342,6 +342,41 @@ describe('renderPreview — blocks mode', () => {
     expect(html).toContain('name="_token"');
     expect(html).toContain('form[data-tr-form-el]');
     expect(html).not.toContain('<x-form');
+    // The runtime is told which form it renders.
+    expect(html).toContain('<script>window.__trFormActions=["https://portal.example.com/api/forms/submit"];\n');
+  });
+
+  it('ships the forms runtime only for forms it rendered, and lists only their submit URLs', async () => {
+    await seedSite();
+    process.env.FORMS_HMAC_SECRET = 'forms-secret-forms-secret-forms-secret-1234';
+    process.env.PORTAL_PUBLIC_URL = 'https://portal.example.com';
+    const { getStore } = await import('../../lib/datastore');
+    await getStore().setDoc(`${paths.forms(ORG, SITE)}/newsletter`, {
+      name: 'Newsletter', actions: [], created_at: new Date().toISOString(),
+      steps: [{ id: 'main', blocks: [{ id: 'email', type: 'form/email', data: { name: 'email', label: 'Email', required: true } }] }],
+    } satisfies Omit<Form, 'id'>);
+    const authored = '<div data-tr-form="own"><form data-tr-form-el method="POST" action="https://other.example.test/collect" data-msg-done="Done"><input name="email" /><button type="submit">Send</button></form></div>';
+    const { renderPreview } = await import('../../lib/render-preview');
+
+    // A form written in the page's own HTML stays a plain form.
+    await seedBlockPage([], { content_mode: 'html', html_content: authored });
+    for (const opts of [{}, { annotate: true, editable: true }, { allowScripts: true }]) {
+      const html = (await renderPreview(ORG, SITE, 'home', MAIN_VERSION_ID, opts))!;
+      expect(html).toContain('action="https://other.example.test/collect"');
+      expect(html).not.toContain('__trFormActions');
+      expect(html).not.toContain('form[data-tr-form-el]');
+    }
+    await seedBlockPage([{ id: 'e', type: 'core/embed', data: { html: authored } }]);
+    const blocks = (await renderPreview(ORG, SITE, 'home', MAIN_VERSION_ID))!;
+    expect(blocks).not.toContain('__trFormActions');
+    expect(blocks).not.toContain('form[data-tr-form-el]');
+
+    // Next to a rendered form, only the rendered form's submit URL is listed.
+    await seedBlockPage([], { content_mode: 'html', html_content: `${authored}<x-form id="newsletter" />` });
+    const both = (await renderPreview(ORG, SITE, 'home', MAIN_VERSION_ID))!;
+    expect(both).toContain('action="https://other.example.test/collect"');
+    expect(both).toContain('<script>window.__trFormActions=["https://portal.example.com/api/forms/submit"];\n');
+    expect(both.match(/__trFormActions=/g)).toHaveLength(1);
   });
 
   it('renders every form in preview mode: no token, the preview marker and notice', async () => {

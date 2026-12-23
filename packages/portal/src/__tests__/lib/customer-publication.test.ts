@@ -900,7 +900,10 @@ it.each(['live', 'timeout', 'manual rollback'])('switches one reviewed record af
   expect(prepared).toMatchObject({ state: 'ready_to_switch', preparation: { validation_blocker: { code: 'domain_prevalidation_unavailable', message: expect.stringContaining('restore A www.example.com 192.0.2.10 (DNS only)') } } });
   expect(prepared.preparation!.validation_blocker!.message).toContain('15 minutes to 24 hours');
   const { approveDomainCutover } = await import('../../lib/publishing/domain-config');
-  await expect(approveDomainCutover('org', 'site', { revision: prepared.revision, candidate_id: prepared.candidate!.id })).rejects.toMatchObject({ code: 'validation_window_acceptance_required' });
+  // The record leads to another host, so the name is in use: the owning organization approves the switch.
+  expect(prepared.preparation).toMatchObject({ owner_approval_required: true });
+  await expect(approveDomainCutover('org', 'site', { revision: prepared.revision, candidate_id: prepared.candidate!.id })).rejects.toMatchObject({ status: 403, code: 'owner_approval_required' });
+  await expect(approveDomainCutover('org', 'site', { revision: prepared.revision, candidate_id: prepared.candidate!.id }, { owner: true })).rejects.toMatchObject({ code: 'validation_window_acceptance_required' });
   expect(records[0]).toMatchObject({ type: 'A', content: '192.0.2.10' });
   // Approval with acceptance; the queue continuation is exercised by the next runner calls.
   await store.updateDoc(siteDomainConfigPath('org', 'site'), { cutover_approved_revision: prepared.revision, approved_preparation: prepared.preparation, approved_validation_window: true });

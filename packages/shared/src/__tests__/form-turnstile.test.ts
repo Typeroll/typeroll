@@ -2,8 +2,12 @@ import { Window } from "happy-dom";
 import { afterEach, expect, it } from "vitest";
 import { buildCoreBlockRegistry } from "../index.js";
 import { renderFormHtml } from "../render-form.js";
-import { FORMS_RUNTIME_JS } from "../forms-runtime.js";
+import { formsRuntimeScript } from "../forms-runtime.js";
 import type { Form } from "../types.js";
+
+// The page's forms script as the renderer emits it: the runtime, told the submit URLs of the forms on the page.
+const formsScript = (w: { document: { querySelectorAll(selector: string): ArrayLike<unknown> } }, renderVersion?: number): string =>
+  formsRuntimeScript(renderVersion, Array.from(w.document.querySelectorAll('form'), (form) => (form as { action: string }).action));
 
 const form: Form = {
   id: "lead",
@@ -46,7 +50,7 @@ it("sends the widget answer with the first step only, asks for a fresh one after
       : posts.length === 2 ? { ok: true, state: "signed-state", next_step: "two" } : { ok: true, done: true };
     return new Response(JSON.stringify(body));
   }) as never;
-  window.eval(FORMS_RUNTIME_JS);
+  window.eval(formsScript(window));
   window.document.dispatchEvent(new window.Event("DOMContentLoaded"));
   const el = window.document.querySelector("form")!;
   el.dispatchEvent(new window.Event("focusin"));
@@ -74,7 +78,7 @@ it("still posts when the Turnstile script cannot load, leaving the decision to t
   window.document.body.innerHTML = renderFormHtml(form, embed, { registry: buildCoreBlockRegistry() });
   const posts: FormData[] = [];
   window.fetch = (async (_url: string, init: RequestInit) => { posts.push(init.body as FormData); return new Response(JSON.stringify({ ok: true, done: true })); }) as never;
-  window.eval(FORMS_RUNTIME_JS);
+  window.eval(formsScript(window));
   window.document.dispatchEvent(new window.Event("DOMContentLoaded"));
   const el = window.document.querySelector("form")!;
   el.dispatchEvent(new window.Event("submit", { cancelable: true }));

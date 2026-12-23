@@ -252,9 +252,10 @@ describe('a candidate that waits for approval', () => {
     const stored = await getSiteDomains('org', 'site');
     pages = { status: 'active' };
     // The queue is not part of this test; the decision before it is.
-    await approveDomainCutover('org', 'site', { revision: stored.revision, candidate_id: 'cand' }).catch(error => expect(error).toMatchObject({ code: 'cutover_enqueue_failed' }));
+    // The name's record still leads to the old host, so the owning organization approves.
+    await approveDomainCutover('org', 'site', { revision: stored.revision, candidate_id: 'cand' }, { owner: true }).catch(error => expect(error).toMatchObject({ code: 'cutover_enqueue_failed' }));
     expect(domainReads()).toBe(1);
     const approved = await getStore().getDoc<any>(siteDomainConfigPath('org', 'site'));
-    expect(approved).toMatchObject({ state: 'distributing', validation_timeout_minutes: 30, approved_preparation: { certificate_ready: true, provider_status: 'active' } });
+    expect(approved).toMatchObject({ state: 'distributing', validation_timeout_minutes: 30, approved_preparation: { certificate_ready: true, provider_status: 'active', owner_approval_required: true } });
   });
 });

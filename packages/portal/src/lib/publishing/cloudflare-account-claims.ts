@@ -17,6 +17,11 @@
 // Claim documents written before sharing contain only `{ org_id }`. They are
 // read as that Organization's membership, derived from its connections that
 // currently use the account, and upgraded on the next write.
+//
+// The claim also remembers Organizations that stopped using the account. While
+// such an Organization's saved connection still names the account, its sites
+// and resources are still there, so it keeps counting for the join rule: a
+// disconnect, however short, does not open the account to anyone else.
 
 import { fallBack, ignoreError } from '../runtime/error-log';
 import { createHash, randomUUID } from 'node:crypto';
@@ -43,17 +48,20 @@ export interface CloudflareAccountClaim {
   org_id: string | null;
   /** Organization of a claim written before sharing; its buckets were recorded as its own when the claim was upgraded. */
   legacy_org_id: string | null;
-  /** Set while the last member leaves; joining waits until the document is gone. */
+  /** Organizations that used the account and left it. They count for joining while their saved connection still names the account. */
+  former?: CloudflareAccountFormerMember[];
+  /** Written by earlier Core versions while the last member left and the document was deleted; joining waits it out. */
   releasing_until: number | null;
 }
+export interface CloudflareAccountFormerMember { org_id: string; left_at: string | null }
 type StoredClaim = Partial<CloudflareAccountClaim> & { id: string };
 export interface CloudflareOrganizationRef { id: string; name: string }
 export type CloudflareAccountAccessState = 'member' | 'first' | 'returning' | 'join' | 'refused';
 export interface CloudflareAccountAccess {
   /**
-   * member — this Organization already uses the account. first — no other Organization uses it.
+   * member — this Organization already uses the account. first — no other Organization uses it or left its sites there.
    * returning — this Organization's saved connection already names the account (its sites are there).
-   * join — another Organization uses it and this person administers one of them. refused — otherwise.
+   * join — another Organization uses it, or left its sites there, and this person administers one of them. refused — otherwise.
    */
   state: CloudflareAccountAccessState;
   /** Other Organizations using the account that this person administers. Never others. */
@@ -64,7 +72,6 @@ export interface CloudflareAccountAccess {
 export interface Actor { orgId: string; userId: string }
 
 const ACCOUNT_ID = /^[a-f0-9]{32}$/;
-const RELEASE_MS = 30_000;
 
 function accountSegment(accountId: string): string {
   if (!ACCOUNT_ID.test(accountId)) throw new ConnectionError('Invalid Cloudflare account identity');
@@ -118,6 +125,36 @@ async function membersOf(stored: StoredClaim | null, accountId: string, now = Da
   return groups.length ? [{ org_id: stored.org_id, hosting_groups: groups, joined_at: null, joined_by: null }] : [];
 }
 
+/**
+ * Organizations that left the account while their saved connection still names it. A single-owner claim counts
+ * its Organization the same way, and so does the Organization of a claim upgraded from that shape.
+ */
+async function formerOf(stored: StoredClaim | null, accountId: string, members: CloudflareAccountMember[]): Promise<CloudflareAccountFormerMember[]> {
+  if (!stored) return [];
+  const listed: CloudflareAccountFormerMember[] = stored.schema === 2 && Array.isArray(stored.former)
+    ? stored.former.filter(item => Boolean(item) && typeof item.org_id === 'string').map(item => ({ org_id: item.org_id, left_at: item.left_at ?? null })) : [];
+  const legacy = stored.schema === 2 ? stored.legacy_org_id : stored.org_id;
+  const candidates = [...listed, ...(typeof legacy === 'string' ? [{ org_id: legacy, left_at: null }] : [])];
+  const result: CloudflareAccountFormerMember[] = [];
+  for (const candidate of candidates) {
+    if (members.some(member => member.org_id === candidate.org_id) || result.some(item => item.org_id === candidate.org_id)) continue;
+    if (await savedForAccount(candidate.org_id, accountId)) result.push(candidate);
+  }
+  return result;
+}
+
+/**
+ * Every Organization with sites or resources in the account: those using it now and those that left it while
+ * their saved connection still names it. Server-side only: never return this list to a person.
+ */
+export async function cloudflareAccountOrganizations(accountId: string): Promise<string[]> {
+  // A claim is only ever written under a well-formed account id.
+  if (!ACCOUNT_ID.test(accountId)) return [];
+  const stored = await getStore().getDoc<StoredClaim>(cloudflareClaimPath(accountId));
+  const members = await membersOf(stored, accountId);
+  return [...new Set([...members.map(member => member.org_id), ...(await formerOf(stored, accountId, members)).map(item => item.org_id)])];
+}
+
 /** Organizations that use the account now. Server-side only: never return this list to a person. */
 export async function cloudflareAccountMembers(accountId: string): Promise<CloudflareAccountMember[]> {
   return membersOf(await getStore().getDoc<StoredClaim>(cloudflareClaimPath(accountId)), accountId);
@@ -137,8 +174,7 @@ async function administered(userId: string, orgIds: string[]): Promise<Cloudflar
   return result.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
-function decide(actor: Actor, members: CloudflareAccountMember[], shared: CloudflareOrganizationRef[], returning: boolean): CloudflareAccountAccess {
-  const others = members.filter(member => member.org_id !== actor.orgId);
+function decide(actor: Actor, members: CloudflareAccountMember[], others: string[], shared: CloudflareOrganizationRef[], returning: boolean): CloudflareAccountAccess {
   if (members.some(member => member.org_id === actor.orgId)) return { state: 'member', shared_with: shared, confirmation_required: false };
   if (!others.length) return { state: 'first', shared_with: [], confirmation_required: false };
   if (returning) return { state: 'returning', shared_with: shared, confirmation_required: shared.length > 0 };
@@ -146,11 +182,13 @@ function decide(actor: Actor, members: CloudflareAccountMember[], shared: Cloudf
   return { state: 'refused', shared_with: [], confirmation_required: false };
 }
 
-async function accessFor(actor: Actor, accountId: string, members: CloudflareAccountMember[]): Promise<CloudflareAccountAccess> {
-  const others = members.filter(member => member.org_id !== actor.orgId).map(member => member.org_id);
+async function accessFor(actor: Actor, accountId: string, members: CloudflareAccountMember[], former: CloudflareAccountFormerMember[]): Promise<CloudflareAccountAccess> {
+  // An Organization that is a member answers for the Organizations using the account now, as before.
+  const own = members.some(member => member.org_id === actor.orgId);
+  const others = [...new Set([...members, ...(own ? [] : former)].map(member => member.org_id))].filter(orgId => orgId !== actor.orgId);
   const shared = others.length ? await administered(actor.userId, others) : [];
-  const returning = others.length > 0 && !members.some(member => member.org_id === actor.orgId) && await savedForAccount(actor.orgId, accountId);
-  return decide(actor, members, shared, returning);
+  const returning = others.length > 0 && !own && await savedForAccount(actor.orgId, accountId);
+  return decide(actor, members, others, shared, returning);
 }
 
 /**
@@ -158,7 +196,9 @@ async function accessFor(actor: Actor, accountId: string, members: CloudflareAcc
  * The person's roles are read from the member documents of each Organization now, never from a session claim.
  */
 export async function cloudflareAccountAccess(actor: Actor, accountId: string): Promise<CloudflareAccountAccess> {
-  return accessFor(actor, accountId, await cloudflareAccountMembers(accountId));
+  const stored = await getStore().getDoc<StoredClaim>(cloudflareClaimPath(accountId));
+  const members = await membersOf(stored, accountId);
+  return accessFor(actor, accountId, members, await formerOf(stored, accountId, members));
 }
 
 /** The refusal shown to a person who administers no Organization using the account. Names none of them. */
@@ -186,7 +226,8 @@ export async function joinCloudflareAccount(actor: Actor, accountId: string, gro
     const stored = await store.getDoc<StoredClaim>(path);
     if (stored?.schema === 2 && !validMembers(stored.members).length && stored.releasing_until && stored.releasing_until > Date.now()) { await sleep(200); continue; }
     const members = await membersOf(stored, accountId);
-    const access = await accessFor(actor, accountId, members);
+    const former = await formerOf(stored, accountId, members);
+    const access = await accessFor(actor, accountId, members, former);
     if (access.state === 'refused') throw sharedAccountRefusal(actor, account);
     if (access.confirmation_required && !options.confirmed) throw sharedAccountConfirmation(access, options.accountName);
     const own = members.find(member => member.org_id === actor.orgId);
@@ -195,10 +236,11 @@ export async function joinCloudflareAccount(actor: Actor, accountId: string, gro
       : [...members, { org_id: actor.orgId, hosting_groups: [groupId], joined_at: new Date().toISOString(), joined_by: actor.userId }];
     const legacy = stored && stored.schema !== 2 ? stored.org_id ?? null : stored?.legacy_org_id ?? null;
     if (stored?.schema === 2 && own?.hosting_groups.includes(groupId)) return { ...access, added: false };
-    // Before another Organization joins, record the buckets every current member's connection names as its own.
-    const recorded = new Set([...(legacy && stored?.schema !== 2 ? [legacy] : []), ...(own ? [] : members.map(member => member.org_id))]);
+    // Before another Organization joins, record the buckets every current and former member's connection names as its own.
+    const remembered = former.filter(item => item.org_id !== actor.orgId);
+    const recorded = new Set([...(legacy && stored?.schema !== 2 ? [legacy] : []), ...(own ? [] : [...members, ...remembered].map(member => member.org_id))]);
     for (const orgId of recorded) await recordConnectionBuckets(orgId, accountId);
-    const data = claimData(accountId, next, legacy);
+    const data = claimData(accountId, next, legacy, remembered);
     const written = stored ? await store.compareAndUpdateDoc<StoredClaim>(path, current => sameVersion(current, stored), data)
       : await store.createDocIfMissing(path, data);
     if (written) return { ...access, added: !own?.hosting_groups.includes(groupId) };
@@ -208,7 +250,8 @@ export async function joinCloudflareAccount(actor: Actor, accountId: string, gro
 
 /**
  * Remove a Hosting Group's use of the account after its connection was disconnected. The Organization stays a
- * member while another of its Hosting Groups uses the account; the claim is deleted only when nobody uses it.
+ * member while another of its Hosting Groups uses the account. An Organization that leaves is remembered on the
+ * claim, which is kept when nobody uses the account any more (see formerOf).
  */
 export async function leaveCloudflareAccount(orgId: string, accountId: string, groupId: string): Promise<void> {
   const store = getStore(), path = cloudflareClaimPath(accountId);
@@ -221,21 +264,16 @@ export async function leaveCloudflareAccount(orgId: string, accountId: string, g
     const legacy = stored.schema !== 2 ? stored.org_id ?? null : stored.legacy_org_id ?? null;
     if (stored.schema === 2 && next.length === members.length && next.every((member, index) => member.hosting_groups.length === members[index].hosting_groups.length)) return;
     if (legacy && stored.schema !== 2) await recordConnectionBuckets(legacy, accountId);
-    if (!next.length) {
-      const releasing = await store.compareAndUpdateDoc<StoredClaim>(path, current => sameVersion(current, stored),
-        { ...claimData(accountId, [], legacy), releasing_until: Date.now() + RELEASE_MS });
-      if (!releasing) continue;
-      await store.deleteDoc(path);
-      return;
-    }
-    if (await store.compareAndUpdateDoc<StoredClaim>(path, current => sameVersion(current, stored), claimData(accountId, next, legacy))) return;
+    const left = members.filter(member => !next.some(item => item.org_id === member.org_id)).map(member => ({ org_id: member.org_id, left_at: new Date().toISOString() }));
+    const former = [...(await formerOf(stored, accountId, members)).filter(item => !left.some(gone => gone.org_id === item.org_id)), ...left];
+    if (await store.compareAndUpdateDoc<StoredClaim>(path, current => sameVersion(current, stored), claimData(accountId, next, legacy, former))) return;
   }
   throw new ConnectionError('The Cloudflare account is being updated by another request. Try again.', 409, 'revision_conflict');
 }
 
-function claimData(accountId: string, members: CloudflareAccountMember[], legacy: string | null): CloudflareAccountClaim {
+function claimData(accountId: string, members: CloudflareAccountMember[], legacy: string | null, former: CloudflareAccountFormerMember[]): CloudflareAccountClaim {
   return plain({ schema: 2 as const, provider: 'cloudflare' as const, account_id: accountId, revision: randomUUID(), members,
-    org_id: members[0]?.org_id ?? null, legacy_org_id: legacy, releasing_until: null });
+    org_id: members[0]?.org_id ?? null, legacy_org_id: legacy, former: former.filter(item => !members.some(member => member.org_id === item.org_id)), releasing_until: null });
 }
 
 /** Optimistic concurrency: v2 documents carry a revision; a single-owner document is matched by its shape. */
@@ -359,28 +397,84 @@ async function recordConnectionBuckets(orgId: string, accountId: string): Promis
 }
 
 /**
- * A traffic record that points at a Pages project another Organization owns in the same account belongs to that
- * Organization's site. Never prepare or approve replacing it from here. Within one Organization, a record that
- * points at another site's Pages project belongs to that site: pass the requesting site (or its own Pages project,
- * whose ownership record names the site) to refuse it too. Records of the requesting site, and projects recorded
- * without a site, stay switchable.
+ * Every ownership record of a Pages project name, whichever Cloudflare account it was recorded under. A
+ * `<project>.pages.dev` address names one project, but the zone that holds a hostname and the account that
+ * hosts the project it points at can differ: a Hosting Group may host in one account while its DNS is in another.
  */
-export async function assertTrafficNotOwnedByOtherOrganization(orgId: string, accountId: string, records: Array<{ type: string; content: string }>,
+async function pagesProjectRecords(name: string): Promise<ResourceRecord[]> {
+  const records = await getStore().listDocs<ResourceRecord>('publishing_account_resources', { filters: [
+    { field: 'kind', op: '==', value: 'pages_project' }, { field: 'name', op: '==', value: name }] });
+  const current: ResourceRecord[] = [];
+  for (const record of records) if (await stillClaimed(record)) current.push(record);
+  return current;
+}
+
+/** The Pages project names a site publishes to or has published to: its generated name and the ones saved on it. */
+async function siteProjectNames(orgId: string, site: { id: string; hosting_project?: { project?: unknown } | null; publishing_migration?: { project?: unknown } | null; hosting_config?: { pages_project?: unknown } | null }): Promise<Set<string>> {
+  const target = await getStore().getDoc<{ last_publication?: { project?: unknown } | null }>(`${paths.site(orgId, site.id)}/publishing_targets/main`);
+  return new Set([generatedCloudflareNames(orgId, site.id).pages_project, site.hosting_project?.project, site.publishing_migration?.project, site.hosting_config?.pages_project, target?.last_publication?.project]
+    .filter((name): name is string => typeof name === 'string'));
+}
+
+/**
+ * Ownership records outlive the site they were written for: nothing removes them when a site is deleted or moves
+ * to another Organization. A record counts only while a site still stands behind it: the site it names exists in
+ * that Organization and still uses the project name, or, for a record that names no site, some site of the
+ * Organization does. A record nobody stands behind says nothing about who a hostname serves today.
+ */
+async function stillClaimed(record: ResourceRecord): Promise<boolean> {
+  const store = getStore();
+  type SiteDoc = Parameters<typeof siteProjectNames>[1];
+  if (record.site_id) {
+    const site = await store.getDoc<SiteDoc>(paths.site(record.org_id, record.site_id));
+    return Boolean(site) && (await siteProjectNames(record.org_id, site!)).has(record.name);
+  }
+  for (const site of await store.listDocs<SiteDoc>(paths.sites(record.org_id))) {
+    if ((await siteProjectNames(record.org_id, site)).has(record.name)) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether every one of these address records already leads to this site: a CNAME to a Pages project whose
+ * ownership record names the Organization and the site. Anything else (an A record, another target, a project
+ * recorded for nobody or for another site) is traffic that leads somewhere else. No records: false.
+ */
+export async function trafficServesSite(orgId: string, siteId: string, records: Array<{ type: string; content: string }>): Promise<boolean> {
+  if (!records.length) return false;
+  for (const record of records) {
+    const match = record.type === 'CNAME' ? /^(?:[a-z0-9-]+\.)?([a-z0-9-]{1,58})\.pages\.dev\.?$/.exec(String(record.content).toLowerCase()) : null;
+    if (!match) return false;
+    const owners = await pagesProjectRecords(match[1]);
+    if (!owners.length || owners.some(owner => owner.org_id !== orgId || owner.site_id !== siteId)) return false;
+  }
+  return true;
+}
+
+/**
+ * A traffic record that points at a Pages project another Organization owns belongs to that Organization's site,
+ * whichever Cloudflare account hosts that project, for as long as that site exists and uses the project. Never prepare or approve replacing it from here. Within one
+ * Organization, a record that points at another site's Pages project belongs to that site: pass the requesting
+ * site (or its own Pages project, whose ownership record names the site) to refuse it too. Records of the
+ * requesting site, and projects recorded without a site, stay switchable.
+ */
+export async function assertTrafficNotOwnedByOtherOrganization(orgId: string, records: Array<{ type: string; content: string }>,
   requester: { siteId?: string | null; project?: string | null } = {}): Promise<void> {
   let requestingSite: string | null | undefined = requester.siteId ?? undefined;
   for (const record of records) {
     if (record.type !== 'CNAME') continue;
     const match = /^(?:[a-z0-9-]+\.)?([a-z0-9-]{1,58})\.pages\.dev\.?$/.exec(record.content.toLowerCase());
     if (!match) continue;
-    const owner = await getStore().getDoc<ResourceRecord>(resourcePath(accountId, 'pages_project', match[1]));
-    if (owner && owner.org_id !== orgId) throw new ConnectionError('This hostname serves a site of another Typeroll Organization that uses the same Cloudflare account. Typeroll will not replace it. Choose another hostname, or remove it from the other site first.', 409, 'hostname_used_by_other_organization');
-    if (!owner?.site_id || match[1] === requester.project) continue;
+    const owners = await pagesProjectRecords(match[1]);
+    if (owners.some(owner => owner.org_id !== orgId)) throw new ConnectionError('This hostname serves a site of another Typeroll Organization. Typeroll will not replace it. Choose another hostname, or have that Organization remove the hostname from its site first.', 409, 'hostname_used_by_other_organization');
+    const sites = owners.map(owner => owner.site_id).filter((site): site is string => Boolean(site));
+    if (!sites.length || match[1] === requester.project) continue;
     if (requestingSite === undefined) {
       requestingSite = requester.project && /^[a-z0-9-]{1,58}$/.test(requester.project)
-        ? (await getStore().getDoc<ResourceRecord>(resourcePath(accountId, 'pages_project', requester.project)))?.site_id ?? null
+        ? (await pagesProjectRecords(requester.project)).find(owner => owner.org_id === orgId && owner.site_id)?.site_id ?? null
         : null;
     }
-    if (requestingSite && owner.site_id !== requestingSite) {
+    if (requestingSite && !sites.includes(requestingSite)) {
       throw new ConnectionError('This hostname serves another site of this Organization. Typeroll will not replace it. Remove the hostname from that site first, or choose another hostname.', 409, 'hostname_used_by_other_site');
     }
   }

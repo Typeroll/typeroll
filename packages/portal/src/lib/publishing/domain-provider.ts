@@ -14,6 +14,13 @@ export interface DomainPreparation {
   requirements: DnsRequirement[]; dns_fingerprint: string | null;
   action: 'verify' | 'configure_dns' | 'approve_cutover' | 'complete_validation';
   has_existing_traffic?: boolean;
+  /**
+   * The hostname has address records that lead somewhere other than this site's own deployment, so switching it
+   * takes a name that is in use. Unless the site already holds the hostname, the switch is approved by an owner or
+   * administrator of the owning Organization (domain-config: ownerApprovalHosts). Present whenever
+   * `has_existing_traffic` is true; a preparation stored before this field existed has none and is read as in use.
+   */
+  owner_approval_required?: boolean;
   /** `resolution` says how to proceed: accept the validation window on approval, or apply a multi-record change externally. */
   validation_blocker?: { code: 'domain_prevalidation_unavailable'; message: string; resolution?: 'accept_validation_window' | 'external_dns_change' } | null;
   zone_id?: string;
@@ -95,6 +102,13 @@ function httpValidation(domain: any) {
   const method = domain.validation_data?.method;
   return method === 'http' || (!method && ['initializing', 'pending'].includes(String(domain.status ?? 'pending')));
 }
+/** Whether any address record answers the hostname from somewhere other than this project (its production or a branch alias). */
+function leadsElsewhere(records: Array<{ type: string; content: string }>, project: string) {
+  return records.some(record => {
+    const content = String(record.content).toLowerCase().replace(/\.$/, '');
+    return !(record.type === 'CNAME' && (content === `${project}.pages.dev` || content.endsWith(`.${project}.pages.dev`)));
+  });
+}
 /** Whether any address record answers the hostname from somewhere other than this project's Pages address. */
 function pointsElsewhere(records: Array<{ type: string; content: string }>, traffic: DnsRequirement) {
   const target = traffic.content.toLowerCase().replace(/\.$/, '');
@@ -130,12 +144,19 @@ export async function preparePagesDomain(provider: Provider, input: { accountId:
   if (dnsRead.status === 'rejected') throw dnsRead.reason;
   let domain = domainRead.value;
   let discovered = dnsRead.value;
+  const addressRecordsOf = (records: any[]) => records.filter((record: any) => ['A', 'AAAA', 'CNAME'].includes(record.type));
+  // Ownership of the hostname's current traffic is settled before anything is registered for it.
+  const assertOwnTraffic = async () => {
+    if (input.orgId && discovered) await assertTrafficNotOwnedByOtherOrganization(input.orgId, addressRecordsOf(discovered.records), { project: input.project });
+  };
+  await assertOwnTraffic();
   if (!domain) {
     await provider(root, { method: 'POST', body: { name: hostname } });
     domain = await provider(`${root}/${hostname}`);
     // Registration can affect provider-managed records. Never reuse DNS state
     // across that mutation, even when its initial read was already complete.
     discovered = await readDns();
+    await assertOwnTraffic();
   }
   const traffic = trafficRequirement(hostname, input.project, input.branch, input.deployment);
   const requirements: DnsRequirement[] = [];
@@ -152,9 +173,10 @@ export async function preparePagesDomain(provider: Provider, input: { accountId:
     return result;
   }
   const { zone, records } = discovered!;
-  const addressRecords = records.filter((record: any) => ['A', 'AAAA', 'CNAME'].includes(record.type));
-  if (input.orgId) await assertTrafficNotOwnedByOtherOrganization(input.orgId, input.accountId, addressRecords, { project: input.project });
+  const addressRecords = addressRecordsOf(records);
   result.has_existing_traffic = addressRecords.length > 0;
+  // Always stated when there are records: a stored preparation without it predates the rule and is read as in use.
+  if (addressRecords.length) result.owner_approval_required = leadsElsewhere(addressRecords, input.project);
   result.zone_id = zone.id;
   result.previous_records = addressRecords.map(({ id, type, name, content, proxied, ttl }: any) => ({ id, type, name, content, proxied, ttl }));
   result.dns_fingerprint = trafficFingerprint(addressRecords);
