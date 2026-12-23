@@ -47,8 +47,11 @@ test('isolated origin keeps the actual editor and shared preview working without
     await heading.press('Enter');
     await expect.poll(async () => JSON.stringify((await (await page.request.get(`/api/sites/default/working-copy/page/${id}`)).json()).working_copy)).toContain('Edited isolated heading');
     expect(asset).toBeTruthy();
+    // Control: the same address answers on the portal host, so the 404s below come from the preview host.
+    expect((await page.request.get(new URL(asset!, PORTAL_ORIGIN).href)).status()).toBe(200);
     for (const path of ['/api/auth/get-session', '/api/v1/sites', '/app', ...(asset ? [new URL(asset, PORTAL_ORIGIN).pathname] : [])]) {
-      const response = await page.request.get(origin + path);
+      // Browsers resolve *.localhost themselves; Node asks the machine's DNS, which may not know it.
+      const response = await page.request.get(new URL(path, PORTAL_ORIGIN).href, { headers: { Host: new URL(origin).host } });
       expect(response.status()).toBe(404);
       expect(response.headers()['set-cookie']).toBeUndefined();
     }
