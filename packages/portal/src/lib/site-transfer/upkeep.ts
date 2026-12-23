@@ -317,7 +317,7 @@ async function releaseMovedHosts(run: UpkeepRun, target: { account_id: string; p
   if (!moved || moved.source.project !== target.project || moved.source.account_id !== target.account_id) return null;
   const root = `/accounts/${target.account_id}/pages/projects/${target.project}/domains`;
   const own = await targetPublication(run);
-  const served = Boolean(own) && own !== moved.publication_id && (await siteTransferCleanupRuntime.serving(moved.website_host, own!)).status === 'serving';
+  const served = await movedDomainLeft(run) || (Boolean(own) && own !== moved.publication_id && (await siteTransferCleanupRuntime.serving(moved.website_host, own!)).status === 'serving');
   const released = (run.cleanup.progress?.released_hosts as string[] | undefined) ?? [];
   if (!served) {
     for (const host of released) await pages(root, { method: 'POST', body: { name: host } }).catch(ignoreError('upkeep/releaseMovedHosts/attach'));
@@ -355,12 +355,29 @@ async function releaseMovedMedia(run: UpkeepRun, media: SiteTransferDomainMedia)
   return { status: 'pending', message: `${names} was removed from ${media.source!.bucket}. Typeroll checks the address again before it deletes the files.` };
 }
 
+/** The source confirmed that the domain the transfer moved is not used for the site any more, and its copied publication still does not answer there. */
+async function movedDomainLeft(run: UpkeepRun): Promise<boolean> {
+  const moved = run.transfer.domain?.result;
+  if (!moved || !run.cleanup.domain_moved_confirmed) return false;
+  const own = await targetPublication(run);
+  for (const publication of new Set([moved.publication_id, ...own ? [own] : []])) {
+    if ((await siteTransferCleanupRuntime.serving(moved.website_host, publication)).status === 'serving') return false;
+  }
+  return true;
+}
+
 async function servingReleased(run: UpkeepRun): Promise<SiteTransferCleanup['serving_released']> {
   if (run.cleanup.serving_released) return run.cleanup.serving_released;
   const completed = Date.parse(run.transfer.completed_at ?? run.transfer.accepted_at ?? run.transfer.created_at);
   const published = await firstPublicationAfter(run.ids.toOrg, run.ids.toSite, completed);
-  if (published === null) return null;
   const hosts = servedHosts(run.cleanup);
+  // Confirmed and checked: the moved domain no longer reaches the publication both accounts served. Then nothing
+  // depends on the source's deployment, also when the target never publishes the site or uses the domain elsewhere.
+  if (await movedDomainLeft(run)) {
+    const { actor, detail } = run.cleanup.domain_moved_confirmed!;
+    return { at: new Date(run.now).toISOString(), reason: 'confirmed', actor, detail: `${hosts.join(', ')} no longer serves the site, as confirmed and checked${detail ? `: ${detail}` : '.'}` };
+  }
+  if (published === null) return null;
   if (!hosts.length) return { at: new Date(run.now).toISOString(), reason: 'target_serves', detail: 'The target published the site.' };
   const domains = await getStore().getDoc<DomainConfiguration>(siteDomainConfigPath(run.ids.toOrg, run.ids.toSite));
   const targetHosts = new Set([domains?.active?.website_host, ...(domains?.active?.redirect_hosts ?? []), ...(domains?.media_aliases ?? []).map(alias => (alias as { host?: string }).host)]
@@ -457,7 +474,7 @@ async function retireForwarding(run: UpkeepRun, entry: SiteTransferCleanupItem):
   const hold = await store.getDoc<SiteTransferHold>(path);
   if (!hold || hold.kind !== 'forwarding' || hold.transfer_id !== run.transfer.id) { update(run, entry, 'removed', 'The forwarding alias was removed.'); return; }
   const published = await firstPublicationAfter(run.ids.toOrg, run.ids.toSite, Date.parse(hold.completed_at ?? hold.created_at));
-  if (published === null) { update(run, entry, 'waiting', `Forwarding continues until the target first publishes the site, for ${SITE_TRANSFER_FORWARDING_GRACE_DAYS} days after, and while this Organization's deployment still serves it.`); return; }
+  if (published === null && !(hold.serving && run.cleanup.serving_released)) { update(run, entry, 'waiting', `Forwarding continues until the target first publishes the site, for ${SITE_TRANSFER_FORWARDING_GRACE_DAYS} days after, and while this Organization's deployment still serves it.`); return; }
   // The hold also keeps what the source's deployment serves owned; forwarding lasts while it serves.
   if (!run.cleanup.serving_released) { update(run, entry, 'waiting', 'Forwarding continues while this Organization\'s deployment still serves the site, and for a while after it stops.'); return; }
   let current = hold;
@@ -470,7 +487,7 @@ async function retireForwarding(run: UpkeepRun, entry: SiteTransferCleanupItem):
   // No end yet (the release is still not recorded) is "not yet", never "ended".
   const ends = forwardingEnds(current, published);
   if (ends === null) { update(run, entry, 'waiting', 'Forwarding continues while this Organization\'s deployment still serves the site, and for a while after it stops.'); return; }
-  if (ends > run.now) { update(run, entry, 'waiting', `Forwarding ends on ${new Date(ends).toISOString().slice(0, 10)}: ${SITE_TRANSFER_FORWARDING_GRACE_DAYS} days after the target first published, and at least ${SITE_TRANSFER_FORWARDING_RELEASE_MARGIN_DAYS} days after this Organization's deployment stopped serving the site.`); return; }
+  if (ends > run.now) { update(run, entry, 'waiting', `Forwarding ends on ${new Date(ends).toISOString().slice(0, 10)}: ${SITE_TRANSFER_FORWARDING_GRACE_DAYS} days after ${published === null ? 'the domain stopped serving the site' : 'the target first published'}, and at least ${SITE_TRANSFER_FORWARDING_RELEASE_MARGIN_DAYS} days after this Organization's deployment stopped serving the site.`); return; }
   const retired: SiteTransferHold = { kind: 'retired', transfer_id: hold.transfer_id, org_id: hold.org_id, site_id: hold.site_id, created_at: hold.created_at, completed_at: hold.completed_at, retire_after: new Date(ends).toISOString(), serving_released_at: current.serving_released_at ?? new Date(run.now).toISOString() };
   // Replaced whole: the reservation keeps no forwarding fields.
   await store.setDoc(path, retired as unknown as Record<string, unknown>);
@@ -731,7 +748,8 @@ export async function confirmDomainMoved(transfer: StoredTransfer, actor: SiteTr
   if (!hosts.length) throw new SiteTransferError('The site served no custom domain from this Organization; nothing to confirm.', 409, 'no_custom_domain');
   const snapshot = transfer.cleanup.plan.release_snapshot as DomainReleaseSnapshot | null | undefined;
   if (!snapshot) throw new SiteTransferError(`Typeroll has no record of what ${hosts.join(', ')} served from this Organization, so it cannot check that the domain moved. Contact support with the transfer id.`, 409, 'domain_move_unverifiable');
-  const decision = await siteTransferCleanupRuntime.domainMoved(transfer.source_org_id, snapshot);
+  const moved = transfer.domain?.result;
+  const decision = await siteTransferCleanupRuntime.domainMoved(transfer.source_org_id, moved ? { ...snapshot, moved_hosts: movedHosts(moved) } : snapshot);
   if (!decision.allowed) throw new SiteTransferError(`${decision.message} Confirm again once it no longer does.`, decision.status, decision.code, { ...(decision.host ? { host: decision.host } : {}), retryable: true });
   const store = getStore();
   const path = siteTransferPaths.transfer(transfer.id);

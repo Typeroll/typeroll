@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.164
+
+- A site that moved with its domain can give the domain up without publishing first. Before, **Release this domain** was refused because no hosting project was recorded for the site, so the site could not be archived or deleted either.
+- The sending Organization can confirm that a moved domain is no longer used, also when the receiver never publishes. Typeroll checks that the domain does not reach the site, and then removes the old hosting, files and repository. The domain still listed as deactivated in the old hosting project no longer stops the confirmation; the cleanup detaches it. Forwarding of forms and analytics then ends 30 days after the domain stopped serving the site.
+- Dependency updates for published advisories: parse5 8.1.1 and postcss-selector-parser 7.2.1.
+
 ## 0.3.163
 
 - The receiver of a site that moved with its domain can publish it. Before, the note that the domain was moving came along with the site, so its first publication was refused, and the sender's old deployment was kept waiting for it. Sites that already moved are corrected by the transfer's next follow-up, within six hours or when either Organization continues the transfer.
