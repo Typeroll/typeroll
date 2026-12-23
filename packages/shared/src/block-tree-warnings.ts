@@ -24,6 +24,7 @@ import { tabChoiceLimits, TABS_MAX_CHOICES, TABS_PANEL_COUNT } from './tabs.js';
 import { TABS_LINK_CHOICES_RENDER_VERSION } from './render-version.js';
 import { CORE_ICON_NAMES, isUnknownIconName } from './icons.js';
 import { cssOutsideRules } from './custom-css.js';
+import { buttonRuns } from './button-runs.js';
 
 let coreRegistry: Map<string, BlockType> | undefined;
 
@@ -45,7 +46,7 @@ export interface BlockTreeWarning {
    * `site_logo_animation_unusable` needs the animation's file
    * (logo-animation.ts); the portal adds it the same way.
    */
-  code: 'ineffective_whole_card_link' | 'site_logo_animation_unusable' | 'unknown_icon' | 'flow_container_background' | 'children_in_slot_block' | 'unknown_style_override' | 'heading_part_as_text' | 'field_type_mismatch' | 'unknown_field' | 'unknown_style' | 'style_target_mismatch' | 'part_style_contrast' | 'part_style_needs_render_version' | 'consent_embed_without_banner' | 'embed_iframe_host_blocked' | 'custom_css_outside_rule' | 'tabs_choices_not_shown' | 'site_logo_mode_unavailable' | 'navigation_heading_font_small';
+  code: 'buttons_without_row' | 'ineffective_whole_card_link' | 'site_logo_animation_unusable' | 'unknown_icon' | 'flow_container_background' | 'children_in_slot_block' | 'unknown_style_override' | 'heading_part_as_text' | 'field_type_mismatch' | 'unknown_field' | 'unknown_style' | 'style_target_mismatch' | 'part_style_contrast' | 'part_style_needs_render_version' | 'consent_embed_without_banner' | 'embed_iframe_host_blocked' | 'custom_css_outside_rule' | 'tabs_choices_not_shown' | 'site_logo_mode_unavailable' | 'navigation_heading_font_small';
   /** The block's id where it has one; a tree may be written before ids exist. */
   block_id?: string;
   /** Path to the offending key, e.g. `blocks[0].style_overrides.class`. */
@@ -133,6 +134,10 @@ export function blockTreeWarnings(value: unknown, root = 'blocks', registry?: Re
   };
 
   visit(value, root);
+  for (const run of buttonRuns(value, root)) {
+    warnings.push({ code: 'buttons_without_row', ...(run.ids[0] ? { block_id: run.ids[0] } : {}), block_type: 'core/button', path: run.path,
+      message: `${run.ids.length} buttons follow each other, so they stand under each other. For buttons side by side, put them in a core/container with direction "row", wrap "wrap" and gap "md".${run.in_flow_container ? ' In this container with layout "flow" they also touch each other below render version 43, and its gap does nothing.' : ''}` });
+  }
   const types = registry ?? (coreRegistry ??= buildCoreBlockRegistry());
   warnings.push(...unknownTreeFields(value, types, root));
   for (const [block, at] of typed) warnings.push(...unknownItemFields(block, types, { path: `${at}.data` }));

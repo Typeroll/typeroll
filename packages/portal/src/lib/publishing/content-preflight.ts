@@ -1,4 +1,4 @@
-import { globalBlockRefs, liveListProblem, blockTreeError, cookieReopenLinkWarning, CORE_BLOCK_TYPES, findMenu, unknownSiteFieldReferences, unknownSnippetReferences, type SiteFieldGroup, isMenuNavigation, locationConflicts, resolveMenu, resolveRenderVersion, validateMenu, withGlobalBlockContent, globalBlockSourceFromPartials, siteTaxonomies, TERM_BLOCK_FIELDS, type Block, type BlockType, type ContentType, type Menu, type MenuPage } from '@typeroll/shared';
+import { FLOW_CONTAINER_GAP_RENDER_VERSION, globalBlockRefs, liveListProblem, touchingButtonRuns, blockTreeError, cookieReopenLinkWarning, CORE_BLOCK_TYPES, findMenu, unknownSiteFieldReferences, unknownSnippetReferences, type SiteFieldGroup, isMenuNavigation, locationConflicts, resolveMenu, resolveRenderVersion, validateMenu, withGlobalBlockContent, globalBlockSourceFromPartials, siteTaxonomies, TERM_BLOCK_FIELDS, type Block, type BlockType, type ContentType, type Menu, type MenuPage } from '@typeroll/shared';
 import { projectPublicationBlocks, projectPublicationBlockTypes, projectPublicationSchema } from '../../../../../scripts/lib/publication-blocks.mjs';
 import { listBlocksUsedInHtml } from '../block-html-refs';
 import { ConnectionError } from './connections';
@@ -221,6 +221,17 @@ export function publicationSnippetWarnings(publication: { pages?: Document[]; pa
   for (const partial of publication.partials ?? []) check(partial.blocks, `partial ${partial.id}`);
   for (const template of publication.pageTemplates ?? []) check(template.blocks, `page template ${template.id}`);
   return warnings;
+}
+
+/** Places where buttons touch each other because nothing puts them in a row; one line, however many there are. */
+export function publicationButtonWarnings(publication: { settings?: Record<string, any>; pages?: Document[]; partials?: Document[]; pageTemplates?: Document[] }): string[] {
+  const places: string[] = [];
+  const check = (blocks: unknown, where: string) => { if (touchingButtonRuns(blocks, publication.settings?.render_version).length) places.push(where); };
+  for (const page of publication.pages ?? []) check(page.blocks, `page ${page.id}`);
+  for (const partial of publication.partials ?? []) check(partial.blocks, `partial ${partial.id}`);
+  for (const template of publication.pageTemplates ?? []) check(template.blocks, `page template ${template.id}`);
+  if (!places.length) return [];
+  return [`Buttons touch each other in ${places.slice(0, 5).join(', ')}${places.length > 5 ? ` and ${places.length - 5} more` : ''}: they follow each other in a container with the layout Flow. Put them in a row (a container with the direction Row, wrap and a gap), or upgrade to render version ${FLOW_CONTAINER_GAP_RENDER_VERSION}.`];
 }
 
 /**

@@ -9,6 +9,8 @@ import type { SiteStyle, StyleProps } from './site-styles.js';
 export type FooterSpacingStep = keyof typeof TOKEN_SCALES.space;
 export type FooterSpacing = ResponsiveValue<FooterSpacingStep | number>;
 export interface FooterSpacingWarning { code: 'footer_spacing_zero'; block_id: string; breakpoints: Breakpoint[]; message: string }
+/** What a save says about a page's layout. */
+export type LayoutWarning = FooterSpacingWarning | { code: 'buttons_touch'; block_id: string; message: string }
 
 
 const zero = (v: unknown) => v === 0 || typeof v === 'string' && /^(?:none|0(?:\.0+)?(?:px|rem|em)?)$/.test(v.trim());

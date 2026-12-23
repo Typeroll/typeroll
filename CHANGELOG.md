@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.162
+
+- Render version 43 (Space between the blocks in a flow container): blocks in a container with the layout Flow stand apart by `--block-gap-tight`, so a button no longer touches the text above it or the next button. The container's Gap and Gap (px) now apply with that layout, also per screen size; before, they did nothing there. Gap none keeps blocks flush, and sections that follow each other still touch.
+- Adding or duplicating a button next to another one in the editor offers **Put them side by side**, which puts them in a row that wraps. Writes through the API and MCP answer with the warning `buttons_without_row`. Below render version 43, saving and publishing name the places where buttons touch each other.
+- The last redirect host of a site can be removed, and releasing a domain releases its redirect hosts too. Before, the host stayed in the settings, and no other site of the Organization could use it.
+- Moving a site with its domain no longer stops when the Cloudflare connection may not read one kind of rule. The rules it could not read are in the list of what the owner handles. A step that Cloudflare refuses for lack of permission says which request it was, instead of asking to try again.
+- Values that no longer apply are cleared where they stayed before: the custom domain fields of a site with bound hosting after its domain is removed, the container version a build agent stopped reporting, and the address of an earlier step in the GitHub connection check.
+
 ## 0.3.161
 
 - The Site logo can play a brand's frame animation: the frames step forward when a visitor points at the logo or reaches it with the keyboard, and backwards after, also when it is left halfway. Choose an SVG under **Animation on hover (SVG)** (`hover_animation`, and `hover_duration_ms` for the time). Its frames are groups directly under the root whose id starts with `frame`. The picture stays a sharp vector, `currentColor` follows the text, and there is no JavaScript. Touch screens, visitors who prefer reduced motion and sites with reduced motion see the first frame. It works at every render version, also with SVGs that are in the library already. A logo without it renders byte for byte as before.

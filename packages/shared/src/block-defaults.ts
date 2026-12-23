@@ -406,3 +406,35 @@ ${[
     containerStep('x', 'md', '.75rem', .025, '1rem'), containerStep('x', 'lg', '1rem', .05, '2rem'), containerStep('x', 'xl', '1.25rem', .075, '3rem'),
   ].join('\n')}`,
 };
+
+const FLOW_CONTAINER = '[data-block="semantic-container"]:not([data-rhythm="article"])';
+/** Bands that follow each other touch, as they do directly in a page: their own padding is the space. */
+const FLOW_BAND = '[data-block="section"],[data-block="hero"],[data-block="container"][data-width="full"],[data-block="semantic-container"][data-width="full"],style,script';
+const flowSiblings = (container: string, before: string, block: string) =>
+  `${container} > ${before} + ${block},\n${container} > ${before} + :is(style,script) + ${block}`;
+const FLOW_GAP_CHOSEN = `:is(${['none', 'xs', 'sm', 'md', 'lg', 'xl'].map(step => `[style*="--gap:${step}"]`).join(',')},[style*="--gap_px:"])`;
+/** The blocks of a flow container that stand apart: all but touching bands, and with a chosen gap those too. */
+const flowGap = (parent: string, variable: string) => `${flowSiblings(`${parent}${FLOW_CONTAINER}`, `:where(:not(${FLOW_BAND}))`, `[data-block]:where(:not(${FLOW_BAND}))`)},
+${flowSiblings(`${parent}${FLOW_CONTAINER}${FLOW_GAP_CHOSEN}`, ':not(style,script)', '[data-block]')} { margin-block-start:var(${variable}, var(--block-gap-tight, .75rem)); }`;
+
+/**
+ * Render version 43 type defaults (FLOW_CONTAINER_GAP_RENDER_VERSION): applied
+ * after the version 40 defaults, like them per block type.
+ *
+ * A container with the layout Flow is not a flex box, so its Gap did nothing,
+ * and since version 14 its blocks had no margin either: a button sat flush
+ * against the text above it and against the next button.
+ *
+ * The gap is written to --container-gap, as for a flex container, so a Gap per
+ * screen size works too. A block's margin cannot read its parent's gap from a
+ * variable it sets itself, so a flow container directly in another one hands
+ * its own gap to its blocks in a second variable.
+ */
+export const BLOCK_TYPE_DEFAULTS_V43: Record<string, string> = {
+  'core/container': `/* Blocks in a flow container keep the tight step of an article apart; a Gap that is chosen, also none, sets it for all of them. */
+[data-block="semantic-container"] { --container-gap:initial; --flow-gap:var(--gap_px, var(--container-gap)); }
+${FLOW_CONTAINER} > [data-block="semantic-container"] { --flow-gap:inherit; --flow-gap-inner:var(--gap_px, var(--container-gap)); }
+${Object.entries({ none: '0px', xs: '.25rem', sm: '.5rem', md: '1rem', lg: '2rem', xl: '3rem' }).map(([step, value]) => `[data-block="semantic-container"][style*="--gap:${step}"] { --container-gap:${value}; }`).join('\n')}
+${flowGap('', '--flow-gap')}
+${flowGap(`${FLOW_CONTAINER} > `, '--flow-gap-inner')}`,
+};

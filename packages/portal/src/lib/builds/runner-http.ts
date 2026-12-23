@@ -497,7 +497,7 @@ async function claimedStep(org: string, engine: EngineConfiguration, claim: Buil
   // A retry after an agent lost its lease may run on the engine: the job names who builds it now.
   if (metadata.kind === 'publication' && (agent || task.attempt > 1)) await recordJobRunner(task.identity, agent?.runner ?? null);
   const agentRecord = agent?.runner.agent_id ? await store.getDoc<BuildAgent>(buildAgentPath(org, agent.runner.agent_id)) : null;
-  const usage = runnerUsage(engine, input, agent && { runner: agent.runner, version: agent.version, platform: agentRecord?.platform, arch: agentRecord?.arch, sandbox: agentRecord?.last_state?.container.sandbox });
+  const usage = runnerUsage(engine, input, agent && { runner: agent.runner, version: agent.version, platform: agentRecord?.platform, arch: agentRecord?.arch, sandbox: agentRecord?.last_state?.container.sandbox ?? undefined });
   // Kept on the step so its completion is attributed to the same method and versions.
   await store.compareAndUpdateDoc<BuildTask>(`${buildTasksPath(org)}/${claim.key}`, current => current.lease_id === claim.lease_id, { runner_usage: usage });
   logRunnerUsage('claimed', org, { kind: metadata.kind, site_id: task.identity.site_id, attempt: task.attempt }, usage);
