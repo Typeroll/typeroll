@@ -79,6 +79,7 @@ describe('local E2E authentication', () => {
     ['when accounts are configured', () => { process.env.AUTH_SECRET = 'real-auth-secret-0123456789abcdef-0123456789'; }],
     ['with any AUTH_SECRET, even an unusable one', () => { process.env.AUTH_SECRET = 'short'; }],
     ['in the EU store jurisdiction of a deployed Worker', () => { process.env.STORE_JURISDICTION = 'eu'; }],
+    ['in the global store jurisdiction of a deployed Worker', () => { process.env.STORE_JURISDICTION = 'global'; }],
     ['without a store jurisdiction setting', () => { delete process.env.STORE_JURISDICTION; }],
     ['on a public portal origin', () => { process.env.PORTAL_PUBLIC_URL = 'https://app.typeroll.com'; }],
     ['on a look-alike loopback host', () => { process.env.PORTAL_PUBLIC_URL = 'http://127.0.0.1.example.test'; }],

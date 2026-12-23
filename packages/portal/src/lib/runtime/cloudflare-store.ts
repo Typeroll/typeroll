@@ -1,7 +1,12 @@
 // The document store on Cloudflare: a ShardedStore whose objects are Durable
 // Objects of one class (`DocumentStore`, binding `STORE`). Every stub is
-// created in the EU jurisdiction. Only local development (workerd has no
-// jurisdictions) may set STORE_JURISDICTION=none, in `.dev.vars`.
+// created in the installation's jurisdiction (STORE_JURISDICTION):
+//   eu      the EU jurisdiction; the default, and what Typeroll Cloud runs
+//   global  no jurisdiction, for a self-hosted installation outside the EU
+//   none    no jurisdiction, for local development only (workerd has none);
+//           it is also one of the conditions of local E2E mode (local-e2e.ts)
+// Objects of one jurisdiction are invisible from another, so an installation
+// keeps the value it was created with.
 
 import { ShardedStore } from '../store/sharded-store';
 import { durableObjectTransport, type DocumentStoreRpc } from '../store/durable-object';
@@ -16,9 +21,18 @@ export interface DurableObjectNamespaceLike {
 
 export interface StoreEnv { STORE: DurableObjectNamespaceLike; STORE_JURISDICTION?: string }
 
-/** The stub of one store object, always in the EU jurisdiction. */
+export type StoreJurisdiction = 'eu' | 'global' | 'none';
+
+/** The configured jurisdiction; null for a value this release does not know. Unset means eu. */
+export function storeJurisdiction(env: { STORE_JURISDICTION?: string }): StoreJurisdiction | null {
+  const value = env.STORE_JURISDICTION?.trim() || 'eu';
+  return value === 'eu' || value === 'global' || value === 'none' ? value : null;
+}
+
+/** The stub of one store object. An unknown setting stays in the EU, where readiness reports it. */
 export function storeObject(env: StoreEnv, name: string): DocumentStoreRpc {
-  const namespace = env.STORE_JURISDICTION === 'none' ? env.STORE : env.STORE.jurisdiction('eu');
+  const jurisdiction = storeJurisdiction(env);
+  const namespace = jurisdiction === 'global' || jurisdiction === 'none' ? env.STORE : env.STORE.jurisdiction('eu');
   return namespace.get(namespace.idFromName(name)) as DocumentStoreRpc;
 }
 

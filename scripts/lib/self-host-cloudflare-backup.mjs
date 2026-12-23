@@ -33,7 +33,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { SELF_HOST_BACKUP_FORMAT_VERSION } from './self-host-schema.mjs';
-import { SelfHostError } from './self-host-cloudflare.mjs';
+import { SelfHostError, jurisdictionArgs } from './self-host-cloudflare.mjs';
 
 export const TRANSFER_PATH = '/api/internal/store-transfer';
 export const TRANSFER_TOKEN = 'TYPEROLL_STORE_TRANSFER_TOKEN';
@@ -98,11 +98,11 @@ function writeJsonAtomic(file, value) {
   fs.renameSync(temporary, file);
 }
 
-async function uploadToBucket({ deps, bucket, key, file }) {
+async function uploadToBucket({ deps, bucket, jurisdiction, key, file }) {
   if (fs.statSync(file).size > WRANGLER_PUT_LIMIT) {
-    throw new SelfHostError(`${path.basename(file)} is larger than wrangler uploads (300 MiB); copy it to ${bucket}/${key} with the R2 S3 API (https://<account>.eu.r2.cloudflarestorage.com) and rerun with --skip-upload`);
+    throw new SelfHostError(`${path.basename(file)} is larger than wrangler uploads (300 MiB); copy it to ${bucket}/${key} with the R2 S3 API (https://<account>.${jurisdiction === 'eu' ? 'eu.' : ''}r2.cloudflarestorage.com) and rerun with --skip-upload`);
   }
-  await deps.wrangler(['r2', 'object', 'put', `${bucket}/${key}`, '--file', file, '--jurisdiction', 'eu', '--remote']);
+  await deps.wrangler(['r2', 'object', 'put', `${bucket}/${key}`, '--file', file, ...jurisdictionArgs(jurisdiction), '--remote']);
 }
 
 async function verifyLocal(lib, files) {
@@ -115,9 +115,9 @@ async function verifyLocal(lib, files) {
 
 /**
  * Export the store into `dir` (store.ndjson, its manifest, backup.json),
- * verify it locally and copy it to `<run>/` in the EU backups bucket.
+ * verify it locally and copy it to `<run>/` in the backups bucket.
  */
-export async function backupStore({ lib, client, origin, dir, bucket, run, coreVersion, deps, upload = true, now = () => new Date().toISOString(), log = () => {} }) {
+export async function backupStore({ lib, client, origin, dir, bucket, jurisdiction = 'eu', run, coreVersion, deps, upload = true, now = () => new Date().toISOString(), log = () => {} }) {
   if (!RUN.test(run)) throw new SelfHostError(`Invalid backup run name ${run}`);
   const files = backupFiles(dir);
   if (fs.existsSync(files.data) || fs.existsSync(files.manifest)) throw new SelfHostError(`Refusing to overwrite the backup in ${dir}`);
@@ -141,12 +141,12 @@ export async function backupStore({ lib, client, origin, dir, bucket, run, coreV
     core_version: coreVersion,
     records: manifest.records,
     sha256: manifest.sha256,
-    bucket: upload ? { name: bucket, jurisdiction: 'eu', run } : null,
+    bucket: upload ? { name: bucket, jurisdiction, run } : null,
   };
   if (upload) {
-    log(`copying the backup to ${bucket}/${run}/ (eu)`);
-    await uploadToBucket({ deps, bucket, key: `${run}/store.ndjson`, file: files.data });
-    await uploadToBucket({ deps, bucket, key: `${run}/store.manifest.json`, file: files.manifest });
+    log(`copying the backup to ${bucket}/${run}/ (${jurisdiction})`);
+    await uploadToBucket({ deps, bucket, jurisdiction, key: `${run}/store.ndjson`, file: files.data });
+    await uploadToBucket({ deps, bucket, jurisdiction, key: `${run}/store.manifest.json`, file: files.manifest });
   }
   writeJsonAtomic(files.descriptor, descriptor);
   return descriptor;
@@ -159,11 +159,11 @@ export function restoreRun(manifest) {
 
 /**
  * Restore a backup directory into the installation: verify it locally, copy
- * it to `<run>/` in the EU backups bucket, then verify, import and compare it
+ * it to `<run>/` in the backups bucket, then verify, import and compare it
  * through the portal until each step is done. Rerunning resumes. The import
  * never overwrites a document that differs, unless `force`.
  */
-export async function restoreStore({ lib, client, dir, bucket, deps, run, force = false, upload = true, log = () => {} }) {
+export async function restoreStore({ lib, client, dir, bucket, jurisdiction = 'eu', deps, run, force = false, upload = true, log = () => {} }) {
   const files = backupFiles(dir);
   const manifest = await verifyLocal(lib, files);
   const name = run ?? restoreRun(manifest);
@@ -177,9 +177,9 @@ export async function restoreStore({ lib, client, dir, bucket, deps, run, force 
   if (status) checked(status);
   if (!status) {
     if (!upload) throw new SelfHostError('The run has no store.manifest.json');
-    log(`copying the backup to ${bucket}/${name}/ (eu)`);
-    await uploadToBucket({ deps, bucket, key: `${name}/store.ndjson`, file: files.data });
-    await uploadToBucket({ deps, bucket, key: `${name}/store.manifest.json`, file: files.manifest });
+    log(`copying the backup to ${bucket}/${name}/ (${jurisdiction})`);
+    await uploadToBucket({ deps, bucket, jurisdiction, key: `${name}/store.ndjson`, file: files.data });
+    await uploadToBucket({ deps, bucket, jurisdiction, key: `${name}/store.manifest.json`, file: files.manifest });
   }
 
   if (!status?.verify?.ok || status.verify.export_sha256 !== manifest.sha256) {

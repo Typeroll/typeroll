@@ -123,8 +123,8 @@ for production configuration.
 
 A self-hosted installation runs in your own Cloudflare account: the portal and
 Forms Workers from the same released, provenance-verified bundle Typeroll Cloud
-deploys, Durable Objects for content and accounts, and R2 for media, all in the
-EU jurisdiction. Start with `config/self-host-cloudflare.example.json` and
+deploys, Durable Objects for content and accounts, and R2 for media, in the EU
+jurisdiction by default. Start with `config/self-host-cloudflare.example.json` and
 `.env.self-host.example`, review `npm run self-host:cloudflare:plan`, then run
 `npm run self-host:cloudflare:apply`. `npm run self-host:cloudflare:doctor`
 checks both Workers, and `self-host:cloudflare:backup` / `restore` export and

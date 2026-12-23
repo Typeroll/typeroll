@@ -3,10 +3,10 @@
 //
 //   plan    verify the release bundle, derive the Worker configurations,
 //           dry-run them and show what apply would change (read-only)
-//   apply   create the EU R2 buckets, set secrets, upload and deploy the
+//   apply   create the R2 buckets, set secrets, upload and deploy the
 //           portal and Forms Workers, then run doctor
 //   doctor  check /api/version and /api/readyz of both Workers
-//   backup  export the document store to a local directory and the EU bucket
+//   backup  export the document store to a local directory and the backups bucket
 //   restore import a backup directory into the installation and compare it
 //
 // Guide: packages/docs-site/src/content/docs/guides/self-hosting.mdx.
@@ -162,14 +162,14 @@ export async function main(argv = process.argv.slice(2), {
       const version = await (await deps.fetch(`${origins.portal}/api/version`, { redirect: 'error' })).json();
       const run = `backup-${new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')}`;
       const dir = path.resolve(values.out ?? path.join('backups', run));
-      const descriptor = await backupStore({ lib, client, origin: origins.portal, dir, bucket: config.buckets.backups, run, coreVersion: version.core_version, deps, upload, log });
+      const descriptor = await backupStore({ lib, client, origin: origins.portal, dir, bucket: config.buckets.backups, jurisdiction: config.jurisdiction, run, coreVersion: version.core_version, deps, upload, log });
       out({ dir, ...descriptor });
       return 0;
     }
 
     if (!values.in) throw new UsageError('restore needs --in DIR');
     requireExactConfirmation(new URL(origins.portal).host, values.confirm, 'Restore target host');
-    const result = await restoreStore({ lib, client, dir: path.resolve(values.in), bucket: config.buckets.backups, deps, run: values.run, force: values.force, upload, log });
+    const result = await restoreStore({ lib, client, dir: path.resolve(values.in), bucket: config.buckets.backups, jurisdiction: config.jurisdiction, deps, run: values.run, force: values.force, upload, log });
     out(result);
     return result.ok ? 0 : 1;
   } catch (error) {

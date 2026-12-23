@@ -6,7 +6,7 @@ import test from 'node:test';
 import { assetNames, buildBundle } from './release-worker-bundle.mjs';
 import {
   SelfHostError, applySelfHost, buildPlan, deriveSelfHostConfigs, doctorSelfHost, inspectAccount, obtainBundle,
-  prepareBundle, readSecrets, secretNames, uploadMode, validateSelfHostConfig,
+  prepareBundle, readSecrets, secretNames, uploadMode, validateDerivedConfig, validateSelfHostConfig,
 } from './lib/self-host-cloudflare.mjs';
 import { main } from './self-host-cloudflare.mjs';
 
@@ -98,7 +98,14 @@ function fakeDeps({ scripts = {}, buckets = {}, attested = true, versionHealthy 
       if (args.includes('--secrets-file')) calls.push(['secrets-file', Object.keys(JSON.parse(fs.readFileSync(secretsFile, 'utf8'))).sort().join(',')]);
       return `${type}-0000-0000-0000-000000000000`.slice(0, 36);
     },
-    async api(apiPath) {
+    async api(apiPath, headers = {}) {
+      calls.push(['api', apiPath, headers]);
+      const settings = apiPath.match(/\/workers\/scripts\/(.+)\/settings$/)?.[1];
+      if (settings) {
+        return scripts[settings]?.store_jurisdiction
+          ? { status: 200, body: { success: true, result: { bindings: [{ type: 'plain_text', name: 'STORE_JURISDICTION', text: scripts[settings].store_jurisdiction }] } } }
+          : { status: 200, body: { success: true, result: { bindings: [] } } };
+      }
       const bucket = apiPath.match(/\/r2\/buckets\/(.+)$/)?.[1];
       if (bucket) return buckets[bucket] ? { status: 200, body: { success: true, result: { name: bucket, jurisdiction: buckets[bucket] } } } : { status: 404, body: { success: false } };
       const script = apiPath.match(/\/workers\/services\/(.+)$/)?.[1];
@@ -190,6 +197,11 @@ test('derives EU-only portal and Forms configurations from the generated one', (
   assert.deepEqual(portal.migrations, generated.migrations);
   assert.equal(portal.vars.R2_BUCKET, 'typeroll-media');
   assert.equal(portal.vars.R2_PRIVATE_BUCKET, 'typeroll-private-drafts');
+  // The profile's buckets are EU buckets; the portal signs uploads for the EU endpoint only for listed names.
+  assert.equal(portal.vars.R2_EU_BUCKETS, 'typeroll-media,typeroll-private-drafts,typeroll-backups');
+  const extra = validateSelfHostConfig({ ...rawConfig, vars: { R2_EU_BUCKETS: 'org-media, typeroll-media' } });
+  assert.equal(deriveSelfHostConfigs({ config: extra, generated, release, digest: `sha256:${'d'.repeat(64)}` }).configs.portal.vars.R2_EU_BUCKETS,
+    'typeroll-media,typeroll-private-drafts,typeroll-backups,org-media');
   assert.equal(portal.vars.SITES_BASE_DOMAIN, 'sites.example.org');
   assert.equal(forms.name, 'typeroll-forms');
   assert.equal(forms.vars.SERVICE_ROLE, 'forms');
@@ -314,6 +326,109 @@ test('refuses a bucket name that exists outside the EU jurisdiction', async t =>
   const prepared = prepareBundle({ bundle, config, workDir: dir });
   const plan = buildPlan({ config, bundle, account: await inspectAccount({ config, deps }), secrets: SECRET_VALUES, origins: prepared.origins });
   assert.match(plan.problems.join('\n'), /typeroll-media exists outside the EU/);
+});
+
+test('passes on why Cloudflare refused to describe the account', async () => {
+  const config = validateSelfHostConfig(rawConfig);
+  const refuse = (status, body) => ({ ...fakeDeps(), api: async () => ({ status, body }) });
+  await assert.rejects(
+    inspectAccount({ config, deps: refuse(403, { success: false, errors: [{ code: 10042, message: 'Please enable R2 through the Cloudflare Dashboard.' }] }) }),
+    /could not describe bucket typeroll-media: HTTP 403: 10042 Please enable R2 through the Cloudflare Dashboard\./,
+  );
+  await assert.rejects(inspectAccount({ config, deps: refuse(502, null) }), /could not describe bucket typeroll-media: HTTP 502$/);
+});
+
+test('the plan says when the configuration pins another release than the checkout', async t => {
+  const dir = tempDir(t);
+  releasedBundle(t, path.join(dir, 'bundle'));
+  const planFor = async config => {
+    const deps = fakeDeps();
+    const bundle = await obtainBundle({ config, bundleDir: path.join(dir, 'bundle'), workDir: dir, deps });
+    const prepared = prepareBundle({ bundle, config, workDir: dir });
+    return buildPlan({ config, bundle, account: await inspectAccount({ config, deps }), secrets: SECRET_VALUES, origins: prepared.origins });
+  };
+  const pinned = await planFor(validateSelfHostConfig(rawConfig, { defaultCoreVersion: '0.3.163' }));
+  assert.deepEqual(pinned.problems, []);
+  assert.match(pinned.notices[0], /pins Core 0\.3\.0, but this checkout is Core 0\.3\.163/);
+  assert.deepEqual((await planFor(validateSelfHostConfig(rawConfig, { defaultCoreVersion: '0.3.0' }))).notices, []);
+  assert.deepEqual((await planFor(validateSelfHostConfig({ ...rawConfig, core_version: undefined }, { defaultCoreVersion: '0.3.0' }))).notices, []);
+});
+
+test('the example configuration installs the release of the checkout', () => {
+  const example = JSON.parse(fs.readFileSync(new URL('../config/self-host-cloudflare.example.json', import.meta.url), 'utf8'));
+  assert.equal(example.core_version, undefined);
+  assert.equal(validateSelfHostConfig(example, { defaultCoreVersion: '9.9.9' }).pinnedCoreVersion, null);
+});
+
+test('doctor tells a healthy installation that publishing is not configured', async () => {
+  const config = validateSelfHostConfig(rawConfig);
+  const checks = [
+    { name: 'publishing_github_app', state: 'disabled', required: false, detail: 'not configured' },
+    { name: 'site_hosting', state: 'disabled', required: false, detail: 'not configured' },
+  ];
+  const deps = { ...fakeDeps(), fetch: async url => new Response(JSON.stringify(url.endsWith('/api/readyz')
+    ? { ready: true, checks: url.includes('forms') ? [] : checks }
+    : { service_role: url.includes('forms') ? 'forms' : 'portal', core_version: '0.3.0' })) };
+  const report = await doctorSelfHost({ config, deps });
+  assert.equal(report.ok, true);
+  assert.equal(report.results[0].notices.length, 1);
+  assert.match(report.results[0].notices[0], /cannot be published yet: the publisher GitHub App is not configured/);
+  assert.deepEqual(report.results[1].notices, []);
+});
+
+test('an installation outside the EU binds its store and buckets without a jurisdiction', async t => {
+  const global = { ...rawConfig, core_version: '0.3.165', jurisdiction: 'global' };
+  assert.equal(validateSelfHostConfig(rawConfig).jurisdiction, 'eu');
+  assert.throws(() => validateSelfHostConfig({ ...rawConfig, jurisdiction: 'fedramp' }), /jurisdiction must be "eu" or "global"/);
+  assert.throws(() => validateSelfHostConfig({ ...rawConfig, jurisdiction: 'global' }), /requires Core 0\.3\.165 or later/);
+  const config = validateSelfHostConfig(global);
+
+  const release = { core_version: '0.3.165', source_sha: SHA, workers: { portal: { main: 'entry.mjs', migrations: generated.migrations, migration_tag: 'v1', crons: ['*/5 * * * *'], bindings: { r2_buckets: ['MIGRATION'] }, secrets_required: [] } } };
+  const { configs, origins } = deriveSelfHostConfigs({ config, generated, release, digest: `sha256:${'d'.repeat(64)}` });
+  for (const derived of Object.values(configs)) assert.equal(derived.vars.STORE_JURISDICTION, 'global');
+  assert.deepEqual(configs.portal.r2_buckets, [{ binding: 'MIGRATION', bucket_name: 'typeroll-backups' }]);
+  assert.ok(!('R2_EU_BUCKETS' in configs.portal.vars), 'no bucket of a global installation uses the EU endpoint');
+  // The rules follow the choice: an EU binding in a global installation is refused, and the reverse.
+  assert.match(validateDerivedConfig({ ...configs.portal, r2_buckets: [{ binding: 'MIGRATION', bucket_name: 'b', jurisdiction: 'eu' }] }, 'portal', config).join('\n'), /bound in jurisdiction global/);
+  assert.match(validateDerivedConfig(configs.portal, 'portal', validateSelfHostConfig(rawConfig)).join('\n'), /STORE_JURISDICTION must be eu/);
+
+  const bundle = { release, digest: `sha256:${'d'.repeat(64)}` };
+  const deps = fakeDeps({ buckets: { 'typeroll-media': 'default' } });
+  const account = await inspectAccount({ config, deps });
+  assert.ok(deps.calls.filter(call => call[0] === 'api' && call[1].includes('/r2/buckets/')).every(call => !('cf-r2-jurisdiction' in call[2])));
+  const plan = buildPlan({ config, bundle, account, secrets: SECRET_VALUES, origins });
+  assert.deepEqual(plan.problems, []);
+  assert.equal(plan.jurisdiction, 'global');
+  assert.deepEqual(plan.buckets.media, { name: 'typeroll-media', action: 'present' });
+  assert.deepEqual(plan.buckets.backups, { name: 'typeroll-backups', action: 'create (global)' });
+  const dir = tempDir(t);
+  await applySelfHost({ config, bundle, prepared: { configPaths: { portal: 'p.json', forms: 'f.json' } }, plan, secrets: {}, workDir: dir, deps });
+  const created = deps.calls.filter(call => call[0] === 'wrangler' && call[1] === 'r2');
+  assert.deepEqual(created.map(call => call.slice(1)), [['r2', 'bucket', 'create', 'typeroll-private-drafts'], ['r2', 'bucket', 'create', 'typeroll-backups']]);
+
+  const euBucket = await inspectAccount({ config, deps: fakeDeps({ buckets: { 'typeroll-media': 'eu' } }) });
+  assert.match(buildPlan({ config, bundle, account: euBucket, secrets: SECRET_VALUES, origins }).problems.join('\n'), /typeroll-media exists outside the global jurisdiction/);
+});
+
+test('refuses to move the store of an existing installation to another jurisdiction', async () => {
+  const release = { core_version: '0.3.165', source_sha: SHA, workers: { portal: { migration_tag: 'v1', migrations: [{ tag: 'v1' }], secrets_required: [] } } };
+  const bundle = { release, digest: `sha256:${'d'.repeat(64)}` };
+  const installed = store_jurisdiction => ({ 'typeroll-portal': { migration_tag: 'v1', secrets: Object.keys(SECRET_VALUES), store_jurisdiction }, 'typeroll-forms': { secrets: Object.keys(SECRET_VALUES) } });
+  const problems = async (raw, scripts) => {
+    const config = validateSelfHostConfig({ ...rawConfig, core_version: '0.3.165', ...raw });
+    return buildPlan({ config, bundle, account: await inspectAccount({ config, deps: fakeDeps({ scripts }) }), secrets: {}, origins: {} }).problems;
+  };
+  assert.match((await problems({ jurisdiction: 'global' }, installed('eu'))).join('\n'), /typeroll-portal keeps its store in jurisdiction eu, and the configuration says global/);
+  assert.match((await problems({}, installed('global'))).join('\n'), /keeps its store in jurisdiction global, and the configuration says eu/);
+  // Releases before the choice existed installed in the EU and may not show the variable.
+  assert.match((await problems({ jurisdiction: 'global' }, installed(undefined))).join('\n'), /keeps its store in jurisdiction eu/);
+  assert.deepEqual(await problems({}, installed(undefined)), []);
+  assert.deepEqual(await problems({}, installed('eu')), []);
+  assert.deepEqual(await problems({ jurisdiction: 'global' }, installed('global')), []);
+  assert.deepEqual(await problems({ jurisdiction: 'global' }, {}), [
+    'typeroll-portal is missing required secrets: ' + Object.keys(SECRET_VALUES).sort().join(', '),
+    'typeroll-forms is missing required secrets: AUTH_SECRET, EXTENSION_SIGNING_PRIVATE_JWK, FORMS_HMAC_SECRET, INTEGRATIONS_SECRET_KEY',
+  ]);
 });
 
 test('doctor reports a wrong release and failing readiness checks by name only', async () => {

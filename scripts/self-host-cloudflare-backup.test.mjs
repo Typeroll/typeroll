@@ -74,13 +74,14 @@ function fakePortal(lib, dir, bucket) {
 }
 
 /** `wrangler r2 object put` into the in-memory bucket. */
-function fakeWrangler(bucket, bucketName) {
+function fakeWrangler(bucket, bucketName, jurisdiction = 'eu') {
   const puts = [];
   return {
     puts,
     async wrangler(args) {
       assert.deepEqual([args[0], args[1], args[2]], ['r2', 'object', 'put']);
-      assert.ok(args.includes('--jurisdiction') && args[args.indexOf('--jurisdiction') + 1] === 'eu');
+      if (jurisdiction === 'eu') assert.ok(args.includes('--jurisdiction') && args[args.indexOf('--jurisdiction') + 1] === 'eu');
+      else assert.ok(!args.includes('--jurisdiction'), 'a bucket without a jurisdiction takes no flag');
       const [name, ...key] = args[3].split('/');
       assert.equal(name, bucketName);
       bucket.set(key.join('/'), fs.readFileSync(args[args.indexOf('--file') + 1]));
@@ -148,6 +149,21 @@ test('backs up a store through the portal and restores it into an empty installa
     }), /another export/);
   }
   assert.equal(puts.length, uploads);
+});
+
+test('a global installation copies its backup to a bucket without a jurisdiction', async t => {
+  const lib = await loadMigrationLibrary();
+  const dir = tempDir(t);
+  const bucket = new Map();
+  const source = fakePortal(lib, path.join(dir, 'source'), bucket);
+  await source.target.store.setDoc('typeroll_system/installation', { data_schema_version: 2 });
+  const { wrangler, puts } = fakeWrangler(bucket, 'typeroll-backups', 'global');
+  const descriptor = await backupStore({
+    lib, client: storeTransferClient({ origin: ORIGIN, token: TOKEN, fetch: source.fetch }), origin: ORIGIN, dir: path.join(dir, 'backup'),
+    bucket: 'typeroll-backups', jurisdiction: 'global', run: 'backup-20261105T120000Z', coreVersion: '0.3.165', deps: { wrangler },
+  });
+  assert.deepEqual(descriptor.bucket, { name: 'typeroll-backups', jurisdiction: 'global', run: 'backup-20261105T120000Z' });
+  assert.equal(puts.length, 2);
 });
 
 test('a restore reports documents that already differ instead of overwriting them', async t => {

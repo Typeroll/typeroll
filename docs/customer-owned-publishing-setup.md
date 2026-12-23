@@ -28,9 +28,11 @@ The publisher App requests these repository permissions:
 
 | Permission | Level | Purpose |
 | --- | --- | --- |
+| Actions | Read and write | Start and read builds on GitHub Actions |
 | Administration | Read and write | Create and configure repositories |
 | Contents | Read and write | Publish source files, commits, and branches |
 | Metadata | Read | Identify repositories and verify access |
+| Workflows | Read and write | Write the build workflow file |
 
 Also request **Organization permissions / Members / Read**. The connection
 verifies that the signed-in GitHub user is an active owner of the selected

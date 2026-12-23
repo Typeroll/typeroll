@@ -4,8 +4,9 @@
 // The bundle is the one Typeroll Cloud deploys (scripts/release-worker-bundle.mjs):
 // verified by digest and GitHub build provenance, extracted unchanged, and
 // uploaded with a wrangler configuration derived from the one the build
-// generated. The derivation adds names, origins, EU R2 buckets and public
-// variables and removes what the platform forbids; bindings, Durable Object
+// generated. The derivation adds names, origins, the R2 buckets and store of
+// the chosen jurisdiction and public variables, and removes what the platform
+// forbids; bindings, Durable Object
 // migrations and the entry module stay as built. Secrets go to Cloudflare by
 // name from a 0600 file or the environment and are never printed.
 //
@@ -79,6 +80,16 @@ const LOCAL_KEYS = ['configPath', 'userConfigPath', 'topLevelName', 'definedEnvi
 // Workers Logs and traces store data outside the EU. Logs leave through Logpush to EU R2 instead.
 const OBSERVABILITY = { enabled: false, logs: { enabled: false, invocation_logs: false }, traces: { enabled: false } };
 
+/**
+ * Where the installation keeps its data: `eu` binds the store and the buckets
+ * in Cloudflare's EU jurisdiction, `global` binds them without one. Objects and
+ * buckets of one jurisdiction are invisible from the other, so the choice is
+ * made once, at the first apply.
+ */
+export const JURISDICTIONS = ['eu', 'global'];
+/** The first Core whose Worker accepts STORE_JURISDICTION=global (lib/runtime/cloudflare-store.ts). */
+const GLOBAL_JURISDICTION_CORE = [0, 3, 165];
+
 const ACCOUNT_ID = /^[a-f0-9]{32}$/;
 const VERSION = /^\d+\.\d+\.\d+$/;
 const DIGEST = /^sha256:[a-f0-9]{64}$/;
@@ -106,13 +117,21 @@ export function validateSelfHostConfig(raw, { defaultCoreVersion = SELF_HOST_COR
   const errors = [];
   const check = (condition, message) => { if (!condition) errors.push(message); };
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new SelfHostError('The self-host configuration must be a JSON object');
-  const known = new Set(['$schema', 'account_id', 'core_version', 'bundle_sha256', 'name_prefix', 'portal_host', 'forms_host',
+  const known = new Set(['$schema', 'account_id', 'core_version', 'bundle_sha256', 'jurisdiction', 'name_prefix', 'portal_host', 'forms_host',
     'preview_domain', 'preview_zone_id', 'workers_subdomain', 'buckets', 'media_public_url', 'sites_base_domain', 'logpush', 'vars']);
   for (const key of Object.keys(raw)) check(known.has(key), `unknown setting ${key}`);
   check(ACCOUNT_ID.test(raw.account_id ?? ''), 'account_id must be a 32-character Cloudflare account ID');
   const coreVersion = raw.core_version ?? defaultCoreVersion;
   check(VERSION.test(coreVersion ?? ''), 'core_version must be a released Core version (x.y.z)');
   check(raw.bundle_sha256 === undefined || DIGEST.test(raw.bundle_sha256), 'bundle_sha256 must be sha256:<64 hex>');
+  const jurisdiction = raw.jurisdiction ?? 'eu';
+  check(JURISDICTIONS.includes(jurisdiction), 'jurisdiction must be "eu" or "global"');
+  if (jurisdiction === 'global') {
+    const version = (coreVersion ?? '').split('.').map(Number);
+    const [major, minor, patch] = GLOBAL_JURISDICTION_CORE;
+    check(version.length === 3 && version.every(Number.isInteger) && (version[0] > major || (version[0] === major && (version[1] > minor || (version[1] === minor && version[2] >= patch)))),
+      `jurisdiction "global" requires Core ${GLOBAL_JURISDICTION_CORE.join('.')} or later`);
+  }
   const prefix = raw.name_prefix ?? 'typeroll';
   check(SCRIPT_NAME.test(prefix), 'name_prefix must be lowercase letters, digits and hyphens');
   for (const key of ['portal_host', 'forms_host', 'sites_base_domain']) {
@@ -155,7 +174,10 @@ export function validateSelfHostConfig(raw, { defaultCoreVersion = SELF_HOST_COR
     accountId: raw.account_id,
     preview,
     coreVersion,
+    // Set only when the file pins a release other than this checkout's.
+    pinnedCoreVersion: raw.core_version !== undefined && raw.core_version !== defaultCoreVersion ? { pinned: raw.core_version, checkout: defaultCoreVersion } : null,
     bundleSha256: raw.bundle_sha256 ?? null,
+    jurisdiction,
     scripts: { portal: `${prefix}-portal`, forms: `${prefix}-forms` },
     hosts: raw.portal_host ? { portal: raw.portal_host, forms: raw.forms_host } : null,
     workersSubdomain: raw.workers_subdomain ?? null,
@@ -266,6 +288,12 @@ function baseFrom(generated, config, role, origins) {
   };
 }
 
+/** In an EU installation the profile's own buckets, then any other EU bucket the operator listed in `vars.R2_EU_BUCKETS`. */
+function euBuckets(config) {
+  const listed = (config.vars.R2_EU_BUCKETS ?? '').split(',').map(name => name.trim()).filter(Boolean);
+  return [...new Set([...(config.jurisdiction === 'eu' ? Object.values(config.buckets) : []), ...listed])].join(',');
+}
+
 /** Rebind self service bindings (the Scheduler) to the portal script; refuse any other. */
 function serviceBindings(generated, portalScript) {
   return (generated.services ?? []).map(service => {
@@ -286,7 +314,7 @@ export function deriveSelfHostConfigs({ config, generated, release, digest }) {
   }
   const origins = originsFor(config);
   const release_vars = {
-    STORE_JURISDICTION: 'eu',
+    STORE_JURISDICTION: config.jurisdiction,
     TYPEROLL_SOURCE_SHA: release.source_sha,
     TYPEROLL_BUNDLE_DIGEST: digest,
     PORTAL_PUBLIC_URL: origins.portal,
@@ -298,7 +326,7 @@ export function deriveSelfHostConfigs({ config, generated, release, digest }) {
   };
   const r2 = (contract.bindings?.r2_buckets ?? []).map(binding => {
     if (!R2_BINDINGS[binding]) throw new SelfHostError(`The bundle declares an R2 binding ${binding} that the self-host profile does not provide`);
-    return { binding, bucket_name: config.buckets[R2_BINDINGS[binding]], jurisdiction: 'eu' };
+    return { binding, bucket_name: config.buckets[R2_BINDINGS[binding]], ...(config.jurisdiction === 'eu' ? { jurisdiction: 'eu' } : {}) };
   });
 
   const portal = baseFrom(generated, config, 'portal', origins);
@@ -311,6 +339,10 @@ export function deriveSelfHostConfigs({ config, generated, release, digest }) {
     R2_BUCKET: config.buckets.media,
     R2_PRIVATE_BUCKET: config.buckets.private_drafts,
     R2_PUBLIC_BASE_URL: config.mediaPublicUrl,
+    // Buckets in the EU jurisdiction only answer on the EU S3 endpoint
+    // (lib/r2-endpoint.ts). Without this list a signed upload goes to the
+    // default endpoint and is refused.
+    ...(euBuckets(config) ? { R2_EU_BUCKETS: euBuckets(config) } : {}),
     ...(config.sitesBaseDomain ? { SITES_BASE_DOMAIN: config.sitesBaseDomain } : {}),
   };
   delete portal.vars.PREVIEW_ORIGIN_TEMPLATE;
@@ -343,7 +375,7 @@ export function deriveSelfHostConfigs({ config, generated, release, digest }) {
   return { configs, origins };
 }
 
-/** The EU isolation rules every self-hosted script must satisfy. */
+/** The isolation rules every self-hosted script must satisfy, for the jurisdiction the installation chose. */
 export function validateDerivedConfig(derived, role, config) {
   const errors = [];
   const check = (condition, message) => { if (!condition) errors.push(message); };
@@ -353,8 +385,9 @@ export function validateDerivedConfig(derived, role, config) {
   check(!derived.placement, 'Smart Placement must be off');
   check(!(derived.kv_namespaces ?? []).length, 'KV is not allowed');
   check(!(derived.d1_databases ?? []).length, 'D1 is not part of the Core Worker');
-  check((derived.r2_buckets ?? []).every(bucket => bucket.jurisdiction === 'eu'), 'every R2 bucket must be bound in jurisdiction eu');
-  check(derived.vars?.STORE_JURISDICTION === 'eu', 'STORE_JURISDICTION must be eu');
+  const bucketJurisdiction = config.jurisdiction === 'eu' ? 'eu' : undefined;
+  check((derived.r2_buckets ?? []).every(bucket => bucket.jurisdiction === bucketJurisdiction), `every R2 bucket must be bound in jurisdiction ${config.jurisdiction}`);
+  check(derived.vars?.STORE_JURISDICTION === config.jurisdiction, `STORE_JURISDICTION must be ${config.jurisdiction}`);
   check(derived.preview_urls === false, 'preview URLs must be off');
   check(!LOCAL_KEYS.some(key => key in derived), 'local build keys must be removed');
   check(Object.keys(derived.vars ?? {}).every(name => !ALL_SECRETS.has(name)), 'secrets must not be plain variables');
@@ -383,25 +416,45 @@ export function prepareBundle({ bundle, config, workDir }) {
 
 // ─── Account state ────────────────────────────────────────────────────────
 
+/** Cloudflare's own explanation of a refused request (error codes and messages; never a credential). */
+function cloudflareReason(status, body) {
+  const errors = (Array.isArray(body?.errors) ? body.errors : [])
+    .map(error => [error?.code, error?.message].filter(Boolean).join(' '))
+    .filter(Boolean);
+  return errors.length ? `HTTP ${status}: ${errors.join('; ')}` : `HTTP ${status}`;
+}
+
 /** Read-only view of the account: buckets, scripts, their migration tag and secret names. */
 export async function inspectAccount({ config, deps }) {
   const buckets = {};
   for (const [key, name] of Object.entries(config.buckets)) {
-    const { status, body } = await deps.api(`/accounts/${config.accountId}/r2/buckets/${name}`, { 'cf-r2-jurisdiction': 'eu' });
+    const { status, body } = await deps.api(`/accounts/${config.accountId}/r2/buckets/${name}`, config.jurisdiction === 'eu' ? { 'cf-r2-jurisdiction': 'eu' } : {});
+    // Cloudflare calls a bucket without a jurisdiction "default".
+    const found = body?.result?.jurisdiction && body.result.jurisdiction !== 'default' ? body.result.jurisdiction : 'global';
     if (status === 404) buckets[key] = { name, state: 'missing' };
-    else if (body?.success) buckets[key] = { name, state: body.result?.jurisdiction && body.result.jurisdiction !== 'eu' ? 'wrong_jurisdiction' : 'present' };
-    else throw new SelfHostError(`Cloudflare could not describe bucket ${name}: HTTP ${status}`);
+    else if (body?.success) buckets[key] = { name, state: body.result?.jurisdiction && found !== config.jurisdiction ? 'wrong_jurisdiction' : 'present' };
+    else throw new SelfHostError(`Cloudflare could not describe bucket ${name}: ${cloudflareReason(status, body)}`);
   }
   const scripts = {};
   for (const role of ROLES) {
     const name = config.scripts[role];
     const { status, body } = await deps.api(`/accounts/${config.accountId}/workers/services/${name}`);
-    if (status === 404) { scripts[role] = { name, exists: false, migration_tag: null, secrets: [] }; continue; }
-    if (!body?.success) throw new SelfHostError(`Cloudflare could not describe ${name}: HTTP ${status}`);
+    if (status === 404) { scripts[role] = { name, exists: false, migration_tag: null, secrets: [], store_jurisdiction: null }; continue; }
+    if (!body?.success) throw new SelfHostError(`Cloudflare could not describe ${name}: ${cloudflareReason(status, body)}`);
     const secrets = JSON.parse(await deps.wrangler(['secret', 'list', '--name', name, '--format', 'json'])).map(secret => secret.name);
-    scripts[role] = { name, exists: true, migration_tag: body.result?.default_environment?.script?.migration_tag ?? null, secrets };
+    scripts[role] = { name, exists: true, migration_tag: body.result?.default_environment?.script?.migration_tag ?? null, secrets, store_jurisdiction: await deployedStoreJurisdiction({ config, name, deps }) };
   }
   return { buckets, scripts };
+}
+
+/**
+ * The STORE_JURISDICTION a deployed script runs with, from its plain-text
+ * variables; null when Cloudflare does not show it.
+ */
+async function deployedStoreJurisdiction({ config, name, deps }) {
+  const { body } = await deps.api(`/accounts/${config.accountId}/workers/scripts/${name}/settings`);
+  const binding = (Array.isArray(body?.result?.bindings) ? body.result.bindings : []).find(item => item?.type === 'plain_text' && item.name === 'STORE_JURISDICTION');
+  return typeof binding?.text === 'string' && binding.text ? binding.text : null;
 }
 
 /** How a script is uploaded: atomically for a first deployment or a Durable Object migration, else as a version. */
@@ -435,17 +488,33 @@ export function buildPlan({ config, bundle, account, secrets, origins }) {
     };
   }
   for (const bucket of Object.values(account.buckets)) {
-    if (bucket.state === 'wrong_jurisdiction') problems.push(`Bucket ${bucket.name} exists outside the EU jurisdiction; choose another name`);
+    if (bucket.state === 'wrong_jurisdiction') problems.push(`Bucket ${bucket.name} exists outside the ${config.jurisdiction === 'eu' ? 'EU' : config.jurisdiction} jurisdiction; choose another name`);
+  }
+  // Every release before the jurisdiction became a choice installed in the EU.
+  const deployed = account.scripts.portal.exists ? account.scripts.portal.store_jurisdiction ?? 'eu' : null;
+  if (deployed && deployed !== config.jurisdiction) {
+    problems.push(`${account.scripts.portal.name} keeps its store in jurisdiction ${deployed}, and the configuration says ${config.jurisdiction}. `
+      + 'A store cannot move: the Workers would start on an empty one and the current data would be out of reach. '
+      + `Set jurisdiction to "${deployed}", or back up and restore into a new installation (another name_prefix) in the other jurisdiction.`);
   }
   return {
     core_version: bundle.release.core_version,
     bundle_digest: bundle.digest,
     source_sha: bundle.release.source_sha,
     migration_tag: contract.migration_tag,
-    buckets: Object.fromEntries(Object.entries(account.buckets).map(([key, bucket]) => [key, { name: bucket.name, action: bucket.state === 'missing' ? 'create (eu)' : bucket.state }])),
+    jurisdiction: config.jurisdiction,
+    buckets: Object.fromEntries(Object.entries(account.buckets).map(([key, bucket]) => [key, { name: bucket.name, action: bucket.state === 'missing' ? `create (${config.jurisdiction})` : bucket.state }])),
     scripts,
     problems,
+    notices: config.pinnedCoreVersion
+      ? [`core_version pins Core ${config.pinnedCoreVersion.pinned}, but this checkout is Core ${config.pinnedCoreVersion.checkout}. Remove core_version from the configuration to install the checkout's release.`]
+      : [],
   };
+}
+
+/** Wrangler's flag for a bucket in a jurisdiction; none for a bucket without one. */
+export function jurisdictionArgs(jurisdiction) {
+  return jurisdiction === 'eu' ? ['--jurisdiction', 'eu'] : [];
 }
 
 function versionMessage(bundle) {
@@ -462,16 +531,16 @@ function writeSecretsFile(workDir, role, secrets) {
 }
 
 /**
- * Create the EU buckets, then upload and deploy the portal (it owns the
+ * Create the buckets in the installation's jurisdiction, then upload and deploy the portal (it owns the
  * Durable Object class) and Forms. Secrets travel with the upload through a
  * temporary 0600 file that is removed afterwards.
  */
 export async function applySelfHost({ config, bundle, prepared, plan, secrets, workDir, deps, log = () => {} }) {
   if (plan.problems.length) throw new SelfHostError(`Apply stopped before any change:\n- ${plan.problems.join('\n- ')}`);
   for (const bucket of Object.values(plan.buckets)) {
-    if (bucket.action !== 'create (eu)') continue;
-    log(`creating R2 bucket ${bucket.name} (eu)`);
-    await deps.wrangler(['r2', 'bucket', 'create', bucket.name, '--jurisdiction', 'eu']);
+    if (bucket.action !== `create (${config.jurisdiction})`) continue;
+    log(`creating R2 bucket ${bucket.name} (${config.jurisdiction})`);
+    await deps.wrangler(['r2', 'bucket', 'create', bucket.name, ...jurisdictionArgs(config.jurisdiction)]);
   }
   const message = versionMessage(bundle);
   const deployed = {};
@@ -501,6 +570,12 @@ export async function applySelfHost({ config, bundle, prepared, plan, secrets, w
 }
 
 // ─── Doctor ───────────────────────────────────────────────────────────────
+
+// Optional readiness checks an operator should hear about: the installation is
+// healthy without them, but something people expect does not work yet.
+const OPTIONAL_NOTICES = {
+  publishing_github_app: 'Sites cannot be published yet: the publisher GitHub App is not configured. See "Create the publisher GitHub App" in the self-hosting guide.',
+};
 
 async function getJson(deps, url) {
   try {
@@ -541,7 +616,8 @@ export async function doctorSelfHost({ config, expected = {}, deps }) {
         if (check.required && check.state !== 'pass') problems.push(`${check.name}: ${check.detail}`);
       }
     }
-    results.push({ role, origin: origins[role], ok: problems.length === 0, problems });
+    const notices = (ready.body?.checks ?? []).filter(check => !check.required && check.state !== 'pass' && OPTIONAL_NOTICES[check.name]).map(check => OPTIONAL_NOTICES[check.name]);
+    results.push({ role, origin: origins[role], ok: problems.length === 0, problems, notices });
   }
   return { ok: results.every(result => result.ok), results };
 }
