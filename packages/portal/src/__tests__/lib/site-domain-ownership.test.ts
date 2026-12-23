@@ -54,6 +54,15 @@ describe('saving site domains within one Organization', () => {
     await expect(save('site-b', { website_host: 'old.example.com' })).rejects.toMatchObject({ code: 'domain_host_in_use' });
   });
 
+  it('removes the last redirect host, so another site can use it', async () => {
+    await save('site-a', { website_host: 'shop.example.com', redirect_hosts: ['example.com'] });
+    expect((await save('site-a', { website_host: 'shop.example.com', redirect_hosts: [] })).desired.redirect_hosts ?? []).toEqual([]);
+    expect((await getSiteDomains('org', 'site-a')).desired.redirect_hosts ?? []).toEqual([]);
+    expect((await save('site-b', { website_host: 'example.com' })).desired.website_host).toBe('example.com');
+    // A site that never had one keeps its settings as they were.
+    expect((await getSiteDomains('org', 'site-b')).desired).toEqual({ website_host: 'example.com', media_host: null, media_path_prefix: '' });
+  });
+
   it('keeps same-site moves and separate media prefixes on a shared media host working', async () => {
     const first = await save('site-a', { website_host: 'example.com', redirect_hosts: ['www.example.com'] });
     const moved = await saveSiteDomains('org', 'site-a', { revision: first.revision, dns_mode: 'automatic', website_host: 'www.example.com', redirect_hosts: ['example.com'] });

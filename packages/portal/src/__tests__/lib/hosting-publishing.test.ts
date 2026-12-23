@@ -316,7 +316,7 @@ describe('with a bound hosting service', () => {
     await removeDomain(ORG, SITE);
     expect(hosting.owners.has('example.com')).toBe(false);
     expect(hosting.sites.get(await uid())!.domains).toMatchObject({ launched: false, primary_host: null, custom: [] });
-    expect(await getStore().getDoc(paths.site(ORG, SITE))).not.toHaveProperty('domain');
+    expect((await getStore().getDoc<any>(paths.site(ORG, SITE)))!.domain ?? null).toBeNull();
     expect(await publicationTargets(ORG, SITE)).toMatchObject({ production: false, live_domains: [] });
   });
 
@@ -343,8 +343,8 @@ describe('with a bound hosting service', () => {
     hosting.statuses.delete('shop.example.com'); hosting.activateHostname('shop.example.com');
     expect(await pollDomainStatus(ORG, SITE)).toMatchObject({ status: 'verified', failure_reason: null, requirements: [], notes: [] });
     await removeDomain(ORG, SITE);
-    const site = await getStore().getDoc(paths.site(ORG, SITE));
-    for (const field of ['domain_requirements', 'domain_notes', 'domain_alias_requirements', 'domain_alias_notes']) expect(site).not.toHaveProperty(field);
+    const site = (await getStore().getDoc<any>(paths.site(ORG, SITE)))!;
+    for (const field of ['domain_requirements', 'domain_notes', 'domain_alias_requirements', 'domain_alias_notes']) expect(site[field] ?? null, field).toBeNull();
   });
 
   it('reports the records of both hostnames of an apex/www pair', async () => {

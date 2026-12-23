@@ -23,7 +23,7 @@ import PageDraftRecovery from './PageDraftRecovery';
 import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { groupBlockTemplates, importedFromLabel, templateKindLabel } from './block-template-model';
 import type { Block, BlockTemplate, BlockType, Page, PageTemplate, Breakpoint, WorkingCopy, FieldDefinition, ContentType, SharePermission, SiteSettings, SiteStyle } from '@typeroll/shared';
-import { blockImageGuide, quoteBlockData, hasOwnFocal, hasOwnPage, imageLayoutFields, resolveTemplateH1Conflict, CORE_BLOCK_TYPES, GLOBAL_BLOCK_TYPE_ID, inlineEditableTextFields, videoSourceForAddress, fieldDefaultAt, resolveResponsive, isResponsiveValue, resolveBreakpointWidths, breakpointPreviewWidth, type ResponsiveBreakpoints } from '@typeroll/shared';
+import { blockImageGuide, buttonRuns, putButtonsInRow, quoteBlockData, hasOwnFocal, hasOwnPage, imageLayoutFields, resolveTemplateH1Conflict, CORE_BLOCK_TYPES, GLOBAL_BLOCK_TYPE_ID, inlineEditableTextFields, videoSourceForAddress, fieldDefaultAt, resolveResponsive, isResponsiveValue, resolveBreakpointWidths, breakpointPreviewWidth, type ResponsiveBreakpoints } from '@typeroll/shared';
 import {
   DndContext, DragOverlay, useDraggable, useDroppable, type Announcements, type UniqueIdentifier,
 } from '@dnd-kit/core';
@@ -578,6 +578,47 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       },
     });
     if (result?.added_id) selectBlock(result.added_id);
+    if (typeId === 'core/button' && result?.blocks && result.added_id) offerButtonRow(result.blocks, result.added_id);
+  }
+
+  // A button added after another one stands under it. Most people want them side by side, so offer the row.
+  function offerButtonRow(after: Block[], buttonId: string): void {
+    const run = buttonRuns(after).find(item => item.ids.includes(buttonId));
+    if (!run) return;
+    showClipNotice(run.ids.length === 2 ? 'The two buttons stand under each other.' : `The ${run.ids.length} buttons stand under each other.`, false, {
+      label: 'Put them side by side',
+      run: () => {
+        setClipNotice(null);
+        void replaceTree(blocks => putButtonsInRow(blocks, buttonId, newBlockId()));
+      },
+    });
+  }
+
+  /** Write a changed tree to the working copy as one step that Undo takes back. `change` returns null to leave it. */
+  async function replaceTree(change: (blocks: Block[]) => Block[] | null): Promise<void> {
+    await fieldFlush.current?.();
+    await blockWrite.current.catch(() => {});
+    return enqueueWrite(async () => {
+      const next = change(draftRef.current.blocks ?? []);
+      if (!next) return;
+      setStatus('saving');
+      setError(null);
+      try {
+        const res = await fetch(workingCopyUrl, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fields: { blocks: next } }) });
+        if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `The change failed (${res.status})`);
+        setDraft((d) => ({ ...d, blocks: next }));
+        draftRef.current = { ...draftRef.current, blocks: next };
+        markWorkingCopy();
+        historyRef.current?.record(next, `tree:${Date.now()}`);
+        bumpHist();
+        setStatus('saved');
+        window.setTimeout(() => setStatus('idle'), 1200);
+        reloadPreview();
+      } catch (e) {
+        setError((e as Error).message);
+        setStatus('error');
+      }
+    });
   }
 
   // Deleting asks nothing: the notice offers Undo, which restores the block
@@ -612,6 +653,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     if (lockedNotice()) return;
     const result = await callMutation({ method: 'POST', body: { duplicate_of: blockId } });
     if (result?.added_id) selectBlock(result.added_id);
+    if (result?.blocks && result.added_id) offerButtonRow(result.blocks, result.added_id);
   }
 
   const fieldFlush = useRef<(() => Promise<void>) | null>(null);

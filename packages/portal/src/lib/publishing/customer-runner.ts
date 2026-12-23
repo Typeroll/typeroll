@@ -54,7 +54,7 @@ import { redirectRuleCount, summarizePublishedFiles } from './published-files';
 import { failureValidationIssues } from './validation-issues';
 import { demoPlannedLinkWarnings } from './demo-planned-links';
 import { unreadableError, unreadableInBuild } from '../media/unreadable-pictures';
-import { publicationCookieReopenWarnings, publicationMenuWarnings, publicationSiteFieldWarnings, publicationSnippetWarnings, publicationGlobalBlockWarnings, publicationLiveListWarnings } from './content-preflight';
+import { publicationButtonWarnings, publicationCookieReopenWarnings, publicationMenuWarnings, publicationSiteFieldWarnings, publicationSnippetWarnings, publicationGlobalBlockWarnings, publicationLiveListWarnings } from './content-preflight';
 import { publicationDemoMediaWarnings } from '../packages/demo-media';
 import { publicationPlaceholderWarnings } from '../placeholder-content';
 import { publicationEmptyFields } from './empty-required-fields';
@@ -692,7 +692,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       const emptyFields = publicationEmptyFields(frozen);
       // A demo's links to pages not built yet: listed here too, so a dry run (which does not build) shows them.
       const plannedWarnings = job.publication_intent === 'domain_prepare' ? [] : await demoPlannedLinkWarnings({ store, orgId: args.orgId, siteId: args.siteId, versionId: args.versionId, site, trailingSlash: frozen.settings?.trailing_slash });
-      const warnings = [...mapped.warnings, ...markupWarnings, ...plannedWarnings, ...gate?.warnings ?? [], ...publicationLanguageWarnings(frozen), ...publicationCookieReopenWarnings(frozen), ...publicationMenuWarnings(frozen), ...publicationSiteFieldWarnings(frozen), ...publicationGlobalBlockWarnings(frozen), ...publicationSnippetWarnings(frozen), ...publicationLiveListWarnings(frozen), ...publicationDemoMediaWarnings(mapped.sourceMedia), ...publicationPlaceholderWarnings(frozen), ...emptyFields.warnings];
+      const warnings = [...mapped.warnings, ...markupWarnings, ...plannedWarnings, ...gate?.warnings ?? [], ...publicationLanguageWarnings(frozen), ...publicationCookieReopenWarnings(frozen), ...publicationButtonWarnings(frozen), ...publicationMenuWarnings(frozen), ...publicationSiteFieldWarnings(frozen), ...publicationGlobalBlockWarnings(frozen), ...publicationSnippetWarnings(frozen), ...publicationLiveListWarnings(frozen), ...publicationDemoMediaWarnings(mapped.sourceMedia), ...publicationPlaceholderWarnings(frozen), ...emptyFields.warnings];
       // What the link check read goes on the job when it passed, warnings or not (publication receipt).
       if (warnings.length || gate) await store.updateDoc(jobPath, { ...(warnings.length ? { warnings, ...emptyFields.job, ...gate?.job } : {}), ...(gate ? { link_check: gate.check } : {}) });
       // Compare the exact media records frozen into the manifest, without a second datastore read.

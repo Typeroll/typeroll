@@ -25,6 +25,14 @@ export function sameRedirectHosts(left: PublicationHosts, right: PublicationHost
   return JSON.stringify([...left.redirect_hosts ?? []].sort()) === JSON.stringify([...right.redirect_hosts ?? []].sort());
 }
 
+/**
+ * Hosts to write over saved ones. The datastore merges maps, so a list that is left out would stay as it was: when
+ * any of `before` has redirect hosts, no redirect hosts are written as an empty list.
+ */
+export function replacingHosts(hosts: PublicationHosts, ...before: Array<PublicationHosts | null | undefined>): PublicationHosts {
+  return hosts.redirect_hosts || !before.some(item => item?.redirect_hosts?.length) ? hosts : { ...hosts, redirect_hosts: [] };
+}
+
 /** Minutes after the traffic change within which the website host must go live, unless the approval names another (5–45). */
 export const DEFAULT_VALIDATION_TIMEOUT_MINUTES = 30;
 
@@ -541,7 +549,7 @@ async function writeSiteDomains(orgId: string, siteId: string, input: Record<str
   const preserveCandidate = sameOutput && Boolean(previous.candidate) && !['live', 'failed'].includes(previous.state);
   const changed = await getStore().compareAndUpdateDoc<DomainConfiguration>(siteDomainConfigPath(orgId, siteId),
     current => current.revision === input.revision && current.state !== 'distributing',
-    { revision, publication_revision: sameOutput ? domainPublicationRevision(previous) : revision, desired, dns_mode: input.dns_mode, ...wwwChange,
+    { revision, publication_revision: sameOutput ? domainPublicationRevision(previous) : revision, desired: replacingHosts(desired, previous.desired, previous.active, previous.published?.hosts), dns_mode: input.dns_mode, ...wwwChange,
       ...(previous.active ? { active_dns_mode: previous.active_dns_mode ?? previous.dns_mode } : {}),
       state: previous.state === 'outdated' && preserveCandidate ? 'outdated' : preserveCandidate ? 'preparing' : 'declared',
       ...(!preserveCandidate ? { candidate: null } : {}),

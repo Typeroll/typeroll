@@ -1,6 +1,6 @@
 import { fallBack, ignoreError } from './runtime/error-log';
 import { pageFooterSpacingWarnings } from './footer-spacing-warnings';
-import type { FooterSpacingWarning } from '@typeroll/shared';
+import type { LayoutWarning } from '@typeroll/shared';
 import { customCssWriteError } from './custom-css-write';
 import { isDeepStrictEqual } from 'node:util';
 import { ensureBlockIds, invalidFieldValuesBody, invalidSelectValues, oneQuoteFormat, preserveHeadingAnchors, type Block } from '@typeroll/shared';
@@ -409,7 +409,7 @@ export function workingCopyDiffers(saved: object, wc: WorkingCopy | null | undef
 }
 
 export interface CommitResult {
-  layout_warnings?: FooterSpacingWarning[];
+  layout_warnings?: LayoutWarning[];
   committed: boolean;
   seo_warnings: string[];
   auto_redirects: Array<{ from_path: string; to_path: string; status_code: 301 }>;

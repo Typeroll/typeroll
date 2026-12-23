@@ -1,4 +1,4 @@
-import { applyRouteOverridesToTree, routeKind, composePageWithTemplate, footerSpacingWarnings, type Block, type Page, type FooterSpacingWarning } from '@typeroll/shared';
+import { applyRouteOverridesToTree, routeKind, composePageWithTemplate, footerSpacingWarnings, type Block, type Page, type LayoutWarning, touchingButtonRuns } from '@typeroll/shared';
 import { vstore } from './version-store';
 
 /** Only layout edits need the template/settings reads. A field-only save keeps
@@ -6,12 +6,18 @@ import { vstore } from './version-store';
 export async function pageFooterSpacingWarnings(
   ctx: { orgId: string; siteId: string; versionId: string }, page: Page,
   changed: Record<string, unknown>, templateId?: string,
-): Promise<FooterSpacingWarning[]> {
-  if (page.content_mode !== 'blocks' || page.footer_spacing === 'none' || !['blocks', 'template', 'footer_spacing'].some(key => key in changed)) return [];
+): Promise<LayoutWarning[]> {
+  if (page.content_mode !== 'blocks' || !['blocks', 'template', 'footer_spacing'].some(key => key in changed)) return [];
   const [settings, template] = await Promise.all([
     vstore.settings(ctx.orgId, ctx.siteId, ctx.versionId),
     (page.template || templateId) ? vstore.pageTemplate(ctx.orgId, ctx.siteId, ctx.versionId, (page.template || templateId)!) : null,
   ]);
+  // Only what the page itself holds: a template or global block is reported where it is edited.
+  const touching: LayoutWarning[] = !('blocks' in changed) ? [] : touchingButtonRuns(page.blocks ?? [], settings?.render_version).map(run => ({
+    code: 'buttons_touch', block_id: run.ids[0]!,
+    message: `${run.ids.length} buttons follow each other in a container with the layout Flow, so they touch. Put them in a row: a container with the direction Row, wrap and a gap.`,
+  }));
+  if (page.footer_spacing === 'none') return touching;
   const body = template?.blocks?.length ? composePageWithTemplate(template.blocks, page.blocks ?? []) : page.blocks ?? [];
   // Expand only referenced globals, once each, with a cycle/depth guard.
   const globals = new Map<string, Block[]>();
@@ -28,5 +34,5 @@ export async function pageFooterSpacingWarnings(
     return out;
   }
   const route = routeKind({ page: { ...page, path: page.path ?? (page.slug ? `/${page.slug}/` : '/') } });
-  return footerSpacingWarnings(applyRouteOverridesToTree(await expand(body), route), page, settings?.styles, settings?.footer_min_spacing);
+  return [...touching, ...footerSpacingWarnings(applyRouteOverridesToTree(await expand(body), route), page, settings?.styles, settings?.footer_min_spacing)];
 }

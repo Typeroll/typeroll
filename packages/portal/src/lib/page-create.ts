@@ -1,6 +1,6 @@
 import { CONTENT_LIMIT_CODE, contentLimitMessage, contentTypeAllowed } from './content-limit';
 import { pageFooterSpacingWarnings } from './footer-spacing-warnings';
-import type { FooterSpacingWarning } from '@typeroll/shared';
+import type { LayoutWarning } from '@typeroll/shared';
 import { customCssWriteError } from './custom-css-write';
 import { paths, slugify, escapeHtml, pageAuthorityFields, ensureBlockIds, oneQuoteFormat, contentPagePath, DEFAULT_CONTENT_TYPE, type ContentType, type Page, type PageRecord } from '@typeroll/shared';
 import { getStore, type ConditionalEffect } from './datastore';
@@ -45,7 +45,7 @@ export interface SlugAdjustedWarning {
 }
 
 export interface CreatePageResult {
-  layout_warnings?: FooterSpacingWarning[];
+  layout_warnings?: LayoutWarning[];
   page: Page;
   retired_redirects: Array<{ from_path: string; to_path: string }>;
   warnings?: Array<SlugAdjustedWarning | RepeatedPageWarning | DuplicateH1Warning | FeaturedImageNotRenderedWarning>;

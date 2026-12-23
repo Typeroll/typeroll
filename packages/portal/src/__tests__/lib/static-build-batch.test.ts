@@ -140,6 +140,8 @@ it('never enables Pages retention on a candidate or without exact static candida
     { ...verifiedPages, deployment_receipt: { ...verifiedPages.deployment_receipt, url: 'https://unrelated.example.com' } },
   ];
   for (const [i, pub] of invalid.entries()) {
+    // Replaced whole: an update keeps the fields a proof lacks.
+    await getStore().updateDoc(job, { git_publication: null });
     await getStore().updateDoc(job, { git_publication: pub });
     expect(await verifyStaticBatch('org', job, `invalid-${i}`, 'https://site.example.com', true, true)).toBe(false);
   }

@@ -110,7 +110,7 @@ it('freezes complete source-bound generated picture roles before reference rewri
   const html = transformBodyForSeo(result.content.html_content, buildMediaLookup([prepared as any]));
   expect(html).toContain(`<source media="(width > 10px)" type="image/avif" srcset="${entry.cdn_url + suffix(320, 'v3', 'avif')} 320w, ${entry.cdn_url + suffix(770, 'v3', 'avif')} 770w" sizes="80vw">`);
   // Merely recording aliases does not prove a generated width matrix.
-  await getStore().updateDoc(`${paths.media('org', 'site')}/image`, { prepared_width: undefined, preparation: undefined });
+  await getStore().updateDoc(`${paths.media('org', 'site')}/image`, { prepared_width: null, preparation: null });
   const unknown = await publicationMediaManifest('org', 'site', { html_content: `<picture>${tag}<img src="${oldUrl}"></picture>` }, 'www.example.com');
   expect(unknown.media[0].generated_variant_sources).toEqual([]);
   expect(unknown.content.html_content).toContain(tag);

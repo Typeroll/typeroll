@@ -31,7 +31,7 @@ export interface BuildAgentActive { task: string; site_id: string; kind: string;
 export interface BuildAgentState {
   state: BuildAgentReportedState; slots_total: number; slots_free: number;
   /** `sandbox`: how build code is isolated; `bubblewrap`, as on cloud engines, is the only mode that builds. */
-  container: { ok: boolean; engine: string; version?: string; sandbox?: 'bubblewrap' };
+  container: { ok: boolean; engine: string; version?: string | null; sandbox?: 'bubblewrap' | null };
   active: BuildAgentActive[];
 }
 export interface BuildAgentScope { type: 'organization' | 'site'; site_id: string | null }
@@ -378,7 +378,9 @@ export async function agentHeartbeat(auth: AuthenticatedAgent, body: Record<stri
   await limitAgent(auth.org, auth.id, 'heartbeat');
   const state = heartbeatState(body);
   const saved = await getStore().compareAndUpdateDoc<BuildAgent>(buildAgentPath(auth.org, auth.id), current => !current.revoked_at,
-    { last_heartbeat_at: now, last_state: state, concurrency: state.slots_total, ...(version ? { app_version: version } : {}), update_required: versions.update_required });
+    { last_heartbeat_at: now,
+      // Null for what this report leaves out: the datastore merges, so the earlier value would stay.
+      last_state: { ...state, container: { version: null, sandbox: null, ...state.container } }, concurrency: state.slots_total, ...(version ? { app_version: version } : {}), update_required: versions.update_required });
   if (!saved) return { enabled_sites: [] as string[], fallback_ms: settings.fallback_ms, poll_ms: AGENT_POLL_MS, revoked: true,
     reason: agentRevokedReason((await getStore().getDoc<BuildAgent>(buildAgentPath(auth.org, auth.id))) ?? auth.agent), ...versions };
   const deactivated = Boolean(auth.agent.deactivated_at);

@@ -21,11 +21,26 @@ The AI agent calls `list_block_types` first to see the built-in and custom types
   kept. `lang` (**Language of this part**) marks a part written in another
   language than the page; see
   [a part of a page in another language](#a-part-of-a-page-in-another-language).
+  From [render version 43](../../settings/#render-versions) `gap` and `gap_px`
+  also space the blocks of a container with `layout: "flow"`.
 - `core/grid` — N-column grid that wraps automatically. From render version
   26 its containers are cards that can be clickable everywhere; see
   [clickable cards](#clickable-cards-render-version-26).
 - `core/columns` — 2-slot Left/Right container for asymmetric layouts
 - `core/spacer`, `core/divider`
+
+### Buttons beside each other
+
+Buttons that follow each other stand under each other. For buttons side by side,
+put them in a `core/container` with `direction: "row"`, `wrap: "wrap"` and
+`gap: "md"`; on a narrow screen they continue on the next line. In the portal,
+adding or duplicating a button next to another one offers **Put them side by
+side**, which makes that row in one step.
+
+A write with such buttons answers with the warning `buttons_without_row`. Below
+render version 43, buttons in a container with `layout: "flow"` touch each other;
+saving the page (`layout_warnings`, code `buttons_touch`) and publishing it
+(`job.warnings`) then say so.
 
 ### Clickable cards (render version 26)
 

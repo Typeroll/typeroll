@@ -470,6 +470,14 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'Only a width that the author wrote counts, not the file\'s own width that Typeroll adds. An <img> with sizes, a hand-written <picture> and the images of blocks are unchanged.',
     ],
   },
+  {
+    version: 43, core_version: '0.3.162', title: 'Space between the blocks in a flow container',
+    changes: [
+      'Blocks in a container with the layout Flow and the default content spacing stand apart by --block-gap-tight (0.75rem), as in an article. Before, they had no space between them, so a button touched the text above it and the next button. Sections, heroes and full-width containers that follow each other still touch.',
+      'The container\'s Gap and Gap (px) apply with the layout Flow too. Before, they did nothing there. Choose Gap none to keep blocks flush.',
+      'A container with the layout Flex, and one with the content spacing Article, are unchanged.',
+    ],
+  },
 ];
 
 /** Render version from which an <img>'s own width in pixels gives its `sizes` when it has none (seo-transform.ts). */
@@ -868,6 +876,9 @@ export const FEATURED_IMAGE_ALT_RENDER_VERSION = 21;
  * it is narrower than the box it sits in (BLOCK_TYPE_DEFAULTS_V40 in block-defaults.ts).
  */
 export const CARD_WIDTH_PADDING_RENDER_VERSION = 40;
+
+/** Render version from which blocks in a flow container have space between them and its Gap applies (BLOCK_TYPE_DEFAULTS_V43 in block-defaults.ts). */
+export const FLOW_CONTAINER_GAP_RENDER_VERSION = 43;
 
 /** Render version from which the shared stylesheet files are minified (shared-stylesheets.ts). */
 export const MINIFIED_STYLESHEETS_RENDER_VERSION = 40;

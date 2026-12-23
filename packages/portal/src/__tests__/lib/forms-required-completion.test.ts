@@ -94,7 +94,7 @@ it("records when a claim starts and lets a retry take over a running claim after
   for (const started_at of [new Date(Date.now() - REQUIRED_COMPLETION_LEASE_MS - 1000).toISOString(), undefined]) {
     run.mockClear();
     await getStore().updateDoc(path, {
-      required_completion: { ...pendingCompletion(form).required_completion, state: "running", ...(started_at ? { started_at } : {}) },
+      required_completion: { ...pendingCompletion(form).required_completion, state: "running", started_at: started_at ?? null },
     });
     await completeRequiredActions("org", "site", "form", "submission");
     expect(run).toHaveBeenCalledTimes(2);

@@ -414,7 +414,8 @@ export async function recordGithubDiagnosis(orgId: string, diagnosis: GithubConn
     if (meta.expectedSequence !== 0) return false;
     return store.createDocIfMissing(path, stored);
   }
-  return Boolean(await store.compareAndUpdateDoc<StoredDiagnosis>(path, current => (current.sequence ?? 0) === meta.expectedSequence, stored));
+  // Replaced whole: a merge would keep what this diagnosis leaves out, such as the address of an earlier action.
+  return (previous.sequence ?? 0) === meta.expectedSequence && store.compareAndReplaceDoc(path, previous, stored);
 }
 
 /** Sequence of the raw document, also after its 24-hour expiry, for a compare-and-update. */
