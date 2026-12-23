@@ -337,6 +337,14 @@ describe('sites tools', () => {
     expect(find(siteTools, 'create_site').noSite).toBe(true);
   });
 
+  it('says who may create a site as the route decides it: a personal connection or an organization key', () => {
+    const description = find(siteTools, 'create_site').description;
+    expect(description).toContain('personal connection');
+    expect(description).toContain('organization API key');
+    expect(description).toContain('bound to one site');
+    expect(description).not.toContain('Requires an ORG-scoped key');
+  });
+
   it('surfaces the 403 when a site-scoped key tries to create', async () => {
     const { client, siteId } = setup(() =>
       jsonResponse({ error: 'Creating sites requires an org-scoped API key.' }, 403),
@@ -404,27 +412,42 @@ describe('block-types tools', () => {
     ],
   };
 
-  it('list_block_types returns a summary that drops template/styles/script but keeps the field schema', async () => {
+  it('list_block_types answers with a short summary: no field schema, markup or CSS', async () => {
     const { client, siteId } = setup(() => jsonResponse(sample));
     const tool = find(blockTypeTools, 'list_block_types');
     const result = await tool.handler({} as never, { client, siteId });
     const text = result.content[0].text;
     expect(text).toContain('"id": "core/section"');
-    expect(text).toContain('"schema"'); // field schema retained — needed for add_block
+    expect(text).toContain('"fields": 1');
+    expect(text).not.toContain('"schema"');
+    expect(text).not.toContain('"width"');
+    expect(text).not.toContain('"template"');
+    expect(text).not.toContain('"styles"');
+    expect(text).not.toContain('"script"');
+  });
+
+  it('list_block_types detail "schema" keeps the field schema and drops template, styles and script', async () => {
+    const { client, siteId } = setup(() => jsonResponse(sample));
+    const tool = find(blockTypeTools, 'list_block_types');
+    const result = await tool.handler({ detail: 'schema' } as never, { client, siteId });
+    const text = result.content[0].text;
+    expect(text).toContain('"schema"'); // needed for add_block
     expect(text).toContain('"width"');
-    expect(text).not.toContain('template');
-    expect(text).not.toContain('styles');
-    expect(text).not.toContain('script');
+    expect(text).not.toContain('"template"');
+    expect(text).not.toContain('"styles"');
+    expect(text).not.toContain('"script"');
   });
 
   it('list_block_types full:true inlines template + styles + script', async () => {
     const { client, siteId } = setup(() => jsonResponse(sample));
     const tool = find(blockTypeTools, 'list_block_types');
-    const result = await tool.handler({ full: true } as never, { client, siteId });
-    const text = result.content[0].text;
-    expect(text).toContain('"template"');
-    expect(text).toContain('"styles"');
-    expect(text).toContain('"script"');
+    for (const args of [{ full: true }, { detail: 'full' }]) {
+      const result = await tool.handler(args as never, { client, siteId });
+      const text = result.content[0].text;
+      expect(text).toContain('"template"');
+      expect(text).toContain('"styles"');
+      expect(text).toContain('"script"');
+    }
   });
 
   it('list_block_types forwards include_core=false and version as query params', async () => {

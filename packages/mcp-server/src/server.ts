@@ -378,7 +378,8 @@ list_pages with content_type filters; use the same version for all operations.
 The full playbook ships with this server — use it:
 
 0. First confirm the site, organization and version with the user. Personal
-   connections require select_site and its site_context on subsequent calls.
+   connections require select_site and its site_context on every later call
+   that works on the site (tools that act on no site ignore it).
    Use list_skills and read_skill for only the relevant recipe. Use read_guide
    sections when needed; do not load the whole manual by default. Everyday
    edits (links, images, menus, site-wide changes, settings, analytics,
@@ -391,7 +392,8 @@ The full playbook ships with this server — use it:
    select_site): the Site's agent instructions, editorial constraints, active
    rules, voice and an index of its notebook. Then read_app_documentation,
    get_site, get_site_capabilities, read_site_settings, list_pages,
-   list_block_types. Never hardcode block ids or field names — they're per-site. For installed Extension config, call
+   list_block_types (a short list; pass ids with detail "schema" for the fields
+   of the types you use). Never hardcode block ids or field names — they're per-site. For installed Extension config, call
    list_extension_installations then read_extension_installation before an
    update.
 3. THE BUFFER MODEL: content edits to Pages, blocks and partials land in an
@@ -438,7 +440,12 @@ The full playbook ships with this server — use it:
    (make_block_global; core/global_block references it). A section people
    start from and then adapt is a block template (list_block_templates,
    insert_block_template copies it). Never duplicate shared content by hand.
-8. No site yet? With an org-scoped key, create_site bootstraps one.
+8. No site yet? create_site bootstraps one, with a personal connection
+   (organization_id) or an organization API key; a key bound to one site
+   cannot. A site that was never published answers its writes with "waits
+   until the site is published for the first time": that does not say
+   publishing is set up. Call read_publishing_readiness once; it lists what
+   is still required. Editing and previews work without it.
 9. AI workflows (site_planning, content_generation, content_improvement,
    schema_markup, create_site_and_plan) need the Organization's portal AI
    key for the Site. On ai_not_enabled don't retry: do the work yourself
@@ -468,7 +475,7 @@ export function buildServer(options: BuildServerOptions): McpServer {
 
   const server = new McpServer(options.info ?? DEFAULT_INFO, {
     capabilities: { tools: {} },
-    instructions: (options.selection ? 'First ask which site to work on. List sites, confirm its organization/name with the user, then call select_site, then read_site_instructions. Carry the returned site_context on every site call. Never search across sites or silently switch sites or versions. Select a new context to switch. Organization administration requires an explicit organization_id and the user’s permission. ' : '') + (options.toolMode === 'compact' ? COMPACT_INSTRUCTIONS : SERVER_INSTRUCTIONS),
+    instructions: (options.selection ? 'First ask which site to work on. List sites, confirm its organization/name with the user, then call select_site, then read_site_instructions. Carry the returned site_context on every call that works on that site. Tools that act on no site (list_skills, read_skill, read_guide, list_sites, list_organizations, and organization tools, which take organization_id) accept site_context and ignore it. Never search across sites or silently switch sites or versions. Select a new context to switch. Organization administration requires an explicit organization_id and the user’s permission. ' : '') + (options.toolMode === 'compact' ? COMPACT_INSTRUCTIONS : SERVER_INSTRUCTIONS),
   });
 
   const allTools = ALL_TOOLS;
@@ -510,8 +517,15 @@ export function buildServer(options: BuildServerOptions): McpServer {
     const isDiscovery = ['list_sites', 'list_organizations', 'read_guide', 'list_skills', 'read_skill'].includes(tool.name);
     if (options.selection && needsSite) {
       schema = { ...(schema ?? {}), site_context: z.string().min(1).describe('Opaque context returned by select_site. Required; never reuse a context from another conversation.') };
-    } else if (options.selection && !isDiscovery) {
-      schema = { ...(schema ?? {}), organization_id: z.string().min(1).describe('Explicit organization for this administrative operation. Use list_organizations.') };
+    } else if (options.selection) {
+      // A connection is told to carry site_context on its site calls and cannot
+      // tell from a tool's name whether it acts on a site, so tools that act on
+      // none take the argument and ignore it instead of refusing the call.
+      schema = {
+        ...(schema ?? {}),
+        ...(isDiscovery ? {} : { organization_id: z.string().min(1).describe('Explicit organization for this administrative operation. Use list_organizations.') }),
+        site_context: z.string().optional().describe('Accepted and ignored: this tool does not act on the selected site.'),
+      };
     } else if (isMultiSite && needsSite) {
       // Append site_id to the tool's existing input schema. We mutate a copy
       // so we don't pollute the imported ToolDef.
@@ -544,6 +558,7 @@ export function buildServer(options: BuildServerOptions): McpServer {
             }
             const client = isDiscovery ? options.client : options.client.forOrganization(String(rawArgs.organization_id || ''));
             delete rawArgs.organization_id;
+            delete rawArgs.site_context;
             return await tool.handler(rawArgs, { client, siteId: '' });
           } catch (error) { return fail(error); }
         }
