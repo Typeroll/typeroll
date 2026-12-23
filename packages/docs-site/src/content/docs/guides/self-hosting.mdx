@@ -287,7 +287,15 @@ requirements until they are met:
 3. **Cloudflare connected** for the Organization, with its R2 media storage:
    with your own OAuth client
    ([Cloudflare sign-in for customer publishing](#cloudflare-sign-in-for-customer-publishing)),
-   or without one through **Connect with API keys instead**.
+   or without one through **Connect with API keys instead**. The API token
+   needs four account permissions (Cloudflare Pages: Edit, Account Settings:
+   Read, Workers R2 Storage: Edit, Workers Scripts: Edit) and, for the site
+   address base and every domain whose DNS Typeroll manages, the zone
+   permissions Zone: Read, DNS: Edit, Cache Purge: Purge and Single Redirect:
+   Edit. The complete list, with the optional permissions and what each is
+   for, is under
+   [API token permissions](../customer-publishing/#api-token-permissions) and
+   on the API key form itself.
 4. **A build engine** and, for automatic addresses, a **site address base**.
 
 Steps 2 to 4 are the same as on Typeroll Cloud and are described in
@@ -476,9 +484,9 @@ By default anyone who can reach the portal can sign up and create an
 Organization of their own. Set the optional `vars` entry
 `ORGANIZATION_CREATION` to choose:
 
-| Value     | Effect                                                                                                                                         |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `open`    | The default: every confirmed account can create Organizations.                                                                                 |
+| Value     | Effect                                                                                                                                          |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open`    | The default: every confirmed account can create Organizations.                                                                                  |
 | `invited` | Only the installation's first Organization can be created. After that, people join through an Organization or Site invitation and nothing else. |
 
 Use `invited` for an installation that is not meant to be public: set it before

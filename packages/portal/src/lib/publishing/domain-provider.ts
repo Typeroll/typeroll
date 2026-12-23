@@ -2,7 +2,8 @@ import { digest } from './providers.mjs';
 import { pagesBranchHost } from './pages-alias';
 import { ConnectionError } from './connections';
 import { publicationHostname } from './domain-config';
-import { assertTrafficNotOwnedByOtherOrganization } from './cloudflare-account-claims';
+import { assertTrafficNotOwnedByOtherOrganization, cloudflareResourceOwner } from './cloudflare-account-claims';
+import { ProviderError } from './providers.mjs';
 
 type Provider = (route: string, options?: { method?: string; body?: unknown; missing?: boolean }) => Promise<any>;
 export interface DnsRequirement {
@@ -119,6 +120,52 @@ function trafficRequirement(hostname: string, project: string, branch: string, d
   return { phase: 'traffic', type: 'CNAME', name: hostname, content: pagesBranchHost(project, branch, deployment), proxied: true, status: 'required' };
 }
 
+/** Cloudflare Pages refuses a custom domain with this code when a Pages project already has the hostname. */
+export const PAGES_DOMAIN_TAKEN_CODE = 8000018;
+/** Cloudflare lists Pages projects ten at a time. */
+const PAGES_PROJECT_PAGE = 10;
+
+/**
+ * The Pages project of the account, other than `except`, that has the hostname as a custom domain, or null when
+ * none of the projects read lists it. Read-only: the project list carries each project's domains, so this is one
+ * request per ten projects, at most `maxPages` of them.
+ */
+export async function findPagesProjectWithDomain(provider: Provider, accountId: string, hostname: string, except: string, maxPages = 10): Promise<string | null> {
+  const host = hostname.toLowerCase();
+  for (let page = 1; page <= maxPages; page++) {
+    // The first page is the plain list: an option Cloudflare does not support must not look like missing access.
+    const projects = await provider(`/accounts/${accountId}/pages/projects${page > 1 ? `?page=${page}` : ''}`);
+    if (!Array.isArray(projects)) return null;
+    const found = projects.find((project: any) => typeof project?.name === 'string' && project.name !== except
+      && Array.isArray(project.domains) && project.domains.some((domain: unknown) => typeof domain === 'string' && domain.toLowerCase() === host));
+    if (found) return found.name;
+    if (projects.length < PAGES_PROJECT_PAGE) return null;
+  }
+  return null;
+}
+
+/**
+ * The refusal for a hostname that another Pages project holds. A project of another Typeroll Organization in a
+ * shared account is not named.
+ */
+export async function pagesDomainTakenError(input: { accountId: string; project: string; hostname: string; orgId?: string }, other: string | null): Promise<ConnectionError> {
+  let owner: string | null = null;
+  // A project whose owner cannot be read is not named.
+  try { owner = other ? await cloudflareResourceOwner(input.accountId, 'pages_project', other) : null; } catch { other = null; }
+  if (owner && input.orgId && owner !== input.orgId) {
+    return new ConnectionError('This hostname is attached to a site of another Typeroll Organization. Typeroll will not replace it. Choose another hostname, or have that Organization remove the hostname from its site first.', 409, 'hostname_used_by_other_organization');
+  }
+  const where = other
+    ? `the Cloudflare Pages project ${other} in this Cloudflare account`
+    : 'another Cloudflare Pages project, normally in this Cloudflare account (Typeroll could not tell which one)';
+  const remove = other
+    ? `Cloudflare → Workers & Pages → ${other} → Custom domains → remove ${input.hostname}`
+    : `Cloudflare → Workers & Pages → open each project → Custom domains → remove ${input.hostname} where it is listed`;
+  return new ConnectionError(`${input.hostname} is attached as a custom domain to ${where}, so Cloudflare refuses to attach it to this site's project ${input.project}. `
+    + `Remove it there first (${remove})${owner ? '; if that project is another Typeroll site, release the domain from that site instead' : ''}, then prepare the domain change again. Nothing was changed.`,
+  409, 'pages_domain_attached_elsewhere', { hostname: input.hostname, project: input.project, attached_project: other, cloudflare_code: PAGES_DOMAIN_TAKEN_CODE });
+}
+
 /** Register the hostname after a verified build, without overwriting existing customer traffic. */
 /** `orgId` is the Organization publishing: a hostname that serves another Organization's Pages project in the same account is never prepared for replacement. */
 export async function preparePagesDomain(provider: Provider, input: { accountId: string; project: string; branch: string; hostname: string; dnsMode: 'automatic' | 'external'; configureTraffic?: boolean; dnsProvider?: Provider; dnsAccountId?: string; orgId?: string;
@@ -151,7 +198,14 @@ export async function preparePagesDomain(provider: Provider, input: { accountId:
   };
   await assertOwnTraffic();
   if (!domain) {
-    await provider(root, { method: 'POST', body: { name: hostname } });
+    try { await provider(root, { method: 'POST', body: { name: hostname } }); }
+    catch (error) {
+      if (!(error instanceof ProviderError && error.codes.includes(PAGES_DOMAIN_TAKEN_CODE))) throw error;
+      // Cloudflare says a Pages project already has this hostname, and it is not this one: name the project.
+      // The lookup is a courtesy; when it fails the refusal is still the specific one.
+      const other = await findPagesProjectWithDomain(provider, input.accountId, hostname, input.project).catch(() => null);
+      throw await pagesDomainTakenError({ accountId: input.accountId, project: input.project, hostname, orgId: input.orgId }, other);
+    }
     domain = await provider(`${root}/${hostname}`);
     // Registration can affect provider-managed records. Never reuse DNS state
     // across that mutation, even when its initial read was already complete.

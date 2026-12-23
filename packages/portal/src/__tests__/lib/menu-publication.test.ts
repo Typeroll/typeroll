@@ -71,4 +71,21 @@ describe('menus in a publication', () => {
     ]);
     expect(publicationMenuWarnings({ pages: [], partials: [], menus: [MENU] })).toEqual([]);
   });
+
+  it('checks a terms item against the taxonomies of the publication', () => {
+    const terms: Menu = { id: 'main', name: 'Main menu', locations: ['primary'], items: [{ id: 'terms', type: 'terms', taxonomy: 'category' }] };
+    const category = { id: 'category', name: 'Categories', archive_path: '/blog/category', terms: [{ id: 't1', slug: 'news', label: 'News' }] };
+    const publication = {
+      pages: [{ id: 'home', title: 'Start', path: '/', status: 'published', blocks: [nav()] }],
+      partials: [], menus: [terms],
+      contentTypes: [{ id: 'post', fields: [{ name: 'category', type: 'select', taxonomy: 'category' }] }],
+    };
+    expect(publicationMenuWarnings({ ...publication, settings: { render_version: 43, taxonomies: [category] } })).toEqual([]);
+    expect(publicationMenuWarnings({ ...publication, settings: { render_version: 43, taxonomies: [] } })).toEqual([
+      'Menu "Main menu": item terms lists the terms of the taxonomy "category", which does not exist at this render version; it is left out.',
+    ]);
+    expect(publicationMenuWarnings({ ...publication, settings: { render_version: 36, taxonomies: [category] } })).toEqual([
+      'Menu "Main menu": item terms lists the terms of the taxonomy "category", which does not exist at this render version; it is left out.',
+    ]);
+  });
 });

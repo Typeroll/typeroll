@@ -100,10 +100,10 @@ and id, the Site's name and id and the permission, and **Accept** and
 **Decline** for owners and administrators. Check the Organization id before
 accepting: names are chosen by the sharing side.
 
-| Action                             | API route below `/api/v1`                                                  |
-| ---------------------------------- | -------------------------------------------------------------------------- |
-| List accepted and pending shares   | `GET /organization/shared-sites`                                           |
-| Accept or decline a share          | `POST /organization/shared-sites/{share_id}` with `{ "action": "accept" }` or `{ "action": "decline" }` |
+| Action                           | API route below `/api/v1`                                                                               |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| List accepted and pending shares | `GET /organization/shared-sites`                                                                        |
+| Accept or decline a share        | `POST /organization/shared-sites/{share_id}` with `{ "action": "accept" }` or `{ "action": "decline" }` |
 
 Both need an Organization API key of the recipient, or a personal connection
 of an owner or administrator there with `Typeroll-Organization`; a Site key is

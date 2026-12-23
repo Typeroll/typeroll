@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { pagesDomainIssue } from '../../lib/publishing/pages-domain-status';
-import { customerDeployError, customerPhase, customerPlanNote, customerQueueNotice, customerVerificationNotice, groupPublicationIssues, isAssignedSiteAddress, withoutToolReferences } from '../../lib/publishing/customer-messages';
+import { customerDeployError, customerJobStatus, customerPhase, customerPlanNote, customerQueueNotice, customerVerificationNotice, groupPublicationIssues, isAssignedSiteAddress, withoutToolReferences } from '../../lib/publishing/customer-messages';
 
 const project = 'typeroll-1d26113688340fae';
 const assigned = 'site-1d26113688340fae.sites.example.com';
@@ -35,6 +35,23 @@ describe('verification notices', () => {
     expect(notice.href).toBe('/app/sites/my%20site/settings?section=publishing');
     expect(JSON.stringify(notice)).not.toMatch(/guide_publishing_domain_change|MyKinsta/);
     expect(customerPhase(job)).toBe('Waiting for www.example.com to become active');
+  });
+
+  it('says that an address which already shows the site is still being activated', () => {
+    const message = (host: string) => `${host} answers with this publication, and Cloudflare is still activating the address: its Pages custom domain is pending, so browsers may not be able to connect over HTTPS until its certificate is issued. The publication is marked live when Cloudflare reports the address active, or after 3 minutes at the latest. Nothing needs to be done.`;
+    const own = { status: 'running', phase: `activating ${assigned}`, verification_message: message(assigned), git_publication: { project } };
+    expect(customerPhase(own)).toBe('Activating your address');
+    expect(customerVerificationNotice(own, 'site')!.text).toBe(`Your site address ${assigned} is being activated. This usually takes a few minutes; the publication finishes on its own.`);
+    const custom = { status: 'running', phase: 'activating www.example.com', verification_message: message('www.example.com'), git_publication: { project } };
+    expect(customerPhase(custom)).toBe('Activating www.example.com');
+    const notice = customerVerificationNotice(custom, 'site')!;
+    expect(notice.text).toContain('www.example.com shows the site, and its secure connection is still being activated');
+    expect(notice.text).not.toMatch(/Cloudflare|Pages/);
+    const finished = { status: 'succeeded', phase: 'live', git_publication: { project },
+      verification_message: 'www.example.com answers with this publication, but Cloudflare still reported its Pages custom domain pending, not active, 3 minutes later. If a browser cannot connect over HTTPS yet, the certificate of the address is still being issued: see Cloudflare → Workers & Pages → the project → Custom domains.' };
+    expect(customerVerificationNotice(finished, 'site')).toMatchObject({ text: expect.stringContaining('had not confirmed its secure connection'), href: '/app/sites/site/settings?section=publishing' });
+    expect(customerJobStatus(finished)).toBe('Published · address not confirmed');
+    expect(customerJobStatus({ status: 'succeeded' })).toBe('Published');
   });
 
   it('keeps other status messages and phases', () => {

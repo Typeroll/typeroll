@@ -7,6 +7,14 @@ import { cloudflareCardState, cloudflareDiagnosisAt, cloudflareStatusWord, fallb
 import type { CloudflareConnectionDiagnosis } from '../lib/publishing/cloudflare-diagnosis';
 import type { CloudflarePermissionReport } from '../lib/publishing/cloudflare-capabilities';
 import type { CloudflarePermissionIssue } from '../lib/publishing/cloudflare-permission-issue';
+import { DOMAIN_TOKEN_PERMISSION_LABELS, tokenPermissionLabel, tokenPermissions } from '../lib/publishing/cloudflare-token-permissions';
+
+/** The API token permissions of a connection made with API keys, as the form lists them. */
+const TOKEN_PERMISSION_GROUPS = [
+  { title: 'Always', note: '', permissions: tokenPermissions('required') },
+  { title: 'For site addresses and domains', note: '(a domain in this account whose DNS Typeroll manages). Under Zone Resources, include the domains.', permissions: tokenPermissions('domains') },
+  { title: 'Optional', note: '', permissions: tokenPermissions('optional') },
+];
 
 type Connection = {
   connected_at?: string | null;
@@ -280,12 +288,20 @@ export default function PublishingConnections() {
           <li>Stop at the repository list and return here. Typeroll creates each site’s repository and Pages project.</li>
         </ol></details>}
         <details ref={rotateKeys}><summary>{data.cloudflare.credentials_saved && data.cloudflare.auth_method !== 'oauth' ? 'Rotate API and R2 keys' : apiKeysOnly ? 'Connect with API keys' : 'Connect with API keys instead'}</summary><div className="stack">
-        <p>Use a Cloudflare token scoped to your account with Cloudflare Pages: Edit, Account Settings: Read, Workers R2 Storage: Edit, and Workers Scripts: Edit. Create an R2 bucket and Object Read &amp; Write credentials restricted to that bucket.</p>
+        <p>Use a Cloudflare token scoped to your account with Cloudflare Pages: Edit, Account Settings: Read, Workers R2 Storage: Edit, and Workers Scripts: Edit. For site addresses and domains in that account, also give it the zone permissions {DOMAIN_TOKEN_PERMISSION_LABELS.join(', ')}. Create an R2 bucket and Object Read &amp; Write credentials restricted to that bucket.</p>
+        <details data-cloudflare-token-permissions><summary>All token permissions and what they are for</summary><div className="stack">
+          {TOKEN_PERMISSION_GROUPS.map(group => <div key={group.title}>
+            <p><strong>{group.title}</strong>{group.note ? ` ${group.note}` : ''}</p>
+            <ul>{group.permissions.map(permission => <li key={`${permission.level}-${tokenPermissionLabel(permission)}`}>
+              <strong>{permission.level === 'zone' ? 'Zone' : 'Account'} → {tokenPermissionLabel(permission)}</strong>: {permission.purpose}.</li>)}</ul>
+          </div>)}
+          <p className="muted">Typeroll names a missing optional permission when Cloudflare denies it; nothing else stops working. After adding a permission to the token in Cloudflare, the saved connection uses it at once. Enter a new token under Rotate API and R2 keys.</p>
+        </div></details>
         <p>Create it as a user API token under <strong>My Profile → API Tokens</strong>. Cloudflare Workers Builds, which runs shared builds, does not accept account-owned API tokens; for shared builds on Cloudflare the token also needs Workers CI: Edit.</p>
         <details><summary>Set up Cloudflare access</summary>
           <ol>
             <li>Open your account in <a href="https://dash.cloudflare.com/" target="_blank" rel="noreferrer">Cloudflare</a>. Go to <strong>Workers &amp; Pages → Create application → Pages → Connect to Git</strong> (also called <strong>Import an existing Git repository</strong>). Use <strong>+ Add account</strong> to authorize Cloudflare’s GitHub App for the same GitHub account. Select <strong>All repositories</strong> so future sites are included. You can stop at the repository list.</li>
-            <li>Open <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noreferrer">My Profile → API Tokens</a>. Select <strong>Create Token → Create Custom Token → Get started</strong>. Add the four Account permissions listed above. Under <strong>Account Resources</strong>, choose <strong>Include → Specific account</strong> and your account. Select <strong>Continue to summary → Create Token</strong>, then copy the token into the form below.</li>
+            <li>Open <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noreferrer">My Profile → API Tokens</a>. Select <strong>Create Token → Create Custom Token → Get started</strong>. Add the four Account permissions listed above and, for site addresses and domains, the Zone permissions. Under <strong>Account Resources</strong>, choose <strong>Include → Specific account</strong> and your account; under <strong>Zone Resources</strong>, choose <strong>Include → All zones from an account</strong> and your account, or the specific domains. Select <strong>Continue to summary → Create Token</strong>, then copy the token into the form below.</li>
             <li>Open <strong>Storage &amp; databases → R2 object storage → Overview</strong>. Activate R2 if prompted. Select <strong>Create bucket</strong> and keep the default jurisdiction. Copy the bucket name into the form.</li>
             <li>Return to <strong>R2 → Overview → Account Details</strong>. Select <strong>Manage API Tokens</strong>, then <strong>Create Account API token</strong>. Choose <strong>Object Read &amp; Write</strong> for your bucket. Copy both <strong>Access Key ID</strong> and <strong>Secret Access Key</strong> into the form. Account tokens require a Cloudflare Super Administrator.</li>
             <li>Select <strong>Verify and save Cloudflare</strong>. The status changes to <strong>connected</strong> after the access checks pass.</li>

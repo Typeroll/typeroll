@@ -59,6 +59,10 @@ it('opens the API key form where there is no connection and no Cloudflare sign-i
   expect(keys().querySelector('summary')?.textContent).toBe('Connect with API keys');
   expect(keys().open).toBe(true);
   expect(keys().querySelector('#cf-token')).not.toBeNull();
+  // The form lists what the token needs: the account permissions, the zone permissions of domains and the optional ones.
+  const permissions = keys().querySelector('[data-cloudflare-token-permissions]')!;
+  expect(permissions.querySelector('summary')?.textContent).toBe('All token permissions and what they are for');
+  for (const name of ['Account → Cloudflare Pages: Edit', 'Zone → Zone: Read', 'Zone → DNS: Edit', 'Zone → Cache Purge: Purge', 'Zone → Single Redirect: Edit', 'Zone → Config Rules: Edit', 'Zone → Transform Rules: Edit']) expect(permissions.textContent).toContain(name);
   // The operator's page is not the next step; it stays under Details.
   expect(card.querySelector('.cloudflare-connection__actions')).toBeNull();
 });

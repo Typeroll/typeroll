@@ -1,5 +1,7 @@
-import { ConnectionError, connectionSummary, getConnection, openCredentials } from './connections';
+import { ConnectionError, connectionSummary, getConnection, openCredentials, type Connection } from './connections';
 import { cloudflareClient } from './cloudflare-oauth';
+import { cloudflareSetup } from './cloudflare-config';
+import { DOMAIN_TOKEN_PERMISSION_LABELS, DOMAIN_TOKEN_PERMISSION_STEP } from './cloudflare-token-permissions';
 import { getOrganizationDomains, publicationHostname, saveOrganizationDomains } from './domain-config';
 import { getOrganizationDomainStatus } from './organization-domain-status';
 import { preparePublicMediaDomains } from './media-domain';
@@ -13,8 +15,19 @@ async function connectedAccount(orgId: string) {
   return { connection, cf: connection.cloudflare, provider: await cloudflareClient(orgId, fetch, connection.revision) };
 }
 
-function domainAccessError(error: unknown): never {
-  if ((error instanceof ConnectionError || error instanceof ProviderError) && [401, 403].includes(error.status)) throw new ConnectionError('Cloudflare denied domain access. Allow domain access in Publishing to approve domain and DNS permissions. Your connected account and R2 settings are retained.', 403, 'domain_access_required');
+/** How the connection gets domain access: an OAuth grant is approved in Cloudflare, an API token is given the zone permissions. */
+function domainAccessStep(connection: Pick<Connection, 'auth_method'>): { oauth: boolean; step: string } {
+  const oauth = connection.auth_method === 'oauth';
+  if (oauth) return { oauth, step: 'Allow domain access in Publishing to approve domain and DNS permissions.' };
+  return { oauth, step: `${DOMAIN_TOKEN_PERMISSION_STEP}${cloudflareSetup().available ? ' Or select Allow domain access to sign in to Cloudflare once; the sign-in replaces the token.' : ''}` };
+}
+
+function domainAccessError(error: unknown, connection: Pick<Connection, 'auth_method'>): never {
+  if ((error instanceof ConnectionError || error instanceof ProviderError) && [401, 403].includes(error.status)) {
+    const { oauth, step } = domainAccessStep(connection);
+    throw new ConnectionError(`Cloudflare denied domain access. ${step}${oauth ? '' : ' Then refresh the domain list.'} Your connected account and R2 settings are retained.`, 403, 'domain_access_required',
+      { auth_method: oauth ? 'oauth' : 'api_token', ...(oauth ? {} : { token_permissions: DOMAIN_TOKEN_PERMISSION_LABELS, sign_in_available: cloudflareSetup().available }) });
+  }
   throw error;
 }
 
@@ -36,7 +49,7 @@ export async function listOrganizationPublishingZones(orgId: string) {
       if (batch.length < 50) return { account_name: cf.account_name, zones, domain_access };
     }
     throw new ConnectionError('This account has too many domains to list here. Use the manual domain settings below.', 409, 'domain_list_limit');
-  } catch (error) { return domainAccessError(error); }
+  } catch (error) { return domainAccessError(error, connection); }
 }
 
 function subdomain(value: unknown, field: string) {
@@ -55,7 +68,7 @@ export async function setupOrganizationDomains(orgId: string, input: Record<stri
   const { cf, connection, provider } = await connectedAccount(orgId);
   if (!connectionSummary(connection).media_ready || !cf.public_bucket) throw new ConnectionError('Complete R2 media storage setup in Publishing first, then configure these domains.', 409, 'storage_required');
   let zone;
-  try { zone = await provider(`/zones/${input.zone_id}`); } catch (error) { return domainAccessError(error); }
+  try { zone = await provider(`/zones/${input.zone_id}`); } catch (error) { return domainAccessError(error, connection); }
   if (zone.account?.id !== cf.account_id) throw new ConnectionError('This domain belongs to a different Cloudflare account. Select a domain in the account connected to this organization.', 409, 'domain_account_mismatch');
   if (zone.status !== 'active') throw new ConnectionError('Cloudflare has not activated this domain yet. In Cloudflare → Domains, complete its setup and wait for Active, then refresh the domain list.', 409, 'domain_zone_pending');
   if (zone.type !== 'full') throw new ConnectionError('This domain uses external DNS. Use manual settings below to see the required records.', 409, 'domain_external_dns');
@@ -67,7 +80,7 @@ export async function setupOrganizationDomains(orgId: string, input: Record<stri
       const records = await provider(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(media_host)}&per_page=100`);
       if (records.some((record: { type: string }) => ['A', 'AAAA', 'CNAME', 'NS'].includes(record.type))) throw new ConnectionError(`${media_host} already has a DNS destination. Choose an unused subdomain or prepare a domain cutover; Typeroll has not replaced any records.`, 409, 'media_domain_cutover_required');
     } else if (!attached.enabled || attached.zoneId !== zone.id) throw new ConnectionError('This R2 media domain is disabled or belongs to a different zone. Review its Custom Domains settings in Cloudflare before retrying.', 409, 'media_domain_setup_required');
-  } catch (error) { return domainAccessError(error); }
+  } catch (error) { return domainAccessError(error, connection); }
   await saveOrganizationDomains(orgId, { revision: input.revision, sites_domain, media_host, dns_mode: 'automatic' }, { prepareMediaDomain: false });
   // A provider failure after saving must return the new revision, so the same button can safely retry.
   let setup_error: string | null = null;
@@ -75,7 +88,7 @@ export async function setupOrganizationDomains(orgId: string, input: Record<stri
     await preparePublicMediaDomains(orgId, { account_id: cf.account_id, public_bucket: cf.public_bucket, media_host, website_host: '', site_prefix: '', entries: [] });
   } catch (error) {
     setup_error = (error instanceof ConnectionError || error instanceof ProviderError) && [401, 403].includes(error.status)
-      ? 'Addresses saved, but Cloudflare denied setup. Allow domain access, then select Configure domains again. Your account and R2 settings are retained.'
+      ? `Addresses saved, but Cloudflare denied setup. ${connection.auth_method === 'oauth' ? 'Allow domain access, then' : `${domainAccessStep(connection).step} Then`} select Configure domains again. Your account and R2 settings are retained.`
       : error instanceof ConnectionError ? error.message : 'Addresses saved, but Cloudflare setup could not finish. Select Configure domains to retry.';
   }
   return { ...await getOrganizationDomainStatus(orgId), setup_error };

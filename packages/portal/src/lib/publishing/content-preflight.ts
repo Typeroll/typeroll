@@ -1,4 +1,4 @@
-import { FLOW_CONTAINER_GAP_RENDER_VERSION, globalBlockRefs, liveListProblem, touchingButtonRuns, blockTreeError, cookieReopenLinkWarning, CORE_BLOCK_TYPES, findMenu, unknownSiteFieldReferences, unknownSnippetReferences, type SiteFieldGroup, isMenuNavigation, locationConflicts, resolveMenu, resolveRenderVersion, validateMenu, withGlobalBlockContent, globalBlockSourceFromPartials, siteTaxonomies, TERM_BLOCK_FIELDS, type Block, type BlockType, type ContentType, type Menu, type MenuPage } from '@typeroll/shared';
+import { FLOW_CONTAINER_GAP_RENDER_VERSION, globalBlockRefs, liveListProblem, touchingButtonRuns, blockTreeError, cookieReopenLinkWarning, CORE_BLOCK_TYPES, findMenu, unknownSiteFieldReferences, unknownSnippetReferences, type SiteFieldGroup, isMenuNavigation, locationConflicts, resolveMenu, resolveRenderVersion, validateMenu, withGlobalBlockContent, globalBlockSourceFromPartials, siteTaxonomies, taxonomyIndex, TERM_BLOCK_FIELDS, type Block, type BlockType, type ContentType, type Menu, type MenuPage } from '@typeroll/shared';
 import { projectPublicationBlocks, projectPublicationBlockTypes, projectPublicationSchema } from '../../../../../scripts/lib/publication-blocks.mjs';
 import { listBlocksUsedInHtml } from '../block-html-refs';
 import { ConnectionError } from './connections';
@@ -114,8 +114,11 @@ export function assertContentExportable(content: ExportContent): void {
  * claim, Navigation links blocks that name a menu that does not exist or
  * render before menus do (render version 15), and menu items whose page is
  * missing or unpublished. The publication still runs; the job lists them.
+ * `terms` items are checked against the publication's own taxonomies, as the
+ * build resolves them. Which taxonomies get archive pages is decided by the
+ * build's routes, so that finding is not repeated here.
  */
-export function publicationMenuWarnings(publication: { settings?: Record<string, any>; pages?: Document[]; partials?: Document[]; pageTemplates?: Document[]; menus?: Document[] }): string[] {
+export function publicationMenuWarnings(publication: { settings?: Record<string, any>; pages?: Document[]; partials?: Document[]; pageTemplates?: Document[]; menus?: Document[]; contentTypes?: Document[] }): string[] {
   const menus = (publication.menus ?? []) as unknown as Menu[];
   const warnings = locationConflicts(menus).map(location => `More than one menu fills the location "${location}"; Navigation links blocks show the first.`);
   const free = (publication.partials ?? []).filter(partial => partial.kind === 'free');
@@ -140,13 +143,14 @@ export function publicationMenuWarnings(publication: { settings?: Record<string,
     parent: page.parent ?? null, sort_order: typeof page.sort_order === 'number' ? page.sort_order : null, status: page.status,
     content_type: page.content_type ?? null,
   }));
+  const taxonomies = taxonomyIndex((publication.contentTypes ?? []) as unknown as ContentType[], siteTaxonomies(publication.settings));
   const resolved = new Set<string>();
   for (const [reference, where] of references) {
     const menu = findMenu(menus, reference);
     if (!menu) { warnings.push(reference ? `${where} shows the menu "${reference}", which does not exist; the block renders no links.` : `${where} has a Navigation links block that shows a site menu but names none.`); continue; }
     if (resolved.has(menu.id)) continue;
     resolved.add(menu.id);
-    warnings.push(...resolveMenu(menu, pages, '/', { renderVersion: publication.settings?.render_version }).warnings);
+    warnings.push(...resolveMenu(menu, pages, '/', { renderVersion: publication.settings?.render_version, taxonomies }).warnings);
   }
   return warnings;
 }
