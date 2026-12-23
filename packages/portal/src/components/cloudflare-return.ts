@@ -10,6 +10,16 @@ export const CLOUDFLARE_STATUS: Record<CloudflareDiagnosisOutcome, string> = {
   unavailable: 'Unavailable', sign_in_required: 'Not connected', sign_in_pending: 'Waiting for Cloudflare', action_required: 'Not connected',
   choose: 'Choose an account', connected: 'Connected', needs_attention: 'Needs attention', retryable_error: 'Not connected',
 };
+/**
+ * An installation without Cloudflare sign-in still connects with API keys. Where the card has that form, the
+ * missing sign-in is the way in, not a dead end; on a working API key connection it is a note at most.
+ */
+export const API_KEYS_INSTEAD = 'Sign-in with Cloudflare is not offered on this installation. Connect with API keys below.';
+export const SIGN_IN_NOT_OFFERED = 'Sign-in with Cloudflare is not offered on this installation. This connection uses API keys.';
+/** The card's status word: without sign-in but with the API key form, the account is simply not connected yet. */
+export function cloudflareStatusWord(outcome: CloudflareDiagnosisOutcome, apiKeysOffered: boolean): string {
+  return outcome === 'unavailable' && apiKeysOffered ? CLOUDFLARE_STATUS.sign_in_required : CLOUDFLARE_STATUS[outcome];
+}
 export const CHOICE_EXPIRED = 'Your Cloudflare account choice expired after 10 minutes, so nothing was connected. Choose again to continue.';
 /** Shown for ?cloudflare=state_expired: the return matched no sign-in started in this browser, so nothing was recorded. */
 export const UNMATCHED_RETURN = 'This Cloudflare sign-in was not started in this browser or has expired, so nothing was changed. Sign-ins are valid once, for 10 minutes.';

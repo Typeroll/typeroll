@@ -399,6 +399,9 @@ sees the normal confirmation. An invalid Turnstile answer is refused.
 `get_form_spam_protection` reads the protection: `mode` (`own_widget`,
 `platform` or `server_only`), `content_filter`, `live_render_version` and
 `live_pages_have_ticket` for the live deployment, and the site's own widget.
+`live_pages_published` is `false` for a site that was never published: it has no
+live pages to upgrade, and its forms get the ticket with the first publication
+when `site_render_version` is 35 or later.
 `set_form_spam_protection` with `content_filter: "off"` stops the content filter
 from keeping submissions as spam; the other checks stay on.
 

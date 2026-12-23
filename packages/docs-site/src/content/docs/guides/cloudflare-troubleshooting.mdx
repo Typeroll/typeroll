@@ -279,8 +279,17 @@ current state and try again.
 
 **Typeroll publisher.** The publisher's Cloudflare sign-in is missing or
 Cloudflare rejected its settings. Nothing in your Cloudflare account needs to
-change. In Typeroll Cloud, contact Typeroll support. The operator checks the
-OAuth client in Cloudflare:
+change. In Typeroll Cloud, contact Typeroll support.
+
+A self-hosted installation without Cloudflare sign-in still publishes: connect
+with an API token under **Account → Publishing → Cloudflare account → Connect
+with API keys**, or with the API action `connect`. A connection made that way
+reads as connected, and the card notes that sign-in with Cloudflare is not
+offered on the installation. An additional Hosting Group connects with an API
+token through the API.
+
+To offer Cloudflare sign-in, the operator checks the OAuth client in
+Cloudflare:
 
 - **Redirect URI**: `{PORTAL_PUBLIC_URL}/api/orgs/publishing/cloudflare/callback`
 - **Grant types**: authorization code and refresh token. Without the refresh

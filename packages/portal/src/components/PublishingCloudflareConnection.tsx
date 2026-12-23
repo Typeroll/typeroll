@@ -6,7 +6,7 @@ import type {
   CloudflareBlocker, CloudflareConnectionDiagnosis, CloudflareDiagnosisAccount, CloudflareDiagnosisAction,
 } from '../lib/publishing/cloudflare-diagnosis';
 import {
-  cloudflareDiagnosisAt, cloudflarePrimaryReason, fallbackCloudflareDiagnosis, formatTime, SESSION_EXPIRED, UNMATCHED_RETURN,
+  API_KEYS_INSTEAD, cloudflareDiagnosisAt, cloudflarePrimaryReason, fallbackCloudflareDiagnosis, formatTime, SESSION_EXPIRED, SIGN_IN_NOT_OFFERED, UNMATCHED_RETURN,
 } from './cloudflare-return';
 import { AUTO_RECHECK_INTERVAL_MS } from './github-return';
 import './PublishingCloudflareConnection.css';
@@ -67,11 +67,13 @@ export function useCloudflareClock(diagnosis: Pick<CloudflareConnectionDiagnosis
  * The connection part of a Cloudflare card for one Hosting Group: the next step with its one primary action,
  * the account chooser when several accounts were authorized, and the steps of the connection.
  */
-export default function PublishingCloudflareConnection({ groupId, connection, diagnosis: served, choices = [], available, returned, disabled, onRefresh, permissions }: {
+export default function PublishingCloudflareConnection({ groupId, connection, diagnosis: served, choices = [], available, apiKeys = false, returned, disabled, onRefresh, permissions }: {
   groupId: string; connection: CloudflareConnectionStatus; diagnosis?: CloudflareConnectionDiagnosis; choices?: Choice[];
   /** Optional permissions this installation requests and the connection lacks: one Approve update per Cloudflare account. */
   permissions?: CloudflarePermissionReport;
   available: boolean;
+  /** The card around this one has the API key form, so a person can connect without Cloudflare sign-in. */
+  apiKeys?: boolean;
   /** Value of ?cloudflare= when the person just came back from Cloudflare to this card. */
   returned: string | null;
   disabled?: boolean; onRefresh: () => Promise<unknown>;
@@ -99,14 +101,16 @@ export default function PublishingCloudflareConnection({ groupId, connection, di
     .some(account => account.usable && selectable.has(account.id)) ? cloudflareDiagnosisAt(timed, now, true) : timed;
   const sessionExpired = returned === 'session_expired' && !connected;
   const outcome = sessionExpired ? 'sign_in_required' : diagnosis.outcome;
-  const primaryAction: CloudflareDiagnosisAction | null = sessionExpired ? SESSION_EXPIRED.action! : diagnosis.primary_action;
+  // Without Cloudflare sign-in the way in is the API key form in the same card, not a page for the operator.
+  const keysInstead = outcome === 'unavailable' && !available && apiKeys && !connected;
+  const primaryAction: CloudflareDiagnosisAction | null = sessionExpired ? SESSION_EXPIRED.action! : keysInstead ? null : diagnosis.primary_action;
   const primaryBlocker = sessionExpired ? SESSION_EXPIRED : cloudflarePrimaryReason(diagnosis, primaryAction);
   const unmatched = returned === 'state_expired' && !connected;
   const working = Boolean(disabled) || Boolean(busy);
   const offered: CloudflareDiagnosisAccount[] = diagnosis.accounts.length ? diagnosis.accounts : choices.map(choice => ({ ...choice, usable: true, blockers: [] }));
   const choosing = outcome === 'choose' && offered.some(account => account.usable && selectable.has(account.id));
   const usableChoices = offered.filter(account => account.usable && selectable.has(account.id));
-  const summary = unmatched ? firstSentence(UNMATCHED_RETURN) : primaryBlocker && (!connected || outcome === 'needs_attention' || diagnosis.blockers.includes(primaryBlocker)) ? firstSentence(primaryBlocker.message)
+  const summary = unmatched ? firstSentence(UNMATCHED_RETURN) : keysInstead ? API_KEYS_INSTEAD : primaryBlocker && (!connected || outcome === 'needs_attention' || diagnosis.blockers.includes(primaryBlocker)) ? firstSentence(primaryBlocker.message)
     // Connected, the card's status line names the account; the body adds nothing.
     : connected ? '' : outcome === 'sign_in_pending' ? 'Waiting for Cloudflare. Finish signing in there.'
     : choosing ? (usableChoices.length === 1 ? `${usableChoices[0].name} is ready to connect.` : 'Choose the Cloudflare account to connect.')
@@ -198,6 +202,7 @@ export default function PublishingCloudflareConnection({ groupId, connection, di
   return <div className="cloudflare-connection" data-hosting-group={groupId}>
     <div ref={summaryRef} tabIndex={-1} className="cloudflare-connection__next" data-outcome={outcome} aria-label="Cloudflare connection">
       {summary && <p data-cloudflare-summary>{summary}</p>}
+      {connected && !available && outcome === 'connected' && <p className="muted" data-cloudflare-sign-in-note>{SIGN_IN_NOT_OFFERED}</p>}
       {outcome === 'sign_in_pending' && diagnosis.sign_in_started_at && <p className="muted">Started at {formatTime(diagnosis.sign_in_started_at)}.</p>}
       {choosing && <form className="cloudflare-connection__choice" onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); if (chosen && !needsConfirmation) void select(chosen); }}>
         <fieldset>

@@ -32,7 +32,7 @@ afterEach(async () => {
 const settle = () => act(async () => { for (let step = 0; step < 5; step++) await new Promise(resolve => setTimeout(resolve, 0)); });
 
 async function render(props: { diagnosis?: CloudflareConnectionDiagnosis; choices?: Array<{ id: string; name: string }>; connection?: typeof disconnected | Record<string, unknown>;
-  returned?: string | null; responses?: Record<string, unknown> }) {
+  returned?: string | null; responses?: Record<string, unknown>; available?: boolean; apiKeys?: boolean }) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const posts: Array<{ url: string; body: any }> = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
@@ -43,7 +43,7 @@ async function render(props: { diagnosis?: CloudflareConnectionDiagnosis; choice
   const refreshes: number[] = [];
   const container = document.createElement('div'); document.body.append(container); root = createRoot(container);
   await act(async () => root!.render(createElement(PublishingCloudflareConnection, { groupId: 'default', connection: (props.connection ?? disconnected) as never,
-    diagnosis: props.diagnosis, choices: props.choices ?? [], available: true, returned: props.returned ?? null, onRefresh: async () => { refreshes.push(1); } })));
+    diagnosis: props.diagnosis, choices: props.choices ?? [], available: props.available ?? true, apiKeys: props.apiKeys, returned: props.returned ?? null, onRefresh: async () => { refreshes.push(1); } })));
   await settle();
   const next = container.querySelector('.cloudflare-connection__next')!;
   const buttons = () => [...container.querySelectorAll('button')].map(node => node.textContent);
@@ -140,6 +140,44 @@ describe('Cloudflare card', () => {
     expect(connected.next.querySelector('[data-cloudflare-summary]')).toBeNull();
     expect(connected.buttons()).toEqual([]);
     expect(connected.container.querySelector('[data-cloudflare-details]')).toBeNull();
+  });
+});
+
+describe('Cloudflare card on an installation without Cloudflare sign-in', () => {
+  const notOffered: CloudflareBlocker = { code: 'publisher_oauth_misconfigured', who: 'publisher',
+    message: 'Sign-in with Cloudflare is not offered on this Typeroll installation. Connect with a Cloudflare API token instead.',
+    action: { kind: 'contact_publisher', label: 'What the publisher must change', url: 'https://typeroll.com/docs/guides/cloudflare-troubleshooting/#publisher_oauth_misconfigured' } };
+  const unavailable = diagnosis({ outcome: 'unavailable', primary_action: notOffered.action!, blockers: [notOffered] });
+  const saved = { status: 'connected', revision: 'two', cloudflare: { account_id: staging.id, account_name: staging.name } };
+
+  it('leads to the API keys in the card instead of a page for the operator', async () => {
+    const { next, buttons } = await render({ diagnosis: unavailable, available: false, apiKeys: true });
+    expect(next.querySelector('[data-cloudflare-summary]')?.textContent).toBe('Sign-in with Cloudflare is not offered on this installation. Connect with API keys below.');
+    expect(next.querySelector('.cloudflare-connection__actions')).toBeNull();
+    expect(buttons()).toEqual([]);
+    // What the operator can change stays under Details.
+    expect(next.querySelector('details[data-cloudflare-details] [data-cloudflare-reason="publisher_oauth_misconfigured"]')).not.toBeNull();
+  });
+
+  it('stays a matter for the operator where the card has no API key form', async () => {
+    const { next } = await render({ diagnosis: unavailable, available: false });
+    expect(next.querySelector('a.btn')?.textContent).toContain('What the publisher must change');
+  });
+
+  it('shows a working API key connection as connected, with the missing sign-in as a note', async () => {
+    const { next, buttons } = await render({ connection: saved, available: false, apiKeys: true,
+      diagnosis: diagnosis({ revision: 'two', outcome: 'connected', primary_action: null, recheck_available: true, accounts: [{ ...staging, usable: true, blockers: [] }] }) });
+    expect(next.getAttribute('data-outcome')).toBe('connected');
+    expect(next.querySelector('[data-cloudflare-summary]')).toBeNull();
+    expect(next.querySelector('[data-cloudflare-sign-in-note]')?.textContent).toBe('Sign-in with Cloudflare is not offered on this installation. This connection uses API keys.');
+    expect(next.textContent).not.toMatch(/not configured correctly|Unavailable/);
+    expect(buttons()).toEqual([]);
+  });
+
+  it('adds no note where Cloudflare sign-in is offered', async () => {
+    const { next } = await render({ connection: saved,
+      diagnosis: diagnosis({ revision: 'two', outcome: 'connected', primary_action: null, recheck_available: true, accounts: [{ ...staging, usable: true, blockers: [] }] }) });
+    expect(next.querySelector('[data-cloudflare-sign-in-note]')).toBeNull();
   });
 });
 

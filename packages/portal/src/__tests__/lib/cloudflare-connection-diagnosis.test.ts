@@ -373,6 +373,54 @@ describe('Cloudflare connection diagnosis', () => {
     expect((await read.json()).diagnosis).toMatchObject({ hosting_group_id: group.id, outcome: 'action_required' });
   });
 
+  describe('on an installation without Cloudflare sign-in', () => {
+    const apiTokenConnection = async (groupId = 'default') => {
+      const current = await getConnection('default', 'cloudflare', groupId);
+      await saveConnection('default', 'cloudflare', current.revision, { status: 'connected', auth_method: 'api_token', connected_at: new Date().toISOString(),
+        cloudflare: { account_id: staging.id, account_name: staging.name, bucket: 'media', endpoint: `https://${staging.id}.r2.cloudflarestorage.com` },
+        encrypted_credentials: sealCredentials('default', 'cloudflare', { api_token: 'synthetic-access', access_key_id: 'a', secret_access_key: 'b' }, groupId) }, groupId);
+    };
+    beforeEach(() => { vi.stubEnv('TYPEROLL_PUBLISH_CLOUDFLARE_CLIENT_ID', ''); vi.stubEnv('TYPEROLL_PUBLISH_CLOUDFLARE_CLIENT_SECRET', ''); });
+
+    it('reads a verified API token connection as connected, for the person, the organization and the Publishing status', async () => {
+      await apiTokenConnection();
+      for (const diagnosis of [await mine(), await currentCloudflareDiagnosis('default', 'default')]) {
+        expect(diagnosis).toMatchObject({ outcome: 'connected', blockers: [], primary_action: null, accounts: [{ id: staging.id, name: staging.name, usable: true }] });
+      }
+      const body = await (await call(STATUS, routeContext('', undefined, '') as never)).json();
+      expect(body).toMatchObject({ cloudflare: { status: 'connected', auth_method: 'api_token' }, cloudflare_setup: { available: false }, cloudflare_diagnosis: { outcome: 'connected', blockers: [] } });
+      expect(JSON.stringify(body)).not.toMatch(SECRETS);
+    });
+
+    it('leads a person without a connection to the API token instead of a dead end', async () => {
+      const diagnosis = await mine();
+      expect(diagnosis).toMatchObject({ outcome: 'unavailable', blockers: [{ code: 'publisher_oauth_misconfigured', who: 'publisher' }] });
+      expect(diagnosis.blockers[0].message).toMatch(/^Sign-in with Cloudflare is not offered on this Typeroll installation\. Connect with a Cloudflare API token instead/);
+      expect(diagnosis.blockers[0].message).not.toContain('not configured correctly');
+    });
+
+    it('keeps saying that the operator must act where no API token can help', async () => {
+      // A Hosting Group's card has no API token form.
+      const group = await saveHostingGroup('default', { name: 'Hosting 2', sites_domain: null, dns_mode: 'external' });
+      expect((await mine(group.id)).blockers[0].message).toContain('The operator of this Typeroll installation must fix it');
+      // A connection made through Cloudflare sign-in cannot renew itself without the sign-in.
+      const current = await getConnection('default', 'cloudflare');
+      await saveConnection('default', 'cloudflare', current.revision, { status: 'connected', auth_method: 'oauth', connected_at: new Date().toISOString(),
+        cloudflare: { account_id: staging.id, account_name: staging.name, bucket: 'media', endpoint: `https://${staging.id}.r2.cloudflarestorage.com` },
+        encrypted_credentials: sealCredentials('default', 'cloudflare', { ...token, access_key_id: '', secret_access_key: '' }) });
+      expect(await mine()).toMatchObject({ outcome: 'unavailable', blockers: [{ code: 'publisher_oauth_misconfigured' }] });
+      // Without encrypted storage a saved API token cannot be read either.
+      vi.stubEnv('INTEGRATIONS_SECRET_KEY', '');
+      expect((await mine(group.id)).outcome).toBe('unavailable');
+    });
+
+    it('reads an API token connection of a Hosting Group as connected', async () => {
+      const group = await saveHostingGroup('default', { name: 'Hosting 2', sites_domain: null, dns_mode: 'external' });
+      await apiTokenConnection(group.id);
+      expect(await mine(group.id)).toMatchObject({ outcome: 'connected', blockers: [], hosting_group_id: group.id });
+    });
+  });
+
   it('returns the diagnosis and the person’s choices with the Publishing status', async () => {
     await attempt(cloudflare({ accounts: [staging, autopilot] }));
     const body = await (await call(STATUS, routeContext('', undefined, '') as never)).json();

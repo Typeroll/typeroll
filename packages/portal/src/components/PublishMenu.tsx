@@ -444,6 +444,10 @@ export default function PublishMenu({
 
   // The plan names what is wrong; setup is shown without reading the content.
   const contentInvalid = plan?.blockers.some(item => item.code === 'content_export_invalid') === true;
+  // The plan's blockers include the Publishing setup requirements, which the menu already lists with links
+  // above the deploy button. Each requirement is shown once.
+  const listedRequirements = new Set(mayPublish ? (publishingSetup?.required ?? []).map(item => item.code) : []);
+  const planBlockers = (plan?.blockers ?? []).filter(item => !listedRequirements.has(item.code));
   const deployState = deployButtonState({ job, changes, lastDeployedAt, ranHere: ranHere.current });
   // After a refused retry the one action left is a normal publication.
   const deployLabel = retrying.refusal ? 'Publish again' : deployState.label;
@@ -647,9 +651,9 @@ export default function PublishMenu({
                 <p className="pmenu__hint">No live URL: visitors do not see this page.</p>
               )
             )}
-            {plan && (plan.blockers.length > 0 || plan.notes.length > 0 || plan.estimate) && (
+            {plan && (planBlockers.length > 0 || plan.notes.length > 0 || plan.estimate) && (
               <div className="pmenu__plan" aria-label="Before you publish">
-                {plan.blockers.map(item => <p key={item.code} className="pmenu__hint pmenu__hint--error">{item.message}</p>)}
+                {planBlockers.map(item => <p key={item.code} className="pmenu__hint pmenu__hint--error">{item.message}</p>)}
                 {plan.notes.map(item => { const note = customerPlanNote(item); return (
                   <p key={item.code} className="pmenu__hint">{note.text}{note.technical && <span className="pmenu__technical">Technical details: {note.technical}</span>}</p>
                 ); })}

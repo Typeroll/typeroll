@@ -3,7 +3,7 @@ import PublishingCard from './PublishingCard';
 import ConnectionMenu from './ConnectionMenu';
 import PublishingGithubConnection, { type GithubPublishingData } from './PublishingGithubConnection';
 import PublishingCloudflareConnection, { useCloudflareClock } from './PublishingCloudflareConnection';
-import { CLOUDFLARE_STATUS, cloudflareCardState, cloudflareDiagnosisAt, fallbackCloudflareDiagnosis, readCloudflareReturn } from './cloudflare-return';
+import { cloudflareCardState, cloudflareDiagnosisAt, cloudflareStatusWord, fallbackCloudflareDiagnosis, readCloudflareReturn } from './cloudflare-return';
 import type { CloudflareConnectionDiagnosis } from '../lib/publishing/cloudflare-diagnosis';
 import type { CloudflarePermissionReport } from '../lib/publishing/cloudflare-capabilities';
 import type { CloudflarePermissionIssue } from '../lib/publishing/cloudflare-permission-issue';
@@ -181,6 +181,9 @@ export default function PublishingConnections() {
     rotateKeys.current.scrollIntoView({ block: 'start', behavior: 'instant' });
     rotateKeys.current.querySelector<HTMLInputElement>('#cf-token')?.focus({ preventScroll: true });
   }
+  // Without Cloudflare sign-in, API keys are the way to connect: the form is open and the card does not read as unavailable.
+  const apiKeysOnly = Boolean(data && !data.cloudflare_setup?.available && data.encryption_available && data.cloudflare.status !== 'connected');
+  useEffect(() => { if (apiKeysOnly && rotateKeys.current) rotateKeys.current.open = true; }, [apiKeysOnly]);
   const mediaBucket = data?.cloudflare.cloudflare?.bucket;
   // The card's status follows the same diagnosis as the next step inside it, including a choice that closes while the page is open.
   const cloudflareServed = data ? data.cloudflare_diagnosis && (data.cloudflare_diagnosis.outcome === 'unavailable'
@@ -241,13 +244,13 @@ export default function PublishingConnections() {
         onRefresh={refresh} onDisconnect={() => void disconnect('github')}
         feedback={connectionFeedback?.provider === 'github' && <p ref={feedbackRef} tabIndex={-1} role={connectionFeedback.error ? 'alert' : 'status'}>{connectionFeedback.message}</p>} />
       <PublishingCard id="cloudflare" title="Cloudflare account" state={disconnecting === 'cloudflare' ? 'waiting' : connectionFeedback?.provider === 'cloudflare' && connectionFeedback.error ? 'error' : cloudflareView.outcome === 'connected' && permissionIssue ? 'error' : cloudflareCardState(cloudflareView)} status={disconnecting === 'cloudflare' ? 'Disconnecting…' : connectionFeedback?.provider === 'cloudflare' && connectionFeedback.error ? 'Needs attention' : cloudflareView.outcome === 'connected' && permissionIssue ? <>Connected to <strong>{cloudflareAccount?.account_name ?? 'Cloudflare'}</strong> — {approveInCloudflare ? 'needs your approval' : <>missing {missingPermissions}</>}</> : cloudflareView.outcome === 'connected' ? <>Connected to <strong>{cloudflareAccount?.account_name ?? 'Cloudflare'}</strong>{'\u00a0'}<span className="publishing-card__check" aria-hidden="true">✓</span></>
-          : cloudflareView.outcome === 'needs_attention' ? `Connected to ${cloudflareAccount?.account_name ?? 'Cloudflare'} · Needs attention` : CLOUDFLARE_STATUS[cloudflareView.outcome]}
+          : cloudflareView.outcome === 'needs_attention' ? `Connected to ${cloudflareAccount?.account_name ?? 'Cloudflare'} · Needs attention` : cloudflareStatusWord(cloudflareView.outcome, apiKeysOnly)}
         actions={data.cloudflare.status === 'connected' ? <ConnectionMenu label="Cloudflare" disabled={busy || checkingMedia} busy={disconnecting === 'cloudflare'}
           items={data.cloudflare_setup?.available ? [{ label: 'Reconnect Cloudflare', onSelect: () => void reconnectCloudflare() }] : []}
           consequence="Sites can no longer publish and media uploads stop until Cloudflare is connected again. Deployments, media and other Organizations using the account are kept."
           onDisconnect={() => void disconnect('cloudflare')} /> : undefined}>
         <PublishingCloudflareConnection groupId="default" connection={data.cloudflare} diagnosis={data.cloudflare_diagnosis} choices={data.cloudflare_choices} permissions={permissionIssue ? undefined : data.cloudflare_permissions}
-          available={Boolean(data.cloudflare_setup?.available)} returned={cloudflareReturn} disabled={busy || checkingMedia || disconnecting === 'cloudflare'}
+          available={Boolean(data.cloudflare_setup?.available)} apiKeys={data.encryption_available} returned={cloudflareReturn} disabled={busy || checkingMedia || disconnecting === 'cloudflare'}
           onRefresh={async () => { await refresh(); window.dispatchEvent(new Event('typeroll:publishing-connection-changed')); }} />
         {permissionIssue && approveInCloudflare && <div role="alert" className="stack" data-cloudflare-permission-issue={permissionIssue.missing_permissions.join(' ')}>
           <p>{permissionIssue.source === 'media_transfer' ? 'New images cannot be uploaded' : 'Builds cannot be set up or updated'} until you approve it in Cloudflare. Your sites and media stay as they are.</p>
@@ -271,7 +274,7 @@ export default function PublishingConnections() {
           <li>Select + Add account, choose the same GitHub account as above, and authorize Cloudflare’s GitHub App with All repositories.</li>
           <li>Stop at the repository list and return here. Typeroll creates each site’s repository and Pages project.</li>
         </ol></details>}
-        <details ref={rotateKeys}><summary>{data.cloudflare.credentials_saved && data.cloudflare.auth_method !== 'oauth' ? 'Rotate API and R2 keys' : 'Connect with API keys instead'}</summary><div className="stack">
+        <details ref={rotateKeys}><summary>{data.cloudflare.credentials_saved && data.cloudflare.auth_method !== 'oauth' ? 'Rotate API and R2 keys' : apiKeysOnly ? 'Connect with API keys' : 'Connect with API keys instead'}</summary><div className="stack">
         <p>Use a Cloudflare token scoped to your account with Cloudflare Pages: Edit, Account Settings: Read, Workers R2 Storage: Edit, and Workers Scripts: Edit. Create an R2 bucket and Object Read &amp; Write credentials restricted to that bucket.</p>
         <p>Create it as a user API token under <strong>My Profile → API Tokens</strong>. Cloudflare Workers Builds, which runs shared builds, does not accept account-owned API tokens; for shared builds on Cloudflare the token also needs Workers CI: Edit.</p>
         <details><summary>Set up Cloudflare access</summary>
@@ -348,6 +351,8 @@ export default function PublishingConnections() {
             <p>R2 storage prepared</p>
             <p>Bucket: <strong style={{ overflowWrap: 'anywhere' }}>{mediaBucket}</strong></p>
             <h4>Finish R2 setup</h4>
+            {/* An API key connection already gave R2 keys once: say why the same kind of keys is asked for again. */}
+            {data.cloudflare.auth_method !== 'oauth' && data.cloudflare.credentials_saved && <p data-r2-keys-again>The R2 keys you entered when connecting were checked against <strong style={{ overflowWrap: 'anywhere' }}>{mediaBucket}</strong> only. Typeroll has since created a second bucket for published images, and uploads need keys that can write to both. If your keys already cover both buckets, paste the same keys again.</p>}
             {mediaAccessForm}
           </> : <>
             {checkingMedia && <p role="status">Checking R2 and preparing your storage…</p>}
