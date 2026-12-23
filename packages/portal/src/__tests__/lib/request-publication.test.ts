@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { paths, type DeployJob } from '@typeroll/shared';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
-import { getStore } from '../../lib/datastore';
+import { getStore, withStore, type ReadWriteStore } from '../../lib/datastore';
 import { workPath, type ScheduledWork } from '../../lib/scheduling/index';
 import { executeScheduledWork, wakePendingSite } from '../../lib/scheduling/worker';
 
@@ -47,6 +47,39 @@ describe('requestPublication', () => {
     const queued = (await jobs()).filter(item => item.status === 'queued');
     expect(queued).toHaveLength(1);
     expect(new Set(answers.map(answer => answer.job_id))).toEqual(new Set([queued[0]!.id]));
+  });
+
+  it('lets only one of the requests that found nothing to join start a publication', async () => {
+    await put('running', { status: 'running', execution_backend: 'customer_git' });
+    const store = getStore(), creators = ['compareAndReplaceDoc', 'addDoc', 'setDoc'];
+    let looked = 0, release!: () => void, finish!: () => void;
+    const allLooked = new Promise<void>(resolve => { release = resolve; }), firstDone = new Promise<void>(resolve => { finish = resolve; });
+    // Every request looks for a publication to join before any of them creates one;
+    // then the first one finishes completely before the others write.
+    const held = (n: number) => new Proxy(store, { get(target, key) {
+      const fn = Reflect.get(target, key);
+      if (typeof fn !== 'function') return fn;
+      let first = true;
+      return async (...args: unknown[]) => {
+        if (key === 'listDocs' && first) {
+          first = false;
+          const found = await fn.apply(target, args);
+          if (++looked === 3) release();
+          await allLooked;
+          return found;
+        }
+        if (creators.includes(String(key))) await (n === 1 ? allLooked : firstDone);
+        return fn.apply(target, args);
+      };
+    } }) as ReadWriteStore;
+    const answers = await Promise.all([1, 2, 3].map(n => withStore(held(n), () => requestPublication(ask({ triggeredBy: `person-${n}` }))).finally(() => { if (n === 1) finish(); })));
+    const queued = (await jobs()).filter(item => item.status === 'queued');
+    expect(queued).toHaveLength(1);
+    expect(answers.map(answer => answer.joined)).toEqual([false, true, true]);
+    expect(new Set(answers.map(answer => answer.job_id))).toEqual(new Set([queued[0]!.id]));
+    expect(queued[0]).toMatchObject({ triggered_by: 'person-1', waiting_for_job_id: 'running' });
+    // Both who joined are kept, in whichever order they wrote.
+    expect([...queued[0]!.joined_by ?? []].sort()).toEqual(['person-2', 'person-3']);
   });
 
   it.each([

@@ -83,6 +83,8 @@ export const SITE_COLLECTIONS: Readonly<Record<string, SiteCollectionHandling>> 
   dns: 'source',
   // The source's publishing: it keeps serving the last publication until the target publishes.
   deploys: 'source',
+  // Which of them the latest request started (lib/deploy/request-publication.ts).
+  publication_slots: 'source',
   publishing: 'source',
   publishing_targets: 'source',
   publishing_origins: 'source',
