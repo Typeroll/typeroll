@@ -16,7 +16,7 @@ import { tabs } from './tabs.js';
 
 import type { BlockType, FieldDefinition } from './types.js';
 import { BLOCK_SCRIPTS_FLAG, EXPECTS_ENHANCEMENT } from './block-enhancement.js';
-import { blockOutputForVersion, CARD_HOVER_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, FORM_BUTTON_STYLE_RENDER_VERSION, HERO_HEADING_ROLE_RENDER_VERSION, HERO_IMAGE_ASPECT_RENDER_VERSION, PLAIN_CARD_HOVER_RENDER_VERSION, POST_CARD_IMAGE_DEFAULTS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, TESTIMONIAL_SEPARATOR_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION, HERO_RESPONSIVE_ASPECT_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, IMAGELESS_MARKUP_RENDER_VERSION, CARD_HOVER_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, FORM_BUTTON_STYLE_RENDER_VERSION, HERO_HEADING_ROLE_RENDER_VERSION, HERO_IMAGE_ASPECT_RENDER_VERSION, PLAIN_CARD_HOVER_RENDER_VERSION, POST_CARD_IMAGE_DEFAULTS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, TESTIMONIAL_SEPARATOR_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION, HERO_RESPONSIVE_ASPECT_RENDER_VERSION, LOGO_CLOUD_SOURCES_RENDER_VERSION, POST_CARD_DATE_FIELD_RENDER_VERSION } from './render-version.js';
 import { CLICKABLE_CARD_CSS } from './clickable-cards.js';
 import { pixels, articleHeadingFields, focalPointFields, postCardImageSizing } from './presentation-fields.js';
 import { backgroundGradientField } from './surface-presentation.js';
@@ -2746,6 +2746,33 @@ ${tiles} [data-block="logo_item"] { box-sizing:border-box; aspect-ratio:var(--lo
 ${tiles} [data-block="logo_item"] .block-logo-link { display:flex; align-items:center; justify-content:center; inline-size:100%; block-size:100%; }
 ${tiles} [data-block="logo_item"] .block-logo-link img:not(#\\#) { inline-size:100%; block-size:100%; max-inline-size:100%; max-height:none; object-fit:contain; filter:none; opacity:1; }`,
   }];
+}
+
+// Render version 44: a block without its picture has no <img> for it. Before,
+// `<img src="">` was published and hidden with CSS, which is invalid HTML and
+// is reported by validators and accessibility checks. The element, and a
+// wrapper that exists only for it, is now rendered only with a picture. A
+// logo without one is not shown at all (render-blocks.ts).
+{
+  const withPicture = (type: BlockType, changes: Array<[field: string, markup: string]>, styles?: (base: string) => string) => {
+    const base = blockOutputForVersion(type, IMAGELESS_MARKUP_RENDER_VERSION - 1);
+    let template = base.template;
+    for (const [field, markup] of changes) {
+      if (template.split(markup).length !== 2) throw new Error(`tier1 render version 44: ${type.id} template lacks ${JSON.stringify(markup.slice(0, 80))}`);
+      template = template.replace(markup, `{{#${field}}}${markup}{{/${field}}}`);
+    }
+    type.render_versions = [...(type.render_versions ?? []), { from: IMAGELESS_MARKUP_RENDER_VERSION, template, ...(styles ? { styles: styles(base.styles) } : {}) }];
+  };
+  withPicture(hero, [['image', '<div class="block-hero-media">\n      <img src="{{image}}" alt="{{image_alt}}" loading="eager" />\n    </div>']]);
+  withPicture(testimonial, [
+    ['avatar', '<img class="block-testimonial-avatar" src="{{avatar}}" alt="" />'],
+    ['logo', '<img class="block-testimonial-logo" src="{{logo}}" alt="{{company}}" />'],
+  ]);
+  withPicture(teamMember, [['photo', '<img class="block-team-photo" src="{{photo}}" alt="{{name}}" />']]);
+  withPicture(mediaCard, [['image', '<div class="block-mediacard-media"><img src="{{image}}" alt="{{image_alt}}" loading="lazy" decoding="async" /></div>']]);
+  // Without the picture's column the text keeps the whole row, as the `img[src=""]` rule gave it before.
+  withPicture(featureRow, [['image', '<div class="block-frow-media"><img src="{{image}}" alt="{{image_alt}}" loading="lazy" decoding="async" /></div>']],
+    base => `${base}\n[data-block="feature_row"]:not(:has(.block-frow-media)) .block-frow-inner { grid-template-columns: 1fr; }`);
 }
 
 export const TIER1_BLOCK_TYPES: readonly BlockType[] = [

@@ -11,7 +11,7 @@
 // title") which is much clearer.
 
 import type { BlockType } from './types.js';
-import { PAGE_TITLE_STYLE_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SITE_LOGO_IMAGE_AND_TEXT_RENDER_VERSION } from './render-version.js';
+import { IMAGELESS_MARKUP_RENDER_VERSION, PAGE_TITLE_STYLE_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SITE_LOGO_IMAGE_AND_TEXT_RENDER_VERSION } from './render-version.js';
 import { LOGO_ANIMATION_DEFAULT_MS, LOGO_ANIMATION_DURATION_FIELD, LOGO_ANIMATION_FIELD, LOGO_ANIMATION_MAX_FRAMES, LOGO_ANIMATION_MAX_MS, LOGO_ANIMATION_MIN_FRAMES, LOGO_ANIMATION_MIN_MS } from './logo-animation.js';
 import { SITE_LOGO_IMAGE_AND_TEXT, SITE_LOGO_TEXT_HIDDEN_BELOW, SITE_LOGO_TEXT_POSITION_CSS, SITE_LOGO_TEXT_POSITIONS } from './site-logo.js';
 import { focalPointFields, pixels, typographyFields } from './presentation-fields.js';
@@ -232,6 +232,12 @@ const pageAuthor: BlockType = {
 [data-block="page-author"] .block-author-avatar[src=""] { display: none; }
 [data-block="page-author"] .block-author-prefix:empty { display: none; }
 `.trim(),
+  // Render version 44: an author without an avatar has no <img> for it (it was `<img src="">`).
+  render_versions: [{ from: IMAGELESS_MARKUP_RENDER_VERSION, template: `<div data-block="page-author">
+  {{#page.author.avatar}}<img src="{{page.author.avatar}}" alt="" class="block-author-avatar" />{{/page.author.avatar}}
+  <span class="block-author-prefix">{{prefix}}</span>
+  <span class="block-author-name">{{page.author.name}}</span>
+</div>` }],
   origin: 'core',
   created_at: ISO_EPOCH,
 };
