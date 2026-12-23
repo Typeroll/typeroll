@@ -94,8 +94,10 @@ export interface TargetSiteOptions {
  */
 export function targetSiteDocument(source: Site & { id?: string }, ids: TransferIds, options: TargetSiteOptions): { site: Record<string, unknown>; notes: string[] } {
   const notes: string[] = [];
-  const { id: _id, transfer: _transfer, lifecycle: _lifecycle, ...rest } = source as Site & { id?: string };
-  void _id; void _transfer; void _lifecycle;
+  // The move of the domain ends with the hand-over; its record stays with the
+  // sender. Copied along, its marker would hold the receiver's publishing for good.
+  const { id: _id, transfer: _transfer, lifecycle: _lifecycle, hosting_migration: _migration, ...rest } = source as Site & { id?: string };
+  void _id; void _transfer; void _lifecycle; void _migration;
   const site = rewriteValue(rest, null, ids, replacements(ids)) as Record<string, unknown>;
   const hosted = source.publishing_mode === 'hosted';
   if (!hosted) {

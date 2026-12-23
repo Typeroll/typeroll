@@ -116,3 +116,17 @@ it('requires the same acknowledgement for a production rebuild workflow', async 
   // A dry_run flag in workflow config is not a way around it: the workflow always uploads.
   await expect(start({ environment: 'production', dry_run: true })).rejects.toMatchObject({ code: 'live_domain_confirmation_required' });
 });
+
+it('answers with what publishing waits for when the start of a deploy is refused', async () => {
+  await site('moveria.es');
+  const { ConnectionError } = await import('../../lib/publishing/connections');
+  enqueue.mockRejectedValueOnce(new ConnectionError('Publishing waits.', 409, 'hosting_migration_in_progress', { state: 'proven' }));
+  const refused = await call(deployApi, { confirm_live_domains: true });
+  expect(refused.status).toBe(409);
+  expect(await refused.json()).toEqual({ error: 'Publishing waits.', code: 'hosting_migration_in_progress', details: { state: 'proven' } });
+  // An unexpected failure keeps its message to itself.
+  enqueue.mockRejectedValueOnce(new Error('internal'));
+  const failed = await call(deployApi, { confirm_live_domains: true });
+  expect(failed.status).toBe(500);
+  expect(JSON.stringify(await failed.json())).not.toContain('internal');
+});

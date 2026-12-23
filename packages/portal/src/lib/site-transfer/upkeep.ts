@@ -591,6 +591,8 @@ export async function runSiteTransferUpkeep(transferId: string, options: { now?:
   const due = (entry: SiteTransferCleanupItem | undefined): entry is SiteTransferCleanupItem => Boolean(entry && (entry.status === 'pending' || entry.status === 'remaining'));
   const targetBuckets = await mediaBuckets(run.ids.toOrg);
   try {
+    // Sites moved before the marker stayed with the sender still carry it, and cannot publish.
+    await store.compareAndUpdateDoc<Site>(paths.site(run.ids.toOrg, run.ids.toSite), site => site.hosting_migration?.id === transferId, { hosting_migration: null });
     const documents = find('source_documents');
     if (documents && documents.status !== 'removed') {
       // Checked, never assumed: anything still beneath the source site is a leftover.

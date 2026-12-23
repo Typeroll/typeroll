@@ -178,6 +178,10 @@ describe('moving an apex domain and then the site', () => {
     expect(await s.getDoc<any>(paths.site(TARGET, SITE))).toMatchObject({ domain: 'example.com', domain_status: 'live', hosting_group_id: 'default', transfer: null });
     expect(await s.getDoc<any>(siteDomainConfigPath(TARGET, SITE))).toMatchObject({ state: 'live', dns_mode: 'automatic', active: { website_host: 'example.com' } });
     expect((await s.getDoc<any>(`${paths.org(TARGET)}/domain_host_claims/example.com`)).holders).toEqual([expect.objectContaining({ site_id: SITE, confirmed: true })]);
+    // The move ended with the hand-over: it holds neither the receiver's first publication nor its domains.
+    const { assertSiteNotMigrating } = await import('../../lib/publishing/hosting-migration-guard');
+    expect((await s.getDoc<Site>(paths.site(TARGET, SITE)))!.hosting_migration ?? null).toBeNull();
+    for (const what of ['publish', 'domain', 'transfer', 'delete'] as const) await expect(assertSiteNotMigrating(TARGET, SITE, what)).resolves.toBeUndefined();
     // The next publication of the receiver reaches the live domain, so it asks for that approval.
     const { publicationTargets } = await import('../../lib/publishing/publication-targets');
     expect(await publicationTargets(TARGET, SITE)).toMatchObject({ production: true, live_domains: ['https://example.com'] });
@@ -214,6 +218,25 @@ describe('moving an apex domain and then the site', () => {
     expect(transfer.cleanup!.items.find(item => item.kind === 'pages_project')!.status).toBe('removed');
     expect(w.projects.has(`${B}/${NEW}`)).toBe(true);
     expect(await events(id)).toEqual(expect.arrayContaining(['domain_step', 'verified', 'completed', 'serving_released']));
+  }, 30_000);
+
+  it('lets a site publish that an earlier version moved with the marker of its finished move', async () => {
+    const w = await prepare();
+    const id = await proven(w);
+    await handOver(id);
+    expect((await finish(id)).body.status).toBe('completed');
+    const s = await store();
+    const { assertSiteNotMigrating } = await import('../../lib/publishing/hosting-migration-guard');
+    const { runSiteTransferUpkeep } = await import('../../lib/site-transfer/upkeep');
+    const marker = (migration: string) => s.updateDoc(paths.site(TARGET, SITE), { hosting_migration: { id: migration, state: 'handing_over', updated_at: new Date().toISOString() } });
+    await marker(id);
+    await expect(assertSiteNotMigrating(TARGET, SITE, 'publish')).rejects.toMatchObject({ code: 'hosting_migration_in_progress' });
+    await runSiteTransferUpkeep(id, { now: Date.now() + 30_000 });
+    await expect(assertSiteNotMigrating(TARGET, SITE, 'publish')).resolves.toBeUndefined();
+    // A later migration of the receiver's own is left alone.
+    await marker('own-migration');
+    await runSiteTransferUpkeep(id, { now: Date.now() + 600_000 });
+    await expect(assertSiteNotMigrating(TARGET, SITE, 'publish')).rejects.toMatchObject({ code: 'hosting_migration_in_progress' });
   }, 30_000);
 
   it('asks again when the list of what waits for activation grew since it was shown', async () => {

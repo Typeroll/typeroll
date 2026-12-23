@@ -128,7 +128,12 @@ export const POST: APIRoute = async ({ request, params }) => {
       targets, acceptMissingMedia, contentLimit: limited === null ? { content_types: [...ctx.contentTypes!], uploaders } : null,
       fields: { dry_run: false },
     });
-  } catch (error) { logError('request_error', error); return apiError('Failed to enqueue deploy', 500); }
+  } catch (error) {
+    logError('request_error', error);
+    // A refusal says what publishing waits for.
+    if (error instanceof ConnectionError && error.status < 500) return privateJson({ error: error.message, code: error.code, ...(error.details ? { details: error.details } : {}) }, error.status);
+    return apiError('Failed to enqueue deploy', 500);
+  }
 
   async function startDryRun(): Promise<RequestedPublication> {
     const jobId = await store.addDoc(paths.deploys(ctx.orgId, ctx.siteId), {
