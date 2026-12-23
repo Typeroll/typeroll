@@ -5,7 +5,8 @@
 //           dry-run them and show what apply would change (read-only)
 //   apply   create the R2 buckets, set secrets, upload and deploy the
 //           portal and Forms Workers, then run doctor
-//   doctor  check /api/version and /api/readyz of both Workers
+//   doctor  check /api/version and /api/readyz of both Workers; with the
+//           deploy token, also say when the store transfer token is still set
 //   backup  export the document store to a local directory and the backups bucket
 //   restore import a backup directory into the installation and compare it
 //
@@ -16,8 +17,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import {
-  DEPLOY_TOKEN_ENV, SelfHostError, applySelfHost, buildPlan, doctorSelfHost, inspectAccount, obtainBundle,
-  originsFor, prepareBundle, readSecrets, readSelfHostConfig, waitForHealthy,
+  DEPLOY_TOKEN_ENV, SelfHostError, applySelfHost, buildPlan, deployedSecretNames, doctorSelfHost, inspectAccount, obtainBundle,
+  originsFor, prepareBundle, readSecrets, readSelfHostConfig, storeTransferNotice, waitForHealthy,
 } from './lib/self-host-cloudflare.mjs';
 import { TRANSFER_TOKEN, backupStore, restoreStore, storeTransferClient } from './lib/self-host-cloudflare-backup.mjs';
 
@@ -132,7 +133,9 @@ export async function main(argv = process.argv.slice(2), {
     const deps = injected ?? systemDeps({ accountId: config.accountId, deployToken: env[DEPLOY_TOKEN_ENV]?.trim(), workDir: path.resolve(values['work-dir']) });
 
     if (command === 'doctor') {
-      const report = await doctorSelfHost({ config, deps });
+      // Secret names need the deploy token; without it the doctor checks the two endpoints only.
+      const portalSecrets = env[DEPLOY_TOKEN_ENV]?.trim() ? await deployedSecretNames({ name: config.scripts.portal, deps }) : null;
+      const report = await doctorSelfHost({ config, deps, portalSecrets });
       out(report);
       return report.ok ? 0 : 1;
     }
@@ -146,7 +149,8 @@ export async function main(argv = process.argv.slice(2), {
       if (command === 'plan') { out(plan); return plan.problems.length ? 1 : 0; }
       log(JSON.stringify(plan, null, 2));
       const deployed = await applySelfHost({ config, bundle, prepared, plan, secrets, workDir, deps, log });
-      const health = await waitForHealthy({ config, deps, expected: { core_version: bundle.release.core_version, bundle_digest: bundle.digest, source_sha: bundle.release.source_sha } });
+      const portalSecrets = [...account.scripts.portal.secrets, ...plan.scripts.portal.secrets_to_set];
+      const health = await waitForHealthy({ config, deps, portalSecrets, expected: { core_version: bundle.release.core_version, bundle_digest: bundle.digest, source_sha: bundle.release.source_sha } });
       out({ deployed, health });
       return health.ok ? 0 : 1;
     }
@@ -164,6 +168,7 @@ export async function main(argv = process.argv.slice(2), {
       const dir = path.resolve(values.out ?? path.join('backups', run));
       const descriptor = await backupStore({ lib, client, origin: origins.portal, dir, bucket: config.buckets.backups, jurisdiction: config.jurisdiction, run, coreVersion: version.core_version, deps, upload, log });
       out({ dir, ...descriptor });
+      log(storeTransferNotice(config.scripts.portal));
       return 0;
     }
 
@@ -171,6 +176,7 @@ export async function main(argv = process.argv.slice(2), {
     requireExactConfirmation(new URL(origins.portal).host, values.confirm, 'Restore target host');
     const result = await restoreStore({ lib, client, dir: path.resolve(values.in), bucket: config.buckets.backups, jurisdiction: config.jurisdiction, deps, run: values.run, force: values.force, upload, log });
     out(result);
+    log(storeTransferNotice(config.scripts.portal));
     return result.ok ? 0 : 1;
   } catch (error) {
     if (error instanceof UsageError) { log(`${error.message}\n${USAGE}`); return 2; }

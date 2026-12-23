@@ -24,6 +24,9 @@ on:
 # No default grant: each job requests only what its own steps need.
 permissions: {}
 
+# No job here restores or saves a dependency cache: release jobs install from
+# the registry against the lockfile's integrity values.
+
 concurrency:
   group: release-oss
   cancel-in-progress: false
@@ -60,7 +63,7 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '22.23.5'
-          cache: npm
+          package-manager-cache: false
       - name: Resolve successful source qualification
         id: qualified
         env:
@@ -138,7 +141,7 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '22.23.5'
-          cache: npm
+          package-manager-cache: false
       - name: Verify Core release version
         run: npm run core:release:verify -- "$CORE_TAG"
       # A published bundle is immutable: a rerun reuses the asset it finds and
@@ -310,10 +313,25 @@ jobs:
           node-version: '22.23.5'
           registry-url: https://registry.npmjs.org
           scope: '@typeroll'
-          cache: npm
+          package-manager-cache: false
+      # The client that requests the npm OIDC token and publishes is one pinned
+      # archive: downloaded by its exact URL, compared with the recorded SHA-512
+      # (the registry's dist.integrity for this version, as hex) and installed
+      # offline from that file. The package bundles its own dependencies.
       - name: Install Trusted Publishing client
         if: needs.plan.outputs.publish_mcp == 'true'
-        run: npm install --global npm@11.6.2 --ignore-scripts
+        working-directory: ${{ runner.temp }}
+        env:
+          NPM_CLIENT_VERSION: 11.6.2
+          NPM_CLIENT_SHA512: ee22b335fcbc95662cdf3ab8a053daf045d9cf9c6df6040d28965abb707512b2c16fa6c5eec049d34c74f78f390cebd14f697919eadb97756564d4f9eccc4954
+        run: |
+          set -euo pipefail
+          archive="npm-$NPM_CLIENT_VERSION.tgz"
+          curl --fail --silent --show-error --proto '=https' --output "$archive" "https://registry.npmjs.org/npm/-/$archive"
+          echo "$NPM_CLIENT_SHA512  $archive" | sha512sum --check --strict
+          npm install --global "./$archive" --ignore-scripts --offline --no-audit --no-fund
+          rm -f "$archive"
+          test "$(npm --version)" = "$NPM_CLIENT_VERSION"
       # The MCP build is TypeScript and Node scripts: no dependency install
       # script runs while this job can request an npm OIDC token.
       - name: Install MCP build dependencies
@@ -392,7 +410,7 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '22.23.5'
-          cache: npm
+          package-manager-cache: false
       - run: npm ci --ignore-scripts
       - name: Build deterministic plugin packages
         run: node packages/mcp-server/scripts/build-plugins.mjs
@@ -493,7 +511,7 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '22.23.5'
-          cache: npm
+          package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           github-token: ${{ github.token }}
@@ -541,6 +559,7 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '22.23.5'
+          package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: core-workers-${{ needs.plan.outputs.source_sha }}

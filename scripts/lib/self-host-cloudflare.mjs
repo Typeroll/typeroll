@@ -12,6 +12,7 @@
 //
 // Every side effect goes through injected dependencies (`deps`), so the tests
 // run without wrangler, gh or the network.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
@@ -28,6 +29,12 @@ export const DEPLOY_TOKEN_ENV = 'CLOUDFLARE_DEPLOY_API_TOKEN';
  * here it is the backups bucket, so a restore reads the backup from there.
  */
 export const R2_BINDINGS = { MIGRATION: 'backups' };
+/**
+ * Opens the portal's store transfer endpoint (lib/self-host-cloudflare-backup.mjs).
+ * While it is set its holder can read and restore the whole store, so it
+ * belongs on the portal only for the duration of a backup or restore.
+ */
+export const STORE_TRANSFER_SECRET = 'TYPEROLL_STORE_TRANSFER_TOKEN';
 
 // Secrets each script reads, by name. Values never appear in plans or logs.
 export const SECRETS = {
@@ -50,6 +57,8 @@ export const SECRETS = {
       'FORMS_TURNSTILE_SECRET_KEY',
       'GITHUB_SIGNIN_CLIENT_ID',
       'GITHUB_SIGNIN_CLIENT_SECRET',
+      // A Google service account key (JSON with a private key) for Search Console imports.
+      'GOOGLE_SEARCH_CONSOLE_CREDENTIALS',
       'OIDC_SIGNIN_CLIENT_SECRET',
       'PAGESPEED_API_KEY',
       'SCRAPER_API_KEY',
@@ -57,7 +66,7 @@ export const SECRETS = {
       'TYPEROLL_PUBLISH_CLOUDFLARE_CLIENT_SECRET',
       'TYPEROLL_PUBLISH_GITHUB_CLIENT_SECRET',
       'TYPEROLL_PUBLISH_GITHUB_PRIVATE_KEY',
-      'TYPEROLL_STORE_TRANSFER_TOKEN',
+      STORE_TRANSFER_SECRET,
     ],
   },
   forms: {
@@ -230,8 +239,10 @@ export function secretNames(contract) {
 /**
  * The release bundle for `config.coreVersion`: from `bundleDir` when it holds
  * the tarball and descriptor, otherwise downloaded from the Core GitHub
- * release with `gh`. Verified by digest, inventory and release contract, then
- * by its GitHub build provenance, before anything uses it.
+ * release with `gh`. The tarball is read from disk once. That buffer is
+ * verified by digest, inventory and release contract, then by its GitHub build
+ * provenance, and is what gets extracted and deployed; the file is not read
+ * again, so a later change to it cannot reach the installation.
  */
 export async function obtainBundle({ config, bundleDir, workDir, deps }) {
   const names = assetNames(config.coreVersion);
@@ -254,18 +265,44 @@ export async function obtainBundle({ config, bundleDir, workDir, deps }) {
   } catch (error) {
     throw new SelfHostError(`The Worker bundle failed verification: ${error.message}`);
   }
-  await verifyAttestation({ tarballPath, deps });
+  await verifyAttestation({ tarball, name: names.tarball, workDir, deps });
   return { tarball, tarballPath, descriptor, release, digest: descriptor.sha256 };
 }
 
-/** The provenance check Core's release runs before it tags, and Cloud runs before it deploys. */
-export async function verifyAttestation({ tarballPath, deps }) {
+/** The SHA-256 subject digests of the attestations `gh attestation verify --format json` accepted. */
+function attestedDigests(output) {
+  let entries;
+  try { entries = JSON.parse(output); } catch { return []; }
+  return (Array.isArray(entries) ? entries : [])
+    .flatMap(entry => entry?.verificationResult?.statement?.subject ?? [])
+    .map(subject => subject?.digest?.sha256)
+    .filter(digest => typeof digest === 'string');
+}
+
+/**
+ * The provenance check Core's release runs before it tags, and Cloud runs
+ * before it deploys, bound to the bytes in memory: `gh` verifies a private
+ * copy written from `tarball`, and the digest GitHub attested must be the
+ * digest of `tarball` itself. The path the bundle was read from is not used.
+ */
+export async function verifyAttestation({ tarball, name, workDir, deps }) {
+  const digest = createHash('sha256').update(tarball).digest('hex');
+  fs.mkdirSync(workDir, { recursive: true, mode: 0o700 });
+  const directory = fs.mkdtempSync(path.join(workDir, 'provenance-'));
+  let output;
   try {
-    await deps.run('gh', ['attestation', 'verify', tarballPath, '--repo', CORE_REPOSITORY,
+    const copy = path.join(directory, path.basename(name));
+    fs.writeFileSync(copy, tarball, { mode: 0o600, flag: 'wx' });
+    output = await deps.run('gh', ['attestation', 'verify', copy, '--repo', CORE_REPOSITORY,
       '--signer-workflow', SIGNER_WORKFLOW, '--source-ref', 'refs/heads/main',
-      '--predicate-type', 'https://slsa.dev/provenance/v1', '--deny-self-hosted-runners']);
+      '--predicate-type', 'https://slsa.dev/provenance/v1', '--deny-self-hosted-runners', '--format', 'json']);
   } catch (error) {
     throw new SelfHostError(`The Worker bundle has no valid GitHub build provenance from ${SIGNER_WORKFLOW}: ${error.message}`);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+  if (!attestedDigests(String(output ?? '')).includes(digest)) {
+    throw new SelfHostError(`GitHub did not report build provenance for the Worker bundle in use (sha256:${digest}); it verified another file, or this GitHub CLI does not list the attested digest (update gh)`);
   }
 }
 
@@ -506,10 +543,31 @@ export function buildPlan({ config, bundle, account, secrets, origins }) {
     buckets: Object.fromEntries(Object.entries(account.buckets).map(([key, bucket]) => [key, { name: bucket.name, action: bucket.state === 'missing' ? `create (${config.jurisdiction})` : bucket.state }])),
     scripts,
     problems,
-    notices: config.pinnedCoreVersion
-      ? [`core_version pins Core ${config.pinnedCoreVersion.pinned}, but this checkout is Core ${config.pinnedCoreVersion.checkout}. Remove core_version from the configuration to install the checkout's release.`]
-      : [],
+    notices: [
+      ...(config.pinnedCoreVersion
+        ? [`core_version pins Core ${config.pinnedCoreVersion.pinned}, but this checkout is Core ${config.pinnedCoreVersion.checkout}. Remove core_version from the configuration to install the checkout's release.`]
+        : []),
+      ...(secrets[STORE_TRANSFER_SECRET] || account.scripts.portal.secrets.includes(STORE_TRANSFER_SECRET) ? [storeTransferNotice(account.scripts.portal.name)] : []),
+    ],
   };
+}
+
+/** What an operator is told while the store transfer endpoint is open. */
+export function storeTransferNotice(script) {
+  return `${STORE_TRANSFER_SECRET} is set on ${script}: whoever holds it can read and restore the whole store through the store transfer endpoint. `
+    + `It is meant for the duration of a backup or restore. When that is done, remove it from the secrets file and run: npx wrangler secret delete ${STORE_TRANSFER_SECRET} --name ${script}`;
+}
+
+/**
+ * Secret names set on a deployed script, or null when they cannot be listed
+ * (no deploy token, no such script). Names only; Cloudflare never returns values.
+ */
+export async function deployedSecretNames({ name, deps }) {
+  try {
+    return JSON.parse(await deps.wrangler(['secret', 'list', '--name', name, '--format', 'json'])).map(secret => secret.name);
+  } catch {
+    return null;
+  }
 }
 
 /** Wrangler's flag for a bucket in a jurisdiction; none for a bucket without one. */
@@ -592,8 +650,11 @@ async function getJson(deps, url) {
 /**
  * Check both scripts once: /api/version serves the expected release and role,
  * /api/readyz is ready. Only check names and details are reported, never values.
+ * `portalSecrets` are the secret names set on the portal script when the caller
+ * could list them (`deployedSecretNames`); with them the doctor also says when
+ * the store transfer endpoint is still open.
  */
-export async function doctorSelfHost({ config, expected = {}, deps }) {
+export async function doctorSelfHost({ config, expected = {}, deps, portalSecrets = null }) {
   const origins = originsFor(config);
   const results = [];
   for (const role of ROLES) {
@@ -617,16 +678,17 @@ export async function doctorSelfHost({ config, expected = {}, deps }) {
       }
     }
     const notices = (ready.body?.checks ?? []).filter(check => !check.required && check.state !== 'pass' && OPTIONAL_NOTICES[check.name]).map(check => OPTIONAL_NOTICES[check.name]);
+    if (role === 'portal' && portalSecrets?.includes(STORE_TRANSFER_SECRET)) notices.push(storeTransferNotice(config.scripts.portal));
     results.push({ role, origin: origins[role], ok: problems.length === 0, problems, notices });
   }
   return { ok: results.every(result => result.ok), results };
 }
 
 /** Doctor until it passes or `attempts` run out (a new deployment takes a moment to serve everywhere). */
-export async function waitForHealthy({ config, expected, deps, attempts = 12, delayMs = 5_000 }) {
+export async function waitForHealthy({ config, expected, deps, portalSecrets = null, attempts = 12, delayMs = 5_000 }) {
   let report;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    report = await doctorSelfHost({ config, expected, deps });
+    report = await doctorSelfHost({ config, expected, deps, portalSecrets });
     if (report.ok || attempt === attempts) return report;
     await deps.sleep(delayMs);
   }

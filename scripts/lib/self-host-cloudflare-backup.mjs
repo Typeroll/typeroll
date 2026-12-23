@@ -17,7 +17,8 @@
 // directions use its store transfer endpoint. Every request carries
 // TYPEROLL_STORE_TRANSFER_TOKEN; the endpoint answers 404 when the token is
 // unset or wrong, indistinguishable from a missing route. Set the token only
-// for a backup or restore.
+// for a backup or restore and delete the secret afterwards: plan, apply and
+// doctor say so while it is set (storeTransferNotice).
 //
 // Store transfer contract (POST <portal>/api/internal/store-transfer, JSON):
 //   { action: 'objects' }                         -> { objects: [{ name, kind }] }
@@ -33,10 +34,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { SELF_HOST_BACKUP_FORMAT_VERSION } from './self-host-schema.mjs';
-import { SelfHostError, jurisdictionArgs } from './self-host-cloudflare.mjs';
+import { STORE_TRANSFER_SECRET, SelfHostError, jurisdictionArgs } from './self-host-cloudflare.mjs';
 
 export const TRANSFER_PATH = '/api/internal/store-transfer';
-export const TRANSFER_TOKEN = 'TYPEROLL_STORE_TRANSFER_TOKEN';
+export const TRANSFER_TOKEN = STORE_TRANSFER_SECRET;
 const PAGE = 1000;
 // `wrangler r2 object put` uploads files up to this size.
 const WRANGLER_PUT_LIMIT = 300 * 1024 * 1024;

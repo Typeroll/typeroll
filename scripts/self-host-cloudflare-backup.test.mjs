@@ -223,3 +223,22 @@ test('the CLI restores only into the exactly confirmed portal host', async t => 
   assert.match(logs.join('\n'), /must exactly equal cms\.example\.org/);
   assert.equal(await run(), 2);
 });
+
+test('the CLI backup ends by reminding the operator to remove the transfer token', async t => {
+  const lib = await loadMigrationLibrary();
+  const dir = tempDir(t);
+  const config = path.join(dir, 'self-host.cloudflare.json');
+  fs.writeFileSync(config, JSON.stringify({ account_id: '0123456789abcdef0123456789abcdef', portal_host: 'cms.example.org', forms_host: 'forms.example.org', media_public_url: 'https://media.example.org' }));
+  const portal = fakePortal(lib, path.join(dir, 'source'), new Map());
+  await portal.target.store.setDoc('organizations/acme', { name: 'Acme' });
+  const fetch = async (url, init) => new URL(url).pathname === '/api/version' ? new Response(JSON.stringify({ core_version: '0.3.0' })) : portal.fetch(url, init);
+  const logs = [];
+  const outputs = [];
+  const code = await main(['backup', '--config', config, '--secrets-env', '--out', path.join(dir, 'backup'), '--skip-upload'], {
+    env: { TYPEROLL_STORE_TRANSFER_TOKEN: TOKEN }, deps: { fetch }, loadMigrationLibrary, log: message => logs.push(message), out: value => outputs.push(value),
+  });
+  assert.equal(code, 0, logs.join('\n'));
+  assert.ok(outputs[0].records >= 1);
+  assert.match(logs.at(-1), /TYPEROLL_STORE_TRANSFER_TOKEN is set on typeroll-portal.*npx wrangler secret delete TYPEROLL_STORE_TRANSFER_TOKEN --name typeroll-portal$/);
+  assert.ok(!logs.join('\n').includes(TOKEN) && !JSON.stringify(outputs).includes(TOKEN));
+});

@@ -80,9 +80,41 @@ test('main reuses only a recorded pull request qualification and still probes de
 test('the OSS release train is serialized and uses pinned Trusted Publishing tooling', () => {
   assert.match(workflow, /concurrency:\s*\n\s+group: release-oss\s*\n\s+cancel-in-progress: false/);
   assert.match(workflow, /id-token: write/);
-  assert.match(workflow, /npm install --global npm@11\.6\.2/);
+  assert.match(jobSource(workflow, 'mcp'), /NPM_CLIENT_VERSION: \d+\.\d+\.\d+\n/);
   assert.match(workflow, /npm publish --access public --provenance/);
   assert.match(workflow, /Validate manual publication confirmation[\s\S]*test "\$CONFIRM_RELEASE" = 'RELEASE_TYPEROLL_OSS'/);
+});
+
+test('the publishing npm client is installed offline from an archive with a recorded SHA-512', () => {
+  const steps = stepsOf('mcp');
+  const install = steps.find(step => step.startsWith('name: Install Trusted Publishing client\n'));
+  assert.ok(install, 'client install step is missing');
+  assert.match(install, /\n          NPM_CLIENT_SHA512: [a-f0-9]{128}\n/);
+  assert.match(install, /curl --fail [^\n]*--proto '=https' [^\n]*"https:\/\/registry\.npmjs\.org\/npm\/-\/\$archive"\n/);
+  assert.doesNotMatch(install, /--location|-L /);
+  const check = install.indexOf('echo "$NPM_CLIENT_SHA512  $archive" | sha512sum --check --strict\n');
+  const use = install.indexOf('npm install --global "./$archive" --ignore-scripts --offline');
+  assert.ok(check > 0 && use > check, 'the archive is checked before it is installed');
+  assert.match(install, /test "\$\(npm --version\)" = "\$NPM_CLIENT_VERSION"/);
+  // No client is resolved by name or range, in this job or any other.
+  assert.doesNotMatch(workflow, /npm install[^\n]* npm@|npx /);
+  // The client is in place before any other step of the job runs npm.
+  const firstNpm = steps.findIndex(step => /\bnpm (ci|view|publish|run)\b/.test(step));
+  assert.ok(steps.indexOf(install) < firstNpm);
+});
+
+test('no release job restores or saves a dependency cache', () => {
+  const setups = JOBS.flatMap(job => stepsOf(job).filter(step => step.startsWith('uses: actions/setup-node@')));
+  assert.equal(setups.length, workflow.match(/uses: actions\/setup-node@/g).length);
+  assert.ok(setups.length >= 6);
+  for (const setup of setups) {
+    assert.doesNotMatch(setup, /\n\s+cache(-dependency-path)?:/);
+    assert.match(setup, /\n          package-manager-cache: false(?:\n|$)/);
+  }
+  assert.doesNotMatch(workflow, /uses: actions\/cache/);
+  // The source gate still caches: it holds no publishing identity.
+  assert.match(testWorkflow, /cache: 'npm'/);
+  assert.doesNotMatch(testWorkflow, /id-token/);
 });
 
 test('MCP publication verifies npm before creating the release tag', () => {
