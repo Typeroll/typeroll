@@ -100,6 +100,24 @@ describe('content export route', () => {
     expect(page.blocks[0].data.text).toContain('Hej');
   });
 
+  it('leaves out a direct upload that was never finalized', async () => {
+    // The record only reserves an identity: its address answers 404.
+    const { getStore } = await import('../../lib/datastore');
+    const abandoned = 'https://portal.example/api/sites/mysite/media/abandoned/content';
+    await getStore().setDoc(`${paths.media(ORG, SITE)}/abandoned`, {
+      filename: 'never.png', cdn_url: abandoned, r2_key: 'private/x/uploads/abandoned/never.png', created_at: new Date().toISOString(),
+      storage: { provider: 'organization_r2', account_id: 'a', bucket: 'b', key: 'private/x/uploads/abandoned/never.png', generation: 'g', state: 'uploading', grant_expires_at: new Date().toISOString() },
+    });
+    mockAccess('admin');
+    const zip = await JSZip.loadAsync(Buffer.from(await (await callExport()).arrayBuffer()));
+    const names = Object.keys(zip.files);
+    expect(names.some((n) => n.endsWith('media/img1.json'))).toBe(true);
+    expect(names.some((n) => n.endsWith('media/abandoned.json'))).toBe(false);
+    const manifest = JSON.parse(await zip.file('export-manifest.json')!.async('string'));
+    expect(manifest.media_urls).toContain('https://cdn.example/a.webp');
+    expect(manifest.media_urls).not.toContain(abandoned);
+  });
+
   it('write-permission sessions are rejected (admin required)', async () => {
     mockAccess('write');
     const res = await callExport();
