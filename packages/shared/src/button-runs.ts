@@ -34,8 +34,11 @@ const isFlow = (block: Block): boolean => block.type === 'core/container' && blo
 /** Every run of two or more buttons directly after each other in a list that stacks its blocks. */
 export function buttonRuns(blocks: unknown, root = 'blocks'): ButtonRun[] {
   const runs: ButtonRun[] = [];
+  // A tree can refer to itself before it is checked; every list is read once.
+  const seen = new Set<object>();
   const visit = (list: unknown, path: string, stacks: boolean, flow: boolean): void => {
-    if (!Array.isArray(list)) return;
+    if (!Array.isArray(list) || seen.has(list)) return;
+    seen.add(list);
     for (let index = 0; stacks && index < list.length; index++) {
       if (!isButton(list[index]) || isButton(list[index - 1])) continue;
       let end = index;
