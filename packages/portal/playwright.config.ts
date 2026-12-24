@@ -40,6 +40,8 @@ export const LOCAL_WORKER_VARS: Record<string, string> = {
   MCP_OAUTH_SIGNING_KEY: 'e2e-only-mcp-signing-secret-at-least-32-characters',
   PREVIEW_HMAC_SECRET: 'e2e-only-preview-signing-secret-32-characters-minimum',
   ACCOUNT_EMAIL: 'log',
+  // The fixture developer organization may publish app contracts (extension-permissions.spec.ts).
+  TYPEROLL_TRUSTED_APP_DEVELOPER_ORGS: 'e2e-apps',
   TYPEROLL_E2E_AUTH_SECRET: process.env.TYPEROLL_E2E_AUTH_SECRET ?? '',
 };
 

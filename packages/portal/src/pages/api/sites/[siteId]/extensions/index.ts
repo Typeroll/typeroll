@@ -14,6 +14,7 @@ import { extensionBlockTypeId, provisionExtensionBlocks } from '../../../../../l
 import { extensionIssuer } from '../../../../../lib/extensions/auth';
 import { trustedExtensionIssuerId } from '../../../../../lib/extensions/trust-pairing';
 import { resolveExtensionVersion } from '../../../../../lib/extensions/resolution';
+import { readInstallationReview } from '../../../../../lib/extensions/installation-review';
 import { granterCapabilities } from '../../../../../lib/site-authority';
 import { logError, logSkipped } from '../../../../../lib/runtime/error-log';
 
@@ -78,9 +79,11 @@ export const GET: APIRoute = async ({ request, cookies, params, locals }) => {
       })),
       issuer_trust: issuerTrust,
       version_status: version?.status ?? 'missing',
+      ...await readInstallationReview(installation, version?.manifest),
     };
   }));
-  return json({ extensions: safe });
+  // Granting a permission, enabling and connecting are for the owning organization; a share may narrow.
+  return json({ extensions: safe, is_owner: guard.value.is_owner });
 };
 
 export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
@@ -94,7 +97,7 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   const body = await request.json().catch(() => null) as Record<string, unknown> | null;
   if (!body) return json({ error: 'Invalid JSON body' }, 400);
   try {
-    const installation = await installExtension({
+    const { warnings, ...installation } = await installExtension({
       developerOrgId: String(body.developer_org_id ?? guard.value.owner_org_id),
       ownerOrgId: guard.value.owner_org_id,
       siteId: guard.value.site.id,
@@ -108,7 +111,7 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
       // Scopes reaching forms or publishing need the installer to hold them (lib/extensions/scope-capabilities.ts).
       granterCapabilities: granterCapabilities(guard.value),
     });
-    return json({ installation: { ...installation, private_config: undefined, secret_config_enc: undefined } }, 201);
+    return json({ installation: { ...installation, private_config: undefined, secret_config_enc: undefined }, ...(warnings ? { warnings } : {}) }, 201);
   } catch (error) {
     if (error instanceof ExtensionRegistryError) return json({ error: error.message, ...(error.code ? { code: error.code } : {}), ...error.details }, error.status);
     logError('request_error', error);

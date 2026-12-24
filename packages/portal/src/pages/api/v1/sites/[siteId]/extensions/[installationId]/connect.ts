@@ -7,7 +7,8 @@
 // the provider lost its binding or the granted scopes changed).
 
 import type { APIRoute } from 'astro';
-import { apiError, apiResponse, isApiSiteOwner, requireApiKey } from '../../../../../../../lib/api-auth';
+import { json } from '../../../../../../../lib/access';
+import { apiError, apiResponse, isApiSiteOwner, requireApiKey, withApiIdentity } from '../../../../../../../lib/api-auth';
 import { provisionInstallationCredential } from '../../../../../../../lib/extensions/credential-provisioning';
 import { ExtensionRegistryError } from '../../../../../../../lib/extensions/registry';
 import { logError } from '../../../../../../../lib/runtime/error-log';
@@ -30,7 +31,8 @@ export const POST: APIRoute = async ({ request, params }) => {
     });
     return apiResponse(ctx, { status: 'connected', ...result });
   } catch (error) {
-    if (error instanceof ExtensionRegistryError) return apiError(error.message, error.status, ctx);
+    // A refused delivery says what kind of failure it was (`provisioning`), flat as the installation routes answer.
+    if (error instanceof ExtensionRegistryError) return withApiIdentity(ctx, json({ error: error.message, ...(error.code ? { code: error.code } : {}), ...error.details }, error.status));
     logError('request_error', error);
     return apiError('Connecting the Extension failed', 500, ctx);
   }

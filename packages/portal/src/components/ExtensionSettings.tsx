@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Blocks,
   Check,
@@ -41,13 +41,32 @@ interface Installation {
   version_status?: string;
   components?: Array<{ id: string; label: string; block_type_id: string }>;
   issuer_trust?: { status: 'pending' | 'trusted' | 'revoked'; paired_at?: string } | null;
+  /** Every permission of the current release with its grant (lib/extensions/installation-review.ts). */
+  requested_permissions?: ReviewedPermission[];
+  connection?: { status: 'connected' | 'reconnect_needed' | 'failed' | 'not_connected' | 'manual'; detail?: string; missing_scopes?: string[] };
   manifest?: {
     name: string;
     developer: { name: string };
-    permissions: Array<{ scope: string; reason: string }>;
+    permissions: Array<{ scope: string; reason: string; optional?: boolean }>;
     auth?: { pairing_url?: string; provisioning_url?: string };
     data_handling?: { personal_data: boolean; data_location?: string };
   };
+}
+
+interface ReviewedPermission {
+  scope: string;
+  description: string;
+  reason: string;
+  optional: boolean;
+  sensitive: boolean;
+  granted: boolean;
+  requested: boolean;
+}
+
+interface ProvisioningAnswer {
+  status?: 'connected' | 'failed' | 'not_required';
+  error?: string;
+  detail?: string;
 }
 
 interface CatalogEntry {
@@ -57,13 +76,28 @@ interface CatalogEntry {
   name: string;
   developer_name: string;
   description?: string;
-  permissions: Array<{ scope: string; reason: string }>;
+  permissions: Array<{ scope: string; reason: string; optional?: boolean }>;
   data_handling?: { personal_data: boolean; data_location?: string };
 }
 
 interface Feedback {
   kind: 'success' | 'error';
   message: string;
+  /** The installation whose connection can be tried again from the message. */
+  retryConnect?: string;
+}
+
+/** The permissions of an installation, also for an answer from before they were reviewed by the server. */
+function reviewedPermissions(item: Installation): ReviewedPermission[] {
+  return item.requested_permissions ?? item.granted_scopes.map((scope) => ({
+    scope, description: '', reason: item.manifest?.permissions.find((candidate) => candidate.scope === scope)?.reason ?? '',
+    optional: false, sensitive: false, granted: true, requested: true,
+  }));
+}
+
+/** What went wrong with a delivery, in the server's general words. */
+function provisioningProblem(answer: ProvisioningAnswer | undefined, fallback: string): string {
+  return (answer?.detail ?? answer?.error ?? fallback).replace(/\.$/, '');
 }
 
 function extensionName(item: Installation): string {
@@ -86,12 +120,24 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [selectedCatalog, setSelectedCatalog] = useState<CatalogEntry | null>(null);
   const [copied, setCopied] = useState('');
+  /** Approving, enabling and connecting are for the organization that owns the site. */
+  const [isOwner, setIsOwner] = useState(true);
+  const notice = useRef<HTMLDivElement>(null);
+  const [announced, setAnnounced] = useState(0);
 
   async function load() {
     const response = await fetch(`/api/sites/${siteId}/extensions`);
     const data = await response.json();
     if (!response.ok) throw new Error(data.error ?? 'Failed to load extensions');
     setItems(data.extensions ?? []);
+    setIsOwner(data.is_owner !== false);
+  }
+
+  // The control that started a permission or connection change can be gone afterwards: the answer takes the focus.
+  useEffect(() => { if (announced) notice.current?.focus(); }, [announced]);
+  function announce(next: Feedback) {
+    setFeedback(next);
+    setAnnounced((count) => count + 1);
   }
 
   useEffect(() => {
@@ -137,10 +183,12 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
     setAsked(null);
     formElement.reset();
     setSelectedCatalog(null);
-    const provisioning = data.installation?.credential_provisioning as { status?: string; error?: string } | undefined;
+    const provisioning = data.installation?.credential_provisioning as ProvisioningAnswer | undefined;
+    const withheld = (data.warnings as Array<{ code: string; scopes?: string[] }> | undefined)?.find((warning) => warning.code === 'optional_scopes_not_granted')?.scopes ?? [];
+    const later = withheld.length ? ` Optional permissions (${withheld.join(', ')}) are not part of the installation; approve them below when you want them.` : '';
     setFeedback(provisioning?.status === 'failed'
-      ? { kind: 'error', message: `Extension installed, but connecting it to the provider failed: ${provisioning.error ?? 'unknown error'}. Use "Reconnect provider" once the cause is fixed.` }
-      : { kind: 'success', message: provisioning?.status === 'connected' ? 'Extension installed and connected to its provider.' : 'Extension installed. You can now add its frontend blocks to your pages.' });
+      ? { kind: 'error', message: `Extension installed, but connecting it to the provider failed: ${provisioningProblem(provisioning, 'unknown error')}. Use "Reconnect" once the cause is fixed.${later}`, retryConnect: data.installation?.id }
+      : { kind: 'success', message: `${provisioning?.status === 'connected' ? 'Extension installed and connected to its provider.' : 'Extension installed. You can now add its frontend blocks to your pages.'}${later}` });
     await load();
   }
 
@@ -193,12 +241,58 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
 
   async function connectProvider(item: Installation) {
     beginAction();
-    const response = await fetch(`/api/sites/${siteId}/extensions/${item.id}/connect`, { method: 'POST' });
-    const data = await response.json();
-    setBusy(false);
-    if (!response.ok) return setFeedback({ kind: 'error', message: data.error ?? 'Connecting the provider failed' });
-    setFeedback({ kind: 'success', message: `${extensionName(item)} is connected. Typeroll delivered a new credential to the provider; the previous one stops working in five minutes.` });
-    await load();
+    try {
+      const response = await fetch(`/api/sites/${siteId}/extensions/${item.id}/connect`, { method: 'POST' });
+      const data = await response.json().catch(() => ({}));
+      // A refused delivery is recorded on the installation, so the card is read again either way.
+      await load().catch(() => undefined);
+      announce(response.ok
+        ? { kind: 'success', message: `${extensionName(item)} is connected. Typeroll delivered a new credential to the provider; the previous one stops working in five minutes.` }
+        : { kind: 'error', message: `Connecting ${extensionName(item)} to its provider failed: ${provisioningProblem(data.provisioning, data.error ?? 'unknown error')}.`, ...(data.provisioning ? { retryConnect: item.id } : {}) });
+    } catch {
+      announce({ kind: 'error', message: `Connecting ${extensionName(item)} to its provider failed: Typeroll could not be reached.`, retryConnect: item.id });
+    } finally { setBusy(false); }
+  }
+
+  /** One action for the administrator: save the grant, then deliver a credential that carries it. */
+  async function approvePermission(item: Installation, permission: ReviewedPermission) {
+    beginAction();
+    try {
+      const response = await fetch(`/api/sites/${siteId}/extensions/${item.id}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ granted_scopes: [...new Set([...item.granted_scopes, permission.scope])], reconnect: true }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) return announce({ kind: 'error', message: data.error ?? `Approving ${permission.scope} failed. Nothing was changed.` });
+      const provisioning = data.credential_provisioning as ProvisioningAnswer | undefined;
+      await load().catch(() => undefined);
+      const name = extensionName(item);
+      announce(provisioning?.status === 'failed'
+        ? { kind: 'error', message: `${permission.scope} is approved for ${name}, but reconnecting the app failed: ${provisioningProblem(provisioning, 'unknown error')}. The app cannot use the permission until it is reconnected.`, retryConnect: item.id }
+        : provisioning?.status === 'not_required'
+          ? { kind: 'success', message: `${permission.scope} is approved for ${name}. This app is not connected automatically: rotate its credential and give the new one to the provider before the app can use the permission.` }
+          : { kind: 'success', message: `${permission.scope} is approved for ${name}, and the app is reconnected with it.` });
+    } catch {
+      announce({ kind: 'error', message: `Approving ${permission.scope} failed: Typeroll could not be reached.` });
+    } finally { setBusy(false); }
+  }
+
+  async function revokePermission(item: Installation, permission: ReviewedPermission) {
+    const name = extensionName(item);
+    if (!await confirmInPage(dangerConfirmation(`Revoke ${permission.scope} from ${name}?`, 'The app loses this permission at once. What it does with it stops working until the permission is approved again.', 'Revoke permission'))) return;
+    beginAction();
+    try {
+      const response = await fetch(`/api/sites/${siteId}/extensions/${item.id}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ granted_scopes: item.granted_scopes.filter((scope) => scope !== permission.scope) }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) return announce({ kind: 'error', message: data.error ?? `Revoking ${permission.scope} failed. Nothing was changed.` });
+      await load().catch(() => undefined);
+      announce({ kind: 'success', message: `${permission.scope} is revoked from ${name}.` });
+    } catch {
+      announce({ kind: 'error', message: `Revoking ${permission.scope} failed: Typeroll could not be reached.` });
+    } finally { setBusy(false); }
   }
 
   async function pairIssuer(item: Installation) {
@@ -242,10 +336,12 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
     </div>
 
     <div aria-live="polite" aria-atomic="true">
-      {feedback && <div className={`extensions__notice extensions__notice--${feedback.kind}`}>
+      {feedback && <div ref={notice} tabIndex={-1} className={`extensions__notice extensions__notice--${feedback.kind}`}>
         {feedback.kind === 'success' ? <CheckCircle2 size={19} aria-hidden="true" /> : <TriangleAlert size={19} aria-hidden="true" />}
         <span>{feedback.message}</span>
-        <button type="button" aria-label="Dismiss message" onClick={() => setFeedback(null)}>×</button>
+        {feedback.retryConnect && items.some((item) => item.id === feedback.retryConnect) && <button type="button" className="btn btn--secondary btn--sm" disabled={busy || !isOwner}
+          onClick={() => { const item = items.find((candidate) => candidate.id === feedback.retryConnect); if (item) void connectProvider(item); }}>Retry</button>}
+        <button type="button" className="extensions__notice-dismiss" aria-label="Dismiss message" onClick={() => setFeedback(null)}>×</button>
       </div>}
     </div>
 
@@ -315,8 +411,11 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
           item={item}
           siteId={siteId}
           busy={busy}
+          isOwner={isOwner}
           copied={copied}
           onCopy={copy}
+          onApprove={approvePermission}
+          onRevoke={revokePermission}
           onPair={pairIssuer}
           onSetStatus={setStatus}
           onActivate={activate} onRotate={rotate} onConnect={connectProvider}
@@ -371,7 +470,8 @@ function InstallForm({ entry, asked, busy, onSubmit, onCancel }: {
     {entry?.permissions.length ? <div className="extensions__permissions-review">
       {entry.permissions.map((permission) => <div key={permission.scope}>
         <ShieldCheck size={17} aria-hidden="true" />
-        <div><code>{permission.scope}</code><p>{permission.reason}</p></div>
+        <div><code>{permission.scope}</code>{permission.optional && <span className="extensions__tag">Optional</span>}<p>{permission.reason}</p>
+          {permission.optional && <p>Not part of the installation. You approve it afterwards, under the installed extension, when you want what it adds.</p>}</div>
       </div>)}
       {entry.data_handling?.personal_data && <div className="extensions__data-note">
         <TriangleAlert size={17} aria-hidden="true" />
@@ -382,7 +482,7 @@ function InstallForm({ entry, asked, busy, onSubmit, onCancel }: {
       <input name="scopes" placeholder="content:read forms:write" autoComplete="off" />
       <small>Separate scopes with spaces or commas. Leave blank only when the extension requests none.</small>
     </label>}
-    {entry && <input type="hidden" name="scopes" value={entry.permissions.map((permission) => permission.scope).join(' ')} />}
+    {entry && <input type="hidden" name="scopes" value={entry.permissions.filter((permission) => !permission.optional).map((permission) => permission.scope).join(' ')} />}
 
     <div className="extensions__form-step">
       <span>3</span>
@@ -413,12 +513,32 @@ function useConfig(schema: ExtensionObjectSchema | undefined, stored: Record<str
 }
 const ConfigSection = ({ config }: { config: ReturnType<typeof useConfig> }) => config.fields.length ? <div className="records-form"><AppConfigFields fields={config.fields} values={config.values} errors={config.errors} onChange={config.change} /></div> : null;
 
-function InstalledExtension({ item, siteId, busy, copied, onCopy, onPair, onSetStatus, onActivate, onRotate, onConnect, onUninstall }: {
+function PermissionRow({ permission, children }: { permission: ReviewedPermission; children?: React.ReactNode }) {
+  return <li className="extensions__permission-row">
+    <div className="extensions__permission-copy">
+      <p className="extensions__permission-title">
+        <code>{permission.scope}</code>
+        {permission.requested && <span className="extensions__tag">{permission.optional ? 'Optional' : 'Required'}</span>}
+        {permission.sensitive && <span className="extensions__tag extensions__tag--sensitive">Sensitive</span>}
+      </p>
+      {permission.description && <p>{permission.description}</p>}
+      <p className="extensions__permission-reason">{permission.requested
+        ? <><strong>Why the app asks:</strong> {permission.reason || 'No reason supplied.'}</>
+        : 'The current release does not ask for this permission any more.'}</p>
+    </div>
+    {children}
+  </li>;
+}
+
+function InstalledExtension({ item, siteId, busy, isOwner, copied, onCopy, onApprove, onRevoke, onPair, onSetStatus, onActivate, onRotate, onConnect, onUninstall }: {
   item: Installation;
   siteId: string;
   busy: boolean;
+  isOwner: boolean;
   copied: string;
   onCopy: (value: string, key: string) => void;
+  onApprove: (item: Installation, permission: ReviewedPermission) => void;
+  onRevoke: (item: Installation, permission: ReviewedPermission) => void;
   onPair: (item: Installation) => void;
   onSetStatus: (item: Installation, status: 'enabled' | 'disabled') => void;
   onActivate: (item: Installation, form: HTMLFormElement, config: Record<string, unknown>) => void;
@@ -432,6 +552,17 @@ function InstalledExtension({ item, siteId, busy, copied, onCopy, onPair, onSetS
   const active = item.status === 'enabled' && available;
   const currentVersion = item.current_version ?? item.version;
   const pending = useConfig(item.pending_activation_manifest?.config_schema, item.config);
+  const name = extensionName(item);
+  const permissions = reviewedPermissions(item);
+  const waiting = permissions.filter((permission) => permission.requested && !permission.granted);
+  const granted = permissions.filter((permission) => permission.granted);
+  // What Typeroll knows about the provider's credential; `manual` apps are connected by hand and not judged.
+  const connection = item.connection?.status ?? 'manual';
+  const disconnected = active && (connection === 'failed' || connection === 'not_connected');
+  const stale = active && connection === 'reconnect_needed';
+  const missing = item.connection?.missing_scopes ?? [];
+  const status = !available ? { tone: 'danger', label: 'Unavailable' } : !active ? { tone: 'inactive', label: 'Disabled' }
+    : disconnected ? { tone: 'danger', label: 'Not connected' } : stale ? { tone: 'warning', label: 'Reconnect needed' } : { tone: 'active', label: 'Active' };
 
   return <article className="extensions__installed-card">
     <header className="extensions__installed-header">
@@ -442,10 +573,21 @@ function InstalledExtension({ item, siteId, busy, copied, onCopy, onPair, onSetS
           <p>{item.manifest?.developer.name || 'Unknown developer'} · Current release {currentVersion}</p>
         </div>
       </div>
-      <span className={`extensions__status extensions__status--${active ? 'active' : !available ? 'danger' : 'inactive'}`}>
-        <span />{active ? 'Active' : !available ? 'Unavailable' : 'Disabled'}
+      <span className={`extensions__status extensions__status--${status.tone}`}>
+        <span />{status.label}
       </span>
     </header>
+
+    {(disconnected || stale) && <div className={`extensions__connection extensions__connection--${disconnected ? 'danger' : 'warning'}`} role="group" aria-label={`Connection of ${name}`}>
+      <div><TriangleAlert size={21} aria-hidden="true" /><div>
+        <strong>{disconnected ? `${name} is not connected to its provider` : `${name} must be reconnected`}</strong>
+        <p>{disconnected
+          ? `${item.connection?.detail ?? 'The provider holds no working credential for this installation.'} The app cannot reach this site until it is connected.`
+          : `${missing.length ? `${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} approved, but the app was last connected without ${missing.length === 1 ? 'it' : 'them'} and cannot use ${missing.length === 1 ? 'it' : 'them'} yet.` : 'The app was last connected before its permissions changed.'}${item.connection?.detail ? ` The last attempt failed: ${item.connection.detail}` : ''}`}</p>
+        {!isOwner && <p>Only the organization that owns this site can reconnect it.</p>}
+      </div></div>
+      {isOwner && <button type="button" className="btn" disabled={busy} onClick={() => onConnect(item)} aria-label={`Reconnect ${name}`}>Reconnect</button>}
+    </div>}
 
     {item.version_status === 'deprecated' && <div className="extensions__inline-warning"><TriangleAlert size={18} />The current release is deprecated. Typeroll will select its compatible replacement automatically when one is published.</div>}
     {!available && <div className="extensions__inline-error"><TriangleAlert size={18} />No compatible published release is currently available. This Extension is omitted, but it does not block the rest of the site from being built.</div>}
@@ -464,7 +606,24 @@ function InstalledExtension({ item, siteId, busy, copied, onCopy, onPair, onSetS
       </form>
     </details>}
 
-    {item.status !== 'revoked' && <p className="extensions__open"><a className="btn" href={`/app/sites/${siteId}/settings/extensions/${encodeURIComponent(item.id)}`}>Open {extensionName(item)}</a></p>}
+    {waiting.length > 0 && item.status !== 'revoked' && <section className="extensions__requests" aria-labelledby={`extension-requests-${item.id}`}>
+      <div className="extensions__subheading"><ShieldCheck size={18} aria-hidden="true" /><div>
+        <h4 id={`extension-requests-${item.id}`}>Permissions waiting for approval</h4>
+        <p>The current release of {name} asks for more than this site has approved. {waiting.some((permission) => !permission.optional)
+          ? 'A required permission is missing, so parts of the app may not work until it is approved.'
+          : 'The app works without an optional permission; approving it turns on what the app describes below.'}</p>
+      </div></div>
+      <ul className="extensions__permission-list">
+        {waiting.map((permission) => <PermissionRow key={permission.scope} permission={permission}>
+          {isOwner && <button type="button" className="btn" disabled={busy} aria-label={`Approve ${permission.scope} for ${name}`} onClick={() => onApprove(item, permission)}>Approve</button>}
+        </PermissionRow>)}
+      </ul>
+      <p className="extensions__muted">{isOwner
+        ? `Approving saves the permission and reconnects ${name} so it can use it.${waiting.some((permission) => permission.sensitive) ? ' A sensitive permission can change the site or reach private data: approve it only for an app you trust.' : ''}`
+        : 'Only the organization that owns this site can approve permissions.'}</p>
+    </section>}
+
+    {item.status !== 'revoked' && <p className="extensions__open"><a className={disconnected ? 'btn btn--secondary' : 'btn'} href={`/app/sites/${siteId}/settings/extensions/${encodeURIComponent(item.id)}`}>Open {name}{disconnected ? ' settings' : ''}</a></p>}
 
     <div className="extensions__setup">
       <div className="extensions__setup-card">
@@ -506,10 +665,9 @@ function InstalledExtension({ item, siteId, busy, copied, onCopy, onPair, onSetS
       <div className="extensions__details-body">
         <section>
           <h4>Permissions</h4>
-          {item.granted_scopes.length ? <ul className="extensions__scope-list">{item.granted_scopes.map((scope) => {
-            const permission = item.manifest?.permissions.find((candidate) => candidate.scope === scope);
-            return <li key={scope}><code>{scope}</code><span>{permission?.reason || 'No reason supplied.'}</span></li>;
-          })}</ul> : <p className="extensions__muted">No Typeroll permissions granted.</p>}
+          {granted.length ? <ul className="extensions__permission-list">{granted.map((permission) => <PermissionRow key={permission.scope} permission={permission}>
+            {(permission.optional || !permission.requested) && <button type="button" className="btn btn--secondary" disabled={busy || item.status === 'revoked'} aria-label={`Revoke ${permission.scope} from ${name}`} onClick={() => onRevoke(item, permission)}>Revoke</button>}
+          </PermissionRow>)}</ul> : <p className="extensions__muted">No Typeroll permissions granted.</p>}
         </section>
         {item.manifest?.data_handling?.personal_data && <div className="extensions__data-warning"><TriangleAlert size={18} /><p><strong>External personal-data processing</strong><br />The provider declares that personal data is processed outside Typeroll{item.manifest.data_handling.data_location ? ` in ${item.manifest.data_handling.data_location}` : ''}.</p></div>}
         <section>
@@ -526,7 +684,7 @@ function InstalledExtension({ item, siteId, busy, copied, onCopy, onPair, onSetS
         <div className="extensions__management-actions">
           {item.status === 'enabled' ? <button type="button" className="btn btn--secondary" disabled={busy} onClick={() => onSetStatus(item, 'disabled')}>Disable extension</button> : item.status === 'disabled' ? <button type="button" className="btn" disabled={busy} onClick={() => onSetStatus(item, 'enabled')}>Enable extension</button> : null}
           {item.manifest?.auth?.provisioning_url
-            ? <button type="button" className="btn btn--secondary" disabled={busy || item.status !== 'enabled'} onClick={() => onConnect(item)}>Reconnect provider</button>
+            ? <button type="button" className="btn btn--secondary" disabled={busy || !isOwner || item.status !== 'enabled'} onClick={() => onConnect(item)}>Reconnect provider</button>
             : <button type="button" className="btn btn--secondary" disabled={busy || item.status === 'revoked'} onClick={() => onRotate(item)}>Rotate credential</button>}
           <a className="btn btn--secondary" href={`/api/sites/${siteId}/extensions/${item.id}/diagnostics`} target="_blank" rel="noreferrer">Open diagnostics <ExternalLink size={14} /></a>
         </div>
@@ -550,7 +708,11 @@ const styles = `
   .extensions__notice, .extensions__credential { display: flex; align-items: flex-start; gap: .75rem; padding: .9rem 1rem; border-radius: var(--radius-md); border: 1px solid; }
   .extensions__notice--success { color: #166534; border-color: #bbf7d0; background: #f0fdf4; }
   .extensions__notice--error { color: #991b1b; border-color: #fecaca; background: #fef2f2; }
-  .extensions__notice > button { margin-left: auto; border: 0; background: transparent; color: inherit; font-size: 1.3rem; line-height: 1; cursor: pointer; }
+  .extensions__notice > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .extensions__notice:focus { outline: none; }
+  .extensions__notice:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+  .extensions__notice > .btn { flex: 0 0 auto; }
+  .extensions__notice-dismiss { margin-left: auto; border: 0; background: transparent; color: inherit; font-size: 1.3rem; line-height: 1; cursor: pointer; }
   .extensions__credential { color: #854d0e; border-color: #fde68a; background: #fffbeb; }
   .extensions__credential > div { flex: 1; min-width: 0; }
   .extensions__credential p { margin: .15rem 0 .65rem; color: #a16207; font-size: .875rem; }
@@ -614,6 +776,27 @@ const styles = `
   .extensions__status--active { color: #15803d; background: #dcfce7; }
   .extensions__status--inactive { color: #57534e; background: #f5f5f4; }
   .extensions__status--danger { color: #b91c1c; background: #fee2e2; }
+  .extensions__status--warning { color: #854d0e; background: #fef3c7; }
+  .extensions__connection { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: 0 1.5rem 1.25rem; padding: 1rem; border: 1px solid; border-radius: var(--radius-md); }
+  .extensions__connection > div { display: flex; gap: .7rem; align-items: flex-start; min-width: 0; }
+  .extensions__connection svg { flex: 0 0 auto; }
+  .extensions__connection strong { font-size: .88rem; }
+  .extensions__connection p { max-width: 620px; margin-top: .18rem; font-size: .8rem; overflow-wrap: anywhere; }
+  .extensions__connection .btn { flex: 0 0 auto; }
+  .extensions__connection--danger { color: #991b1b; border-color: #fecaca; background: #fef2f2; }
+  .extensions__connection--warning { color: #854d0e; border-color: #fde68a; background: #fffbeb; }
+  .extensions__requests { margin: 0 1.5rem 1.25rem; padding: 1.1rem; border: 1px solid #bfdbfe; border-radius: var(--radius-md); background: #f8fbff; }
+  .extensions__requests > .extensions__muted { margin-top: .8rem; }
+  .extensions__permission-list { display: grid; gap: .6rem; margin: 0; padding: 0; list-style: none; }
+  .extensions__permission-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; padding: .8rem .9rem; border: 1px solid #e2e8f0; border-radius: var(--radius-md); background: #fff; }
+  .extensions__permission-copy { display: grid; gap: .25rem; min-width: 0; color: #475569; font-size: .82rem; overflow-wrap: anywhere; }
+  .extensions__permission-title { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+  .extensions__permission-title code { color: #0f172a; font-size: .8rem; font-weight: 700; }
+  .extensions__permission-reason { color: #64748b; }
+  .extensions__permission-row .btn { flex: 0 0 auto; }
+  .extensions__tag { display: inline-flex; align-items: center; padding: .1rem .45rem; color: #475569; background: #f1f5f9; border-radius: 999px; font-size: .7rem; font-weight: 650; }
+  .extensions__tag--sensitive { color: #854d0e; background: #fef3c7; }
+  .extensions__permissions-review .extensions__tag { margin-left: .4rem; }
   .extensions__inline-warning, .extensions__inline-error { display: flex; gap: .55rem; align-items: center; padding: .75rem 1.5rem; font-size: .85rem; border-top: 1px solid; border-bottom: 1px solid; }
   .extensions__inline-warning { color: #854d0e; border-color: #fde68a; background: #fffbeb; }
   .extensions__inline-error { color: #991b1b; border-color: #fecaca; background: #fef2f2; }
@@ -660,10 +843,7 @@ const styles = `
   .extensions__permission > span { display:grid;gap:.25rem;min-width:0;overflow-wrap:anywhere; }
   .extensions__permission small { color:var(--color-text-muted);font-size:.8rem; }
   .extensions__details-body h4 { margin-bottom: .55rem; font-size: .85rem; }
-  .extensions__scope-list { display: grid; gap: .45rem; margin: 0; padding: 0; list-style: none; }
-  .extensions__scope-list li { display: grid; grid-template-columns: minmax(130px, auto) 1fr; gap: .7rem; align-items: baseline; }
-  .extensions__scope-list code { font-size: .76rem; font-weight: 700; }
-  .extensions__scope-list span, .extensions__muted { color: #78716c; font-size: .8rem; }
+  .extensions__muted { color: #78716c; font-size: .8rem; }
   .extensions__data-warning { display: flex; gap: .6rem; padding: .8rem; color: #854d0e; border: 1px solid #fde68a; border-radius: var(--radius-md); background: #fffbeb; font-size: .82rem; }
   .extensions__technical { display: grid; gap: .35rem; }
   .extensions__technical > div { display: grid; grid-template-columns: 145px 1fr; gap: .75rem; }
@@ -679,7 +859,8 @@ const styles = `
   @media (max-width: 760px) {
     .extensions__form-grid, .extensions__setup, .extensions__use-options { grid-template-columns: 1fr; }
     .extensions__use-options > div + div { padding: .8rem 0 0; border-left: 0; border-top: 1px solid #e2e8f0; }
-    .extensions__installed-header, .extensions__pairing, .extensions__danger-zone { align-items: stretch; flex-direction: column; }
+    .extensions__installed-header, .extensions__pairing, .extensions__danger-zone, .extensions__connection, .extensions__permission-row { align-items: stretch; flex-direction: column; }
+    .extensions__connection .btn, .extensions__permission-row .btn { justify-content: center; }
     .extensions__installed-header { display: flex; }
     .extensions__status { align-self: flex-start; }
     .extensions__component-name { flex-direction: column; gap: .2rem; }
@@ -690,7 +871,9 @@ const styles = `
     .extensions__intro-icon { display: none; }
     .extensions__manual-body, .extensions__install-card, .extensions__installed-header, .extensions__details-body { padding-left: 1rem; padding-right: 1rem; }
     .extensions__setup { padding-left: 1rem; padding-right: 1rem; }
-    .extensions__components, .extensions__pairing, .extensions__no-components { margin-left: 1rem; margin-right: 1rem; }
+    .extensions__components, .extensions__pairing, .extensions__no-components, .extensions__connection, .extensions__requests { margin-left: 1rem; margin-right: 1rem; }
+    .extensions__notice { flex-wrap: wrap; }
+    .extensions__notice > span { flex-basis: calc(100% - 5rem); }
     .extensions__app-title { align-items: flex-start; }
     .extensions__code-row { align-items: stretch; flex-direction: column; }
     .extensions__code-row .btn { justify-content: center; }

@@ -10,6 +10,8 @@ import { getStore } from '../../../../../../lib/datastore';
 import { versionedExtensionInstallation } from '../../../../../../lib/extensions/version-config';
 import { maskExtensionConfig } from '../../../../../../lib/extensions/config';
 import { resolveExtensionVersion } from '../../../../../../lib/extensions/resolution';
+import { readInstallationReview } from '../../../../../../lib/extensions/installation-review';
+import { reconnectAfterGrant } from '../../../../../../lib/extensions/credential-provisioning';
 import { apiSiteAuthority, granterCapabilities } from '../../../../../../lib/site-authority';
 import {
   ExtensionRegistryError,
@@ -44,6 +46,7 @@ async function safeInstallation(installation: ExtensionInstallation, siteVersion
     },
     config: maskExtensionConfig(resolution.version?.manifest.config_schema, installation),
     manifest: resolution.version?.manifest,
+    ...await readInstallationReview(installation, resolution.version?.manifest),
     // Extension public config and provisioned component definitions are
     // materialized into the static build snapshot. Keep publishing explicit,
     // but make the required follow-up machine-readable for API/MCP clients.
@@ -72,9 +75,15 @@ export const PATCH: APIRoute = async ({ request, params }) => {
   if (!await isApiSiteOwner(guard.value) && await installationChangeWidens({ ownerOrgId: guard.value.orgId, siteId: guard.value.siteId, installationId: params.installationId, body })) {
     return apiError('Only the owning organization can enable an Extension, change its release or grant it more permissions', 403, guard.value, { code: 'owner_organization_required' });
   }
+  // `reconnect: true` delivers a new credential after the change, as POST …/connect does: the owning organization only.
+  const reconnect = body.reconnect === true;
+  if (reconnect && (guard.value.extensionIdentity || !await isApiSiteOwner(guard.value))) {
+    return apiError('Only the owning organization can connect Extensions', 403, guard.value, { code: 'owner_organization_required' });
+  }
 
   try {
     if (guard.value.versionId !== 'main' && body.status !== undefined) throw new ExtensionRegistryError('Manage installation status on main.');
+    if (guard.value.versionId !== 'main' && reconnect) throw new ExtensionRegistryError('Reconnect an Extension on main.');
     if (body.status === 'enabled' || body.status === 'disabled') {
       await setExtensionInstallationStatus({
         ownerOrgId: guard.value.orgId,
@@ -84,7 +93,7 @@ export const PATCH: APIRoute = async ({ request, params }) => {
         status: body.status,
       });
     }
-    const installation = await updateExtensionInstallation({
+    const { warnings, ...installation } = await updateExtensionInstallation({
       siteVersionId: guard.value.versionId,
       ownerOrgId: guard.value.orgId,
       siteId: guard.value.siteId,
@@ -101,7 +110,17 @@ export const PATCH: APIRoute = async ({ request, params }) => {
       // Changing the scopes grants them again, as this caller (lib/extensions/scope-capabilities.ts).
       granterCapabilities: granterCapabilities(apiSiteAuthority(guard.value)),
     });
-    return withApiIdentity(guard.value, json(await safeInstallation(installation, guard.value.versionId)));
+    // The change is saved; a delivery that fails is reported beside it, not instead of it.
+    const credential_provisioning = reconnect ? await reconnectAfterGrant({
+      ownerOrgId: guard.value.orgId, siteId: guard.value.siteId, installationId: params.installationId, actorId: `api:${guard.value.keyPrefix}`,
+    }) : undefined;
+    // Read again: the delivery records its outcome on the installation.
+    const saved = reconnect ? await load(guard.value.orgId, guard.value.siteId, params.installationId) ?? installation : installation;
+    return withApiIdentity(guard.value, json({
+      ...await safeInstallation(saved, guard.value.versionId),
+      ...(credential_provisioning ? { credential_provisioning } : {}),
+      ...(warnings ? { warnings } : {}),
+    }));
   } catch (error) {
     if (error instanceof ExtensionRegistryError) return withApiIdentity(guard.value, json({ error: error.message, ...(error.code ? { code: error.code } : {}), ...error.details }, error.status));
     logError('request_error', error);

@@ -144,6 +144,7 @@ export function effectFor(name: string): ToolEffect {
     || name === 'read_extension_installation'
     || name === 'update_extension_installation_config'
     || name === 'activate_extension_release'
+    || name === 'set_extension_permissions'
     // Same role as the portal: Settings, lifecycle and media purge are
     // admin actions (the v1 routes enforce it as well).
     || name === 'update_site_settings'

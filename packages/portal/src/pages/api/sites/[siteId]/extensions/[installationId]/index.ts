@@ -5,6 +5,8 @@ import { getStore } from '../../../../../../lib/datastore';
 import { versionedExtensionInstallation } from '../../../../../../lib/extensions/version-config';
 import { maskExtensionConfig } from '../../../../../../lib/extensions/config';
 import { resolveExtensionVersion } from '../../../../../../lib/extensions/resolution';
+import { readInstallationReview } from '../../../../../../lib/extensions/installation-review';
+import { reconnectAfterGrant } from '../../../../../../lib/extensions/credential-provisioning';
 import { granterCapabilities } from '../../../../../../lib/site-authority';
 import {
   ExtensionRegistryError,
@@ -47,6 +49,7 @@ export const GET: APIRoute = async ({ request, cookies, params, locals }) => {
     },
     config: maskExtensionConfig(version?.manifest.config_schema, installation),
     manifest: version?.manifest,
+    ...await readInstallationReview(installation, version?.manifest),
   });
 };
 
@@ -65,8 +68,12 @@ export const PATCH: APIRoute = async ({ request, cookies, params, locals }) => {
   if (!guard.value.is_owner && await installationChangeWidens({ ownerOrgId: guard.value.owner_org_id, siteId: guard.value.site.id, installationId: params.installationId, body })) {
     return json({ error: 'Only the owning organization can enable an Extension, change its release or grant it more permissions', code: 'owner_organization_required' }, 403);
   }
+  // `reconnect: true` delivers a new credential after the change, as connecting does: the owning organization only.
+  const reconnect = body.reconnect === true;
+  if (reconnect && !guard.value.is_owner) return json({ error: 'Only the owning organization can connect Extensions', code: 'owner_organization_required' }, 403);
   try {
     if (selected.versionId !== 'main' && body.status !== undefined) throw new ExtensionRegistryError('Manage installation status on main.');
+    if (selected.versionId !== 'main' && reconnect) throw new ExtensionRegistryError('Reconnect an Extension on main.');
     if (body.status === 'enabled' || body.status === 'disabled') {
       await setExtensionInstallationStatus({
         ownerOrgId: guard.value.owner_org_id,
@@ -76,7 +83,7 @@ export const PATCH: APIRoute = async ({ request, cookies, params, locals }) => {
         status: body.status,
       });
     }
-    const installation = await updateExtensionInstallation({
+    const { warnings, ...installation } = await updateExtensionInstallation({
       siteVersionId: selected.versionId,
       ownerOrgId: guard.value.owner_org_id,
       siteId: guard.value.site.id,
@@ -91,7 +98,15 @@ export const PATCH: APIRoute = async ({ request, cookies, params, locals }) => {
       // Changing the scopes grants them again, as this person (lib/extensions/scope-capabilities.ts).
       granterCapabilities: granterCapabilities(guard.value),
     });
-    return json({ installation: { ...installation, private_config: undefined, secret_config_enc: undefined } });
+    // The change is saved; a delivery that fails is reported beside it, not instead of it.
+    const credential_provisioning = reconnect ? await reconnectAfterGrant({
+      ownerOrgId: guard.value.owner_org_id, siteId: guard.value.site.id, installationId: params.installationId, actorId: guard.value.session.userId,
+    }) : undefined;
+    return json({
+      installation: { ...installation, private_config: undefined, secret_config_enc: undefined },
+      ...(credential_provisioning ? { credential_provisioning } : {}),
+      ...(warnings ? { warnings } : {}),
+    });
   } catch (error) {
     if (error instanceof ExtensionRegistryError) return json({ error: error.message, ...(error.code ? { code: error.code } : {}), ...error.details }, error.status);
     logError('request_error', error);

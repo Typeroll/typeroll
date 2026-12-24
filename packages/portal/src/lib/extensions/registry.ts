@@ -550,6 +550,57 @@ function notInstallable(extensionId: string, release: string): string {
   return `No installable release "${release.slice(0, 64)}" of ${extensionId}: give a published release version (for example 1.2.0), not a site version.`;
 }
 
+/** Something the caller asked for that was not done, although the request succeeded. Returned beside the installation, never stored. */
+export interface InstallationWarning {
+  code: 'optional_scopes_not_granted' | 'settings_not_in_installed_release';
+  message: string;
+  scopes?: ExtensionScope[];
+  keys?: string[];
+  /** The newest published release that declares the settings. */
+  declared_in?: string;
+}
+
+/**
+ * A setting the release's `config_schema` does not declare is never dropped
+ * without a word. One that neither this release nor a newer one declares is
+ * refused by name. One that a newer published release declares (the site
+ * resolves an older release, or the newer one waits for activation) is not
+ * saved either, and reported as a warning, so a client written for the
+ * newest release keeps working.
+ */
+async function undeclaredConfigKeys(
+  developerOrgId: string,
+  release: ExtensionVersion,
+  incoming: Record<string, unknown>,
+): Promise<InstallationWarning | null> {
+  const schema = release.manifest.config_schema;
+  if (schema?.additionalProperties === true) return null;
+  const unknown = Object.keys(incoming).filter((key) => !Object.hasOwn(schema?.properties ?? {}, key));
+  if (!unknown.length) return null;
+  const others = (await getStore().listDocs<ExtensionVersion>(paths.extensionVersions(developerOrgId, release.extension_id)))
+    .filter((other) => other.status === 'published' && isForwardRelease(release.version, other.version))
+    .sort((left, right) => (isForwardRelease(left.version, right.version) ? 1 : -1));
+  const declaredIn = (key: string) => others.find((other) => Object.hasOwn(other.manifest.config_schema?.properties ?? {}, key))?.version;
+  const nowhere = unknown.filter((key) => !declaredIn(key));
+  const quoted = (keys: string[]) => keys.map((key) => `"${key.slice(0, 80)}"`).join(', ');
+  if (nowhere.length) {
+    const declared = Object.keys(schema?.properties ?? {});
+    throw new ExtensionRegistryError(
+      `Unknown ${nowhere.length === 1 ? 'setting' : 'settings'} ${quoted(nowhere)}: release ${release.version} of ${release.extension_id} does not declare ${nowhere.length === 1 ? 'it' : 'them'}. ` +
+      (declared.length ? `It declares ${quoted(declared)}.` : 'It declares no settings.') + ' Nothing was changed.',
+      400, 'extension_config_unknown_key', { unknown_keys: nowhere, config_schema: schema ?? null },
+    );
+  }
+  const newest = declaredIn(unknown[0]!)!;
+  return {
+    code: 'settings_not_in_installed_release',
+    keys: unknown,
+    declared_in: newest,
+    message: `The installed release ${release.version} of ${release.extension_id} does not have the ${unknown.length === 1 ? 'setting' : 'settings'} ${quoted(unknown)} yet ` +
+      `(release ${newest} declares ${unknown.length === 1 ? 'it' : 'them'}), so ${unknown.length === 1 ? 'it was' : 'they were'} not saved. Set ${unknown.length === 1 ? 'it' : 'them'} again once this site runs that release.`,
+  };
+}
+
 /** Files the app has Core write follow its installation, release and configuration (lib/app-files). */
 async function appChanged(orgId: string, siteId: string): Promise<void> {
   await (await import('../app-files/service')).appFilesSiteChanged(orgId, siteId, { installation: true });
@@ -566,7 +617,7 @@ export async function installExtension(args: {
   config?: Record<string, unknown>;
   /** The installer's site capabilities while an external access provider decides access; null or absent with built-in access. */
   granterCapabilities?: readonly SiteCapability[] | null;
-}): Promise<ExtensionInstallation & { credential_provisioning?: import('./credential-provisioning').CredentialProvisioningResult }> {
+}): Promise<ExtensionInstallation & { credential_provisioning?: import('./credential-provisioning').CredentialProvisioningResult; warnings?: InstallationWarning[] }> {
   const store = getStore();
   const extension = await store.getDoc<Extension>(paths.extension(args.developerOrgId, args.extensionId));
   if (!extension || extension.status !== 'active') throw new ExtensionRegistryError('Extension not found or unavailable', 404);
@@ -586,9 +637,19 @@ export async function installExtension(args: {
   const requested = new Set(version.manifest.permissions.map((entry) => entry.scope));
   if (args.grantedScopes.some((scope) => !requested.has(scope))) throw new ExtensionRegistryError('Granted scopes must be requested by the manifest');
   // Optional scopes are never part of the install grant; a site administrator turns them on later.
+  // A caller that listed one is told so, since many send every scope of the manifest.
   const optional = new Set(version.manifest.permissions.filter((entry) => entry.optional === true).map((entry) => entry.scope));
   const grantedScopes = args.grantedScopes.filter((scope) => !optional.has(scope));
+  const withheld = [...new Set(args.grantedScopes.filter((scope) => optional.has(scope)))];
+  const warnings: InstallationWarning[] = withheld.length ? [{
+    code: 'optional_scopes_not_granted',
+    scopes: withheld,
+    message: `${withheld.join(', ')} ${withheld.length === 1 ? 'is an optional permission' : 'are optional permissions'} of ${args.extensionId} and ${withheld.length === 1 ? 'was' : 'were'} not granted: ` +
+      'an optional permission is never part of the installation. Approve it afterwards on the site\'s Extensions page, or update the installation with the full granted_scopes list and reconnect: true.',
+  }] : [];
   const capabilities = grantableCapabilities(grantedScopes, args.granterCapabilities);
+  const unsaved = await undeclaredConfigKeys(args.developerOrgId, version, args.config ?? {});
+  if (unsaved) warnings.push(unsaved);
   const config = buildExtensionConfig(version.manifest.config_schema, args.config ?? {});
   // With the schema, so a form can ask for what is missing instead of for JSON.
   if (typeof config === 'string') throw new ExtensionRegistryError(config, 400, 'extension_config_invalid', { config_schema: version.manifest.config_schema });
@@ -632,12 +693,13 @@ export async function installExtension(args: {
   await (await import('./events')).notifyExtensionLifecycle({ installation, eventType: 'extension.installed' });
   // A provider that declares a provisioning endpoint is connected now, so an
   // installation made through the API works without anyone copying a secret.
-  if (!version.manifest.auth?.provisioning_url) return installation;
+  const reported = warnings.length ? { warnings } : {};
+  if (!version.manifest.auth?.provisioning_url) return { ...installation, ...reported };
   const { tryProvisionInstallationCredential } = await import('./credential-provisioning');
   const credential_provisioning = await tryProvisionInstallationCredential({
     ownerOrgId: args.ownerOrgId, siteId: args.siteId, installationId: installation.id, actorId: args.actorId,
   });
-  return { ...installation, credential_provisioning };
+  return { ...installation, credential_provisioning, ...reported };
 }
 
 export async function setExtensionInstallationStatus(args: {
@@ -689,7 +751,7 @@ export async function updateExtensionInstallation(args: {
   confirmFormTargets?: boolean;
   /** The site capabilities of the person changing the grant while an external access provider decides access; null or absent with built-in access. */
   granterCapabilities?: readonly SiteCapability[] | null;
-}): Promise<ExtensionInstallation> {
+}): Promise<ExtensionInstallation & { warnings?: InstallationWarning[] }> {
   const store = getStore();
   const installationPath = paths.extensionInstallation(args.ownerOrgId, args.siteId, args.installationId);
   let current = await store.getDoc<ExtensionInstallation>(installationPath);
@@ -745,6 +807,7 @@ export async function updateExtensionInstallation(args: {
   }
   // Changing the scopes grants them again, as the person changing them (scope-capabilities.ts).
   const regranted = args.grantedScopes !== undefined ? grantableCapabilities(scopes, args.granterCapabilities) : null;
+  const unsaved = await undeclaredConfigKeys(current.developer_org_id, nextVersion, args.config ?? {});
   current = await versionedExtensionInstallation(current, nextVersion.manifest.config_schema);
   const config = buildExtensionConfig(nextVersion.manifest.config_schema, args.config ?? {}, current);
   if (typeof config === 'string') throw new ExtensionRegistryError(config);
@@ -807,7 +870,7 @@ export async function updateExtensionInstallation(args: {
     eventType: 'extension.updated',
     metadata: current.version === nextVersionName ? undefined : { from_version: current.version, to_version: nextVersionName },
   });
-  return next;
+  return unsaved ? { ...next, warnings: [unsaved] } : next;
 }
 
 export async function uninstallExtension(args: {

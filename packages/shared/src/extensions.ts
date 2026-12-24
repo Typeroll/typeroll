@@ -527,6 +527,30 @@ export interface ExtensionInstallation {
   last_health_at?: string;
   last_health_status?: 'healthy' | 'degraded' | 'unavailable';
   previous_version?: string;
+  /**
+   * How the last delivery of a credential to `auth.provisioning_url` ended.
+   * A failure keeps only its kind and the HTTP status, never what the
+   * provider wrote.
+   */
+  last_provisioning?: ExtensionProvisioningOutcome;
+}
+
+/** Why a credential could not be delivered to the provider, in general terms. */
+export type ExtensionProvisioningFailureCode =
+  | 'provider_refused'
+  | 'provider_error'
+  | 'provider_unconfirmed'
+  | 'provider_unreachable'
+  | 'provider_redirected'
+  | 'address_not_public'
+  | 'signing_failed'
+  | 'unexpected';
+
+export interface ExtensionProvisioningOutcome {
+  status: 'connected' | 'failed';
+  at: string;
+  code?: ExtensionProvisioningFailureCode;
+  http_status?: number;
 }
 
 export interface InstallationCredential {

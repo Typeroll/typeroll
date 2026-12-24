@@ -157,7 +157,8 @@ request body.
 
 Declare `auth.provisioning_url` (HTTPS, on a registered origin) and Typeroll
 connects each installation itself: when it is installed, and whenever an
-administrator calls `connect_extension` or **Reconnect provider**. Typeroll
+administrator calls `connect_extension`, uses **Reconnect**, or approves a
+permission (which reconnects with the wider scopes). Typeroll
 POSTs, without following redirects:
 
 ```json

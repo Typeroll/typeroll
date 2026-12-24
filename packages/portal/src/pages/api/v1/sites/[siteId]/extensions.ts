@@ -7,6 +7,7 @@ import { maskExtensionConfig } from '../../../../../lib/extensions/config';
 import { ExtensionRegistryError, installExtension } from '../../../../../lib/extensions/registry';
 import { getStore } from '../../../../../lib/datastore';
 import { resolveExtensionVersion } from '../../../../../lib/extensions/resolution';
+import { readInstallationReview } from '../../../../../lib/extensions/installation-review';
 import { apiSiteAuthority, granterCapabilities } from '../../../../../lib/site-authority';
 import { logError } from '../../../../../lib/runtime/error-log';
 
@@ -38,6 +39,7 @@ export const GET: APIRoute = async ({ request, params }) => {
       config: maskExtensionConfig(version?.manifest.config_schema, installation),
       manifest: version?.manifest,
       version_status: version?.status ?? 'missing',
+      ...await readInstallationReview(installation, version?.manifest),
     };
   }));
   return withApiIdentity(guard.value, json({ extensions: safe }));
@@ -59,7 +61,7 @@ export const POST: APIRoute = async ({ request, params }) => {
     return apiError('A site API key cannot grant the organization collection scopes. Use an organization API key or install in the portal.', 403, guard.value, { code: 'collection_scope_not_grantable' });
   }
   try {
-    const installation = await installExtension({
+    const { warnings, ...installation } = await installExtension({
       developerOrgId: String(body.developer_org_id ?? guard.value.tokenOrgId),
       ownerOrgId: guard.value.orgId,
       siteId: guard.value.siteId,
@@ -73,7 +75,7 @@ export const POST: APIRoute = async ({ request, params }) => {
       // Scopes reaching forms or publishing need the installer to hold them (lib/extensions/scope-capabilities.ts).
       granterCapabilities: granterCapabilities(apiSiteAuthority(guard.value)),
     });
-    return withApiIdentity(guard.value, json({ installation: { ...installation, private_config: undefined, secret_config_enc: undefined } }, 201));
+    return withApiIdentity(guard.value, json({ installation: { ...installation, private_config: undefined, secret_config_enc: undefined }, ...(warnings ? { warnings } : {}) }, 201));
   } catch (error) {
     if (error instanceof ExtensionRegistryError) return withApiIdentity(guard.value, json({ error: error.message, ...(error.code ? { code: error.code } : {}), ...error.details }, error.status));
     logError('request_error', error);

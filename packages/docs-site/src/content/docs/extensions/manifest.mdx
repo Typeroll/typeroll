@@ -90,10 +90,36 @@ serves the current release. Without it the component is static and its default
 markup is the whole component. `variants` and `default_markup` are paths below
 `api.base_url`, which must be the contract's stable address. Block instances
 store a `variant` (default `standard`) instead of props, so contract
-components have no `props_schema`. A permission may set `"optional": true`:
-it is not granted on install, and the app must work without it until a site
-administrator grants it. A release that removes a component or requires a new
-permission is refused as a contract break. The calls Core makes are described in the
+components have no `props_schema`. A release that removes a component or
+requires a new permission is refused as a contract break.
+
+### Optional permissions
+
+A permission may set `"optional": true`. It is never granted on install, also
+when the install request lists it, and the app must work without it:
+
+```json
+{
+  "scope": "originals:write",
+  "reason": "Keep the originals people choose to save.",
+  "optional": true
+}
+```
+
+This is how a release within a contract adds a permission. Installations take
+the release automatically and keep the scopes they have. On **Settings →
+Extensions** the administrator sees the permission under **Permissions waiting
+for approval**, with Typeroll's description of the scope, your `reason`, and
+whether the scope is sensitive, so write the reason for that reader: what the
+app does with the permission and what stays off without it. **Approve** saves
+the grant and, when you declare `auth.provisioning_url`, delivers a new
+credential with the wider `scopes` to it at once; the credential the app held
+before never gains the scope. Until then the scope is absent from the
+installation's `granted_scopes` and from the scopes of its credential, so check
+for it and keep the feature off rather than failing. An administrator can
+revoke an optional permission at any time, which takes effect on the next
+request. See
+[When an update asks for a new permission](../getting-started/#when-an-update-asks-for-a-new-permission). The calls Core makes are described in the
 [backend guide](../backend/#app-contracts-runtime-0460) and the runtime in
 [contract components](../frontend/#contract-components-runtime-0460).
 
@@ -452,6 +478,8 @@ Installation reads expose `pending_activation_version` and
 `pending_activation_manifest`. Administrators can PATCH the installation with
 `version`, optional `config`, and optional `granted_scopes`, or use MCP
 `activate_extension_release`. Omitted permissions never grant new scopes.
+A `config` key the release being activated does not declare is refused with
+`400 extension_config_unknown_key`.
 Invalid required configuration leaves the installation unchanged. So does a
 release that no longer declares the POST route of a Form bound to the
 installation: the PATCH answers 409 `form_targets_undeclared` with

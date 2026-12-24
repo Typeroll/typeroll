@@ -18,7 +18,7 @@ export const extensionTools: ToolDef[] = [
   {
     name: 'list_extension_installations',
     description:
-      'List the site\'s installed Extensions, including installation ids, manifests, config schemas, and masked current config. Read this before updating installation config. Admin permission required.',
+      'List the site\'s installed Extensions, including installation ids, manifests, config schemas, and masked current config. Each entry also has requested_permissions (every permission the current release asks for, with description, the app\'s reason, optional, sensitive and granted) and connection (connected, reconnect_needed, failed, not_connected, or manual for an app without auth.provisioning_url). Read this before updating installation config. Admin permission required.',
     inputSchema: { version: versionParam },
     handler: withErrorBoundary(async (args, { client, siteId }) => {
       return ok(await client.get(siteId, 'extensions', { version: args.version }));
@@ -27,7 +27,7 @@ export const extensionTools: ToolDef[] = [
   {
     name: 'read_extension_installation',
     description:
-      'Read one Extension installation, its manifest config schema, and its masked current config. Secret values are never returned. Admin permission required.',
+      'Read one Extension installation, its manifest config schema, and its masked current config, with requested_permissions (granted or not, optional, sensitive) and connection as in list_extension_installations. Secret values are never returned. Admin permission required.',
     inputSchema: {
       version: versionParam,
       installation_id: z.string().min(1).describe('Installation id returned by list_extension_installations.'),
@@ -38,7 +38,7 @@ export const extensionTools: ToolDef[] = [
   },
   {
     name: 'activate_extension_release',
-    description: 'Explicitly activate a pending migration release for this site only. First read_extension_installation and review pending_activation_manifest, configuration and app migration instructions. Changes the app API\'s runtime selection immediately, but published pages keep calling the version they were built with until the next publication activates: run trigger_deploy with dry_run: true first, then publish soon after, since the live site can break in between. Never queues publication itself. Refused with 409 form_targets_undeclared and affected_forms when a form posts to an endpoint the new release does not declare (its publication would fail); install a release that declares it, change the form target, or repeat with confirm_form_targets: true. Existing permissions remain unless granted_scopes is explicitly supplied. Admin permission required.',
+    description: 'Explicitly activate a pending migration release for this site only. First read_extension_installation and review pending_activation_manifest, configuration and app migration instructions. Changes the app API\'s runtime selection immediately, but published pages keep calling the version they were built with until the next publication activates: run trigger_deploy with dry_run: true first, then publish soon after, since the live site can break in between. Never queues publication itself. Refused with 409 form_targets_undeclared and affected_forms when a form posts to an endpoint the new release does not declare (its publication would fail); install a release that declares it, change the form target, or repeat with confirm_form_targets: true. Existing permissions remain unless granted_scopes is explicitly supplied; to change permissions without changing the release use set_extension_permissions. Admin permission required.',
     inputSchema: {
       installation_id: z.string().min(1),
       version: z.string().min(1).describe('Pending published release to activate.'),
@@ -52,9 +52,21 @@ export const extensionTools: ToolDef[] = [
     }),
   },
   {
+    name: 'set_extension_permissions',
+    description: 'Change which of the requested permissions an installed Extension holds, for example to approve an optional permission a newer release added, or to revoke one. First read_extension_installation: requested_permissions lists each scope with its description, the app\'s reason, whether it is optional and sensitive, and whether it is granted. Pass the full granted_scopes list (what it has plus what the user approved; leaving a scope out revokes it); every scope must be requested by the current release. Get the user\'s approval for each added scope. With an app that declares auth.provisioning_url, a new credential that carries the grant is delivered to the provider in the same call and reported as credential_provisioning { status: "connected" | "failed" | "not_required", code?, detail? }: on "failed" the grant is saved but the app cannot use an added scope until connect_extension succeeds. Revoking takes effect at once. Does not deploy. Adding a scope or reconnecting needs the owning organization\'s admin permission; pass reconnect: false to only narrow the grant from a share.',
+    inputSchema: {
+      installation_id: z.string().min(1),
+      granted_scopes: z.array(z.string()).describe('The complete list of scopes the installation should hold afterwards.'),
+      reconnect: z.boolean().optional().describe('Deliver a new credential to the provider after saving. Defaults to true.'),
+    },
+    handler: withErrorBoundary(async (args, { client, siteId }) => {
+      return ok(await client.patch(siteId, `extensions/${encodeURIComponent(args.installation_id)}`, { granted_scopes: args.granted_scopes, reconnect: args.reconnect !== false }));
+    }),
+  },
+  {
     name: 'update_extension_installation_config',
     description:
-      'Update schema-defined config for an installed Extension. Call read_extension_installation first and send only keys declared by manifest.config_schema. Omitted fields preserve their current values, including masked secrets. This can update public content such as consent text, policy-link text, and policy URLs. Public fields are versioned; private configuration and credentials can only change on main. A deploy of the selected version is queued by default (main: production, other versions: staging); pass deploy:false only when batching changes and deploy later. Admin permission required.',
+      'Update schema-defined config for an installed Extension. Call read_extension_installation first and send only keys declared by manifest.config_schema: a key no release declares is refused with 400 extension_config_unknown_key and nothing is saved; a key only a newer release declares is not saved and is reported in warnings (settings_not_in_installed_release). Omitted fields preserve their current values, including masked secrets. This can update public content such as consent text, policy-link text, and policy URLs. Public fields are versioned; private configuration and credentials can only change on main. A deploy of the selected version is queued by default (main: production, other versions: staging); pass deploy:false only when batching changes and deploy later. Admin permission required.',
     inputSchema: {
       version: versionParam,
       installation_id: z.string().min(1).describe('Installation id returned by list_extension_installations.'),
@@ -86,7 +98,7 @@ export const extensionTools: ToolDef[] = [
   {
     name: 'install_extension',
     description:
-      'Install an Extension release on this site, as the portal\'s install action does. Pass the Extension id and a published release (developer organizations may also install their own draft or review releases on their own sites). granted_scopes must be a subset of the manifest\'s requested permissions — grant only what the user approved. config must satisfy manifest.config_schema; secret values are encrypted and never returned. Does not deploy: trigger_deploy afterwards to publish provisioned components. When the manifest declares auth.provisioning_url, Typeroll also connects the installation to its provider and reports `credential_provisioning` { status: "connected" | "failed", error? }; on failure, fix the cause and call connect_extension. Admin permission required.',
+      'Install an Extension release on this site, as the portal\'s install action does. Pass the Extension id and a published release (developer organizations may also install their own draft or review releases on their own sites). granted_scopes must be a subset of the manifest\'s requested permissions — grant only what the user approved. A permission the manifest marks optional is never granted on install: one that is passed is left out and named in warnings (optional_scopes_not_granted); approve it afterwards with set_extension_permissions. config must satisfy manifest.config_schema, and a key it does not declare is refused with 400 extension_config_unknown_key; secret values are encrypted and never returned. Does not deploy: trigger_deploy afterwards to publish provisioned components. When the manifest declares auth.provisioning_url, Typeroll also connects the installation to its provider and reports `credential_provisioning` { status: "connected" | "failed", error? }; on failure, fix the cause and call connect_extension. Admin permission required.',
     inputSchema: {
       extension_id: z.string().min(1),
       version: z.string().min(1).describe('Release of the Extension to install, for example 1.2.0 (see read_developer_extension or the catalog). Not the site version such as main.'),
@@ -131,7 +143,7 @@ export const extensionTools: ToolDef[] = [
   {
     name: 'connect_extension',
     description:
-      'Connect an installed Extension to its provider (manifest auth.provisioning_url): Typeroll issues a new installation credential and delivers it to the provider directly, so no secret passes through this conversation. install_extension already does this and reports it as `credential_provisioning`; call this to reconnect, e.g. when that failed or the granted scopes changed. Previous credentials stay valid for five minutes once the provider confirms. Returns { status: "connected", credential_prefix }. Owner-organization admin permission required.',
+      'Connect an installed Extension to its provider (manifest auth.provisioning_url): Typeroll issues a new installation credential and delivers it to the provider directly, so no secret passes through this conversation. install_extension already does this and reports it as `credential_provisioning`; call this to reconnect, e.g. when that failed, when read_extension_installation shows connection.status failed, not_connected or reconnect_needed, or after the granted scopes changed. Previous credentials stay valid for five minutes once the provider confirms. Returns { status: "connected", credential_prefix }; a refused delivery answers 502 with code credential_provisioning_failed and provisioning { code, http_status?, detail }. Owner-organization admin permission required.',
     inputSchema: { installation_id: z.string().min(1) },
     handler: withErrorBoundary(async (args, { client, siteId }) => {
       return ok(await client.post(siteId, `extensions/${encodeURIComponent(args.installation_id)}/connect`));
