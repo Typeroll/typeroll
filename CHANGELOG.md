@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.169
+
+- A site whose apps or forms were used recently can be transferred again. The short-lived request counters Core keeps under a site were not known to the transfer, so its inventory refused the site with `unknown_collection (rate_limits)` until they had run out. They now stay behind with the source and are removed with it.
+
 ## 0.3.168
 
 - Apps can keep large originals in the Organization's own storage. With the new scope `originals:write` an Extension installation stores a file of up to 5 GiB (video, audio, pictures, PDF) through `POST /api/v1/sites/{siteId}/app-originals`: Core opens a multipart upload in the Organization's connected R2 bucket and signs one address per part, so the file goes from the app to storage and never through Typeroll. `…/complete` joins the parts and checks the stored size against the declared one; `…/content` answers a short-lived signed address to read the file, with byte ranges; `GET` lists and `DELETE` removes. An original is not a media item: it is not in the media library, is never published and has no public address. An installation reaches only what it stored; a site administrator of the owning Organization lists, reads and deletes all of the site's originals with an API key. An Organization without storage of its own is refused with `organization_storage_required`, so nothing is stored in Typeroll's storage instead. An installation holds at most 500 originals and 500 GiB on a site, all apps of a site 1,000 and 1 TiB. An upload that is not completed within 24 hours is aborted. See [Large originals](https://typeroll.com/docs/extensions/originals/).
