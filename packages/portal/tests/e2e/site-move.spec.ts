@@ -36,8 +36,12 @@ test('an owner reads what moves on a page, proposes the move with the domain and
   await page.getByLabel('Receiving Organization').fill('no-such-organization-e2e');
   await expect(page.getByLabel(/Move moving\.example too/)).toBeChecked();
   await page.getByRole('button', { name: 'Show what moves' }).click();
-  await expect(page.getByRole('heading', { name: 'Resolve first' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Send to the receiver' })).toHaveCount(0);
+  // Whether an Organization the owner does not work in exists is not said before the move is sent.
+  await expect(page.getByRole('heading', { name: 'Resolve first' })).toHaveCount(0);
+  await page.getByLabel('I approve this as an owner.').check();
+  await page.getByRole('button', { name: 'Send to the receiver' }).click();
+  await expect(page.getByRole('alert')).toContainText('There is no Organization "no-such-organization-e2e"');
+  await expect(page).toHaveURL(new RegExp(`/app/sites/${site}/move$`));
 
   // A changed choice needs a new inventory: what is approved is what was shown.
   await page.getByLabel('Receiving Organization').fill(receiver);
