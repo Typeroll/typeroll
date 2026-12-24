@@ -73,6 +73,29 @@ describe('POST /v1/.../preview-link', () => {
     const body = await res.json() as { url: string; expires_at: string };
     expect(body.url).toMatch(new RegExp(`/preview/${SITE}/about\\?t=`));
     expect(new Date(body.expires_at).getTime()).toBeGreaterThan(Date.now());
+    // An API key is no person: its links end with the key, not with anybody's access.
+    const { verifyPreviewToken } = await import('../../lib/preview-signing');
+    expect(verifyPreviewToken(new URL(body.url).searchParams.get('t'))).not.toHaveProperty('by');
+  });
+
+  it('names the person in a link made through their own connection', async () => {
+    await setup();
+    await seedPage('about', {});
+    const { getStore } = await import('../../lib/datastore');
+    await getStore().setDoc(paths.org(ORG), { name: 'Org one' });
+    await getStore().setDoc(`${paths.members(ORG)}/person`, { role: 'editor', email: 'person@example.test' });
+    const { createPersonalConnection } = await import('../../lib/api-keys');
+    const { token } = await createPersonalConnection('person', 'Own connection');
+    const res = await callRoute(
+      import('../../pages/api/v1/sites/[siteId]/preview-link'),
+      'POST',
+      `http://localhost/api/v1/sites/${SITE}/preview-link`,
+      { siteId: SITE },
+      { headers: { ...bearer(token), 'Typeroll-Organization': ORG }, body: { page_id: 'about' } },
+    );
+    expect(res.status).toBe(200);
+    const { verifyPreviewToken } = await import('../../lib/preview-signing');
+    expect(verifyPreviewToken(new URL((await res.json() as { url: string }).url).searchParams.get('t'))).toMatchObject({ by: 'person' });
   });
 
   it('returns the bare frame address only when asked, so people only ever get url', async () => {

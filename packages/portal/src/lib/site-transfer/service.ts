@@ -37,7 +37,7 @@ import { getHostingGroup, listHostingGroups } from '../publishing/hosting-groups
 import { connectionSummary, getConnection, ConnectionError } from '../publishing/connections';
 import type { SiteMemberActor } from '../site-members';
 import {
-  SiteTransferError, assertMemberRole, effectiveStatus, isOpen, listTransferAudit, newTransferId, organizationExists, readTransfer,
+  SiteTransferError, assertMemberRole, effectiveStatus, isOpen, listTransferAudit, liveRole, newTransferId, organizationExists, readTransfer,
   recordTransferAudit, sideOf, transferView, type StoredTransfer,
 } from './core';
 import { buildTransferInventory } from './inventory';
@@ -72,15 +72,34 @@ function moveDomainOf(value: unknown): boolean {
   throw new SiteTransferError('move_domain must be true (the live domain moves to the receiver with the site) or false.', 400, 'invalid_move_domain');
 }
 
-/** The site's inventory for a proposed transfer, with exactly what to send to propose it. */
-export async function readSiteTransferInventory(input: { orgId: string; site: Site & { id: string }; query: { target_organization_id?: unknown; submissions?: unknown; move_domain?: unknown }; confirmPath: string }): Promise<SiteTransferInventory & { confirm?: unknown }> {
+/**
+ * The site's inventory for a proposed transfer, with exactly what to send to propose it.
+ *
+ * A transfer may be proposed to an Organization the proposer is not in, by its id, so this answer must not tell
+ * such a person whether an id names an Organization, nor what it is called: reading it writes nothing, is not
+ * recorded and reaches nobody. Unless `viewer` works in the target (or is the platform operator), the inventory
+ * is the one an existing target would get, with the id in place of the name and `target_organization_verified:
+ * false`, whether the id exists or not. The digest does not depend on the target's name or existence, so the
+ * proposal it confirms is checked for real by createSiteTransfer, which answers `target_not_found` then; a
+ * proposal that goes through is recorded for both Organizations and tells the target's owners.
+ */
+export async function readSiteTransferInventory(input: {
+  orgId: string; site: Site & { id: string }; query: { target_organization_id?: unknown; submissions?: unknown; move_domain?: unknown }; confirmPath: string;
+  /** Who reads it: a person (their membership of the target decides what is shown) or the platform operator. Absent: nobody the target is shown to. */
+  viewer?: { userId: string } | 'operator';
+}): Promise<SiteTransferInventory & { confirm?: unknown; target_organization_verified: boolean }> {
   const targetOrgId = targetOrgOf(input.query.target_organization_id);
   const submissions = submissionsOf(input.query.submissions ?? 'follow');
-  const target = await organizationExists(targetOrgId);
+  const found = await organizationExists(targetOrgId);
+  const verified = input.viewer === 'operator' || targetOrgId === input.orgId
+    || (found !== null && !!input.viewer && await liveRole(targetOrgId, input.viewer.userId) !== null);
+  const target = verified ? found : { id: targetOrgId, name: targetOrgId };
   const moveDomain = moveDomainOf(input.query.move_domain);
   const { inventory } = await buildTransferInventory({ orgId: input.orgId, site: input.site, target, targetOrgId, submissions, moveDomain });
   return {
     ...inventory,
+    target_organization_verified: verified,
+    ...(verified || inventory.blockers.length ? {} : { message: `${inventory.message} The receiving Organization is checked when the transfer is proposed: this answer is the same whether or not "${targetOrgId}" names one, and its name is shown only to its members.` }),
     ...(inventory.blockers.length ? {} : { confirm: { method: 'POST', path: input.confirmPath, body: { target_organization_id: targetOrgId, submissions, ...(moveDomain ? { move_domain: true } : {}), confirm_digest: inventory.digest } } }),
   };
 }

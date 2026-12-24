@@ -74,6 +74,8 @@ export const POST: APIRoute = async ({ request, params }) => {
     renderVersion: body.render_version,
     contentRevision: derivation.content_revision,
     previewEpoch: ctx.site.preview_epoch,
+    // A personal connection mints for its person; keys and installations carry none.
+    mintedBy: ctx.personalUserId,
   });
 
   // Astro's Node adapter on Cloud Run drops X-Forwarded-Host and reports

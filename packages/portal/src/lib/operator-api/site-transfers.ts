@@ -155,10 +155,11 @@ export class OperatorSiteTransfers {
     return this.run(() => outcome(async () => {
       const site = await getStore().getDoc<Site>(paths.site(ref.orgId, ref.siteId));
       if (!site) throw new OperatorApiError('not_found', 'site not found');
-      const { confirm: _confirm, ...inventory } = await readSiteTransferInventory({
-        orgId: ref.orgId, site, query: { target_organization_id: ref.targetOrgId, submissions: ref.submissions ?? 'follow' }, confirmPath: '',
+      const { confirm: _confirm, target_organization_verified: _verified, ...inventory } = await readSiteTransferInventory({
+        orgId: ref.orgId, site, query: { target_organization_id: ref.targetOrgId, submissions: ref.submissions ?? 'follow' }, confirmPath: '', viewer: 'operator',
       });
       void _confirm;
+      void _verified;
       return inventory;
     }));
   }

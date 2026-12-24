@@ -159,14 +159,57 @@ describe('fails closed before anything moves', () => {
   it('refuses a target that does not exist and the own Organization', async () => {
     await seed();
     const t = await tokens();
+    // The inventory does not say whether the id names an Organization; proposing it does.
     const missing = await siteRoute('GET', t.owner, { query: { target_organization_id: 'nobody' } });
-    expect(missing.json.blockers.map((b: { code: string }) => b.code)).toContain('target_not_found');
-    expect(missing.json.confirm).toBeUndefined();
+    expect(missing.json.blockers).toEqual([]);
     const self = await siteRoute('GET', t.owner, { query: { target_organization_id: SOURCE } });
     expect(self.json.blockers.map((b: { code: string }) => b.code)).toContain('same_organization');
-    const forced = await siteRoute('POST', t.owner, { body: { target_organization_id: 'nobody', submissions: 'follow', confirm_digest: missing.json.digest } });
+    expect(self.json).toMatchObject({ target_organization_verified: true, target_organization_name: 'Source agency' });
+    const forced = await siteRoute('POST', t.owner, { body: missing.json.confirm.body });
     expect(forced.status).toBe(409);
     expect(forced.json.code).toBe('site_transfer_blocked');
+    expect((forced.json.details?.blockers ?? forced.json.blockers).map((b: { code: string }) => b.code)).toEqual(['target_not_found']);
+    expect(await (await store()).listDocs('site_transfers')).toEqual([]);
+  });
+
+  it('answers the same for an Organization the owner is not in and for an id that names none', async () => {
+    await seed();
+    const t = await tokens();
+    const foreign = await siteRoute('GET', t.owner, { query: { target_organization_id: TARGET } });
+    const unknown = await siteRoute('GET', t.owner, { query: { target_organization_id: 'nobody' } });
+    for (const [answer, id] of [[foreign, TARGET], [unknown, 'nobody']] as const) {
+      expect(answer.status).toBe(200);
+      expect(answer.json).toMatchObject({ status: 'ready', target_organization_id: id, target_organization_name: id, target_organization_verified: false, blockers: [] });
+      expect(answer.json.message).toContain('checked when the transfer is proposed');
+      expect(JSON.stringify(answer.json)).not.toContain('Customer AB');
+    }
+    // Apart from the id asked about, the two answers are the same.
+    const neutral = (answer: Reply, id: string) => JSON.stringify({ ...answer.json, digest: null, confirm: null }).replaceAll(id, 'ID');
+    expect(neutral(unknown, 'nobody')).toBe(neutral(foreign, TARGET));
+    // The digest confirms the real proposal all the same.
+    const proposed = await siteRoute('POST', t.owner, { body: foreign.json.confirm.body });
+    expect(proposed.status).toBe(201);
+  });
+
+  it('shows the receiving Organization to a person who works in it', async () => {
+    await seed();
+    const s = await store();
+    await s.setDoc(`${paths.members(TARGET)}/owner`, { role: 'editor', email: 'owner@source.test' });
+    const t = await tokens();
+    const inventory = await siteRoute('GET', t.owner, { query: { target_organization_id: TARGET } });
+    expect(inventory.json).toMatchObject({ status: 'ready', target_organization_name: 'Customer AB', target_organization_verified: true });
+    expect(inventory.json.message).not.toContain('checked when the transfer is proposed');
+    // The same digest as a person outside it gets: the proposal is one and the same.
+    await s.deleteDoc(`${paths.members(TARGET)}/owner`);
+    const outside = await siteRoute('GET', t.owner, { query: { target_organization_id: TARGET } });
+    expect(outside.json.target_organization_name).toBe(TARGET);
+    expect(outside.json.digest).toBe(inventory.json.digest);
+    // The platform operator, who reads every Organization, is told as before.
+    const { readSiteTransferInventory } = await import('../../lib/site-transfer/service');
+    const site = { ...(await s.getDoc<Site>(paths.site(SOURCE, SITE)))!, id: SITE };
+    const operator = (id: string) => readSiteTransferInventory({ orgId: SOURCE, site, query: { target_organization_id: id }, confirmPath: '', viewer: 'operator' });
+    expect(await operator(TARGET)).toMatchObject({ target_organization_name: 'Customer AB', target_organization_verified: true });
+    expect((await operator('nobody')).blockers.map(blocker => blocker.code)).toEqual(['target_not_found']);
   });
 
   it('requires the digest of the current inventory to propose, and of the proposal to accept', async () => {

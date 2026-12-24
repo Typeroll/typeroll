@@ -76,6 +76,9 @@ describe('isolated preview boundary', () => {
     const view = new URL(redirectToIsolatedPreview(new Request('https://app.example.com/api/preview'), scope, { slug: 'home' })!.headers.get('Location')!);
     expect(view.origin).toBe(isolatedPreviewOrigin(scope, 'view'));
     expect(verifyPreviewToken(view.searchParams.get('t'))?.canvas).toBeUndefined();
+    expect(verifyPreviewToken(view.searchParams.get('t'))).not.toHaveProperty('by');
+    const own = new URL(redirectToIsolatedPreview(new Request('https://app.example.com/api/preview'), scope, { slug: 'home', mintedBy: 'person' })!.headers.get('Location')!);
+    expect(verifyPreviewToken(own.searchParams.get('t'))).toMatchObject({ by: 'person' });
     expect(url.searchParams.has('admin')).toBe(false);
     expect(verifyPreviewToken(url.searchParams.get('t'))).toMatchObject({ ...scope, wc: true, canvas: {} });
     expect(response.headers.get('Set-Cookie')).toBeNull();
