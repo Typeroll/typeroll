@@ -450,6 +450,35 @@ and `content-sources.mdx`. Implementation notes:
 - There is no scheduled fetch. Adding one needs its own decision: it must stay
   off by default and only fetch proposals.
 
+## Large originals in the Organization's storage (Core 0.3.168)
+
+With the scope `originals:write` an installation keeps files of up to 5 GiB in
+the Organization's own connected R2 storage, never in storage the platform
+owns. Public contract:
+`packages/docs-site/src/content/docs/extensions/originals.mdx`. Implementation
+notes:
+
+- `lib/app-originals/service.ts` holds the rules; the routes under
+  `pages/api/v1/sites/[siteId]/app-originals/` only parse and answer. One scope
+  covers reading and writing: an installation reaches only its own records.
+  Without an installation only an administrator's key of the owning
+  Organization lists, reads and deletes; nobody but an installation stores.
+- Records are `app_originals` below the site; the objects live under the site's
+  private media prefix, `app-originals/{installation}/…`, so the sweep of a
+  site deletion removes them. Answers never carry the bucket, the key or the
+  upload id.
+- Uploads are multipart, in parts of a fixed size, sent straight to storage
+  with addresses signed for exactly one part and its length. Core checks the
+  size of the finished object and records a declared SHA-256 without verifying
+  it. An unfinished upload ends after 24 hours and is aborted the next time the
+  site's originals are listed or one is started.
+- A site that holds originals is not transferred (`app_originals_present`), and
+  none is stored while a transfer is pending or running: the transfer's copy
+  and verification are not built for files of this size. Changing that needs
+  its own decision.
+- There are no MCP tools and no portal view. Uninstalling an app keeps its
+  originals.
+
 ## Admin SSO
 
 Typeroll posts a 60-second launch code, issuer, installation id and page id to

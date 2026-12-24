@@ -2,7 +2,9 @@
  * The S3 subset Typeroll uses against R2 (and S3-compatible storage), on
  * fetch and `aws4fetch` instead of the AWS SDK: put, get, copy and delete one
  * object, list a prefix (ListObjectsV2), delete up to 1000 objects in one
- * request (DeleteObjects), and presigned GET/PUT URLs. The SDK pulled in hundreds of files
+ * request (DeleteObjects), multipart uploads whose parts the uploader sends
+ * to storage itself (create, complete, abort, and a presigned PUT per part),
+ * and presigned GET/PUT URLs. The SDK pulled in hundreds of files
  * whose Node and browser variants Workers could not mix, and its XML parser
  * needed a browser global Workers lacks; this has no such variants.
  *
@@ -77,6 +79,25 @@ export interface ListObjectsV2Input {
   MaxKeys?: number;
 }
 
+export interface CreateMultipartUploadInput extends ObjectInput {
+  ContentType?: string;
+  CacheControl?: string;
+  ContentDisposition?: string;
+  Metadata?: Record<string, string>;
+}
+interface MultipartInput extends ObjectInput { UploadId: string }
+export interface UploadPartInput extends MultipartInput {
+  /** 1 to 10000. */
+  PartNumber: number;
+  /** Bound to a presigned URL when `content-length` is among its signable headers. */
+  ContentLength?: number;
+}
+export interface CompleteMultipartUploadInput extends MultipartInput {
+  /** Every part of the object in ascending order, each with the ETag storage answered its upload with. */
+  MultipartUpload: { Parts: Array<{ PartNumber: number; ETag: string }> };
+}
+export type AbortMultipartUploadInput = MultipartInput;
+
 /** S3 and R2 refuse a DeleteObjects request with more keys than this. */
 export const DELETE_OBJECTS_MAX_KEYS = 1000;
 
@@ -87,8 +108,15 @@ export class CopyObjectCommand { readonly kind = 'copy'; constructor(readonly in
 export class DeleteObjectCommand { readonly kind = 'delete'; constructor(readonly input: DeleteObjectInput) {} }
 export class DeleteObjectsCommand { readonly kind = 'delete_objects'; constructor(readonly input: DeleteObjectsInput) {} }
 export class ListObjectsV2Command { readonly kind = 'list'; constructor(readonly input: ListObjectsV2Input) {} }
+export class CreateMultipartUploadCommand { readonly kind = 'create_multipart'; constructor(readonly input: CreateMultipartUploadInput) {} }
+/** Only presigned: the uploader sends the part to storage itself, so its bytes never pass through this process. */
+export class UploadPartCommand { readonly kind = 'upload_part'; constructor(readonly input: UploadPartInput) {} }
+export class CompleteMultipartUploadCommand { readonly kind = 'complete_multipart'; constructor(readonly input: CompleteMultipartUploadInput) {} }
+export class AbortMultipartUploadCommand { readonly kind = 'abort_multipart'; constructor(readonly input: AbortMultipartUploadInput) {} }
 type ObjectCommand = PutObjectCommand | GetObjectCommand | HeadObjectCommand | CopyObjectCommand | DeleteObjectCommand;
-type Command = ObjectCommand | DeleteObjectsCommand | ListObjectsV2Command;
+type MultipartCommand = CreateMultipartUploadCommand | CompleteMultipartUploadCommand | AbortMultipartUploadCommand;
+type Command = ObjectCommand | DeleteObjectsCommand | ListObjectsV2Command | MultipartCommand;
+type PresignedCommand = GetObjectCommand | PutObjectCommand | UploadPartCommand;
 
 /** A response body with the SDK's helpers; it is also async-iterable. */
 export type ObjectBody = ReadableStream<Uint8Array> & AsyncIterable<Uint8Array> & {
@@ -105,6 +133,8 @@ export interface DeleteObjectsOutput {
   /** Keys storage did not delete, each with its S3 error code. */
   Errors?: Array<{ Key: string; Code: string; Message: string }>;
 }
+export interface CreateMultipartUploadOutput { UploadId: string }
+export interface CompleteMultipartUploadOutput { ETag?: string }
 export interface ListObjectsV2Output {
   Contents?: Array<{ Key: string; Size?: number }>;
   IsTruncated?: boolean;
@@ -114,7 +144,8 @@ export interface ListObjectsV2Output {
 
 type Output<C> = C extends GetObjectCommand | HeadObjectCommand ? GetObjectOutput : C extends PutObjectCommand ? PutObjectOutput
   : C extends CopyObjectCommand ? CopyObjectOutput : C extends DeleteObjectsCommand ? DeleteObjectsOutput
-  : C extends ListObjectsV2Command ? ListObjectsV2Output : DeleteObjectOutput;
+  : C extends ListObjectsV2Command ? ListObjectsV2Output : C extends CreateMultipartUploadCommand ? CreateMultipartUploadOutput
+  : C extends CompleteMultipartUploadCommand ? CompleteMultipartUploadOutput : DeleteObjectOutput;
 
 /** An S3 error response: `name` is the S3 error code (`NoSuchKey`, `PreconditionFailed`, …). */
 export class S3ServiceError extends Error {
@@ -144,6 +175,17 @@ export const xmlSafeKey = (key: string) => !/[\u0000-\u0008\u000B-\u001F\uFFFE\u
 export function deleteObjectsBody(keys: string[], quiet: boolean): string {
   return `<?xml version="1.0" encoding="UTF-8"?><Delete xmlns="http://s3.amazonaws.com/doc/2006-03-01/">${quiet ? '<Quiet>true</Quiet>' : ''}${keys.map(key => `<Object><Key>${xmlEscape(key)}</Key></Object>`).join('')}</Delete>`;
 }
+
+/** The CompleteMultipartUpload request body. */
+export function completeMultipartBody(parts: Array<{ PartNumber: number; ETag: string }>): string {
+  return `<?xml version="1.0" encoding="UTF-8"?><CompleteMultipartUpload xmlns="http://s3.amazonaws.com/doc/2006-03-01/">${parts.map(part => `<Part><PartNumber>${part.PartNumber}</PartNumber><ETag>${xmlEscape(part.ETag)}</ETag></Part>`).join('')}</CompleteMultipartUpload>`;
+}
+
+/** A multipart upload has 1 to 10000 parts. */
+const partNumber = (value: number) => {
+  if (!Number.isInteger(value) || value < 1 || value > 10_000) throw new RangeError('A part number is 1 to 10000');
+  return String(value);
+};
 
 const escape = (value: string) => encodeURIComponent(value).replace(/[!'()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 const encodeKey = (key: string) => key.split('/').map(escape).join('/');
@@ -204,7 +246,34 @@ export class S3Client {
   }
 
   /** The unsigned request a command describes. */
-  request(command: Command): { method: string; url: URL; headers: Record<string, string>; body?: PutObjectInput['Body'] } {
+  request(command: Command | UploadPartCommand): { method: string; url: URL; headers: Record<string, string>; body?: PutObjectInput['Body'] } {
+    if (command instanceof UploadPartCommand) {
+      const url = this.url(command.input.Bucket, command.input.Key);
+      url.searchParams.set('partNumber', partNumber(command.input.PartNumber));
+      url.searchParams.set('uploadId', command.input.UploadId);
+      return { method: 'PUT', url, headers: command.input.ContentLength !== undefined ? { 'content-length': String(command.input.ContentLength) } : {} };
+    }
+    if (command instanceof CreateMultipartUploadCommand) {
+      const url = this.url(command.input.Bucket, command.input.Key);
+      url.search = '?uploads';
+      const headers: Record<string, string> = {};
+      for (const [name, value] of [['content-type', command.input.ContentType], ['cache-control', command.input.CacheControl], ['content-disposition', command.input.ContentDisposition]] as const) if (value !== undefined) headers[name] = value;
+      for (const [name, value] of Object.entries(command.input.Metadata ?? {})) headers[`x-amz-meta-${name.toLowerCase()}`] = value;
+      return { method: 'POST', url, headers };
+    }
+    if (command instanceof CompleteMultipartUploadCommand) {
+      const parts = command.input.MultipartUpload.Parts;
+      if (!parts.length || parts.length > 10_000) throw new RangeError('CompleteMultipartUpload takes 1 to 10000 parts');
+      for (const part of parts) partNumber(part.PartNumber);
+      const url = this.url(command.input.Bucket, command.input.Key);
+      url.searchParams.set('uploadId', command.input.UploadId);
+      return { method: 'POST', url, headers: { 'content-type': 'application/xml' }, body: completeMultipartBody(parts) };
+    }
+    if (command instanceof AbortMultipartUploadCommand) {
+      const url = this.url(command.input.Bucket, command.input.Key);
+      url.searchParams.set('uploadId', command.input.UploadId);
+      return { method: 'DELETE', url, headers: {} };
+    }
     if (command instanceof DeleteObjectsCommand) {
       const keys = command.input.Delete.Objects.map(object => object.Key);
       if (!keys.length || keys.length > DELETE_OBJECTS_MAX_KEYS) throw new RangeError(`DeleteObjects takes 1 to ${DELETE_OBJECTS_MAX_KEYS} keys`);
@@ -261,6 +330,9 @@ export class S3Client {
   send(command: DeleteObjectCommand, options?: SendOptions): Promise<DeleteObjectOutput>;
   send(command: DeleteObjectsCommand, options?: SendOptions): Promise<DeleteObjectsOutput>;
   send(command: ListObjectsV2Command, options?: SendOptions): Promise<ListObjectsV2Output>;
+  send(command: CreateMultipartUploadCommand, options?: SendOptions): Promise<CreateMultipartUploadOutput>;
+  send(command: CompleteMultipartUploadCommand, options?: SendOptions): Promise<CompleteMultipartUploadOutput>;
+  send(command: AbortMultipartUploadCommand, options?: SendOptions): Promise<DeleteObjectOutput>;
   // Callers and test doubles see the SDK's loose shape.
   send(command: Command, options?: SendOptions): Promise<any>;
   async send<C extends Command>(command: C, options: SendOptions = {}): Promise<Output<C>> {
@@ -269,7 +341,9 @@ export class S3Client {
     // body cannot be sent twice, and a conditional write could succeed and then report a conflict.
     const input = command.input as Partial<PutObjectInput & CopyObjectInput>;
     const conditional = input.IfNoneMatch !== undefined || input.IfMatch !== undefined || input.CopySourceIfMatch !== undefined;
-    const replayable = !conditional && !(typeof ReadableStream !== 'undefined' && input.Body instanceof ReadableStream);
+    // Creating a multipart upload twice would leave one nobody knows of; completing one twice finds it gone.
+    const once = command instanceof CreateMultipartUploadCommand || command instanceof CompleteMultipartUploadCommand;
+    const replayable = !conditional && !once && !(typeof ReadableStream !== 'undefined' && input.Body instanceof ReadableStream);
     const attempts = replayable ? Math.max(1, this.config.maxAttempts ?? 3) : 1;
     for (let attempt = 1; ; attempt++) {
       try {
@@ -329,6 +403,18 @@ export class S3Client {
       const count = tag(text, 'KeyCount');
       return { Contents, IsTruncated: tag(text, 'IsTruncated') === 'true', ...(token ? { NextContinuationToken: token } : {}), ...(count !== undefined ? { KeyCount: Number(count) } : {}) } as Output<C>;
     }
+    if (command instanceof CreateMultipartUploadCommand) {
+      const id = tag(await response.text(), 'UploadId');
+      if (!id) throw new S3ServiceError('InvalidMultipartUpload', 'Storage answered CreateMultipartUpload without an upload id.', 502);
+      return { UploadId: id } as Output<C>;
+    }
+    if (command instanceof CompleteMultipartUploadCommand) {
+      // Joining the parts can fail after the 200 status line; the error is then the body.
+      const text = await response.text();
+      if (/<Error>/.test(text)) throw new S3ServiceError(tag(text, 'Code') ?? 'InternalError', tag(text, 'Message') ?? '', 500);
+      const joined = tag(text, 'ETag');
+      return (joined ? { ETag: joined } : {}) as Output<C>;
+    }
     if (command instanceof CopyObjectCommand) {
       // A copy can fail after the 200 status line; the error is then the body.
       const text = await response.text();
@@ -364,18 +450,18 @@ export class S3Client {
   destroy(): void {}
 
   /**
-   * A presigned URL for a GET or PUT, the URL the AWS SDK presigner makes:
+   * A presigned URL for a GET, a PUT or the PUT of one part of a multipart upload, the URL the AWS SDK presigner makes:
    * only `host` is signed (a PUT's content type and cache control are not
    * bound to it), the payload is unsigned, and `x-id` names the operation.
    */
-  async presign(command: GetObjectCommand | PutObjectCommand, expiresIn: number, options: { signableHeaders?: Set<string>; datetime?: string } = {}): Promise<string> {
+  async presign(command: PresignedCommand, expiresIn: number, options: { signableHeaders?: Set<string>; datetime?: string } = {}): Promise<string> {
     const { method, url, headers } = this.request(command);
     const { datetime } = options;
     // Headers the caller binds to the URL (the uploader must send them exactly); host always.
     const signed = Object.fromEntries(Object.entries(headers).filter(([name]) => options.signableHeaders?.has(name)));
     url.searchParams.set('X-Amz-Content-Sha256', 'UNSIGNED-PAYLOAD');
     url.searchParams.set('X-Amz-Expires', String(Math.max(1, Math.min(604_800, Math.floor(expiresIn)))));
-    url.searchParams.set('x-id', command instanceof PutObjectCommand ? 'PutObject' : 'GetObject');
+    url.searchParams.set('x-id', command instanceof UploadPartCommand ? 'UploadPart' : command instanceof PutObjectCommand ? 'PutObject' : 'GetObject');
     const request = await this.aws.sign(url.toString(), { method, headers: signed, aws: { signQuery: true, allHeaders: true, ...(datetime ? { datetime } : {}) } });
     // The SDK's form of the same signed URL: parameters sorted, RFC 3986 escaping.
     const result = new URL(request.url);
@@ -384,6 +470,6 @@ export class S3Client {
   }
 }
 
-export function getSignedUrl(client: S3Client, command: GetObjectCommand | PutObjectCommand, options: { expiresIn: number; signableHeaders?: Set<string> }): Promise<string> {
+export function getSignedUrl(client: S3Client, command: PresignedCommand, options: { expiresIn: number; signableHeaders?: Set<string> }): Promise<string> {
   return client.presign(command, options.expiresIn, { signableHeaders: options.signableHeaders });
 }

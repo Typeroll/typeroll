@@ -164,7 +164,24 @@ describe('url_parity in chunks', () => {
   it('keeps the lease of a running chunk through renewals, however long its step takes', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     try {
-      const { queue, engine } = setup();
+      // The fixture store writes files, and how long a write takes depends on the machine's load. So each
+      // beat waits for the renewal's own write to finish: the store the engine uses reports each
+      // conditional write of a chunk (the renewal; a heartbeat writes no chunk) and when it is done.
+      const base = getStore();
+      let written: ((write: Promise<unknown>) => void) | null = null;
+      const store = new Proxy(base, {
+        get(target, key) {
+          const value = Reflect.get(target, key, target);
+          if (key !== 'compareAndUpdateDoc') return typeof value === 'function' ? value.bind(target) : value;
+          return (...args: Parameters<typeof base.compareAndUpdateDoc>) => {
+            const write = target.compareAndUpdateDoc(...args);
+            if ('chunk' in args[2]) written?.(write);
+            return write;
+          };
+        },
+      });
+      const queue = new FakeQueue();
+      const engine = new WorkflowEngine(store, { now: () => net.clock.t, queue });
       let started!: () => void, finish!: () => void;
       const begun = new Promise<void>((resolve) => { started = resolve; });
       const slow: WorkflowDef = { ...urlParityWorkflow, steps: [{ name: 'slow', label: 'Slow step', run: async () => { started(); await new Promise<void>((resolve) => { finish = resolve; }); return {}; } }] };
@@ -175,10 +192,12 @@ describe('url_parity in chunks', () => {
       await begun;
       const owner = (await read(id)).chunk!.lease_owner;
       for (let beat = 1; beat <= 6; beat++) {
+        const renewal = new Promise<Promise<unknown>>((resolve) => { written = resolve; });
         net.clock.t += WORKFLOW_CHUNK_LEASE_RENEW_MS;
         await vi.advanceTimersByTimeAsync(WORKFLOW_CHUNK_LEASE_RENEW_MS);
-        // The fixture store writes files: wait for the renewal itself, not a fixed number of ticks.
-        for (let i = 0; i < 500 && (await read(id)).chunk!.lease_until !== net.clock.t + WORKFLOW_CHUNK_LEASE_MS; i++) await new Promise((resolve) => setImmediate(resolve));
+        // The renewal was written, and it applied.
+        expect(await (await renewal)).not.toBeNull();
+        written = null;
         expect((await read(id)).chunk).toMatchObject({ lease_owner: owner, lease_until: net.clock.t + WORKFLOW_CHUNK_LEASE_MS });
       }
       // Two minutes in, past the first lease: a redelivery is still told to wait.

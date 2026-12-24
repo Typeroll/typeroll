@@ -171,3 +171,63 @@ it('reads cache object metadata with HEAD without downloading its body', async (
     expect(input instanceof Request ? input.method : fetch.mock.calls[0]![1]?.method).toBe('HEAD');
   } finally { fetch.mockRestore(); }
 });
+
+describe('multipart uploads', () => {
+  it('opens an upload with the object\'s headers and returns its id, once', async () => {
+    const { CreateMultipartUploadCommand } = await import('../../lib/net/s3');
+    const requests = storage(() => new Response('<InitiateMultipartUploadResult><Bucket>b</Bucket><Key>a/b c.mov</Key><UploadId>id&amp;1</UploadId></InitiateMultipartUploadResult>'));
+    const result = await client().send(new CreateMultipartUploadCommand({ Bucket: 'b', Key: 'a/b c.mov', ContentType: 'video/quicktime', CacheControl: 'private, no-store' }));
+    expect(result).toEqual({ UploadId: 'id&1' });
+    const [request] = requests;
+    expect(request!.method).toBe('POST');
+    expect(request!.url).toBe('https://b.acct.r2.cloudflarestorage.com/a/b%20c.mov?uploads');
+    expect(request!.headers.get('content-type')).toBe('video/quicktime');
+    expect(request!.headers.get('cache-control')).toBe('private, no-store');
+    expect(request!.headers.get('authorization')).toMatch(/^AWS4-HMAC-SHA256 /);
+    // An answer without an id is a failure, and a failed creation is not repeated: a second upload nobody knows of could stay open.
+    storage(() => new Response('<InitiateMultipartUploadResult/>'));
+    await expect(client().send(new CreateMultipartUploadCommand({ Bucket: 'b', Key: 'k' }))).rejects.toMatchObject({ name: 'InvalidMultipartUpload' });
+    const failing = storage(() => new Response('<Error><Code>InternalError</Code></Error>', { status: 500 }));
+    await expect(client().send(new CreateMultipartUploadCommand({ Bucket: 'b', Key: 'k' }))).rejects.toMatchObject({ name: 'InternalError' });
+    expect(failing).toHaveLength(1);
+  });
+
+  it('presigns one part: its number, its upload and its length are bound to the address', async () => {
+    const { UploadPartCommand } = await import('../../lib/net/s3');
+    const sign = (length?: number) => client(true).presign(new UploadPartCommand({ Bucket: 'b', Key: 'a/b.mov', UploadId: 'up/1', PartNumber: 3, ...(length === undefined ? {} : { ContentLength: length }) }), 900,
+      { datetime: '20261108T100000Z', signableHeaders: new Set(['content-length']) });
+    const url = new URL(await sign(64));
+    expect(`${url.origin}${url.pathname}`).toBe('https://acct.r2.cloudflarestorage.com/b/a/b.mov');
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({ partNumber: '3', uploadId: 'up/1', 'x-id': 'UploadPart', 'X-Amz-Expires': '900', 'X-Amz-SignedHeaders': 'content-length;host', 'X-Amz-Content-Sha256': 'UNSIGNED-PAYLOAD' });
+    // Another length is another signature, so the address takes no other part.
+    expect(new URL(await sign(65)).searchParams.get('X-Amz-Signature')).not.toBe(url.searchParams.get('X-Amz-Signature'));
+    expect(new URL(await sign()).searchParams.get('X-Amz-SignedHeaders')).toBe('host');
+    for (const PartNumber of [0, 10_001, 1.5]) await expect(client().presign(new UploadPartCommand({ Bucket: 'b', Key: 'k', UploadId: 'u', PartNumber }), 60)).rejects.toThrow(RangeError);
+  });
+
+  it('joins the parts in one request and reads a failure that arrives with status 200', async () => {
+    const { CompleteMultipartUploadCommand } = await import('../../lib/net/s3');
+    const requests = storage(() => new Response('<CompleteMultipartUploadResult><Key>k</Key><ETag>&quot;abc-2&quot;</ETag></CompleteMultipartUploadResult>'));
+    const complete = () => client().send(new CompleteMultipartUploadCommand({ Bucket: 'b', Key: 'k', UploadId: 'u1', MultipartUpload: { Parts: [{ PartNumber: 1, ETag: '"a"' }, { PartNumber: 2, ETag: '"b<"' }] } }));
+    expect(await complete()).toEqual({ ETag: '"abc-2"' });
+    expect(requests[0]!.method).toBe('POST');
+    expect(requests[0]!.url).toBe('https://b.acct.r2.cloudflarestorage.com/k?uploadId=u1');
+    expect(await requests[0]!.text()).toBe('<?xml version="1.0" encoding="UTF-8"?><CompleteMultipartUpload xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Part><PartNumber>1</PartNumber><ETag>&quot;a&quot;</ETag></Part><Part><PartNumber>2</PartNumber><ETag>&quot;b&lt;&quot;</ETag></Part></CompleteMultipartUpload>');
+    const late = storage(() => new Response('<Error><Code>InternalError</Code><Message>try again</Message></Error>'));
+    await expect(complete()).rejects.toMatchObject({ name: 'InternalError' });
+    expect(late).toHaveLength(1);
+    storage(() => new Response('<Error><Code>InvalidPart</Code></Error>', { status: 400 }));
+    await expect(complete()).rejects.toMatchObject({ name: 'InvalidPart', $metadata: { httpStatusCode: 400 } });
+    await expect(client().send(new CompleteMultipartUploadCommand({ Bucket: 'b', Key: 'k', UploadId: 'u', MultipartUpload: { Parts: [] } }))).rejects.toThrow(RangeError);
+  });
+
+  it('aborts an upload', async () => {
+    const { AbortMultipartUploadCommand } = await import('../../lib/net/s3');
+    const requests = storage(() => new Response(null, { status: 204 }));
+    expect(await client().send(new AbortMultipartUploadCommand({ Bucket: 'b', Key: 'k', UploadId: 'u 1' }))).toEqual({});
+    expect(requests[0]!.method).toBe('DELETE');
+    expect(requests[0]!.url).toBe('https://b.acct.r2.cloudflarestorage.com/k?uploadId=u+1');
+    storage(() => new Response('<Error><Code>NoSuchUpload</Code></Error>', { status: 404 }));
+    await expect(client().send(new AbortMultipartUploadCommand({ Bucket: 'b', Key: 'k', UploadId: 'gone' }))).rejects.toMatchObject({ name: 'NoSuchUpload' });
+  });
+});

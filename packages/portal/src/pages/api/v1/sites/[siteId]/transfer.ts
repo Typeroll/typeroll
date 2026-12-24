@@ -28,7 +28,7 @@ export const GET: APIRoute = async ({ request, params, url }) => {
   const outcome = await transferOutcome(() => readSiteTransferInventory({
     orgId: ctx.orgId, site: ctx.site,
     query: { target_organization_id: url.searchParams.get('target_organization_id'), submissions: url.searchParams.get('submissions') ?? undefined, move_domain: url.searchParams.get('move_domain') ?? undefined },
-    confirmPath: `/api/v1/sites/${ctx.siteId}/transfer`,
+    confirmPath: `/api/v1/sites/${ctx.siteId}/transfer`, ...(ctx.personalUserId ? { viewer: { userId: ctx.personalUserId } } : {}),
   }));
   const response = apiResponse(ctx, outcome.body, outcome.status);
   response.headers.set('Cache-Control', 'no-store');

@@ -56,6 +56,11 @@ export interface PreviewTicket {
   /** The site's preview_epoch when the link was minted ('' when unset).
    *  Absent on links minted before epochs existed. */
   ep?: string;
+  /** The person who minted the link (their user id). Absent on links minted by
+   *  API keys and Extension installations, and on links minted before this
+   *  field existed. With an external access provider the link works only
+   *  while this person still reaches the site (minterReachesSite). */
+  by?: string;
 }
 
 function getSecret(): string {
@@ -87,6 +92,8 @@ export function signPreviewTicket(args: {
   /** The site's current preview_epoch. Omitted means none is set; a link
    *  minted so on a site that has one is refused. */
   previewEpoch?: string;
+  /** The signed-in person minting the link; omitted for API keys and installations. */
+  mintedBy?: string;
 }): { token: string; expiresAt: string } {
   const ttl = Math.max(60, Math.min(MAX_TTL_SECONDS, args.ttlSeconds ?? DEFAULT_TTL_SECONDS));
   const ticket: PreviewTicket = {
@@ -101,6 +108,7 @@ export function signPreviewTicket(args: {
     ...(args.renderVersion !== undefined ? { rv: args.renderVersion } : {}),
     ...(args.contentRevision ? { cr: args.contentRevision } : {}),
     ep: args.previewEpoch ?? '',
+    ...(args.mintedBy ? { by: args.mintedBy } : {}),
   };
   const payload = Buffer.from(JSON.stringify(ticket), 'utf8').toString('base64url');
   const sig = crypto.createHmac('sha256', getSecret()).update(payload).digest('base64url');
@@ -147,8 +155,36 @@ export function verifyPreviewToken(token: string | undefined | null): PreviewTic
  * link or access cannot reach URLs already issued. */
 export const PREVIEW_MEDIA_GRACE_SECONDS = 60;
 
-/** Revocation is checked on every page/media request; signed URLs already
- * issued live for at most PREVIEW_MEDIA_GRACE_SECONDS. */
+/**
+ * With an external access provider, whether the person who minted the link
+ * still reaches its site. Core's own removal paths replace the site's
+ * preview_epoch; a provider removes or lowers access on its side, where Core
+ * sees nothing to react to, so the minter is asked about on every use. The
+ * answer is the person's kept access answer (access-provider/external.ts,
+ * ACCESS_CACHE_MS), so a link outlives its minter's access by at most that
+ * long. Any access to the site keeps the link: a person with read access
+ * previews the same content in the portal. A provider that cannot answer
+ * throws AccessProviderFailure, as for a session: the request is refused and
+ * the link works again once the provider answers. Links without a minter
+ * (API keys, installations, links minted by an earlier release) and every
+ * link under built-in access are not asked about.
+ */
+async function minterReachesSite(ticket: PreviewTicket): Promise<boolean> {
+  if (typeof ticket.by !== 'string' || !ticket.by) return true;
+  const { externalAccessActive, AccessProviderFailure } = await import('./access-provider');
+  if (!externalAccessActive()) return true;
+  const { resolvePersonalSite } = await import('./personal-site-access');
+  try {
+    return await resolvePersonalSite(ticket.by, ticket.org_id, ticket.site_id) !== null;
+  } catch (error) {
+    // The provider no longer answers for this person until they sign in again: nobody to hold the link for.
+    if (error instanceof AccessProviderFailure && error.code === 'access_sign_in_required') return false;
+    throw error;
+  }
+}
+
+/** Revocation and the minter's access are checked on every page/media request;
+ * signed URLs already issued live for at most PREVIEW_MEDIA_GRACE_SECONDS. */
 export async function verifyActivePreviewToken(token: string | undefined | null): Promise<PreviewTicket | null> {
   const ticket = verifyPreviewToken(token);
   if (!ticket || !(await readOrganizationAccess(ticket.org_id)).can_write) return null;
@@ -161,6 +197,7 @@ export async function verifyActivePreviewToken(token: string | undefined | null)
   if (revoked) return null;
   // Links minted before epochs existed (no `ep`) expire within 24 hours.
   if (typeof ticket.ep === 'string' && (!site || (site.preview_epoch ?? '') !== ticket.ep)) return null;
+  if (!await minterReachesSite(ticket)) return null;
   return ticket;
 }
 

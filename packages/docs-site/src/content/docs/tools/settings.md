@@ -862,7 +862,7 @@ is revoked.
   backup taken before the move holds, that it is kept 30 days after the
   transfer ends, and who may download the submissions in it),
   `removed_from_source` (what is removed from this Organization and when), the site `members`
-  who keep access, `documents` per collection, `blockers` (`target_not_found`,
+  who keep access, `documents` per collection, `blockers` (
   `same_organization`, `transfer_pending`, `transfer_in_progress`,
   `site_archived`, `deletion_in_progress`, `domain_release_unfinished`,
   `source_media_storage_unavailable`, `domain_cutover_pending` (a publication
@@ -870,10 +870,16 @@ is revoked.
   `hosting_migration_in_progress` (the site is moving to another hosting
   account: complete, roll back or cancel that first), `unknown_collection`, `store_cannot_enumerate`), a `digest` and `confirm`, the exact proposal to
   send.
+  The receiving Organization is shown only to people who work in it. For
+  anyone else the answer carries `target_organization_verified: false` and the
+  id in place of the name, and is the same whether or not the id names an
+  Organization, so reading an inventory never tells whether an Organization
+  exists or what it is called.
 - `create_site_transfer` takes `target_organization_id`, `submissions`,
   `confirm_digest` and an optional `reason`. It answers 201 `pending`, and
   refuses a changed site (409 `site_transfer_digest_stale`) and a blocked one
-  (409 `site_transfer_blocked` with `details.blockers`). The receiving
+  (409 `site_transfer_blocked` with `details.blockers`; `target_not_found`
+  there means the id names no Organization). The receiving
   Organization's owners and administrators are emailed; the proposal expires
   after 14 days.
 - Both require an owner of the organization that owns the site, through the

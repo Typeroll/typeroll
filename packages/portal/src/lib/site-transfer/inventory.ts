@@ -27,6 +27,7 @@ import { recordObjects, sameLocation, type BucketLocation } from './media-source
 import { isTrustedAppDeveloper } from '../extensions/trusted-developers';
 import { siteTransferHookRequirement } from './hook-requirement';
 import { accessDecisions } from '../access-provider';
+import { appOriginalsHeld } from '../app-originals/service';
 
 export interface TransferInventoryFacts {
   /** Media and font records whose bytes are in the source Organization's own R2 bucket. */
@@ -107,6 +108,10 @@ export async function buildTransferInventory(input: {
   if (tree === null) blockers.push({ code: 'store_cannot_enumerate', message: 'This installation\'s datastore cannot list a site\'s documents, so it cannot move a site completely.' });
   const unknown = Object.keys(documents.collections).filter(name => collectionHandling(name, submissions) === 'unknown').sort();
   if (unknown.length) blockers.push({ code: 'unknown_collection', message: `The site holds documents this version of Typeroll does not know how to transfer (${unknown.join(', ')}). Nothing was changed; update Typeroll or contact support.`, details: { collections: unknown } });
+  // Files of gigabytes in the source Organization's own storage, which a transfer neither copies nor deletes:
+  // what happens to them is decided by a person, before the transfer.
+  const originals = documents.collections.app_originals ? (await appOriginalsHeld(orgId, site.id)).files : 0;
+  if (originals) blockers.push({ code: 'app_originals_present', message: `Apps on this site keep ${plural(originals, 'original')} in this Organization's own storage, and a transfer takes no originals. Download the ones to keep, delete them all (GET and DELETE /api/v1/sites/{siteId}/app-originals), then read the inventory again.`, details: { count: originals } });
   if (isArchivedSite(site)) blockers.push({ code: 'site_archived', message: 'The site is archived. Restore it before transferring it.' });
   if (site.lifecycle?.deletion) blockers.push({ code: 'deletion_in_progress', message: 'A deletion of this site has started; it cannot be transferred.' });
   if (siteTransferFrozen(site) && site.transfer?.id !== input.transferId) blockers.push({ code: 'transfer_in_progress', message: 'Another transfer of this site is executing.' });

@@ -217,6 +217,9 @@ const EXTENSION_ROUTE_RULES: ExtensionRouteRule[] = [
   { path: new RegExp(`^/forms/${ID}/(?:actions|intake)$`), scope: (w, m) => (m === 'POST' ? 'forms:execute' : w ? 'forms:write' : 'forms:read') },
   { path: new RegExp(`^/forms(?:/${ID})?$`), scope: (w) => (w ? 'forms:write' : 'forms:read') },
   // Purging media is a lifecycle action of the owning organization.
+  // Originals an app keeps in the Organization's own storage: every method under the one scope, and an
+  // installation reaches only its own (lib/app-originals).
+  { path: /^\/app-originals(?:\/.*)?$/, scope: () => 'originals:write' },
   { path: /^\/media\/purge$/, scope: () => null },
   { path: /^\/media(?:\/.*)?$/, scope: (w) => (w ? 'media:write' : 'media:read') },
   { path: new RegExp(`^/pages/${ID}/owner-fields$`), scope: () => 'content:owner' },

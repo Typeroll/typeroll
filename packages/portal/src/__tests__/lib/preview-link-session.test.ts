@@ -45,6 +45,10 @@ describe('session preview links', () => {
     await seed('editor');
     const res = await mint();
     expect(res.status).toBe(200);
-    expect((await res.json() as { url: string }).url).toMatch(new RegExp(`^/preview/${SITE}/about\\?t=`));
+    const { url } = await res.json() as { url: string };
+    expect(url).toMatch(new RegExp(`^/preview/${SITE}/about\\?t=`));
+    // The link names the person who made it, so an external access provider's removal can end it.
+    const { verifyPreviewToken } = await import('../../lib/preview-signing');
+    expect(verifyPreviewToken(new URL(url, 'https://portal.test').searchParams.get('t'))).toMatchObject({ by: 'dev-user' });
   });
 });

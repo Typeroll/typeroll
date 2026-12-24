@@ -99,6 +99,9 @@ export const SITE_COLLECTIONS: Readonly<Record<string, SiteCollectionHandling>> 
   media_public_paths: 'source',
   // Import and storage-copy leases keyed by the source's storage location.
   media_transfers: 'source',
+  // Originals apps keep in the source Organization's own storage (lib/app-originals). A transfer takes none:
+  // it is refused while the site holds any (`app_originals_present`), and none is added while one is open.
+  app_originals: 'source',
 };
 
 /** The handling of a document path relative to its site (`versions/main/pages/home` → `versions`). */

@@ -1076,6 +1076,11 @@ Organization and Site API keys keep every site capability, and so do
 Extension installations granted before it (their scopes decide what they
 reach) and preview links. Review and revoke them when you bind a provider.
 
+A preview link a person creates while the provider decides access works only
+while that person can still open the site; it stops within 30 seconds of the
+provider no longer giving them access. Links created with API keys or by apps
+end when the key is revoked or the link is.
+
 The Organization's collection (templates, sections, packages) belongs to the
 whole Organization: everyone who may use it sees every entry, whichever
 group's Site it was saved from. Lists of Sites, such as the sources a new Site

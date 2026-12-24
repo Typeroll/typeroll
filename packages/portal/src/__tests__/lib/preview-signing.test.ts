@@ -1,6 +1,6 @@
 // Unit tests for lib/preview-signing.
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, beforeEach, vi } from 'vitest';
 
 const SECRET = 'a-very-long-secret-string-at-least-32-chars-x';
 
@@ -197,5 +197,135 @@ describe('preview links end with the access that minted them', () => {
     const payload = Buffer.from(JSON.stringify({ org_id: 'owner', site_id: 'site', version_id: 'main', exp: Math.floor(Date.now() / 1000) + 600 })).toString('base64url');
     const legacy = `${payload}.${crypto.createHmac('sha256', SECRET).update(payload).digest('base64url')}`;
     expect(await preview.verifyActivePreviewToken(legacy)).not.toBeNull();
+  });
+});
+
+describe('preview links under an external access provider', () => {
+  const ALL = ['typeroll.site.read', 'typeroll.site.write'];
+  type Answer = { id: string; name: string; role: string | null; groups: Array<{ id: string; name: string; default: boolean; internal: boolean; capabilities: string[] }> };
+  let answers: Map<string, Answer[] | 'unreachable' | 'sign_in_required'>;
+  let asked: number;
+
+  async function setup() {
+    const { makeTmpFixtures, resetDatastore } = await import('../helpers/tmp-fixtures');
+    makeTmpFixtures(); await resetDatastore();
+    process.env.PREVIEW_HMAC_SECRET = SECRET;
+    const { getStore } = await import('../../lib/datastore');
+    const { paths } = await import('@typeroll/shared');
+    const store = getStore();
+    await store.setDoc(paths.org('agency'), { name: 'Agency' });
+    await store.setDoc(paths.site('agency', 'site'), { name: 'Site', preview_epoch: 'epoch' });
+    await store.setDoc(paths.site('agency', 'client-site'), { name: 'Client site', preview_epoch: 'epoch', access_group: 'client' });
+    answers = new Map();
+    asked = 0;
+    const { setAccessProviderRuntime } = await import('../../lib/access-provider');
+    const { _resetExternalAccessForTests } = await import('../../lib/access-provider/external');
+    _resetExternalAccessForTests();
+    setAccessProviderRuntime(() => ({
+      access: async ({ user_id }: { user_id: string }) => {
+        asked += 1;
+        const answer = answers.get(user_id) ?? [];
+        if (answer === 'unreachable') throw new Error('unreachable');
+        if (answer === 'sign_in_required') return { ok: false, error: { code: 'sign_in_required' } };
+        return { ok: true, value: { organizations: answer } };
+      },
+    }) as never);
+    const preview = await import('../../lib/preview-signing');
+    const mint = (mintedBy?: string, siteId = 'site') =>
+      preview.signPreviewTicket({ orgId: 'agency', siteId, versionId: 'main', previewEpoch: 'epoch', mintedBy }).token;
+    return { preview, mint };
+  }
+
+  const member = (capabilities = ALL): Answer[] =>
+    [{ id: 'agency', name: 'Agency', role: 'editor', groups: [{ id: 'team', name: 'Team', default: true, internal: true, capabilities }] }];
+  const client = (): Answer[] =>
+    [{ id: 'agency', name: 'Agency', role: null, groups: [{ id: 'client', name: 'Client', default: false, internal: false, capabilities: ALL }] }];
+
+  /** Past the life of a kept access answer. */
+  async function afterTheCachedAnswer() {
+    const { ACCESS_CACHE_MS } = await import('../../lib/access-provider/external');
+    vi.setSystemTime(Date.now() + ACCESS_CACHE_MS + 1_000);
+  }
+
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); });
+  afterEach(async () => {
+    vi.useRealTimers();
+    delete process.env.ACCESS_PROVIDER_MODE;
+    const { setAccessProviderRuntime } = await import('../../lib/access-provider');
+    const { _resetExternalAccessForTests } = await import('../../lib/access-provider/external');
+    setAccessProviderRuntime(null);
+    _resetExternalAccessForTests();
+  });
+
+  it('refuses a link once its minter has lost access, within the life of one kept access answer', async () => {
+    const { preview, mint } = await setup();
+    answers.set('person', member());
+    const link = mint('person');
+    expect(await preview.verifyActivePreviewToken(link)).toMatchObject({ by: 'person' });
+    // Removed at the provider: Core is told nothing, and the kept answer still holds.
+    answers.set('person', []);
+    expect(await preview.verifyActivePreviewToken(link)).not.toBeNull();
+    await afterTheCachedAnswer();
+    expect(await preview.verifyActivePreviewToken(link)).toBeNull();
+  });
+
+  it('asks the provider at most once per kept answer, however often a link is used', async () => {
+    const { preview, mint } = await setup();
+    answers.set('person', member());
+    const link = mint('person');
+    for (let use = 0; use < 5; use++) expect(await preview.verifyActivePreviewToken(link)).not.toBeNull();
+    expect(asked).toBe(1);
+  });
+
+  it('keeps a link while its minter still reaches the site with less, and ends it for a site they no longer reach', async () => {
+    const { preview, mint } = await setup();
+    answers.set('person', member());
+    answers.set('guest', client());
+    const lowered = mint('person');
+    const guestLink = mint('guest', 'client-site');
+    expect(await preview.verifyActivePreviewToken(guestLink)).not.toBeNull();
+    // An external member of one group reaches only that group's site.
+    expect(await preview.verifyActivePreviewToken(mint('guest'))).toBeNull();
+    answers.set('person', member(['typeroll.site.read']));
+    answers.set('guest', []);
+    await afterTheCachedAnswer();
+    expect(await preview.verifyActivePreviewToken(lowered)).not.toBeNull();
+    expect(await preview.verifyActivePreviewToken(guestLink)).toBeNull();
+  });
+
+  it('leaves links without a minter alone: API keys, installations and links of an earlier release', async () => {
+    const { preview, mint } = await setup();
+    expect(await preview.verifyActivePreviewToken(mint())).not.toBeNull();
+    expect(preview.verifyPreviewToken(mint())).not.toHaveProperty('by');
+    expect(asked).toBe(0);
+  });
+
+  it('refuses while the provider cannot answer, as for a session, and works again afterwards', async () => {
+    const { preview, mint } = await setup();
+    const { AccessProviderFailure } = await import('../../lib/access-provider');
+    answers.set('person', 'unreachable');
+    const link = mint('person');
+    await expect(preview.verifyActivePreviewToken(link)).rejects.toBeInstanceOf(AccessProviderFailure);
+    await expect(preview.verifyActivePreviewToken(link)).rejects.toMatchObject({ status: 503 });
+    answers.set('person', member());
+    expect(await preview.verifyActivePreviewToken(link)).not.toBeNull();
+  });
+
+  it('refuses a link whose minter the provider no longer answers for', async () => {
+    const { preview, mint } = await setup();
+    answers.set('person', 'sign_in_required');
+    expect(await preview.verifyActivePreviewToken(mint('person'))).toBeNull();
+  });
+
+  it('does not ask about the minter when Core decides access itself', async () => {
+    const { preview, mint } = await setup();
+    // A bound provider that only links accounts decides nothing.
+    process.env.ACCESS_PROVIDER_MODE = 'link';
+    expect(await preview.verifyActivePreviewToken(mint('nobody'))).not.toBeNull();
+    const { setAccessProviderRuntime } = await import('../../lib/access-provider');
+    setAccessProviderRuntime(null);
+    delete process.env.ACCESS_PROVIDER_MODE;
+    expect(await preview.verifyActivePreviewToken(mint('nobody'))).not.toBeNull();
+    expect(asked).toBe(0);
   });
 });

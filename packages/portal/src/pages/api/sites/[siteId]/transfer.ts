@@ -37,7 +37,7 @@ export const GET: APIRoute = async ({ cookies, params, locals, url }) => {
   const outcome = await transferOutcome(() => readSiteTransferInventory({
     orgId: owner_org_id, site,
     query: { target_organization_id: url.searchParams.get('target_organization_id'), submissions: url.searchParams.get('submissions') ?? undefined, move_domain: url.searchParams.get('move_domain') ?? undefined },
-    confirmPath: `/api/sites/${site.id}/transfer`,
+    confirmPath: `/api/sites/${site.id}/transfer`, viewer: { userId: guard.value.session.userId },
   }));
   return noStore(json(outcome.body, outcome.status));
 };

@@ -160,6 +160,7 @@ export default defineConfig({
             { label: 'Provider backend & admin SSO', slug: 'extensions/backend' },
             { label: 'Files that follow every save', slug: 'extensions/live-files' },
             { label: 'Records from an outside source', slug: 'extensions/content-sources' },
+            { label: 'Large originals', slug: 'extensions/originals' },
             { label: 'Manifest reference', slug: 'extensions/manifest' },
           ],
         },
