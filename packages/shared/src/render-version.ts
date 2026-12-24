@@ -479,7 +479,7 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
     ],
   },
   {
-    version: 44, core_version: '0.3.165', title: 'No image element without an image',
+    version: 44, core_version: '0.3.166', title: 'No image element without an image',
     changes: [
       'A hero, testimonial, team member, media card, feature row or author line without its picture has no <img> for it, and no empty box around it. Before, the page carried a hidden <img> without an address, which is invalid HTML.',
       'A feature row without a picture keeps its text across the whole row, as before.',

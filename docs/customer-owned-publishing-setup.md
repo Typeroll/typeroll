@@ -18,9 +18,10 @@ runtime owners.
 ## GitHub account and publisher installation
 
 Use a personal GitHub account or a customer-owned GitHub organization.
-The personal account holder or an organization owner installs the publisher's GitHub App once. The pilot
-requires **All repositories** so subsequent site creation does not need another
-customer approval. Organization policies must permit private repository creation
+The personal account holder or an organization owner installs the publisher's GitHub App once. **Only
+select repositories** is supported: Typeroll adds the repositories it creates
+to the selection itself, so site creation needs no further customer approval;
+**All repositories** also works. Organization policies must permit private repository creation
 by the App. Typeroll prepares `main` in its generated repositories even if the
 GitHub account uses another initial default branch.
 

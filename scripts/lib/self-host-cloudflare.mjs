@@ -97,7 +97,7 @@ const OBSERVABILITY = { enabled: false, logs: { enabled: false, invocation_logs:
  */
 export const JURISDICTIONS = ['eu', 'global'];
 /** The first Core whose Worker accepts STORE_JURISDICTION=global (lib/runtime/cloudflare-store.ts). */
-const GLOBAL_JURISDICTION_CORE = [0, 3, 165];
+const GLOBAL_JURISDICTION_CORE = [0, 3, 166];
 
 const ACCOUNT_ID = /^[a-f0-9]{32}$/;
 const VERSION = /^\d+\.\d+\.\d+$/;

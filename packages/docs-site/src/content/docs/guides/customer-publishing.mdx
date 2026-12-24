@@ -157,7 +157,11 @@ manage these connections.
    as `media` and `sites`. The complete addresses appear below the fields. Select
    **Configure domains** to connect the media hostname to R2 and queue media
    migration. HTTPS activation is checked automatically. Each site and version
-   gets its own website address when you publish.
+   gets its own website address when you publish. The media hostname must
+   have no DNS record yet: a name that already leads somewhere, such as a
+   self-hosted installation's own media hostname, is refused with
+   `media_domain_cutover_required`, so choose another label. This step needs
+   finished media storage (steps 3 and 4), not GitHub.
 
 The guided GitHub installation continuation is available in Core 0.1.78 and
 later, once your hosting operator deploys that release. Earlier versions require
@@ -277,7 +281,7 @@ under **Zone Resources** include the domains (or all zones of the account).
 | Zone → Zone: Read                                                           | List your domains and find the domain an address belongs to                               | Site addresses and domains whose DNS Typeroll manages       |
 | Zone → DNS: Edit                                                            | Create and switch the DNS records of site addresses, the media address and redirect hosts | Site addresses and domains whose DNS Typeroll manages       |
 | Zone → Cache Purge: Purge                                                   | Remove replaced and deleted pages from Cloudflare's cache after a publication             | Site addresses and domains whose DNS Typeroll manages       |
-| Zone → Single Redirect: Edit                                                | Redirect `www` and previous addresses to the website address                              | [Redirect hosts](../../publishing/domains/)                 |
+| Zone → Single Redirect: Edit                                                | Redirect `www` and previous addresses to the website address                              | Site addresses and domains whose DNS Typeroll manages       |
 | Zone → Config Rules: Edit                                                   | Send HTML compressed on a Site's own domain                                               | Optional                                                    |
 | Zone → Transform Rules: Edit                                                | A media address of its own for one Site                                                   | Optional                                                    |
 | Account → Workers CI: Edit                                                  | Shared builds on Cloudflare (Workers Builds); a user API token only                       | Only when builds run on Cloudflare, not with GitHub Actions |
@@ -493,7 +497,9 @@ Typeroll freezes the selected version, including inherited blocks, templates,
 content types, templates and runtime settings, and pushes generated source to GitHub.
 The selected shared build engine installs the pinned dependencies and runs Astro.
 The resulting static files go to the Site’s Hosting Group on Cloudflare Pages. While the build or domain propagation is pending, the interface shows
-progress. The link appears automatically after verification.
+progress. A Site's first publication, or one at a new address, shows
+**Activating your address…** for up to a few minutes while Cloudflare issues
+the certificate. The link appears automatically after verification.
 
 The repository is generated output. Edit through Typeroll's UI, API or MCP.
 Manual repository changes are unsupported and may be replaced by a publication.

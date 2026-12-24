@@ -160,7 +160,7 @@ test('a global installation copies its backup to a bucket without a jurisdiction
   const { wrangler, puts } = fakeWrangler(bucket, 'typeroll-backups', 'global');
   const descriptor = await backupStore({
     lib, client: storeTransferClient({ origin: ORIGIN, token: TOKEN, fetch: source.fetch }), origin: ORIGIN, dir: path.join(dir, 'backup'),
-    bucket: 'typeroll-backups', jurisdiction: 'global', run: 'backup-20261105T120000Z', coreVersion: '0.3.165', deps: { wrangler },
+    bucket: 'typeroll-backups', jurisdiction: 'global', run: 'backup-20261105T120000Z', coreVersion: '0.3.166', deps: { wrangler },
   });
   assert.deepEqual(descriptor.bucket, { name: 'typeroll-backups', jurisdiction: 'global', run: 'backup-20261105T120000Z' });
   assert.equal(puts.length, 2);

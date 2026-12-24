@@ -515,13 +515,13 @@ test('plan, apply and doctor say when the store transfer token is set on the por
 });
 
 test('an installation outside the EU binds its store and buckets without a jurisdiction', async t => {
-  const global = { ...rawConfig, core_version: '0.3.165', jurisdiction: 'global' };
+  const global = { ...rawConfig, core_version: '0.3.166', jurisdiction: 'global' };
   assert.equal(validateSelfHostConfig(rawConfig).jurisdiction, 'eu');
   assert.throws(() => validateSelfHostConfig({ ...rawConfig, jurisdiction: 'fedramp' }), /jurisdiction must be "eu" or "global"/);
-  assert.throws(() => validateSelfHostConfig({ ...rawConfig, jurisdiction: 'global' }), /requires Core 0\.3\.165 or later/);
+  assert.throws(() => validateSelfHostConfig({ ...rawConfig, jurisdiction: 'global' }), /requires Core 0\.3\.166 or later/);
   const config = validateSelfHostConfig(global);
 
-  const release = { core_version: '0.3.165', source_sha: SHA, workers: { portal: { main: 'entry.mjs', migrations: generated.migrations, migration_tag: 'v1', crons: ['*/5 * * * *'], bindings: { r2_buckets: ['MIGRATION'] }, secrets_required: [] } } };
+  const release = { core_version: '0.3.166', source_sha: SHA, workers: { portal: { main: 'entry.mjs', migrations: generated.migrations, migration_tag: 'v1', crons: ['*/5 * * * *'], bindings: { r2_buckets: ['MIGRATION'] }, secrets_required: [] } } };
   const { configs, origins } = deriveSelfHostConfigs({ config, generated, release, digest: `sha256:${'d'.repeat(64)}` });
   for (const derived of Object.values(configs)) assert.equal(derived.vars.STORE_JURISDICTION, 'global');
   assert.deepEqual(configs.portal.r2_buckets, [{ binding: 'MIGRATION', bucket_name: 'typeroll-backups' }]);
@@ -549,11 +549,11 @@ test('an installation outside the EU binds its store and buckets without a juris
 });
 
 test('refuses to move the store of an existing installation to another jurisdiction', async () => {
-  const release = { core_version: '0.3.165', source_sha: SHA, workers: { portal: { migration_tag: 'v1', migrations: [{ tag: 'v1' }], secrets_required: [] } } };
+  const release = { core_version: '0.3.166', source_sha: SHA, workers: { portal: { migration_tag: 'v1', migrations: [{ tag: 'v1' }], secrets_required: [] } } };
   const bundle = { release, digest: `sha256:${'d'.repeat(64)}` };
   const installed = store_jurisdiction => ({ 'typeroll-portal': { migration_tag: 'v1', secrets: Object.keys(SECRET_VALUES), store_jurisdiction }, 'typeroll-forms': { secrets: Object.keys(SECRET_VALUES) } });
   const problems = async (raw, scripts) => {
-    const config = validateSelfHostConfig({ ...rawConfig, core_version: '0.3.165', ...raw });
+    const config = validateSelfHostConfig({ ...rawConfig, core_version: '0.3.166', ...raw });
     return buildPlan({ config, bundle, account: await inspectAccount({ config, deps: fakeDeps({ scripts }) }), secrets: {}, origins: {} }).problems;
   };
   assert.match((await problems({ jurisdiction: 'global' }, installed('eu'))).join('\n'), /typeroll-portal keeps its store in jurisdiction eu, and the configuration says global/);

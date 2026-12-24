@@ -30,7 +30,7 @@ Not included:
 - **Media files themselves.** They stay in your media storage; the manifest
   lists their addresses so you can download them, and the
   [export build](#build-the-site-from-an-export) downloads the ones a visitor
-  cannot reach. From Core 0.3.165 an upload that never completed is left out
+  cannot reach. From Core 0.3.166 an upload that never completed is left out
   of the export; earlier exports list its address, which answers 404.
 - **Font files.** The export has the font settings. The export build copies
   Google Fonts families into the site; a font you uploaded to the site's Fonts
@@ -97,7 +97,7 @@ Node.js 22.23.4 or later; check with `node --version` first, because
 `npm ci` only prints an `EBADENGINE` warning on an older version and the build
 then stops.
 
-Unzip the export, then, from Core 0.3.165:
+Unzip the export, then, from Core 0.3.166:
 
 ```bash
 git clone https://github.com/typeroll/typeroll
@@ -138,7 +138,7 @@ publication prepares, and uploaded fonts fall back to local fonts. Without an
 API key, `--skip-media` builds the pages; pictures in the media library then
 do not load for visitors.
 
-Before Core 0.3.165 there is only the renderer's own build, which does not
+Before Core 0.3.166 there is only the renderer's own build, which does not
 download media or write the font stylesheet its pages link:
 
 ```bash
