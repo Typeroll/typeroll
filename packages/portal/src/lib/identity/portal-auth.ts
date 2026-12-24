@@ -27,7 +27,7 @@
 //   LEGACY_FIREBASE_SCRYPT       only while imported Firebase hashes remain
 
 import crypto from 'node:crypto';
-import { fallBack, logFailure, logSkipped } from '../runtime/error-log';
+import { currentRequestScope, fallBack, logFailure, logSkipped } from '../runtime/error-log';
 import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
 import { hashPassword, verifyPassword } from 'better-auth/crypto';
@@ -657,7 +657,6 @@ function externalOidc(oidc: OidcSignInConfig, discoveryTimeoutMs: number) {
   const init = plugin.init;
   type Context = Parameters<typeof init>[0];
   type Provider = Context['socialProviders'][number];
-  let pending: Promise<Provider | null> | undefined;
 
   const withinTimeout = async <T>(work: (signal: AbortSignal) => Promise<T>): Promise<T | null> => {
     const controller = new AbortController();
@@ -711,8 +710,9 @@ function externalOidc(oidc: OidcSignInConfig, discoveryTimeoutMs: number) {
   plugin.hooks.before.push({
     matcher: ctx => requested(ctx) && !ctx.context.socialProviders.some(provider => provider.id === oidc.providerId),
     handler: createAuthMiddleware(async ctx => {
-      pending ??= discover(ctx.context).finally(() => { pending = undefined; });
-      const provider = await pending;
+      // Each request looks the provider up itself: a lookup shared between requests would be lost
+      // with the request that began it.
+      const provider = await discover(ctx.context);
       if (provider && !ctx.context.socialProviders.some(candidate => candidate.id === oidc.providerId)) ctx.context.socialProviders.unshift(provider);
     }),
   });
@@ -900,7 +900,14 @@ export function createPortalAuth(config: PortalAuthConfig) {
 
 export type PortalAuth = ReturnType<typeof createPortalAuth>;
 
+// The instance every request shares, once its startup has settled. Startup can wait for the sign-in
+// provider's discovery document, and on Workers that wait belongs to the request that began it: when
+// that request ends first, the wait is dropped and never settles. So an instance is shared only after
+// it has started; until then each request uses its own.
 let cached: { key: string; auth: PortalAuth } | null = null;
+const starting = new WeakMap<object, { key: string; auth: PortalAuth }>();
+
+const onWorkers = () => (globalThis as { navigator?: { userAgent?: string } }).navigator?.userAgent === 'Cloudflare-Workers';
 
 /** The configured instance, or null when AUTH_SECRET is not set. */
 export function getPortalAuth(env: Record<string, string | undefined> = process.env): PortalAuth | null {
@@ -912,8 +919,20 @@ export function getPortalAuth(env: Record<string, string | undefined> = process.
   const oidc = oidcSignInConfig(env) ?? undefined;
   const password = passwordSignInConfig(env);
   const key = JSON.stringify([env.AUTH_SECRET, baseURL, github?.clientId, oidc, password]);
-  if (cached?.key !== key) cached = { key, auth: createPortalAuth({ secret: env.AUTH_SECRET!.trim(), baseURL, github, oidc, password }) };
-  return cached.auth;
+  if (cached?.key === key) return cached.auth;
+  const scope = currentRequestScope();
+  const own = scope ? starting.get(scope) : undefined;
+  if (own?.key === key) return own.auth;
+  const entry = { key, auth: createPortalAuth({ secret: env.AUTH_SECRET!.trim(), baseURL, github, oidc, password }) };
+  if (scope) starting.set(scope, entry);
+  if (scope || onWorkers()) {
+    // A startup that fails is not kept: the next request starts again.
+    void entry.auth.$context.then(() => { cached = entry; }, () => undefined);
+  } else {
+    // A script or a test on Node.js: nothing ends under the startup.
+    cached = entry;
+  }
+  return entry.auth;
 }
 
 /** Test-only: forget the cached instance. */

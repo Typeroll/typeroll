@@ -5,7 +5,7 @@
  * capability versions. A Core release may contain several independently
  * versioned surfaces, all reported together by the portal release manifest.
  */
-export const CORE_VERSION = '0.3.166';
+export const CORE_VERSION = '0.3.167';
 
 /** Current persistent-data schema written by this Core release. */
 export const DATA_SCHEMA_VERSION = 2;

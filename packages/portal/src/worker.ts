@@ -21,6 +21,7 @@ import { setLoopbackDispatch } from './lib/runtime/loopback';
 import { isPreviewHost, previewHostAllows } from './lib/preview-origin';
 import { logError, withMethodErrorLog } from './lib/runtime/error-log';
 import { withBackgroundTasks } from './lib/runtime/background-tasks';
+import { asInvocation } from './lib/runtime/request-owned';
 import { advanceGithubClaimsBackfill, GITHUB_BACKFILL_SCHEDULED_STEPS } from './lib/publishing/connections';
 import { registerSiteTransferHook, serviceSiteTransferHook, type SiteTransferHookService } from './lib/site-transfer/hooks';
 import { extensionIssuer } from './lib/extensions/auth';
@@ -121,9 +122,10 @@ export class DocumentStore extends DurableObject<PortalEnv> {
  * the SCHEDULER self binding; it has no route on the internet.
  */
 export class Scheduler extends WorkerEntrypoint<PortalEnv> {
-  deliver(delivery: ScheduledDelivery) { return deliverScheduledWork(delivery); }
+  // Each call is one invocation: work it starts twice is joined within it, never with another call's (lib/runtime/request-owned.ts).
+  deliver(delivery: ScheduledDelivery) { return asInvocation(() => deliverScheduledWork(delivery)); }
   async drainOutbox(object: string) {
-    try { return await drainObjectOutbox(object); }
+    try { return await asInvocation(() => drainObjectOutbox(object)); }
     catch (error) { logError('outbox_drain_failed', error, { object }); throw error; }
   }
   fetch(request: Request) { return withBackgroundTasks(task => this.ctx.waitUntil(task), () => handle(request, this.env as never, this.ctx as never)); }

@@ -18,6 +18,7 @@ import { CORE_BLOCK_TYPES, type Site } from '@typeroll/shared';
 import { paths } from '@typeroll/shared';
 import { createHash } from 'node:crypto';
 import { getStore } from '../datastore';
+import { RequestOwned } from '../runtime/request-owned';
 import { projectStaticPublication } from '../../../../../scripts/lib/static-publication.mjs';
 import { ConnectionError } from './connections';
 import { readPublicationVersion } from './publication-version';
@@ -96,10 +97,12 @@ export function derivationApps(providers: DerivationProvider[], runtime: { insta
 // for identical content, configuration and releases.
 const CACHE_LIMIT = 16;
 const CACHE_TTL_MS = 15 * 60 * 1000;
-const cache = new Map<string, { at: number; value: Promise<PreviewDerivation> }>();
+const cache = new Map<string, { at: number; value: PreviewDerivation }>();
+/** Derivations still running, each joined only by the request that started it (../runtime/request-owned.ts). */
+const deriving = new RequestOwned<string, Promise<PreviewDerivation>>();
 
 /** For tests. */
-export function clearPreviewDerivationCache() { cache.clear(); }
+export function clearPreviewDerivationCache() { cache.clear(); deriving.clear(); }
 
 /**
  * Derive this version's data as its next publication would.
@@ -182,8 +185,12 @@ export async function previewDerivation(
     records: providers.map(provider => provider.records ? stableDigest(provider.records) : null) });
 
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return { ...(await hit.value), reused: true };
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return { ...hit.value, reused: true };
+  const joined = deriving.get(key);
+  if (joined) return { ...(await joined), reused: true };
 
+  const at = Date.now();
+  let remove = (): void => undefined;
   const value = (async (): Promise<PreviewDerivation> => {
     try {
       const outcome = await runBuildDerivations(
@@ -197,11 +204,16 @@ export async function previewDerivation(
       if (!(error instanceof DerivationError)) throw error;
       return failed(error, contentRevision, configDigest, apps);
     }
-  })();
-  // Failures are not reused: the next preview retries the provider.
-  cache.set(key, { at: Date.now(), value });
-  value.then(result => { if (result.status === 'failed') cache.delete(key); }, () => cache.delete(key));
-  while (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+  })().then(result => {
+    // Kept for other requests once derived. Failures are not reused: the next preview retries the provider.
+    if (result.status !== 'failed') {
+      cache.delete(key);
+      cache.set(key, { at, value: result });
+      while (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+    }
+    return result;
+  }).finally(() => remove());
+  remove = deriving.set(key, value);
   return value;
 }
 

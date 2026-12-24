@@ -24,6 +24,7 @@
 // provider again whatever is kept, and keep the new answer.
 
 import { fallBack, logSkipped } from '../runtime/error-log';
+import { joinOwn, RequestOwned } from '../runtime/request-owned';
 import { randomUUID } from 'node:crypto';
 import { isOrganizationRole, paths, type MemberRole, type Organization, type Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
@@ -85,7 +86,11 @@ interface SharedAccess {
 
 const implementations = new WeakMap<AccessProviderMethods, AccessDecisions>();
 const cache = new Map<string, { expires: number; value: Known }>();
-const pending = new Map<string, Promise<Known>>();
+/**
+ * Questions being asked, each joined only by the request that started it (../runtime/request-owned.ts), with the
+ * drop mark it was started at: a drop since then leaves it unjoined.
+ */
+const pending = new RequestOwned<string, { inflight: Promise<Known>; mark: number }>();
 /**
  * Drops in this isolate, to tell whether a person's answer was dropped while it was being asked for (droppedSince):
  * a counter that only grows, the count at each person's latest drop, and for people evicted from that map (at
@@ -100,7 +105,11 @@ const droppedSince = (userId: string, mark: number): boolean => (drops.get(userI
 /** A drop marker another isolate may have written within this much of an answer's start, by its clock, wins. */
 const CLOCK_SKEW_MS = 5_000;
 const peopleCache = new Map<string, { expires: number; value: OrganizationPerson[] }>();
-let description: { service: AccessProviderMethods; value: Promise<AccessProviderDescription | null> } | null = null;
+/** The provider's description once it has answered, and the questions for it still being asked, each by its own request. */
+let description: { service: AccessProviderMethods; value: AccessProviderDescription } | null = null;
+const describing = new RequestOwned<AccessProviderMethods, Promise<AccessProviderDescription | null>>();
+/** Grows when the kept description is forgotten, so a question asked before that does not bring it back. */
+let descriptionEpoch = 0;
 
 /** Tests: a new collection after each reset, so answers kept by an earlier test are not seen. */
 let testCollection = '';
@@ -128,6 +137,8 @@ export function _resetExternalAccessForTests(): void {
   evictedDrop = dropCount;
   peopleCache.clear();
   description = null;
+  describing.clear();
+  descriptionEpoch += 1;
 }
 
 /**
@@ -271,17 +282,17 @@ function isKnown(value: unknown): value is Known {
 
 /**
  * The person's access: kept here, kept for every isolate, or asked of the provider (and then kept). Concurrent
- * questions in one isolate share one answer.
+ * questions of one request share one answer; another request asks itself until an answer is kept.
  */
 function knownAccess(service: AccessProviderMethods, userId: string): Promise<Known> {
   const hit = cache.get(userId);
   if (hit && hit.expires > Date.now()) return Promise.resolve(hit.value);
-  let inflight = pending.get(userId);
-  if (!inflight) {
-    const asked = Promise.resolve().then(() => askAndKeep(service, userId));
-    inflight = asked.finally(() => { if (pending.get(userId) === inflight) pending.delete(userId); });
-    pending.set(userId, inflight);
-  }
+  const joined = pending.get(userId);
+  if (joined && !droppedSince(userId, joined.mark)) return joined.inflight;
+  const mark = dropMark();
+  let remove = (): void => undefined;
+  const inflight = Promise.resolve().then(() => askAndKeep(service, userId)).finally(() => remove());
+  remove = pending.set(userId, { inflight, mark });
   return inflight;
 }
 
@@ -380,26 +391,22 @@ function checkedDescription({ invitations, ...value }: AccessProviderDescription
 
 /**
  * The provider's name and management address for notices, or null when it does not say. A successful answer
- * is kept for the isolate; a failure is asked again next time. `manage_url` is checked here, once, for every
+ * is kept for the isolate once it has arrived; until then each request asks itself, once. A failure is asked
+ * again next time. `manage_url` is checked here, once, for every
  * page and response that links to it: anything but an `https:` address reads as null. So are the roles people
  * can be invited with.
  */
 export function externalAccessDescription(service: AccessProviderMethods): Promise<AccessProviderDescription | null> {
-  if (description?.service !== service) {
-    const entry: { service: AccessProviderMethods; value: Promise<AccessProviderDescription | null> } = {
-      service,
-      value: Promise.resolve().then(() => service.describe()).then(result =>
-        result?.ok === true && result.value?.api === ACCESS_PROVIDER_API && result.value.version === ACCESS_PROVIDER_VERSION
-          ? checkedDescription(result.value) : null)
-        .catch(fallBack('external/externalAccessDescription/then', null))
-        .then(value => {
-          if (value === null && description === entry) description = null;
-          return value;
-        }),
-    };
-    description = entry;
-  }
-  return description.value;
+  if (description?.service === service) return Promise.resolve(description.value);
+  const epoch = descriptionEpoch;
+  return joinOwn(describing, service, () => Promise.resolve().then(() => service.describe()).then(result =>
+    result?.ok === true && result.value?.api === ACCESS_PROVIDER_API && result.value.version === ACCESS_PROVIDER_VERSION
+      ? checkedDescription(result.value) : null)
+    .catch(fallBack('external/externalAccessDescription/then', null))
+    .then(value => {
+      if (value !== null && epoch === descriptionEpoch) description = { service, value };
+      return value;
+    }));
 }
 
 export function externalAccess(service: AccessProviderMethods): AccessDecisions {
