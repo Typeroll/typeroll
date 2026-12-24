@@ -93,6 +93,11 @@ export function fallBack<T>(step: string, value: T): (error: unknown) => T {
 }
 
 /** Who the request acts as, once that is known. Ids only. */
+/** The request being served, as an object that lives exactly as long as it; undefined outside a request. */
+export function currentRequestScope(): object | undefined {
+  return requests.getStore();
+}
+
 export function identifyRequest(identity: { user_id?: string; key?: string }): void {
   const request = requests.getStore();
   if (request) Object.assign(request.identity, identity);

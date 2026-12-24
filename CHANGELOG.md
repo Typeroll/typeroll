@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.167
+
+- A signed-in person is no longer told that their session ended, and the sign-in routes no longer answer with an empty error, when another request had ended early. On Cloudflare Workers, work that a request waits for ends with that request. Sign-in started its provider lookup once and let every later request wait for it, so when the request that began it ended first, the others could never finish in that instance of the Worker until it was replaced. Sign-in, the access provider's answers and its navigation, preview derivations, the renderer's identity and media repairs now let a request wait only for work it started itself; finished results are shared as before.
+
 ## 0.3.166
 
 - The portal is used over HTTPS only when its address is HTTPS: a plain HTTP request is sent to the same address over HTTPS, and responses carry `Strict-Transport-Security` and `Referrer-Policy`.

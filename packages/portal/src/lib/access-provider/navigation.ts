@@ -18,6 +18,7 @@
 // (./navigation-store.ts), so a new isolate's first page does not ask again.
 
 import { fallBack, logSkipped } from '../runtime/error-log';
+import { RequestOwned } from '../runtime/request-owned';
 import type { Site } from '@typeroll/shared';
 import { isLoopbackPortal, isLoopbackUrl } from '../local-e2e';
 import type { AccessNavigation, AccessNavigationLink, AccessNavigationQuery, AccessNavigationScript, AccessProviderMethods, AccessResult } from './contract';
@@ -135,8 +136,11 @@ export function renderNavigation(script: AccessNavigationScript, answer: { json:
     + `<nav aria-label="${escapeHtml(label)}">${links}</nav></${script.element}>`;
 }
 
-/** Questions being asked in this isolate, with the drop mark each was started at: a drop since then leaves it unjoined. */
-const pending = new Map<string, { inflight: Promise<string | null>; mark: number }>();
+/**
+ * Questions being asked, each joined only by the request that started it (../runtime/request-owned.ts), with the
+ * drop mark it was started at: a drop since then leaves it unjoined.
+ */
+const pending = new RequestOwned<string, { inflight: Promise<string | null>; mark: number }>();
 
 /** Tests: forget every kept answer, in this isolate and shared. */
 export function _resetNavigationForTests(): void {
@@ -192,10 +196,9 @@ export async function sharedNavigation(query: AccessNavigationQuery, options: { 
     let inflight = joined && !navigationDroppedSince(query.user_id, joined.mark) ? joined.inflight : undefined;
     if (!inflight) {
       const mark = navigationDropMark();
-      const asked = Promise.resolve().then(() => readOrAsk(service, query, described, context, key, now, mark));
-      const entry = { inflight: asked.finally(() => { if (pending.get(key) === entry) pending.delete(key); }), mark };
-      pending.set(key, entry);
-      inflight = entry.inflight;
+      let remove = (): void => undefined;
+      inflight = Promise.resolve().then(() => readOrAsk(service, query, described, context, key, now, mark)).finally(() => remove());
+      remove = pending.set(key, { inflight, mark });
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), options.timeoutMs ?? NAVIGATION_TIMEOUT_MS); });

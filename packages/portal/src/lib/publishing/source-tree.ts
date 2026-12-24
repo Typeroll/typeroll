@@ -7,11 +7,14 @@ import { writeSourceParts, type SourcePartsResult } from '../builds/source-parts
 import { mapPublicationParts } from './parallel';
 import { digest } from './providers.mjs';
 import { getStore } from '../datastore';
+import { joinOwn, RequestOwned } from '../runtime/request-owned';
 import { rendererSourceDigest } from '../../../../site-template/src/lib/publication-render-identity.mjs';
 
 interface PublicationTemplate { format: string; version: string; files: Record<string, string> }
 const templates = new Map<string, PublicationTemplate>();
-let rendererIdentity: Promise<string> | undefined;
+/** This release's renderer digest once it has been read, and the reads still running, each joined only by its own request. */
+let rendererIdentity: string | undefined;
+const readingRendererIdentity = new RequestOwned<'current', Promise<string>>();
 
 /**
  * Reads this release's frozen renderer (scripts/build-static-publication-template.mjs).
@@ -25,7 +28,7 @@ let loadBundledTemplate: () => Promise<string> = async () => {
 };
 
 export function setPublicationTemplateLoader(loader: () => Promise<string>): void {
-  loadBundledTemplate = loader; rendererIdentity = undefined;
+  loadBundledTemplate = loader; rendererIdentity = undefined; readingRendererIdentity.clear();
 }
 
 /** Keep each renderer immutable across process restarts and later Core upgrades. */
@@ -159,16 +162,17 @@ export async function assertPublicationSourceSize(publication: any): Promise<voi
 
 /** Read-only identity of this release's renderer; does not freeze a template or start a build. */
 export function currentPublicationRendererDigest(): Promise<string> {
-  if (rendererIdentity) return rendererIdentity;
-  const pending = (async () => {
-    const template = JSON.parse(await loadBundledTemplate()) as PublicationTemplate;
+  if (rendererIdentity !== undefined) return Promise.resolve(rendererIdentity);
+  return joinOwn(readingRendererIdentity, 'current', async () => {
+    const load = loadBundledTemplate;
+    const template = JSON.parse(await load()) as PublicationTemplate;
     if (template.format !== 'typeroll-publication-template' || !template.files?.['scripts/build.mjs'] || !template.files['package-lock.json'])
       throw new Error('Invalid bundled publication renderer');
-    return rendererSourceDigest(Object.fromEntries(Object.entries(template.files).map(([name, value]) => [name, digest(value)])));
-  })();
-  rendererIdentity = pending;
-  void pending.catch(() => { if (rendererIdentity === pending) rendererIdentity = undefined; });
-  return pending;
+    const identity = rendererSourceDigest(Object.fromEntries(Object.entries(template.files).map(([name, value]) => [name, digest(value)])));
+    // Kept only once read, and only while the loader it was read with is still the one in use.
+    if (loadBundledTemplate === load) rendererIdentity = identity;
+    return identity;
+  });
 }
 
 /** Immutable historical renderer identity, without creating a missing historical template. */

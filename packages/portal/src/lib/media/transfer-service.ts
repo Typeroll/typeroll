@@ -1,4 +1,5 @@
 import { logSkipped } from '../runtime/error-log';
+import { joinOwn, RequestOwned } from '../runtime/request-owned';
 import workerSource from './transfer-worker.mjs?raw';
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { getStore } from '../datastore';
@@ -43,8 +44,8 @@ export async function probeTransferService(service: TransferService): Promise<'h
   } catch (error) { logSkipped('transfer-service/probeTransferService/withoutRedirects', error); return 'unhealthy'; }
 }
 
-/** Repairs running in this process, by organization: concurrent copies that find the Worker missing share one. */
-const repairs = new Map<string, Promise<TransferService>>();
+/** Repairs running, by organization: concurrent copies of one request that find the Worker missing share one. */
+const repairs = new RequestOwned<string, Promise<TransferService>>();
 /**
  * Recreate a transfer Worker that is missing in the organization's Cloudflare
  * account (deleted out of band), exactly as prepare_transfer with recheck
@@ -53,17 +54,13 @@ const repairs = new Map<string, Promise<TransferService>>();
  * media_transfer_worker_missing and names the action to run.
  */
 export function repairTransferService(org: string): Promise<TransferService> {
-  const running = repairs.get(org);
-  if (running) return running;
-  const repair = customerTransferService(org, true).catch(error => {
+  return joinOwn(repairs, org, () => customerTransferService(org, true).catch(error => {
     const cause = error instanceof ConnectionError ? error : null;
     throw new ConnectionError(`The organization’s media transfer Worker is missing in Cloudflare and Typeroll could not recreate it${cause ? `: ${cause.message}` : '.'} ${RECHECK_INSTRUCTION}`,
       // Missing permission or a name conflict needs someone to act (409); a setup Cloudflare did not finish may pass (503).
       ['media_transfer_setup_pending', 'media_transfer_setup_failed'].includes(cause?.code ?? 'media_transfer_setup_failed') ? 503 : 409, 'media_transfer_worker_missing',
       { upstream_status: 404, worker_code: null, repair_code: cause?.code ?? 'media_transfer_setup_failed', action: TRANSFER_RECHECK_ACTION });
-  }).finally(() => repairs.delete(org));
-  repairs.set(org, repair);
-  return repair;
+  }));
 }
 /** The refusal when the Worker still does not answer after it was recreated in this request. */
 export function transferWorkerStillMissing(): ConnectionError {

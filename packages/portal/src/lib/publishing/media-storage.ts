@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { S3Client, PutObjectCommand, GetObjectCommand, CopyObjectCommand, getSignedUrl } from '../net/s3';
 import { isOfficeDocumentType, paths, unsupportedUploadReason, UPLOADABLE_MEDIA_TYPE, type Media } from '@typeroll/shared';
 import { getStore } from '../datastore';
+import { joinOwn, RequestOwned } from '../runtime/request-owned';
 import { siteMediaPrefix } from '../media-keys';
 import { getConnection, connectionSummary, openCredentials, ConnectionError } from './connections';
 import type { CloudflareCredentials } from './cloudflare-connection';
@@ -331,15 +332,15 @@ async function hydratePreparedImage(orgId: string, siteId: string, media: Media 
   } catch (error) { logSkipped('media-storage/hydratePreparedImage/send', error); return null; } finally { r2.destroy(); }
 }
 
-const widthHydrations = new WeakMap<ReturnType<typeof getStore>, Map<string, Promise<number | null>>>();
+const widthHydrations = new WeakMap<ReturnType<typeof getStore>, RequestOwned<string, Promise<number | null>>>();
 
 /** Optional metadata repair, shared by preparation completion and legacy
  * preview maintenance. Never prepares image bytes; preview callers detach it.
- * Concurrent previews of the same immutable image share the in-flight read. */
+ * Reads of the same immutable image that one request starts side by side share the in-flight read. */
 export async function hydratePreparedWidths(orgId: string, siteId: string, media: Array<Media & { id: string }>): Promise<void> {
   const store = getStore();
   let pending = widthHydrations.get(store);
-  if (!pending) { pending = new Map(); widthHydrations.set(store, pending); }
+  if (!pending) { pending = new RequestOwned(); widthHydrations.set(store, pending); }
   const missing = media.filter(item => (item.preparation?.recipe === 'v3' ? !preparedImageMetadata(item) : !item.width && !item.prepared_width) && item.storage?.provider === 'organization_r2' &&
     item.storage.state === 'ready' && item.sha256 && item.preparation?.state === 'ready' &&
     [PREPARED_RECIPE, 'v3'].includes(item.preparation.recipe) && item.preparation.source_sha256 === item.sha256);
@@ -349,13 +350,7 @@ export async function hydratePreparedWidths(orgId: string, siteId: string, media
   for (let offset = 0; offset < missing.length && Date.now() < deadline; offset += 4) {
     await Promise.all(missing.slice(offset, offset + 4).map(item => {
       const key = JSON.stringify([orgId, siteId, item.id, item.sha256]);
-      let task = pending!.get(key);
-      if (!task) {
-        task = preparedSourceWidth(orgId, siteId, item).catch(fallBack('media-storage/hydratePreparedWidths/preparedSourceWidth', null));
-        pending!.set(key, task);
-        void task.finally(() => { if (pending!.get(key) === task) pending!.delete(key); });
-      }
-      return task;
+      return joinOwn(pending!, key, () => preparedSourceWidth(orgId, siteId, item).catch(fallBack('media-storage/hydratePreparedWidths/preparedSourceWidth', null)));
     }));
   }
 }
