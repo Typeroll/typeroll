@@ -45,6 +45,8 @@ export const SITE_COLLECTIONS: Readonly<Record<string, SiteCollectionHandling>> 
   form_tickets: 'move',
   // Open while a form post writes; the drain waits for them, and they stay behind.
   form_write_fences: 'source',
+  // Short-lived request counters kept under the site (lib/rate-limit.ts, `scope`): they stay behind and run out.
+  rate_limits: 'source',
   conversion_log: 'move',
   submissions: 'submissions',
   form_webhook_deliveries: 'submissions',
