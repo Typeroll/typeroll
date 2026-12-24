@@ -12,7 +12,7 @@ import { domainChangeImpact } from './domain-impact';
 import { candidateAwaitsApproval, endedDistribution, prepareDomainTransition, readSiteDomainsFresh, refreshWaitingCandidate } from './domain-transition';
 import { checkPublicationHosts, previousHostSaasCheck, previousHostSwitchPending, siteZoneSources, withPreviousHostChecks } from './host-checks';
 import { plannedWwwRedirectCheck, withImplicitRedirectChecks, withImplicitRedirects } from './www-redirect';
-import { findZone } from './domain-provider';
+import { findPagesProjectWithDomain, findZone, pagesDomainTakenError } from './domain-provider';
 import { publishingReadiness } from './readiness';
 import { resolvePublicationVersion } from './publication-version';
 import { cloudflarePermissionReport } from './cloudflare-capabilities';
@@ -122,6 +122,18 @@ export async function readDomainGuide(org: string, site: string) {
     ? lastPublication?.snapshot_job_id ?? config.candidate?.job_id : config.candidate?.job_id);
   const job = currentJobId ? await getStore().getDoc<any>(paths.deploy(org, site, currentJobId)) :
     (await getStore().listDocs<any>(paths.deploys(org, site))).filter(item => item.publication_intent === 'domain_prepare').sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)))[0];
+  // Cloudflare refuses to attach a hostname that another Pages project of the account holds: say so before a publication is spent on it.
+  const hosting = sources.find(source => source.account === 'hosting');
+  const futureHost = config.desired.website_host;
+  if (futureHost && futureHost !== config.active?.website_host && hosting && typeof lastPublication?.project === 'string' && lastPublication.account_id === hosting.accountId) {
+    try {
+      const other = await findPagesProjectWithDomain(hosting.provider, hosting.accountId, futureHost, lastPublication.project);
+      if (other) {
+        const refusal = await pagesDomainTakenError({ accountId: hosting.accountId, project: lastPublication.project, hostname: futureHost, orgId: org }, other);
+        checks.push({ id: `pages_domain_elsewhere:${futureHost}`, status: 'action_required', message: refusal.message, details: { code: refusal.code, ...refusal.details } });
+      }
+    } catch (error) { logSkipped('domain-guide/readDomainGuide/findPagesProjectWithDomain', error); }
+  }
   const publishedMain = Boolean(config.candidate && config.published?.publication_id === config.candidate.id && lastPublication?.publication_id === config.candidate.id);
   // The candidate is built and waits for approval: action refresh re-reads Cloudflare without a build.
   const refreshable = candidateAwaitsApproval(config, lastPublication?.publication_id, config.candidate?.job_id && job?.id === config.candidate.job_id ? job : null);
@@ -159,7 +171,7 @@ export async function readDomainGuide(org: string, site: string) {
   if (pagesDown) checks.push({ id: `pages_domain:${pagesDown.pages_issue.host}`, status: 'action_required', message: pagesDown.pages_issue.message,
     details: { code: pagesDown.pages_issue.code, status: pagesDown.pages_issue.status, retryable: pagesDown.pages_issue.retryable, remedy: pagesDown.pages_issue.remedy, pages_domain: pagesDown.pages_domain ?? null } });
   else if (serving?.pages_domain?.status === 'active') checks.push({ id: `pages_domain:${serving.pages_domain.host}`, status: 'ready', message: `The Cloudflare Pages custom domain ${serving.pages_domain.host} is active (checked ${serving.pages_domain.checked_at}).` });
-  const canPrepare = checks.filter(check => ['hosting_account', 'host_requirements', 'publishing_ready', 'redirect_capacity', 'bulk_redirects_need_proxied_record', 'candidate_noindex'].includes(check.id)).every(check => check.status !== 'action_required');
+  const canPrepare = checks.filter(check => ['hosting_account', 'host_requirements', 'publishing_ready', 'redirect_capacity', 'bulk_redirects_need_proxied_record', 'candidate_noindex'].includes(check.id) || check.id.startsWith('pages_domain_elsewhere:')).every(check => check.status !== 'action_required');
   return { ...implicit, previous_hosts: previousHosts, published_main: publishedMain, can_prepare: canPrepare, elapsed_seconds: job?.started_at ? Math.max(0, Math.round((Date.parse(job.finished_at ?? new Date().toISOString()) - Date.parse(job.started_at)) / 1000)) : null, title: `Move site to ${config.desired.website_host ?? 'your domain'}`, checks,
     current_phase: otherHost ? `Another host is serving ${otherHost.issue.host}` : pagesDown ? `Cloudflare Pages does not serve ${pagesDown.pages_issue.host} (custom domain ${pagesDown.pages_issue.status})` : repairPrevious ? 'Public traffic verified; a previous or www address still needs its redirect' : config.rollback_status === 'rolled_back' ? 'previous traffic restored' : (job?.phase === 'awaiting domain cutover approval' ? 'Published; DNS switch pending' : job?.phase) ?? ({ unconfigured: 'Save a website address to begin', declared: 'Ready to publish for the new domain', preparing: 'Preparing and checking requirements', ready_to_switch: 'Ready for your approval', distributing: 'Switching and verifying traffic', live: 'Public traffic verified', failed: 'Needs attention', outdated: 'Publish for the new domain to replace this older preparation.' }[config.state]),
     traffic_live: config.state === 'live' && !otherHost && !pagesDown, next_action: otherHost ? 'remove_other_host' : pagesDown ? (pagesDown.pages_issue.retryable ? 'retry_validation' : 'prepare') : repairPrevious ? 'repair_previous_host_redirects' : config.state === 'live' ? 'none' : config.state === 'distributing' && !ended ? 'wait' : !lastPublication ? 'publish_first' : noindex.length ? 'resolve_noindex' : config.state === 'ready_to_switch' && publishedMain ? 'approve' : refreshable ? 'refresh' : 'prepare',
@@ -167,11 +179,12 @@ export async function readDomainGuide(org: string, site: string) {
     switch_summary: { website: config.preparation, media: config.media_preparation, redirects: config.redirect_preparations, previous_hosts: config.previous_host_preparations, validation_timeout_minutes: config.state === 'distributing' ? config.validation_timeout_minutes ?? DEFAULT_VALIDATION_TIMEOUT_MINUTES : DEFAULT_VALIDATION_TIMEOUT_MINUTES,
       interruption: config.preparation?.validation_blocker?.message ?? 'The same main publication already serves at the current address. This step changes DNS without another build or upload. DNS propagation and provider validation can still take time.',
       previous_host: saasHost ? { code: saasHost.code, message: saasHost.message, provider: saasHost.provider } : null,
-      pages_validation: 'After the switch, Typeroll marks the website host live once its Cloudflare Pages custom domain is active, or once the host itself answers with this publication (Cloudflare\'s status can lag behind). It retries validation while the domain is pending or deactivated; if the host neither serves this publication nor has an active Pages domain by the deadline, the switch fails with pages_domain_not_active and the previous DNS is restored.',
+      pages_validation: 'After the switch, Typeroll marks the website host live once its Cloudflare Pages custom domain is active, or once the host itself answers with this publication (Cloudflare\'s status can lag behind); such a host first waits up to 3 minutes for Cloudflare to report it active, because browsers cannot connect while the certificate of a new custom domain is issued. It retries validation while the domain is pending or deactivated; if the host neither serves this publication nor has an active Pages domain by the deadline, the switch fails with pages_domain_not_active and the previous DNS is restored.',
       rollback: config.dns_mode === 'automatic' ? 'Typeroll records the previous DNS and restores it on failed verification or deadline. This does not restore an older site publication. Later external edits stop automatic restoration and are reported.' : 'Your DNS administrator or agent applies and restores external DNS. Typeroll verifies the result.' } };
 }
 
-export async function domainGuideAction(org: string, site: string, input: Record<string, unknown>) {
+/** `approver.owner`: the request comes from the owning Organization; see approveDomainCutover. */
+export async function domainGuideAction(org: string, site: string, input: Record<string, unknown>, approver: { owner?: boolean } = {}) {
   // Every write below refuses while a hosting migration is open (assertSiteNotMigrating).
   switch (input.action) {
     case 'check': return readDomainGuide(org, site);
@@ -184,7 +197,7 @@ export async function domainGuideAction(org: string, site: string, input: Record
       if (!await refreshWaitingCandidate(org, site)) throw new ConnectionError('Refresh applies to a domain change that is published and waits for approval. Prepare the domain change instead.', 409, 'domain_refresh_not_applicable');
       return readDomainGuide(org, site);
     }
-    case 'approve': return approveDomainCutover(org, site, input);
+    case 'approve': return approveDomainCutover(org, site, input, approver);
     case 'rollback': return requestDomainRollback(org, site, await getSiteDomains(org, site), input);
     case 'retry_validation': {
       // Idempotent: one check now, with Cloudflare's validation retry when the live host's Pages domain is pending or deactivated.

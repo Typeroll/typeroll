@@ -4,9 +4,11 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { DeployButton } from '../../components/EditorStatus';
 import PublishMenu, { PAGE_STATUS_OPTIONS } from '../../components/PublishMenu';
-vi.mock('../../components/useDeployProgress', () => ({ useDeployProgress: () => ({ job: null, setJob: vi.fn(), watch: vi.fn() }) }));
+// Whether the signed-in person may publish, as the deploy status reports it (undefined: not read yet).
+const progress = vi.hoisted(() => ({ canPublish: undefined as boolean | undefined }));
+vi.mock('../../components/useDeployProgress', () => ({ useDeployProgress: () => ({ job: null, setJob: vi.fn(), watch: vi.fn(), canPublish: progress.canPublish }) }));
 let root: Root;
-afterEach(async () => { if (root) await act(async () => root.unmount()); document.body.innerHTML = ''; vi.unstubAllGlobals(); });
+afterEach(async () => { if (root) await act(async () => root.unmount()); document.body.innerHTML = ''; vi.unstubAllGlobals(); progress.canPublish = undefined; });
 const blocked = { ready: false, mode: 'customer_git', required: [{ code: 'build_engine_update_required', message: 'Update the build engine', settings_url: '/app/settings/publishing#publishing-builds' }] };
 for (const surface of ['overview', 'editor'] as const) {
   it(`${surface} blocks loading and missing setup, recovers on focus and rechecks before submitting`, async () => {
@@ -63,4 +65,39 @@ it('keeps the deploy button off while the saved content cannot be published, and
   await act(async () => container.querySelector<HTMLButtonElement>('[aria-haspopup]')!.click());
   expect(container.textContent).toContain('pages/broken.blocks[0].id: Missing block id');
   expect(container.querySelector<HTMLButtonElement>('.pmenu__deploy-footer .pmenu__btn--primary')!.disabled).toBe(true);
+});
+
+it('lists each Publishing setup requirement once in the menu, and keeps what only the plan knows', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const required = [
+    { code: 'github_connection_required', message: 'Connect GitHub', settings_url: '/app/settings/publishing#github' },
+    { code: 'cloudflare_connection_required', message: 'Connect Cloudflare', settings_url: '/app/settings/publishing#cloudflare' },
+  ];
+  // The plan repeats the setup requirements as blockers and adds what it found in the content.
+  const plan = { verdict: 'blocked', notes: [], estimate: null,
+    blockers: [...required.map(({ code, message }) => ({ code, message })), { code: 'media_unreadable', message: 'The site cannot be published: one picture is unreadable.' }] };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url.includes('/changes-since-deploy')
+    ? { changes: [], total: 0, never_deployed: true, plan } : { ready: false, mode: 'customer_git', required })));
+  const container = document.createElement('div'); document.body.append(container); root = createRoot(container);
+  await act(async () => root.render(createElement(PublishMenu, { siteId: 'site', pubStatus: 'published', statusOptions: PAGE_STATUS_OPTIONS, hasUnsaved: false, onSave: vi.fn(), onDiscard: vi.fn(), onStatusChange: vi.fn() })));
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-haspopup]')!.click());
+  const count = (text: string) => container.textContent!.split(text).length - 1;
+  for (const item of required) expect(count(item.message), item.message).toBe(1);
+  // The one copy is the link to where the requirement is met.
+  expect(container.querySelector('.pmenu__setup a[href="/app/settings/publishing#github"]')?.textContent).toBe('Connect GitHub');
+  expect(container.querySelector('.pmenu__plan')?.textContent).toBe('The site cannot be published: one picture is unreadable.');
+});
+
+it('still names the requirements for a person who may not publish and has no setup list', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const blockers = [{ code: 'github_connection_required', message: 'Connect GitHub' }];
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url.includes('/changes-since-deploy')
+    ? { changes: [], total: 0, never_deployed: true, plan: { verdict: 'blocked', blockers, notes: [], estimate: null } }
+    : { ready: false, mode: 'customer_git', required: [{ ...blockers[0], settings_url: '/app/settings/publishing#github' }] })));
+  const container = document.createElement('div'); document.body.append(container); root = createRoot(container);
+  progress.canPublish = false;
+  await act(async () => root.render(createElement(PublishMenu, { siteId: 'site', pubStatus: 'published', statusOptions: PAGE_STATUS_OPTIONS, hasUnsaved: false, onSave: vi.fn(), onDiscard: vi.fn(), onStatusChange: vi.fn() })));
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-haspopup]')!.click());
+  expect(container.textContent!.split('Connect GitHub').length - 1).toBe(1);
+  expect(container.querySelector('.pmenu__setup')).toBeNull();
 });

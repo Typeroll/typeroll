@@ -3,7 +3,7 @@ import { accessDecisions } from './access-provider';
 import { getStore } from './datastore';
 import { listOrganizations } from './organization-session';
 import { resolveOwnerOrgAccess } from './member-role';
-import { hydrateSharedSites } from './shares';
+import { hydrateSharedSites, shareGrantsAccess } from './shares';
 import { listSiteMemberships, resolveSiteMembershipAt } from './site-member-access';
 import type { SiteMemberGrant } from './site-authority';
 
@@ -52,7 +52,7 @@ export async function personalSites(userId: string, allowedOrgIds?: string[]): P
     ]);
     const liveShared = (await Promise.all(shared.map(async ({ site, share }) => {
       const canonical = await getStore().getDoc<SiteShare>(paths.share(share.owner_org_id, site.id, share.id));
-      return canonical && !canonical.revoked_at && canonical.owner_org_id === share.owner_org_id
+      return canonical && shareGrantsAccess(canonical) && canonical.owner_org_id === share.owner_org_id
         && canonical.site_id === site.id && canonical.shared_with_org_id === org.id
         && Object.hasOwn(rank, canonical.permission) ? { site, share: canonical } : null;
     }))).filter((entry): entry is NonNullable<typeof entry> => entry !== null);
@@ -122,7 +122,7 @@ export async function resolvePersonalSite(userId: string, ownerOrgId: string, si
   const shares = decisions.managesMembership ? await store.listDocs<import('@typeroll/shared').SiteShare>(paths.shares(ownerOrgId, siteId)) : [];
   const rank = { read: 0, write: 1, admin: 2 };
   for (const share of shares) {
-    if (share.revoked_at || share.owner_org_id !== ownerOrgId || share.site_id !== siteId || !Object.hasOwn(rank, share.permission)) continue;
+    if (!shareGrantsAccess(share) || share.owner_org_id !== ownerOrgId || share.site_id !== siteId || !Object.hasOwn(rank, share.permission)) continue;
     if (allowedOrgIds && !allowedOrgIds.includes(share.shared_with_org_id)) continue;
     if (best && rank[share.permission] <= rank[best.permission]) continue;
     const member = await organizationMembership(userId, share.shared_with_org_id);

@@ -2,14 +2,22 @@
 
 import { MAX_FONT_UPLOAD_BYTES } from '@typeroll/shared';
 import { FontLibraryError } from './font-library';
+import { readBoundedRequest } from '../packages/package-requests';
 
 const tooLarge = () => new FontLibraryError(`The font file is larger than ${MAX_FONT_UPLOAD_BYTES / 1024 / 1024} MB`, 413, 'font_too_large');
+
+/** Most bytes a request carrying one font may have: room for the multipart envelope or the JSON around base64 data. */
+export const maxUploadBodyBytes = (encodedFactor = 1) => MAX_FONT_UPLOAD_BYTES * encodedFactor + 64 * 1024;
 
 /** Refuse a body that cannot hold an acceptable upload before reading it. */
 export function checkUploadLength(request: Request, encodedFactor = 1): void {
   const length = Number(request.headers.get('content-length') ?? '');
-  // Room for the multipart envelope or the JSON around base64 data.
-  if (Number.isFinite(length) && length > MAX_FONT_UPLOAD_BYTES * encodedFactor + 64 * 1024) throw tooLarge();
+  if (Number.isFinite(length) && length > maxUploadBodyBytes(encodedFactor)) throw tooLarge();
+}
+
+/** The request body parsed by `read`, refused as soon as more arrives than one font upload can need (also without a Content-Length). */
+export function readUploadBody<T>(request: Request, read: (body: Response) => Promise<T>, encodedFactor = 1): Promise<T> {
+  return readBoundedRequest(request, maxUploadBodyBytes(encodedFactor), tooLarge, read);
 }
 
 /** The file part of a multipart upload, read whole. */
@@ -23,8 +31,10 @@ export async function uploadedFile(form: FormData): Promise<{ bytes: Uint8Array;
 
 /** Multipart form data, or a clear refusal. */
 export async function uploadForm(request: Request): Promise<FormData> {
-  checkUploadLength(request);
-  try { return await request.formData(); } catch { throw new FontLibraryError('Send the font as multipart/form-data with the field "file"', 400, 'font_details_invalid'); }
+  try { return await readUploadBody(request, body => body.formData()); } catch (error) {
+    if (error instanceof FontLibraryError) throw error;
+    throw new FontLibraryError('Send the font as multipart/form-data with the field "file"', 400, 'font_details_invalid');
+  }
 }
 
 /** A form field as text; absent and empty are undefined. */

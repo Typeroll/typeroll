@@ -4,8 +4,12 @@
 import { Window } from 'happy-dom';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
-import { paths, renderFormHtml, buildCoreBlockRegistry, FORMS_RUNTIME_JS } from '@typeroll/shared';
+import { paths, renderFormHtml, buildCoreBlockRegistry, formsRuntimeScript } from '@typeroll/shared';
 import type { Form } from '@typeroll/shared';
+
+// The page's forms script as the renderer emits it: the runtime, told the submit URLs of the forms on the page.
+const formsScript = (w: { document: { querySelectorAll(selector: string): ArrayLike<unknown> } }, renderVersion?: number): string =>
+  formsRuntimeScript(renderVersion, Array.from(w.document.querySelectorAll('form'), (form) => (form as { action: string }).action));
 
 // Requests carry one forwarded hop, as behind the deployment's single trusted proxy.
 process.env.AUTH_TRUST_PROXY_HOPS = '1';
@@ -54,7 +58,7 @@ async function submitThroughRuntime(pageUrl: string, token: string): Promise<Rec
       const res = await POST({ request: new Request('http://localhost/api/forms/submit', { method: 'POST', headers: { 'x-forwarded-for': nextIp(), accept: 'application/json' }, body: fd }) } as never) as Response;
       return new Response(await res.text(), { status: res.status });
     }) as never;
-    window.eval(FORMS_RUNTIME_JS);
+    window.eval(formsScript(window));
     window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
     const form = window.document.querySelector('form')!;
     (form.querySelector('input[name=name]') as unknown as { value: string }).value = 'Ada';

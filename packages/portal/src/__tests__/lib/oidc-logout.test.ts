@@ -62,7 +62,10 @@ async function passwordSession(auth: PortalAuth, email: string) {
   const browser = new Browser(auth.handler, '198.51.100.9');
   await browser.post('/api/auth/sign-up/email', { email, password: PASSWORD, name: 'Password Person' });
   const link = mail.at(-1)!.match(/https?:\/\/\S+/)![0]!.replace(ORIGIN, '');
-  await new Browser(auth.handler).request(link);
+  // The link opens in the browser that signed up, which keeps the password.
+  const confirming = new Browser(auth.handler);
+  confirming.cookies = new Map(browser.cookies);
+  await confirming.request(link);
   expect((await browser.post('/api/auth/sign-in/email', { email, password: PASSWORD })).status).toBe(200);
   return browser;
 }

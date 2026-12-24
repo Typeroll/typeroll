@@ -26,7 +26,7 @@ import { buildFormSource,
   urlFor,
 } from '../lib/content';
 import { sanitizeBody } from '../lib/sanitize';
-import { formsRuntimeJs, formShellCss,
+import { formsRuntimeScript, renderedFormAction, formShellCss,
   queryDerivedSource,
   buildContentPageSchema,
   buildCoreBlockRegistry,
@@ -178,7 +178,16 @@ const menuSource = await buildMenuSource();
 // Forms 2.0: core/form blocks resolve through this (token + steps baked
 // into fixtures by the deploy's materialize step).
 const formBlocks: Block[] = [];
-const formSource = await buildFormSource(blockRegistry, settings.language, (blocks) => formBlocks.push(...blocks), renderVersion);
+const builtForms = await buildFormSource(blockRegistry, settings.language, (blocks) => formBlocks.push(...blocks), renderVersion);
+// The submit URLs of the forms rendered on this page. The forms runtime runs
+// only these: a form in authored HTML is not one of them.
+const formActions = new Set<string>();
+const formSource: typeof builtForms = (formId, block) => {
+  const shell = builtForms(formId, block);
+  const action = shell === undefined ? null : renderedFormAction(shell);
+  if (action !== null) formActions.add(action);
+  return shell;
+};
 
 let bodyHtml: string | null = null;
 let blockCss = '';
@@ -272,7 +281,7 @@ if (bodyHtml) bodyHtml = resolveAuthoredVariables(bodyHtml, { year: getBuildYear
 // AFTER sanitization on purpose: the runtime is platform code (same trust
 // class as BLOCKS_RUNTIME_CSS), and the sanitizer would strip <script>.
 if (bodyHtml && bodyHtml.includes('data-tr-form')) {
-  formsRuntimeTag = `<style>${platformLayer('blocks', formShellCss(renderVersion), renderVersion)}</style><script>${formsRuntimeJs(renderVersion)}</script>`;
+  formsRuntimeTag = `<style>${platformLayer('blocks', formShellCss(renderVersion), renderVersion)}</style>${formActions.size ? `<script>${formsRuntimeScript(renderVersion, formActions)}</script>` : ''}`;
   bodyHtml += formsRuntimeTag;
 }
 

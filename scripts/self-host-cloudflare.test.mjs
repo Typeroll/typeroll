@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,7 +7,7 @@ import test from 'node:test';
 import { assetNames, buildBundle } from './release-worker-bundle.mjs';
 import {
   SelfHostError, applySelfHost, buildPlan, deriveSelfHostConfigs, doctorSelfHost, inspectAccount, obtainBundle,
-  prepareBundle, readSecrets, secretNames, uploadMode, validateSelfHostConfig,
+  prepareBundle, readSecrets, secretNames, storeTransferNotice, uploadMode, validateDerivedConfig, validateSelfHostConfig,
 } from './lib/self-host-cloudflare.mjs';
 import { main } from './self-host-cloudflare.mjs';
 
@@ -77,14 +78,27 @@ function releasedBundle(t, dir, config = generated) {
   return descriptor;
 }
 
-/** A Cloudflare account and the CLIs, recorded instead of called. */
-function fakeDeps({ scripts = {}, buckets = {}, attested = true, versionHealthy = true } = {}) {
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+/** What `gh attestation verify --format json` prints for one verified attestation of `digest`. */
+const attestationOutput = digest => JSON.stringify([{ attestation: {}, verificationResult: { statement: {
+  subject: [{ name: 'bundle.tar.gz', digest: { sha256: digest } }], predicateType: 'https://slsa.dev/provenance/v1' } } }]);
+
+/**
+ * A Cloudflare account and the CLIs, recorded instead of called. `gh` attests
+ * the file it is given unless `attestedDigest` names another one;
+ * `onAttestation` sees that file while `gh` runs.
+ */
+function fakeDeps({ scripts = {}, buckets = {}, attested = true, attestedDigest, onAttestation, versionHealthy = true } = {}) {
   const calls = [];
   const deps = {
     calls,
     async run(command, args) {
       calls.push([command, ...args]);
-      if (command === 'gh' && args[0] === 'attestation' && !attested) throw new Error('no attestation found');
+      if (command === 'gh' && args[0] === 'attestation') {
+        if (!attested) throw new Error('no attestation found');
+        onAttestation?.(args[2]);
+        return attestationOutput(attestedDigest ?? sha256(fs.readFileSync(args[2])));
+      }
       return '';
     },
     async wrangler(args) {
@@ -98,7 +112,14 @@ function fakeDeps({ scripts = {}, buckets = {}, attested = true, versionHealthy 
       if (args.includes('--secrets-file')) calls.push(['secrets-file', Object.keys(JSON.parse(fs.readFileSync(secretsFile, 'utf8'))).sort().join(',')]);
       return `${type}-0000-0000-0000-000000000000`.slice(0, 36);
     },
-    async api(apiPath) {
+    async api(apiPath, headers = {}) {
+      calls.push(['api', apiPath, headers]);
+      const settings = apiPath.match(/\/workers\/scripts\/(.+)\/settings$/)?.[1];
+      if (settings) {
+        return scripts[settings]?.store_jurisdiction
+          ? { status: 200, body: { success: true, result: { bindings: [{ type: 'plain_text', name: 'STORE_JURISDICTION', text: scripts[settings].store_jurisdiction }] } } }
+          : { status: 200, body: { success: true, result: { bindings: [] } } };
+      }
       const bucket = apiPath.match(/\/r2\/buckets\/(.+)$/)?.[1];
       if (bucket) return buckets[bucket] ? { status: 200, body: { success: true, result: { name: bucket, jurisdiction: buckets[bucket] } } } : { status: 404, body: { success: false } };
       const script = apiPath.match(/\/workers\/services\/(.+)$/)?.[1];
@@ -164,6 +185,25 @@ test('keeps the OIDC sign-in client secret out of vars, beside its public settin
   assert.equal(config.vars.OIDC_SIGNIN_CLIENT_ID, 'client');
 });
 
+test('takes the Search Console service account key as a portal secret, never as a variable', () => {
+  const key = '{"type":"service_account","private_key":"synthetic"}';
+  assert.deepEqual(readSecrets({ env: { GOOGLE_SEARCH_CONSOLE_CREDENTIALS: key } }), { GOOGLE_SEARCH_CONSOLE_CREDENTIALS: key });
+  const names = secretNames({});
+  assert.ok(names.portal.optional.includes('GOOGLE_SEARCH_CONSOLE_CREDENTIALS'));
+  assert.ok(!names.portal.required.includes('GOOGLE_SEARCH_CONSOLE_CREDENTIALS'));
+  assert.ok(!names.forms.optional.includes('GOOGLE_SEARCH_CONSOLE_CREDENTIALS') && !names.forms.required.includes('GOOGLE_SEARCH_CONSOLE_CREDENTIALS'));
+  assert.throws(() => validateSelfHostConfig({ ...rawConfig, vars: { GOOGLE_SEARCH_CONSOLE_CREDENTIALS: key } }), /vars\.GOOGLE_SEARCH_CONSOLE_CREDENTIALS is a secret; put it in the secrets file/);
+  // A derived configuration that carries it as a plain variable is refused as well.
+  const config = validateSelfHostConfig(rawConfig);
+  const release = { source_sha: SHA, workers: { portal: { main: 'entry.mjs', migrations: generated.migrations, migration_tag: 'v1', crons: ['*/5 * * * *'], bindings: { r2_buckets: ['MIGRATION'] }, secrets_required: [] } } };
+  const { configs } = deriveSelfHostConfigs({ config, generated, release, digest: `sha256:${'d'.repeat(64)}` });
+  assert.deepEqual(validateDerivedConfig(configs.portal, 'portal', config), []);
+  assert.match(validateDerivedConfig({ ...configs.portal, vars: { ...configs.portal.vars, GOOGLE_SEARCH_CONSOLE_CREDENTIALS: key } }, 'portal', config).join('\n'), /secrets must not be plain variables/);
+  assert.throws(() => deriveSelfHostConfigs({ config, generated: { ...generated, vars: { ...generated.vars, GOOGLE_SEARCH_CONSOLE_CREDENTIALS: key } }, release, digest: `sha256:${'d'.repeat(64)}` }), /secrets must not be plain variables/);
+  const example = fs.readFileSync(new URL('../.env.self-host.example', import.meta.url), 'utf8');
+  assert.match(example, /^GOOGLE_SEARCH_CONSOLE_CREDENTIALS=$/m);
+});
+
 test('derives EU-only portal and Forms configurations from the generated one', () => {
   const config = validateSelfHostConfig({ ...rawConfig, logpush: true, vars: { TYPEROLL_PUBLISH_GITHUB_APP_SLUG: 'my-app' } });
   const release = { source_sha: SHA, workers: { portal: { main: 'entry.mjs', migrations: generated.migrations, migration_tag: 'v1', crons: ['*/5 * * * *'], bindings: { r2_buckets: ['MIGRATION'] }, secrets_required: [] } } };
@@ -190,6 +230,11 @@ test('derives EU-only portal and Forms configurations from the generated one', (
   assert.deepEqual(portal.migrations, generated.migrations);
   assert.equal(portal.vars.R2_BUCKET, 'typeroll-media');
   assert.equal(portal.vars.R2_PRIVATE_BUCKET, 'typeroll-private-drafts');
+  // The profile's buckets are EU buckets; the portal signs uploads for the EU endpoint only for listed names.
+  assert.equal(portal.vars.R2_EU_BUCKETS, 'typeroll-media,typeroll-private-drafts,typeroll-backups');
+  const extra = validateSelfHostConfig({ ...rawConfig, vars: { R2_EU_BUCKETS: 'org-media, typeroll-media' } });
+  assert.equal(deriveSelfHostConfigs({ config: extra, generated, release, digest: `sha256:${'d'.repeat(64)}` }).configs.portal.vars.R2_EU_BUCKETS,
+    'typeroll-media,typeroll-private-drafts,typeroll-backups,org-media');
   assert.equal(portal.vars.SITES_BASE_DOMAIN, 'sites.example.org');
   assert.equal(forms.name, 'typeroll-forms');
   assert.equal(forms.vars.SERVICE_ROLE, 'forms');
@@ -219,13 +264,60 @@ test('downloads, verifies the digest and provenance, and refuses an unattested b
   assert.equal(bundle.digest, descriptor.sha256);
   const attestation = deps.calls.find(call => call[1] === 'attestation');
   assert.deepEqual(attestation.slice(4), ['--repo', 'Typeroll/typeroll', '--signer-workflow', 'Typeroll/typeroll/.github/workflows/publish-mcp.yml',
-    '--source-ref', 'refs/heads/main', '--predicate-type', 'https://slsa.dev/provenance/v1', '--deny-self-hosted-runners']);
+    '--source-ref', 'refs/heads/main', '--predicate-type', 'https://slsa.dev/provenance/v1', '--deny-self-hosted-runners', '--format', 'json']);
   await assert.rejects(obtainBundle({ config, bundleDir, workDir: dir, deps: fakeDeps({ attested: false }) }), /no valid GitHub build provenance/);
   await assert.rejects(obtainBundle({ config: { ...config, bundleSha256: `sha256:${'0'.repeat(64)}` }, bundleDir, workDir: dir, deps }), /not the pinned/);
   // Without a local copy the bundle comes from the Core release.
   const download = fakeDeps();
   await assert.rejects(obtainBundle({ config, bundleDir: path.join(dir, 'absent'), workDir: path.join(dir, 'work'), deps: download }), /has no Worker bundle/);
   assert.deepEqual(download.calls[0].slice(0, 5), ['gh', 'release', 'download', 'core-v0.3.0', '--repo']);
+});
+
+test('provenance is verified for the bytes that are deployed, not for the path they were read from', async t => {
+  const dir = tempDir(t);
+  const config = validateSelfHostConfig(rawConfig);
+  const bundleDir = path.join(dir, 'given');
+  const descriptor = releasedBundle(t, bundleDir);
+  const tarballPath = path.join(bundleDir, assetNames('0.3.0').tarball);
+  const original = fs.readFileSync(tarballPath);
+  const workDir = path.join(dir, 'work');
+  const seen = [];
+  // The file in the bundle directory changes after it was read, while gh runs.
+  const deps = fakeDeps({ onAttestation(file) {
+    seen.push({ file, mode: fs.statSync(file).mode & 0o777, directoryMode: fs.statSync(path.dirname(file)).mode & 0o777, bytes: fs.readFileSync(file) });
+    fs.writeFileSync(tarballPath, 'replaced after the read');
+  } });
+  const bundle = await obtainBundle({ config, bundleDir, workDir, deps });
+  assert.equal(seen.length, 1);
+  assert.notEqual(seen[0].file, tarballPath);
+  assert.equal(path.dirname(path.dirname(seen[0].file)), workDir);
+  assert.equal(path.basename(seen[0].file), assetNames('0.3.0').tarball);
+  if (process.platform !== 'win32') assert.deepEqual([seen[0].mode, seen[0].directoryMode], [0o600, 0o700]);
+  assert.ok(seen[0].bytes.equals(original), 'gh verified a copy of the bytes that were read');
+  assert.ok(bundle.tarball.equals(original), 'the bundle in use is the buffer that was read');
+  assert.equal(`sha256:${sha256(bundle.tarball)}`, descriptor.sha256);
+  assert.equal(bundle.digest, descriptor.sha256);
+  assert.ok(!fs.existsSync(seen[0].file) && !fs.readdirSync(workDir).some(name => name.startsWith('provenance-')), 'the private copy is removed');
+  // Extraction uses the buffer as well.
+  const prepared = prepareBundle({ bundle, config, workDir });
+  assert.equal(JSON.parse(fs.readFileSync(prepared.configPaths.portal, 'utf8')).vars.TYPEROLL_BUNDLE_DIGEST, descriptor.sha256);
+
+  // gh accepting some other file is not provenance for this one.
+  fs.writeFileSync(tarballPath, original);
+  await assert.rejects(obtainBundle({ config, bundleDir, workDir, deps: fakeDeps({ attestedDigest: '0'.repeat(64) }) }), /did not report build provenance for the Worker bundle in use \(sha256:[a-f0-9]{64}\)/);
+  // Output without a subject digest proves nothing about the bytes in use.
+  for (const output of ['', 'Verification succeeded!', '[]', JSON.stringify([{ verificationResult: { statement: { subject: [{ digest: {} }] } } }])]) {
+    const silent = { ...fakeDeps(), run: async () => output };
+    await assert.rejects(obtainBundle({ config, bundleDir, workDir, deps: silent }), /did not report build provenance/, output);
+  }
+  assert.ok(!fs.readdirSync(workDir).some(name => name.startsWith('provenance-')), 'no copy is left after a refusal');
+  // The pinned digest and the descriptor are still checked first, on the same buffer.
+  await assert.rejects(obtainBundle({ config: { ...config, bundleSha256: `sha256:${'0'.repeat(64)}` }, bundleDir, workDir, deps: fakeDeps() }), /not the pinned/);
+  assert.equal((await obtainBundle({ config: { ...config, bundleSha256: descriptor.sha256 }, bundleDir, workDir, deps: fakeDeps() })).digest, descriptor.sha256);
+  fs.writeFileSync(tarballPath, 'not the released bundle');
+  const refused = fakeDeps();
+  await assert.rejects(obtainBundle({ config, bundleDir, workDir, deps: refused }), /failed verification: Bundle digest/);
+  assert.ok(!refused.calls.some(call => call[1] === 'attestation'));
 });
 
 test('chooses atomic deploys for first deployments and migrations, versions otherwise', () => {
@@ -314,6 +406,167 @@ test('refuses a bucket name that exists outside the EU jurisdiction', async t =>
   const prepared = prepareBundle({ bundle, config, workDir: dir });
   const plan = buildPlan({ config, bundle, account: await inspectAccount({ config, deps }), secrets: SECRET_VALUES, origins: prepared.origins });
   assert.match(plan.problems.join('\n'), /typeroll-media exists outside the EU/);
+});
+
+test('passes on why Cloudflare refused to describe the account', async () => {
+  const config = validateSelfHostConfig(rawConfig);
+  const refuse = (status, body) => ({ ...fakeDeps(), api: async () => ({ status, body }) });
+  await assert.rejects(
+    inspectAccount({ config, deps: refuse(403, { success: false, errors: [{ code: 10042, message: 'Please enable R2 through the Cloudflare Dashboard.' }] }) }),
+    /could not describe bucket typeroll-media: HTTP 403: 10042 Please enable R2 through the Cloudflare Dashboard\./,
+  );
+  await assert.rejects(inspectAccount({ config, deps: refuse(502, null) }), /could not describe bucket typeroll-media: HTTP 502$/);
+});
+
+test('the plan says when the configuration pins another release than the checkout', async t => {
+  const dir = tempDir(t);
+  releasedBundle(t, path.join(dir, 'bundle'));
+  const planFor = async config => {
+    const deps = fakeDeps();
+    const bundle = await obtainBundle({ config, bundleDir: path.join(dir, 'bundle'), workDir: dir, deps });
+    const prepared = prepareBundle({ bundle, config, workDir: dir });
+    return buildPlan({ config, bundle, account: await inspectAccount({ config, deps }), secrets: SECRET_VALUES, origins: prepared.origins });
+  };
+  const pinned = await planFor(validateSelfHostConfig(rawConfig, { defaultCoreVersion: '0.3.163' }));
+  assert.deepEqual(pinned.problems, []);
+  assert.match(pinned.notices[0], /pins Core 0\.3\.0, but this checkout is Core 0\.3\.163/);
+  assert.deepEqual((await planFor(validateSelfHostConfig(rawConfig, { defaultCoreVersion: '0.3.0' }))).notices, []);
+  assert.deepEqual((await planFor(validateSelfHostConfig({ ...rawConfig, core_version: undefined }, { defaultCoreVersion: '0.3.0' }))).notices, []);
+});
+
+test('the example configuration installs the release of the checkout', () => {
+  const example = JSON.parse(fs.readFileSync(new URL('../config/self-host-cloudflare.example.json', import.meta.url), 'utf8'));
+  assert.equal(example.core_version, undefined);
+  assert.equal(validateSelfHostConfig(example, { defaultCoreVersion: '9.9.9' }).pinnedCoreVersion, null);
+});
+
+test('doctor tells a healthy installation that publishing is not configured', async () => {
+  const config = validateSelfHostConfig(rawConfig);
+  const checks = [
+    { name: 'publishing_github_app', state: 'disabled', required: false, detail: 'not configured' },
+    { name: 'site_hosting', state: 'disabled', required: false, detail: 'not configured' },
+  ];
+  const deps = { ...fakeDeps(), fetch: async url => new Response(JSON.stringify(url.endsWith('/api/readyz')
+    ? { ready: true, checks: url.includes('forms') ? [] : checks }
+    : { service_role: url.includes('forms') ? 'forms' : 'portal', core_version: '0.3.0' })) };
+  const report = await doctorSelfHost({ config, deps });
+  assert.equal(report.ok, true);
+  assert.equal(report.results[0].notices.length, 1);
+  assert.match(report.results[0].notices[0], /cannot be published yet: the publisher GitHub App is not configured/);
+  assert.deepEqual(report.results[1].notices, []);
+});
+
+test('plan, apply and doctor say when the store transfer token is set on the portal', async t => {
+  const dir = tempDir(t);
+  const config = validateSelfHostConfig(rawConfig, { defaultCoreVersion: '0.3.0' });
+  releasedBundle(t, path.join(dir, 'bundle'));
+  const token = 't'.repeat(40);
+  const notice = storeTransferNotice('typeroll-portal');
+  assert.match(notice, /TYPEROLL_STORE_TRANSFER_TOKEN is set on typeroll-portal/);
+  assert.match(notice, /npx wrangler secret delete TYPEROLL_STORE_TRANSFER_TOKEN --name typeroll-portal$/);
+  const allBuckets = { 'typeroll-media': 'eu', 'typeroll-private-drafts': 'eu', 'typeroll-backups': 'eu' };
+  const installed = extra => ({ 'typeroll-portal': { secrets: [...Object.keys(SECRET_VALUES), ...extra], migration_tag: 'v1' }, 'typeroll-forms': { secrets: Object.keys(SECRET_VALUES) } });
+  const planFor = async (scripts, secrets) => {
+    const deps = fakeDeps({ buckets: allBuckets, scripts });
+    const bundle = await obtainBundle({ config, bundleDir: path.join(dir, 'bundle'), workDir: dir, deps });
+    const prepared = prepareBundle({ bundle, config, workDir: dir });
+    return buildPlan({ config, bundle, account: await inspectAccount({ config, deps }), secrets, origins: prepared.origins });
+  };
+  // Already on the portal, or about to be set by this apply.
+  for (const plan of [await planFor(installed(['TYPEROLL_STORE_TRANSFER_TOKEN']), {}), await planFor(installed([]), { TYPEROLL_STORE_TRANSFER_TOKEN: token }), await planFor({}, { ...SECRET_VALUES, TYPEROLL_STORE_TRANSFER_TOKEN: token })]) {
+    assert.deepEqual(plan.problems, []);
+    assert.deepEqual(plan.notices, [notice]);
+    assert.ok(!JSON.stringify(plan).includes(token));
+  }
+  assert.deepEqual((await planFor(installed([]), {})).notices, []);
+
+  const healthy = fakeDeps();
+  const withToken = await doctorSelfHost({ config, deps: healthy, portalSecrets: ['AUTH_SECRET', 'TYPEROLL_STORE_TRANSFER_TOKEN'] });
+  assert.equal(withToken.ok, true, 'a notice, not a problem');
+  assert.deepEqual(withToken.results.map(result => result.notices), [[notice], []]);
+  assert.deepEqual((await doctorSelfHost({ config, deps: healthy, portalSecrets: ['AUTH_SECRET'] })).results[0].notices, []);
+  assert.deepEqual((await doctorSelfHost({ config, deps: healthy })).results[0].notices, []);
+
+  // The doctor command lists secret names only when it has the deploy token.
+  const file = path.join(dir, 'self-host.cloudflare.json');
+  fs.writeFileSync(file, JSON.stringify(rawConfig));
+  const doctor = async (env, scripts) => {
+    const deps = fakeDeps({ scripts });
+    const outputs = [];
+    const code = await main(['doctor', '--config', file], { env, deps, log: () => {}, out: value => outputs.push(value) });
+    return { code, notices: outputs[0].results[0].notices, listed: deps.calls.filter(call => call[1] === 'secret').map(call => call.slice(1).join(' ')) };
+  };
+  assert.deepEqual(await doctor({ CLOUDFLARE_DEPLOY_API_TOKEN: 'deploy-token' }, installed(['TYPEROLL_STORE_TRANSFER_TOKEN'])),
+    { code: 0, notices: [notice], listed: ['secret list --name typeroll-portal --format json'] });
+  assert.deepEqual(await doctor({ CLOUDFLARE_DEPLOY_API_TOKEN: 'deploy-token' }, installed([])), { code: 0, notices: [], listed: ['secret list --name typeroll-portal --format json'] });
+  assert.deepEqual(await doctor({}, installed(['TYPEROLL_STORE_TRANSFER_TOKEN'])), { code: 0, notices: [], listed: [] });
+  // An apply that sets the token says so in the health report it ends with.
+  const applying = fakeDeps({ buckets: allBuckets });
+  applying.digest = JSON.parse(fs.readFileSync(path.join(dir, 'bundle', assetNames('0.3.0').descriptor), 'utf8')).sha256;
+  const applied = [];
+  const applyArgs = ['apply', '--config', file, '--confirm', ACCOUNT, '--secrets-env', '--bundle-dir', path.join(dir, 'bundle'), '--work-dir', path.join(dir, 'apply')];
+  assert.equal(await main(applyArgs, { env: { ...SECRET_VALUES, TYPEROLL_STORE_TRANSFER_TOKEN: token }, deps: applying, log: () => {}, out: value => applied.push(value) }), 0, JSON.stringify(applied));
+  assert.deepEqual(applied[0].health.results.map(result => result.notices), [[notice], []]);
+  assert.ok(!JSON.stringify(applied).includes(token));
+
+  // A secret list that cannot be read leaves the two endpoint checks as they were.
+  const failing = { ...fakeDeps(), wrangler: async () => { throw new Error('not authorized'); } };
+  assert.equal(await main(['doctor', '--config', file], { env: { CLOUDFLARE_DEPLOY_API_TOKEN: 'deploy-token' }, deps: failing, log: () => {}, out: () => {} }), 0);
+});
+
+test('an installation outside the EU binds its store and buckets without a jurisdiction', async t => {
+  const global = { ...rawConfig, core_version: '0.3.166', jurisdiction: 'global' };
+  assert.equal(validateSelfHostConfig(rawConfig).jurisdiction, 'eu');
+  assert.throws(() => validateSelfHostConfig({ ...rawConfig, jurisdiction: 'fedramp' }), /jurisdiction must be "eu" or "global"/);
+  assert.throws(() => validateSelfHostConfig({ ...rawConfig, jurisdiction: 'global' }), /requires Core 0\.3\.166 or later/);
+  const config = validateSelfHostConfig(global);
+
+  const release = { core_version: '0.3.166', source_sha: SHA, workers: { portal: { main: 'entry.mjs', migrations: generated.migrations, migration_tag: 'v1', crons: ['*/5 * * * *'], bindings: { r2_buckets: ['MIGRATION'] }, secrets_required: [] } } };
+  const { configs, origins } = deriveSelfHostConfigs({ config, generated, release, digest: `sha256:${'d'.repeat(64)}` });
+  for (const derived of Object.values(configs)) assert.equal(derived.vars.STORE_JURISDICTION, 'global');
+  assert.deepEqual(configs.portal.r2_buckets, [{ binding: 'MIGRATION', bucket_name: 'typeroll-backups' }]);
+  assert.ok(!('R2_EU_BUCKETS' in configs.portal.vars), 'no bucket of a global installation uses the EU endpoint');
+  // The rules follow the choice: an EU binding in a global installation is refused, and the reverse.
+  assert.match(validateDerivedConfig({ ...configs.portal, r2_buckets: [{ binding: 'MIGRATION', bucket_name: 'b', jurisdiction: 'eu' }] }, 'portal', config).join('\n'), /bound in jurisdiction global/);
+  assert.match(validateDerivedConfig(configs.portal, 'portal', validateSelfHostConfig(rawConfig)).join('\n'), /STORE_JURISDICTION must be eu/);
+
+  const bundle = { release, digest: `sha256:${'d'.repeat(64)}` };
+  const deps = fakeDeps({ buckets: { 'typeroll-media': 'default' } });
+  const account = await inspectAccount({ config, deps });
+  assert.ok(deps.calls.filter(call => call[0] === 'api' && call[1].includes('/r2/buckets/')).every(call => !('cf-r2-jurisdiction' in call[2])));
+  const plan = buildPlan({ config, bundle, account, secrets: SECRET_VALUES, origins });
+  assert.deepEqual(plan.problems, []);
+  assert.equal(plan.jurisdiction, 'global');
+  assert.deepEqual(plan.buckets.media, { name: 'typeroll-media', action: 'present' });
+  assert.deepEqual(plan.buckets.backups, { name: 'typeroll-backups', action: 'create (global)' });
+  const dir = tempDir(t);
+  await applySelfHost({ config, bundle, prepared: { configPaths: { portal: 'p.json', forms: 'f.json' } }, plan, secrets: {}, workDir: dir, deps });
+  const created = deps.calls.filter(call => call[0] === 'wrangler' && call[1] === 'r2');
+  assert.deepEqual(created.map(call => call.slice(1)), [['r2', 'bucket', 'create', 'typeroll-private-drafts'], ['r2', 'bucket', 'create', 'typeroll-backups']]);
+
+  const euBucket = await inspectAccount({ config, deps: fakeDeps({ buckets: { 'typeroll-media': 'eu' } }) });
+  assert.match(buildPlan({ config, bundle, account: euBucket, secrets: SECRET_VALUES, origins }).problems.join('\n'), /typeroll-media exists outside the global jurisdiction/);
+});
+
+test('refuses to move the store of an existing installation to another jurisdiction', async () => {
+  const release = { core_version: '0.3.166', source_sha: SHA, workers: { portal: { migration_tag: 'v1', migrations: [{ tag: 'v1' }], secrets_required: [] } } };
+  const bundle = { release, digest: `sha256:${'d'.repeat(64)}` };
+  const installed = store_jurisdiction => ({ 'typeroll-portal': { migration_tag: 'v1', secrets: Object.keys(SECRET_VALUES), store_jurisdiction }, 'typeroll-forms': { secrets: Object.keys(SECRET_VALUES) } });
+  const problems = async (raw, scripts) => {
+    const config = validateSelfHostConfig({ ...rawConfig, core_version: '0.3.166', ...raw });
+    return buildPlan({ config, bundle, account: await inspectAccount({ config, deps: fakeDeps({ scripts }) }), secrets: {}, origins: {} }).problems;
+  };
+  assert.match((await problems({ jurisdiction: 'global' }, installed('eu'))).join('\n'), /typeroll-portal keeps its store in jurisdiction eu, and the configuration says global/);
+  assert.match((await problems({}, installed('global'))).join('\n'), /keeps its store in jurisdiction global, and the configuration says eu/);
+  // Releases before the choice existed installed in the EU and may not show the variable.
+  assert.match((await problems({ jurisdiction: 'global' }, installed(undefined))).join('\n'), /keeps its store in jurisdiction eu/);
+  assert.deepEqual(await problems({}, installed(undefined)), []);
+  assert.deepEqual(await problems({}, installed('eu')), []);
+  assert.deepEqual(await problems({ jurisdiction: 'global' }, installed('global')), []);
+  assert.deepEqual(await problems({ jurisdiction: 'global' }, {}), [
+    'typeroll-portal is missing required secrets: ' + Object.keys(SECRET_VALUES).sort().join(', '),
+    'typeroll-forms is missing required secrets: AUTH_SECRET, EXTENSION_SIGNING_PRIVATE_JWK, FORMS_HMAC_SECRET, INTEGRATIONS_SECRET_KEY',
+  ]);
 });
 
 test('doctor reports a wrong release and failing readiness checks by name only', async () => {

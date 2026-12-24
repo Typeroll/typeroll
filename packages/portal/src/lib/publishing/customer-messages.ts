@@ -90,10 +90,25 @@ function assigned(job: CustomerJobView, host: string) {
 
 const activating = (host: string) => `Your site address ${host} is being activated. This usually takes a few minutes; the publication finishes on its own.`;
 
+// customer-runner.ts: a host that already serves the publication while Cloudflare activates its address (addressActivatingPhase and its message).
+const ADDRESS_ACTIVATING = /^(?:activating (\S+)$|(\S+) answers with this publication, and Cloudflare is still activating the address)/;
+const ADDRESS_UNCONFIRMED = /^(\S+) answers with this publication, but Cloudflare still reported/;
+/** The host whose address is still being activated although it serves the publication, when the phase or message says so. */
+function activatingAddress(text: string | null | undefined): string | null {
+  const match = text?.match(ADDRESS_ACTIVATING);
+  return match ? match[1] ?? match[2] : null;
+}
+
 /** The status line shown while a publication runs, or null when there is none. */
 export function customerVerificationNotice(job: CustomerJobView | null | undefined, siteId: string): CustomerNotice | null {
   const message = job?.verification_message;
   if (!job || !message) return null;
+  const served = activatingAddress(message);
+  if (served) return { text: assigned(job, served) ? activating(served)
+    : `${served} shows the site, and its secure connection is still being activated at the hosting provider, so a browser may not open it yet. This usually takes a few minutes; the publication finishes on its own.` };
+  const unconfirmed = message.match(ADDRESS_UNCONFIRMED)?.[1];
+  if (unconfirmed) return { text: `${unconfirmed} shows the site, but the hosting provider had not confirmed its secure connection when the publication finished. If a browser cannot open it yet, try again in a few minutes.`,
+    ...(assigned(job, unconfirmed) ? {} : { href: publishingSettingsHref(siteId), hrefLabel: 'What to check in Publishing settings' }) };
   const host = pagesDomainHost(job, message);
   if (host && assigned(job, host)) return { text: activating(host) };
   if (host) return { text: `${host} is not active at the hosting provider yet, so it does not show the site. The publication keeps checking on its own.`,
@@ -126,6 +141,8 @@ function queueState(job: CustomerJobView): string | null {
 export function customerPhase(job: CustomerJobView | null | undefined): string | null {
   const phase = job?.phase;
   if (!phase) return null;
+  const served = activatingAddress(phase);
+  if (served) return assigned(job!, served) ? 'Activating your address' : `Activating ${served}`;
   const host = pagesDomainHost(job!, phase);
   if (host) return assigned(job!, host) ? 'Activating your address' : `Waiting for ${host} to become active`;
   // A queue sentence is too long for a button: the label names the wait, customerQueueNotice explains it.
@@ -401,12 +418,14 @@ export interface CustomerHistoryJob {
   serving?: { state?: string } | null;
   pages_cache_retention?: unknown[] | null;
   triggered_by?: string;
+  verification_message?: string | null;
 }
 
 /** A publication's status in plain words (Overview → Recent deploys). */
 export function customerJobStatus(job: CustomerHistoryJob): string {
   if (job.serving?.state === 'live_unverified') return 'Live · final check incomplete';
-  if (job.status === 'succeeded') return job.dry_run ? 'Test build finished' : job.pages_cache_retention?.length ? 'Published · cache warning' : 'Published';
+  if (job.status === 'succeeded') return job.dry_run ? 'Test build finished' : job.pages_cache_retention?.length ? 'Published · cache warning'
+    : ADDRESS_UNCONFIRMED.test(job.verification_message ?? '') ? 'Published · address not confirmed' : 'Published';
   if (job.status === 'failed') return 'Not published';
   if (job.status === 'running') return 'Publishing';
   if (job.status === 'queued') return 'Waiting to start';

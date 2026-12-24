@@ -13,6 +13,7 @@
 // fixed messages are stored.
 
 import { getStore } from '../datastore';
+import { isSecretCryptoConfigured } from '../secret-crypto';
 import { cloudflareSetup } from './cloudflare-config';
 import { ConnectionError, getConnection, type Connection } from './connections';
 import { ProviderError, ProviderTransportError } from './providers.mjs';
@@ -128,6 +129,8 @@ export interface CloudflareBlockerContext {
   /** Where the failure happened, to tell an authorization problem from a Pages permission problem. */
   step?: 'token' | 'accounts' | 'account' | 'pages';
   limit?: number;
+  /** The installation has no Cloudflare sign-in, and this connection can be made with an API token instead. */
+  apiToken?: boolean;
 }
 
 /** Human names of the OAuth scopes Typeroll requires, as Cloudflare's consent page lists them. */
@@ -205,6 +208,9 @@ export function cloudflareBlocker(code: CloudflareBlockerCode, context: Cloudfla
       return make('you', `Cloudflare is limiting requests right now. Nothing was changed. Try again in ${waitText(seconds)}.`, retryAction(context), { retry_after: seconds });
     }
     case 'publisher_oauth_misconfigured':
+      // Not a dead end: the Publishing page and the API (`action: "connect"`) accept a Cloudflare API token.
+      if (context.apiToken) return make('publisher', 'Sign-in with Cloudflare is not offered on this Typeroll installation. Connect with a Cloudflare API token instead: Account → Publishing → Cloudflare account → Connect with API keys. Nothing in your Cloudflare account needs to change. The operator of this installation can set up Cloudflare sign-in later.',
+        { kind: 'contact_publisher', label: 'What the publisher must change', url: help(code) });
       return make('publisher', `The publisher’s Cloudflare sign-in is not configured correctly${context.detail ? ` (${context.detail})` : ''}. The operator of this Typeroll installation must fix it. Nothing in your Cloudflare account needs to change.`,
         { kind: 'contact_publisher', label: 'What the publisher must change', url: help(code) });
   }
@@ -329,9 +335,15 @@ export function cloudflareOrganizationView(value: CloudflareConnectionDiagnosis)
 
 /** Diagnosis for a connection with no relevant attempt or check on record. */
 export function synthesizedCloudflareDiagnosis(connection: Connection, groupId: string, attemptedBy: string | null = null): CloudflareConnectionDiagnosis {
-  if (!cloudflareSetup().available) {
+  const signIn = cloudflareSetup().available;
+  // A connection saved with an API token needs encrypted storage, not the publisher's Cloudflare sign-in.
+  const apiToken = isSecretCryptoConfigured();
+  const usable = signIn || (apiToken && (connection.auth_method ?? 'api_token') === 'api_token');
+  if (!signIn && !(usable && connection.status === 'connected' && connection.cloudflare)) {
     return composeCloudflareDiagnosis({ groupId, revision: connection.revision, attemptedBy, connected: connection.status === 'connected',
-      blockers: [cloudflareBlocker('publisher_oauth_misconfigured', { detail: 'Cloudflare sign-in or encrypted credential storage is not set up' })] });
+      blockers: [cloudflareBlocker('publisher_oauth_misconfigured', { detail: 'Cloudflare sign-in or encrypted credential storage is not set up',
+        // The portal offers the API token form for the organization's own connection.
+        apiToken: apiToken && groupId === 'default' && connection.status !== 'connected' })] });
   }
   if (connection.status === 'connected' && connection.cloudflare) {
     return composeCloudflareDiagnosis({ groupId, revision: connection.revision, attemptedBy, connected: true, scope: 'connection',

@@ -107,12 +107,70 @@ describe('block type tools', () => {
     expect(text('read_block_type')).toContain('part_styles');
   });
 
-  it('list_block_types summarises composed types without their composition', async () => {
-    const { client } = await connect('full', {}, () => Response.json({ block_types: [{ ...definition, id: 'icon_list', styles: 'x', styles_compiled: 'y' }] }));
-    const result = await client.callTool({ name: 'list_block_types', arguments: {} }) as { content: Array<{ text: string }> };
-    const body = JSON.parse(result.content[0]!.text) as { block_types: Array<Record<string, unknown>> };
-    expect(body.block_types[0]).toMatchObject({ id: 'icon_list', composed: true, schema: definition.schema });
-    expect(body.block_types[0]).not.toHaveProperty('composition');
-    expect(body.block_types[0]).not.toHaveProperty('styles_compiled');
+  const library = {
+    block_types: [
+      { id: 'core/hero', name: 'hero', label: 'Hero', icon: 'star', category: 'layout', container: false, origin: 'core', created_at: '2026-01-01',
+        parts: [{ name: 'heading', label: 'Heading', selector: '.hero-title', target: 'heading' }],
+        schema: [{ name: 'title', type: 'text', label: 'Title', required: true, help: 'x'.repeat(400) }, { name: 'image', type: 'image', label: 'Image' }],
+        template: '<section>{{title}}</section>', styles: '.hero{}', render_versions: [{ from: 16, template: '<section class="v16">{{title}}</section>', styles: '.hero{color:red}' }] },
+      { id: 'core/columns', name: 'columns', label: 'Two columns', category: 'layout', container: 'slots', slot_count: 2, origin: 'core', schema: [], template: '<div>{{slot:0}}</div>' },
+      { ...definition, id: 'icon_list', description: 'Benefits with an icon each.', category: 'custom', container: false, origin: 'ai', styles: 'x', styles_compiled: 'y' },
+    ],
+  };
+  const list = async (args: Record<string, unknown>) => {
+    const { client } = await connect('full', {}, () => Response.json(library));
+    const result = await client.callTool({ name: 'list_block_types', arguments: args }) as { isError?: boolean; content: Array<{ text: string }> };
+    expect(result.isError).not.toBe(true);
+    return JSON.parse(result.content[0]!.text) as { block_types: Array<Record<string, unknown>>; total: number; not_found?: string[]; next?: string };
+  };
+
+  it('list_block_types names each type in a few fields by default', async () => {
+    const body = await list({});
+    expect(body.block_types).toEqual([
+      { id: 'core/hero', label: 'Hero', category: 'layout', origin: 'core', fields: 2, required: ['title'] },
+      { id: 'core/columns', label: 'Two columns', category: 'layout', origin: 'core', slot_count: 2, container: 'slots', fields: 0 },
+      { id: 'icon_list', label: 'Icon list', description: 'Benefits with an icon each.', category: 'custom', origin: 'ai', composed: true, fields: 1 },
+    ]);
+    expect(body.total).toBe(3);
+    expect(body.next).toContain('detail "schema"');
+    expect(body.next).toContain('read_block_type');
+  });
+
+  it('list_block_types stays small for a library of the size of the core set', async () => {
+    const big = { block_types: Array.from({ length: 90 }, (_, index) => ({ ...library.block_types[0], id: `core/type_${index}`,
+      schema: Array.from({ length: 40 }, (_, field) => ({ name: `field_${field}`, type: 'text', label: `Field ${field}`, help: 'h'.repeat(200) })),
+      render_versions: [{ from: 16, template: 't'.repeat(5000), styles: 's'.repeat(5000) }] })) };
+    const { client } = await connect('full', {}, () => Response.json(big));
+    const size = async (args: Record<string, unknown>) => ((await client.callTool({ name: 'list_block_types', arguments: args })) as { content: Array<{ text: string }> }).content[0]!.text.length;
+    expect(JSON.stringify(big).length).toBeGreaterThan(1_000_000);
+    expect(await size({})).toBeLessThan(20_000);
+    expect(await size({ ids: ['core/type_3'], detail: 'schema' })).toBeLessThan(20_000);
+  });
+
+  it('list_block_types returns the fields of chosen types without their markup', async () => {
+    const body = await list({ ids: ['core/hero', 'icon_list', 'core/nope'], detail: 'schema' });
+    expect(body.block_types.map(type => type.id)).toEqual(['core/hero', 'icon_list']);
+    expect(body.not_found).toEqual(['core/nope']);
+    expect(body.block_types[0]).toMatchObject({ schema: library.block_types[0]!.schema, parts: library.block_types[0]!.parts });
+    expect(body.block_types[1]).toMatchObject({ composed: true, schema: definition.schema });
+    for (const type of body.block_types) for (const field of ['template', 'styles', 'styles_compiled', 'script', 'composition', 'render_versions']) expect(type).not.toHaveProperty(field);
+    expect(body).not.toHaveProperty('next');
+  });
+
+  it('list_block_types filters by category and keeps full definitions on request', async () => {
+    expect((await list({ category: 'layout' })).block_types.map(type => type.id)).toEqual(['core/hero', 'core/columns']);
+    expect((await list({ category: 'media' })).total).toBe(0);
+    const full = await list({ ids: ['core/hero'], full: true });
+    expect(full.block_types).toEqual([library.block_types[0]]);
+    expect((await list({ ids: ['core/hero'], detail: 'full' })).block_types).toEqual([library.block_types[0]]);
+    // `detail` wins over the earlier flag.
+    expect((await list({ ids: ['core/hero'], detail: 'summary', full: true })).block_types[0]).not.toHaveProperty('schema');
+  });
+
+  it('list_block_types describes the summary, the filters and where the fields are', () => {
+    const tool = blockTypeTools.find(candidate => candidate.name === 'list_block_types')!;
+    for (const needle of ['SUMMARY', 'no field schema', '`ids`', 'detail "schema"', 'read_block_type']) expect(tool.description).toContain(needle);
+    expect(tool.description).not.toContain('full field schema');
+    expect(Object.keys(tool.inputSchema!).sort()).toEqual(['category', 'detail', 'full', 'ids', 'include_core', 'version']);
   });
 });

@@ -53,12 +53,14 @@ export async function resolveSiteForwarding(orgId: string, siteId: string, now =
 /**
  * When forwarding ends: the later of the grace period after the target's
  * first publication and the margin after the source's deployment stopped
- * serving. Null while either has not happened (a hold without a serving
- * snapshot only waits for the publication).
+ * serving. A target that never publishes the site (its domain was given up, as
+ * the source confirmed) starts the grace period when the serving stopped. Null
+ * while neither has happened (a hold without a serving snapshot only waits for
+ * the publication).
  */
 export function forwardingEnds(hold: Pick<SiteTransferHold, 'serving' | 'serving_released_at'>, published: number | null): number | null {
-  if (published === null) return null;
-  const grace = published + SITE_TRANSFER_FORWARDING_GRACE_DAYS * 86_400_000;
+  if (published === null && !(hold.serving && hold.serving_released_at)) return null;
+  const grace = (published ?? Date.parse(hold.serving_released_at!)) + SITE_TRANSFER_FORWARDING_GRACE_DAYS * 86_400_000;
   if (!hold.serving) return grace;
   if (!hold.serving_released_at) return null;
   return Math.max(grace, Date.parse(hold.serving_released_at) + SITE_TRANSFER_FORWARDING_RELEASE_MARGIN_DAYS * 86_400_000);

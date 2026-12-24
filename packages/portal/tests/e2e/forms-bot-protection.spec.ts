@@ -11,7 +11,7 @@
  */
 import { createHash } from 'node:crypto';
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
-import { buildCoreBlockRegistry, formShellCss, formsRuntimeJs, renderFormHtml, type Form } from '@typeroll/shared';
+import { buildCoreBlockRegistry, formShellCss, formsRuntimeScript, renderFormHtml, type Form } from '@typeroll/shared';
 
 import { gotoReady } from './helpers/ready';
 import { DEFAULT_MAIN, DEFAULT_SITE, e2eStore } from './helpers/store';
@@ -48,7 +48,7 @@ async function servePage(page: Page, baseURL: string, form: Form, renderVersion:
     form,
     { submit_url: `${origin}/api/forms/submit`, submit_token: token },
     { registry: buildCoreBlockRegistry(), lang: 'en', renderVersion },
-  )}<style>${formShellCss(renderVersion)}</style><script>${formsRuntimeJs(renderVersion)}</script></main></body></html>`;
+  )}<style>${formShellCss(renderVersion)}</style><script>${formsRuntimeScript(renderVersion, [`${origin}/api/forms/submit`])}</script></main></body></html>`;
   for (const context of contexts) await context.route(`${origin}/__e2e/forms/${form.id}`, (route) => route.fulfill({ contentType: 'text/html', body: html }));
   return token;
 }

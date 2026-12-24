@@ -330,7 +330,10 @@ describe('execution', () => {
 
   it('exports the submissions for the source before deleting them when the sender chose so', async () => {
     await seed();
-    await (await store()).setDoc(`${paths.submissions(SOURCE, SITE)}/loose`, { status: 'complete', data: { note: 'no form' }, created_at: '2026-02-02T00:00:00Z' });
+    await (await store()).setDoc(`${paths.submissions(SOURCE, SITE)}/loose`, {
+      status: 'complete', data: { note: 'no form' }, created_at: '2026-02-02T00:00:00Z',
+      submitted_from_ip: '203.0.113.7', spam_signals: { score: 1 }, required_completion: { state: 'done', secret_enc: 'enc:value' },
+    });
     const t = await tokens();
     const created = await propose(t.owner, 'export_then_delete');
     const done = await acceptAndFinish(t.towner, created.json.transfer.id);
@@ -346,8 +349,13 @@ describe('execution', () => {
     expect(exported.format).toBe('typeroll-form-submissions-export/1');
     expect(exported.submissions).toBe(2);
     expect(exported.parts[0]).toMatchObject({ form_id: 'contact', submissions: [expect.objectContaining({ data: { name: 'Ada' } })] });
-    // A submission that names no form is exported as stored, not lost.
-    expect(exported.parts[1]).toMatchObject({ form_id: null, submissions: [expect.objectContaining({ data: { note: 'no form' } })] });
+    // A submission that names no form is exported too, as the administrator's view of it.
+    expect(exported.parts[1]).toMatchObject({ form_id: null, submissions: [expect.objectContaining({ id: 'loose', data: { note: 'no form' } })] });
+    const loose = exported.parts[1]!.submissions[0] as Record<string, unknown>;
+    expect(loose).not.toHaveProperty('submitted_from_ip');
+    expect(loose).not.toHaveProperty('spam_signals');
+    expect(loose).not.toHaveProperty('required_completion');
+    expect(JSON.stringify(exported)).not.toMatch(/203\.0\.113\.7|secret_enc/);
     const forTarget = await GET({ request: request('GET', url, t.towner, TARGET), params: { transferId: created.json.transfer.id } } as never) as Response;
     expect(forTarget.status).toBe(404);
   });

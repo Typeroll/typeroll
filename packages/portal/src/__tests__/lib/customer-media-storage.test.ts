@@ -44,12 +44,12 @@ it('uploads directly to the owner account and stores no bearer URLs or credentia
 });
 
 it('uses private draft storage before setup but never falls back after a customer disconnect', async () => {
-  const before = await createMediaUpload('org', 'site', { filename: 'first.pdf', contentType: 'application/pdf', actor: 'test' });
+  const before = await createMediaUpload('org', 'site', { filename: 'first.pdf', contentType: 'application/pdf', size: 3, actor: 'test' });
   expect(before.storage).toBe('draft_r2');
   expect(new URL(before.uploadUrl).pathname).toContain('/private-drafts/');
   await connect();
   await getStore().updateDoc(connectionPath('org', 'cloudflare'), { status: 'disconnected', encrypted_credentials: null });
-  await expect(createMediaUpload('org', 'site', { filename: 'second.pdf', contentType: 'application/pdf', actor: 'test' })).rejects.toThrow('original R2');
+  await expect(createMediaUpload('org', 'site', { filename: 'second.pdf', contentType: 'application/pdf', size: 3, actor: 'test' })).rejects.toThrow('original R2');
 });
 
 it('verifies immutable bytes and finalizes late grants at their recorded destination', async () => {
@@ -77,7 +77,7 @@ it('verifies immutable bytes and finalizes late grants at their recorded destina
 
 it('does not publish or freeze corrupt uploads', async () => {
   await connect();
-  const upload = await createMediaUpload('org', 'site', { filename: 'letter.pdf', contentType: 'application/pdf', actor: 'test' });
+  const upload = await createMediaUpload('org', 'site', { filename: 'letter.pdf', contentType: 'application/pdf', size: 3, actor: 'test' });
   const send = vi.spyOn(S3Client.prototype, 'send').mockImplementation(async () => ({ Body: { transformToByteArray: async () => Buffer.from('abc') }, ContentLength: 3, ETag: 'etag' }));
   await expect(finalizeStoredMedia('org', 'site', upload.mediaId, '0'.repeat(64))).rejects.toThrow('does not match');
   expect(send).toHaveBeenCalledTimes(1);

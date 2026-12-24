@@ -1,6 +1,6 @@
 import { fallBack, ignoreError } from '../runtime/error-log';
 import { randomUUID } from 'node:crypto';
-import { paths, type Site } from '@typeroll/shared';
+import { paths, siteTransferPaths, type Site, type SiteTransfer } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { ConnectionError } from './connections';
 import { HOSTED_MODE } from './site-hosting';
@@ -221,13 +221,26 @@ export function domainReleaseHosts(orgId: string, siteId: string, site: Pick<Sit
   return { website, held: sorted, custom: sorted.filter(host => isCustomHost(orgId, siteId, host)) };
 }
 
-/** The publication ids this site produced, and whether they cover the publications that went to its host. */
-function ownPublications(jobs: DeployRecord[], config: DomainConfiguration, target: PublishingTarget | null) {
-  const recorded = new Set<string>();
+/**
+ * The publication a site arrived with when a transfer moved its domain too: a
+ * copy of the sender's, served from the receiver's own Pages project. The site
+ * has no deploy history or publishing target of its own before it publishes,
+ * so without this a receiver that never publishes could not release the domain.
+ */
+async function arrivedPublication(orgId: string, siteId: string, site: Pick<Site, 'transferred_from'>): Promise<PublicationRef | null> {
+  const transferId = site.transferred_from?.at(-1)?.transfer_id;
+  const transfer = transferId ? await getStore().getDoc<SiteTransfer>(siteTransferPaths.transfer(transferId)) : null;
+  const moved = transfer?.target_org_id === orgId && transfer.target_site_id === siteId ? transfer.domain?.result : null;
+  return moved ? { publication_id: moved.publication_id, account_id: moved.account_id, project: moved.project, hosting_group_id: moved.hosting_group_id, website_host: moved.website_host } : null;
+}
+
+/** The publication ids this site produced or arrived with, and whether they cover the publications that went to its host. */
+function ownPublications(jobs: DeployRecord[], config: DomainConfiguration, target: PublishingTarget | null, arrived: PublicationRef | null) {
+  const recorded = new Set<string>(arrived?.publication_id ? [arrived.publication_id] : []);
   for (const job of jobs) {
     for (const id of [job.git_publication?.publication_id, job.git_publication?.source_publication_id, job.source_publication?.publication_id]) if (id) recorded.add(id);
   }
-  const anchors = [config.published?.publication_id, target?.last_publication?.publication_id].filter((id): id is string => !!id);
+  const anchors = [config.published?.publication_id, target?.last_publication?.publication_id, arrived?.publication_id].filter((id): id is string => !!id);
   const ids = new Set([...recorded, ...anchors, ...[config.candidate?.id, config.serving_check?.publication_id].filter((id): id is string => !!id)]);
   return { ids: [...ids].sort(), complete: anchors.length > 0 && anchors.every(id => recorded.has(id)) };
 }
@@ -244,10 +257,10 @@ async function targetOwner(orgId: string, siteId: string, target: PublishingTarg
   return owner && !TERMINAL.has(owner.status ?? '') ? target.job_id : null;
 }
 
-/** Every Pages project this site published to, from its history and its target. */
-function publishedProjects(jobs: DeployRecord[], target: PublishingTarget | null) {
+/** Every Pages project this site published to or arrived in, from its history and its target. */
+function publishedProjects(jobs: DeployRecord[], target: PublishingTarget | null, arrived: PublicationRef | null) {
   const projects = new Map<string, { account_id: string; project: string; hosting_group_id: string }>();
-  for (const ref of [target?.last_publication, ...jobs.map(job => job.git_publication)]) {
+  for (const ref of [target?.last_publication, ...jobs.map(job => job.git_publication), arrived]) {
     if (!ref?.account_id || !ref.project) continue;
     const key = `${ref.account_id}/${ref.project}`;
     if (!projects.has(key)) projects.set(key, { account_id: ref.account_id, project: ref.project, hosting_group_id: ref.hosting_group_id ?? 'default' });
@@ -307,18 +320,25 @@ export interface DomainReleaseSnapshot {
   history_complete: boolean;
   /** Every Pages project the site published to. */
   pages_projects: Array<{ account_id: string; project: string; hosting_group_id: string }>;
+  /**
+   * Hosts a transfer moved to another account. The project here may still list them (Cloudflare calls them
+   * deactivated); the transfer's cleanup detaches them, so that listing does not count as serving.
+   */
+  moved_hosts?: string[];
 }
 
-/** The site's publishing target and deploy history, as a release reads them. */
-async function readPublishingRecords(orgId: string, siteId: string) {
+/** The site's publishing target, deploy history and the publication it arrived with, as a release reads them. */
+async function readPublishingRecords(orgId: string, siteId: string, site: Pick<Site, 'transferred_from'>) {
   const store = getStore();
-  const [target, jobs] = await Promise.all([store.getDoc<PublishingTarget>(targetPath(orgId, siteId)), store.listDocs<DeployRecord>(paths.deploys(orgId, siteId))]);
-  return { target, jobs };
+  const [target, jobs, arrived] = await Promise.all([
+    store.getDoc<PublishingTarget>(targetPath(orgId, siteId)), store.listDocs<DeployRecord>(paths.deploys(orgId, siteId)), arrivedPublication(orgId, siteId, site),
+  ]);
+  return { target, jobs, arrived };
 }
 
-function snapshotFrom(orgId: string, siteId: string, site: Pick<Site, 'domain'>, config: DomainConfiguration, target: PublishingTarget | null, jobs: DeployRecord[]): DomainReleaseSnapshot {
+function snapshotFrom(orgId: string, siteId: string, site: Pick<Site, 'domain'>, config: DomainConfiguration, { target, jobs, arrived }: Awaited<ReturnType<typeof readPublishingRecords>>): DomainReleaseSnapshot {
   const hosts = domainReleaseHosts(orgId, siteId, site, config);
-  const own = ownPublications(jobs, config, target);
+  const own = ownPublications(jobs, config, target, arrived);
   const primary = hosts.website[0];
   const others = new Map<string, string>();
   if (primary) {
@@ -330,9 +350,9 @@ function snapshotFrom(orgId: string, siteId: string, site: Pick<Site, 'domain'>,
   return {
     website_hosts: hosts.website, held_hosts: hosts.held, custom_hosts: hosts.custom,
     redirect_hosts: [...others].map(([host, target]) => ({ host, target })),
-    expected_publication: config.published?.publication_id ?? target?.last_publication?.publication_id ?? '',
+    expected_publication: config.published?.publication_id ?? target?.last_publication?.publication_id ?? arrived?.publication_id ?? '',
     own_publications: own.ids, history_complete: own.complete,
-    pages_projects: publishedProjects(jobs, target),
+    pages_projects: publishedProjects(jobs, target, arrived),
   };
 }
 
@@ -344,7 +364,7 @@ async function observeSnapshot(orgId: string, snapshot: DomainReleaseSnapshot, f
   ]);
   const groups = [...new Set(snapshot.pages_projects.map(ref => ref.hosting_group_id))];
   const [pages, dns] = await Promise.all([
-    Promise.all(snapshot.pages_projects.map(ref => observePagesProject(orgId, ref, snapshot.custom_hosts))),
+    Promise.all(snapshot.pages_projects.map(ref => observePagesProject(orgId, ref, snapshot.custom_hosts.filter(host => !snapshot.moved_hosts?.includes(host))))),
     Promise.all([...new Set(observations.filter(unanswered).map(item => item.host))].map(host => proveHostUnresolved(orgId, host, { groups }))),
   ]);
   return { observations, pages, dns };
@@ -352,8 +372,7 @@ async function observeSnapshot(orgId: string, snapshot: DomainReleaseSnapshot, f
 
 /** Read what a later release check needs from the site's records while the site still exists. Writes nothing. */
 export async function snapshotDomainRelease(orgId: string, siteId: string, site: Site, config: DomainConfiguration): Promise<DomainReleaseSnapshot> {
-  const { target, jobs } = await readPublishingRecords(orgId, siteId);
-  return snapshotFrom(orgId, siteId, site, config, target, jobs);
+  return snapshotFrom(orgId, siteId, site, config, await readPublishingRecords(orgId, siteId, site));
 }
 
 const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
@@ -373,6 +392,7 @@ export async function checkDomainReleaseSnapshot(orgId: string, snapshot: Domain
     own_publications: strings(snapshot?.own_publications), history_complete: snapshot?.history_complete === true,
     pages_projects: Array.isArray(snapshot?.pages_projects) ? snapshot.pages_projects.filter(ref => typeof ref?.account_id === 'string' && typeof ref?.project === 'string')
       .map(ref => ({ account_id: ref.account_id, project: ref.project, hosting_group_id: typeof ref.hosting_group_id === 'string' ? ref.hosting_group_id : 'default' })) : [],
+    moved_hosts: strings(snapshot?.moved_hosts),
   };
   const evidence: DomainReleaseEvidence = {
     publishing_mode: 'customer_git', website_hosts: clean.website_hosts, held_hosts: clean.held_hosts, custom_hosts: clean.custom_hosts,
@@ -391,10 +411,10 @@ export async function gatherDomainReleaseEvidence(orgId: string, siteId: string,
     traffic_switch_in_progress: config.state === 'distributing', publications_in_progress: [], observations: [], own_publications: [], history_complete: false, pages: [],
   };
   if (base.publishing_mode === 'hosted' || !hosts.website.length) return base;
-  const { target, jobs } = await readPublishingRecords(orgId, siteId);
+  const records = await readPublishingRecords(orgId, siteId, site), { target, jobs } = records;
   const owner = await targetOwner(orgId, siteId, target);
   base.publications_in_progress = [...new Set([...owner ? [owner] : [], ...activeMainJobs(jobs)])].sort();
-  const snapshot = snapshotFrom(orgId, siteId, site, config, target, jobs);
+  const snapshot = snapshotFrom(orgId, siteId, site, config, records);
   base.own_publications = snapshot.own_publications; base.history_complete = snapshot.history_complete;
   Object.assign(base, await observeSnapshot(orgId, snapshot, fetchImpl));
   return base;

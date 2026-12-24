@@ -478,7 +478,22 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A container with the layout Flex, and one with the content spacing Article, are unchanged.',
     ],
   },
+  {
+    version: 44, core_version: '0.3.166', title: 'No image element without an image',
+    changes: [
+      'A hero, testimonial, team member, media card, feature row or author line without its picture has no <img> for it, and no empty box around it. Before, the page carried a hidden <img> without an address, which is invalid HTML.',
+      'A feature row without a picture keeps its text across the whole row, as before.',
+      'A logo without a picture, and a before and after comparison that lacks one of its two pictures, are not shown. The editor keeps them, so the picture can be chosen.',
+    ],
+  },
 ];
+
+/**
+ * Render version from which a block without its picture has no <img> for it: the element and a wrapper that
+ * exists only for it are left out (tier1-blocks.ts), and a logo or comparison without its pictures is not shown
+ * (render-blocks.ts).
+ */
+export const IMAGELESS_MARKUP_RENDER_VERSION = 44;
 
 /** Render version from which an <img>'s own width in pixels gives its `sizes` when it has none (seo-transform.ts). */
 export const AUTHOR_WIDTH_SIZES_RENDER_VERSION = 42;

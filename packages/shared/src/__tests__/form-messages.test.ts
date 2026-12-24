@@ -7,9 +7,13 @@ import { describe, it, expect } from 'vitest';
 import { buildCoreBlockRegistry } from '../index.js';
 import { formMessage } from '../form-fields.js';
 import { renderFormHtml } from '../render-form.js';
-import { FORMS_RUNTIME_JS } from '../forms-runtime.js';
+import { formsRuntimeScript } from '../forms-runtime.js';
 import { buildExtensionRuntimeScript } from '../extensions-runtime.js';
 import type { Form } from '../types.js';
+
+// The page's forms script as the renderer emits it: the runtime, told the submit URLs of the forms on the page.
+const formsScript = (w: { document: { querySelectorAll(selector: string): ArrayLike<unknown> } }, renderVersion?: number): string =>
+  formsRuntimeScript(renderVersion, Array.from(w.document.querySelectorAll('form'), (form) => (form as { action: string }).action));
 
 const registry = buildCoreBlockRegistry();
 const embed = { submit_url: 'https://forms.example/api/forms/submit', submit_token: 'tok' };
@@ -33,7 +37,7 @@ async function withForm(form: Form, lang: string, url: string, fetchImpl: Fetch,
     window.document.documentElement.lang = lang;
     window.document.body.innerHTML = renderFormHtml(form, embed, { registry, lang });
     window.fetch = fetchImpl as never;
-    window.eval(FORMS_RUNTIME_JS);
+    window.eval(formsScript(window));
     window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
     await run(window, window.document.querySelector('form') as unknown as HTMLFormElement);
   } finally {
@@ -167,7 +171,7 @@ describe('campaign parameters', () => {
     const window = new Window({ url: 'https://site.example/?utm_campaign=var' });
     try {
       window.document.body.innerHTML = renderFormHtml(steps, embed, { registry, lang: 'sv' });
-      window.eval(FORMS_RUNTIME_JS);
+      window.eval(formsScript(window));
       window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
       expect((window.document.querySelector('input[name=utm_campaign]') as unknown as HTMLInputElement).value).toBe('var');
     } finally {

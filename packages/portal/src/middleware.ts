@@ -18,6 +18,7 @@ import { StorageDocumentError } from './lib/firestore-codec';
 import { measureRequestStep, withApiRequestTiming } from './lib/runtime/request-timing';
 import { logError, withErrorLog } from './lib/runtime/error-log';
 import { finishAfterResponse } from './lib/runtime/background-tasks';
+import { publicRequestOrigin } from './lib/preview-headers';
 
 /**
  * The active site version (main vs a branch) travels in a cookie. Middleware
@@ -241,5 +242,47 @@ async function accessUnavailable(error: AccessProviderFailure, url: URL, request
   }
 }
 
-export const onRequest = defineMiddleware((context, next) => withErrorLog(context, () => withApiRequestTiming(context.request, async () =>
-  applyNoSniff(await refuseWhenAccessUnavailable(() => handleRequest(context, next), context, next))), finishAfterResponse));
+/** An installation whose public address is HTTPS is used over HTTPS only. Local and plain-HTTP development addresses are left alone. */
+function httpsOnly(): boolean {
+  return /^https:\/\//i.test(process.env.PORTAL_PUBLIC_URL?.trim() ?? '');
+}
+
+/** The HTTPS address of a request that arrived over plain HTTP, when this installation is HTTPS only. */
+function httpsAddress(request: Request): string | null {
+  if (!httpsOnly() || !publicRequestOrigin(request).startsWith('http://')) return null;
+  const url = new URL(request.url);
+  // A request to the process itself, such as a container health check, never left the machine.
+  if (/^(localhost|127(\.\d{1,3}){3}|\[::1\])$/i.test(url.hostname)) return null;
+  url.protocol = 'https:';
+  return url.toString();
+}
+
+/**
+ * Tells the browser to keep using HTTPS for this host, and to send only the origin to other sites.
+ * The host alone, without subdomains: other names under the same domain belong to the operator.
+ */
+function applyTransportPolicy(response: Response): Response {
+  const hsts = httpsOnly() && !response.headers.has('strict-transport-security');
+  const referrer = !response.headers.has('referrer-policy');
+  if (!hsts && !referrer) return response;
+  const apply = (headers: Headers) => {
+    if (hsts) headers.set('Strict-Transport-Security', 'max-age=31536000');
+    if (referrer) headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  };
+  try {
+    apply(response.headers);
+    return response;
+  } catch {
+    const copy = new Response(response.body, response);
+    apply(copy.headers);
+    return copy;
+  }
+}
+
+export const onRequest = defineMiddleware((context, next) => {
+  const secure = httpsAddress(context.request);
+  // 308 keeps the method, so nothing is replayed as a GET; the browser asks again over HTTPS.
+  if (secure) return new Response(null, { status: 308, headers: { Location: secure, 'Cache-Control': 'no-store' } });
+  return withErrorLog(context, () => withApiRequestTiming(context.request, async () =>
+    applyTransportPolicy(applyNoSniff(await refuseWhenAccessUnavailable(() => handleRequest(context, next), context, next)))), finishAfterResponse);
+});

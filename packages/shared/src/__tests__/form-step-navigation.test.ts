@@ -4,8 +4,12 @@ import { Window } from 'happy-dom';
 import { describe, it, expect } from 'vitest';
 import { buildCoreBlockRegistry } from '../index.js';
 import { FORM_SHELL_CSS, renderFormHtml } from '../render-form.js';
-import { FORMS_RUNTIME_JS } from '../forms-runtime.js';
+import { formsRuntimeScript } from '../forms-runtime.js';
 import type { Form } from '../types.js';
+
+// The page's forms script as the renderer emits it: the runtime, told the submit URLs of the forms on the page.
+const formsScript = (w: { document: { querySelectorAll(selector: string): ArrayLike<unknown> } }, renderVersion?: number): string =>
+  formsRuntimeScript(renderVersion, Array.from(w.document.querySelectorAll('form'), (form) => (form as { action: string }).action));
 
 const registry = buildCoreBlockRegistry();
 
@@ -126,7 +130,7 @@ async function mount(form: Form, respond: (body: Record<string, string>) => unkn
     posts.push(body);
     return new Response(JSON.stringify(respond(body)));
   }) as never;
-  window.eval(FORMS_RUNTIME_JS);
+  window.eval(formsScript(window));
   window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
   const el = (selector: string) => window.document.querySelector(selector) as unknown as El;
   const submit = async () => {

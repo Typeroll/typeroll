@@ -7,8 +7,9 @@
 // key off NODE_ENV. Every condition below is required:
 //   TYPEROLL_LOCAL_E2E=allow  explicit switch, written only by start-worker.mjs
 //   no AUTH_SECRET            a portal with accounts never trusts E2E identities
-//   STORE_JURISDICTION=none   deployed stores are always in the EU jurisdiction;
-//                             only local workerd has none
+//   STORE_JURISDICTION=none   deployed stores are eu or global (the self-host
+//                             profile accepts nothing else); only local workerd
+//                             has none
 //   loopback PORTAL_PUBLIC_URL  a deployed portal has a public origin
 
 const LOOPBACK_HOST = /^(localhost|127\.0\.0\.1|\[::1\])$/;

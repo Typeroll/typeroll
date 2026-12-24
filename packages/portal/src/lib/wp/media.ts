@@ -3,7 +3,7 @@ import { copyWithTransferService } from '../media/remote-transfer';
 import { importStorageStatus, requireImportStorage } from '../media/import-policy';
 import { canonicalMediaType, paths, type Media } from '@typeroll/shared';
 import type { ReadWriteStore } from '../datastore';
-import { createMediaUpload, finalizeTransferredMedia, storageClient } from '../publishing/media-storage';
+import { finalizeTransferredMedia, reserveMediaTransfer, storageClient } from '../publishing/media-storage';
 import { preferredPublicMediaPath, wordpressMediaPath } from '../media/public-path';
 import { durableTransfer, remoteMediaTransfers, transferPath } from '../media/transfer';
 import { MediaImportPendingError, permanentImportFailure, scheduleImportRetry, type ImportingMedia } from '../media/import-retry';
@@ -90,7 +90,7 @@ export class WPMediaTransfer {
     const derived = options.filename ?? sanitizeFilename(filenameFromUrl(sourceUrl));
     const contentType = options.contentType ? canonicalMediaType(options.contentType) : guessMimeType(derived);
     // A name without the type's extension gets it appended, whether chosen or
-    // taken from the source URL; createMediaUpload answers 415 for other types.
+    // taken from the source URL; reserveMediaTransfer answers 415 for other types.
     const filename = derivedFilename(derived, contentType);
     const publicPath = options.filename === undefined ? undefined : preferredPublicMediaPath({ filename, mime_type: contentType } as Media);
     return this.transferPrivate(sourceUrl, filename, contentType, options.altText ?? '', undefined, undefined, publicPath);
@@ -127,7 +127,7 @@ export class WPMediaTransfer {
     const rejected = candidates.find(item => item.import_rejected);
     if (rejected) throw new ConnectionError(rejected.import_error ?? 'The source SVG was rejected.', 400, 'media_svg_invalid');
     const pending = candidates.find(item => item.import_pending && item.storage?.state === 'uploading');
-    const upload = pending ? { mediaId: pending.id, key: pending.storage!.key, cdnUrl: pending.cdn_url } : await createMediaUpload(this.orgId, this.siteId, { filename, contentType, altText, actor: 'wordpress-import' });
+    const upload = pending ? { mediaId: pending.id, key: pending.storage!.key, cdnUrl: pending.cdn_url } : await reserveMediaTransfer(this.orgId, this.siteId, { filename, contentType, altText, actor: 'wordpress-import' });
     const mediaPath = `${paths.media(this.orgId, this.siteId)}/${upload.mediaId}`;
     await this.store.updateDoc(mediaPath, { source_url: oldUrl, source_aliases: [oldUrl], import_pending: true, ...(!pending && publicPath ? { public_path: publicPath } : {}) });
     const media = await this.store.getDoc<Media>(mediaPath);
@@ -202,7 +202,7 @@ export function sanitizeFilename(s: string): string {
   return (safe.slice(0, safe.length - extension.length).slice(0, 80 - extension.length) + extension) || 'file';
 }
 
-/** Names keep their extension only when it matches the type; otherwise the type's extension is appended. Unsupported types are refused by createMediaUpload. */
+/** Names keep their extension only when it matches the type; otherwise the type's extension is appended. Unsupported types are refused by reserveMediaTransfer. */
 function derivedFilename(filename: string, contentType: string): string {
   return allowedMediaExtensions(contentType).length ? withMediaExtension(filename, contentType) : filename;
 }

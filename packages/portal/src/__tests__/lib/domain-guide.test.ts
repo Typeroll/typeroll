@@ -3,7 +3,8 @@ import { paths } from '@typeroll/shared';
 import { getStore } from '../../lib/datastore';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { getSiteDomains, saveSiteDomains } from '../../lib/publishing/domain-config';
-const mocks = vi.hoisted(() => ({ provider: vi.fn(), ready: vi.fn(), launch: vi.fn(), previous: vi.fn(), repair: vi.fn() }));
+const mocks = vi.hoisted(() => ({ provider: vi.fn(), ready: vi.fn(), launch: vi.fn(), previous: vi.fn(), repair: vi.fn(), owner: vi.fn() }));
+vi.mock('../../lib/publishing/cloudflare-account-claims', async original => ({ ...await original<object>(), cloudflareResourceOwner: mocks.owner }));
 vi.mock('node:dns/promises', () => ({ Resolver: class { async resolveNs() { return ['ns2.example.net', 'ns1.example.net']; } } }));
 vi.mock('../../lib/publishing/host-checks', async original => ({ ...await original<object>(), siteZoneSources: async () => [{ account: 'hosting', accountId: 'account', provider: mocks.provider }] }));
 vi.mock('../../lib/publishing/readiness', () => ({ publishingReadiness: mocks.ready }));
@@ -23,6 +24,7 @@ beforeEach(async () => {
   network.respond = () => { throw new TypeError('no network in tests'); };
   mocks.ready.mockResolvedValue({ ready: true, required: [] });
   mocks.previous.mockResolvedValue([]);
+  mocks.owner.mockResolvedValue(null);
   mocks.launch.mockResolvedValue({ launch_ready: false, issues: [{ detail: 'Verify the remaining legacy URLs.' }] });
   mocks.provider.mockImplementation(async route => route.startsWith('/zones?') ? [{ id: 'zone', name: 'example.com', status: 'active', account: { id: 'account' }, name_servers: ['ns1.example.net', 'ns2.example.net'] }] : [{ certificate_status: 'active', hosts: ['example.com', '*.example.com'] }]);
   await getStore().setDoc(paths.site('org', 'site'), { name: 'Site', publishing_mode: 'customer_git' });
@@ -53,6 +55,29 @@ it('does not mistake a failed publishing readiness read for a redirect-capacity 
   expect(guide.can_prepare).toBe(false);
   expect(guide.checks.find(check => check.id === 'publishing_ready')).toMatchObject({ status: 'action_required', message: 'Reconnect the hosting account.' });
   expect(guide.checks.find(check => check.id === 'redirect_capacity')?.status).toBe('ready');
+});
+it('says on check that another Pages project of the account holds the future hostname, before a publication is spent on it', async () => {
+  await getStore().setDoc(`${paths.site('org', 'site')}/publishing_targets/main`, { last_publication: { publication_id: 'first', project: 'typeroll-site', account_id: 'account' } });
+  const base = mocks.provider.getMockImplementation()!;
+  let holder = 'old-site';
+  mocks.provider.mockImplementation(async (route: string, options?: unknown) => route === '/accounts/account/pages/projects'
+    ? [{ name: 'typeroll-site', domains: ['typeroll-site.pages.dev'] }, { name: holder, domains: [`${holder}.pages.dev`, 'example.com'] }] : base(route, options));
+  const guide = await readDomainGuide('org', 'site');
+  const check = guide.checks.find(check => check.id === 'pages_domain_elsewhere:example.com');
+  expect(check).toMatchObject({ status: 'action_required', details: { code: 'pages_domain_attached_elsewhere', attached_project: 'old-site' } });
+  expect(check!.message).toContain('example.com is attached as a custom domain to the Cloudflare Pages project old-site in this Cloudflare account');
+  expect(guide).toMatchObject({ can_prepare: false, next_action: 'prepare' });
+  expect(mocks.provider.mock.calls.every(([, options]) => !options?.method)).toBe(true);
+  // A project of another Organization in a shared account is not named.
+  mocks.owner.mockResolvedValue('other-org');
+  const foreign = (await readDomainGuide('org', 'site')).checks.find(check => check.id === 'pages_domain_elsewhere:example.com');
+  expect(foreign).toMatchObject({ status: 'action_required', details: { code: 'hostname_used_by_other_organization' } });
+  expect(JSON.stringify(foreign)).not.toContain('old-site');
+  // The site's own project holding the hostname is the normal state after a preparation.
+  holder = 'typeroll-site';
+  const own = await readDomainGuide('org', 'site');
+  expect(own.checks.some(check => check.id.startsWith('pages_domain_elsewhere:'))).toBe(false);
+  expect(own.can_prepare).toBe(true);
 });
 it('reports the latest main publication failure instead of offering an older DNS approval', async () => {
   const {siteDomainConfigPath}=await import('../../lib/publishing/domain-config');
@@ -252,9 +277,10 @@ describe('a candidate that waits for approval', () => {
     const stored = await getSiteDomains('org', 'site');
     pages = { status: 'active' };
     // The queue is not part of this test; the decision before it is.
-    await approveDomainCutover('org', 'site', { revision: stored.revision, candidate_id: 'cand' }).catch(error => expect(error).toMatchObject({ code: 'cutover_enqueue_failed' }));
+    // The name's record still leads to the old host, so the owning organization approves.
+    await approveDomainCutover('org', 'site', { revision: stored.revision, candidate_id: 'cand' }, { owner: true }).catch(error => expect(error).toMatchObject({ code: 'cutover_enqueue_failed' }));
     expect(domainReads()).toBe(1);
     const approved = await getStore().getDoc<any>(siteDomainConfigPath('org', 'site'));
-    expect(approved).toMatchObject({ state: 'distributing', validation_timeout_minutes: 30, approved_preparation: { certificate_ready: true, provider_status: 'active' } });
+    expect(approved).toMatchObject({ state: 'distributing', validation_timeout_minutes: 30, approved_preparation: { certificate_ready: true, provider_status: 'active', owner_approval_required: true } });
   });
 });

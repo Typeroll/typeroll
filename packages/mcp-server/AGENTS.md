@@ -283,13 +283,16 @@ maps to one HTTP endpoint; the actual logic runs in the customer's portal
   - **Third-party** (origin: 'third_party') — imported from .tcblocks
     packages via `import_block_types`.
 
-  `list_block_types` returns ALL of them in one list as a lightweight
-  summary: each entry's id, label, description, category, container/slot
-  info, origin, `composed: true` for composed types, and full field schema
-  (names, types, defaults) — but NOT the template/composition/styles/script
-  (omitted so the list stays within token budget as the library grows).
-  Use `read_block_type` for one block's definition, or pass `full:true` to
-  inline it for every block. Always call this FIRST before working with
+  `list_block_types` returns ALL of them in one short list: each entry's id,
+  label, description (when it has one), category, container/slot info,
+  origin, `composed: true` for composed types, `fields` (how many) and
+  `required` (the names of its required fields). It carries no field
+  schema, so the list stays small however large the library is. For the
+  fields and parts of the types you chose, pass `ids` with
+  `detail: "schema"` (a few types per call); `category` and
+  `include_core: false` narrow the list. Use `read_block_type` for one
+  block's whole definition with markup and CSS; `detail: "full"` inlines
+  that for every listed type and is over 1 MB without `ids`. Always call this FIRST before working with
   blocks — never hardcode block ids or field names, the available set is
   per-site.
 
@@ -686,8 +689,9 @@ goes through the MCP:
 **Capability discovery is a required gate for every build, migration and
 redesign.** Before reaching for a `core/html` block, hand-writing a component,
 or reporting that Typeroll lacks a feature, call `get_site_capabilities` and
-`list_block_types` (`full:true` only when you need every template). If a likely
-type appears, call `read_block_type` and inspect its schema. A capability gap is
+`list_block_types` (a short list of every type). If a likely type appears, read
+its fields with `list_block_types ids=[…] detail="schema"` or `read_block_type`
+and inspect its schema. A capability gap is
 valid only after those reads show that neither a core/site block nor a
 composition of `core/section`, layout blocks, `core/repeater`, template blocks,
 or a custom block type can express the requirement. Record the calls and the
@@ -707,8 +711,9 @@ not optional discovery.
    support from remembered release notes.
 7. `list_block_types` — every block type usable on this site: core
    (always available, ids like `core/section`), custom (origin: 'user'),
-   and third-party (origin: 'third_party'). Each entry includes the
-   full schema so you know what `data.X` fields each block accepts.
+   and third-party (origin: 'third_party'). Then `ids` with
+   `detail: "schema"` for the types you will use: their schema says what
+   `data.X` fields each block accepts.
 8. `list_page_templates` — PageTemplate docs that wrap pages.
 9. `list_menus` — the navigation menus and the locations they fill
    (`primary`, `footer`, `mobile`). Add or move header and footer links in
@@ -734,12 +739,21 @@ page once sent a whole redesign off the approved wording.) The Site notebook
 the owner's rules, decisions, sources and page notes. Keep them there rather
 than in local files, so every agent and person on the Site reads the same.
 
-**Don't have a site yet?** With an org-scoped key you can `create_site
-name="Acme"` — it bootstraps settings + a published Home page + a published
+**Don't have a site yet?** With a personal connection (pass `organization_id`)
+or an organization API key you can `create_site name="Acme"` — it bootstraps settings + a published Home page + a published
 header/footer that link only to it, and returns the new site id. Use that id as `site_id`
 (hosted) / `TYPEROLL_SITE_ID` (stdio) for follow-ups, then run
-`list_skills` → `read_skill tr-new-site` to design it. A site-scoped key
-can't create sites (it's bound to one) and gets a 403.
+`list_skills` → `read_skill tr-new-site` to design it. An API key bound to
+one site can't create sites and gets a 403.
+
+**A site that was never published.** Its saved changes answer "waits until
+the site is published for the first time". That does not say publishing is
+set up: a write does not check it, and the answer adds `publishing_setup`
+(`checked: false`) naming `read_publishing_readiness`. Call that once on a new
+site. `ready: false` comes with `required`, each with a `code`, a `message`
+and the `settings_url` where the owner finishes it (GitHub, Cloudflare, the
+build engine, a site address). Tell the user early; editing and previews work
+without it.
 
 ## Common operations
 
@@ -828,10 +842,12 @@ there is no template). Discover-then-build:
 
 ```
 list_block_types
-# → [{ id: "core/section", category: "layout", container: true, schema: [{ name: "width", type: "select", options: ["narrow","normal","wide","full"] }, …] },
-#    { id: "core/columns", container: "slots", slot_count: 2, slot_labels: ["Left","Right"], schema: [...] },
-#    { id: "hero_bold", origin: "user", schema: [...] },   ← any custom blocks on this site
+# → [{ id: "core/section", label: "Section", category: "layout", container: true, fields: 32 },
+#    { id: "core/columns", container: "slots", slot_count: 2, slot_labels: ["Left","Right"], fields: 14 },
+#    { id: "hero_bold", origin: "user", fields: 5, required: ["title"] },   ← any custom blocks on this site
 #    …]
+list_block_types ids=["core/section","hero_bold"] detail="schema"
+# → the same types with schema: [{ name: "width", type: "select", options: ["narrow","normal","wide","full"] }, …] and parts
 
 get_page_blocks page_id=home
 # → { content_mode: 'blocks', blocks: [...] }
@@ -1491,7 +1507,7 @@ preview.
 | Family       | Tools |
 |---|---|
 | **Guide + skills (playbook)** | `read_guide` (returns this whole guide — the bridge for hosted clients that can't read it off disk), `list_skills`, `read_skill` — the bundled `tr-*.md` recipes (incl. `tr-responsive` for per-breakpoint layout). Call `list_skills` first when a task looks like "build / migrate / redesign a site", then `read_skill name=…`. No API key or site context needed. |
-| **Discovery** | `get_site`, `create_site`, `create_site_and_migrate`, `create_site_and_plan` (org-scoped key only — see below), `update_site` (incl. `ai_scripts_enabled`, admin), `list_versions`, `read_site_settings` |
+| **Discovery** | `get_site`, `create_site`, `create_site_and_migrate`, `create_site_and_plan` (a personal connection or an organization API key, not a key bound to one site — see below), `update_site` (incl. `ai_scripts_enabled`, admin), `list_versions`, `read_site_settings` |
 | **Demo sites** | `create_site` with `kind: "demo"`, `list_sites` with `kind` (`site` or `demo`), `promote_demo_site` (turns a demo into an ordinary site; owner-organization admin, irreversible). |
 | **Site lifecycle** | `archive_site`, `restore_site`, `release_publishing_domain` (a custom domain the site provably no longer serves; datastore-only), `purge_site_media` (archived sites only, irreversible). Owner-organization admin, as in the portal. `get_site_deletion_inventory`, `delete_site` (archived sites only, permanent; an organization owner's own connection, after the owner confirms the inventory). `get_site_transfer_inventory`, `create_site_transfer` (an owner's own connection), `list_site_transfers`, `get_site_transfer`, `accept_site_transfer`, `continue_site_transfer`, `decline_site_transfer`, `cancel_site_transfer`, `get_site_transfer_backup`, `confirm_site_transfer_domain_moved` (owners and administrators, personal connection; each step after the person confirms). |
 | **Workflows** | `list_workflows`, `start_workflow` (write; `rebuild_deploy` admin), `get_workflow`, `approve_workflow` (only `paused_for_review`, with the user's consent), `cancel_workflow` |

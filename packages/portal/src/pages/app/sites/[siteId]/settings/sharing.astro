@@ -6,7 +6,7 @@
 import AppLayout from '../../../../../layouts/AppLayout.astro';
 import { loadSiteContext } from '../../../../../lib/access';
 import { accessProviderDescription, externalAccessActive } from '../../../../../lib/access-provider';
-import { listSharesForSite, sharesVisibleTo } from '../../../../../lib/shares';
+import { listSharesForSite, sharesVisibleTo, withShareState } from '../../../../../lib/shares';
 import SharingManager from '../../../../../components/SharingManager.tsx';
 
 const ctx = await loadSiteContext(Astro);
@@ -21,7 +21,7 @@ const managed = externalAccessActive();
 if (managed) Astro.response.headers.set('Cache-Control', 'no-store');
 const providerName = managed ? (await accessProviderDescription())?.name ?? 'your identity provider' : '';
 // An admin share sees its own share, never the owner's other shares.
-const shares = managed ? [] : sharesVisibleTo(ctx, await listSharesForSite(orgId, siteId));
+const shares = managed ? [] : withShareState(sharesVisibleTo(ctx, await listSharesForSite(orgId, siteId)));
 ---
 <AppLayout title={`Sharing — ${site.name}`} siteId={siteId}>
   <div class="app-header">

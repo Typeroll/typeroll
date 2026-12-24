@@ -46,6 +46,80 @@ describe('portal sign-in', () => {
     expect((await session(browser))?.user).toMatchObject({ email: 'ada@example.test', emailVerified: true });
   });
 
+  it('keeps the sign-up password when the link opens in the browser that signed up, and replaces its earlier session', async () => {
+    const browser = new Browser(auth.handler);
+    await browser.post('/api/auth/sign-up/email', { email: 'same@example.test', password: 'correct horse battery', name: 'Same' });
+    await browser.post('/api/auth/sign-in/email', { email: 'same@example.test', password: 'correct horse battery' });
+    const before = (await session(browser))!;
+    expect(before.user.emailVerified).toBe(false);
+    const copy = new Browser(auth.handler);
+    copy.cookies = new Map(browser.cookies);
+
+    await browser.request(linkFrom(mail[0]!));
+    const after = (await session(browser))!;
+    expect(after.user).toMatchObject({ email: 'same@example.test', emailVerified: true });
+    expect(after.session.id).not.toBe(before.session.id);
+    expect(await session(copy)).toBeNull();
+    expect((await new Browser(auth.handler).post('/api/auth/sign-in/email', { email: 'same@example.test', password: 'correct horse battery' })).status).toBe(200);
+  });
+
+  it('ends earlier sessions and the sign-up password when the link opens in another browser', async () => {
+    const first = new Browser(auth.handler, '198.51.100.40');
+    await first.post('/api/auth/sign-up/email', { email: 'other@example.test', password: 'earlier horse battery', name: 'First' });
+    await first.post('/api/auth/sign-in/email', { email: 'other@example.test', password: 'earlier horse battery' });
+    const userId = (await session(first))!.user.id;
+    const started = Date.now();
+
+    const owner = new Browser(auth.handler);
+    await owner.request(linkFrom(mail[0]!));
+    expect((await session(owner))?.user).toMatchObject({ email: 'other@example.test', emailVerified: true });
+
+    expect(await session(first)).toBeNull();
+    expect((await new Browser(auth.handler).post('/api/auth/sign-in/email', { email: 'other@example.test', password: 'earlier horse battery' })).status).toBe(401);
+    expect(await store.listDocs('auth_account')).toEqual([]);
+    expect(await store.listDocs('auth_session')).toHaveLength(1);
+    const user = await store.getDoc<{ credentialsValidAfter?: string; emailVerified?: boolean }>(`auth_user/${userId}`);
+    expect(user?.emailVerified).toBe(true);
+    expect(Date.parse(user!.credentialsValidAfter!)).toBeGreaterThanOrEqual(started);
+
+    // The person sets a password of their own through a reset.
+    mail = [];
+    await owner.post('/api/auth/request-password-reset', { email: 'other@example.test', redirectTo: '/reset-password' });
+    const token = new URL(linkFrom(mail[0]!), ORIGIN).pathname.split('/').pop()!;
+    expect((await owner.post('/api/auth/reset-password', { token, newPassword: 'a password of my own' })).status).toBe(200);
+    expect((await new Browser(auth.handler).post('/api/auth/sign-in/email', { email: 'other@example.test', password: 'a password of my own' })).status).toBe(200);
+  });
+
+  it('keeps the password when the same browser signed up again for the address before confirming', async () => {
+    const browser = new Browser(auth.handler);
+    await browser.post('/api/auth/sign-up/email', { email: 'again@example.test', password: 'correct horse battery', name: 'Again' });
+    await browser.post('/api/auth/sign-up/email', { email: 'again@example.test', password: 'correct horse battery', name: 'Again' });
+    await browser.request(linkFrom(mail[0]!));
+    expect((await session(browser))?.user.emailVerified).toBe(true);
+    expect((await new Browser(auth.handler).post('/api/auth/sign-in/email', { email: 'again@example.test', password: 'correct horse battery' })).status).toBe(200);
+  });
+
+  it('removes a provider login an unconfirmed account already had when the link confirms the address', async () => {
+    const browser = new Browser(auth.handler);
+    await browser.post('/api/auth/sign-up/email', { email: 'legacy@example.test', password: 'correct horse battery', name: 'Legacy' });
+    const [user] = await store.listDocs<{ id: string }>('auth_user');
+    await store.setDoc('auth_account/earlier-login', { userId: user!.id, providerId: 'github', accountId: '4242', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+    await browser.request(linkFrom(mail[0]!));
+    expect((await session(browser))?.user.emailVerified).toBe(true);
+    expect((await store.listDocs<{ providerId: string }>('auth_account')).map(account => account.providerId)).toEqual(['credential']);
+  });
+
+  it('does not keep a password for a browser whose sign-up created no account', async () => {
+    await new Browser(auth.handler, '198.51.100.41').post('/api/auth/sign-up/email', { email: 'twice@example.test', password: 'earlier horse battery', name: 'First' });
+    const second = new Browser(auth.handler, '198.51.100.42');
+    await second.post('/api/auth/sign-up/email', { email: 'twice@example.test', password: 'second horse battery', name: 'Second' });
+    await second.request(linkFrom(mail[0]!));
+    expect((await session(second))?.user.emailVerified).toBe(true);
+    for (const password of ['earlier horse battery', 'second horse battery']) {
+      expect((await new Browser(auth.handler).post('/api/auth/sign-in/email', { email: 'twice@example.test', password })).status).toBe(401);
+    }
+  });
+
   it('answers a sign-up for an existing address like a new one and mails the owner instead', async () => {
     await new Browser(auth.handler).post('/api/auth/sign-up/email', { email: 'taken@example.test', password: 'correct horse battery', name: 'Owner' });
     mail = [];
@@ -59,8 +133,13 @@ describe('portal sign-in', () => {
     });
     const [existingBody, freshBody] = await Promise.all([existing.json(), fresh.json()]);
     expect(shape(existingBody)).toEqual({ ...shape(freshBody), user: { ...shape(freshBody).user, email: 'taken@example.test' } });
-    expect(existing.headers.getSetCookie()).toEqual([]);
-    expect(fresh.headers.getSetCookie()).toEqual([]);
+    // Neither starts a session; both remember the browser the same way.
+    const cookieShape = (response: Response) => response.headers.getSetCookie().map(line => line.replace(/=[^;]*/, '=<value>'));
+    expect(cookieShape(existing)).toEqual(cookieShape(fresh));
+    expect(cookieShape(fresh)).toHaveLength(1);
+    expect(cookieShape(fresh)[0]).toMatch(/signup_browser=<value>;.*HttpOnly/i);
+    const cookieValue = (response: Response) => response.headers.getSetCookie()[0]!.split(';')[0]!.split('=')[1]!;
+    expect(cookieValue(existing)).toHaveLength(cookieValue(fresh).length);
 
     expect(mail.map(message => [message.to, message.subject])).toEqual([
       ['taken@example.test', 'Someone tried to create a Typeroll account with your email address'],
@@ -84,7 +163,7 @@ describe('portal sign-in', () => {
       user: Object.fromEntries(Object.entries(body.user).map(([key, value]) => [key, key === 'id' || key.endsWith('At') ? typeof value : value])),
     });
     expect(shape(await second.json())).toEqual(shape(await first.json()));
-    expect(second.headers.getSetCookie()).toEqual([]);
+    expect(second.headers.getSetCookie().map(line => line.replace(/=[^;]*/, '=<value>'))).toEqual(first.headers.getSetCookie().map(line => line.replace(/=[^;]*/, '=<value>')));
     expect(mail.map(message => message.to)).toEqual(['busy@example.test']);
   });
 
@@ -233,8 +312,9 @@ describe('GitHub sign-in and an unconfirmed password account', () => {
 
   it('keeps the password of a confirmed account when GitHub is linked', async () => {
     auth = createPortalAuth({ secret: SECRET, baseURL: ORIGIN, store: () => store, github: GITHUB });
-    await new Browser(auth.handler).post('/api/auth/sign-up/email', { email: 'kept@example.test', password: 'correct horse battery', name: 'Kept' });
-    await new Browser(auth.handler).request(linkFrom(mail[0]!));
+    const signedUp = new Browser(auth.handler);
+    await signedUp.post('/api/auth/sign-up/email', { email: 'kept@example.test', password: 'correct horse battery', name: 'Kept' });
+    await signedUp.request(linkFrom(mail[0]!));
     stubGitHub('kept@example.test', true);
     expect((await githubSignIn(new Browser(auth.handler))).headers.get('location')).toBe('/app');
     expect((await new Browser(auth.handler).post('/api/auth/sign-in/email', { email: 'kept@example.test', password: 'correct horse battery' })).status).toBe(200);

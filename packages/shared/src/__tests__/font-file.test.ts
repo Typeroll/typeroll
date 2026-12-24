@@ -1,12 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
-import { encodeWoff2, fallbackOverrides, FontFileError, fontFileFormat, readFontFile, readFontTables } from '../font-file.js';
+import { encodeWoff2, fallbackOverrides, FontFileError, fontFileFormat, MAX_FONT_DECODED_BYTES, readFontFile, readFontTables } from '../font-file.js';
 
 const codecs = {
-  brotliDecompress: (data: Uint8Array) => new Uint8Array(zlib.brotliDecompressSync(data)),
-  inflate: (data: Uint8Array) => new Uint8Array(zlib.inflateSync(data)),
+  brotliDecompress: (data: Uint8Array, maxOutputLength?: number) => new Uint8Array(zlib.brotliDecompressSync(data, maxOutputLength ? { maxOutputLength } : {})),
+  inflate: (data: Uint8Array, maxOutputLength?: number) => new Uint8Array(zlib.inflateSync(data, maxOutputLength ? { maxOutputLength } : {})),
 };
 const brotli = (data: Uint8Array) => new Uint8Array(zlib.brotliCompressSync(data));
 
@@ -126,6 +126,69 @@ describe('readFontFile', () => {
 
   it('needs a codec to decompress', () => {
     expect(() => readFontFile(encodeWoff2(testFont(), brotli))).toThrow(/WOFF2 decompression/);
+  });
+});
+
+/** A WOFF2 file whose directory declares one `head` table of `declared` bytes, over the given Brotli stream. */
+function woff2Declaring(declared: number, compressed: Uint8Array): Uint8Array {
+  const directory = [1]; // known tag 1 (head), null transform
+  const digits: number[] = [];
+  let rest = declared;
+  do { digits.unshift(rest & 0x7f); rest = Math.floor(rest / 128); } while (rest);
+  digits.forEach((digit, i) => directory.push(i < digits.length - 1 ? digit | 0x80 : digit));
+  const out = new Uint8Array(48 + directory.length + compressed.byteLength);
+  const v = new DataView(out.buffer);
+  v.setUint32(0, 0x774f4632); v.setUint32(4, 0x00010000); v.setUint32(8, out.byteLength); v.setUint16(12, 1); v.setUint32(20, compressed.byteLength);
+  out.set(directory, 48); out.set(compressed, 48 + directory.length);
+  return out;
+}
+
+/** A WOFF file whose directory declares one deflated `head` table of `declared` bytes. */
+function woffDeclaring(declared: number, compressed: Uint8Array): Uint8Array {
+  const out = new Uint8Array(64 + compressed.byteLength);
+  const v = new DataView(out.buffer);
+  v.setUint32(0, 0x774f4646); v.setUint32(4, 0x00010000); v.setUint32(8, out.byteLength); v.setUint16(12, 1);
+  [...'head'].forEach((char, i) => { out[44 + i] = char.charCodeAt(0); });
+  v.setUint32(48, 64); v.setUint32(52, compressed.byteLength); v.setUint32(56, declared);
+  out.set(compressed, 64);
+  return out;
+}
+
+describe('decompression bounds', () => {
+  const zeros = new Uint8Array(8 * 1024 * 1024);
+  const spied = () => ({ brotliDecompress: vi.fn(codecs.brotliDecompress), inflate: vi.fn(codecs.inflate) });
+
+  it('stops a WOFF2 stream that expands past the lengths its directory declares', () => {
+    const file = woff2Declaring(54, new Uint8Array(zlib.brotliCompressSync(zeros)));
+    expect(file.byteLength).toBeLessThan(200);
+    const bounded = spied();
+    expect(() => readFontTables(file, bounded)).toThrow(FontFileError);
+    expect(() => readFontTables(file, bounded)).toThrow(/larger than the file declares/);
+    // The codec is given the declared length as its output bound.
+    expect(bounded.brotliDecompress.mock.calls[0]![1]).toBe(54);
+    // A codec that ignores the bound is still refused by the length of what it returned.
+    expect(() => readFontTables(file, { brotliDecompress: data => new Uint8Array(zlib.brotliDecompressSync(data)) })).toThrow(/larger than the file declares/);
+  });
+
+  it('refuses a WOFF2 file that declares more table data than the limit, without decompressing', () => {
+    const bounded = spied();
+    const file = woff2Declaring(MAX_FONT_DECODED_BYTES + 1, new Uint8Array(zlib.brotliCompressSync(zeros)));
+    expect(() => readFontTables(file, bounded)).toThrow(/decompresses to more than 40 MB/);
+    expect(bounded.brotliDecompress).not.toHaveBeenCalled();
+  });
+
+  it('stops a WOFF table that inflates past its declared size', () => {
+    const file = woffDeclaring(54_000, new Uint8Array(zlib.deflateSync(zeros)));
+    const bounded = spied();
+    expect(() => readFontTables(file, bounded)).toThrow(/larger than the file declares/);
+    expect(bounded.inflate.mock.calls[0]![1]).toBe(54_000);
+    expect(() => readFontTables(file, { inflate: data => new Uint8Array(zlib.inflateSync(data)) })).toThrow(FontFileError);
+  });
+
+  it('refuses a WOFF file whose tables declare more than the limit, without inflating', () => {
+    const bounded = spied();
+    expect(() => readFontTables(woffDeclaring(MAX_FONT_DECODED_BYTES + 1, new Uint8Array(zlib.deflateSync(zeros))), bounded)).toThrow(/decompresses to more than 40 MB/);
+    expect(bounded.inflate).not.toHaveBeenCalled();
   });
 });
 

@@ -359,3 +359,27 @@ describe('spam in the inbox', () => {
     expect((await stored()).filter((item) => item.spam)).toHaveLength(1);
   });
 });
+
+describe('what the spam protection settings say about the live pages', () => {
+  const read = async () => (await import('../../lib/forms/turnstile')).readFormSpamProtection(ORG, SITE);
+  const main = async (data: Record<string, unknown>) => {
+    const { getStore } = await import('../../lib/datastore');
+    await getStore().setDoc(paths.version(ORG, SITE, MAIN_VERSION_ID), { name: 'Main', kind: 'main', created_at: 'x', ...data });
+  };
+
+  it('tells a site that was never published from one published before its render version was recorded', async () => {
+    await setup();
+    expect(await read()).toMatchObject({ live_pages_published: false, live_render_version: null, live_pages_have_ticket: false, site_render_version: 1 });
+    await main({ last_deployed_at: '2026-01-02T03:04:05.000Z' });
+    expect(await read()).toMatchObject({ live_pages_published: true, live_render_version: null, live_pages_have_ticket: false });
+  });
+
+  it('reports the render version of the live pages and of the next publication', async () => {
+    await setup({ liveRenderVersion: 34 });
+    const { getStore } = await import('../../lib/datastore');
+    await getStore().setDoc(paths.settings(ORG, SITE), { language: 'sv', render_version: 35 });
+    expect(await read()).toMatchObject({ live_pages_published: true, live_render_version: 34, live_pages_have_ticket: false, site_render_version: 35 });
+    await main({ last_deployed_at: '2026-01-02T03:04:05.000Z', last_deployed_render_version: 35, last_deployed_turnstile_site_key: null });
+    expect(await read()).toMatchObject({ live_pages_published: true, live_render_version: 35, live_pages_have_ticket: true });
+  });
+});

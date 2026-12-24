@@ -4,13 +4,15 @@
 // The bundle is the one Typeroll Cloud deploys (scripts/release-worker-bundle.mjs):
 // verified by digest and GitHub build provenance, extracted unchanged, and
 // uploaded with a wrangler configuration derived from the one the build
-// generated. The derivation adds names, origins, EU R2 buckets and public
-// variables and removes what the platform forbids; bindings, Durable Object
+// generated. The derivation adds names, origins, the R2 buckets and store of
+// the chosen jurisdiction and public variables, and removes what the platform
+// forbids; bindings, Durable Object
 // migrations and the entry module stay as built. Secrets go to Cloudflare by
 // name from a 0600 file or the environment and are never printed.
 //
 // Every side effect goes through injected dependencies (`deps`), so the tests
 // run without wrangler, gh or the network.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
@@ -27,6 +29,12 @@ export const DEPLOY_TOKEN_ENV = 'CLOUDFLARE_DEPLOY_API_TOKEN';
  * here it is the backups bucket, so a restore reads the backup from there.
  */
 export const R2_BINDINGS = { MIGRATION: 'backups' };
+/**
+ * Opens the portal's store transfer endpoint (lib/self-host-cloudflare-backup.mjs).
+ * While it is set its holder can read and restore the whole store, so it
+ * belongs on the portal only for the duration of a backup or restore.
+ */
+export const STORE_TRANSFER_SECRET = 'TYPEROLL_STORE_TRANSFER_TOKEN';
 
 // Secrets each script reads, by name. Values never appear in plans or logs.
 export const SECRETS = {
@@ -49,6 +57,8 @@ export const SECRETS = {
       'FORMS_TURNSTILE_SECRET_KEY',
       'GITHUB_SIGNIN_CLIENT_ID',
       'GITHUB_SIGNIN_CLIENT_SECRET',
+      // A Google service account key (JSON with a private key) for Search Console imports.
+      'GOOGLE_SEARCH_CONSOLE_CREDENTIALS',
       'OIDC_SIGNIN_CLIENT_SECRET',
       'PAGESPEED_API_KEY',
       'SCRAPER_API_KEY',
@@ -56,7 +66,7 @@ export const SECRETS = {
       'TYPEROLL_PUBLISH_CLOUDFLARE_CLIENT_SECRET',
       'TYPEROLL_PUBLISH_GITHUB_CLIENT_SECRET',
       'TYPEROLL_PUBLISH_GITHUB_PRIVATE_KEY',
-      'TYPEROLL_STORE_TRANSFER_TOKEN',
+      STORE_TRANSFER_SECRET,
     ],
   },
   forms: {
@@ -78,6 +88,16 @@ const RESERVED_VARS = new Set([
 const LOCAL_KEYS = ['configPath', 'userConfigPath', 'topLevelName', 'definedEnvironments', 'dev', 'previews'];
 // Workers Logs and traces store data outside the EU. Logs leave through Logpush to EU R2 instead.
 const OBSERVABILITY = { enabled: false, logs: { enabled: false, invocation_logs: false }, traces: { enabled: false } };
+
+/**
+ * Where the installation keeps its data: `eu` binds the store and the buckets
+ * in Cloudflare's EU jurisdiction, `global` binds them without one. Objects and
+ * buckets of one jurisdiction are invisible from the other, so the choice is
+ * made once, at the first apply.
+ */
+export const JURISDICTIONS = ['eu', 'global'];
+/** The first Core whose Worker accepts STORE_JURISDICTION=global (lib/runtime/cloudflare-store.ts). */
+const GLOBAL_JURISDICTION_CORE = [0, 3, 166];
 
 const ACCOUNT_ID = /^[a-f0-9]{32}$/;
 const VERSION = /^\d+\.\d+\.\d+$/;
@@ -106,13 +126,21 @@ export function validateSelfHostConfig(raw, { defaultCoreVersion = SELF_HOST_COR
   const errors = [];
   const check = (condition, message) => { if (!condition) errors.push(message); };
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new SelfHostError('The self-host configuration must be a JSON object');
-  const known = new Set(['$schema', 'account_id', 'core_version', 'bundle_sha256', 'name_prefix', 'portal_host', 'forms_host',
+  const known = new Set(['$schema', 'account_id', 'core_version', 'bundle_sha256', 'jurisdiction', 'name_prefix', 'portal_host', 'forms_host',
     'preview_domain', 'preview_zone_id', 'workers_subdomain', 'buckets', 'media_public_url', 'sites_base_domain', 'logpush', 'vars']);
   for (const key of Object.keys(raw)) check(known.has(key), `unknown setting ${key}`);
   check(ACCOUNT_ID.test(raw.account_id ?? ''), 'account_id must be a 32-character Cloudflare account ID');
   const coreVersion = raw.core_version ?? defaultCoreVersion;
   check(VERSION.test(coreVersion ?? ''), 'core_version must be a released Core version (x.y.z)');
   check(raw.bundle_sha256 === undefined || DIGEST.test(raw.bundle_sha256), 'bundle_sha256 must be sha256:<64 hex>');
+  const jurisdiction = raw.jurisdiction ?? 'eu';
+  check(JURISDICTIONS.includes(jurisdiction), 'jurisdiction must be "eu" or "global"');
+  if (jurisdiction === 'global') {
+    const version = (coreVersion ?? '').split('.').map(Number);
+    const [major, minor, patch] = GLOBAL_JURISDICTION_CORE;
+    check(version.length === 3 && version.every(Number.isInteger) && (version[0] > major || (version[0] === major && (version[1] > minor || (version[1] === minor && version[2] >= patch)))),
+      `jurisdiction "global" requires Core ${GLOBAL_JURISDICTION_CORE.join('.')} or later`);
+  }
   const prefix = raw.name_prefix ?? 'typeroll';
   check(SCRIPT_NAME.test(prefix), 'name_prefix must be lowercase letters, digits and hyphens');
   for (const key of ['portal_host', 'forms_host', 'sites_base_domain']) {
@@ -155,7 +183,10 @@ export function validateSelfHostConfig(raw, { defaultCoreVersion = SELF_HOST_COR
     accountId: raw.account_id,
     preview,
     coreVersion,
+    // Set only when the file pins a release other than this checkout's.
+    pinnedCoreVersion: raw.core_version !== undefined && raw.core_version !== defaultCoreVersion ? { pinned: raw.core_version, checkout: defaultCoreVersion } : null,
     bundleSha256: raw.bundle_sha256 ?? null,
+    jurisdiction,
     scripts: { portal: `${prefix}-portal`, forms: `${prefix}-forms` },
     hosts: raw.portal_host ? { portal: raw.portal_host, forms: raw.forms_host } : null,
     workersSubdomain: raw.workers_subdomain ?? null,
@@ -208,8 +239,10 @@ export function secretNames(contract) {
 /**
  * The release bundle for `config.coreVersion`: from `bundleDir` when it holds
  * the tarball and descriptor, otherwise downloaded from the Core GitHub
- * release with `gh`. Verified by digest, inventory and release contract, then
- * by its GitHub build provenance, before anything uses it.
+ * release with `gh`. The tarball is read from disk once. That buffer is
+ * verified by digest, inventory and release contract, then by its GitHub build
+ * provenance, and is what gets extracted and deployed; the file is not read
+ * again, so a later change to it cannot reach the installation.
  */
 export async function obtainBundle({ config, bundleDir, workDir, deps }) {
   const names = assetNames(config.coreVersion);
@@ -232,18 +265,44 @@ export async function obtainBundle({ config, bundleDir, workDir, deps }) {
   } catch (error) {
     throw new SelfHostError(`The Worker bundle failed verification: ${error.message}`);
   }
-  await verifyAttestation({ tarballPath, deps });
+  await verifyAttestation({ tarball, name: names.tarball, workDir, deps });
   return { tarball, tarballPath, descriptor, release, digest: descriptor.sha256 };
 }
 
-/** The provenance check Core's release runs before it tags, and Cloud runs before it deploys. */
-export async function verifyAttestation({ tarballPath, deps }) {
+/** The SHA-256 subject digests of the attestations `gh attestation verify --format json` accepted. */
+function attestedDigests(output) {
+  let entries;
+  try { entries = JSON.parse(output); } catch { return []; }
+  return (Array.isArray(entries) ? entries : [])
+    .flatMap(entry => entry?.verificationResult?.statement?.subject ?? [])
+    .map(subject => subject?.digest?.sha256)
+    .filter(digest => typeof digest === 'string');
+}
+
+/**
+ * The provenance check Core's release runs before it tags, and Cloud runs
+ * before it deploys, bound to the bytes in memory: `gh` verifies a private
+ * copy written from `tarball`, and the digest GitHub attested must be the
+ * digest of `tarball` itself. The path the bundle was read from is not used.
+ */
+export async function verifyAttestation({ tarball, name, workDir, deps }) {
+  const digest = createHash('sha256').update(tarball).digest('hex');
+  fs.mkdirSync(workDir, { recursive: true, mode: 0o700 });
+  const directory = fs.mkdtempSync(path.join(workDir, 'provenance-'));
+  let output;
   try {
-    await deps.run('gh', ['attestation', 'verify', tarballPath, '--repo', CORE_REPOSITORY,
+    const copy = path.join(directory, path.basename(name));
+    fs.writeFileSync(copy, tarball, { mode: 0o600, flag: 'wx' });
+    output = await deps.run('gh', ['attestation', 'verify', copy, '--repo', CORE_REPOSITORY,
       '--signer-workflow', SIGNER_WORKFLOW, '--source-ref', 'refs/heads/main',
-      '--predicate-type', 'https://slsa.dev/provenance/v1', '--deny-self-hosted-runners']);
+      '--predicate-type', 'https://slsa.dev/provenance/v1', '--deny-self-hosted-runners', '--format', 'json']);
   } catch (error) {
     throw new SelfHostError(`The Worker bundle has no valid GitHub build provenance from ${SIGNER_WORKFLOW}: ${error.message}`);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+  if (!attestedDigests(String(output ?? '')).includes(digest)) {
+    throw new SelfHostError(`GitHub did not report build provenance for the Worker bundle in use (sha256:${digest}); it verified another file, or this GitHub CLI does not list the attested digest (update gh)`);
   }
 }
 
@@ -266,6 +325,12 @@ function baseFrom(generated, config, role, origins) {
   };
 }
 
+/** In an EU installation the profile's own buckets, then any other EU bucket the operator listed in `vars.R2_EU_BUCKETS`. */
+function euBuckets(config) {
+  const listed = (config.vars.R2_EU_BUCKETS ?? '').split(',').map(name => name.trim()).filter(Boolean);
+  return [...new Set([...(config.jurisdiction === 'eu' ? Object.values(config.buckets) : []), ...listed])].join(',');
+}
+
 /** Rebind self service bindings (the Scheduler) to the portal script; refuse any other. */
 function serviceBindings(generated, portalScript) {
   return (generated.services ?? []).map(service => {
@@ -286,7 +351,7 @@ export function deriveSelfHostConfigs({ config, generated, release, digest }) {
   }
   const origins = originsFor(config);
   const release_vars = {
-    STORE_JURISDICTION: 'eu',
+    STORE_JURISDICTION: config.jurisdiction,
     TYPEROLL_SOURCE_SHA: release.source_sha,
     TYPEROLL_BUNDLE_DIGEST: digest,
     PORTAL_PUBLIC_URL: origins.portal,
@@ -298,7 +363,7 @@ export function deriveSelfHostConfigs({ config, generated, release, digest }) {
   };
   const r2 = (contract.bindings?.r2_buckets ?? []).map(binding => {
     if (!R2_BINDINGS[binding]) throw new SelfHostError(`The bundle declares an R2 binding ${binding} that the self-host profile does not provide`);
-    return { binding, bucket_name: config.buckets[R2_BINDINGS[binding]], jurisdiction: 'eu' };
+    return { binding, bucket_name: config.buckets[R2_BINDINGS[binding]], ...(config.jurisdiction === 'eu' ? { jurisdiction: 'eu' } : {}) };
   });
 
   const portal = baseFrom(generated, config, 'portal', origins);
@@ -311,6 +376,10 @@ export function deriveSelfHostConfigs({ config, generated, release, digest }) {
     R2_BUCKET: config.buckets.media,
     R2_PRIVATE_BUCKET: config.buckets.private_drafts,
     R2_PUBLIC_BASE_URL: config.mediaPublicUrl,
+    // Buckets in the EU jurisdiction only answer on the EU S3 endpoint
+    // (lib/r2-endpoint.ts). Without this list a signed upload goes to the
+    // default endpoint and is refused.
+    ...(euBuckets(config) ? { R2_EU_BUCKETS: euBuckets(config) } : {}),
     ...(config.sitesBaseDomain ? { SITES_BASE_DOMAIN: config.sitesBaseDomain } : {}),
   };
   delete portal.vars.PREVIEW_ORIGIN_TEMPLATE;
@@ -343,7 +412,7 @@ export function deriveSelfHostConfigs({ config, generated, release, digest }) {
   return { configs, origins };
 }
 
-/** The EU isolation rules every self-hosted script must satisfy. */
+/** The isolation rules every self-hosted script must satisfy, for the jurisdiction the installation chose. */
 export function validateDerivedConfig(derived, role, config) {
   const errors = [];
   const check = (condition, message) => { if (!condition) errors.push(message); };
@@ -353,8 +422,9 @@ export function validateDerivedConfig(derived, role, config) {
   check(!derived.placement, 'Smart Placement must be off');
   check(!(derived.kv_namespaces ?? []).length, 'KV is not allowed');
   check(!(derived.d1_databases ?? []).length, 'D1 is not part of the Core Worker');
-  check((derived.r2_buckets ?? []).every(bucket => bucket.jurisdiction === 'eu'), 'every R2 bucket must be bound in jurisdiction eu');
-  check(derived.vars?.STORE_JURISDICTION === 'eu', 'STORE_JURISDICTION must be eu');
+  const bucketJurisdiction = config.jurisdiction === 'eu' ? 'eu' : undefined;
+  check((derived.r2_buckets ?? []).every(bucket => bucket.jurisdiction === bucketJurisdiction), `every R2 bucket must be bound in jurisdiction ${config.jurisdiction}`);
+  check(derived.vars?.STORE_JURISDICTION === config.jurisdiction, `STORE_JURISDICTION must be ${config.jurisdiction}`);
   check(derived.preview_urls === false, 'preview URLs must be off');
   check(!LOCAL_KEYS.some(key => key in derived), 'local build keys must be removed');
   check(Object.keys(derived.vars ?? {}).every(name => !ALL_SECRETS.has(name)), 'secrets must not be plain variables');
@@ -383,25 +453,45 @@ export function prepareBundle({ bundle, config, workDir }) {
 
 // ─── Account state ────────────────────────────────────────────────────────
 
+/** Cloudflare's own explanation of a refused request (error codes and messages; never a credential). */
+function cloudflareReason(status, body) {
+  const errors = (Array.isArray(body?.errors) ? body.errors : [])
+    .map(error => [error?.code, error?.message].filter(Boolean).join(' '))
+    .filter(Boolean);
+  return errors.length ? `HTTP ${status}: ${errors.join('; ')}` : `HTTP ${status}`;
+}
+
 /** Read-only view of the account: buckets, scripts, their migration tag and secret names. */
 export async function inspectAccount({ config, deps }) {
   const buckets = {};
   for (const [key, name] of Object.entries(config.buckets)) {
-    const { status, body } = await deps.api(`/accounts/${config.accountId}/r2/buckets/${name}`, { 'cf-r2-jurisdiction': 'eu' });
+    const { status, body } = await deps.api(`/accounts/${config.accountId}/r2/buckets/${name}`, config.jurisdiction === 'eu' ? { 'cf-r2-jurisdiction': 'eu' } : {});
+    // Cloudflare calls a bucket without a jurisdiction "default".
+    const found = body?.result?.jurisdiction && body.result.jurisdiction !== 'default' ? body.result.jurisdiction : 'global';
     if (status === 404) buckets[key] = { name, state: 'missing' };
-    else if (body?.success) buckets[key] = { name, state: body.result?.jurisdiction && body.result.jurisdiction !== 'eu' ? 'wrong_jurisdiction' : 'present' };
-    else throw new SelfHostError(`Cloudflare could not describe bucket ${name}: HTTP ${status}`);
+    else if (body?.success) buckets[key] = { name, state: body.result?.jurisdiction && found !== config.jurisdiction ? 'wrong_jurisdiction' : 'present' };
+    else throw new SelfHostError(`Cloudflare could not describe bucket ${name}: ${cloudflareReason(status, body)}`);
   }
   const scripts = {};
   for (const role of ROLES) {
     const name = config.scripts[role];
     const { status, body } = await deps.api(`/accounts/${config.accountId}/workers/services/${name}`);
-    if (status === 404) { scripts[role] = { name, exists: false, migration_tag: null, secrets: [] }; continue; }
-    if (!body?.success) throw new SelfHostError(`Cloudflare could not describe ${name}: HTTP ${status}`);
+    if (status === 404) { scripts[role] = { name, exists: false, migration_tag: null, secrets: [], store_jurisdiction: null }; continue; }
+    if (!body?.success) throw new SelfHostError(`Cloudflare could not describe ${name}: ${cloudflareReason(status, body)}`);
     const secrets = JSON.parse(await deps.wrangler(['secret', 'list', '--name', name, '--format', 'json'])).map(secret => secret.name);
-    scripts[role] = { name, exists: true, migration_tag: body.result?.default_environment?.script?.migration_tag ?? null, secrets };
+    scripts[role] = { name, exists: true, migration_tag: body.result?.default_environment?.script?.migration_tag ?? null, secrets, store_jurisdiction: await deployedStoreJurisdiction({ config, name, deps }) };
   }
   return { buckets, scripts };
+}
+
+/**
+ * The STORE_JURISDICTION a deployed script runs with, from its plain-text
+ * variables; null when Cloudflare does not show it.
+ */
+async function deployedStoreJurisdiction({ config, name, deps }) {
+  const { body } = await deps.api(`/accounts/${config.accountId}/workers/scripts/${name}/settings`);
+  const binding = (Array.isArray(body?.result?.bindings) ? body.result.bindings : []).find(item => item?.type === 'plain_text' && item.name === 'STORE_JURISDICTION');
+  return typeof binding?.text === 'string' && binding.text ? binding.text : null;
 }
 
 /** How a script is uploaded: atomically for a first deployment or a Durable Object migration, else as a version. */
@@ -435,17 +525,54 @@ export function buildPlan({ config, bundle, account, secrets, origins }) {
     };
   }
   for (const bucket of Object.values(account.buckets)) {
-    if (bucket.state === 'wrong_jurisdiction') problems.push(`Bucket ${bucket.name} exists outside the EU jurisdiction; choose another name`);
+    if (bucket.state === 'wrong_jurisdiction') problems.push(`Bucket ${bucket.name} exists outside the ${config.jurisdiction === 'eu' ? 'EU' : config.jurisdiction} jurisdiction; choose another name`);
+  }
+  // Every release before the jurisdiction became a choice installed in the EU.
+  const deployed = account.scripts.portal.exists ? account.scripts.portal.store_jurisdiction ?? 'eu' : null;
+  if (deployed && deployed !== config.jurisdiction) {
+    problems.push(`${account.scripts.portal.name} keeps its store in jurisdiction ${deployed}, and the configuration says ${config.jurisdiction}. `
+      + 'A store cannot move: the Workers would start on an empty one and the current data would be out of reach. '
+      + `Set jurisdiction to "${deployed}", or back up and restore into a new installation (another name_prefix) in the other jurisdiction.`);
   }
   return {
     core_version: bundle.release.core_version,
     bundle_digest: bundle.digest,
     source_sha: bundle.release.source_sha,
     migration_tag: contract.migration_tag,
-    buckets: Object.fromEntries(Object.entries(account.buckets).map(([key, bucket]) => [key, { name: bucket.name, action: bucket.state === 'missing' ? 'create (eu)' : bucket.state }])),
+    jurisdiction: config.jurisdiction,
+    buckets: Object.fromEntries(Object.entries(account.buckets).map(([key, bucket]) => [key, { name: bucket.name, action: bucket.state === 'missing' ? `create (${config.jurisdiction})` : bucket.state }])),
     scripts,
     problems,
+    notices: [
+      ...(config.pinnedCoreVersion
+        ? [`core_version pins Core ${config.pinnedCoreVersion.pinned}, but this checkout is Core ${config.pinnedCoreVersion.checkout}. Remove core_version from the configuration to install the checkout's release.`]
+        : []),
+      ...(secrets[STORE_TRANSFER_SECRET] || account.scripts.portal.secrets.includes(STORE_TRANSFER_SECRET) ? [storeTransferNotice(account.scripts.portal.name)] : []),
+    ],
   };
+}
+
+/** What an operator is told while the store transfer endpoint is open. */
+export function storeTransferNotice(script) {
+  return `${STORE_TRANSFER_SECRET} is set on ${script}: whoever holds it can read and restore the whole store through the store transfer endpoint. `
+    + `It is meant for the duration of a backup or restore. When that is done, remove it from the secrets file and run: npx wrangler secret delete ${STORE_TRANSFER_SECRET} --name ${script}`;
+}
+
+/**
+ * Secret names set on a deployed script, or null when they cannot be listed
+ * (no deploy token, no such script). Names only; Cloudflare never returns values.
+ */
+export async function deployedSecretNames({ name, deps }) {
+  try {
+    return JSON.parse(await deps.wrangler(['secret', 'list', '--name', name, '--format', 'json'])).map(secret => secret.name);
+  } catch {
+    return null;
+  }
+}
+
+/** Wrangler's flag for a bucket in a jurisdiction; none for a bucket without one. */
+export function jurisdictionArgs(jurisdiction) {
+  return jurisdiction === 'eu' ? ['--jurisdiction', 'eu'] : [];
 }
 
 function versionMessage(bundle) {
@@ -462,16 +589,16 @@ function writeSecretsFile(workDir, role, secrets) {
 }
 
 /**
- * Create the EU buckets, then upload and deploy the portal (it owns the
+ * Create the buckets in the installation's jurisdiction, then upload and deploy the portal (it owns the
  * Durable Object class) and Forms. Secrets travel with the upload through a
  * temporary 0600 file that is removed afterwards.
  */
 export async function applySelfHost({ config, bundle, prepared, plan, secrets, workDir, deps, log = () => {} }) {
   if (plan.problems.length) throw new SelfHostError(`Apply stopped before any change:\n- ${plan.problems.join('\n- ')}`);
   for (const bucket of Object.values(plan.buckets)) {
-    if (bucket.action !== 'create (eu)') continue;
-    log(`creating R2 bucket ${bucket.name} (eu)`);
-    await deps.wrangler(['r2', 'bucket', 'create', bucket.name, '--jurisdiction', 'eu']);
+    if (bucket.action !== `create (${config.jurisdiction})`) continue;
+    log(`creating R2 bucket ${bucket.name} (${config.jurisdiction})`);
+    await deps.wrangler(['r2', 'bucket', 'create', bucket.name, ...jurisdictionArgs(config.jurisdiction)]);
   }
   const message = versionMessage(bundle);
   const deployed = {};
@@ -502,6 +629,12 @@ export async function applySelfHost({ config, bundle, prepared, plan, secrets, w
 
 // ─── Doctor ───────────────────────────────────────────────────────────────
 
+// Optional readiness checks an operator should hear about: the installation is
+// healthy without them, but something people expect does not work yet.
+const OPTIONAL_NOTICES = {
+  publishing_github_app: 'Sites cannot be published yet: the publisher GitHub App is not configured. See "Create the publisher GitHub App" in the self-hosting guide.',
+};
+
 async function getJson(deps, url) {
   try {
     const response = await deps.fetch(url, { redirect: 'error', headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(15_000) });
@@ -517,8 +650,11 @@ async function getJson(deps, url) {
 /**
  * Check both scripts once: /api/version serves the expected release and role,
  * /api/readyz is ready. Only check names and details are reported, never values.
+ * `portalSecrets` are the secret names set on the portal script when the caller
+ * could list them (`deployedSecretNames`); with them the doctor also says when
+ * the store transfer endpoint is still open.
  */
-export async function doctorSelfHost({ config, expected = {}, deps }) {
+export async function doctorSelfHost({ config, expected = {}, deps, portalSecrets = null }) {
   const origins = originsFor(config);
   const results = [];
   for (const role of ROLES) {
@@ -541,16 +677,18 @@ export async function doctorSelfHost({ config, expected = {}, deps }) {
         if (check.required && check.state !== 'pass') problems.push(`${check.name}: ${check.detail}`);
       }
     }
-    results.push({ role, origin: origins[role], ok: problems.length === 0, problems });
+    const notices = (ready.body?.checks ?? []).filter(check => !check.required && check.state !== 'pass' && OPTIONAL_NOTICES[check.name]).map(check => OPTIONAL_NOTICES[check.name]);
+    if (role === 'portal' && portalSecrets?.includes(STORE_TRANSFER_SECRET)) notices.push(storeTransferNotice(config.scripts.portal));
+    results.push({ role, origin: origins[role], ok: problems.length === 0, problems, notices });
   }
   return { ok: results.every(result => result.ok), results };
 }
 
 /** Doctor until it passes or `attempts` run out (a new deployment takes a moment to serve everywhere). */
-export async function waitForHealthy({ config, expected, deps, attempts = 12, delayMs = 5_000 }) {
+export async function waitForHealthy({ config, expected, deps, portalSecrets = null, attempts = 12, delayMs = 5_000 }) {
   let report;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    report = await doctorSelfHost({ config, expected, deps });
+    report = await doctorSelfHost({ config, expected, deps, portalSecrets });
     if (report.ok || attempt === attempts) return report;
     await deps.sleep(delayMs);
   }

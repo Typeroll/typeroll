@@ -177,6 +177,65 @@ describe('font uploads', () => {
   });
 });
 
+describe('font decompression', () => {
+  it('stops decompressing at the output bound', async () => {
+    const zlib = await import('node:zlib');
+    const zeros = new Uint8Array(4 * 1024 * 1024);
+    const brotli = new Uint8Array(zlib.brotliCompressSync(zeros)), deflated = new Uint8Array(zlib.deflateSync(zeros));
+    expect(() => FONT_CODECS.brotliDecompress!(brotli, 1024)).toThrow();
+    expect(() => FONT_CODECS.inflate!(deflated, 1024)).toThrow();
+    expect(FONT_CODECS.brotliDecompress!(brotli, zeros.byteLength).byteLength).toBe(zeros.byteLength);
+    expect(FONT_CODECS.inflate!(deflated, zeros.byteLength).byteLength).toBe(zeros.byteLength);
+    // Without a bound from the reader, the codec applies its own.
+    const large = new Uint8Array(41 * 1024 * 1024);
+    expect(() => FONT_CODECS.brotliDecompress!(new Uint8Array(zlib.brotliCompressSync(large, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 1 } })))).toThrow();
+    expect(() => FONT_CODECS.inflate!(new Uint8Array(zlib.deflateSync(large, { level: 1 })))).toThrow();
+  });
+
+  it('refuses an upload whose data expands past what its header declares', async () => {
+    const zlib = await import('node:zlib');
+    const compressed = new Uint8Array(zlib.brotliCompressSync(new Uint8Array(8 * 1024 * 1024)));
+    const file = new Uint8Array(50 + compressed.byteLength);
+    const view = new DataView(file.buffer);
+    view.setUint32(0, 0x774f4632); view.setUint32(4, 0x00010000); view.setUint32(8, file.byteLength); view.setUint16(12, 1); view.setUint32(20, compressed.byteLength);
+    // One `head` table declared as 54 bytes.
+    file[48] = 1; file[49] = 54;
+    file.set(compressed, 50);
+    const { inspectFontBytes } = await import('../../lib/fonts/font-library');
+    expect(() => inspectFontBytes(file)).toThrow(/larger than the file declares/);
+  });
+});
+
+describe('font upload requests', () => {
+  it('stops reading a multipart body without Content-Length once it passes the upload limit', async () => {
+    const { uploadForm } = await import('../../lib/fonts/font-requests');
+    const { FontLibraryError } = await import('../../lib/fonts/font-library');
+    let pulled = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulled >= 200) { controller.close(); return; }
+        controller.enqueue(pulled++ === 0 ? new TextEncoder().encode('--b\r\nContent-Disposition: form-data; name="file"; filename="a.woff2"\r\n\r\n') : new Uint8Array(1024 * 1024));
+      },
+    }, { highWaterMark: 0 });
+    const request = new Request('https://cms.example.com/api/sites/site/fonts', { method: 'POST', headers: { 'content-type': 'multipart/form-data; boundary=b' }, body, duplex: 'half' } as RequestInit);
+    const error = await uploadForm(request).catch(caught => caught);
+    expect(error).toBeInstanceOf(FontLibraryError);
+    expect(error).toMatchObject({ status: 413, code: 'font_too_large' });
+    // The limit is 10 MB plus the envelope: the other 190 chunks are never asked for.
+    expect(pulled).toBeLessThan(20);
+  });
+
+  it('reads a multipart upload within the limit, and names a body that is not multipart', async () => {
+    const { uploadForm, uploadedFile } = await import('../../lib/fonts/font-requests');
+    const form = new FormData();
+    form.set('file', new File([new Uint8Array([1, 2, 3])], 'a.woff2'));
+    const read = await uploadForm(new Request('https://cms.example.com/api/sites/site/fonts', { method: 'POST', body: form }));
+    expect((await uploadedFile(read)).bytes).toEqual(new Uint8Array([1, 2, 3]));
+    await expect(uploadForm(new Request('https://cms.example.com/api/sites/site/fonts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })))
+      .rejects.toMatchObject({ status: 400, code: 'font_details_invalid' });
+  });
+});
+
 describe('the library', () => {
   it('lists the files with the roles that use each family, serves the WOFF2 and deletes with a warning', async () => {
     const font = (await (await call('index', 'POST', '', upload(testTrueTypeFont()))).json() as { font: SiteFontFile }).font;

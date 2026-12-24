@@ -8,7 +8,9 @@ import type { APIRoute } from 'astro';
 import { canonicalMediaType, OFFICE_DOCUMENT_TYPES, paths, uploadTooLargeReason, type Site } from '@typeroll/shared';
 import { getStore } from '../../lib/datastore';
 import { MAX_UPLOAD_BYTES } from '../../lib/media/direct-upload';
-import { openUploadLink, receiveUploadLinkFile, uploadLinkView } from '../../lib/media/upload-links';
+import { openUploadLink, receiveUploadLinkFile, refuseClosedUploadLink, uploadLinkView } from '../../lib/media/upload-links';
+import { readBoundedRequest } from '../../lib/packages/package-requests';
+import { ConnectionError } from '../../lib/publishing/connections';
 import { connectionFailure, privateJson } from '../../lib/publishing/http';
 
 const PAGE_HEADERS = {
@@ -93,11 +95,14 @@ export const PUT: APIRoute = async ({ params, request, url }) => {
   const opened = await openUploadLink(params.token);
   if (!opened) return privateJson({ error: 'Upload link not found.', code: 'upload_link_not_found' }, 404);
   const declared = Number(request.headers.get('content-length'));
-  if (Number.isFinite(declared) && declared > MAX_UPLOAD_BYTES) return privateJson({ error: uploadTooLargeReason(declared), code: 'media_too_large' }, 413);
+  const tooLarge = () => new ConnectionError(uploadTooLargeReason(Number.isFinite(declared) && declared > MAX_UPLOAD_BYTES ? declared : MAX_UPLOAD_BYTES + 1)!, 413, 'media_too_large');
   const filename = decodedName(request.headers.get('x-filename')) ?? decodedName(url.searchParams.get('filename'));
   const contentType = uploadedType(request.headers.get('content-type'), filename);
   try {
-    const bytes = new Uint8Array(await request.arrayBuffer());
+    // A used or expired link takes no body at all.
+    refuseClosedUploadLink(opened);
+    // Content-Length is only a declaration (a chunked body has none): reading stops at the limit.
+    const bytes = new Uint8Array(await readBoundedRequest(request, MAX_UPLOAD_BYTES, tooLarge, body => body.arrayBuffer()));
     const view = await receiveUploadLinkFile(opened, {
       bytes, contentType,
       filename,

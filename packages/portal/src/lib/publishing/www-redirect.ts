@@ -284,7 +284,7 @@ async function checkCounterpart(ctx: ImplicitRedirectContext, host: string, prev
   const inUse = (detail: string): ImplicitRedirectIssue => ({ code: 'www_redirect_host_in_use',
     message: `${host} serves something other than this site (${detail}), so Typeroll does not redirect it to ${target}. It answered ${answered(observed)}.`,
     remedy: `If ${host} should redirect to ${target}, add it to the site's redirect hosts: Typeroll prepares its record and rule and switches it with your approval. If it is used for something else, save www_redirect: false to stop this warning.` });
-  try { await assertTrafficNotOwnedByOtherOrganization(ctx.org, access.accountId, records, { siteId: ctx.site }); }
+  try { await assertTrafficNotOwnedByOtherOrganization(ctx.org, records, { siteId: ctx.site }); }
   catch (error) { if (error instanceof ConnectionError) return warning(ctx, host, inUse(error.code === 'hostname_used_by_other_site' ? 'it belongs to another site' : 'it belongs to another organization'), managed); throw error; }
   const use = counterpartUse(records, ctx.project);
   if (use === 'missing') {

@@ -61,7 +61,8 @@ release. See the [model guide](https://typeroll.com/docs/tools/content-types/) a
   `https://app.typeroll.com/api/mcp`; self-hosted portals use
   `https://<your-portal-host>/api/mcp`. On Core 0.2.78+, sign in and approve
   personal access with any role. No API key copying is needed. Confirm a site
-  and version, use `select_site`, and carry its `site_context` on site calls.
+  and version, use `select_site`, and carry its `site_context` on site calls
+  (tools that act on no site, such as `list_skills`, accept it and ignore it).
   Revoke access in Account → AI connections. Permissions are checked live;
   the connection lasts until revoked. Legacy OAuth grants remain scoped
   as before until reconnecting. Manual bearer keys remain supported.
@@ -194,9 +195,10 @@ the full reference + concrete operation recipes.
   `tr-migrate-wp`, `tr-brand`, `tr-responsive`, …); `read_skill name=…`
   loads one. All pure local reads — no API key or site context — so they
   work identically on the hosted connector and over stdio.
-- **Discovery** — `get_site`, `create_site` (bootstrap a new site — org-scoped
-  key only), `create_site_and_migrate` / `create_site_and_plan` (new site plus a
-  WordPress migration or AI site plan — org-scoped key only), `update_site`
+- **Discovery** — `get_site`, `create_site` (bootstrap a new site — with a
+  personal connection or an organization API key, not a key bound to one site),
+  `create_site_and_migrate` / `create_site_and_plan` (new site plus a
+  WordPress migration or AI site plan — same access), `update_site`
   (name/slug/language, and `ai_scripts_enabled` for admins; domains go
   through `add_domain` / `remove_domain`),
   `list_versions`, `read_site_settings`, `update_site_settings` (admin; every

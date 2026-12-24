@@ -7,9 +7,13 @@
 // looks bot-blocked) AND a scraping server is configured, retry through
 // the scraper. If neither works, return null and let the caller fall back
 // to whatever REST gave us.
+//
+// An address the outbound guard refuses (not a public destination, an
+// invalid URL, a host that does not resolve) is never passed on: the scraper
+// would fetch it from its own network without those checks.
 
 import { isScraperConfigured, Scraper } from './scraper';
-import { migrationSourcePolicy, safeFetch } from '../net/safe-fetch';
+import { migrationSourcePolicy, OutboundRequestError, safeFetch, type OutboundErrorCode } from '../net/safe-fetch';
 import { politeFetch, type PoliteRetryOptions } from '../net/polite-fetch';
 
 export interface FetchedPage {
@@ -31,9 +35,20 @@ const BOT_BLOCK_HINTS = [
   'Please enable JavaScript',
 ];
 
+/** Refusals that concern the destination itself (also one a redirect led to), not how the host answered. */
+const REFUSED_DESTINATION: ReadonlySet<OutboundErrorCode> = new Set(['invalid_url', 'blocked_destination', 'redirect_not_allowed']);
+
+const refusedDestination = (error: unknown) => error instanceof OutboundRequestError && REFUSED_DESTINATION.has(error.code);
+
 export async function fetchRendered(url: string, polite: PoliteRetryOptions = {}): Promise<FetchedPage | null> {
   // Plain fetch first; a 429 or 503 is waited out as the host asks.
-  const direct = await tryDirectFetch(url, polite);
+  let direct: FetchedPage | null;
+  try {
+    direct = await tryDirectFetch(url, polite);
+  } catch {
+    // The guard refused the address: no page, and nothing for the scraper.
+    return null;
+  }
   if (direct) return direct;
 
   // Scraper fallback.
@@ -49,6 +64,7 @@ export async function fetchRendered(url: string, polite: PoliteRetryOptions = {}
   return null;
 }
 
+/** The page by plain fetch; null when the host could not serve it. Throws only a refusal of the destination. */
 async function tryDirectFetch(url: string, polite: PoliteRetryOptions): Promise<FetchedPage | null> {
   try {
     // Guarded: public destinations only (each redirect re-checked), bounded body.
@@ -68,7 +84,8 @@ async function tryDirectFetch(url: string, polite: PoliteRetryOptions): Promise<
     if (html.length < MIN_HTML_LENGTH) return null;
     if (looksBotBlocked(html)) return null;
     return { url, html, source: 'fetch' };
-  } catch {
+  } catch (error) {
+    if (refusedDestination(error)) throw error;
     return null;
   }
 }

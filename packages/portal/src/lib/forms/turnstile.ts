@@ -26,7 +26,7 @@
 // A missing answer keeps the submission as spam; an invalid one is refused.
 
 import { logSkipped } from '../runtime/error-log';
-import { MAIN_VERSION_ID, paths, type Site, type SiteVersion } from '@typeroll/shared';
+import { MAIN_VERSION_ID, paths, resolveRenderVersion, type Site, type SiteSettings, type SiteVersion } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { decryptSecret, encryptSecret, isSecretCryptoConfigured } from '../secret-crypto';
 import { withoutRedirects } from '../net/no-redirect.mjs';
@@ -93,9 +93,10 @@ function modeFor(site: Pick<Site, 'form_turnstile'> | null | undefined): SpamPro
 
 export async function readFormSpamProtection(orgId: string, siteId: string) {
   const store = getStore();
-  const [site, main] = await Promise.all([
+  const [site, main, settings] = await Promise.all([
     store.getDoc<Site>(paths.site(orgId, siteId)),
     store.getDoc<SiteVersion>(paths.version(orgId, siteId, MAIN_VERSION_ID)),
+    store.getDoc<SiteSettings>(paths.settings(orgId, siteId)),
   ]);
   const config = site?.form_turnstile ?? null;
   const enforced = config
@@ -115,7 +116,11 @@ export async function readFormSpamProtection(orgId: string, siteId: string) {
     updated_at: config?.updated_at ?? null,
     crypto_configured: isSecretCryptoConfigured(),
     content_filter: contentFilterEnabled(site) ? 'standard' as const : 'off' as const,
-    // What the live pages carry. null: deployed before Typeroll recorded it.
+    // Whether the site has live pages at all. A site that was never published has none to upgrade.
+    live_pages_published: liveVersion !== null || Boolean(main?.last_deployed_at),
+    // The render version the next publication is built with.
+    site_render_version: resolveRenderVersion(settings?.render_version),
+    // What the live pages carry. null: never published, or deployed before Typeroll recorded it (live_pages_published tells which).
     live_render_version: liveVersion,
     live_pages_have_ticket: liveVersion !== null && liveVersion >= 35,
     // Pages before render version 35 that carry the site's widget require

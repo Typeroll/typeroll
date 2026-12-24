@@ -167,6 +167,7 @@ export function world(options: { apex?: boolean; project?: string } = {}) {
             projects.set(`${account}/${opts.body.name}`, { name: opts.body.name, account, production_branch: opts.body.production_branch, subdomain: `${opts.body.name}.pages.dev`, domains: new Map(), deployments: [] });
             return {};
           }
+          if (!m[2]) return [...projects.values()].filter(item => item.account === account).map(item => ({ name: item.name }));
           const project = projects.get(`${account}/${m[2]}`);
           const rest = m[3] ?? '';
           if (!project) return missing();

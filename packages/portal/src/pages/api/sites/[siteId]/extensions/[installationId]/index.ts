@@ -11,6 +11,7 @@ import {
   setExtensionInstallationStatus,
   uninstallExtension,
   updateExtensionInstallation,
+  installationChangeWidens,
 } from '../../../../../../lib/extensions/registry';
 import { logError } from '../../../../../../lib/runtime/error-log';
 
@@ -60,6 +61,10 @@ export const PATCH: APIRoute = async ({ request, cookies, params, locals }) => {
   if (!params.installationId) return json({ error: 'Missing installationId' }, 400);
   const body = await request.json().catch(() => null) as Record<string, unknown> | null;
   if (!body) return json({ error: 'Invalid JSON body' }, 400);
+  // A share may narrow or configure an installation, not widen it.
+  if (!guard.value.is_owner && await installationChangeWidens({ ownerOrgId: guard.value.owner_org_id, siteId: guard.value.site.id, installationId: params.installationId, body })) {
+    return json({ error: 'Only the owning organization can enable an Extension, change its release or grant it more permissions', code: 'owner_organization_required' }, 403);
+  }
   try {
     if (selected.versionId !== 'main' && body.status !== undefined) throw new ExtensionRegistryError('Manage installation status on main.');
     if (body.status === 'enabled' || body.status === 'disabled') {

@@ -8,7 +8,7 @@ import { getStore } from '../../lib/datastore';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { connectionPath, ConnectionError, sealCredentials } from '../../lib/publishing/connections';
 import { getSiteDomains, saveSiteDomains, siteDomainConfigPath } from '../../lib/publishing/domain-config';
-import { executeCustomerPublication as executePublicationPhase } from '../../lib/publishing/customer-runner';
+import { executeCustomerPublication as executePublicationPhase, PAGES_ACTIVATION_WAIT_MS } from '../../lib/publishing/customer-runner';
 import { captureImpact } from '../../lib/publishing/impact';
 import { previewPublicationImpact } from '../../lib/publishing/impact-preview';
 import { ProviderError } from '../../lib/publishing/providers.mjs';
@@ -900,7 +900,10 @@ it.each(['live', 'timeout', 'manual rollback'])('switches one reviewed record af
   expect(prepared).toMatchObject({ state: 'ready_to_switch', preparation: { validation_blocker: { code: 'domain_prevalidation_unavailable', message: expect.stringContaining('restore A www.example.com 192.0.2.10 (DNS only)') } } });
   expect(prepared.preparation!.validation_blocker!.message).toContain('15 minutes to 24 hours');
   const { approveDomainCutover } = await import('../../lib/publishing/domain-config');
-  await expect(approveDomainCutover('org', 'site', { revision: prepared.revision, candidate_id: prepared.candidate!.id })).rejects.toMatchObject({ code: 'validation_window_acceptance_required' });
+  // The record leads to another host, so the name is in use: the owning organization approves the switch.
+  expect(prepared.preparation).toMatchObject({ owner_approval_required: true });
+  await expect(approveDomainCutover('org', 'site', { revision: prepared.revision, candidate_id: prepared.candidate!.id })).rejects.toMatchObject({ status: 403, code: 'owner_approval_required' });
+  await expect(approveDomainCutover('org', 'site', { revision: prepared.revision, candidate_id: prepared.candidate!.id }, { owner: true })).rejects.toMatchObject({ code: 'validation_window_acceptance_required' });
   expect(records[0]).toMatchObject({ type: 'A', content: '192.0.2.10' });
   // Approval with acceptance; the queue continuation is exercised by the next runner calls.
   await store.updateDoc(siteDomainConfigPath('org', 'site'), { cutover_approved_revision: prepared.revision, approved_preparation: prepared.preparation, approved_validation_window: true });
@@ -982,13 +985,49 @@ it.each(['before the deadline', 'at the deadline'])('marks the switched host liv
   serving = true;
   const homeProbes = () => mocks.probe.mock.calls.filter(([origin, route, id]) => origin === 'https://www.example.com' && route === '/' && id === waiting.git_publication.publication_id).length;
   const before = homeProbes();
+  // The host serves the publication, which rules out a rollback; "live" still waits a bounded time for Cloudflare to
+  // activate the address, because a new custom domain is pending while its certificate is issued.
+  expect(await executeCustomerPublication(args)).toBe('waiting');
+  const activating = await store.getDoc<any>(jobPath);
+  expect(activating).toMatchObject({ status: 'running', phase: 'activating www.example.com', pages_domain: { status: 'pending', served_at: expect.any(String) } });
+  expect(activating.verification_message).toContain('www.example.com answers with this publication, and Cloudflare is still activating the address');
+  expect(activating.deploy_url).not.toBe('https://www.example.com');
+  expect((await getSiteDomains('org', 'site')).state).not.toBe('live');
+  expect(await executeCustomerPublication(args)).toBe('waiting');
+  // Cloudflare's API status can stay behind: after the bounded wait the served host is live, and the job says what was not confirmed.
+  await store.updateDoc(jobPath, { pages_domain: { ...activating.pages_domain, served_at: new Date(Date.now() - PAGES_ACTIVATION_WAIT_MS).toISOString() } });
   expect(await executeCustomerPublication(args)).toBe('ran');
   expect(await store.getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded', phase: 'live', deploy_url: 'https://www.example.com',
+    verification_message: expect.stringContaining('but Cloudflare still reported its Pages custom domain pending, not active, 3 minutes later'),
     pages_domain: { status: 'pending', served_at: expect.any(String) } });
   expect(homeProbes() - before).toBe(1);
   // Never rolled back: the switched record stays and the host is live.
   expect(records[0]).toMatchObject({ type: 'CNAME', content: `${project}.pages.dev`, proxied: true });
   expect(await getSiteDomains('org', 'site')).toMatchObject({ state: 'live', active: { website_host: 'www.example.com' } });
+});
+
+it('reports a first publication live once Cloudflare has activated its new address, not when the host first answers', async () => {
+  const store = getStore();
+  // Never published: the site goes to its generated address, whose custom domain Cloudflare registers during this publication.
+  await store.updateDoc(siteDomainConfigPath('org', 'site'), { active: null });
+  const { getOrganizationDomains, saveOrganizationDomains } = await import('../../lib/publishing/domain-config');
+  await saveOrganizationDomains('org', { revision: (await getOrganizationDomains('org')).revision, sites_domain: 'sites.example.com', media_host: 'media.example.com', dns_mode: 'automatic' });
+  const host = `site-${prefix}.sites.example.com`;
+  await executeCustomerPublication(args);
+  complete();
+  // The portal's own probe is answered at once; Cloudflare still issues the certificate of the new custom domain.
+  mocks.probe.mockResolvedValue(true);
+  let status = 'pending';
+  const provider = mocks.cloudflare.getMockImplementation()!;
+  mocks.cloudflare.mockImplementation(async (route, options) => route.includes('/domains/') ? { status, validation_data: { method: 'http', status } } : provider(route, options));
+  expect(await executeCustomerPublication(args)).toBe('waiting');
+  const waiting = await store.getDoc<any>(jobPath);
+  expect(waiting).toMatchObject({ status: 'running', phase: `activating ${host}`, pages_domain: { host, status: 'pending', served_at: expect.any(String) } });
+  expect(waiting.verification_message).toContain('browsers may not be able to connect over HTTPS until its certificate is issued');
+  expect(waiting.deploy_url).toBeUndefined();
+  status = 'active';
+  expect(await executeCustomerPublication(args)).toBe('ran');
+  expect(await store.getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded', phase: 'live', deploy_url: `https://${host}`, verification_message: null, pages_domain: { status: 'active' } });
 });
 
 it('does not mark the host live while its Pages custom domain is deactivated, even when something answers it (CH-07)', async () => {

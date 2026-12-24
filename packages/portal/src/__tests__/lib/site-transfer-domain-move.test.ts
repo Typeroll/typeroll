@@ -239,6 +239,48 @@ describe('moving an apex domain and then the site', () => {
     await expect(assertSiteNotMigrating(TARGET, SITE, 'publish')).rejects.toMatchObject({ code: 'hosting_migration_in_progress' });
   }, 30_000);
 
+  it('lets both sides finish when the receiver never publishes and the domain is given up', async () => {
+    const w = await prepare();
+    const id = await proven(w);
+    await handOver(id);
+    expect((await finish(id)).body.status).toBe('completed');
+    const s = await store();
+    const { gatherDomainReleaseEvidence, decideDomainRelease } = await import('../../lib/publishing/domain-release');
+    const { getSiteDomains } = await import('../../lib/publishing/domain-config');
+    const { runSiteTransferUpkeep, siteTransferCleanupRuntime } = await import('../../lib/site-transfer/upkeep');
+    const { checkDomainReleaseSnapshot } = await import('../../lib/publishing/domain-release');
+    const { observeWebsiteHost } = await import('../../lib/publishing/serving-host');
+    const live = worldRuntime(w).servingFetch;
+    vi.spyOn(siteTransferCleanupRuntime, 'serving').mockImplementation((host, publication) => observeWebsiteHost(host, publication, live));
+    vi.spyOn(siteTransferCleanupRuntime, 'domainMoved').mockImplementation((org, snapshot) => checkDomainReleaseSnapshot(org, snapshot, live));
+    const release = async () => decideDomainRelease(await gatherDomainReleaseEvidence(TARGET, SITE, (await s.getDoc<Site>(paths.site(TARGET, SITE)))!, await getSiteDomains(TARGET, SITE), live));
+    const confirm = () => action(id, 'confirm_domain_moved', 'owner', SOURCE, { confirm: true, domain: 'example.com', reason: 'Given up' });
+
+    // The copied publication still answers: neither side lets go of the domain.
+    expect(await release()).toMatchObject({ allowed: false, code: 'domain_still_serving_site' });
+    expect(await confirm()).toMatchObject({ status: 409, json: { code: 'domain_still_serving_site' } });
+
+    // The domain points elsewhere. The receiver's project is known from the move, so only its own attachment is left to remove…
+    w.serving = 'down';
+    expect(await release()).toMatchObject({ allowed: false, code: 'pages_domain_attached' });
+    w.projects.get(`${B}/${NEW}`)!.domains.clear();
+    expect(await release()).toMatchObject({ allowed: true });
+
+    // …and the sender confirms although its old project still lists the host. The cleanup detaches it and removes the project.
+    expect(senderServes(w)).toMatchObject({ project: true, domains: ['example.com'] });
+    expect((await confirm()).status).toBe(200);
+    const now = Date.now();
+    let transfer = await runSiteTransferUpkeep(id, { now: now + 600_000 });
+    expect(transfer.cleanup!.serving_released).toMatchObject({ reason: 'confirmed' });
+    transfer = await runSiteTransferUpkeep(id, { now: now + 1_200_000 });
+    expect(w.projects.has(`${A}/${OLD}`)).toBe(false);
+    expect(transfer.cleanup!.items.find(item => item.kind === 'pages_project')!.status).toBe('removed');
+    // Forwarding ends too: the grace period runs from when the domain stopped serving the site.
+    expect(transfer.cleanup!.items.find(item => item.kind === 'forwarding_alias')).toMatchObject({ status: 'waiting', message: expect.stringContaining('days after the domain stopped serving the site') });
+    transfer = await runSiteTransferUpkeep(id, { now: now + 40 * DAY });
+    expect(transfer.cleanup!.items.find(item => item.kind === 'forwarding_alias')!.status).toBe('removed');
+  }, 30_000);
+
   it('asks again when the list of what waits for activation grew since it was shown', async () => {
     const w = await prepare();
     const id = await accepted();

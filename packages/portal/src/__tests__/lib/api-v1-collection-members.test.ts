@@ -63,7 +63,7 @@ describe('members over the public API', () => {
     expect((await call(one, 'PATCH', token, { memberId: 'anna' }, { role: 'admin' })).status).toBe(403);
     expect((await call(one, 'PATCH', token, { memberId: 'bo' }, { role: 'superuser' })).status).toBe(400);
     expect((await call(one, 'DELETE', token, { memberId: 'nobody' })).status).toBe(404);
-    expect((await call(one, 'DELETE', token, { memberId: 'bo' })).json).toEqual({ removed: true, id: 'bo' });
+    expect((await call(one, 'DELETE', token, { memberId: 'bo' })).json).toEqual({ removed: true, id: 'bo', active_api_keys: [] });
     // A site-scoped key has no say over membership.
     expect((await call(index, 'GET', await key(ORG, SITE), {})).status).toBe(403);
   });

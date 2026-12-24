@@ -88,12 +88,19 @@ sites, so you can see at a glance which client reaches which site.
    sharing** and shares the site with the client's Organization, choosing **read**, **write** (edit
    content, the default) or **admin**. Agents use `share_site` with the
    Organization's slug.
-3. The client's people sign in to their own Organization and see the shared
-   site there.
+3. An owner or administrator of the client's Organization accepts the share
+   under **Sites offered to your organization** on their dashboard. Until
+   then the share is pending and gives no access. After that, the client's
+   people see the shared site in their own Organization.
 
 Change or revoke the share at any time with `update_site_share` or
 `revoke_site_share`; revoking ends access immediately. A recipient cannot pass
-the access on, and cannot invite site members.
+the access on, and cannot invite site members. Only the owning Organization
+installs an Extension, enables it, changes its release or grants it more
+permissions (`owner_organization_required` otherwise). With an admin share a recipient
+can set up and launch the site's domain; only switching a hostname that is
+already in use elsewhere needs the owning Organization's approval (see
+[Domains](../../publishing/domains/)).
 
 Inviting a client into **your** Organization instead gives them access to all
 of its sites. Use Organization invitations for your own team; see

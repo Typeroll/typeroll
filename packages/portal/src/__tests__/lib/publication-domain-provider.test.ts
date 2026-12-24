@@ -201,3 +201,42 @@ it('detects from the facts that Cloudflare cannot validate before the switch, wi
   expect((await preparePagesDomain(provider, input)).validation_blocker).toBeNull();
   expect(provider.mock.calls.every(call => !call[1]?.method)).toBe(true);
 });
+
+it('says which Pages project of the account holds the hostname when Cloudflare refuses to attach it (code 8000018)', async () => {
+  const { ProviderError } = await import('../../lib/publishing/providers.mjs');
+  const { ConnectionError } = await import('../../lib/publishing/connections');
+  const others = Array.from({ length: 10 }, (_, index) => ({ name: `other-${index}`, domains: [`other-${index}.pages.dev`] }));
+  const account = 'a'.repeat(32);
+  const provider = vi.fn(async (route: string, options?: { method?: string }) => {
+    if (options?.method) throw new ProviderError('Cloudflare', 400, [8000018], { operation: 'POST pages/projects/{project}/domains' });
+    if (route === `/accounts/${account}/pages/projects`) return others;
+    if (route === `/accounts/${account}/pages/projects?page=2`) return [{ name: 'project', domains: ['project.pages.dev'] }, { name: 'old-site', domains: ['old-site.pages.dev', 'WWW.example.com'] }];
+    if (route.startsWith('/accounts/')) return null;
+    if (route.startsWith('/zones?')) return [{ id: 'zone', name: 'www.example.com', account: { id: account }, status: 'active' }];
+    return [];
+  });
+  const error = await preparePagesDomain(provider, { accountId: account, project: 'project', branch: 'main', hostname: 'www.example.com', dnsMode: 'automatic' }).catch(error => error);
+  expect(error).toBeInstanceOf(ConnectionError);
+  expect(error).toMatchObject({ status: 409, code: 'pages_domain_attached_elsewhere', details: { hostname: 'www.example.com', project: 'project', attached_project: 'old-site', cloudflare_code: 8000018 } });
+  expect(error.message).toContain('www.example.com is attached as a custom domain to the Cloudflare Pages project old-site in this Cloudflare account');
+  expect(error.message).toContain('Workers & Pages → old-site → Custom domains → remove www.example.com');
+  // One refused registration and nothing else written: no DNS record was created.
+  expect(provider.mock.calls.filter(([, options]) => options?.method)).toHaveLength(1);
+});
+
+it('keeps the specific refusal when the project that holds the hostname cannot be found, and passes other provider errors on', async () => {
+  const { ProviderError } = await import('../../lib/publishing/providers.mjs');
+  let code = 8000018;
+  const provider = vi.fn(async (route: string, options?: { method?: string }) => {
+    if (options?.method) throw new ProviderError('Cloudflare', 400, [code]);
+    if (route === '/accounts/account/pages/projects') throw new ProviderError('Cloudflare', 403, [10000]);
+    if (route.startsWith('/accounts/')) return null;
+    return [];
+  });
+  const input = { accountId: 'account', project: 'project', branch: 'main', hostname: 'www.example.com', dnsMode: 'external' as const };
+  const error = await preparePagesDomain(provider, input).catch(error => error);
+  expect(error).toMatchObject({ code: 'pages_domain_attached_elsewhere', details: { attached_project: null } });
+  expect(error.message).toContain('Typeroll could not tell which one');
+  code = 8000007;
+  await expect(preparePagesDomain(provider, input)).rejects.toBeInstanceOf(ProviderError);
+});

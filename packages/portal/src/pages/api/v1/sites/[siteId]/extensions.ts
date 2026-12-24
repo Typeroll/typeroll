@@ -1,7 +1,7 @@
 import type { APIRoute } from 'astro';
 import { paths, type ExtensionInstallation, type ExtensionScope } from '@typeroll/shared';
 import { json } from '../../../../../lib/access';
-import { requireApiKey, withApiIdentity } from '../../../../../lib/api-auth';
+import { apiError, isApiSiteOwner, requireApiKey, withApiIdentity } from '../../../../../lib/api-auth';
 import { versionedExtensionInstallation } from '../../../../../lib/extensions/version-config';
 import { maskExtensionConfig } from '../../../../../lib/extensions/config';
 import { ExtensionRegistryError, installExtension } from '../../../../../lib/extensions/registry';
@@ -47,9 +47,17 @@ export const POST: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
   if (!guard.ok) return guard.response;
   if (!canAdmin(guard.value.permission)) return withApiIdentity(guard.value, json({ error: 'Admin permission required' }, 403));
+  // Installing connects the Extension with a credential stored under the
+  // owner: the owning organization only, as for connecting and rotating.
+  if (!await isApiSiteOwner(guard.value)) return apiError('Only the owning organization can install Extensions', 403, guard.value);
   if (guard.value.versionId !== 'main') return withApiIdentity(guard.value, json({ error: 'Install Extensions on main.' }, 400));
   const body = await request.json().catch(() => null) as Record<string, unknown> | null;
   if (!body) return withApiIdentity(guard.value, json({ error: 'Invalid JSON body' }, 400));
+  // A site key is given one site, not the organization collection, and cannot grant an Extension more than it reaches.
+  const siteKey = !guard.value.personalUserId && guard.value.tokenSiteId !== null;
+  if (siteKey && Array.isArray(body.granted_scopes) && body.granted_scopes.some((scope) => String(scope).startsWith('collection:'))) {
+    return apiError('A site API key cannot grant the organization collection scopes. Use an organization API key or install in the portal.', 403, guard.value, { code: 'collection_scope_not_grantable' });
+  }
   try {
     const installation = await installExtension({
       developerOrgId: String(body.developer_org_id ?? guard.value.tokenOrgId),

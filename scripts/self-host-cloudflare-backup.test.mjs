@@ -74,13 +74,14 @@ function fakePortal(lib, dir, bucket) {
 }
 
 /** `wrangler r2 object put` into the in-memory bucket. */
-function fakeWrangler(bucket, bucketName) {
+function fakeWrangler(bucket, bucketName, jurisdiction = 'eu') {
   const puts = [];
   return {
     puts,
     async wrangler(args) {
       assert.deepEqual([args[0], args[1], args[2]], ['r2', 'object', 'put']);
-      assert.ok(args.includes('--jurisdiction') && args[args.indexOf('--jurisdiction') + 1] === 'eu');
+      if (jurisdiction === 'eu') assert.ok(args.includes('--jurisdiction') && args[args.indexOf('--jurisdiction') + 1] === 'eu');
+      else assert.ok(!args.includes('--jurisdiction'), 'a bucket without a jurisdiction takes no flag');
       const [name, ...key] = args[3].split('/');
       assert.equal(name, bucketName);
       bucket.set(key.join('/'), fs.readFileSync(args[args.indexOf('--file') + 1]));
@@ -150,6 +151,21 @@ test('backs up a store through the portal and restores it into an empty installa
   assert.equal(puts.length, uploads);
 });
 
+test('a global installation copies its backup to a bucket without a jurisdiction', async t => {
+  const lib = await loadMigrationLibrary();
+  const dir = tempDir(t);
+  const bucket = new Map();
+  const source = fakePortal(lib, path.join(dir, 'source'), bucket);
+  await source.target.store.setDoc('typeroll_system/installation', { data_schema_version: 2 });
+  const { wrangler, puts } = fakeWrangler(bucket, 'typeroll-backups', 'global');
+  const descriptor = await backupStore({
+    lib, client: storeTransferClient({ origin: ORIGIN, token: TOKEN, fetch: source.fetch }), origin: ORIGIN, dir: path.join(dir, 'backup'),
+    bucket: 'typeroll-backups', jurisdiction: 'global', run: 'backup-20261105T120000Z', coreVersion: '0.3.166', deps: { wrangler },
+  });
+  assert.deepEqual(descriptor.bucket, { name: 'typeroll-backups', jurisdiction: 'global', run: 'backup-20261105T120000Z' });
+  assert.equal(puts.length, 2);
+});
+
 test('a restore reports documents that already differ instead of overwriting them', async t => {
   const lib = await loadMigrationLibrary();
   const dir = tempDir(t);
@@ -206,4 +222,23 @@ test('the CLI restores only into the exactly confirmed portal host', async t => 
   assert.equal(await run('other.example.org'), 2);
   assert.match(logs.join('\n'), /must exactly equal cms\.example\.org/);
   assert.equal(await run(), 2);
+});
+
+test('the CLI backup ends by reminding the operator to remove the transfer token', async t => {
+  const lib = await loadMigrationLibrary();
+  const dir = tempDir(t);
+  const config = path.join(dir, 'self-host.cloudflare.json');
+  fs.writeFileSync(config, JSON.stringify({ account_id: '0123456789abcdef0123456789abcdef', portal_host: 'cms.example.org', forms_host: 'forms.example.org', media_public_url: 'https://media.example.org' }));
+  const portal = fakePortal(lib, path.join(dir, 'source'), new Map());
+  await portal.target.store.setDoc('organizations/acme', { name: 'Acme' });
+  const fetch = async (url, init) => new URL(url).pathname === '/api/version' ? new Response(JSON.stringify({ core_version: '0.3.0' })) : portal.fetch(url, init);
+  const logs = [];
+  const outputs = [];
+  const code = await main(['backup', '--config', config, '--secrets-env', '--out', path.join(dir, 'backup'), '--skip-upload'], {
+    env: { TYPEROLL_STORE_TRANSFER_TOKEN: TOKEN }, deps: { fetch }, loadMigrationLibrary, log: message => logs.push(message), out: value => outputs.push(value),
+  });
+  assert.equal(code, 0, logs.join('\n'));
+  assert.ok(outputs[0].records >= 1);
+  assert.match(logs.at(-1), /TYPEROLL_STORE_TRANSFER_TOKEN is set on typeroll-portal.*npx wrangler secret delete TYPEROLL_STORE_TRANSFER_TOKEN --name typeroll-portal$/);
+  assert.ok(!logs.join('\n').includes(TOKEN) && !JSON.stringify(outputs).includes(TOKEN));
 });

@@ -14,7 +14,8 @@ vi.mock('../../lib/publishing/cloudflare-oauth', () => ({
 }));
 
 import { getStore } from '../../lib/datastore';
-import { connectionPath } from '../../lib/publishing/connections';
+import { connectionPath, disconnect } from '../../lib/publishing/connections';
+import { joinCloudflareAccount } from '../../lib/publishing/cloudflare-account-claims';
 import { organizationDomainConfigPath, siteDomainConfigPath } from '../../lib/publishing/domain-config';
 import type { SiteDnsActor } from '../../lib/publishing/site-dns/access';
 import { SiteDnsError } from '../../lib/publishing/site-dns/errors';
@@ -358,6 +359,55 @@ describe('a zone shared with another site', () => {
     expect(await refusal(createSiteDnsRecord(ref, admin, { type: 'TXT', name: 'y.shop', content: 'z' }))).toMatchObject({ status: 403, code: 'dns_name_out_of_scope' });
     const shop = fake.records.find(record => record.name === 'x.shop.customer.test')!;
     expect(await refusal(deleteSiteDnsRecord(ref, admin, shop.id, 'x'))).toMatchObject({ status: 404, code: 'dns_record_not_found' });
+  });
+});
+
+describe('a zone in a Cloudflare account another organization uses too', () => {
+  const SHARED_ACCOUNT = 'a'.repeat(32);
+  const NEIGHBOUR = 'neighbour-org';
+  let sharedZone: string;
+
+  beforeEach(async () => {
+    await connect('default', SHARED_ACCOUNT);
+    sharedZone = fake.addZone({ id: 'zone0000000000000000000000000009', name: 'customer.test', account: SHARED_ACCOUNT, quota: 200 }).id;
+    fake.addRecord(sharedZone, { type: 'CNAME', name: 'www.customer.test', content: 'site-a.pages.dev', proxied: true, comment: 'Typeroll static publication' });
+    // The other organization's site serves a name in the same zone; its record carries no Typeroll comment.
+    fake.addRecord(sharedZone, { type: 'CNAME', name: 'shop.customer.test', content: 'site-n.pages.dev', proxied: true });
+    fake.addRecord(sharedZone, { type: 'TXT', name: 'x.shop.customer.test', content: 'shop' });
+    await getStore().setDoc(paths.org(NEIGHBOUR), { name: 'Neighbour' });
+    await getStore().setDoc(paths.site(NEIGHBOUR, 'their-site'), { name: 'Their site' });
+    const value = { website_host: 'shop.customer.test', media_host: null, media_path_prefix: '' };
+    await getStore().setDoc(siteDomainConfigPath(NEIGHBOUR, 'their-site'), { revision: 'r-their-site', desired: value, active: value, media_aliases: [], dns_mode: 'automatic', state: 'live' });
+    await getStore().setDoc(connectionPath(NEIGHBOUR, 'cloudflare'), { status: 'connected', revision: 'rev-neighbour', cloudflare: { account_id: SHARED_ACCOUNT, account_name: 'Agency', bucket: 'n', endpoint: 'https://r2.example' } });
+    for (const orgId of [OWNER, NEIGHBOUR]) await joinCloudflareAccount({ orgId, userId: ADMIN_USER.userId }, SHARED_ACCOUNT, 'default', { confirmed: true });
+  });
+
+  it('enables in subtree scope only, and keeps the other organization’s names out of reach', async () => {
+    expect(await status()).toMatchObject({ scope: 'subtree' });
+    const { settings_revision: revision } = await status();
+    expect(await refusal(updateSiteDnsSettings(ref, admin, { revision, enabled: true, scope: 'zone' }))).toMatchObject({ status: 409, code: 'dns_zone_shared' });
+    expect(await enable()).toMatchObject({ state: 'available', scope: 'subtree' });
+    const names = (await recordsFor(customer)).map(record => record.fqdn);
+    expect(names).toContain('www.customer.test');
+    expect(names).not.toContain('shop.customer.test');
+    expect(names).not.toContain('x.shop.customer.test');
+    expect(await refusal(createSiteDnsRecord(ref, admin, { type: 'TXT', name: 'y.shop', content: 'z' }))).toMatchObject({ status: 403, code: 'dns_name_out_of_scope' });
+    for (const name of ['shop.customer.test', 'x.shop.customer.test']) {
+      const record = fake.records.find(item => item.name === name)!;
+      expect(await refusal(deleteSiteDnsRecord(ref, customer, record.id, 'x'))).toMatchObject({ status: 404, code: 'dns_record_not_found' });
+    }
+    expect(fake.records.some(record => record.name === 'shop.customer.test')).toBe(true);
+  });
+
+  it('keeps those names out of reach after the other organization disconnected, while its sites are still there', async () => {
+    await disconnect(NEIGHBOUR, 'cloudflare', 'rev-neighbour');
+    expect(await enable()).toMatchObject({ state: 'available', scope: 'subtree' });
+    expect((await recordsFor(customer)).map(record => record.fqdn)).not.toContain('shop.customer.test');
+  });
+
+  it('never offers a zone that holds the other organization’s own addresses', async () => {
+    await getStore().setDoc(organizationDomainConfigPath(NEIGHBOUR), { revision: 'n-domains', default_domain: null, sites_domain: 'sites.customer.test', media_host: null, dns_mode: 'automatic', verified_at: null });
+    expect(await status()).toMatchObject({ state: 'dns_zone_ineligible' });
   });
 });
 

@@ -4,10 +4,12 @@ type Tab = 'create' | 'join';
 
 interface Props {
   next?: string | null;
+  /** The installation is by invitation (ORGANIZATION_CREATION=invited): only joining is offered. */
+  joinOnly?: boolean;
 }
 
-export default function OnboardingForm({ next }: Props) {
-  const [tab, setTab] = useState<Tab>('create');
+export default function OnboardingForm({ next, joinOnly = false }: Props) {
+  const [tab, setTab] = useState<Tab>(joinOnly ? 'join' : 'create');
 
   // Create org state
   const [orgName, setOrgName] = useState('');
@@ -71,7 +73,7 @@ export default function OnboardingForm({ next }: Props) {
   return (
     <div className="stack">
       {/* Tab switcher */}
-      <div style={{ display: 'flex', gap: '0.5rem', borderBottom: '1px solid var(--color-border)', paddingBottom: '0.75rem' }}>
+      {!joinOnly && <div style={{ display: 'flex', gap: '0.5rem', borderBottom: '1px solid var(--color-border)', paddingBottom: '0.75rem' }}>
         <button
           type="button"
           disabled={busy || !hydrated}
@@ -104,7 +106,7 @@ export default function OnboardingForm({ next }: Props) {
         >
           Join with invite
         </button>
-      </div>
+      </div>}
 
       {/* Create org tab */}
       {tab === 'create' && (

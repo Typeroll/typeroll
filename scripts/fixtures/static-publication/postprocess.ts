@@ -51,9 +51,10 @@ export async function postprocess(dist: string, publication: { bulk_redirects_en
     }
   }
   await walk(dist);
+  // The marker identifies the publication and nothing else: the sitemap is the public list of pages.
   const marker = '.well-known/typeroll/publication.json';
   await fs.mkdir(path.dirname(path.join(dist, marker)), { recursive: true });
-  await fs.writeFile(path.join(dist, marker), JSON.stringify({ id: publication.publication_id, paths: routes.length ? routes.sort() : ['/' + marker] }));
+  await fs.writeFile(path.join(dist, marker), JSON.stringify({ id: publication.publication_id }));
   const livePaths = new Set(routes);
   const safeRedirects = (publication.redirects ?? []).filter(rule => !pagesShadowedByRedirect(rule.from_path, rule.to_path, livePaths).length);
   // Pages applies _redirects before static files: a rule such as /blog/:slug would

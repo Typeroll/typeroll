@@ -2,7 +2,7 @@ import { Window } from 'happy-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildCoreBlockRegistry } from '../index.js';
 import { renderFormHtml } from '../render-form.js';
-import { FORMS_RUNTIME_JS } from '../forms-runtime.js';
+import { formsRuntimeScript } from '../forms-runtime.js';
 import { buildConsentRuntime } from '../consent-scripts.js';
 import { CONVERSIONS_RUNTIME_JS } from '../form-conversions.js';
 import {
@@ -14,6 +14,10 @@ import {
   validateFormConversionSetting,
 } from '../form-conversions.js';
 import type { Form } from '../types.js';
+
+// The page's forms script as the renderer emits it: the runtime, told the submit URLs of the forms on the page.
+const formsScript = (w: { document: { querySelectorAll(selector: string): ArrayLike<unknown> } }, renderVersion?: number): string =>
+  formsRuntimeScript(renderVersion, Array.from(w.document.querySelectorAll('form'), (form) => (form as { action: string }).action));
 
 const registry = buildCoreBlockRegistry();
 const form = (id: string): Form => ({
@@ -133,7 +137,7 @@ function page(opts: { banner?: boolean; consent?: string; conversions?: string |
   }
   // BaseLayout puts the conversion API in <head> where conversions are on.
   if (opts.conversions !== null) window.eval(CONVERSIONS_RUNTIME_JS);
-  window.eval(FORMS_RUNTIME_JS);
+  window.eval(formsScript(window));
   doc.dispatchEvent(new window.Event('DOMContentLoaded'));
   return { window, doc, calls };
 }

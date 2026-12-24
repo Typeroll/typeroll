@@ -62,6 +62,16 @@ describe('readiness report', () => {
     const unscoped = await readinessReport({ ...productionPortalEnv(), STORE_JURISDICTION: 'none' }, async () => undefined, 'durable_object');
     expect(unscoped.ready).toBe(false);
     expect(unscoped.checks.find((check) => check.name === 'datastore_runtime')?.detail).toContain('not allowed');
+    const unknown = await readinessReport({ ...productionPortalEnv(), STORE_JURISDICTION: 'fedramp' }, async () => undefined, 'durable_object');
+    expect(unknown.ready).toBe(false);
+    expect(unknown.checks.find((check) => check.name === 'datastore_runtime')?.detail).toBe('STORE_JURISDICTION fedramp is not allowed; deployed stores use eu or global');
+  });
+
+  it('accepts a deployed store without a jurisdiction when the installation chose global', async () => {
+    const report = await readinessReport({ ...productionPortalEnv(), STORE_JURISDICTION: 'global' }, async () => undefined, 'durable_object');
+
+    expect(report.ready).toBe(true);
+    expect(report.checks.find((check) => check.name === 'datastore_runtime')).toMatchObject({ state: 'pass', detail: 'durable_object (global)' });
   });
 
   it('accepts an unscoped store only for local workerd on a localhost portal', async () => {
@@ -75,6 +85,26 @@ describe('readiness report', () => {
     const report = await readinessReport({ NODE_ENV: 'development' }, async () => undefined, 'fixtures');
 
     expect(report.checks.find((check) => check.name === 'datastore_runtime')).toMatchObject({ state: 'pass', required: false, detail: 'fixtures' });
+  });
+
+  it('reports whether the publisher GitHub App is configured without making it a requirement', async () => {
+    const without = await readinessReport(productionPortalEnv(), async () => undefined, 'durable_object');
+    expect(without.ready).toBe(true);
+    expect(without.checks.find((check) => check.name === 'publishing_github_app')).toEqual({ name: 'publishing_github_app', state: 'disabled', required: false, detail: 'not configured' });
+
+    const app = {
+      TYPEROLL_PUBLISH_GITHUB_APP_ID: '123',
+      TYPEROLL_PUBLISH_GITHUB_APP_SLUG: 'my-publisher',
+      TYPEROLL_PUBLISH_GITHUB_CLIENT_ID: 'Iv1.client',
+      TYPEROLL_PUBLISH_GITHUB_CLIENT_SECRET: 'client-secret-value',
+      TYPEROLL_PUBLISH_GITHUB_PRIVATE_KEY: 'private-key-value',
+    };
+    const configured = await readinessReport({ ...productionPortalEnv(), ...app }, async () => undefined, 'durable_object');
+    expect(configured.checks.find((check) => check.name === 'publishing_github_app')).toMatchObject({ state: 'pass', detail: 'configured' });
+    expect(JSON.stringify(configured)).not.toContain('client-secret-value');
+
+    const forms = await readinessReport({ ...productionPortalEnv(), SERVICE_ROLE: 'forms' }, async () => undefined, 'durable_object');
+    expect(forms.checks.some((check) => check.name === 'publishing_github_app')).toBe(false);
   });
 
   it('rejects an auth secret that is too short', async () => {

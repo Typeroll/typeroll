@@ -2,15 +2,17 @@
 // granting a share needs admin in the owning organization.
 //
 // GET  — list current shares (including revoked ones, for audit).
-// POST — grant a new share. Body: { org_id?, org_slug?, permission?, label? }.
-//        Writes the canonical record and the flat-index mirror.
+// POST — offer a new share. Body: { org_id?, org_slug?, permission?, label? }.
+//        Writes the canonical record and the flat-index mirror. The share is
+//        pending and grants nothing until the recipient organization accepts
+//        it; each listed share carries its `state`.
 //
 // The public-API equivalent is /api/v1/sites/{siteId}/shares; both use
 // createSiteShare in lib/shares.
 
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, requirePermission, requireOwnerPermission, json } from '../../../../../lib/access';
-import { createSiteShare, listSharesForSite, sharesVisibleTo } from '../../../../../lib/shares';
+import { createSiteShare, listSharesForSite, sharesVisibleTo, withShareState } from '../../../../../lib/shares';
 
 const OWNER_REQUIRED = 'Only the owning organization can share this site';
 
@@ -20,7 +22,7 @@ export const GET: APIRoute = async ({ cookies, params, locals }) => {
   const adminCheck = requirePermission(guard.value, 'admin');
   if (!adminCheck.ok) return adminCheck.response;
   const { site, owner_org_id } = guard.value;
-  return json({ shares: sharesVisibleTo(guard.value, await listSharesForSite(owner_org_id, site.id)) });
+  return json({ shares: withShareState(sharesVisibleTo(guard.value, await listSharesForSite(owner_org_id, site.id))) });
 };
 
 export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
@@ -38,5 +40,5 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
     body: await request.json().catch(() => ({})),
   });
   if (!result.ok) return json({ error: result.error }, result.status);
-  return json({ share: result.share });
+  return json({ share: withShareState([result.share])[0] });
 };

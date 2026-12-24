@@ -24,9 +24,9 @@ This workflow applies to Typeroll Cloud and self-hosted installations with
 customer publishing enabled. Cloud users connect their own accounts; Typeroll
 operates the publisher authorization service. Self-hosting operators must first
 configure the publisher Apps, OAuth and private draft storage for their portal.
-See [Cloud and self-hosting](../../getting-started/cloud-and-self-hosting/). The
-GitHub App's callback URL and Setup URL are listed under
-[GitHub connection troubleshooting](../github-troubleshooting/#setup_url_missing).
+See [Cloud and self-hosting](../../getting-started/cloud-and-self-hosting/) and,
+for registering the GitHub App with its URLs and permissions,
+[Create the publisher GitHub App](../self-hosting/#create-the-publisher-github-app).
 
 ## Start editing before connecting accounts
 
@@ -157,7 +157,11 @@ manage these connections.
    as `media` and `sites`. The complete addresses appear below the fields. Select
    **Configure domains** to connect the media hostname to R2 and queue media
    migration. HTTPS activation is checked automatically. Each site and version
-   gets its own website address when you publish.
+   gets its own website address when you publish. The media hostname must
+   have no DNS record yet: a name that already leads somewhere, such as a
+   self-hosted installation's own media hostname, is refused with
+   `media_domain_cutover_required`, so choose another label. This step needs
+   finished media storage (steps 3 and 4), not GitHub.
 
 The guided GitHub installation continuation is available in Core 0.1.78 and
 later, once your hosting operator deploys that release. Earlier versions require
@@ -215,6 +219,8 @@ Use the refresh icon beside **Cloudflare domain** to retrieve newly added domain
 existing account connection. An empty result does not mean you need to reconnect.
 If the saved OAuth grant lacks domain permissions, **Allow domain access** appears.
 It opens Cloudflare's approval screen and keeps the existing account and R2 setup.
+A connection made with an API token is told which zone permissions the token
+lacks instead; see [API token permissions](#api-token-permissions).
 Typeroll will not replace an existing DNS destination or an existing shared media
 hostname through this setup action.
 
@@ -258,6 +264,41 @@ of the Organization use the same Cloudflare account, one **Approve update**
 renews all of them: each connection keeps its own Cloudflare authorization, so
 Cloudflare may show its approval page once per connection, and Typeroll
 continues with the next one automatically.
+
+### API token permissions
+
+A connection made with **Connect with API keys** has no approval step: the
+Cloudflare API token carries the permissions. Create it as a custom token under
+**My Profile → API Tokens**. Under **Account Resources** include the account;
+under **Zone Resources** include the domains (or all zones of the account).
+
+| Token permission                                                            | What it is for                                                                            | Needed                                                      |
+| --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Account → Cloudflare Pages: Edit                                            | Create each Site's Pages project, publish to it and attach its addresses                  | Always                                                      |
+| Account → Account Settings: Read                                            | Check that the token reaches the account                                                  | Always                                                      |
+| Account → Workers R2 Storage: Edit                                          | Media buckets and the media address attached to them                                      | Always                                                      |
+| Account → Workers Scripts: Edit                                             | The media upload service and the setup of a build engine                                  | Always                                                      |
+| Zone → Zone: Read                                                           | List your domains and find the domain an address belongs to                               | Site addresses and domains whose DNS Typeroll manages       |
+| Zone → DNS: Edit                                                            | Create and switch the DNS records of site addresses, the media address and redirect hosts | Site addresses and domains whose DNS Typeroll manages       |
+| Zone → Cache Purge: Purge                                                   | Remove replaced and deleted pages from Cloudflare's cache after a publication             | Site addresses and domains whose DNS Typeroll manages       |
+| Zone → Single Redirect: Edit                                                | Redirect `www` and previous addresses to the website address                              | Site addresses and domains whose DNS Typeroll manages       |
+| Zone → Config Rules: Edit                                                   | Send HTML compressed on a Site's own domain                                               | Optional                                                    |
+| Zone → Transform Rules: Edit                                                | A media address of its own for one Site                                                   | Optional                                                    |
+| Account → Workers CI: Edit                                                  | Shared builds on Cloudflare (Workers Builds); a user API token only                       | Only when builds run on Cloudflare, not with GitHub Actions |
+| Account → Bulk URL Redirects: Edit and Account → Account Filter Lists: Edit | Redirects beyond what a Pages project holds                                               | Optional                                                    |
+| Account → Account Settings: Edit and Account → Account Analytics: Read      | Create a Site's Web Analytics site and read its reports                                   | Only with Analytics                                         |
+
+With external DNS (**Me or my AI agent**), Typeroll needs none of the zone
+permissions: it returns the records to create and verifies the result.
+
+The connection check tests the account, Pages and R2 only. A zone permission
+the token lacks shows where it is used: the domain list answers
+`domain_access_required` and names the zone permissions to add, a redirect
+host reports `redirect_permission_missing`, and a publication that may not
+purge the cache stops with `publishing_cache_access_required`. Adding a
+permission to the token in Cloudflare is enough, because an edited token keeps
+its value; enter a new token under **Rotate API and R2 keys**. **Allow domain
+access** exists only for connections made by signing in to Cloudflare.
 
 The [Analytics module](../../apps/analytics/#which-cloudflare-account-is-used)
 creates each site's Cloudflare Web Analytics site in its Hosting Group account
@@ -456,7 +497,9 @@ Typeroll freezes the selected version, including inherited blocks, templates,
 content types, templates and runtime settings, and pushes generated source to GitHub.
 The selected shared build engine installs the pinned dependencies and runs Astro.
 The resulting static files go to the Site’s Hosting Group on Cloudflare Pages. While the build or domain propagation is pending, the interface shows
-progress. The link appears automatically after verification.
+progress. A Site's first publication, or one at a new address, shows
+**Activating your address…** for up to a few minutes while Cloudflare issues
+the certificate. The link appears automatically after verification.
 
 The repository is generated output. Edit through Typeroll's UI, API or MCP.
 Manual repository changes are unsupported and may be replaced by a publication.

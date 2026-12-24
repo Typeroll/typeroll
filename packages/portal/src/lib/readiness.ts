@@ -5,6 +5,7 @@ import { serviceRole, type ServiceRole } from './release';
 import { isIdentityConfigured } from './identity/portal-auth';
 import { schedulingMode, type SchedulingMode } from './scheduling/transport';
 import { isProductionRuntime } from './local-e2e';
+import { storeJurisdiction } from './runtime/cloudflare-store';
 
 export type ReadinessState = 'pass' | 'fail' | 'disabled';
 
@@ -22,6 +23,15 @@ export interface ReadinessReport {
 }
 
 type Probe = () => Promise<void>;
+
+/** What lib/publishing/github-config.ts needs before an Organization can connect GitHub. */
+const PUBLISHER_GITHUB_APP_KEYS = [
+  'TYPEROLL_PUBLISH_GITHUB_APP_ID',
+  'TYPEROLL_PUBLISH_GITHUB_APP_SLUG',
+  'TYPEROLL_PUBLISH_GITHUB_CLIENT_ID',
+  'TYPEROLL_PUBLISH_GITHUB_CLIENT_SECRET',
+  'TYPEROLL_PUBLISH_GITHUB_PRIVATE_KEY',
+];
 
 function present(env: NodeJS.ProcessEnv, key: string): boolean {
   return Boolean(env[key]?.trim());
@@ -47,9 +57,10 @@ function requirement(env: NodeJS.ProcessEnv, name: string, keys: string[], requi
 
 /**
  * The document store this process serves. Deployed Workers must run on the
- * Durable Object store in the EU jurisdiction; STORE_JURISDICTION=none exists
- * only for local workerd, so it passes only on a localhost portal. Fixtures and
- * a local SQLite file are development backends.
+ * Durable Object store, in the EU jurisdiction or, for a self-hosted
+ * installation that chose it, without one (global). STORE_JURISDICTION=none
+ * exists only for local workerd, so it passes only on a localhost portal.
+ * Fixtures and a local SQLite file are development backends.
  */
 function datastoreRuntimeCheck(env: NodeJS.ProcessEnv, backend: StoreBackend, required: boolean): ReadinessCheck {
   const name = 'datastore_runtime';
@@ -58,10 +69,10 @@ function datastoreRuntimeCheck(env: NodeJS.ProcessEnv, backend: StoreBackend, re
       ? { name, state: 'fail', required, detail: `${backend} is for development only; deploy the Worker with its Durable Object store` }
       : { name, state: 'pass', required, detail: backend };
   }
-  const jurisdiction = env.STORE_JURISDICTION?.trim() || 'eu';
-  if (jurisdiction === 'eu') return { name, state: 'pass', required, detail: 'durable_object (eu)' };
+  const jurisdiction = storeJurisdiction(env);
+  if (jurisdiction === 'eu' || jurisdiction === 'global') return { name, state: 'pass', required, detail: `durable_object (${jurisdiction})` };
   if (jurisdiction === 'none' && isLocalPortal(env)) return { name, state: 'pass', required, detail: 'durable_object (local, no jurisdiction)' };
-  return { name, state: required ? 'fail' : 'disabled', required, detail: `STORE_JURISDICTION ${jurisdiction} is not allowed; deployed stores use eu` };
+  return { name, state: required ? 'fail' : 'disabled', required, detail: `STORE_JURISDICTION ${env.STORE_JURISDICTION?.trim()} is not allowed; deployed stores use eu or global` };
 }
 
 function isLocalPortal(env: NodeJS.ProcessEnv): boolean {
@@ -108,6 +119,8 @@ function configChecks(env: NodeJS.ProcessEnv, backend: StoreBackend): { role: Se
       requirement(env, 'account_email', ['ACCOUNT_EMAIL'], production),
       requirement(env, 'portal_public_url', ['PORTAL_PUBLIC_URL'], production),
       requirement(env, 'forms_signing', ['FORMS_HMAC_SECRET'], production),
+      // No Site can be published until Organizations can connect GitHub through the publisher's App.
+      requirement(env, 'publishing_github_app', PUBLISHER_GITHUB_APP_KEYS, false),
     );
   } else if (role === 'forms') {
     checks.push(requirement(env, 'forms_signing', ['FORMS_HMAC_SECRET'], true));

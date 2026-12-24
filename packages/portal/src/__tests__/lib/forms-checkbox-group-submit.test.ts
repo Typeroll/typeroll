@@ -5,8 +5,12 @@
 import { Window } from 'happy-dom';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
-import { paths, renderFormHtml, buildCoreBlockRegistry, FORMS_RUNTIME_JS } from '@typeroll/shared';
+import { paths, renderFormHtml, buildCoreBlockRegistry, formsRuntimeScript } from '@typeroll/shared';
 import type { Form } from '@typeroll/shared';
+
+// The page's forms script as the renderer emits it: the runtime, told the submit URLs of the forms on the page.
+const formsScript = (w: { document: { querySelectorAll(selector: string): ArrayLike<unknown> } }, renderVersion?: number): string =>
+  formsRuntimeScript(renderVersion, Array.from(w.document.querySelectorAll('form'), (form) => (form as { action: string }).action));
 
 // Requests carry one forwarded hop, as behind the deployment's single trusted proxy.
 process.env.AUTH_TRUST_PROXY_HOPS = '1';
@@ -114,7 +118,7 @@ describe('checkbox group submissions', () => {
         const res = await submit(fd, { accept: 'application/json' });
         return new Response(await res.text(), { status: res.status });
       }) as never;
-      window.eval(FORMS_RUNTIME_JS);
+      window.eval(formsScript(window));
       window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
       const form = window.document.querySelector('form')!;
       for (const value of ['seo', 'ads']) (form.querySelector(`input[name=interests][value=${value}]`) as unknown as { checked: boolean }).checked = true;

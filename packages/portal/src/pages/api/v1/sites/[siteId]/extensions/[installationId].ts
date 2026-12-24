@@ -5,7 +5,7 @@
 import type { APIRoute } from 'astro';
 import { paths, type ExtensionInstallation, type ExtensionScope } from '@typeroll/shared';
 import { json } from '../../../../../../lib/access';
-import { apiResponse, requireApiKey, withApiIdentity } from '../../../../../../lib/api-auth';
+import { apiError, apiResponse, isApiSiteOwner, requireApiKey, withApiIdentity } from '../../../../../../lib/api-auth';
 import { getStore } from '../../../../../../lib/datastore';
 import { versionedExtensionInstallation } from '../../../../../../lib/extensions/version-config';
 import { maskExtensionConfig } from '../../../../../../lib/extensions/config';
@@ -16,6 +16,7 @@ import {
   setExtensionInstallationStatus,
   uninstallExtension,
   updateExtensionInstallation,
+  installationChangeWidens,
 } from '../../../../../../lib/extensions/registry';
 import { logError } from '../../../../../../lib/runtime/error-log';
 
@@ -67,6 +68,10 @@ export const PATCH: APIRoute = async ({ request, params }) => {
   if (!params.installationId) return withApiIdentity(guard.value, json({ error: 'Missing installationId' }, 400));
   const body = await request.json().catch(() => null) as Record<string, unknown> | null;
   if (!body) return withApiIdentity(guard.value, json({ error: 'Invalid JSON body' }, 400));
+  // A caller that is not the owning organization may narrow or configure an installation, not widen it.
+  if (!await isApiSiteOwner(guard.value) && await installationChangeWidens({ ownerOrgId: guard.value.orgId, siteId: guard.value.siteId, installationId: params.installationId, body })) {
+    return apiError('Only the owning organization can enable an Extension, change its release or grant it more permissions', 403, guard.value, { code: 'owner_organization_required' });
+  }
 
   try {
     if (guard.value.versionId !== 'main' && body.status !== undefined) throw new ExtensionRegistryError('Manage installation status on main.');

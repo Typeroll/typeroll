@@ -20,7 +20,7 @@ import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { getStore } from '../../lib/datastore';
 import { createApiKey } from '../../lib/api-keys';
 import { connectionPath, sealCredentials } from '../../lib/publishing/connections';
-import { createMediaUpload } from '../../lib/publishing/media-storage';
+import { createMediaUpload, reserveMediaTransfer } from '../../lib/publishing/media-storage';
 import { finalizeMedia, MediaIntegrityError } from '../../lib/media-finalize';
 import { storeMediaBytes } from '../../lib/media/direct-upload';
 
@@ -89,11 +89,43 @@ describe('organization storage upload grants', () => {
     });
   });
 
-  it('binds content-type, and content-length when a size is declared', async () => {
+  it('binds content-type and content-length', async () => {
     const sized = await createMediaUpload('org', 'site', { filename: 'photo.png', contentType: 'image/png', size: 3, actor: 'test' });
     expect(signedHeaders(sized.uploadUrl)).toEqual(['content-length', 'content-type', 'host']);
-    const unsized = await createMediaUpload('org', 'site', { filename: 'letter.pdf', contentType: 'application/pdf', actor: 'test' });
-    expect(signedHeaders(unsized.uploadUrl)).toEqual(['content-type', 'host']);
+  });
+
+  it('grants no upload without a declared size, and records nothing', async () => {
+    const unsized = { filename: 'letter.pdf', contentType: 'application/pdf', actor: 'test' } as Parameters<typeof createMediaUpload>[2];
+    await expect(createMediaUpload('org', 'site', unsized)).rejects.toMatchObject({ status: 400, code: 'media_size_required' });
+    for (const size of [0, -1, 1.5, Number.NaN, 25 * 1024 * 1024 + 1]) {
+      await expect(createMediaUpload('org', 'site', { ...unsized, size }), String(size)).rejects.toMatchObject({ status: 413 });
+    }
+    expect(await getStore().listDocs(paths.media('org', 'site'))).toHaveLength(0);
+  });
+
+  it.each(['cookie', 'api'] as const)('requires a declared size at the upload-url route (%s)', async surface => {
+    const { token } = await createApiKey({ orgId: 'org', siteId: 'site', name: 'test', createdBy: 'test' });
+    const route = surface === 'api' ? import('../../pages/api/v1/sites/[siteId]/media/upload-url') : import('../../pages/api/sites/[siteId]/media/upload-url');
+    const post = async (size?: number) => (await route).POST({ request: new Request('https://cms.example.com/api', { method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ filename: 'photo.png', [surface === 'api' ? 'content_type' : 'contentType']: 'image/png', size }) }),
+      params: { siteId: 'site' }, cookies: { get: () => undefined }, locals: {} } as unknown as Parameters<APIRoute>[0]) as Promise<Response>;
+    const missing = await post();
+    expect(missing.status).toBe(400);
+    expect(await missing.json()).toMatchObject({ code: 'media_size_required' });
+    expect(await getStore().listDocs(paths.media('org', 'site'))).toHaveLength(0);
+    const granted = await post(1234);
+    expect(granted.status).toBe(200);
+    const data = await granted.json();
+    expect(new URL(data.upload_url ?? data.uploadUrl).pathname).toContain('/customer-private/');
+    expect(signedHeaders(data.upload_url ?? data.uploadUrl)).toEqual(['content-length', 'content-type', 'host']);
+  });
+
+  it('reserves a server-side transfer without signing an upload URL', async () => {
+    const reserved = await reserveMediaTransfer('org', 'site', { filename: 'photo.png', contentType: 'image/png', actor: 'wordpress-import' });
+    expect(reserved).not.toHaveProperty('uploadUrl');
+    expect(JSON.stringify(reserved)).not.toContain('X-Amz');
+    expect((await getStore().getDoc<{ storage?: { key: string; state: string } }>(`${paths.media('org', 'site')}/${reserved.mediaId}`))?.storage).toMatchObject({ key: reserved.key, state: 'uploading' });
   });
 });
 

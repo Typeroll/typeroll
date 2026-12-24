@@ -3,7 +3,7 @@ import { ConnectionError } from './connections';
 import { ProviderError } from './providers.mjs';
 import { findZone, inactiveZoneMessage, applyPreparedTraffic, trafficFingerprint, type DnsRequirement, type DomainPreparation, type ZoneSummary } from './domain-provider';
 import { coveredByUniversalSsl } from './host-checks';
-import { assertTrafficNotOwnedByOtherOrganization } from './cloudflare-account-claims';
+import { assertTrafficNotOwnedByOtherOrganization, trafficServesSite } from './cloudflare-account-claims';
 import { hostingDns } from './hosting-dns';
 import { parsePublicHttpsUrl } from '../extensions/public-http';
 import { createSafeFetch } from '../net/safe-fetch';
@@ -153,7 +153,7 @@ export async function prepareRedirectHost(dns: Provider | null, input: { host: s
   result.edge_certificate = await edgeCertificate(dns, zone);
   result.certificate_ready = certificateReady(result.edge_certificate);
   const records = (await dns(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(input.host)}&per_page=100`)).filter((record: any) => ['A', 'AAAA', 'CNAME'].includes(record.type));
-  if (input.orgId) await assertTrafficNotOwnedByOtherOrganization(input.orgId, input.dnsAccountId, records, { siteId: input.siteId });
+  if (input.orgId) await assertTrafficNotOwnedByOtherOrganization(input.orgId, records, { siteId: input.siteId });
   result.has_existing_traffic = records.length > 0;
   result.previous_records = records.map(({ id, type, name, content, proxied, ttl }: any) => ({ id, type, name, content, proxied, ttl }));
   result.dns_fingerprint = trafficFingerprint(records);
@@ -172,6 +172,8 @@ export async function prepareRedirectHost(dns: Provider | null, input: { host: s
       traffic.status = 'configured'; result.action = 'verify';
     } else result.action = result.certificate_ready ? 'approve_cutover' : 'complete_validation';
   }
+  // Records that are there and do not redirect to this target yet lead somewhere else, unless they are this site's own.
+  if (records.length) result.owner_approval_required = result.action !== 'verify' && !(input.orgId && input.siteId && await trafficServesSite(input.orgId, input.siteId, records));
   if (result.rule.status === 'conflict') result.blocker = { code: 'redirect_rule_conflict', message: `A redirect rule named ${result.rule.ref} in ${zone.name} differs from the saved redirect. Review it in Cloudflare → Rules → Redirect Rules.` };
   // `unverifiable`: the connection can neither read nor create rules. The manual rule is shown and the public 301 is checked after the switch.
   else if (!result.rule.managed && result.rule.status === 'required') {

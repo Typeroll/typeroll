@@ -22,9 +22,11 @@ export interface ApiAuditEntry {
   ip?: string;
   user_agent?: string;
   ts: string;
-  /** A short, redacted preview of the request body for debugging — first 200
-   *  chars after JSON-stringifying. We deliberately don't log the full body
-   *  to avoid storing secrets the customer might have pasted into the API. */
+  /** A short preview of the request body for debugging: the first 200 chars of
+   *  what previewBody returns. Credential-like fields and email addresses are
+   *  replaced before the cut, so the preview shows the shape of the request
+   *  (keys and plain values), not secrets or addresses. Free text is kept as
+   *  sent, and the full body is never stored. */
   body_preview?: string;
 }
 
@@ -71,11 +73,54 @@ export async function recordAudit(args: {
   }
 }
 
+const REDACTED = '[redacted]';
+const EMAIL_PLACEHOLDER = '[email]';
+/** Field names whose value is a credential, wherever they appear in the name. */
+const SENSITIVE_NAME = /secret|token|passw|authoriz|credential|cookie|signature/i;
+const EMAIL = /[^\s@<>"',;:()[\]{}]+@[^\s@<>"',;:()[\]{}]+\.[^\s@<>"',;:()[\]{}]+/g;
+/** Enough for 200 characters of preview; deeper values are not walked. */
+const MAX_DEPTH = 8;
+const MAX_ENTRIES = 50;
+
+/** `key` counts as a word of the name (`key`, `api_key`, `apiKey`, `keys`), not as part of another word (`keyword`). */
+function sensitiveName(name: string): boolean {
+  if (SENSITIVE_NAME.test(name)) return true;
+  return name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z0-9]+/).some(word => word === 'key' || word === 'keys');
+}
+
+/** Only the start of a text can reach the stored preview, so only that much is searched. */
+const PREVIEW_TEXT = 400;
+const withoutEmails = (text: string) => text.slice(0, PREVIEW_TEXT).replace(EMAIL, EMAIL_PLACEHOLDER);
+
+function redactForPreview(value: unknown, depth: number): unknown {
+  if (typeof value === 'string') return withoutEmails(value);
+  if (value === null || typeof value !== 'object') return value;
+  if (depth >= MAX_DEPTH) return Array.isArray(value) ? [] : {};
+  if (Array.isArray(value)) return value.slice(0, MAX_ENTRIES).map(item => redactForPreview(item, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [name, item] of Object.entries(value as Record<string, unknown>).slice(0, MAX_ENTRIES)) {
+    out[withoutEmails(name)] = sensitiveName(name) && item != null ? REDACTED : redactForPreview(item, depth + 1);
+  }
+  return out;
+}
+
+/**
+ * The body as recordAudit stores it (cut to 200 characters there). Values of
+ * credential-like fields (secret, token, password, key, authorization and
+ * similar names, at any depth and inside arrays) become `[redacted]` and
+ * email addresses become `[email]`, before the cut. A text body is read as
+ * JSON when it is JSON; other text keeps only its length, since its fields
+ * cannot be told apart.
+ */
 export function previewBody(body: unknown): string | undefined {
   if (body == null) return undefined;
   try {
-    const s = typeof body === 'string' ? body : JSON.stringify(body);
-    return s;
+    let value = body;
+    if (typeof body === 'string') {
+      try { value = JSON.parse(body); } catch { return `[text, ${body.length} characters]`; }
+      if (value == null) return undefined;
+    }
+    return JSON.stringify(redactForPreview(value, 0));
   } catch {
     return undefined;
   }

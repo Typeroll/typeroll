@@ -10,29 +10,62 @@ function v(version?: string): Record<string, string | undefined> | undefined {
   return version ? { version } : undefined;
 }
 
-// The per-block markup. These fields dominate the payload size (a few dozen
-// blocks of template HTML + scoped CSS can exceed an agent's token budget and
-// get truncated), and an agent enumerating the library rarely needs them —
-// read_block_type fetches them for one block on demand. So list_block_types
-// omits them by default and returns a lightweight summary.
-const HEAVY_BLOCK_TYPE_FIELDS = ['template', 'styles', 'styles_compiled', 'script', 'composition'] as const;
+// What a block type's document weighs, measured on the 89 core types
+// (pretty-printed, as tool answers are): markup and CSS per render version
+// (`render_versions`) about 500 KB, the field schema about 380 KB, `parts`
+// about 45 KB, template and styles about 200 KB. An agent that lists the
+// library needs none of it to choose a block, so the default answer names each
+// type in a few fields (about 12 KB for the core set) and `ids` / `category`
+// plus `detail` fetch more for the types it chose.
+const MARKUP_BLOCK_TYPE_FIELDS = ['template', 'styles', 'styles_compiled', 'script', 'composition', 'render_versions'] as const;
+const SUMMARY_BLOCK_TYPE_FIELDS = ['id', 'label', 'description', 'category', 'origin', 'slot_count', 'slot_labels', 'item_compatible'] as const;
 
-/** Strip the heavy markup fields from each block type in a `block-types`
- *  response, preserving the field `schema` and all light metadata. Defensive:
- *  if the shape isn't the expected `{ block_types: [...] }`, pass it through. */
-function summariseBlockTypes(res: unknown): unknown {
+type BlockTypeDetail = 'summary' | 'schema' | 'full';
+type BlockTypeDoc = Record<string, unknown>;
+
+const isComposed = (type: BlockTypeDoc) => Array.isArray(type.composition) && type.composition.length > 0;
+
+/** A type in a few fields: enough to choose it, not to fill it in. */
+function blockTypeSummary(type: BlockTypeDoc): BlockTypeDoc {
+  const summary: BlockTypeDoc = {};
+  for (const field of SUMMARY_BLOCK_TYPE_FIELDS) if (type[field] !== undefined) summary[field] = type[field];
+  if (type.container) summary.container = type.container;
+  if (isComposed(type)) summary.composed = true;
+  const fields = Array.isArray(type.schema) ? type.schema as Array<{ name?: unknown; required?: unknown }> : [];
+  summary.fields = fields.length;
+  const required = fields.filter(field => field?.required === true && typeof field.name === 'string').map(field => field.name);
+  if (required.length) summary.required = required;
+  return summary;
+}
+
+/** Everything needed to fill a block in (field schema, parts), without its markup and CSS. */
+function blockTypeSchema(type: BlockTypeDoc): BlockTypeDoc {
+  const copy = { ...type };
+  if (isComposed(copy)) copy.composed = true;
+  for (const field of MARKUP_BLOCK_TYPE_FIELDS) delete copy[field];
+  return copy;
+}
+
+/**
+ * Filter and shape a `block-types` response. Defensive: a shape other than
+ * `{ block_types: [...] }` passes through unchanged.
+ */
+export function shapeBlockTypes(res: unknown, options: { detail?: BlockTypeDetail; ids?: readonly string[]; category?: string } = {}): unknown {
   if (!res || typeof res !== 'object') return res;
   const envelope = res as Record<string, unknown>;
-  const list = envelope.block_types;
-  if (!Array.isArray(list)) return res;
-  const slim = list.map((bt) => {
-    if (!bt || typeof bt !== 'object') return bt;
-    const copy = { ...(bt as Record<string, unknown>) };
-    if (Array.isArray(copy.composition) && copy.composition.length) copy.composed = true;
-    for (const field of HEAVY_BLOCK_TYPE_FIELDS) delete copy[field];
-    return copy;
-  });
-  return { ...envelope, block_types: slim };
+  if (!Array.isArray(envelope.block_types)) return res;
+  const detail = options.detail ?? 'summary';
+  const all = envelope.block_types.filter((type): type is BlockTypeDoc => Boolean(type) && typeof type === 'object');
+  const wanted = options.ids?.length ? new Set(options.ids) : null;
+  const chosen = all.filter(type => (!wanted || wanted.has(String(type.id))) && (!options.category || type.category === options.category));
+  const not_found = wanted ? [...wanted].filter(id => !all.some(type => type.id === id)) : [];
+  return {
+    ...envelope,
+    block_types: detail === 'full' ? chosen : chosen.map(detail === 'schema' ? blockTypeSchema : blockTypeSummary),
+    total: chosen.length,
+    ...(not_found.length ? { not_found } : {}),
+    ...(detail === 'summary' ? { next: 'Fields of the types you chose: list_block_types with ids and detail "schema". One whole definition with markup and CSS: read_block_type.' } : {}),
+  };
 }
 
 const AUTHORING_GUIDE =
@@ -126,15 +159,16 @@ export const blockTypeTools: ToolDef[] = [
   {
     name: 'list_block_types',
     description:
-      'Discover every block type usable on this site. Returns ALL of them in one list: core blocks (id like "core/section", always available), site block types (origin "user" from the portal, "ai" from an agent) and third-party blocks (origin "third_party", imported from .tcblocks packages). Call this FIRST when starting block-mode work — never hardcode block ids; the available set is per-site. By default this is a LIGHTWEIGHT SUMMARY: id, label, description, category, icon, container/slot info, origin, `composed: true` for composed types, and the full field schema — everything you need to pick a block and call add_block — but NOT the template, composition, styles or script. Fetch those for one block with read_block_type, or pass full:true to inline them for every block (can be very large).',
+      'Discover the block types usable on this site, in one short list: core blocks (id like "core/section", always available), site block types (origin "user" from the portal, "ai" from an agent) and third-party blocks (origin "third_party", imported from .tcblocks packages). Call this FIRST when starting block-mode work — never hardcode block ids; the available set is per-site. The default answer is a SUMMARY per type: id, label, description (when the type has one), category, origin, container/slot info, `composed: true` for composed types, `fields` (how many fields it has) and `required` (the names of its required fields). It carries no field schema: before add_block on a type, pass its id in `ids` with detail "schema" to get its fields and parts (a few types per call), or read_block_type for one whole definition. Narrow the list with `ids`, `category` or include_core:false. `ids`, `category`, `detail` and `full` are applied by the MCP server: REST `GET /block-types` takes only include_core and version and answers with every definition in full.',
     inputSchema: {
       include_core: z.boolean().optional().describe('Default true. Set false to get only the site\'s own and third-party types.'),
+      ids: z.array(z.string().min(1).max(200)).max(50).optional().describe('Only these block type ids, e.g. ["core/hero", "core/heading"]. Ids the site does not have are named in `not_found`.'),
+      category: z.enum(['layout', 'content', 'media', 'custom']).optional().describe('Only the types of this category.'),
+      detail: z.enum(['summary', 'schema', 'full']).optional().describe('summary (default): a few fields per type. schema: also the full field schema and parts, without markup and CSS; use it with `ids` (every core type together is about 600 KB). full: the stored definition with template, composition, styles, script and per-render-version output; over 1 MB for the whole library, so only with `ids`.'),
       full: z
         .boolean()
         .optional()
-        .describe(
-          "Default false. When true, include each block type's template, composition, styles and script inline — the full doc. Large; prefer read_block_type for one block.",
-        ),
+        .describe('Earlier name of detail "full"; `detail` wins when both are given.'),
       version: versionParam,
     },
     handler: withErrorBoundary(async (args, { client, siteId }) => {
@@ -142,13 +176,13 @@ export const blockTypeTools: ToolDef[] = [
       if (args.version) query.version = args.version;
       if (args.include_core === false) query.include_core = 'false';
       const res = await client.get(siteId, 'block-types', query);
-      return ok(args.full ? res : summariseBlockTypes(res));
+      return ok(shapeBlockTypes(res, { detail: args.detail ?? (args.full ? 'full' : 'summary'), ids: args.ids, category: args.category }));
     }),
   },
   {
     name: 'read_block_type',
     description:
-      "Full definition of one block type: the field schema, its `parts` (named sub-elements such as core/rich_heading's links or core/hero's heading and buttons, each with a target; style one with a style's `parts` site-wide or the block's `data.part_styles`, or the part's own style_field), and its composition (composed types) or template (template types), styles with `styles_compiled` (the scoped CSS that ships), and optional script. Use this when list_block_types' summary isn't enough — before add_block on an unfamiliar block, or before update_block_type.",
+      "Full definition of one block type: the field schema, its `parts` (named sub-elements such as core/rich_heading's links or core/hero's heading and buttons, each with a target; style one with a style's `parts` site-wide or the block's `data.part_styles`, or the part's own style_field), and its composition (composed types) or template (template types), styles with `styles_compiled` (the scoped CSS that ships), and optional script. Use this for one type's whole definition, markup and CSS included — before update_block_type, or to see what a block renders. For the fields of several types at once, without markup, list_block_types with `ids` and detail \"schema\" is smaller.",
     inputSchema: {
       type_id: z.string(),
       version: versionParam,

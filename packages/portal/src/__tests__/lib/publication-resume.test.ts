@@ -3,6 +3,8 @@ import { paths } from '@typeroll/shared';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { getStore } from '../../lib/datastore';
 import { approveDomainCutover, getSiteDomains, saveSiteDomains, siteDomainConfigPath } from '../../lib/publishing/domain-config';
+// The fixtures switch names with existing traffic, which the owning organization approves.
+const OWNER_APPROVES = { owner: true };
 const enqueue = vi.hoisted(() => vi.fn());
 vi.mock('../../lib/deploy/queue', () => ({ getDeployQueue: () => ({ enqueue }) }));
 let revision: string;
@@ -21,8 +23,8 @@ beforeEach(async () => {
 
 it('resumes the same frozen job after delayed approval with a stable separate dispatch identity', async () => {
   const input = { revision, candidate_id: 'frozen' };
-  await approveDomainCutover('org', 'site', input);
-  await approveDomainCutover('org', 'site', input);
+  await approveDomainCutover('org', 'site', input, OWNER_APPROVES);
+  await approveDomainCutover('org', 'site', input, OWNER_APPROVES);
   const first = enqueue.mock.calls[0][0];
   expect(first).toMatchObject({ orgId: 'org', siteId: 'site', jobId: 'job', versionId: 'main', environment: 'production', dispatchKey: expect.stringMatching(/^[a-f0-9]{16}$/) });
   expect(enqueue.mock.calls[1][0]).toEqual(first);
@@ -33,8 +35,8 @@ it('resumes the same frozen job after delayed approval with a stable separate di
 
 it('reports failed queue submission and allows retry without discarding the approved snapshot', async () => {
   enqueue.mockRejectedValueOnce(new Error('Synthetic queue unavailable'));
-  await expect(approveDomainCutover('org', 'site', { revision, candidate_id: 'frozen' })).rejects.toMatchObject({ code: 'cutover_enqueue_failed' });
-  await approveDomainCutover('org', 'site', { revision, candidate_id: 'frozen' });
+  await expect(approveDomainCutover('org', 'site', { revision, candidate_id: 'frozen' }, OWNER_APPROVES)).rejects.toMatchObject({ code: 'cutover_enqueue_failed' });
+  await approveDomainCutover('org', 'site', { revision, candidate_id: 'frozen' }, OWNER_APPROVES);
   expect((await getSiteDomains('org', 'site')).candidate?.id).toBe('frozen');
 });
 
@@ -52,7 +54,7 @@ it('rejects approval when a content publication acquires the target after the in
     return compare(path,predicate,patch);
   });
   try {
-    await expect(approveDomainCutover('org','site',{revision,candidate_id:'frozen'})).rejects.toMatchObject({code:'publication_in_progress'});
+    await expect(approveDomainCutover('org','site',{revision,candidate_id:'frozen'}, OWNER_APPROVES)).rejects.toMatchObject({code:'publication_in_progress'});
     expect((await getSiteDomains('org','site')).cutover_approved_revision).toBeUndefined();
     expect(enqueue).not.toHaveBeenCalled();
   } finally {spy.mockRestore();}

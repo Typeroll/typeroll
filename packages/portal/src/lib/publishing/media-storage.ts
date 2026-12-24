@@ -66,14 +66,39 @@ export { UPLOADABLE_MEDIA_TYPE };
 
 /**
  * Headers bound to a presigned direct-upload PUT. The uploader must send the
- * declared Content-Type and, when a size was declared, exactly that
- * Content-Length; storage refuses any other request with the URL.
+ * declared Content-Type and exactly the declared Content-Length; storage
+ * refuses any other request with the URL.
  */
 export function directUploadSignedHeaders(): Set<string> {
   return new Set(['content-type', 'content-length']);
 }
 
-export async function createMediaUpload(orgId: string, siteId: string, input: { filename: string; contentType: string; size?: number; altText?: string; actor: string }) {
+/**
+ * Grant a direct upload: reserve the media record and its private key, and
+ * sign a PUT for it. `size` is required: the signature binds the exact
+ * Content-Length, so the URL stores a file of the declared size and nothing
+ * else. A grant without it would take an object of any size.
+ */
+export async function createMediaUpload(orgId: string, siteId: string, input: { filename: string; contentType: string; size: number; altText?: string; actor: string }) {
+  // Callers pass request data: the type alone does not make the size present.
+  if ((input as { size?: unknown }).size === undefined || input.size === null) {
+    throw new ConnectionError(`size is required: the file's exact byte length (1 to ${MAX_BYTES}). The upload must send exactly this Content-Length.`, 400, 'media_size_required');
+  }
+  return reserveMediaUpload(orgId, siteId, input, true);
+}
+
+/**
+ * Reserve the media record and private key for a file the portal's own
+ * transfer writes (a migration copy, whose size is known only once it is
+ * fetched). No upload URL is signed, so nothing outside the portal can write
+ * to the key.
+ */
+export async function reserveMediaTransfer(orgId: string, siteId: string, input: { filename: string; contentType: string; altText?: string; actor: string }) {
+  const { uploadUrl: _unsigned, ...reserved } = await reserveMediaUpload(orgId, siteId, input, false);
+  return reserved;
+}
+
+async function reserveMediaUpload(orgId: string, siteId: string, input: { filename: string; contentType: string; size?: number; altText?: string; actor: string }, sign: boolean) {
   if (typeof input.filename !== 'string' || !input.filename || input.filename.length > 255) throw new ConnectionError('Give the file a name of at most 255 characters.', 415);
   // Also refuses an Office file with macros (.docm) by its name, whatever type it is sent as.
   const type = typeof input.contentType === 'string' ? input.contentType : '';
@@ -92,8 +117,8 @@ export async function createMediaUpload(orgId: string, siteId: string, input: { 
   const storage: Location = { ...destination, key, state: 'uploading', grant_expires_at: new Date(Date.now() + uploadTtl * 1000).toISOString() };
   const r2 = await storageClient(orgId, storage);
   try {
-    const uploadUrl = await getSignedUrl(r2, new PutObjectCommand({ Bucket: storage.bucket, Key: key,
-      ContentType: input.contentType, ...(input.size ? { ContentLength: input.size } : {}) }), { expiresIn: uploadTtl, signableHeaders: directUploadSignedHeaders() });
+    const uploadUrl = sign ? await getSignedUrl(r2, new PutObjectCommand({ Bucket: storage.bucket, Key: key,
+      ContentType: input.contentType, ContentLength: input.size }), { expiresIn: uploadTtl, signableHeaders: directUploadSignedHeaders() }) : '';
     const base = process.env.PORTAL_PUBLIC_URL?.replace(/\/$/, '');
     if (!base) throw new ConnectionError('The administrator must configure the public portal address.', 503);
     const cdnUrl = `${base}/api/sites/${encodeURIComponent(siteId)}/media/${id}/content`;

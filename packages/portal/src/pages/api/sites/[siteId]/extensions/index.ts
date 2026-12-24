@@ -5,7 +5,7 @@ import {
   type ExtensionScope,
   type TrustedExtensionIssuer,
 } from '@typeroll/shared';
-import { json, requirePermission, requireSiteAccess, resolveRequestedVersion, unknownVersionResponse } from '../../../../../lib/access';
+import { json, requireOwnerPermission, requirePermission, requireSiteAccess, resolveRequestedVersion, unknownVersionResponse } from '../../../../../lib/access';
 import { getStore } from '../../../../../lib/datastore';
 import { versionedExtensionInstallation } from '../../../../../lib/extensions/version-config';
 import { maskExtensionConfig } from '../../../../../lib/extensions/config';
@@ -86,7 +86,9 @@ export const GET: APIRoute = async ({ request, cookies, params, locals }) => {
 export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
   if (!guard.ok) return guard.response;
-  const admin = requirePermission(guard.value, 'admin');
+  // Installing connects the Extension with a credential stored under the
+  // owner: the owning organization only, as for connecting and rotating.
+  const admin = requireOwnerPermission(guard.value, 'admin', 'Only the owning organization can install Extensions');
   if (!admin.ok) return admin.response;
   if (guard.value.versionId !== 'main') return json({ error: 'Install Extensions on main.' }, 400);
   const body = await request.json().catch(() => null) as Record<string, unknown> | null;

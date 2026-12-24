@@ -23,7 +23,7 @@ import { authorizeRequestTiming, measureRequestStep, measureRequestSync, without
 import { paths, MAIN_VERSION_ID, ARCHIVED_SITE_MESSAGE, EXTENSION_SCOPE_REGISTRY, SITE_TRANSFER_FROZEN_MESSAGE, isArchivedSite, siteTransferFrozen } from '@typeroll/shared';
 import type { ExtensionScope, MemberRole, Site, SharePermission, SiteCapability } from '@typeroll/shared';
 import { getStore } from './datastore';
-import { json, resolveRequestedVersion, unknownVersionResponse } from './access';
+import { json, resolveRequestedVersion, siteOwnerConflictBody, unknownVersionResponse, type SiteOwnerConflict } from './access';
 import { apiKeyCreatedOutsideOwner, recordKeyUse, verifyApiToken } from './api-keys';
 import { rateLimit } from './rate-limit';
 import { recordAudit, previewBody, shouldAudit } from './api-audit';
@@ -102,16 +102,24 @@ export interface ApiContext {
  *
  * For site-scoped tokens, only the bound site is reachable.
  * For org-scoped tokens, owned + shared-in sites are reachable.
+ *
+ * A site of the token's own organization wins unless `declaredOrgId` names
+ * another organization that shares a site with this id. Among shared-in sites
+ * the id may name sites of several organizations (shares made before they
+ * needed the recipient's acceptance): then `declaredOrgId`, the
+ * Typeroll-Organization header, selects one, and without it the answer is a
+ * conflict rather than whichever share comes first.
  */
 async function resolveTokenSite(
   tokenOrgId: string,
   tokenSiteId: string | null,
   urlSiteId: string,
+  declaredOrgId?: string,
 ): Promise<{
   ownerOrgId: string;
   permission: SharePermission;
   site: Site & { id: string };
-} | null> {
+} | SiteOwnerConflict | null> {
   const store = getStore();
   if (tokenSiteId !== null) {
     // Site-scoped key — only the bound site is reachable, full admin.
@@ -122,13 +130,23 @@ async function resolveTokenSite(
   }
   // Org-scoped key — check owned-by-tokenOrgId first.
   const owned = await store.getDoc<Site>(paths.site(tokenOrgId, urlSiteId));
-  if (owned) return { ownerOrgId: tokenOrgId, permission: 'admin', site: owned };
+  // The organization's own site wins, unless the request names another
+  // organization that shares a site with this id with it.
+  const namesAnother = Boolean(declaredOrgId) && declaredOrgId !== tokenOrgId;
+  if (owned && !namesAnother) return { ownerOrgId: tokenOrgId, permission: 'admin', site: owned };
   // Fall back to shared-in via the cross-org share index. The index is only
   // the discovery hop: each entry is re-read from the owner's canonical share
   // record, as requireSiteAccess does, so a stale index cannot grant access.
   const shared = await hydrateCanonicalSharedSites(tokenOrgId);
-  const match = shared.find((s) => s.site.id === urlSiteId);
-  if (!match) return null;
+  const matches = shared.filter((s) => s.site.id === urlSiteId);
+  const organizations = [...new Set(matches.map((s) => s.share.owner_org_id))].sort();
+  if (owned) {
+    const named = matches.find((s) => s.share.owner_org_id === declaredOrgId);
+    return named ? { ownerOrgId: named.share.owner_org_id, permission: named.share.permission, site: named.site }
+      : { ownerOrgId: tokenOrgId, permission: 'admin', site: owned };
+  }
+  const match = organizations.length > 1 ? matches.find((s) => s.share.owner_org_id === declaredOrgId) : matches[0];
+  if (!match) return organizations.length > 1 ? { conflict: { site_id: urlSiteId, organizations } } : null;
   return {
     ownerOrgId: match.share.owner_org_id,
     permission: match.share.permission,
@@ -599,7 +617,12 @@ async function resolveApiKey(
   }
   const resolved = verified.personalUserId
     ? await resolvePersonalSite(verified.personalUserId, declaredOrg!, urlSiteId, verified.allowedOrgIds)
-    : await resolveTokenSite(verified.orgId, verified.siteId, urlSiteId);
+    : await resolveTokenSite(verified.orgId, verified.siteId, urlSiteId, declaredOrg);
+  if (resolved && 'conflict' in resolved) {
+    // 409 as for a declared organization that does not match: the key reaches
+    // the site, but the id alone does not say which organization's.
+    return { ok: false, response: json(siteOwnerConflictBody(resolved.conflict), 409) };
+  }
   if (!resolved) {
     // The key itself is valid, so say the Site is out of reach rather than
     // blaming the key: an agent told its key is revoked switches credentials

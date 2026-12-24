@@ -174,6 +174,19 @@ function previewErrors(step,fd){var errs=[];((step&&step.fields)||[]).forEach(fu
   }
   if(code)errs.push({field:f.name,code:code,message:(f.messages&&f.messages[code])||code});
 });return errs}
+// A form's own completion text (data-msg-done, the form's success message)
+// may hold basic formatting. It is rebuilt from the elements below, links only
+// with an http(s), mailto or tel address; any other element leaves its text.
+var RICH={A:1,B:1,BR:1,EM:1,I:1,LI:1,OL:1,P:1,SMALL:1,SPAN:1,STRONG:1,U:1,UL:1},RICH_SKIP={SCRIPT:1,STYLE:1,TEMPLATE:1,IFRAME:1,OBJECT:1,EMBED:1,NOSCRIPT:1,TEXTAREA:1,TITLE:1,SELECT:1,SVG:1,MATH:1};
+function richInto(target,source){Array.prototype.forEach.call(source.childNodes,function(n){
+  if(n.nodeType===3){target.appendChild(document.createTextNode(n.nodeValue));return}
+  if(n.nodeType!==1)return;var tag=String(n.tagName).toUpperCase();if(RICH_SKIP[tag]===1)return;
+  var el=target;
+  if(RICH[tag]===1){el=document.createElement(tag);
+    if(tag==="A"){var href=n.getAttribute("href");try{if(href&&/^(https?|mailto|tel):$/.test(new URL(href,document.baseURI).protocol)){el.setAttribute("href",href);if(n.getAttribute("target")==="_blank"){el.setAttribute("target","_blank");el.setAttribute("rel","noopener noreferrer")}}}catch(e){}}
+    target.appendChild(el)}
+  richInto(el,n)})}
+function richText(target,html){var doc=null;try{doc=new DOMParser().parseFromString(String(html),"text/html")}catch(e){}if(doc&&doc.body)richInto(target,doc.body);else target.textContent=String(html)}
 function revealDone(region){var done=$(".form-done",region)||region;if(!done.hasAttribute("tabindex"))done.setAttribute("tabindex","-1");if(done.focus)done.focus({preventScroll:true});if(done.scrollIntoView)done.scrollIntoView({block:"center",behavior:"auto"})}
 function previewDone(form){
   var region=wrapOf(form)||form;
@@ -339,7 +352,7 @@ function init(form){
         // Give a provider call made just now a moment to leave before navigating.
         if(/^(https?:\/\/|\/(?![\/\\]))/i.test(redirect)){if(fired)await new Promise(function(r){setTimeout(r,600)});location.assign(redirect);return}
         var region=form.closest("[data-tr-form]")||form;
-        if(out.message){region.replaceChildren();var message=document.createElement("div");message.className="form-done";message.setAttribute("role","status");message.textContent=out.message;region.append(message)}else if(out.html){region.innerHTML=out.html}else{region.innerHTML='<div class="form-done" role="status">'+msg(form,"done","Thanks!")+"</div>"}
+        if(out.message){region.replaceChildren();var message=document.createElement("div");message.className="form-done";message.setAttribute("role","status");message.textContent=out.message;region.append(message)}else if(out.html){region.innerHTML=out.html}else{var doneText=msg(form,"done","Thanks!"),doneEl=document.createElement("div");doneEl.className="form-done";doneEl.setAttribute("role","status");richText(doneEl,doneText);region.replaceChildren(doneEl)}
         revealDone(region);
         return;
       }
@@ -349,6 +362,11 @@ function init(form){
     finally{if(btn)btn.disabled=false;if(ts&&firstStep)ts.reset()}
   });
 }
-function boot(){$all("form[data-tr-form-el]").forEach(init)}
+// The forms of this page: see "Which forms it runs" in forms-runtime.ts.
+var ACTIONS=[];
+function actionKey(url){var u=new URL(url,document.baseURI);return u.origin+u.pathname}
+(function(){var list=window.__trFormActions;if(!Array.isArray(list))return;list.forEach(function(a){if(typeof a!=="string")return;try{ACTIONS.push(actionKey(a))}catch(e){}})})();
+function ownForm(form){try{var a=form.action;return typeof a==="string"&&ACTIONS.indexOf(actionKey(a))!==-1}catch(e){return false}}
+function boot(){$all("form[data-tr-form-el]").filter(ownForm).forEach(init)}
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",boot);else boot();
 })();

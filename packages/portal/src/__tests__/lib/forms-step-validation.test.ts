@@ -5,8 +5,12 @@
 import { Window } from 'happy-dom';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
-import { paths, renderFormHtml, buildCoreBlockRegistry, FORMS_RUNTIME_JS } from '@typeroll/shared';
+import { paths, renderFormHtml, buildCoreBlockRegistry, formsRuntimeScript } from '@typeroll/shared';
 import type { Form } from '@typeroll/shared';
+
+// The page's forms script as the renderer emits it: the runtime, told the submit URLs of the forms on the page.
+const formsScript = (w: { document: { querySelectorAll(selector: string): ArrayLike<unknown> } }, renderVersion?: number): string =>
+  formsRuntimeScript(renderVersion, Array.from(w.document.querySelectorAll('form'), (form) => (form as { action: string }).action));
 
 // Requests carry one forwarded hop, as behind the deployment's single trusted proxy.
 process.env.AUTH_TRUST_PROXY_HOPS = '1';
@@ -72,7 +76,7 @@ async function mount() {
     const res = await submit(fd);
     return new Response(await res.text(), { status: res.status });
   }) as never;
-  window.eval(FORMS_RUNTIME_JS);
+  window.eval(formsScript(window));
   window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
   const form = window.document.querySelector('form')! as unknown as {
     requestSubmit(): void;
@@ -157,7 +161,7 @@ describe('multi-step native validation', () => {
 <div data-form-dynamic-step hidden></div><button type="submit">Send</button></form></div>`;
       const posts: number[] = [];
       window.fetch = (async () => { posts.push(1); return new Response(JSON.stringify({ ok: true, next_step: 'b', state: 's' })); }) as never;
-      window.eval(FORMS_RUNTIME_JS);
+      window.eval(formsScript(window));
       window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
       const form = window.document.querySelector('form')! as unknown as { requestSubmit(): void };
       const b = window.document.querySelector('[name=b]') as unknown as Control;
@@ -186,7 +190,7 @@ describe('multi-step native validation', () => {
           ? { ok: true, html: '<input name="dyn" data-required="true" />', state: 's1' }
           : { ok: true, done: true, message: 'Done' }));
       }) as never;
-      window.eval(FORMS_RUNTIME_JS);
+      window.eval(formsScript(window));
       window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
       const form = window.document.querySelector('form')! as unknown as { requestSubmit(): void };
       form.requestSubmit();

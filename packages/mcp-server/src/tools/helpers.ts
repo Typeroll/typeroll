@@ -16,15 +16,45 @@ export type ToolResult = {
   isError?: boolean;
 };
 
+/**
+ * Said beside a `visibility` that waits for a site's first publication. The
+ * answer of a write knows that the site was never published but not whether
+ * it can be: publishing readiness reads the organization's connections, the
+ * build engine and the site's saved content, too much for every write. The
+ * answer therefore names the tool that checks it.
+ */
+export const FIRST_PUBLICATION_SETUP = {
+  checked: false,
+  tool: 'read_publishing_readiness',
+  message: 'This site has never been published, and this answer did not check whether it can be. Call read_publishing_readiness once: `ready` says whether publishing is set up, `required` lists what is missing (code, message, settings_url). Editing and previews work without it.',
+} as const;
+
+const VISIBILITY_KEYS = ['visibility', 'results', 'pages', 'pages_by_id'] as const;
+
+/** Whether an answer holds a visibility that waits for the site's first publication. */
+export function waitsForFirstPublication(value: unknown, depth = 0): boolean {
+  if (!value || typeof value !== 'object' || depth > 4) return false;
+  if (Array.isArray(value)) return value.some(item => waitsForFirstPublication(item, depth + 1));
+  const record = value as Record<string, unknown>;
+  const site = record.site as { published_at?: unknown; publishing_now?: unknown } | null | undefined;
+  if (record.state === 'waiting' && site && typeof site === 'object' && site.published_at === null && site.publishing_now !== true) return true;
+  // pages_by_id is a map of pages; every other key holds a visibility or a list of rows.
+  return VISIBILITY_KEYS.some(key => key === 'pages_by_id' && record[key] && typeof record[key] === 'object'
+    ? Object.values(record[key] as object).some(item => waitsForFirstPublication(item, depth + 1))
+    : waitsForFirstPublication(record[key], depth + 1));
+}
+
 /** Format an arbitrary result as MCP tool output. Pretty-print JSON because
  *  Claude renders code blocks well and we want the model to see structured
  *  shapes, not blobby unfolded strings. */
 export function ok(data: unknown): ToolResult {
+  const answer = data && typeof data === 'object' && !Array.isArray(data) && !('publishing_setup' in data) && waitsForFirstPublication(data)
+    ? { ...data, publishing_setup: FIRST_PUBLICATION_SETUP } : data;
   return {
     content: [
       {
         type: 'text',
-        text: typeof data === 'string' ? data : JSON.stringify(data, null, 2),
+        text: typeof answer === 'string' ? answer : JSON.stringify(answer, null, 2),
       },
     ],
   };

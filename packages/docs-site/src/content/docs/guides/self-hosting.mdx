@@ -12,8 +12,9 @@ are listed in [Cloud and self-hosting](../../getting-started/cloud-and-self-host
 Typeroll CMS is open source (MIT). A self-hosted installation runs in your own
 Cloudflare account as two Workers, the portal and Forms, built from the same
 release bundle that Typeroll Cloud deploys. Content and accounts live in
-Durable Objects and media in R2, both in the EU jurisdiction. There is no
-server, container or database to operate.
+Durable Objects and media in R2, both in the jurisdiction you choose: the EU,
+which is the default, or none. There is no server, container or database to
+operate.
 
 <Aside type="note">
   Earlier releases documented a Google Cloud profile (Cloud Run, Firebase, Cloud
@@ -25,9 +26,9 @@ server, container or database to operate.
 ## Architecture
 
 ```text
-Internet ── portal Worker ──┬── Durable Objects (EU): one per site,
+Internet ── portal Worker ──┬── Durable Objects: one per site,
                             │   one per organization, one global
-                            ├── R2 (EU): media, private drafts, backups
+                            ├── R2: media, private drafts, backups
                             └── Cron every 5 minutes (wakes overdue objects)
 
 Internet ── Forms Worker ───── the portal's Durable Objects
@@ -47,8 +48,11 @@ Internet ── Forms Worker ───── the portal's Durable Objects
 
 ## Prerequisites
 
-- A **Cloudflare account** with Workers, Durable Objects and R2. The Workers
-  Paid plan is recommended for production.
+- A **Cloudflare account** on the **Workers Paid** plan with **R2 enabled**.
+  Both are required, and both are turned on in the Cloudflare dashboard, where
+  they need a payment method: the plan under **Workers & Pages**, and R2 under
+  **R2 object storage → Overview**. A new account has neither. Without R2 the plan stops
+  with Cloudflare's "Please enable R2 through the Cloudflare Dashboard".
 - Two hostnames for the portal and Forms in a zone of that account, for example
   `cms.example.org` and `forms.example.org`. Without them both Workers answer
   on `workers.dev`.
@@ -58,8 +62,16 @@ Internet ── Forms Worker ───── the portal's Durable Objects
 - On the machine that deploys: Node.js 22.23.4 or later, Git and the
   [GitHub CLI](https://cli.github.com) (`gh`), signed in to GitHub, which
   downloads the release and verifies its build provenance.
+- To publish Sites: a **GitHub account or organization** in which you register
+  your own publisher GitHub App. The installation runs and you can edit and
+  preview without it, but no Site can be published until the App exists; see
+  [Before the first Site is public](#before-the-first-site-is-public).
 - **Optional:** each Organization's own Anthropic API key for the built-in AI
   assistant, added in the portal (no server variable).
+
+Decide where the data lives before the first apply; see
+[Choose the jurisdiction](#choose-the-jurisdiction). It cannot be changed
+afterwards.
 
 To try the CMS on your computer first, without any account, follow the
 [self-hosting quickstart](../../getting-started/self-hosting-quickstart/).
@@ -82,8 +94,9 @@ chmod 600 .env.self-host
 | Setting             | Meaning                                                                                                                               |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `account_id`        | Your Cloudflare account ID                                                                                                            |
-| `core_version`      | The Core release to install. Defaults to the version of this checkout                                                                 |
+| `core_version`      | Optional. Leave it out to install the release of this checkout. Set it only to install another release; the plan then says so         |
 | `bundle_sha256`     | Optional. Pins the exact bundle digest (`sha256:…`); apply refuses any other                                                          |
+| `jurisdiction`      | `"eu"` (default) or `"global"`. Where the store and the buckets live; see [Choose the jurisdiction](#choose-the-jurisdiction)         |
 | `name_prefix`       | Prefix for Worker and default bucket names (default `typeroll`)                                                                       |
 | `portal_host`       | Portal hostname, attached as a Worker custom domain                                                                                   |
 | `forms_host`        | Forms hostname; must differ from the portal                                                                                           |
@@ -93,6 +106,31 @@ chmod 600 .env.self-host
 | `sites_base_domain` | Optional. Domain for automatic `<slug>.<domain>` site addresses                                                                       |
 | `logpush`           | Optional. `true` sends Worker trace events to your Logpush jobs                                                                       |
 | `vars`              | Optional public variables, such as your publishing App IDs (see below)                                                                |
+
+### Choose the jurisdiction
+
+`jurisdiction` decides where Cloudflare keeps the installation's data:
+
+| Value    | Store (Durable Objects)                 | The three R2 buckets                             |
+| -------- | --------------------------------------- | ------------------------------------------------ |
+| `eu`     | Created in Cloudflare's EU jurisdiction | Created in the EU jurisdiction                   |
+| `global` | No jurisdiction: placed near first use  | No jurisdiction: Cloudflare chooses the location |
+
+`eu` is the default and what Typeroll Cloud runs. Choose `global` when your
+people and visitors are outside Europe and you have no reason to keep data in
+the EU. It needs Core 0.3.166 or later.
+
+One setting covers everything the profile creates: the store, the media,
+private-drafts and backups buckets, their bindings, the address uploads are
+signed for, and where a backup is copied. Each Organization's own media
+bucket, which it connects under **Account → Publishing**, is in that
+Organization's Cloudflare account and is always created without a jurisdiction.
+
+The choice is made once. Objects and buckets of one jurisdiction cannot be
+reached from the other, so the plan refuses a `jurisdiction` that differs from
+the one the installed portal runs with, instead of starting on an empty store.
+To move, back up, install under another `name_prefix` with the other
+jurisdiction, and restore there.
 
 `.env.self-host` holds the secrets. Fill in every required value; the file
 lists each one with its purpose. Generate each random secret separately:
@@ -172,7 +210,7 @@ npm run self-host:cloudflare:apply -- --confirm <account_id>
 `--confirm` must repeat your account ID exactly. Apply runs the same checks as
 the plan, stops before any change if something is missing, and then:
 
-1. creates the missing R2 buckets in the EU jurisdiction;
+1. creates the missing R2 buckets in the chosen jurisdiction;
 2. uploads the portal, then Forms. A first installation, or a release with a
    new Durable Object migration, is deployed in one step (`wrangler deploy`);
    otherwise a new version is uploaded (`wrangler versions upload`) and
@@ -183,8 +221,14 @@ the plan, stops before any change if something is missing, and then:
 
 What the derived configuration always does:
 
-- binds the store in the EU jurisdiction (`STORE_JURISDICTION=eu`) and every R2
-  bucket with `jurisdiction: eu`;
+- binds the store and every R2 bucket in the chosen jurisdiction
+  (`STORE_JURISDICTION=eu` and `jurisdiction: eu`, or `STORE_JURISDICTION=global`
+  and no bucket jurisdiction);
+- in an EU installation, lists its three buckets in `R2_EU_BUCKETS`, so the
+  portal signs uploads for the EU endpoint
+  (`<account>.eu.r2.cloudflarestorage.com`), the only one an EU bucket answers
+  on. If you add another EU bucket of your own, list it in `vars` as
+  `R2_EU_BUCKETS`; the profile keeps its own three;
 - keeps Workers Logs and traces off and Smart Placement off; with
   `"logpush": true` trace events go to your Logpush jobs instead, for example
   a job to an EU R2 bucket;
@@ -210,7 +254,13 @@ npm run self-host:cloudflare:doctor
 
 The doctor checks `/api/version` and `/api/readyz` of both Workers: the
 expected release and role, and every required readiness check, which it lists
-by name and reason. You can check the same endpoints yourself:
+by name and reason. Under `notices` it also says what a healthy installation
+cannot do yet, such as publish Sites before the publisher GitHub App is
+configured. With `CLOUDFLARE_DEPLOY_API_TOKEN` exported it also lists the
+portal's secret names and tells you when the temporary
+`TYPEROLL_STORE_TRANSFER_TOKEN` is still set (see
+[Backups and disaster recovery](#backups-and-disaster-recovery)). You can check
+the same endpoints yourself:
 
 ```bash
 curl --fail https://cms.example.org/api/version
@@ -220,6 +270,166 @@ curl --fail https://forms.example.org/api/readyz
 
 Then open the portal, create your account, confirm the email address and
 create your Organization.
+
+## Before the first Site is public
+
+A healthy installation lets you build and preview Sites. Publishing one needs
+the setup below, which the Site's overview and **Publish** list as requirements
+until it is done. There are two tracks, and you can work on them in parallel;
+the build engine needs both.
+
+**Cloudflare track**, per Organization, under **Account → Publishing**:
+
+1. **Cloudflare connected** (the **Cloudflare** tab). With your own OAuth
+   client
+   ([Cloudflare sign-in for customer publishing](#cloudflare-sign-in-for-customer-publishing))
+   people select **Connect Cloudflare**. Without one, the card offers
+   **Connect with API keys**: a form for the account ID, the name of an R2
+   bucket you create, a Cloudflare API token and an R2 key pair. The token
+   needs four account permissions (Cloudflare Pages: Edit, Account Settings:
+   Read, Workers R2 Storage: Edit, Workers Scripts: Edit) and, for the site
+   address base and every domain whose DNS Typeroll manages, the zone
+   permissions Zone: Read, DNS: Edit, Cache Purge: Purge and Single Redirect:
+   Edit. The complete list, with the optional permissions and what each is
+   for, is under
+   [API token permissions](../customer-publishing/#api-token-permissions) and
+   on the form itself.
+2. **R2 upload keys** (**Media storage**, on the same tab). Typeroll prepares
+   the buckets and asks for an R2 key pair that can write to both of them.
+   Domains cannot be configured before this is done (`storage_required`).
+3. **Domains** (the **Domains** tab): the **site address base**, under which
+   each Site gets its generated address, and the Organization's **media
+   host**. Neither depends on GitHub.
+
+**GitHub track:**
+
+1. **Your publisher GitHub App**, once for the installation: follow
+   [Create the publisher GitHub App](#create-the-publisher-github-app) below.
+   Every build engine keeps the Site's source in a GitHub repository, so there
+   is no way to publish without it.
+2. **GitHub connected** for the Organization (the **GitHub** tab): **Connect
+   GitHub** installs your App on the account that will own the repositories;
+   see [Connect GitHub](#connect-github) below.
+
+**Then the build engine** (the **Builds** tab). Its setup needs the GitHub
+connection and finished media storage, so it comes last.
+
+<Aside type="caution">
+  The Organization's media host must not be the hostname of the installation's
+  own `media_public_url`. The form suggests the label `media`; if your
+  installation already uses `media.example.org`, that name has a DNS record, and
+  **Configure domains** is refused with `media_domain_cutover_required`. Choose
+  another label, for example `org-media`.
+</Aside>
+
+The steps under **Account → Publishing** are the same as on Typeroll Cloud and
+are described in [Customer publishing](../customer-publishing/#organization-setup).
+A Site's first publication at a new address shows **Activating your address…**
+for up to a few minutes while Cloudflare issues the certificate; it finishes on
+its own.
+
+### Create the publisher GitHub App
+
+Customer publishing uses a GitHub App that you register and own. Organizations
+install it on their GitHub account; Typeroll then creates one repository per
+Site there and builds from it.
+
+1. On GitHub, open **Settings → Developer settings → GitHub Apps → New GitHub
+   App**, in the personal account or organization that should own the App. The
+   owner only administers the App; it gets no access to anything.
+2. Fill in the form. `{PORTAL_PUBLIC_URL}` is your portal's address, for
+   example `https://cms.example.org`.
+
+   | Field                                                                                  | Value                                                                    |
+   | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+   | **GitHub App name**                                                                    | Any name that is free on GitHub. People see it when they install the App |
+   | **Homepage URL**                                                                       | `{PORTAL_PUBLIC_URL}`                                                    |
+   | **Callback URL** (under _Identifying and authorizing users_)                           | `{PORTAL_PUBLIC_URL}/api/orgs/publishing/github/callback`, exactly       |
+   | **Expire user authorization tokens**                                                   | Selected                                                                 |
+   | **Request user authorization (OAuth) during installation**                             | Not selected                                                             |
+   | **Setup URL** (under _Post installation_; GitHub marks it optional, Typeroll needs it) | The same address as the Callback URL                                     |
+   | **Redirect on update**                                                                 | Selected                                                                 |
+   | **Webhook → Active**                                                                   | Not selected. Typeroll uses no webhooks                                  |
+
+   The Callback URL is what OAuth calls the redirect URL: GitHub sends people
+   back to it after they sign in. The Setup URL is where GitHub sends them
+   after they install the App.
+
+3. Set the permissions and leave every other one at **No access**:
+
+   | Permission                      | Access         | Used for                                      |
+   | ------------------------------- | -------------- | --------------------------------------------- |
+   | Repository → **Actions**        | Read and write | Start and read builds on GitHub Actions       |
+   | Repository → **Administration** | Read and write | Create and configure each Site's repository   |
+   | Repository → **Contents**       | Read and write | Write the Site's source, commits and branches |
+   | Repository → **Metadata**       | Read-only      | Set by GitHub                                 |
+   | Repository → **Workflows**      | Read and write | Write the build workflow file                 |
+   | Organization → **Members**      | Read-only      | Check that the person connecting is an owner  |
+
+4. Under **Where can this GitHub App be installed?** choose **Any account**.
+   Organizations connect their own GitHub accounts, and a GitHub account
+   belongs to one Organization, so **Only on this account** fits only an
+   installation with a single Organization that publishes from the account
+   owning the App.
+5. Select **Create GitHub App**. On the App's page, note the **App ID**, the
+   **Client ID** and the slug, which is the last part of the App's public
+   address (`https://github.com/apps/<slug>`). Then select **Generate a new
+   client secret** and, under **Private keys**, **Generate a private key**,
+   which downloads a `.pem` file.
+6. Put the public values in `vars` of `self-host.cloudflare.json`:
+
+   ```json
+   "vars": {
+     "TYPEROLL_PUBLISH_GITHUB_APP_ID": "123456",
+     "TYPEROLL_PUBLISH_GITHUB_APP_SLUG": "my-typeroll-publisher",
+     "TYPEROLL_PUBLISH_GITHUB_CLIENT_ID": "Iv23li…"
+   }
+   ```
+
+   and the two secrets in `.env.self-host`. The file already has both lines,
+   empty; fill in the existing lines rather than adding new ones. The private
+   key is the whole contents of the `.pem` file as one quoted value that spans
+   several lines, in double quotes, line breaks included:
+
+   ```bash
+   TYPEROLL_PUBLISH_GITHUB_CLIENT_SECRET=<client secret>
+   TYPEROLL_PUBLISH_GITHUB_PRIVATE_KEY="-----BEGIN RSA PRIVATE KEY-----
+   …
+   -----END RSA PRIVATE KEY-----"
+   ```
+
+7. Plan and apply again, then run the doctor: its notice about publishing is
+   gone, and **Account → Publishing** offers **Connect GitHub**.
+
+### Connect GitHub
+
+An owner or admin of the Organization does this once, on the **GitHub** tab of
+**Account → Publishing**:
+
+1. Select **Connect GitHub**. The card asks how Typeroll should reach your
+   repositories; keep **Create a placeholder repository** and select
+   **Continue**.
+2. Select **Create placeholder on GitHub**. GitHub opens in a new tab with an
+   empty private repository named `typeroll` filled in; choose the account
+   that will own the Sites' repositories as owner and select **Create
+   repository**. GitHub does not send you back: return to the portal tab
+   yourself.
+3. In the portal, select **Install Typeroll**. On GitHub, choose the same
+   account, then **Only select repositories**, select `typeroll` and install.
+4. GitHub returns you to the portal, where the card shows **Connected to
+   _account_ ✓**.
+
+From then on Typeroll creates one repository per Site, and the builder
+repository for GitHub Actions builds, and adds them to the App's selection
+itself. No further approval on GitHub is needed.
+
+Installing the App gives it administration of the repositories it can reach on
+that account. Install it on an account or organization kept for these Sites
+rather than one that holds other code, or choose **Only select repositories**
+as described above. Use a separate App for each installation (production, a test
+installation, local development); the Callback URL ties an App to one portal
+address. If connecting fails, see
+[GitHub connection troubleshooting](../github-troubleshooting/).
 
 ## Upgrade and roll back
 
@@ -248,13 +458,21 @@ password hashes and encrypted integration secrets. Media files stay in your
 R2 bucket, which you can copy with any S3-compatible tool.
 
 Backups and restores go through the portal's store transfer endpoint, which is
-closed unless `TYPEROLL_STORE_TRANSFER_TOKEN` is set. Add a random value of at
-least 32 characters to `.env.self-host` and apply. When you are done, remove it
-from the file and delete the secret again:
+closed unless `TYPEROLL_STORE_TRANSFER_TOKEN` is set. The token is temporary:
+while it is set, whoever holds it can read the whole store, accounts included,
+and restore into it. Add a random value of at least 32 characters to
+`.env.self-host` and apply, run the backup or restore, then remove it from the
+file and delete the secret from the portal. Removing it from the file alone
+leaves it on the Worker, because apply only sets secrets:
 
 ```bash
-npx wrangler secret delete TYPEROLL_STORE_TRANSFER_TOKEN --name typeroll-portal
+npx wrangler secret delete TYPEROLL_STORE_TRANSFER_TOKEN --name <prefix>-portal
 ```
+
+Plan and apply list a notice while the token is set or about to be set, the
+backup and restore commands end with the same reminder, and the doctor reports
+it under `notices` when `CLOUDFLARE_DEPLOY_API_TOKEN` is exported (it needs
+the deploy token to list the secret names of the portal Worker).
 
 ```bash
 npm run self-host:cloudflare:backup
@@ -264,7 +482,7 @@ The backup reads the global, organization and site objects page by page into
 `backups/backup-<time>/`
 (`store.ndjson`, `store.manifest.json` with record counts and SHA-256
 checksums, and `backup.json`), checks the files against the manifest, and
-copies them to the backups bucket in the EU jurisdiction. `--out DIR` chooses
+copies them to the backups bucket. `--out DIR` chooses
 the directory; `--skip-upload` keeps the copy local. Keep backups as private as
 the installation itself.
 
@@ -305,8 +523,34 @@ confirmation link through `ACCOUNT_EMAIL`; until the address is confirmed the
 account sees only **Check your email** and cannot open Organizations, Sites or
 API keys. Password reset uses the same provider.
 
+Opening the confirmation link ends every earlier session, GitHub or OIDC
+login, personal API token and MCP connection of that account. The link is
+valid for one hour. The password chosen at sign-up is kept when the link is opened in the browser that
+signed up; opened anywhere else, the link still signs the person in, and they
+set a password with **Forgot password?**.
+
 Sessions are kept in the store and last up to 14 days. **Sign out** ends the
 session on the server at once.
+
+### Who can create an Organization
+
+By default anyone who can reach the portal can sign up and create an
+Organization of their own. Set the optional `vars` entry
+`ORGANIZATION_CREATION` to choose:
+
+| Value     | Effect                                                                                                                                          |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open`    | The default: every confirmed account can create Organizations.                                                                                  |
+| `invited` | Only the installation's first Organization can be created. After that, people join through an Organization or Site invitation and nothing else. |
+
+Use `invited` for an installation that is not meant to be public: set it before
+you deploy, then sign up and create your Organization. With `invited`, signing
+up stays possible, because an invited person needs an account to accept their
+invitation, but an account without an invitation reaches only a page that says
+the installation is by invitation: it cannot create an Organization or open any
+Site. Any other value is treated as `invited`. With an
+[external access provider](#external-access-provider), Organizations come from
+the provider and this setting does not apply.
 
 ### GitHub sign-in (optional)
 
@@ -1106,10 +1350,11 @@ your Cloudflare OAuth client. Put its client ID in `vars` as
 `TYPEROLL_PUBLISH_CLOUDFLARE_CLIENT_ID` and its secret in `.env.self-host` as
 `TYPEROLL_PUBLISH_CLOUDFLARE_CLIENT_SECRET`; the portal also needs its HTTPS
 `PORTAL_PUBLIC_URL` (set by the profile) and `INTEGRATIONS_SECRET_KEY`.
-Publishing through GitHub likewise uses your own GitHub App:
-`TYPEROLL_PUBLISH_GITHUB_APP_ID`, `TYPEROLL_PUBLISH_GITHUB_APP_SLUG` and
-`TYPEROLL_PUBLISH_GITHUB_CLIENT_ID` in `vars`, its client secret and private key
-in `.env.self-host`.
+The client is optional: without it the Cloudflare card offers **Connect with
+API keys**, and each Organization connects with an API token it creates (with
+the client, the same form is under **Connect with API keys instead**). Publishing through GitHub uses your own GitHub App, which is
+required; see
+[Create the publisher GitHub App](#create-the-publisher-github-app).
 
 Cloudflare refuses the whole sign-in (`invalid_scope`) when Typeroll asks for a
 scope the client is not allowed, so optional scopes are requested only when you
@@ -1580,7 +1825,7 @@ target site does not have.
 ## Settings reference
 
 The profile sets these variables on both Workers from `self-host.cloudflare.json`:
-`PORTAL_PUBLIC_URL`, `FORMS_PUBLIC_URL`, `STORE_JURISDICTION=eu`,
+`PORTAL_PUBLIC_URL`, `FORMS_PUBLIC_URL`, `STORE_JURISDICTION`,
 `TYPEROLL_STORE_BOOTSTRAP=empty`, `TYPEROLL_SOURCE_SHA` and
 `TYPEROLL_BUNDLE_DIGEST`; on the portal also `CLOUDFLARE_ACCOUNT_ID`,
 `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_PRIVATE_BUCKET`, `R2_PUBLIC_BASE_URL` and
@@ -1591,6 +1836,14 @@ R2 binding points at the backups bucket.
 sign-in requests from, compared by scheme, host and port, so open the portal at
 exactly that address. Session cookies are `Secure` when it uses HTTPS. A
 deployed portal Worker without it fails `/api/readyz` and refuses sign-in.
+
+When `PORTAL_PUBLIC_URL` is HTTPS, the portal is used over HTTPS only: a
+request that arrives over plain HTTP is answered with a 308 redirect to the
+same address over HTTPS, and responses carry `Strict-Transport-Security`
+(one year, for the portal host only) and `Referrer-Policy`. The Cloudflare
+profile needs nothing for this. If you put a TLS-terminating proxy in front of
+the portal, it must send `X-Forwarded-Proto: https`; otherwise the portal sees
+plain HTTP and redirects every request.
 
 | Secret                                                                                                                      | Worker        | Required |
 | --------------------------------------------------------------------------------------------------------------------------- | ------------- | -------- |
@@ -1606,7 +1859,8 @@ deployed portal Worker without it fails `/api/readyz` and refuses sign-in.
 | `FORMS_TURNSTILE_SECRET_KEY` (with `FORMS_TURNSTILE_SITE_KEY`; see [Form spam protection](#form-spam-protection))           | portal, Forms | no       |
 | `EXTENSION_SIGNING_PREVIOUS_PUBLIC_JWKS`, `PAGESPEED_API_KEY`, `SCRAPER_API_KEY`                                            | portal        | no       |
 | `SITE_TRANSFER_HOOK_SIGNING_KEY` (signs site transfer hook events; see [Signed hook events](#signed-hook-events))           | portal        | no       |
-| `TYPEROLL_STORE_TRANSFER_TOKEN` (only while backing up or restoring)                                                        | portal        | no       |
+| `GOOGLE_SEARCH_CONSOLE_CREDENTIALS` (Google service account key as JSON, for Search Console imports)                        | portal        | no       |
+| `TYPEROLL_STORE_TRANSFER_TOKEN` (temporary: only while backing up or restoring; delete it afterwards)                       | portal        | no       |
 
 Optional variables go in `vars` and reach both Workers:
 
@@ -1615,6 +1869,8 @@ Optional variables go in `vars` and reach both Workers:
 | `FORMS_TURNSTILE_SITE_KEY`                                                                                                                                                                    | Site key of the installation's forms Turnstile widget; needs `FORMS_TURNSTILE_SECRET_KEY` ([Form spam protection](#form-spam-protection)) |
 | `TYPEROLL_SITE_DNS_RECORDS`                                                                                                                                                                   | `off` turns [customer DNS records](#customer-dns-records) off; on when unset                                                              |
 | `OIDC_SIGNIN_ISSUER`, `OIDC_SIGNIN_CLIENT_ID`, `OIDC_SIGNIN_PROVIDER_ID`, `OIDC_SIGNIN_NAME`, `OIDC_SIGNIN_DISCOVERY_URL`, `OIDC_SIGNIN_SCOPES`, `OIDC_SIGNIN_RESOURCE`, `OIDC_SIGNIN_SIGNUP` | [OpenID Connect sign-in](#openid-connect-sign-in-optional)                                                                                |
+| `ORGANIZATION_CREATION`                                                                                                                                                                       | `open` (default) or `invited` ([Who can create an Organization](#who-can-create-an-organization))                                         |
+| `TYPEROLL_PUBLISH_GITHUB_APP_ID`, `TYPEROLL_PUBLISH_GITHUB_APP_SLUG`, `TYPEROLL_PUBLISH_GITHUB_CLIENT_ID`                                                                                     | Your [publisher GitHub App](#create-the-publisher-github-app)                                                                             |
 | `AUTH_PASSWORD_SIGNUP`, `AUTH_PASSWORD_SIGNIN`                                                                                                                                                | `off` turns password sign-up, or all password sign-in, off ([Provider-only sign-in](#provider-only-sign-in))                              |
 
 ## Isolated preview domain

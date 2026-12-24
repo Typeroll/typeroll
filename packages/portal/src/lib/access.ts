@@ -19,10 +19,11 @@ import { getSession, isPendingSession, type Session } from './auth';
 import { getStore } from './datastore';
 import { resolveOwnerOrgAccess, siteDesignAccess } from './member-role';
 import { accessDecisions } from './access-provider';
-import { resolveSiteMembership } from './site-member-access';
+import { resolveSiteMembership, resolveSiteMembershipAt } from './site-member-access';
 import type { SiteMemberGrant } from './site-authority';
 import { contentLimitRefusal, contentWriteAllowed } from './content-limit';
 import { safeReturnPath } from './return-path';
+import { shareGrantsAccess } from './shares';
 
 export type GuardResult<T> = { ok: true; value: T } | { ok: false; response: Response };
 
@@ -367,30 +368,125 @@ export function requireSiteLifecycleChange(ctx: SiteContext): GuardResult<SiteCo
 }
 
 /**
- * Look up a share granting `orgId` access to `siteId`. Returns the canonical
- * record from the owner's collection (the flat index is just the discovery
- * hop — its body is duplicated and could be stale). A revoked share is
- * treated as no share at all.
+ * The live shares granting `recipientOrgId` access to a site with this id,
+ * one per owning organization. Each is the canonical record from the owner's
+ * collection (the flat index is just the discovery hop — its body is
+ * duplicated and could be stale). A revoked share is treated as no share at
+ * all.
+ *
+ * More than one is possible: a site id is unique within an organization, not
+ * across them, and shares made before they needed the recipient's acceptance
+ * are in effect. Callers must not pick one of several (SiteOwnerConflict).
  */
-async function resolveShare(
+async function resolveShares(
   recipientOrgId: string,
   siteId: string,
-): Promise<SiteShare | null> {
+): Promise<SiteShare[]> {
   // Shares are Core's own grants; an external access provider replaces them.
-  if (!accessDecisions().managesMembership) return null;
+  if (!accessDecisions().managesMembership) return [];
   const store = getStore();
-  const indexEntries = await store.listDocs<SiteShare>(paths.sharesWithOrg(recipientOrgId));
-  const indexEntry = indexEntries.find(
-    (s) => s.site_id === siteId && !s.revoked_at,
-  );
-  if (!indexEntry) return null;
-  // Re-fetch the canonical record so a stale index can't grant access.
-  const canonical = await store.getDoc<SiteShare>(
-    paths.share(indexEntry.owner_org_id, siteId, indexEntry.id),
-  );
-  if (!canonical || canonical.revoked_at) return null;
-  if (canonical.shared_with_org_id !== recipientOrgId) return null;
-  return canonical;
+  const indexEntries = (await store.listDocs<SiteShare>(paths.sharesWithOrg(recipientOrgId)))
+    .filter((s) => s.site_id === siteId && shareGrantsAccess(s));
+  const byOwner = new Map<string, SiteShare>();
+  for (const indexEntry of indexEntries) {
+    if (byOwner.has(indexEntry.owner_org_id)) continue;
+    // Re-fetch the canonical record so a stale index can't grant access.
+    const canonical = await store.getDoc<SiteShare>(
+      paths.share(indexEntry.owner_org_id, siteId, indexEntry.id),
+    );
+    // Ended, or offered and not accepted by the recipient: no share at all.
+    if (!canonical || !shareGrantsAccess(canonical)) continue;
+    if (canonical.shared_with_org_id !== recipientOrgId) continue;
+    // The record was read beneath this owner; that is the owner it speaks for.
+    byOwner.set(indexEntry.owner_org_id, { ...canonical, owner_org_id: indexEntry.owner_org_id });
+  }
+  return [...byOwner.values()];
+}
+
+/**
+ * A site id that names sites of more than one organization for this caller:
+ * several organizations shared a site with that id to the caller's
+ * organization, or one did and the person is a site member of another's.
+ * Nothing in a portal URL says which is meant, so none is chosen.
+ */
+export interface SiteOwnerConflict {
+  conflict: { site_id: string; organizations: string[] };
+}
+
+/** The header that names the owning organization, as on the public API (api-auth.ts ORGANIZATION_HEADER). */
+const OWNER_ORGANIZATION_HEADER = 'Typeroll-Organization';
+/**
+ * How the portal names the owner, where a browser cannot send the header: a
+ * link from the dashboard carries `?owner={organization id}`, and the choice
+ * is kept per site id in a cookie so the pages and API calls that follow
+ * reach the same site. A choice only selects among the sites the caller
+ * already reaches with that id; it never grants access to one.
+ */
+export const SITE_OWNER_PARAM = 'owner';
+const SITE_OWNER_COOKIE = 'typeroll_site_owner';
+const SITE_OWNER_CHOICES = 20;
+
+/** The link for a site of `ownerOrgId`, naming the owner when the id alone would not say which site is meant. */
+export function siteOwnerLink(siteId: string, ownerOrgId: string, named: boolean): string {
+  const path = `/app/sites/${encodeURIComponent(siteId)}`;
+  return named ? `${path}?${SITE_OWNER_PARAM}=${encodeURIComponent(ownerOrgId)}` : path;
+}
+
+/** The owner choices the request's cookie keeps: site id → organization id. */
+function keptSiteOwners(request: Request): URLSearchParams {
+  const raw = (request.headers.get('cookie') ?? '').split(';').map(part => part.trim())
+    .find(part => part.startsWith(`${SITE_OWNER_COOKIE}=`))?.slice(SITE_OWNER_COOKIE.length + 1) ?? '';
+  try { return new URLSearchParams(decodeURIComponent(raw)); } catch { return new URLSearchParams(); }
+}
+
+/**
+ * The owner a portal link names. Only on a page, and only when the link was
+ * followed from the portal itself: a link from elsewhere does not choose
+ * which of two sites a person works on.
+ */
+function linkedSiteOwner(request: Request): string | undefined {
+  const url = new URL(request.url);
+  if (!url.pathname.startsWith('/app/')) return undefined;
+  const owner = url.searchParams.get(SITE_OWNER_PARAM)?.trim();
+  if (!owner) return undefined;
+  const fetchSite = request.headers.get('sec-fetch-site');
+  if (fetchSite) return fetchSite === 'same-origin' ? owner : undefined;
+  // Browsers leave Sec-Fetch-Site out on plain http: fall back to where the link was.
+  let from: string | null = null;
+  try { from = new URL(request.headers.get('referer') ?? '').host; } catch { from = null; }
+  return from !== null && from === url.host ? owner : undefined;
+}
+
+/** The owning organization the request names for this site id: the header, a portal link, or the kept choice. */
+function declaredSiteOwner(siteId: string): string | undefined {
+  const request = currentAccessRequest();
+  if (!request) return undefined;
+  return request.headers.get(OWNER_ORGANIZATION_HEADER)?.trim() || linkedSiteOwner(request) || keptSiteOwners(request).get(siteId) || undefined;
+}
+
+/** Keep the owner a portal link named for this site id, newest first, for the requests that follow. */
+function keepSiteOwnerChoice(cookies: AstroCookies, siteId: string, ownerOrgId: string): void {
+  const request = currentAccessRequest();
+  if (!request || linkedSiteOwner(request) !== ownerOrgId) return;
+  const kept = keptSiteOwners(request);
+  kept.delete(siteId);
+  const next = new URLSearchParams([[siteId, ownerOrgId], ...[...kept.entries()].slice(0, SITE_OWNER_CHOICES - 1)]);
+  cookies.set(SITE_OWNER_COOKIE, next.toString(), {
+    path: '/', httpOnly: true, sameSite: 'lax', secure: new URL(request.url).protocol === 'https:', maxAge: 60 * 60 * 24 * 30,
+  });
+}
+
+export const SITE_OWNER_AMBIGUOUS = 'site_owner_ambiguous';
+
+/** The one refusal body for a site id that more than one reachable organization uses. */
+export function siteOwnerConflictBody(conflict: SiteOwnerConflict['conflict']) {
+  return {
+    error: `More than one Organization you can reach has a Site with the id "${conflict.site_id}". `
+      + `Name the owning Organization with the ${OWNER_ORGANIZATION_HEADER} header; in the portal, open the Site from the dashboard.`,
+    code: SITE_OWNER_AMBIGUOUS,
+    site_id: conflict.site_id,
+    organizations: conflict.organizations,
+  };
 }
 
 /** Signing in, then back to the page that needed it. */
@@ -416,7 +512,11 @@ export async function loadSiteContext(
   const session = sessionResult.value;
   // Pending session (no org) → middleware should have redirected; guard here too.
   if (!siteId) return { redirect: isPendingSession(session) ? '/onboarding' : '/app' };
-  const ctx = await resolveSiteContext(session, siteId, astro.locals.versionId);
+  const resolved = await resolveSiteContextOrConflict(session, siteId, astro.locals.versionId);
+  // The id alone does not say which organization's site is meant: the dashboard offers each of them.
+  if (resolved && 'conflict' in resolved) return { redirect: `/app?ambiguous_site=${encodeURIComponent(siteId)}` };
+  const ctx = resolved;
+  if (ctx) keepSiteOwnerChoice(astro.cookies, siteId, ctx.owner_org_id);
   // An organization-less person reaches a site only as its site member.
   if (!ctx && isPendingSession(session)) return { redirect: '/onboarding' };
   if (ctx && await organizationRequestRefusal(ctx.owner_org_id)) return { redirect: `/app/settings/access?site=${encodeURIComponent(siteId)}` };
@@ -440,19 +540,63 @@ export async function resolveSiteContext(
   siteId: string,
   requestedVersionId: string | undefined,
 ): Promise<SiteContext | null> {
+  const resolved = await resolveSiteContextOrConflict(session, siteId, requestedVersionId);
+  // A site id that more than one reachable organization uses grants nothing here.
+  return resolved && 'conflict' in resolved ? null : resolved;
+}
+
+/**
+ * resolveSiteContext, telling a site id that names sites of several
+ * organizations apart from one that names none. The request may name the
+ * owner (declaredSiteOwner): that selects one of the sites the caller reaches
+ * with this id, and is ignored when it names none of them.
+ */
+async function resolveSiteContextOrConflict(
+  session: Session,
+  siteId: string,
+  requestedVersionId: string | undefined,
+): Promise<SiteContext | SiteOwnerConflict | null> {
   // Precedence: the organization the caller works in owns the site, then a
   // share to that organization, then a site membership of the person.
   // Returning null doubles as the cross-tenant access denial — callers can't
   // distinguish "doesn't exist" from "not yours".
-  const viaOrganization = session.orgId ? await resolveOrganizationSiteContext(session as FullSession, siteId) : null;
-  if (viaOrganization) {
-    const versionId = await resolveVersionId(viaOrganization.owner_org_id, siteId, requestedVersionId);
-    return { session, versionId, site_member: null, ...viaOrganization };
-  }
+  const declared = declaredSiteOwner(siteId);
+  const viaOwner = session.orgId ? await resolveOwnedSiteContext(session as FullSession, siteId) : null;
+  // A site of the caller's own organization wins over the same id elsewhere,
+  // unless the request names another organization whose site the caller reaches.
+  const namesAnother = Boolean(declared) && declared !== session.orgId;
+  const own = async (): Promise<SiteContext> => {
+    const versionId = await resolveVersionId(viaOwner!.context!.owner_org_id, siteId, requestedVersionId);
+    return { session, versionId, site_member: null, ...viaOwner!.context! };
+  };
+  if (viaOwner?.context && !namesAnother) return own();
+  // Shares are read when the organization has no site with this id, or another owner is named.
+  const shared = session.orgId && (!viaOwner?.owned || namesAnother) ? await resolveSharedSites(session.orgId, siteId) : [];
   // A site member is never a member of the owning organization: is_owner is
   // false, no organization role is consulted and session.orgId stays the
   // person's own organization (or undefined).
-  const membership = await resolveSiteMembership(session.userId, siteId);
+  let membership = await resolveSiteMembership(session.userId, siteId);
+  if (namesAnother && membership?.ownerOrgId !== declared) membership = await resolveSiteMembershipAt(session.userId, declared!, siteId) ?? membership;
+  let share: (typeof shared)[number] | null = shared[0] ?? null;
+  const organizations = [...new Set([...shared.map(entry => entry.share.owner_org_id), ...(membership ? [membership.ownerOrgId] : [])])].sort();
+  if (viaOwner?.context) {
+    // The named organization is not one whose site the caller reaches: the own site, as without a name.
+    if (!organizations.includes(declared!)) return own();
+    share = shared.find(entry => entry.share.owner_org_id === declared) ?? null;
+    if (membership?.ownerOrgId !== declared) membership = null;
+  } else if (organizations.length > 1) {
+    if (!declared || !organizations.includes(declared)) return { conflict: { site_id: siteId, organizations } };
+    share = shared.find(entry => entry.share.owner_org_id === declared) ?? null;
+    if (membership?.ownerOrgId !== declared) membership = null;
+  }
+  if (share) {
+    const versionId = await resolveVersionId(share.share.owner_org_id, siteId, requestedVersionId);
+    return {
+      session, versionId, site_member: null,
+      site: share.site, access: 'share', permission: share.share.permission, role: undefined, owner_org_id: share.share.owner_org_id,
+      design: siteDesignAccess(share.share.permission, undefined), is_owner: false,
+    };
+  }
   if (!membership) return null;
   const versionId = await resolveVersionId(membership.ownerOrgId, siteId, requestedVersionId);
   return {
@@ -464,41 +608,51 @@ export async function resolveSiteContext(
   };
 }
 
-async function resolveOrganizationSiteContext(
+/**
+ * The site at the caller's own organization. `owned` says the organization
+ * has a site with this id; `context` is null when it has none, or when the
+ * person holds no grant on it there.
+ */
+async function resolveOwnedSiteContext(
   session: FullSession,
   siteId: string,
-): Promise<Omit<SiteContext, 'session' | 'versionId' | 'site_member'> | null> {
+): Promise<{ owned: boolean; context: Omit<SiteContext, 'session' | 'versionId' | 'site_member'> | null }> {
   // Reading the site at the user's org path is the primary authorization
   // check: if the site exists there, the user's org owns it. Firestore
   // security rules can (and should) layer additional checks for direct DB
   // access, but every path-mediated read/write goes through this code path.
   const owned = await getStore().getDoc<Site & { id: string }>(paths.site(session.orgId, siteId));
-  if (owned) {
-    // Owned site — authority comes from the access decisions: built in, the
-    // caller's org role ('admin', today's behaviour, unless the org opted
-    // into enforcement); with an external provider, the Site's group.
-    const grant = await accessDecisions().organizationSite(session.userId, session.orgId, { ...owned, id: siteId });
-    // No grant through the organization: the person may still be an
-    // external member of the Site's group (resolveSiteContext goes on).
-    if (!grant) return null;
-    return {
+  if (!owned) return { owned: false, context: null };
+  // Owned site — authority comes from the access decisions: built in, the
+  // caller's org role ('admin', today's behaviour, unless the org opted
+  // into enforcement); with an external provider, the Site's group.
+  const grant = await accessDecisions().organizationSite(session.userId, session.orgId, { ...owned, id: siteId });
+  // No grant through the organization: the person may still be an
+  // external member of the Site's group (resolveSiteContext goes on).
+  if (!grant) return { owned: true, context: null };
+  return {
+    owned: true,
+    context: {
       site: owned, access: 'organization', permission: grant.permission, role: grant.role, owner_org_id: session.orgId,
       design: grant.design, is_owner: true,
       ...(grant.capabilities ? { granted_capabilities: grant.capabilities } : {}),
       ...(grant.content_types ? { content_types: grant.content_types } : {}),
-    };
-  }
-  // Fall back to the cross-org share index. A site not owned by this org
-  // may still be reachable via a SiteShare granting the session's org some
-  // level of access.
-  const share = await resolveShare(session.orgId, siteId);
-  if (!share) return null;
-  const site = await getStore().getDoc<Site & { id: string }>(paths.site(share.owner_org_id, siteId));
-  if (!site) return null;
-  return {
-    site, access: 'share', permission: share.permission, role: undefined, owner_org_id: share.owner_org_id,
-    design: siteDesignAccess(share.permission, undefined), is_owner: false,
+    },
   };
+}
+
+/**
+ * The cross-org share index: a site not owned by this org may still be
+ * reachable via a SiteShare granting the session's org some level of access.
+ * One entry per owning organization whose site exists.
+ */
+async function resolveSharedSites(orgId: string, siteId: string): Promise<Array<{ share: SiteShare; site: Site & { id: string } }>> {
+  const out: Array<{ share: SiteShare; site: Site & { id: string } }> = [];
+  for (const share of await resolveShares(orgId, siteId)) {
+    const site = await getStore().getDoc<Site & { id: string }>(paths.site(share.owner_org_id, siteId));
+    if (site) out.push({ share, site });
+  }
+  return out;
 }
 
 export async function requireSiteAccess(
@@ -512,7 +666,10 @@ export async function requireSiteAccess(
   const sessionResult = await requireSession(cookies);
   if (!sessionResult.ok) return sessionResult;
 
-  const ctx = await resolveSiteContext(sessionResult.value, siteId, locals?.versionId);
+  const resolved = await resolveSiteContextOrConflict(sessionResult.value, siteId, locals?.versionId);
+  // 409 rather than 404: the caller reaches the site, but the id does not say which organization's.
+  if (resolved && 'conflict' in resolved) return { ok: false, response: json(siteOwnerConflictBody(resolved.conflict), 409) };
+  const ctx = resolved;
   // A pending session (no org) reaches a site only as its site member.
   if (!ctx && isPendingSession(sessionResult.value)) {
     return { ok: false, response: json({ error: 'Organization not set up' }, 403) };

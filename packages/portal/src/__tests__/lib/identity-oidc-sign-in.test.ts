@@ -41,10 +41,14 @@ async function providerSignIn(browser: Browser, person: OidcPerson, next = '/app
 }
 
 async function passwordAccount(auth: PortalAuth, email: string, { confirm = true } = {}) {
-  await new Browser(auth.handler, '198.51.100.40').post('/api/auth/sign-up/email', { email, password: PASSWORD, name: 'Password Person' });
+  const signedUp = new Browser(auth.handler, '198.51.100.40');
+  await signedUp.post('/api/auth/sign-up/email', { email, password: PASSWORD, name: 'Password Person' });
   if (confirm) {
     const link = mail.at(-1)!.text.match(/https?:\/\/\S+/)![0]!.replace(ORIGIN, '');
-    await new Browser(auth.handler).request(link);
+    // The link opens in the browser that signed up, which keeps the password.
+    const confirming = new Browser(auth.handler);
+    confirming.cookies = new Map(signedUp.cookies);
+    await confirming.request(link);
   }
   return (await store.listDocs<{ email: string }>('auth_user')).find(user => user.email === email)!;
 }

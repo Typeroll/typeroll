@@ -31,7 +31,8 @@ export default function OrganizationDomainSetup({ data, busy, onSetup, feedback 
       const response = await fetch('/api/orgs/publishing/zones', { cache: 'no-store' });
       const result = await response.json();
       if (result.code === 'cloudflare_required') { setZones([]); setZoneId(''); setConnectionRequired(true); setApprovalRequired(false); return; }
-      if (result.code === 'domain_access_required') setApprovalRequired(true);
+      // An API token gets its zone permissions in Cloudflare; there is something to approve only where Cloudflare sign-in exists.
+      if (result.code === 'domain_access_required') setApprovalRequired(result.details?.auth_method !== 'api_token' || result.details?.sign_in_available === true);
       if (!response.ok) throw new Error(result.error || 'Could not load Cloudflare domains. Try refreshing the list.');
       setConnectionRequired(false); setZones(result.zones); setAccount(result.account_name);
       setApprovalRequired(result.domain_access === 'approval_required');

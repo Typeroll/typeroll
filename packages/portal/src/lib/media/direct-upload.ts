@@ -30,7 +30,7 @@ export interface UploadRequest {
   site: Pick<Site, 'publishing_mode'>;
   filename: string;
   contentType: string;
-  /** Exact byte length; required for the platform bucket. */
+  /** Exact byte length; the grant binds it. Optional in the type only because it arrives as request data. */
   size?: number;
   altText?: string;
   /** Recorded as uploaded_by. */
@@ -76,17 +76,18 @@ export async function mintMediaUpload(input: UploadRequest): Promise<MintedUploa
   // type's extension gets it appended (415 for a type that cannot be published).
   const filename = withMediaExtension(String(input.filename), contentType);
 
+  // Every grant binds the declared type and exact byte length, so the PUT
+  // cannot store other content (every key in the platform bucket is public)
+  // or a file of another size (organization and draft storage).
+  if (!Number.isSafeInteger(size) || size! < 1 || size! > MAX_UPLOAD_BYTES) {
+    throw new UploadRequestError(`size is required: the file's exact byte length (1 to ${MAX_UPLOAD_BYTES}). The upload must send exactly this Content-Length.`, 400, 'media_size_required');
+  }
   if (await usesPrivateMedia(orgId, input.site)) {
-    const uploaded = await createMediaUpload(orgId, siteId, { filename, contentType, size, altText: input.altText, actor: input.actor });
+    const uploaded = await createMediaUpload(orgId, siteId, { filename, contentType, size: size!, altText: input.altText, actor: input.actor });
     return { uploadUrl: uploaded.uploadUrl, cdnUrl: uploaded.cdnUrl, key: uploaded.key, mediaId: uploaded.mediaId, filename: uploaded.filename,
       expiresIn: uploaded.expiresIn, storage: uploaded.storage };
   }
   const { accountId, bucket, publicBase } = platformConfig();
-  // Every key in the platform bucket is public: the grant binds the declared
-  // type and exact byte length, so the PUT cannot store other content.
-  if (!Number.isSafeInteger(size) || size! < 1 || size! > MAX_UPLOAD_BYTES) {
-    throw new UploadRequestError(`size is required: the file's exact byte length (1 to ${MAX_UPLOAD_BYTES}). The upload must send exactly this Content-Length.`, 400, 'media_size_required');
-  }
   const prefix = await siteMediaPrefix(orgId, siteId);
   const key = `${prefix}/${Date.now()}-${sanitize(filename)}`;
   // An SVG is PUT to private staging and only its sanitized bytes are published at `key` by finalize.

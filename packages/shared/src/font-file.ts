@@ -10,10 +10,27 @@
  */
 
 export interface FontCodecs {
-  /** Brotli decompression (WOFF2). */
-  brotliDecompress?: (data: Uint8Array) => Uint8Array;
-  /** zlib inflate with header (WOFF). */
-  inflate?: (data: Uint8Array) => Uint8Array;
+  /** Brotli decompression (WOFF2). Must stop with an error once the output passes `maxOutputLength`. */
+  brotliDecompress?: (data: Uint8Array, maxOutputLength?: number) => Uint8Array;
+  /** zlib inflate with header (WOFF). Must stop with an error once the output passes `maxOutputLength`. */
+  inflate?: (data: Uint8Array, maxOutputLength?: number) => Uint8Array;
+}
+
+/**
+ * Most table data a WOFF or WOFF2 file may decompress to. Four times the
+ * upload limit of `MAX_FONT_UPLOAD_BYTES` (font-plan.ts): font tables compress
+ * to roughly a third to a half, so a file within the upload limit stays under it.
+ */
+export const MAX_FONT_DECODED_BYTES = 40 * 1024 * 1024;
+
+const decodedTooLarge = () => new FontFileError(`The font decompresses to more than ${MAX_FONT_DECODED_BYTES / 1024 / 1024} MB`);
+
+/** Run a codec within its output bound; data that expands past what the file declares is damaged. */
+function decompress(codec: (data: Uint8Array, maxOutputLength?: number) => Uint8Array, data: Uint8Array, declared: number, label: string): Uint8Array {
+  let out: Uint8Array;
+  try { out = codec(data, declared); } catch { throw new FontFileError(`The ${label} data is damaged or larger than the file declares`); }
+  if (out.byteLength > declared) throw new FontFileError(`The ${label} data is larger than the file declares`);
+  return out;
 }
 
 export type FontFileFormat = 'woff2' | 'woff' | 'ttf' | 'otf';
@@ -108,6 +125,14 @@ function readSfnt(bytes: Uint8Array, view: DataView): FontTables {
 function readWoff(bytes: Uint8Array, view: DataView, codecs: FontCodecs): FontTables {
   const count = view.getUint16(12);
   const tables = new Map<string, Uint8Array>();
+  // The directory declares each table's decompressed size: refuse the total before inflating anything.
+  let declared = 0;
+  for (let i = 0; i < count; i++) {
+    const record = 44 + i * 20;
+    const compressed = view.getUint32(record + 8), original = view.getUint32(record + 12);
+    if (compressed < original) declared += original;
+    if (declared > MAX_FONT_DECODED_BYTES) throw decodedTooLarge();
+  }
   for (let i = 0; i < count; i++) {
     const record = 44 + i * 20;
     const offset = view.getUint32(record + 4), compressed = view.getUint32(record + 8), original = view.getUint32(record + 12);
@@ -115,7 +140,7 @@ function readWoff(bytes: Uint8Array, view: DataView, codecs: FontCodecs): FontTa
     const data = bytes.subarray(offset, offset + compressed);
     if (compressed < original) {
       if (!codecs.inflate) throw new FontFileError('WOFF decompression is not available here', 'font_unsupported');
-      const inflated = codecs.inflate(data);
+      const inflated = decompress(codecs.inflate, data, original, 'WOFF table');
       if (inflated.byteLength !== original) throw new FontFileError('A WOFF table has the wrong size');
       tables.set(tagOf(view, record), inflated);
     } else tables.set(tagOf(view, record), data);
@@ -145,6 +170,8 @@ function readWoff2(bytes: Uint8Array, view: DataView, codecs: FontCodecs): FontT
   const compressedSize = view.getUint32(20);
   const cursor = { at: 48 };
   const entries: Array<{ tag: string; length: number; transformed: boolean }> = [];
+  // The directory declares the length of every table in the decompressed stream.
+  let declared = 0;
   for (let i = 0; i < count; i++) {
     const flags = view.getUint8(cursor.at++);
     const index = flags & 0x3f, version = flags >> 6;
@@ -155,10 +182,12 @@ function readWoff2(bytes: Uint8Array, view: DataView, codecs: FontCodecs): FontT
     const transformed = (tag === 'glyf' || tag === 'loca') ? version !== 3 : version !== 0;
     const length = transformed ? readBase128(view, cursor) : original;
     entries.push({ tag, length, transformed });
+    declared += length;
+    if (declared > MAX_FONT_DECODED_BYTES) throw decodedTooLarge();
   }
   if (!codecs.brotliDecompress) throw new FontFileError('WOFF2 decompression is not available here', 'font_unsupported');
   if (cursor.at + compressedSize > bytes.byteLength) throw new FontFileError('The WOFF2 file is truncated');
-  const stream = codecs.brotliDecompress(bytes.subarray(cursor.at, cursor.at + compressedSize));
+  const stream = decompress(codecs.brotliDecompress, bytes.subarray(cursor.at, cursor.at + compressedSize), declared, 'WOFF2');
   const tables = new Map<string, Uint8Array>();
   let offset = 0;
   for (const entry of entries) {

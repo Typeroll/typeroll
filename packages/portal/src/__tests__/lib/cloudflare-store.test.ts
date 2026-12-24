@@ -1,7 +1,7 @@
 // The Cloudflare store wiring: EU jurisdiction for every stub, and a fresh stub
 // per call (stubs are bound to the request that created them).
 import { describe, expect, it, vi } from 'vitest';
-import { cloudflareStore, storeObject, type StoreEnv } from '../../lib/runtime/cloudflare-store';
+import { cloudflareStore, storeJurisdiction, storeObject, type StoreEnv } from '../../lib/runtime/cloudflare-store';
 import { SqlDocumentEngine } from '../../lib/store/sql-engine';
 import { nodeSqliteDriver } from '../../lib/store/node-sqlite';
 
@@ -29,6 +29,18 @@ describe('Cloudflare store', () => {
     const local = fakeEnv('none');
     storeObject(local.env, 'global');
     expect(local.namespace.jurisdictions).toEqual([]);
+
+    // A self-hosted installation outside the EU has no jurisdiction either.
+    const global = fakeEnv('global');
+    storeObject(global.env, 'global');
+    expect(global.namespace.jurisdictions).toEqual([]);
+
+    // A value this release does not know never leaves the EU; readiness reports it.
+    const unknown = fakeEnv('fedramp');
+    storeObject(unknown.env, 'global');
+    expect(unknown.namespace.jurisdictions).toEqual(['eu']);
+    expect(storeJurisdiction(unknown.env)).toBeNull();
+    expect(storeJurisdiction({})).toBe('eu');
   });
 
   it('resolves a fresh stub for every call', async () => {

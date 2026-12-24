@@ -8,7 +8,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import {
-  FORMS_RUNTIME_JS,
+  formsRuntimeScript,
   PLATFORM_LAYER_ORDER_CSS,
   buildCoreBlockRegistry,
   collectBlockAssets,
@@ -234,7 +234,7 @@ test('a required checkbox group needs one checked box before the browser submits
     id: 'f', name: 'Topics', submit_text: 'Send',
     steps: [{ id: 's', blocks: [{ id: 'g', type: 'form/checkbox_group', data: { name: 'topics', label: 'Topics', required: true, choices: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }] } }] }],
   } as never, { submit_url: 'https://site.test/submit', submit_token: 't', preview: true }, { registry, renderVersion: 7 });
-  await open(page, [], `${form}<script>${FORMS_RUNTIME_JS}</script>`);
+  await open(page, [], `${form}<script>${formsRuntimeScript(undefined, ['https://site.test/submit'])}</script>`);
   const valid = () => page.locator('form').evaluate((element: HTMLFormElement) => element.checkValidity());
   await expect.poll(valid).toBe(false);
   await page.getByLabel('B').check();

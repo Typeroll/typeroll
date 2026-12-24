@@ -271,10 +271,19 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
    * retry once the host points at the project (rate-limited); `blocked` stops
    * the publication, which rolls back an armed traffic switch. While the API
    * still reports the domain not active, one probe of the host decides: a host
-   * that serves this publication is served by Pages, so the API status is not
-   * waited for (it can lag minutes behind). That proof is kept as `served_at`.
+   * that serves this publication is served by Pages, so a switch is never
+   * rolled back for the API status (it can lag minutes behind). That proof is
+   * kept as `served_at`.
+   *
+   * The proof says that Pages serves the host, not that a browser can connect:
+   * the probe is sent from Cloudflare's own network, where a request to a
+   * proxied host does not depend on the host's edge certificate, and a new
+   * custom domain is `pending` exactly while that certificate is issued. A
+   * served host therefore waits for Cloudflare to report the domain active
+   * for at most PAGES_ACTIVATION_WAIT_MS (`activating`), and is marked live
+   * after that with a message that says the address was not confirmed.
    */
-  const pagesDomainGate = async (publication: GitPublication, provider: Awaited<ReturnType<typeof cloudflareClient>>, zone?: { provider: any; zoneId: string } | null): Promise<PagesDomainIssue | null> => {
+  const pagesDomainGate = async (publication: GitPublication, provider: Awaited<ReturnType<typeof cloudflareClient>>, zone?: { provider: any; zoneId: string } | null): Promise<PagesGateIssue | null> => {
     const previous = (await store.getDoc<GitJob>(jobPath))?.pages_domain;
     const host = publication.website_host;
     const observation = await observePagesDomain(provider, { accountId: publication.account_id, project: publication.project, host,
@@ -295,7 +304,10 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     if (issue && observation.retry === 'requested') console.info(JSON.stringify({ event: 'pages_domain_validation_retried', site_id: args.siteId, job_id: args.jobId, host, status: observation.status }));
     if (issue?.status === 'blocked' || issue?.status === 'missing') throw new ConnectionError(`${issue.message} The website host was not marked live.`, 409, 'pages_domain_not_active', { pages_domain: observation });
     if (servedAt && !previous?.served_at) console.info(JSON.stringify({ event: 'pages_domain_served_before_active', site_id: args.siteId, job_id: args.jobId, host, status: observation.status }));
-    return servedAt ? null : issue;
+    if (!servedAt || !issue) return issue;
+    if (Date.now() - Date.parse(servedAt) < PAGES_ACTIVATION_WAIT_MS) return { ...issue, activating: true, message: addressActivatingMessage(host, issue.status) };
+    console.info(JSON.stringify({ event: 'pages_domain_live_before_active', site_id: args.siteId, job_id: args.jobId, host, status: observation.status }));
+    return null;
   };
   /**
    * Read the verified Configuration Rule once more right before this publication's deployment goes live. A changed
@@ -463,9 +475,14 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     await assertLease();
     await measurePublicationStep('finish_status', () => completeDomainCutover(args.orgId, args.siteId, publication.publication_id));
     const media = await measurePublicationStep('finish_media_check', () => afterPublicationMediaCheck(publication.website_host, args.versionId === 'main' ? publication.destination?.hosts : undefined));
+    // A host marked live on its own answer, while Cloudflare had not reported its custom domain active (pagesDomainGate).
+    const observedDomain = (await store.getDoc<GitJob>(jobPath))?.pages_domain;
+    const unconfirmed = observedDomain?.host === publication.website_host && observedDomain.served_at && observedDomain.status && observedDomain.status !== 'active' ? observedDomain.status : null;
+    const finishedNote: { phase?: string; verification_message?: string } = media.failing ? { phase: MEDIA_NOT_SERVED_PHASE, verification_message: media.message }
+      : unprotectedPrevious.length ? { phase: PREVIOUS_HOST_UNPROTECTED_PHASE, verification_message: unprotectedPreviousMessage(unprotectedPrevious) }
+        : unconfirmed ? { verification_message: addressUnconfirmedMessage(publication.website_host, unconfirmed) } : {};
     await measurePublicationStep('finish_status', () => store.updateDoc(jobPath, { status: 'succeeded', phase: 'live', deploy_url: `https://${publication.website_host}`, verification_message: null, static_probe: null, finished_at: finished,
-      ...media.fields, ...(media.failing ? { phase: MEDIA_NOT_SERVED_PHASE, verification_message: media.message }
-        : unprotectedPrevious.length ? { phase: PREVIOUS_HOST_UNPROTECTED_PHASE, verification_message: unprotectedPreviousMessage(unprotectedPrevious) } : {}) }));
+      ...media.fields, ...finishedNote }));
     terminal = true;
     if (sharedPreview && !job.verification_retry && publication.deployment_id) {
       try {
@@ -918,7 +935,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       }
       const pages = becomesLive(publication) ? await pagesDomainGate(publication, cloudflare) : null;
       if (pages) {
-        await store.updateDoc(jobPath, { phase: 'retrying public verification', verification_message: `${pages.message} Public verification will retry automatically.` });
+        await store.updateDoc(jobPath, { phase: 'retrying public verification', verification_message: pages.activating ? pages.message : `${pages.message} Public verification will retry automatically.` });
         return await waitForPublicationCondition(jobPath, 'retrying public verification');
       }
       const bulk = await readBulkPlan(jobPath, publication.bulk_redirects);
@@ -1412,6 +1429,11 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       const validationWindow = domains.approved_validation_window === true && domains.cutover_approved_revision === domains.revision && !preparation.certificate_ready;
       const restore = (domains.approved_preparation?.previous_records ?? []).map(record => `${record.type} ${record.name} ${record.content} (${record.proxied ? 'proxied' : 'DNS only'})`).join(', ');
       const pagesNote = pagesPending ? ` ${pagesPending.message}` : '';
+      // The host already serves this publication; only Cloudflare's activation of the address is awaited.
+      if (pagesPending?.activating) {
+        await store.updateDoc(jobPath, { phase: addressActivatingPhase(publication.website_host), dns_requirements: preparation.requirements, verification_message: pagesPending.message });
+        return await waitForPublicationCondition(jobPath, addressActivatingPhase(publication.website_host));
+      }
       await store.updateDoc(jobPath, { phase: validationWindow ? `waiting for Cloudflare to validate ${publication.website_host} after the approved switch` : pagesPending ? `waiting for Cloudflare Pages to validate ${publication.website_host}` : preparation.action === 'verify' ? 'distributing' : 'awaiting domain setup', dns_requirements: preparation.requirements,
         ...(validationWindow ? { verification_message: `${publication.website_host} now points at Cloudflare Pages and does not answer until Cloudflare validates it. If it is not live within ${domains.validation_timeout_minutes ?? DEFAULT_VALIDATION_TIMEOUT_MINUTES} minutes of the traffic switch, Typeroll restores the saved records unless they have been edited since. Previous destination: ${restore || 'no previous record'}.${pagesNote} Public verification will retry automatically.` }
           : pagesPending ? { verification_message: `${pagesPending.message} Public verification will retry automatically.` } : {}) });
@@ -1606,6 +1628,22 @@ function providerRequestNote(error: ProviderError): string {
   const types = error.errorTypes.map(type => [type.resource, type.code, type.field].filter(Boolean).join(' ')).filter(Boolean);
   return ` Request: ${error.operation}${types.length ? `; ${types.join(', ')}` : ''}.`;
 }
+
+/**
+ * How long a host that already answers with the publication waits for Cloudflare to report its Pages custom domain
+ * active before it is marked live. Cloudflare issues a new custom domain's certificate in about a minute; its API
+ * status can stay behind for longer, so the wait is bounded.
+ */
+export const PAGES_ACTIVATION_WAIT_MS = 3 * 60_000;
+type PagesGateIssue = PagesDomainIssue & { /** The host serves the publication; only the activation of the address is awaited. */ activating?: true };
+/** The job's phase while a served host waits for Cloudflare to activate its address. */
+export const addressActivatingPhase = (host: string) => `activating ${host}`;
+const addressActivatingMessage = (host: string, status: string) =>
+  `${host} answers with this publication, and Cloudflare is still activating the address: its Pages custom domain is ${status}, so browsers may not be able to connect over HTTPS until its certificate is issued. `
+  + `The publication is marked live when Cloudflare reports the address active, or after ${PAGES_ACTIVATION_WAIT_MS / 60_000} minutes at the latest. Nothing needs to be done.`;
+const addressUnconfirmedMessage = (host: string, status: string) =>
+  `${host} answers with this publication, but Cloudflare still reported its Pages custom domain ${status}, not active, ${PAGES_ACTIVATION_WAIT_MS / 60_000} minutes later. `
+  + `If a browser cannot connect over HTTPS yet, the certificate of the address is still being issued: see Cloudflare → Workers & Pages → the project → Custom domains.`;
 
 export const MEDIA_NOT_SERVED_PHASE = 'images not served';
 /** After a switch, while Bulk Redirects wait for the website record to be proxied (bulk_redirect_record.issue). */

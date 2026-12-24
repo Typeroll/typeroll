@@ -5,8 +5,12 @@
 import { Window } from 'happy-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
-import { buildConsentRuntime, buildCoreBlockRegistry, CONVERSIONS_RUNTIME_JS, FORMS_RUNTIME_JS, paths, renderFormHtml } from '@typeroll/shared';
+import { buildConsentRuntime, buildCoreBlockRegistry, CONVERSIONS_RUNTIME_JS, paths, renderFormHtml, formsRuntimeScript } from '@typeroll/shared';
 import type { Form } from '@typeroll/shared';
+
+// The page's forms script as the renderer emits it: the runtime, told the submit URLs of the forms on the page.
+const formsScript = (w: { document: { querySelectorAll(selector: string): ArrayLike<unknown> } }, renderVersion?: number): string =>
+  formsRuntimeScript(renderVersion, Array.from(w.document.querySelectorAll('form'), (form) => (form as { action: string }).action));
 
 process.env.AUTH_TRUST_PROXY_HOPS = '1';
 process.env.INTEGRATIONS_SECRET_KEY = 'unit-test-integrations-key-please-change-32+chars';
@@ -71,7 +75,7 @@ async function submit(token: string, opts: { consent?: 'all' | 'necessary'; url?
       return new Response(text, { status: res.status });
     }) as never;
     window.eval(CONVERSIONS_RUNTIME_JS);
-    window.eval(FORMS_RUNTIME_JS);
+    window.eval(formsScript(window));
     doc.dispatchEvent(new window.Event('DOMContentLoaded'));
     const form = doc.querySelector('form')!;
     (form.querySelector('input[name=email]') as unknown as { value: string }).value = 'Visitor@Example.test';
@@ -145,7 +149,7 @@ describe('form conversions, browser and Conversions API', () => {
           return new Response(await res.text(), { status: res.status });
         }) as never;
         w.eval(CONVERSIONS_RUNTIME_JS);
-        w.eval(FORMS_RUNTIME_JS);
+        w.eval(formsScript(w));
         w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
         const form = w.document.querySelector('form')!;
         expect(form.querySelector('.form-conversion-notice')?.textContent).toMatch(/coded version/);

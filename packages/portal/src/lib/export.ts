@@ -18,6 +18,7 @@ import JSZip from 'jszip';
 import { DEFAULT_CONTENT_TYPE, MAIN_VERSION_ID, paths, publicContentPage } from '@typeroll/shared';
 import type { Form, Media, Site, SiteApps, SiteVersion } from '@typeroll/shared';
 import { getStore } from './datastore';
+import { listedMedia } from './media/readiness';
 import { resolvePublicationVersion } from './publishing/publication-version';
 
 export const EXPORT_FORMAT_VERSION = 1;
@@ -167,9 +168,10 @@ export async function contentSnapshot(store: Store, orgId: string, siteId: strin
   }
 
   // Media docs resolve CDN URLs to variants and source dimensions. Media is
-  // per site, not per version.
-  for (const media of await store.listDocs<Record<string, unknown>>(paths.media(orgId, siteId))) {
-    if ((media as { id?: string }).id) put(`${paths.media(orgId, siteId)}/${(media as { id: string }).id}`, media);
+  // per site, not per version. A direct upload that was never finalized only
+  // reserves an identity: it has no file, so it is not exported.
+  for (const media of listedMedia(await store.listDocs<Media>(paths.media(orgId, siteId)))) {
+    if (media.id) put(`${paths.media(orgId, siteId)}/${media.id}`, media as unknown as Record<string, unknown>);
   }
   return docs;
 }
@@ -195,7 +197,7 @@ export async function buildContentExport(
   // content export.
   let mediaUrls: string[] = [];
   try {
-    const media = await store.listDocs<Media>(paths.media(orgId, siteId));
+    const media = listedMedia(await store.listDocs<Media>(paths.media(orgId, siteId)));
     mediaUrls = media.flatMap((m) => [
       ...(m.cdn_url ? [m.cdn_url] : []),
       ...(m.variants ?? []).map((v) => v.cdn_url).filter((u): u is string => !!u),
@@ -216,7 +218,7 @@ export async function buildContentExport(
         exported_at: new Date().toISOString(),
         notes: [
           'The fixtures tree in this zip is the exact layout the Typeroll site-template builds from: point TYPEROLL_FIXTURES_DIR at the unpacked directory for a working local site.',
-          'Media binaries are not included; media_urls lists every original + variant CDN URL for mirroring.',
+          'Media binaries are not included; media_urls lists every original + variant CDN URL for mirroring. `node scripts/build-export.mjs <unpacked export>` in the Typeroll repository downloads the files and builds the site with them.',
           'Site records (the notebook and app records) are under records/{namespace}/{type}/{id}.json beside the site document. They are working data and never published; the site-template does not read them.',
         ],
         site_records: records.length,

@@ -430,12 +430,28 @@ with the provider, and the switch review repeats it under
 domain from the previous host (for example MyKinsta → Domains) right before or
 right after approving the switch, inside the validation window.
 
+Cloudflare attaches a hostname to one Pages project of an account at a time.
+When another project in the hosting account already has the future website
+host as a custom domain, the guide shows the check
+`pages_domain_elsewhere:<host>` with the project's name, and **prepare** is
+not offered until the host is removed there (Cloudflare → Workers & Pages →
+that project → Custom domains). A preparation that still meets it stops with
+`pages_domain_attached_elsewhere` and changes nothing. A project of another
+Typeroll Organization in a shared account is not named.
+
 The switch goes live when Cloudflare reports the website host's Pages custom
 domain as `active`, or as soon as the host itself answers its home page with
 HTTP 200 and this publication's `X-Typeroll-Publication` header. Cloudflare's
 API can report `pending` for minutes after Pages already serves the host; the
-job then records `pages_domain.served_at` and continues with the remaining
-checks (redirect hosts, static redirect overflow). Until one of the two holds,
+job then records `pages_domain.served_at`. That answer shows that Pages serves
+the host, not that a browser can reach it: while Cloudflare issues the
+certificate of a new custom domain, HTTPS connections from outside fail. The
+job therefore waits up to 3 minutes for Cloudflare to report the domain
+`active`, with the phase `activating <host>`, and then continues with the
+remaining checks (redirect hosts, static redirect overflow). A job that
+finishes without Cloudflare's confirmation says so in `verification_message`.
+The same applies to a site's first publication at its generated address.
+Until one of the two holds,
 the job waits with the Pages status in its message and asks Cloudflare to retry
 validation right after the record changes, then at most every five minutes. A
 domain that Cloudflare blocks, or that neither serves the publication nor is
@@ -468,6 +484,16 @@ approving or rolling back its cutover (they switch live traffic) also need the
 site hosted by Typeroll (`remove_domain`, `DELETE /api/v1/sites/{siteId}/domain`); without it they answer
 `403 capability_required`. Reading domains, checks, previews and saving future
 hosts stay at site admin. See the [API and MCP mapping](../../guides/customer-publishing/#api-and-mcp).
+
+An Organization a site is shared with (with admin permission), and a site API
+key that another Organization created, can set, prepare and switch its domains
+too, with one exception. When a
+hostname already has a DNS record that leads somewhere other than this site,
+the name is in use: an owner or administrator of the Organization that owns
+the site approves that traffic switch, signed in or with an organization key.
+Anyone else gets `403 owner_approval_required`, which names the hostname. A
+hostname without a record yet, and hostnames the site already holds, need no
+such approval.
 
 ## Different generators under one hostname
 

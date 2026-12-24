@@ -28,6 +28,8 @@ interface FakeCloudflare {
   records: Array<{ id: string; type: string; name: string; content: string; proxied: boolean }>;
   calls: Array<{ method: string; route: string }>;
   failNext?: { match: RegExp; error: Error };
+  /** The account holds no zone for the sites domain (for example it moved to another account). */
+  zoneMissing?: boolean;
 }
 
 function fakeCloudflare(): FakeCloudflare {
@@ -44,7 +46,7 @@ function fakeCloudflare(): FakeCloudflare {
     let match = /^\/zones\?account\.id=([^&]+)&name=([^&]+)/.exec(route);
     if (match) {
       const name = decodeURIComponent(match[2]!);
-      return name === SITES_DOMAIN ? [{ id: 'zone-1', name, status: 'active', account: { id: decodeURIComponent(match[1]!) } }] : [];
+      return name === SITES_DOMAIN && !state.zoneMissing ? [{ id: 'zone-1', name, status: 'active', account: { id: decodeURIComponent(match[1]!) } }] : [];
     }
     match = /^\/zones\/zone-1\/dns_records\?name=([^&]+)/.exec(route);
     if (match) return state.records.filter(record => record.name === decodeURIComponent(match![1]!));
@@ -385,6 +387,23 @@ describe('removing it as part of the deletion', () => {
     expect(api.projects.has(generated.pages_project!)).toBe(false);
     // The canonical production deployment was never deleted on its own.
     expect(api.calls.some(call => call.method === 'DELETE' && call.route.includes(`/deployments/${uuid(1)}`))).toBe(false);
+  });
+
+  it('names the addresses whose DNS records it could not read, so their records are removed by hand', async () => {
+    await seed();
+    const api = fakeCloudflare();
+    const generated = await names();
+    const { main, preview } = publishedProject(api, generated);
+    api.zoneMissing = true;
+    const inv = await inventory();
+    const res = await confirm(inv.digest);
+    expect(res.status).toBe(200);
+    expect(api.projects.has(generated.pages_project!)).toBe(false);
+    expect(api.calls.some(call => call.method === 'DELETE' && call.route.includes('dns_records'))).toBe(false);
+    const left = (res.body.pages_project as { left: string[] }).left;
+    for (const host of [main, preview]) {
+      expect(left).toEqual(expect.arrayContaining([expect.stringMatching(new RegExp(`no DNS zone for ${host.replaceAll('.', '\\.')} .*CNAME record to ${generated.pages_project}\\.pages\\.dev`))]));
+    }
   });
 
   it('is idempotent: a project already gone still has its DNS records removed', async () => {

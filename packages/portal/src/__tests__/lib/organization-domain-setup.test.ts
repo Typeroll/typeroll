@@ -73,7 +73,10 @@ it('returns the saved revision and a precise retry instruction after a denied wr
   vi.mocked(preparePublicMediaDomains).mockRejectedValue(new ProviderError('Cloudflare', 403));
   const result = await setupOrganizationDomains('org', input);
   expect(result.revision).toBe('saved');
-  expect(result.setup_error).toContain('Allow domain access');
+  // The connection in these tests was made with an API token: the token gets the permissions, there is nothing to approve.
+  expect(result.setup_error).toContain('Add the zone permissions Zone: Read, DNS: Edit, Cache Purge: Purge, Single Redirect: Edit to the API token');
+  expect(result.setup_error).toContain('Then select Configure domains again.');
+  expect(result.setup_error).not.toContain('Allow domain access');
   expect(result.setup_error).not.toContain('provider detail');
   expect(requestOrganizationMediaMigration).not.toHaveBeenCalled();
 });
@@ -87,7 +90,21 @@ it('lists all pages but excludes domains belonging to other accounts', async () 
 });
 it('explains denied Zone Read permission without provider details', async () => {
   provider.mockRejectedValue(new ProviderError('Cloudflare', 403));
-  await expect(listOrganizationPublishingZones('org')).rejects.toMatchObject({ code: 'domain_access_required', message: expect.stringContaining('Allow domain access') });
+  vi.mocked(getConnection).mockResolvedValue({ revision: 'connection', status: 'connected', auth_method: 'oauth', encrypted_credentials: 'synthetic-envelope', cloudflare: { account_id: 'account', account_name: 'Example' } } as any);
+  vi.mocked(openCredentials).mockReturnValue({ oauth: { scope: 'zone.read dns.read dns.write' } });
+  await expect(listOrganizationPublishingZones('org')).rejects.toMatchObject({ code: 'domain_access_required', message: expect.stringContaining('Allow domain access'), details: { auth_method: 'oauth' } });
+});
+
+it('tells a connection made with an API token which zone permissions the token lacks, not to approve access', async () => {
+  provider.mockRejectedValue(new ProviderError('Cloudflare', 403));
+  const error = await listOrganizationPublishingZones('org').catch(error => error);
+  expect(error).toMatchObject({ status: 403, code: 'domain_access_required',
+    details: { auth_method: 'api_token', sign_in_available: false, token_permissions: ['Zone: Read', 'DNS: Edit', 'Cache Purge: Purge', 'Single Redirect: Edit'] } });
+  expect(error.message).toContain('Add the zone permissions Zone: Read, DNS: Edit, Cache Purge: Purge, Single Redirect: Edit to the API token in Cloudflare');
+  expect(error.message).toContain('Rotate API and R2 keys');
+  expect(error.message).not.toContain('Allow domain access');
+  // The same refusal when the chosen domain cannot be read during setup.
+  await expect(setupOrganizationDomains('org', input)).rejects.toMatchObject({ code: 'domain_access_required', details: { auth_method: 'api_token' } });
 });
 
 it('requests additional approval only when the saved OAuth grant lacks domain permissions', async () => {

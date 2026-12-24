@@ -179,7 +179,7 @@ test('probe output is complete synthetic source, pinned and distinct per version
   const files = await probePublicationFiles(plan, plan.repositories[0]);
   const next = await probePublicationFiles(plan, plan.repositories[0], 'next');
   assert.equal(JSON.parse(files['publication.json']).pages.length, 50);
-  assert.equal(JSON.parse(files['package.json']).dependencies.astro, '7.2.10');
+  assert.equal(JSON.parse(files['package.json']).dependencies.astro, '7.4.12');
   assert.equal(JSON.parse(files['package-lock.json']).lockfileVersion, 3);
   assert.notEqual(files['publication.json'], next['publication.json']);
   assert.notEqual(files['publication-manifest.json'], next['publication-manifest.json']);

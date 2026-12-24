@@ -15,6 +15,9 @@ export interface SpamProtectionState {
   updated_at: string | null;
   crypto_configured: boolean;
   content_filter: 'standard' | 'off';
+  /** Absent from servers before this field: the site then counts as published, as before. */
+  live_pages_published?: boolean;
+  site_render_version?: number;
   live_render_version: number | null;
   live_pages_have_ticket: boolean;
   own_widget_required_on_older_pages: boolean;
@@ -28,6 +31,22 @@ interface Props {
 }
 
 const PROTECTION_RENDER_VERSION = 35;
+
+/**
+ * What the live pages lack and how to add it. A site that was never published has no live pages: it gets the
+ * ticket and the Turnstile check with its first publication, after an upgrade only when it is on an earlier
+ * render version. Null: the live pages have them.
+ */
+export function spamUpgradeNote(state: Pick<SpamProtectionState, 'live_pages_published' | 'site_render_version' | 'live_render_version' | 'live_pages_have_ticket'>): string | null {
+  if (state.live_pages_have_ticket) return null;
+  const adds = 'the page-view ticket and the Turnstile check';
+  if (state.live_pages_published === false) {
+    return (state.site_render_version ?? PROTECTION_RENDER_VERSION) >= PROTECTION_RENDER_VERSION
+      ? `This site has not been published yet. Its forms get ${adds} when you publish it.`
+      : `This site has not been published yet. Upgrade it to render version ${PROTECTION_RENDER_VERSION} before you publish it to add ${adds} to its forms.`;
+  }
+  return `${state.live_render_version === null ? 'The live pages were published before Typeroll recorded their render version.' : `The live pages use render version ${state.live_render_version}.`} Upgrade the site to render version ${PROTECTION_RENDER_VERSION} and publish it to add ${adds} to its forms.`;
+}
 
 export default function FormSpamProtection({ siteId, initial, formNames }: Props) {
   const [state, setState] = useState(initial);
@@ -76,7 +95,7 @@ export default function FormSpamProtection({ siteId, initial, formNames }: Props
   }
 
   const ownWidget = state.provider === 'turnstile';
-  const live = state.live_render_version;
+  const upgradeNote = spamUpgradeNote(state);
   const turnstile = state.mode === 'own_widget'
     ? 'Cloudflare Turnstile with this site’s own widget'
     : state.mode === 'platform'
@@ -90,14 +109,7 @@ export default function FormSpamProtection({ siteId, initial, formNames }: Props
         ticket for each page view, {turnstile}, and a content filter. Suspected spam goes to each form’s
         <strong> Spam</strong> view instead of the inbox, and no notifications or webhooks run for it until you release it.
       </p>
-      {!state.live_pages_have_ticket && (
-        <p className="text-sm" role="note" data-testid="spam-upgrade-note">
-          {live === null
-            ? 'The live pages were published before Typeroll recorded their render version.'
-            : `The live pages use render version ${live}.`}{' '}
-          Upgrade the site to render version {PROTECTION_RENDER_VERSION} and publish it to add the page-view ticket and the Turnstile check to its forms.
-        </p>
-      )}
+      {upgradeNote && <p className="text-sm" role="note" data-testid="spam-upgrade-note">{upgradeNote}</p>}
       <label className="row text-sm" style={{ alignItems: 'flex-start', gap: '0.5rem' }}>
         <input type="checkbox" checked={state.content_filter !== 'off'} disabled={busy} onChange={(e) => setContentFilter(e.target.checked)} />
         <span>

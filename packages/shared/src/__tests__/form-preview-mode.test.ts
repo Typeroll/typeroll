@@ -6,8 +6,12 @@ import { Window } from 'happy-dom';
 import { describe, it, expect, vi } from 'vitest';
 import { buildCoreBlockRegistry } from '../index.js';
 import { formPreviewSteps, renderFormHtml, FORM_PREVIEW_FIELD } from '../render-form.js';
-import { FORMS_RUNTIME_JS } from '../forms-runtime.js';
+import { formsRuntimeScript } from '../forms-runtime.js';
 import type { Form } from '../types.js';
+
+// The page's forms script as the renderer emits it: the runtime, told the submit URLs of the forms on the page.
+const formsScript = (w: { document: { querySelectorAll(selector: string): ArrayLike<unknown> } }, renderVersion?: number): string =>
+  formsRuntimeScript(renderVersion, Array.from(w.document.querySelectorAll('form'), (form) => (form as { action: string }).action));
 
 const registry = buildCoreBlockRegistry();
 
@@ -81,7 +85,7 @@ async function mount(form: Form, url = 'https://portal.example/preview/site/cont
   window.document.body.innerHTML = renderFormHtml(form, {submit_url:'https://forms.example/api/forms/submit',submit_token:null,preview:true,preview_requires_upgrade:upgrade}, {registry,lang:'en'});
   const requests: unknown[] = [];
   window.fetch = (async (...args: unknown[]) => { requests.push(args); return new Response('{}'); }) as never;
-  window.eval(FORMS_RUNTIME_JS);
+  window.eval(formsScript(window));
   window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
   const el = (selector: string) => window.document.querySelector(selector) as unknown as El;
   const submit = async () => {

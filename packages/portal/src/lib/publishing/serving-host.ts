@@ -67,7 +67,7 @@ export function publicationHeader(response: Response | null | undefined): string
   return value && PUBLICATION_ID.test(value) ? value : null;
 }
 
-/** The publication marker body, `{ id, paths }`. Any other body is not a Typeroll marker. */
+/** The publication marker body, `{ id }` (earlier publications also list `paths`). Any other body is not a Typeroll marker. */
 export async function markerPublication(response: Response | null | undefined): Promise<string | null> {
   const header = publicationHeader(response);
   if (header || !response?.ok) return header;
