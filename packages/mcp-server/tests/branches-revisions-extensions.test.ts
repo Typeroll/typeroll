@@ -39,6 +39,7 @@ const cases: Array<[string, Record<string, unknown>, string, string, unknown?]> 
   ['restore_partial_revision', { partial_id: 'header', revision_id: 'r1', save: true }, 'POST', '/api/v1/sites/site/partials/header/revisions/r1/restore', { save: true }],
   ['install_extension', { extension_id: 'se.vendor.quotes', version: '1.0.0', granted_scopes: ['content:read'] }, 'POST', '/api/v1/sites/site/extensions', { extension_id: 'se.vendor.quotes', version: '1.0.0', granted_scopes: ['content:read'] }],
   ['set_extension_installation_status', { installation_id: 'inst/1', status: 'disabled' }, 'PATCH', '/api/v1/sites/site/extensions/inst%2F1', { status: 'disabled' }],
+  ['set_extension_permissions', { installation_id: 'inst-1', granted_scopes: ['media:read', 'originals:write'] }, 'PATCH', '/api/v1/sites/site/extensions/inst-1', { granted_scopes: ['media:read', 'originals:write'], reconnect: true }],
   ['uninstall_extension', { installation_id: 'inst-1' }, 'DELETE', '/api/v1/sites/site/extensions/inst-1'],
   ['pair_extension_issuer', { installation_id: 'inst-1' }, 'POST', '/api/v1/sites/site/extensions/inst-1/pair'],
   ['connect_extension', { installation_id: 'inst-1' }, 'POST', '/api/v1/sites/site/extensions/inst-1/connect'],
@@ -73,7 +74,7 @@ describe('branch, revision and Extension tools', () => {
     for (const name of ['restore_partial_revision', 'launch_extension_admin_page']) expect(await effect(name)).toBe('write');
     for (const name of [
       'create_branch', 'reset_version', 'merge_branch', 'delete_branch', 'install_extension', 'set_extension_installation_status',
-      'uninstall_extension', 'pair_extension_issuer', 'connect_extension', 'read_extension_diagnostics',
+      'uninstall_extension', 'pair_extension_issuer', 'connect_extension', 'read_extension_diagnostics', 'set_extension_permissions',
       'publish_extension_version',
     ]) expect(await effect(name)).toBe('admin');
   });

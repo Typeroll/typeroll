@@ -19,7 +19,7 @@ export const POST: APIRoute = async ({ cookies, params, locals }) => {
     });
     return json({ status: 'connected', ...result });
   } catch (error) {
-    if (error instanceof ExtensionRegistryError) return json({ error: error.message }, error.status);
+    if (error instanceof ExtensionRegistryError) return json({ error: error.message, ...(error.code ? { code: error.code } : {}), ...error.details }, error.status);
     logError('request_error', error);
     return json({ error: 'Connecting the Extension failed' }, 500);
   }

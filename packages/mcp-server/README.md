@@ -324,7 +324,8 @@ the full reference + concrete operation recipes.
   links. It queues a production deploy by default; pass `deploy: false` only
   when batching changes and deploy once afterwards. The same admin key also
   covers the rest of the portal's installation actions: `install_extension`,
-  `set_extension_installation_status` (enable/disable), `uninstall_extension`,
+  `set_extension_installation_status` (enable/disable), `set_extension_permissions`
+  (approve or revoke a requested permission and reconnect the app), `uninstall_extension`,
   `pair_extension_issuer`, `connect_extension`, `read_extension_diagnostics`, and
   `launch_extension_admin_page` (a single-use launch grant to POST to the
   page's `launch_url`; approved native pages use `call_extension_admin`).

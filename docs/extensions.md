@@ -62,7 +62,7 @@ then trigger one deploy after the final update.
 Every other installation action in the portal is also available to a site
 administrator API key and MCP: install, enable/disable, uninstall,
 diagnostics, issuer pairing, provider connection and admin-page launch grants
-(`install_extension`, `set_extension_installation_status`,
+(`install_extension`, `set_extension_installation_status`, `set_extension_permissions`,
 `uninstall_extension`, `read_extension_diagnostics`, `pair_extension_issuer`,
 `connect_extension`, `launch_extension_admin_page`). Actions that show a new
 secret (rotating the server credential) stay in the portal; a provider that
@@ -259,9 +259,15 @@ filtered, which is why this is a host decision and not a manifest field.
   component. Contract components have no `props_schema` and no `page_handoff`.
 - `variants` and `default_markup`: optional `{ "path" }` below `api.base_url`.
 - `permissions[].optional: true` (contract manifests only): the app works
-  without the scope. It is never granted on install; a site administrator turns
-  it on later with the ordinary grant update (`PATCH
-  /extensions/{installationId}` with `granted_scopes`).
+  without the scope. It is never granted on install: an install request that
+  lists it succeeds without it and names it in `warnings`
+  (`optional_scopes_not_granted`). A site administrator of the owning
+  Organization approves it later on the Extensions page, or with `PATCH
+  /extensions/{installationId}` with the full `granted_scopes` list and
+  `reconnect: true` (MCP `set_extension_permissions`), which also delivers a
+  credential that carries the scope. Installation reads list every requested
+  permission with its grant (`requested_permissions`) and the state of the
+  provider's credential (`connection`).
 
 Publishing a release checks it against the earlier published releases of the
 same contract and refuses (`409 contract_broken`) one that removes a component

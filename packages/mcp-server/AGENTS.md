@@ -250,7 +250,10 @@ maps to one HTTP endpoint; the actual logic runs in the customer's portal
   the final update.
   The rest of the portal's installation actions use the same site admin key:
   `install_extension` (grant only the scopes the user approved),
-  `set_extension_installation_status` (enable/disable), `uninstall_extension`
+  `set_extension_installation_status` (enable/disable), `set_extension_permissions`
+  (approve an optional permission a newer release added, or revoke one: read
+  `requested_permissions` first, pass the full `granted_scopes` list, and check
+  `credential_provisioning` in the answer), `uninstall_extension`
   (revokes the installation and its credentials; page blocks become
   placeholders), `pair_extension_issuer`, `connect_extension`, `read_extension_diagnostics`, and
   `launch_extension_admin_page` (a single-use launch grant whose `form` fields

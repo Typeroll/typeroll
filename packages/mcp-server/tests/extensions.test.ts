@@ -81,3 +81,12 @@ it('keeps branch configuration reads, writes and publication on that branch', as
   expect(client.patch).toHaveBeenCalledWith('site-a', 'extensions/inst', { config: { heading: 'Test' } }, { version: 'redesign' });
   expect(client.post).toHaveBeenCalledExactlyOnceWith('site-a', 'deploy', { environment: 'staging', version: 'redesign' });
 });
+
+
+it('narrows permissions without a reconnect when asked to', async () => {
+  const tool = extensionTools.find(tool => tool.name === 'set_extension_permissions')!;
+  const client = { patch: vi.fn().mockResolvedValue({ installation: { granted_scopes: ['media:read'] } }), post: vi.fn() };
+  await tool.handler({ installation_id: 'install/a', granted_scopes: ['media:read'], reconnect: false }, { client, siteId: 'one' } as any);
+  expect(client.patch).toHaveBeenCalledWith('one', 'extensions/install%2Fa', { granted_scopes: ['media:read'], reconnect: false });
+  expect(client.post).not.toHaveBeenCalled();
+});

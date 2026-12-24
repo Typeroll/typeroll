@@ -119,6 +119,7 @@ or an admin share) and through MCP. Paths are relative to
 | Install                                | `install_extension`                                           | `POST /`                                        |
 | Update configuration                   | `update_extension_installation_config`                        | `PATCH /{installationId}` with `config`         |
 | Activate a pending release             | `activate_extension_release`                                  | `PATCH /{installationId}` with `version`        |
+| Approve or revoke a permission         | `set_extension_permissions`                                   | `PATCH /{installationId}` with `granted_scopes` |
 | Enable or disable                      | `set_extension_installation_status`                           | `PATCH /{installationId}` with `status`         |
 | Uninstall                              | `uninstall_extension`                                         | `DELETE /{installationId}`                      |
 | Diagnostics                            | `read_extension_diagnostics`                                  | `GET /{installationId}/diagnostics`             |
@@ -133,16 +134,73 @@ In the portal, **Open** on an installed app leads to its page with its files,
 its settings as a form, and its records. A stored key is never shown.
 `null` in `config` clears a value; a secret that is left out stays.
 
+### When an update asks for a new permission
+
+An app can add a permission in a newer release only as an optional one. The
+app keeps working, the release is taken automatically, and nothing new is
+granted. On **Settings → Extensions** the installed app then shows
+**Permissions waiting for approval**. Each entry has the scope, what the scope
+allows in Typeroll's own words, the reason the app gives, and the labels
+**Optional** or **Required** and **Sensitive** (it can change the site or
+reach private data).
+
+**Approve** saves the permission and reconnects the app in one step, so the
+app receives a credential that carries it. If the app's provider does not
+accept the connection, the message says that the permission is approved but
+the app cannot use it yet, with the kind of answer the provider gave, and
+offers **Retry**; the app's card shows **Reconnect needed** until it succeeds.
+An app without automatic connection gets the permission once its credential
+is rotated. Approving and reconnecting are for administrators of the
+Organization that owns the Site. Granted permissions are listed under
+**Permissions and management**, where an optional one has **Revoke**; the app
+loses a revoked permission at once.
+
+The status on the card is what Typeroll knows about the connection:
+
+| Status           | Meaning                                                                                                      |
+| ---------------- | ------------------------------------------------------------------------------------------------------------ |
+| Active           | Enabled, and the provider holds a working credential (or the app is connected by hand).                      |
+| Reconnect needed | A permission was approved after the app was last connected. **Reconnect** delivers a credential that has it. |
+| Not connected    | The provider holds no working credential, for example because it refused the connection during installation. |
+| Disabled         | Turned off for this Site.                                                                                    |
+| Unavailable      | No compatible published release.                                                                             |
+
+A failed connection is described in general terms, such as "The provider
+refused the connection (HTTP 403)". What the provider wrote is not shown on
+the page.
+
+Through the API, every installation read carries `requested_permissions`
+(`scope`, `description`, `reason`, `optional`, `sensitive`, `granted`,
+`requested`) and `connection` (`status` of `connected`, `reconnect_needed`,
+`failed`, `not_connected` or `manual`, with `detail`, `missing_scopes` and
+`last_failure`). `PATCH /{installationId}` with the full `granted_scopes` list
+and `reconnect: true` does what **Approve** does and reports the delivery as
+`credential_provisioning` (`connected`, `failed` with `code`, `http_status`
+and `detail`, or `not_required` for an app without `auth.provisioning_url`).
+The grant is saved even when the delivery fails; call `connect_extension`
+again once the cause is fixed.
+
 Notes:
 
 - `install_extension` grants only the `granted_scopes` you pass; each must be
-  requested by the manifest. Install, enable, disable and uninstall do not
-  deploy. Deploy afterwards to publish the change.
+  requested by the manifest. A permission marked optional is never granted on
+  install: if the request lists one, the installation succeeds without it and
+  the answer names it in `warnings` (`optional_scopes_not_granted`). Install,
+  enable, disable and uninstall do not deploy. Deploy afterwards to publish
+  the change.
+- `config` takes only keys the release's `config_schema` declares. A key that
+  neither the installed release nor a newer one declares is refused with
+  `400 extension_config_unknown_key`, naming the key, and nothing is saved. A
+  key that only a newer published release declares (the Site still runs an
+  older one, or the newer one waits for activation) is not saved either; the
+  request succeeds and `warnings` says that the installed release does not
+  have the setting yet (`settings_not_in_installed_release`).
 - When the manifest declares `auth.provisioning_url`, installing connects the
   provider: Typeroll issues the server credential and delivers it to the
   provider directly, and the answer reports `credential_provisioning`
-  (`connected` or `failed` with the reason). `connect_extension` does it again,
-  for example after a failure or a scope change; the previous credential
+  (`connected` or `failed` with the reason, a `code` and a general `detail`).
+  `connect_extension` does it again, for example after a failure or a scope
+  change; the previous credential
   works for five more minutes once the provider confirms. The caller never
   sees the credential.
 - Without a provisioning endpoint, the server credential is rotated in the

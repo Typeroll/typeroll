@@ -97,7 +97,10 @@ describe('Extension credential provisioning', () => {
     vi.stubGlobal('fetch', fetchImpl);
     const installation = await install();
     installed = installation;
-    expect(installation.credential_provisioning).toEqual({ status: 'failed', error: 'The Extension provider did not accept the connection: Unknown issuer' });
+    expect(installation.credential_provisioning).toEqual({
+      status: 'failed', error: 'The Extension provider did not accept the connection: Unknown issuer',
+      code: 'provider_refused', http_status: 403, detail: 'The provider refused the connection (HTTP 403).',
+    });
     await expect(authenticate(received[0]!.credential)).rejects.toMatchObject({ status: 401 });
     const { getStore } = await import('../../lib/datastore');
     const audit = await getStore().listDocs<{ action: string }>(paths.extensionAudit(OWNER_ORG, SITE));
