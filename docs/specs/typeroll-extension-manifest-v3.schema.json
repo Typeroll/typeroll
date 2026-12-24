@@ -92,6 +92,7 @@
               "submissions:read",
               "media:read",
               "media:write",
+              "originals:write",
               "deploy:request",
               "extension:config:read",
               "content:owner",

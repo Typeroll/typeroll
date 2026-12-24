@@ -249,7 +249,7 @@ const SWEEP_STORAGE_LABEL: Record<SweepTarget['storage'], string> = {
   managed: 'Typeroll\'s managed media bucket (media from before private storage)',
 };
 
-const sweptPrefixMessage = (target: SweepTarget) => `Everything still stored under ${target.prefix} in ${SWEEP_STORAGE_LABEL[target.storage]} is deleted, including files no media record names (older layouts, copies Typeroll does not recognize, unfinished uploads${target.storage === 'organization_private' || target.storage === 'draft' ? ', fonts, prepared variants' : ''}). This prefix belongs to this site alone.`;
+const sweptPrefixMessage = (target: SweepTarget) => `Everything still stored under ${target.prefix} in ${SWEEP_STORAGE_LABEL[target.storage]} is deleted, including files no media record names (older layouts, copies Typeroll does not recognize, unfinished uploads${target.storage === 'organization_private' || target.storage === 'draft' ? ', fonts, prepared variants' : ''}${target.storage === 'organization_private' ? ', originals kept by apps' : ''}). This prefix belongs to this site alone.`;
 const MEDIA_CACHE_PURGED = 'The cache of the site\'s media hosts is purged by the site\'s media prefix once its public media prefix is empty, so removed files stop being served.';
 
 /** The inventory lines for the site's media prefixes: what deletion empties, or why it does not. */
@@ -362,6 +362,19 @@ function externalResources(orgId: string, site: Site & { id: string }, counts: S
   }
   const fontLines = fontResources(fonts);
   const prefixes = sweepResources(sweep);
+  // Originals apps keep for the site (lib/app-originals) lie beneath its private prefix in the organization's own
+  // bucket: gone with that prefix, or left there when it is not emptied. Either way the owner is told before confirming.
+  const originals = counts.collections.app_originals ?? 0;
+  if (originals > 0) {
+    const emptied = sweep.planned && sweep.plan.targets.some(target => target.storage === 'organization_private');
+    const many = `${originals} original${originals === 1 ? '' : 's'} that apps keep for this site`;
+    (emptied ? also_removed : untouched).push({
+      kind: 'app_originals',
+      message: emptied
+        ? `${many} in your organization's private media bucket ${originals === 1 ? 'is' : 'are'} deleted with the site's private prefix. Download the ones to keep first (GET /api/v1/sites/{siteId}/app-originals).`
+        : `${many} stay in your organization's private media bucket beneath the site's private prefix (app-originals/), because that prefix is not emptied. Their records are deleted with the site, so delete the files first (DELETE /api/v1/sites/{siteId}/app-originals/{id}) or remove them in your Cloudflare account.`,
+    });
+  }
   return { untouched: [...untouched, ...fontLines.untouched, ...prefixes.untouched], also_removed: [...also_removed, ...fontLines.also_removed, ...prefixes.also_removed] };
 }
 

@@ -1,0 +1,209 @@
+---
+title: Large originals in the Organization's storage
+description: Let an app keep large working files, such as a video of several gigabytes, in the Organization's own storage instead of its own, and read and delete them later.
+---
+
+From Core 0.3.168 an app can keep **originals** for a site: large working files
+a person wants to keep after the app has finished with them, such as the video a
+clip was cut from or a camera original. They are stored in the Organization's own
+R2 storage, not in the app's and not in Typeroll's.
+
+An original is not a media item. It is not listed in the media library, it is
+never published with the site and it has no public address. Use the
+[media library](../../tools/media/#direct-file-uploads-through-the-api) for
+files a page shows: those are at most 25 MB and of the types a site can
+publish.
+
+|              | Media item                       | Original                                                                            |
+| ------------ | -------------------------------- | ----------------------------------------------------------------------------------- |
+| Largest file | 25 MB                            | 5 GiB                                                                               |
+| Types        | what a site can publish          | video, audio, pictures (not SVG), PDF                                               |
+| Published    | with the site                    | never                                                                               |
+| Stored in    | the site's media storage         | only the Organization's own R2 storage                                              |
+| Reached by   | everyone who can use the library | the installation that stored it, and site administrators of the owning Organization |
+
+## Declare it
+
+```json
+{
+  "permissions": [
+    {
+      "scope": "originals:write",
+      "reason": "Keep the originals people choose to save."
+    }
+  ]
+}
+```
+
+`originals:write` covers every route below: storing, listing, reading and
+deleting. An installation reaches only the originals it stored itself; another
+installation's original answers `404 original_not_found`. Calls are made with the
+[installation credential](../backend/#receive-the-installation-credential),
+like every other Core route.
+
+## Store an original
+
+The file never passes through Typeroll. Core opens a multipart upload in the
+Organization's bucket and signs one address per part; your backend sends each
+part straight to storage.
+
+1. Start the original:
+
+   ```http
+   POST /api/v1/sites/{siteId}/app-originals
+   ```
+
+   ```json
+   {
+     "filename": "interview.mov",
+     "content_type": "video/quicktime",
+     "size": 3221225472,
+     "reference": "upload-7f3a",
+     "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+   }
+   ```
+
+   `size` is the file's exact byte length. `reference` (optional, 1 to 200
+   characters of letters, digits, `.`, `_`, `:` and `-`) is your own name for the
+   file: starting again with the same reference, name, type and size answers
+   `200` with the original that already exists (`existing: true`) and stores
+   nothing twice. `sha256` (optional) is recorded and returned as
+   `declared_sha256`; Core does not compute it.
+
+   ```json
+   {
+     "original": {
+       "id": "0d0f6a56-5f0e-4a51-9d57-3f5f0a3a1c11",
+       "installation_id": "inst_…",
+       "filename": "interview.mov",
+       "content_type": "video/quicktime",
+       "size_bytes": 3221225472,
+       "state": "uploading",
+       "reference": "upload-7f3a",
+       "upload": {
+         "part_size": 67108864,
+         "part_count": 48,
+         "expires_at": "2026-12-25T10:00:00.000Z"
+       }
+     },
+     "existing": false,
+     "parts_url": "/api/v1/sites/{siteId}/app-originals/{id}/parts",
+     "complete_url": "/api/v1/sites/{siteId}/app-originals/{id}/complete"
+   }
+   ```
+
+   Every part is `part_size` bytes long except the last, which holds the rest.
+
+2. Ask for the addresses of the parts you are about to send, at most 100 per
+   request:
+
+   ```http
+   POST /api/v1/sites/{siteId}/app-originals/{id}/parts
+   ```
+
+   ```json
+   { "part_numbers": [1, 2, 3] }
+   ```
+
+   ```json
+   {
+     "method": "PUT",
+     "expires_in": 900,
+     "parts": [
+       { "part_number": 1, "size": 67108864, "upload_url": "https://…" }
+     ]
+   }
+   ```
+
+3. `PUT` each part to its `upload_url` with exactly `size` bytes and no other
+   headers than `Content-Length`. The part's number and length are bound to the
+   signature, so storage refuses anything else. Keep the `ETag` header of each
+   answer. A part can be sent again, and parts can be sent in any order and in
+   parallel. An address is valid for `expires_in` seconds; ask again for parts
+   you have not sent by then.
+
+4. Complete the original with every part:
+
+   ```http
+   POST /api/v1/sites/{siteId}/app-originals/{id}/complete
+   ```
+
+   ```json
+   {
+     "parts": [
+       { "part_number": 1, "etag": "\"5d41402abc4b2a76b9719d911017c592\"" }
+     ]
+   }
+   ```
+
+   Core joins the parts and compares the stored size with the declared one. The
+   answer is the original with `state: "ready"` and storage's `etag`. Completing
+   a complete original answers with it again, so the call is safe to repeat.
+
+Send the parts from your backend. A browser cannot: the Organization's bucket
+answers no cross-origin requests.
+
+An upload must be completed within 24 hours of its start. After that it takes no
+more parts (`410 original_upload_expired`), and Core aborts it and removes its
+record the next time the site's originals are listed or one is started.
+
+## Read, list and delete
+
+```http
+GET    /api/v1/sites/{siteId}/app-originals
+GET    /api/v1/sites/{siteId}/app-originals/{id}
+GET    /api/v1/sites/{siteId}/app-originals/{id}/content
+DELETE /api/v1/sites/{siteId}/app-originals/{id}
+```
+
+- The list holds the installation's originals, newest first, and `usage`
+  (`files`, `bytes`, `limit_files`, `limit_bytes`). `?reference=` finds the one
+  you named.
+- `content` answers `{ "read_url", "expires_in", "original" }`: a signed
+  address that reads the file from storage for `expires_in` seconds (300 by
+  default, `?expires_in=` up to 3600). Storage answers `Range` requests on it
+  and sends the file as a download. Ask for a new address each time you read;
+  do not store one.
+- `DELETE` removes the file from the Organization's storage, or aborts an
+  unfinished upload, and then the record.
+
+## Limits and refusals
+
+One original is at most 5 GiB. An installation holds at most 500 originals and
+500 GiB on a site, and all apps of a site together 1,000 originals and 1 TiB;
+unfinished uploads count with their declared size. A request body is at most
+64 KiB.
+
+| Status | `code`                                               | Meaning                                                                                                                                                                                                           |
+| ------ | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 409    | `organization_storage_required`                      | The Organization has no storage of its own connected. Keep the file where you have it and tell the person to connect Cloudflare media storage in **Publishing**. Nothing is stored in Typeroll's storage instead. |
+| 413    | `original_too_large`                                 | Larger than 5 GiB.                                                                                                                                                                                                |
+| 415    | `original_type_unsupported`                          | Not video, audio, a picture or PDF.                                                                                                                                                                               |
+| 409    | `original_quota_reached`                             | The installation or the site holds as much as it may; `details.scope` says which.                                                                                                                                 |
+| 409    | `original_reference_conflict`                        | The reference already names another file of this installation.                                                                                                                                                    |
+| 400    | `original_parts_invalid`                             | Part numbers outside the upload, or `parts` does not name every part once.                                                                                                                                        |
+| 422    | `original_parts_rejected`                            | Storage could not join the parts: one is missing or has another ETag. Send it again and complete once more.                                                                                                       |
+| 422    | `original_integrity_failed`                          | The stored file did not have the declared size. It was removed; start again.                                                                                                                                      |
+| 410    | `original_upload_expired`                            | The upload was not completed in time. Delete it and start again.                                                                                                                                                  |
+| 409    | `original_not_ready`                                 | `content` was asked for an original that is not complete.                                                                                                                                                         |
+| 409    | `site_transfer_pending`, `site_transfer_in_progress` | The site is moving to another Organization. Store the original afterwards.                                                                                                                                        |
+| 409    | `media_storage_unavailable`                          | The bucket the original is in is no longer the one connected. Reconnect it in **Publishing**.                                                                                                                     |
+
+## What happens to originals
+
+- **The app is disabled or uninstalled.** Its originals stay in the
+  Organization's storage. A site administrator of the owning Organization lists,
+  reads and deletes them with an API key on the same routes
+  (`?installation_id=` narrows the list); an API key or a person stores none.
+- **The site moves to another Organization.** A transfer takes no originals: it
+  is refused with the blocker `app_originals_present` while the site holds any,
+  and none can be stored while a transfer is open. The owner downloads what they
+  want to keep and deletes the originals first.
+- **The site is deleted.** The deletion inventory lists the originals
+  (`app_originals`); they are deleted with the site's private storage prefix.
+- **Content export and packages.** An export holds the site's content, not its
+  originals. Read them through `content`.
+- **Publications.** No publication reads or copies an original.
+
+Writes are recorded in the site's API audit log with the installation as the
+actor. Signed addresses are never logged.

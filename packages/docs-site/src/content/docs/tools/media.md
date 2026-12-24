@@ -304,6 +304,11 @@ what works, for example `MOV videos are not supported. Export the video as MP4
 413 `media_too_large` with its size in MB. The portal says the same before
 sending the file.
 
+An app that needs to keep a larger file, or one of a type a site cannot
+publish, stores it as an
+[original](../../extensions/originals/) in the Organization's own storage
+instead. Originals are not media items and are never published.
+
 A block can offer the same video in several sizes and formats: `core/video`
 takes `sources` and sections, containers and calls to action take
 `background_video_sources`, each a list of `{ src, width, type }`. See

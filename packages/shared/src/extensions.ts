@@ -77,6 +77,7 @@ export type ExtensionScope =
   | 'forms:intake:read'
   | 'media:read'
   | 'media:write'
+  | 'originals:write'
   | 'deploy:request'
   | 'extension:config:read'
   | 'extensions:invoke'
@@ -117,6 +118,7 @@ export const EXTENSION_SCOPE_REGISTRY: Readonly<Record<ExtensionScope, Extension
   'submissions:read': { scope: 'submissions:read', minimum_permission: 'admin', sensitive: true, description: 'Read submitted form data.' },
   'media:read': { scope: 'media:read', minimum_permission: 'read', sensitive: false, description: 'Read media metadata.' },
   'media:write': { scope: 'media:write', minimum_permission: 'write', sensitive: true, description: 'Upload and change media.' },
+  'originals:write': { scope: 'originals:write', minimum_permission: 'write', sensitive: true, description: 'Store large original files (video, audio, pictures, PDF; up to 5 GiB each) in the Organization\'s own storage, and read and delete the ones this app stored. They are never published.' },
   'deploy:request': { scope: 'deploy:request', minimum_permission: 'admin', sensitive: true, description: 'Request a site deployment.' },
   'extension:config:read': { scope: 'extension:config:read', minimum_permission: 'admin', sensitive: true, description: 'Read this installation configuration.' },
   'extensions:invoke': { scope: 'extensions:invoke', minimum_permission: 'admin', sensitive: true, description: 'Discover and invoke explicitly declared operations of enabled apps on this same Site. Each receiver controls its configured caller and purpose.' },

@@ -127,6 +127,10 @@ describe('REST scope map', () => {
       ['/snippets', 'GET', 'snippets:read'], ['/snippets', 'POST', 'snippets:write'], ['/snippets/lunch', 'PUT', 'snippets:write'],
       ['/snippets/lunch/', 'DELETE', 'snippets:write'], ['/snippets/lunch', 'GET', 'snippets:read'],
       ['/fonts', 'GET', 'content:read'], ['/fonts/catalog', 'GET', 'content:read'],
+      ['/app-originals', 'GET', 'originals:write'], ['/app-originals', 'POST', 'originals:write'], ['/app-originals/', 'GET', 'originals:write'],
+      ['/app-originals/o1', 'GET', 'originals:write'], ['/app-originals/o1', 'DELETE', 'originals:write'],
+      ['/app-originals/o1/parts', 'POST', 'originals:write'], ['/app-originals/o1/complete', 'POST', 'originals:write'],
+      ['/app-originals/o1/content', 'GET', 'originals:write'],
     ];
     for (const [path, method, scope] of cases) {
       expect(extensionScopeForApiRequest(`/api/v1/sites/site${path}`, method), `${method} ${path}`).toBe(scope);

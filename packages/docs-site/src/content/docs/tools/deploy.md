@@ -634,13 +634,25 @@ A link ends before its expiry when it is revoked (`revoke_preview_link`), when
 a share of the site is revoked or lowered, and when an API key is revoked: a
 site key ends the links of its site, an Organization key those of every site it
 reaches. Apart from `revoke_preview_link`, each of these ends every preview link
-of the affected sites; create a new one if you still need it. Removing a member
-or giving them a lower role does not end the links they created: like API keys
-and invitations, they belong to the Organization.
+of the affected sites; create a new one if you still need it. So does removing
+a member or a site member: it ends the links of the sites they could reach.
+Giving a member a lower role does not end links.
+
+Where an external access provider decides access, people are removed at the
+provider, and Typeroll is not told. A link a person created there (in the
+portal, or through their own MCP connection or personal API token) therefore
+works only while that person can still open the site: once the provider no
+longer gives them access to it, the link stops working within 30 seconds, the
+time an access answer is reused. Other people's links are not affected. While
+the provider cannot answer, such a link is refused, as a signed-in session is,
+and works again afterwards. Links created with an Organization or site API key
+or by an app belong to no person and end as described above.
+
 Image addresses a preview already handed out stay valid for at most 60
 seconds, so images can take up to a minute longer to stop loading. Links
 created by an earlier Core release keep working until they expire, at most 24
-hours.
+hours; those created before Core 0.3.168 name no person, so the check above
+does not apply to them.
 
 From Core 0.3.39, navigation between preview pages uses ordinary browser
 history. Back and Forward restore the previous scroll position without a
