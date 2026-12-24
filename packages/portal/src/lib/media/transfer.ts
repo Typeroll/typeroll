@@ -1,13 +1,25 @@
 import { ignoreError } from '../runtime/error-log';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ReadWriteStore } from '../datastore';
+import { RequestOwned } from '../runtime/request-owned';
 
-/** Limits cover the complete transfer, including buffered source and verification bytes. */
+/** The slots one request holds and the transfers of that request waiting for one. */
+interface PoolSlots { active: number; bytes: number; hosts: Map<string, number>; waiting: Array<() => void> }
+
+/**
+ * Limits cover the complete transfer, including buffered source and verification bytes.
+ *
+ * The slots are counted per request (lib/runtime/request-owned.ts), not per process. On Workers a request that ends
+ * while it holds a slot never runs the `finally` that returns it, and one counter for every request would then stay
+ * full: transfers of later requests would wait for a slot nobody can return. Each request (or invocation) therefore
+ * has its own count and its own waiters, which go with it; within a request the bounds hold as before. An invocation
+ * the runtime cannot tell from another shares nothing, so each of its transfers runs at once.
+ *
+ * How many may run (`limit`) is a number every request reads: storage that asks one request to slow down is the same
+ * storage for the next.
+ */
 export class TransferPool {
-  private active = 0;
-  private bytes = 0;
-  private hosts = new Map<string, number>();
-  private waiting: Array<() => void> = [];
+  private slots = new RequestOwned<'slots', PoolSlots>();
   private capacity: number;
   private healthy = 0;
   constructor(private maximum = 4, private byteLimit = 200 * 1024 * 1024, private perHost = 2) { this.capacity = maximum; }
@@ -15,14 +27,20 @@ export class TransferPool {
   /** One at a time until 16 copies in a row succeed; capacity then grows back by one per 16. */
   throttle() { this.capacity = 1; this.healthy = 0; }
   get limit() { return this.capacity; }
+  private own(): PoolSlots {
+    let own = this.slots.get('slots');
+    if (!own) { own = { active: 0, bytes: 0, hosts: new Map(), waiting: [] }; this.slots.set('slots', own); }
+    return own;
+  }
   async run<T>(host: string, bytes: number, operation: () => Promise<T>): Promise<T> {
     if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > this.byteLimit) throw Error('media_transfer_budget_exceeded');
+    const own = this.own();
     await new Promise<void>(resolve => {
       const acquire = () => {
-        if (this.active >= this.capacity || this.bytes + bytes > this.byteLimit || (this.hosts.get(host) ?? 0) >= this.perHost) return false;
-        this.active++; this.bytes += bytes; this.hosts.set(host, (this.hosts.get(host) ?? 0) + 1); resolve(); return true;
+        if (own.active >= this.capacity || own.bytes + bytes > this.byteLimit || (own.hosts.get(host) ?? 0) >= this.perHost) return false;
+        own.active++; own.bytes += bytes; own.hosts.set(host, (own.hosts.get(host) ?? 0) + 1); resolve(); return true;
       };
-      const wake = () => { if (!acquire()) this.waiting.push(wake); };
+      const wake = () => { if (!acquire()) own.waiting.push(wake); };
       wake();
     });
     try {
@@ -30,8 +48,8 @@ export class TransferPool {
       if (++this.healthy >= 16) { this.capacity = Math.min(this.maximum, this.capacity + 1); this.healthy = 0; }
       return result;
     } finally {
-      this.active--; this.bytes -= bytes; this.hosts.set(host, (this.hosts.get(host) ?? 1) - 1);
-      for (const wake of this.waiting.splice(0)) wake();
+      own.active--; own.bytes -= bytes; own.hosts.set(host, (own.hosts.get(host) ?? 1) - 1);
+      for (const wake of own.waiting.splice(0)) wake();
     }
   }
 }

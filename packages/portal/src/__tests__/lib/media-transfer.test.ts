@@ -2,6 +2,17 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { getStore } from '../../lib/datastore';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { TransferPool, durableTransfer, transferPath, retryDelay, fetchMedia } from '../../lib/media/transfer';
+import { withErrorLog } from '../../lib/runtime/error-log';
+import { asInvocation } from '../../lib/runtime/request-owned';
+
+/** Run `work` as one request, as the middleware does. */
+function inRequest<T>(work: () => T | Promise<T>): Promise<T> {
+  let result!: T;
+  return withErrorLog({ request: new Request('https://portal.example.test/app') }, async () => {
+    result = await work();
+    return new Response(null);
+  }, () => undefined).then(() => result);
+}
 beforeEach(async () => { makeTmpFixtures(); await resetDatastore(); });
 it('bounds a thousand mixed transfers by host, bytes and active work', async () => {
   const pool = new TransferPool(4, 100, 2); let active = 0, bytes = 0, maximum = 0;
@@ -37,4 +48,44 @@ it('honors Retry-After and retries throttling, but leaves permanent failures to 
   const forbidden = vi.fn(async () => new Response(null, { status: 403 }));
   expect((await fetchMedia('https://example.com/image', {}, forbidden)).status).toBe(403);
   expect(forbidden).toHaveBeenCalledTimes(1);
+});
+
+// On Workers a request that ends while it holds a slot never returns it: its `finally` does not run.
+it('does not make a request wait for the slots of a request that ended while holding them', async () => {
+  const pool = new TransferPool(2, 100, 2);
+  const never = () => new Promise<void>(() => undefined);
+  // Two transfers take every slot and never finish; a third of the same request waits behind them.
+  await inRequest(() => { void pool.run('host', 10, never); void pool.run('host', 10, never); void pool.run('host', 10, never); });
+  let ran = 0;
+  await inRequest(() => Promise.all([pool.run('host', 10, async () => { ran++; }), pool.run('host', 10, async () => { ran++; })]));
+  await asInvocation(() => pool.run('host', 10, async () => { ran++; }));
+  await pool.run('host', 10, async () => { ran++; });
+  expect(ran).toBe(4);
+});
+it('keeps the bounds within one request while another request runs its own transfers', async () => {
+  const pool = new TransferPool(2, 100, 2);
+  const one = async () => {
+    let active = 0, maximum = 0;
+    await Promise.all(Array.from({ length: 20 }, () => pool.run('host', 10, async () => {
+      active++; maximum = Math.max(maximum, active);
+      await new Promise(resolve => setImmediate(resolve));
+      active--;
+    })));
+    return maximum;
+  };
+  expect(await Promise.all([inRequest(one), inRequest(one), asInvocation(one)])).toEqual([2, 2, 2]);
+});
+it('gives an invocation that cannot be told from another no slots to hold', async () => {
+  vi.stubGlobal('navigator', { userAgent: 'Cloudflare-Workers' });
+  try {
+    const pool = new TransferPool(1, 100, 1);
+    void pool.run('host', 10, () => new Promise<void>(() => undefined));
+    let ran = false;
+    await pool.run('host', 10, async () => { ran = true; });
+    expect(ran).toBe(true);
+    // Named, it is bounded like a request.
+    let active = 0, maximum = 0;
+    await asInvocation(() => Promise.all(Array.from({ length: 5 }, () => pool.run('host', 10, async () => { active++; maximum = Math.max(maximum, active); await new Promise(resolve => setImmediate(resolve)); active--; }))));
+    expect(maximum).toBe(1);
+  } finally { vi.unstubAllGlobals(); }
 });
