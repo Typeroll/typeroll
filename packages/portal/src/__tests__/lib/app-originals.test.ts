@@ -504,6 +504,21 @@ describe('a site that is moving, archived or deleted', () => {
     expect((await inventory()).blockers.map(blocker => blocker.code)).not.toContain('app_originals_present');
   });
 
+  it('does not let an upload that was never completed hold up a transfer', async () => {
+    const { buildTransferInventory } = await import('../../lib/site-transfer/inventory');
+    const { appOriginalsPath } = await import('../../lib/app-originals/service');
+    await getStore().setDoc(paths.org('target'), { name: 'Target' });
+    const app = await installed('se.vendor.video');
+    const started = await start(app.headers, { filename: 'a.mp4', content_type: 'video/mp4', size: 10 });
+    const path = `${appOriginalsPath(ORG, SITE)}/${started.json.original.id}`;
+    const record = (await getStore().getDoc<{ upload: Record<string, unknown> }>(path))!;
+    await getStore().setDoc(path, { ...record, upload: { ...record.upload, expires_at: new Date(Date.now() - 1000).toISOString() } });
+    const site = (await getStore().getDoc<Record<string, unknown>>(paths.site(ORG, SITE)))!;
+    const { inventory } = await buildTransferInventory({ orgId: ORG, site: site as never, target: { id: 'target', name: 'Target' }, targetOrgId: 'target', submissions: 'follow' });
+    expect(inventory.blockers.map(blocker => blocker.code)).not.toContain('app_originals_present');
+    expect(await getStore().getDoc(path)).toBeNull();
+  });
+
   it('tells the owner of a deleted site what happens to its originals', async () => {
     const { siteDeletionInventory } = await import('../../lib/site-deletion');
     const app = await installed('se.vendor.video');

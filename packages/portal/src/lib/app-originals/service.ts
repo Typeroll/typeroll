@@ -422,8 +422,11 @@ export async function deleteAppOriginal(caller: OriginalsCaller, id: string): Pr
   return appOriginalView(original);
 }
 
-/** What a site holds, for the decisions that depend on it (a transfer to another Organization). */
+/**
+ * What a site holds, for the decisions that depend on it (a transfer to another Organization). Uploads that were
+ * not completed in time are removed first, as on every other look, so an abandoned upload holds nothing up.
+ */
 export async function appOriginalsHeld(orgId: string, siteId: string): Promise<{ files: number; unfinished: number; bytes: number }> {
-  const originals = await getStore().listDocs<AppOriginal>(appOriginalsPath(orgId, siteId));
+  const originals = await withoutExpiredUploads(orgId, siteId, await getStore().listDocs<AppOriginal>(appOriginalsPath(orgId, siteId)));
   return { files: originals.length, unfinished: originals.filter(original => original.state === 'uploading').length, bytes: originals.reduce((sum, original) => sum + (original.size_bytes || 0), 0) };
 }
