@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { paths } from '@typeroll/shared';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
-import { checkPublicationHosts, assertHostChecks, type ZoneSource } from '../../lib/publishing/host-checks';
+import { checkPublicationHosts, assertHostChecks, liveWebsiteRecordCheck, type ZoneSource } from '../../lib/publishing/host-checks';
+import type { DomainConfiguration } from '../../lib/publishing/domain-config';
 import { parsePublicationHosts } from '../../lib/publishing/domain-config';
 
 const mocks = vi.hoisted(() => ({ cloudflare: vi.fn() }));
@@ -129,4 +130,87 @@ it('does not describe a main domain candidate as the destination of a test Versi
   const config = {revision:'r',active:{website_host:'old.example.com',media_host:null,media_path_prefix:''},desired:{website_host:'new.example.com',media_host:null,media_path_prefix:''},dns_mode:'external' as const,state:'declared' as const,media_aliases:[]};
   expect((await siteDomainsWithChecks('org','site',config,'design-test')).next_publication).toBeNull();
   expect((await siteDomainsWithChecks('org','site',config,'main')).next_publication).toMatchObject({revision:'r',updates_current_host:true});
+});
+
+describe('the website record of a live site', () => {
+  // The website host may be an apex, a www name or any other subdomain, also one several levels below the zone.
+  const HOSTS = ['example.com', 'www.example.com', 'blog.example.com', 'docs.eu.example.com'];
+  const live = (host: string, change: Partial<DomainConfiguration> = {}): DomainConfiguration => {
+    const hosts = { website_host: host, media_host: null, media_path_prefix: '' };
+    return { revision: 'r', desired: hosts, active: hosts, media_aliases: [], dns_mode: 'automatic', active_dns_mode: 'automatic', state: 'live', ...change };
+  };
+  /** One active zone example.com whose DNS answers `records` for any name. */
+  function zoneWith(records: any[] | Error) {
+    const provider = vi.fn(async (route: string, options?: { method?: string }) => {
+      if (options?.method) throw new Error(`no provider writes: ${options.method} ${route}`);
+      if (route.startsWith('/zones?')) return route.includes('name=example.com&') ? [{ id: 'zone', name: 'example.com', status: 'active', account: { id: HOSTING }, name_servers: [] }] : [];
+      if (records instanceof Error) throw records;
+      return records;
+    });
+    return { provider, sources: [{ account: 'hosting', accountId: HOSTING, provider } satisfies ZoneSource] };
+  }
+  const cname = (host: string, proxied: boolean, content = 'project.pages.dev') => [{ id: 'own', type: 'CNAME', name: host, content, proxied }];
+
+  it.each(HOSTS)('notes, without warning or blocking, that %s has a DNS-only record under automatic DNS', async host => {
+    const { provider, sources } = zoneWith(cname(host, false));
+    const item = await liveWebsiteRecordCheck(live(host), sources);
+    expect(item).toMatchObject({ code: 'website_record_not_proxied', severity: 'info', host, zone: { name: 'example.com' },
+      records: [{ type: 'CNAME', content: 'project.pages.dev', proxied: false }] });
+    expect(item!.message).toContain(`${host} is live and its website record in example.com is DNS only`);
+    expect(item!.message).toContain('Publishing is not affected');
+    // DNS only is a working choice: nothing is asked for, and nothing is claimed about certificates.
+    expect(item!.remedy).toMatch(/^No action is required\./);
+    expect(item!.remedy).toContain(host);
+    expect(`${item!.message} ${item!.remedy}`).not.toMatch(/certificate|Universal SSL|creates it proxied/i);
+    if (!host.startsWith('www.')) expect(`${item!.message} ${item!.remedy}`).not.toContain('www.');
+    expect(provider.mock.calls.every(([, options]) => !options?.method)).toBe(true);
+  });
+
+  it('keeps the note out of blockers and warnings, and looks the zone up once', async () => {
+    const { provider, sources } = zoneWith(cname('blog.example.com', false));
+    const config = live('blog.example.com');
+    const checked = await checkPublicationHosts(config.desired, config.dns_mode, sources);
+    const zoneReads = () => provider.mock.calls.filter(([route]) => route.startsWith('/zones?')).length;
+    const before = zoneReads();
+    const item = await liveWebsiteRecordCheck(config, sources, checked);
+    expect(item).toMatchObject({ severity: 'info' });
+    expect(zoneReads()).toBe(before);
+    expect([...checked.blockers, ...checked.warnings].map(entry => entry.code)).not.toContain('website_record_not_proxied');
+    expect(() => assertHostChecks({ ...checked, notes: [item!] })).not.toThrow();
+  });
+
+  it('uses one rule for what DNS only means: any DNS-only address record that answers the host, a wildcard included', async () => {
+    const check = (records: any[]) => liveWebsiteRecordCheck(live('blog.example.com'), zoneWith(records).sources);
+    // The same finding as the publication's compression report, whatever the record leads to.
+    expect(await check(cname('blog.example.com', false, 'old-host.example.net'))).toMatchObject({ severity: 'info' });
+    expect(await check([{ id: 'a', type: 'A', name: 'blog.example.com', content: '192.0.2.1', proxied: false }])).toMatchObject({ severity: 'info', records: [{ type: 'A', proxied: false }] });
+    const wildcard = await check(cname('*.example.com', false));
+    expect(wildcard).toMatchObject({ severity: 'info', records: [{ type: 'CNAME', proxied: false }] });
+    expect(wildcard!.message).toContain('the wildcard record *.example.com');
+    expect(await check(cname('*.example.com', true))).toBeNull();
+    // A name with a record of its own is not answered by a wildcard.
+    expect(await check([{ id: 't', type: 'TXT', name: 'blog.example.com', content: 'v=spf1 -all' }, ...cname('*.example.com', false)])).toBeNull();
+  });
+
+  it.each(HOSTS)('says nothing for %s when the record is proxied', async host => {
+    expect(await liveWebsiteRecordCheck(live(host), zoneWith(cname(host, true)).sources)).toBeNull();
+  });
+
+  it.each(HOSTS)('says nothing for %s when DNS is managed outside Typeroll: DNS only is the customer\'s choice there', async host => {
+    const { provider, sources } = zoneWith(cname(host, false));
+    expect(await liveWebsiteRecordCheck(live(host, { dns_mode: 'external', active_dns_mode: 'external' }), sources)).toBeNull();
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  it('says nothing before the site is live, for a pages.dev address, or when the record cannot be judged', async () => {
+    const dnsOnly = zoneWith(cname('blog.example.com', false));
+    for (const state of ['declared', 'preparing', 'ready_to_switch', 'distributing', 'failed', 'outdated'] as const) {
+      expect(await liveWebsiteRecordCheck(live('blog.example.com', { state }), dnsOnly.sources)).toBeNull();
+    }
+    expect(dnsOnly.provider).not.toHaveBeenCalled();
+    expect(await liveWebsiteRecordCheck(live('project.pages.dev'), dnsOnly.sources)).toBeNull();
+    expect(await liveWebsiteRecordCheck(live('blog.example.com'), zoneWith([]).sources)).toBeNull();
+    expect(await liveWebsiteRecordCheck(live('blog.example.com'), zoneWith(new Error('Cloudflare is down')).sources)).toBeNull();
+    expect(await liveWebsiteRecordCheck(live('blog.example.com'), [])).toBeNull();
+  });
 });

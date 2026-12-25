@@ -67,6 +67,7 @@ import { publicationRuntime } from './runtime-projection';
 import { prepareExtensionMarkup } from '../extensions/contract-markup';
 import { DerivationError, runBuildDerivations } from './build-derivation';
 import { indexableSettings } from './launch-robots';
+import { logStalePreparationCleared, supersededPreparationFields, SUPERSEDED_ON_LIVE_SITE } from './stale-preparation';
 import { derivationApps, derivationReceipt } from './preview-derivation';
 import { derivationProvidersFor, publicationConfigDigest, publicationContentDigest } from './derivation-providers';
 import { checkPublicMediaDelivery, preparePublicMediaDelivery, type MediaDeliveryResult, type PublicMediaManifest } from './media-domain';
@@ -435,14 +436,18 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       const matchesDesired = samePublicationHosts(currentDomains.desired, active) && sameRedirectHosts(currentDomains.desired, active);
       const outdated = !preparingDomain && currentDomains.candidate && currentDomains.candidate.source_publication_id !== publication.publication_id;
       const becameLive = preparingDomain || matchesDesired;
+      // A publication that goes live at the current address replaces an older domain change's candidate: nothing can
+      // approve, refresh or restore that one any more, so it is cleared here instead of staying on the live Site.
+      const superseded = becameLive && !preparingDomain ? await supersededPreparationFields(args.orgId, args.siteId, currentDomains, publication.publication_id) : null;
       const savedDomains = await store.compareAndUpdateDoc<DomainConfiguration>(siteDomainConfigPath(args.orgId, args.siteId), current => current.revision === currentDomains.revision,
-        { active, previous_hosts: previousHosts, ...(implicitRedirects ? { implicit_redirects: implicitRedirects } : {}), active_dns_mode: domains.dns_mode, published: { hosts: active, dns_mode: domains.dns_mode, publication_id: publication.publication_id, job_id: args.jobId },
+        { ...superseded, active, previous_hosts: previousHosts, ...(implicitRedirects ? { implicit_redirects: implicitRedirects } : {}), active_dns_mode: domains.dns_mode, published: { hosts: active, dns_mode: domains.dns_mode, publication_id: publication.publication_id, job_id: args.jobId },
           ...(becameLive ? {state: 'live'} : outdated ? {state:'outdated', cutover_approved_revision:null} : {}),
           media_aliases: [...currentDomains.media_aliases, ...(currentDomains.active && !currentDomains.media_aliases.some(alias => samePublicationHosts(alias, currentDomains.active!)) ? [currentDomains.active] : [])],
           // A retired address that is the website host again is a previous address again once it moves on.
           ...(currentDomains.retired_previous_hosts?.length ? { retired_previous_hosts: currentDomains.retired_previous_hosts.filter(item => ![publication.website_host, currentDomains.active?.website_host].includes(item.host)) } : {}) });
-      if (outdated && currentDomains.candidate?.job_id) await store.compareAndUpdateDoc<any>(paths.deploy(args.orgId, args.siteId, currentDomains.candidate.job_id),
-        value => value.status === 'running', {status:'failed',phase:'superseded',finished_at:finished,error:'Newer content was published at the current address. Prepare for domain switch again before changing traffic.'});
+      if ((outdated || superseded) && currentDomains.candidate?.job_id) await store.compareAndUpdateDoc<any>(paths.deploy(args.orgId, args.siteId, currentDomains.candidate.job_id),
+        value => value.status === 'running', {status:'failed',phase:'superseded',finished_at:finished,error: superseded ? SUPERSEDED_ON_LIVE_SITE : 'Newer content was published at the current address. Prepare for domain switch again before changing traffic.'});
+      if (savedDomains && superseded) logStalePreparationCleared(args.orgId, args.siteId, currentDomains.candidate?.id ?? null, 'publication', publication.publication_id);
       await store.updateDoc(paths.site(args.orgId, args.siteId), { domain: publication.website_host, domain_status: 'live', domain_verified_at: finished });
       // Verified once is not served for good: another provider can still take the host back
       // (CH-06). Follow-up checks are durable, read-only and never change DNS.

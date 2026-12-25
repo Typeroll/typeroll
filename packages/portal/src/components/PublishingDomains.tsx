@@ -27,7 +27,7 @@ type DomainData = {
   media_preparation?: Preparation | null;
   redirect_preparations?: RedirectPreparation[] | null;
   next_publication?: { message: string } | null;
-  host_checks?: { blockers: HostCheckItem[]; warnings: HostCheckItem[] } | null;
+  host_checks?: { blockers: HostCheckItem[]; warnings: HostCheckItem[]; notes?: HostCheckItem[] } | null;
 };
 
 /**
@@ -138,6 +138,7 @@ export default function PublishingDomains({ siteId, currentAddress, canPublish =
   const redirectPreparations = data?.redirect_preparations ?? [];
   const hostBlockers = data?.host_checks?.blockers ?? [];
   const hostWarnings = data?.host_checks?.warnings ?? [];
+  const hostNotes = data?.host_checks?.notes ?? [];
   const alertStyle = { borderLeft: '4px solid var(--color-danger)', background: 'color-mix(in srgb, var(--color-danger) 6%, var(--color-surface))', padding: '1rem', borderRadius: 6 };
   const content = <>
     <p>{siteId ? data?.desired?.website_host || !currentAddress
@@ -152,6 +153,7 @@ export default function PublishingDomains({ siteId, currentAddress, canPublish =
       <ul>{hostBlockers.map(item => <li key={item.code + item.host}>{forPeople(item.message)}</li>)}</ul>
     </div>}
     {siteId && hostWarnings.length > 0 && <div className="muted"><strong>Check before preparing</strong><ul>{hostWarnings.map(item => <li key={item.code + item.host}>{forPeople(item.message)}{item.remedy ? ` ${forPeople(item.remedy)}` : ''}</li>)}</ul></div>}
+    {siteId && hostNotes.length > 0 && <div className="muted" role="note"><strong>About the live site</strong><ul>{hostNotes.map(item => <li key={item.code + item.host}>{forPeople(item.message)}{item.remedy ? ` ${forPeople(item.remedy)}` : ''}</li>)}</ul></div>}
     {siteId && data?.next_publication && <p role="status">{data.next_publication.message}</p>}
     {siteId && (data?.implicit_redirects ?? []).map(item => <p key={`www-${item.host}`} className={item.status === 'warning' ? undefined : 'muted'}>
       <strong>{item.host}</strong> → {item.target_host} (automatic www redirect, {item.status === 'verified' ? 'active' : item.status === 'pending' ? 'waiting for Cloudflare' : item.status === 'planned' ? 'set up on the next publication' : 'needs attention'}). {item.status === 'verified' ? '' : forPeople(item.message)}{item.issue?.remedy ? ` ${forPeople(item.issue.remedy)}` : ''}

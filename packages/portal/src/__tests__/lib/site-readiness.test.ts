@@ -275,6 +275,22 @@ describe('Cloudflare zone AI policy', () => {
 });
 
 describe('compressed_pages', () => {
+  it('keeps a DNS-only website record a pass with a note, and offers the proxy as a fix only for a host read as DNS only', () => {
+    const home = (no_transform: boolean) => ({ checked_at: 'x', url: 'https://blog.example.com/', content_encoding: null, no_transform, answered: true });
+    const dnsOnly = { code: 'host_not_proxied', hosts: ['blog.example.com'], proxied: false, next_step: 'No action is required. Turning on the Cloudflare proxy is optional.' };
+    const passing = byId(buildSiteReadiness(input({ transportCompression: report({ ...dnsOnly, observed: home(false) }) }))).compressed_pages;
+    expect(passing).toMatchObject({ status: 'ok', fix: 'None needed.', code: 'host_not_proxied' });
+    expect(passing.message).toContain('nothing needs to be done');
+    // Uncompressed pages on a DNS-only host: the fix names the proxy, not the "no action" step of the report.
+    const uncompressed = byId(buildSiteReadiness(input({ transportCompression: report({ ...dnsOnly, observed: home(true) }) }))).compressed_pages;
+    expect(uncompressed).toMatchObject({ status: 'warning', code: 'host_not_proxied' });
+    expect(uncompressed.fix).toContain('Turning on the Cloudflare proxy for that record lets them apply');
+    expect(uncompressed.fix).not.toContain('No action is required');
+    // A report that does not say the host was read as DNS only never gets the proxy as its fix.
+    const unread = byId(buildSiteReadiness(input({ transportCompression: report({ ...dnsOnly, proxied: undefined, observed: home(true) }) }))).compressed_pages;
+    expect(unread.fix).toBe('Resolve the cause in the message, then publish again.');
+  });
+
   const report = (extra: Record<string, unknown>) => ({ state: 'enabled', code: 'rule_verified', message: 'Rule verified.', hosts: ['www.example.com'], checked_at: '2026-12-15T00:00:00.000Z', ...extra }) as any;
   it('is ok unless the verified rule still left no-transform on the home page', () => {
     expect(byId(buildSiteReadiness(input({ transportCompression: null }))).compressed_pages).toMatchObject({ status: 'suggestion' });

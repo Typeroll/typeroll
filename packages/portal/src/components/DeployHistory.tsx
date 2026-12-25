@@ -76,6 +76,8 @@ function compressionNote(compression: Compression): string | null {
 
 function compressionTechnical(compression: Compression): string | null {
   if (!(['enabled', 'unavailable', 'degraded', 'permission_required'].includes(compression.state) || compression.code === 'external_dns')) return null;
+  // The rule is in place but the live host is DNS only, or its record could not be read: say so instead of "compressed".
+  if (compression.state === 'enabled' && ['host_not_proxied', 'proxy_unverified'].includes(compression.code)) return compression.message;
   return compression.state === 'enabled' ? `Compressed HTML on ${compression.hosts?.join(', ')}`
     : compression.state === 'degraded' ? `Compression rule changed before going live: ${compression.message}`
     : `HTML sent uncompressed: ${compression.message}`;

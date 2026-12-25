@@ -69,6 +69,11 @@ export interface DomainConfiguration {
   approved_redirect_preparations?: import('./redirect-hosts').RedirectPreparation[] | null;
   /** Explicit acceptance that the website host is unavailable until Cloudflare validates it after the record change. */
   approved_validation_window?: boolean | null;
+  /**
+   * The Site was launched hidden from search engines on purpose (allow_noindex_launch on the candidate's job), kept
+   * when a stale candidate is cleared from a live Site (stale-preparation.ts). Reset by the next domain change.
+   */
+  hidden_launch_accepted?: boolean | null;
   /** Follow-up checks of who serves the live website host; an alarm stands until a check proves it served again. */
   serving_check?: import('./serving-check').ServingCheck | null;
   /**
@@ -555,7 +560,8 @@ async function writeSiteDomains(orgId: string, siteId: string, input: Record<str
       ...(!preserveCandidate ? { candidate: null } : {}),
       ...(sameOutput ? {} : { preparation: null, media_preparation: null }),
       approved_media_preparation: null, cutover_approved_revision: null, approved_preparation: null,
-      redirect_preparations: null, approved_redirect_preparations: null, previous_host_preparations: null, approved_previous_host_preparations: null, approved_validation_window: null });
+      redirect_preparations: null, approved_redirect_preparations: null, previous_host_preparations: null, approved_previous_host_preparations: null, approved_validation_window: null,
+      ...(previous.hidden_launch_accepted ? { hidden_launch_accepted: null } : {}) });
   if (!changed) throw new ConnectionError('Domain settings changed. Reload before saving.', 409, 'domain_revision_conflict');
   if (!sameOutput && previous.candidate?.job_id) await getStore().compareAndUpdateDoc<any>(paths.deploy(orgId, siteId, previous.candidate.job_id),
     job => job.status === 'running' && job.phase === 'awaiting domain cutover approval',

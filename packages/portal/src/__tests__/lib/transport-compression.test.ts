@@ -7,7 +7,7 @@ import { getStore } from '../../lib/datastore';
 import { connectionPath, sealCredentials } from '../../lib/publishing/connections';
 import { ProviderError } from '../../lib/publishing/providers.mjs';
 import {
-  TRANSPORT_RULE_DESCRIPTION, ensureTransportCompressionRule, journaledTransportProvider, legacyTransportRuleRef, pagesDevCompression, prepareTransportCompression, transferredBytes, observeTransportCompression, withCompressionObservation, recheckTransportCompression, compressionTargets, observePublicationCompression,
+  TRANSPORT_RULE_DESCRIPTION, ensureTransportCompressionRule, journaledTransportProvider, legacyTransportRuleRef, pagesDevCompression, prepareTransportCompression, compressionPermissionWarning, transferredBytes, observeTransportCompression, withCompressionObservation, recheckTransportCompression, compressionTargets, observePublicationCompression,
   transportCompressionHosts, transportRuleExpression, transportRuleRef,
 } from '../../lib/publishing/transport-compression';
 import { ConnectionError } from '../../lib/publishing/connections';
@@ -291,11 +291,15 @@ describe('prepareTransportCompression', () => {
       encrypted_credentials: sealCredentials(ORG, 'cloudflare', { oauth: { access_token: 'synthetic', refresh_token: 'synthetic', expires_at: Date.now() + 3_600_000, scope } }),
     });
   }
-  function zoneProvider(rules: any[] | null, records: any[] = []) {
+  /** `records`: the zone's DNS answer for any name; by default the queried host has Typeroll's proxied CNAME to Pages. */
+  function zoneProvider(rules: any[] | null, records?: any[] | Error) {
     const cf = zone(rules);
-    dns.provider.mockImplementation(async (route: string, options?: any) => route.startsWith('/zones?')
-      ? [{ id: ZONE, name: 'example.com', status: 'active', account: { id: 'a'.repeat(32) } }].filter(() => route.includes('name=example.com&'))
-      : route.startsWith(`/zones/${ZONE}/dns_records?`) && !options?.method ? structuredClone(records) : cf.client(route, options));
+    const proxied = (route: string) => [{ id: 'own', type: 'CNAME', name: new URL(`https://api.invalid${route}`).searchParams.get('name'), content: 'project.pages.dev', proxied: true }];
+    dns.provider.mockImplementation(async (route: string, options?: any) => {
+      if (route.startsWith('/zones?')) return [{ id: ZONE, name: 'example.com', status: 'active', account: { id: 'a'.repeat(32) } }].filter(() => route.includes('name=example.com&'));
+      if (route.startsWith(`/zones/${ZONE}/dns_records?`) && !options?.method) { if (records instanceof Error) throw records; return structuredClone(records ?? proxied(route)); }
+      return cf.client(route, options);
+    });
     return cf;
   }
 
@@ -307,6 +311,103 @@ describe('prepareTransportCompression', () => {
     expect(result.frozen).not.toHaveProperty('verified_at');
     expect(result.report).toMatchObject({ state: 'enabled', code: 'rule_verified', hosts: ['www.example.com'], zone_id: ZONE, rule_ref: REF });
     expect(cf.writes).toHaveLength(1);
+  });
+
+  // The rule acts on proxied traffic only. The website host may be an apex, a www name or any other subdomain,
+  // also one several levels below the zone; nothing here assumes a www name or an apex and www pair.
+  const HOSTS = ['example.com', 'www.example.com', 'blog.example.com', 'docs.eu.example.com'];
+  const liveOn = (host: string) => ({ ...ctx, host, activeHost: host });
+  const pagesRecord = (host: string, proxied: boolean) => [{ id: 'own', type: 'CNAME', name: host, content: 'project.pages.dev', proxied }];
+
+  it.each(HOSTS)('reports rule_verified for %s only after reading its record as proxied', async host => {
+    await connect(`${BASE} config-settings.read config-settings.write`);
+    zoneProvider(null, pagesRecord(host, true));
+    const result = await prepareTransportCompression(liveOn(host));
+    expect(result.frozen).toEqual({ hosts: [host], zone_id: ZONE, rule_ref: REF });
+    expect(result.report).toMatchObject({ state: 'enabled', code: 'rule_verified', proxied: true, hosts: [host] });
+    expect(result.report.next_step).toBeUndefined();
+    expect(dns.provider.mock.calls.filter(([route]) => route.startsWith(`/zones/${ZONE}/dns_records?name=${host}&`))).toHaveLength(1);
+  });
+
+  it.each(HOSTS)('says the rule does not act on %s while its record is DNS only, and still publishes it compressed', async host => {
+    await connect(`${BASE} config-settings.read config-settings.write`);
+    const cf = zoneProvider(null, pagesRecord(host, false));
+    const result = await prepareTransportCompression(liveOn(host));
+    // What is published does not change: the rule is in place and no zone feature acts on a DNS-only host.
+    expect(result.frozen).toEqual({ hosts: [host], zone_id: ZONE, rule_ref: REF });
+    expect(result.report).toMatchObject({ state: 'enabled', code: 'host_not_proxied', proxied: false, hosts: [host], zone_id: ZONE, rule_ref: REF,
+      records: [{ type: 'CNAME', content: 'project.pages.dev', proxied: false }] });
+    expect(result.report.code).not.toBe('rule_verified');
+    expect(result.report.message).toContain(`does not act on ${host} now`);
+    expect(result.report.message).toContain('DNS only');
+    expect(result.report.next_step).toContain(host);
+    // Only the DNS records were read; the record itself is never changed.
+    expect(cf.writes.every(write => write.route.includes('/rulesets'))).toBe(true);
+    expect(dns.provider.mock.calls.some(([route, options]) => options?.method && route.includes('/dns_records'))).toBe(false);
+    // A DNS-only record is a working choice: the report says what it means, and no warning line is made of it.
+    expect(compressionPermissionWarning(result.report)).toBeNull();
+    expect(result.report.next_step).toMatch(/^No action is required\./);
+    expect(result.report.next_step).toContain('is optional');
+    // No www name is brought up for a host that has none.
+    if (!host.startsWith('www.')) expect(`${result.report.message} ${result.report.next_step}`).not.toContain('www.');
+  });
+
+  it('gives a host at any depth the same step, without a claim about certificates', async () => {
+    await connect(`${BASE} config-settings.read config-settings.write`);
+    zoneProvider(null, pagesRecord('blog.example.com', false));
+    const first = (await prepareTransportCompression(liveOn('blog.example.com'))).report.next_step!;
+    zoneProvider(null, pagesRecord('docs.eu.example.com', false));
+    const deep = (await prepareTransportCompression(liveOn('docs.eu.example.com'))).report.next_step!;
+    expect(deep).toBe(first.replaceAll('blog.example.com', 'docs.eu.example.com'));
+    expect(`${first} ${deep}`).not.toMatch(/certificate|Universal SSL|Total TLS/i);
+  });
+
+  it('claims neither proxied nor DNS only when the record cannot be read, and changes nothing about the publication', async () => {
+    await connect(`${BASE} config-settings.read config-settings.write`);
+    // Unreadable, no record at all, and a name with a record of its own that is no address: a wildcard does not answer that name.
+    for (const records of [new ProviderError('Cloudflare', 500, []), [], [{ id: 't', type: 'TXT', name: 'blog.example.com', content: 'v=spf1 -all' }, { id: 'w', type: 'CNAME', name: '*.example.com', content: 'project.pages.dev', proxied: false }]]) {
+      zoneProvider(null, records);
+      const result = await prepareTransportCompression(liveOn('blog.example.com'));
+      expect(result.frozen).toEqual({ hosts: ['blog.example.com'], zone_id: ZONE, rule_ref: REF });
+      expect(result.report).toMatchObject({ state: 'enabled', code: 'proxy_unverified', proxied: null });
+      expect(result.report.message).toContain('could not confirm');
+    }
+  });
+
+  it.each([
+    ['blog.example.com', '*.example.com', true, 'rule_verified'],
+    ['blog.example.com', '*.example.com', false, 'host_not_proxied'],
+    // The closest wildcard answers a deeper host, and one further up answers it when there is no closer one.
+    ['docs.eu.example.com', '*.eu.example.com', true, 'rule_verified'],
+    ['docs.eu.example.com', '*.example.com', false, 'host_not_proxied'],
+  ])('reads the wildcard record that answers %s (%s, proxied %s)', async (host, name, proxied, code) => {
+    await connect(`${BASE} config-settings.read config-settings.write`);
+    zoneProvider(null, [{ id: 'w', type: 'CNAME', name, content: 'project.pages.dev', proxied }]);
+    const result = await prepareTransportCompression(liveOn(host));
+    expect(result.report).toMatchObject({ state: 'enabled', code, proxied });
+    if (!proxied) expect(result.report.message).toContain('DNS only');
+    expect(dns.provider.mock.calls.some(([route, options]) => options?.method && route.includes('/dns_records'))).toBe(false);
+  });
+
+  it('counts a host as DNS only when any of its address records is', async () => {
+    await connect(`${BASE} config-settings.read config-settings.write`);
+    zoneProvider(null, [{ id: 'a', type: 'A', name: 'blog.example.com', content: '192.0.2.1', proxied: true }, { id: 'b', type: 'AAAA', name: 'blog.example.com', content: '2001:db8::1', proxied: false },
+      { id: 't', type: 'TXT', name: 'blog.example.com', content: 'v=spf1 -all' }]);
+    expect((await prepareTransportCompression(liveOn('blog.example.com'))).report).toMatchObject({ code: 'host_not_proxied', proxied: false,
+      records: [{ type: 'A', proxied: true }, { type: 'AAAA', proxied: false }] });
+  });
+
+  it.each(HOSTS)('says nothing about the proxy for %s with DNS managed outside Typeroll, and reads no record', async host => {
+    await connect(`${BASE} config-settings.read config-settings.write`);
+    zoneProvider(null, pagesRecord(host, false));
+    const result = await prepareTransportCompression({ ...liveOn(host), dnsMode: 'external' });
+    expect(result).toMatchObject({ frozen: null, report: { state: 'not_applicable', code: 'external_dns' } });
+    expect(result.report).not.toHaveProperty('proxied');
+    expect(result.report.next_step).toBeUndefined();
+    // Neutral: it says the zone's features cannot be seen there, not that the record should be proxied.
+    expect(result.report.message).not.toMatch(/orange cloud|Turn on|DNS only|expects/);
+    if (!host.startsWith('www.')) expect(result.report.message).not.toContain('www.');
+    expect(dns.provider).not.toHaveBeenCalled();
   });
 
   it('asks for the permission without calling Cloudflare when no connection grants it', async () => {
@@ -360,6 +461,10 @@ describe('prepareTransportCompression', () => {
       const result = await prepareTransportCompression(preparing);
       expect(result.frozen).toEqual({ hosts: ['www.example.com'], zone_id: ZONE, rule_ref: REF });
       expect(result.report).toMatchObject({ state: 'enabled', code: 'rule_verified', hosts: ['www.example.com'] });
+      // The host is not live yet: its record is not judged, so the report says nothing about the proxy.
+      expect(result.report).not.toHaveProperty('proxied');
+      // The switch makes the record proxied; before it, the report makes no statement about the proxy.
+      expect(result.report).not.toHaveProperty('proxied');
       // The rule names only the future host; foreign rules stay exactly as they were.
       expect(cf.writes).toEqual([{ method: 'POST', route: `/zones/${ZONE}/rulesets/rs1/rules`, body: OWN }]);
       expect(cf.current()!.rules.slice(0, 2)).toEqual(FOREIGN);
@@ -499,6 +604,13 @@ describe('recheckTransportCompression', () => {
     expect(await recheck()).toBeNull();
     expect(dns.provider).toHaveBeenCalledTimes(1);
     expect(dns.provider).toHaveBeenCalledWith(ENTRYPOINT, { missing: true });
+  });
+
+  it('does not carry what an earlier report said about the host\'s record into a rule_changed report', async () => {
+    dns.provider.mockImplementation(zone([...FOREIGN]).client);
+    const changed = await recheck({ ...report, code: 'host_not_proxied', proxied: false, records: [{ type: 'CNAME', content: 'project.pages.dev', proxied: false }], next_step: 'No action is required.' });
+    expect(changed).toMatchObject({ state: 'degraded', code: 'rule_changed', hosts: ['www.example.com'], zone_id: ZONE, rule_ref: REF });
+    for (const field of ['proxied', 'records', 'next_step']) expect(changed).not.toHaveProperty(field);
   });
 
   it.each([

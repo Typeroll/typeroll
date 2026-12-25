@@ -10,7 +10,8 @@ import { getStore } from '../datastore';
 import { getSiteDomains, saveSiteDomains, approveDomainCutover, DEFAULT_VALIDATION_TIMEOUT_MINUTES } from './domain-config';
 import { domainChangeImpact } from './domain-impact';
 import { candidateAwaitsApproval, endedDistribution, prepareDomainTransition, readSiteDomainsFresh, refreshWaitingCandidate } from './domain-transition';
-import { checkPublicationHosts, previousHostSaasCheck, previousHostSwitchPending, siteZoneSources, withPreviousHostChecks } from './host-checks';
+import { checkPublicationHosts, liveWebsiteRecordCheck, previousHostSaasCheck, previousHostSwitchPending, siteZoneSources, withPreviousHostChecks } from './host-checks';
+import { clearStalePreparation, stalePreparationStatus } from './stale-preparation';
 import { plannedWwwRedirectCheck, withImplicitRedirectChecks, withImplicitRedirects } from './www-redirect';
 import { findPagesProjectWithDomain, findZone, pagesDomainTakenError } from './domain-provider';
 import { publishingReadiness } from './readiness';
@@ -23,7 +24,8 @@ import { ProviderError } from './providers.mjs';
 import { hiddenLaunchAccepted, launchRobotsFindings, launchRobotsMessage } from './launch-robots';
 import { pagesDomainAlarm, refreshServingAlarm, retryPagesValidation, servingAlarm, SERVING_CHECK_OFFSETS_MINUTES } from './serving-check';
 
-type Check = { id: string; status: 'ready' | 'waiting' | 'action_required' | 'external'; message: string; details?: unknown };
+/** `info`: a fact about the site that asks for nothing. */
+type Check = { id: string; status: 'ready' | 'waiting' | 'action_required' | 'external' | 'info'; message: string; details?: unknown };
 
 /**
  * One site-scoped contract for the portal and external agents. No read starts a publication or edits DNS.
@@ -34,7 +36,8 @@ export async function readDomainGuide(org: string, site: string) {
   const config = await refreshServingAlarm(org, site, await readSiteDomainsFresh(org, site)), group = await siteHostingGroup(org, site);
   const checks: Check[] = [];
   const sources = await siteZoneSources(org, site);
-  const hosts = withImplicitRedirectChecks(withPreviousHostChecks(await checkPublicationHosts(config.desired, config.dns_mode, sources), config), config);
+  const checkedHosts = await checkPublicationHosts(config.desired, config.dns_mode, sources);
+  const hosts = withImplicitRedirectChecks(withPreviousHostChecks(checkedHosts, config), config);
   checks.push({ id: 'hosting_account', status: sources.some(source => source.account === 'hosting') ? 'ready' : 'action_required', message: sources.some(source => source.account === 'hosting') ? 'The Hosting Group account is connected.' : 'Connect Cloudflare in Organization → Publishing.', details: { hosting_group_id: group.id, account_id: sources.find(source => source.account === 'hosting')?.accountId ?? null } });
   checks.push({ id: 'host_requirements', status: hosts.blockers.length ? 'action_required' : hosts.warnings.length ? 'waiting' : config.desired.website_host ? 'ready' : 'action_required', message: hosts.blockers[0]?.message ?? hosts.warnings[0]?.message ?? (config.desired.website_host ? 'The website and redirect hosts are supported.' : 'Save the future website address.'), details: hosts });
   // Before a switch: what keeps the www counterpart from redirecting afterwards. Listed with its redirect below.
@@ -45,6 +48,14 @@ export async function readDomainGuide(org: string, site: string) {
   if (saasHost) {
     hosts.warnings.push(saasHost);
     checks.push({ id: `previous_host_saas:${saasHost.host}`, status: 'external', message: saasHost.message, details: { code: saasHost.code, provider: saasHost.provider } });
+  }
+  // A live website host with a DNS-only record under automatic DNS: a note that asks for nothing, added after
+  // host_requirements was decided so it never changes that check or can_prepare.
+  const dnsOnly = await liveWebsiteRecordCheck(config, sources, checkedHosts);
+  if (dnsOnly) {
+    hosts.notes = [dnsOnly];
+    checks.push({ id: `website_record_not_proxied:${dnsOnly.host}`, status: 'info',
+      message: `${dnsOnly.message} ${dnsOnly.remedy}`, details: { code: dnsOnly.code, remedy: dnsOnly.remedy ?? null, records: dnsOnly.records ?? [], zone: dnsOnly.zone?.name ?? null, blocking: false } });
   }
   for (const host of hosts.hosts) {
     const source = sources.find(source => source.account === host.zone?.account);
@@ -171,10 +182,16 @@ export async function readDomainGuide(org: string, site: string) {
   if (pagesDown) checks.push({ id: `pages_domain:${pagesDown.pages_issue.host}`, status: 'action_required', message: pagesDown.pages_issue.message,
     details: { code: pagesDown.pages_issue.code, status: pagesDown.pages_issue.status, retryable: pagesDown.pages_issue.retryable, remedy: pagesDown.pages_issue.remedy, pages_domain: pagesDown.pages_domain ?? null } });
   else if (serving?.pages_domain?.status === 'active') checks.push({ id: `pages_domain:${serving.pages_domain.host}`, status: 'ready', message: `The Cloudflare Pages custom domain ${serving.pages_domain.host} is active (checked ${serving.pages_domain.checked_at}).` });
+  // A live Site that still carries a finished domain change nothing can act on any more: refresh clears it.
+  const stale = config.state === 'live' ? await stalePreparationStatus(org, site, config) : null;
+  const staleUnapproved = stale?.unapproved === true;
+  if (staleUnapproved) checks.push({ id: 'stale_preparation', status: 'waiting',
+    message: 'The site is live, but its domain settings still carry the prepared publication and DNS review of an earlier domain change that asks for an approval. That change is not the live publication, and nothing can approve, refresh or restore it any more. Clear it (guide_publishing_domain_change with action refresh, or Refresh domain setup in Publishing): no build, no publication and no DNS change. The next publication clears it too.',
+    details: { candidate_id: stale.candidate_id, next_action: 'refresh' } });
   const canPrepare = checks.filter(check => ['hosting_account', 'host_requirements', 'publishing_ready', 'redirect_capacity', 'bulk_redirects_need_proxied_record', 'candidate_noindex'].includes(check.id) || check.id.startsWith('pages_domain_elsewhere:')).every(check => check.status !== 'action_required');
   return { ...implicit, previous_hosts: previousHosts, published_main: publishedMain, can_prepare: canPrepare, elapsed_seconds: job?.started_at ? Math.max(0, Math.round((Date.parse(job.finished_at ?? new Date().toISOString()) - Date.parse(job.started_at)) / 1000)) : null, title: `Move site to ${config.desired.website_host ?? 'your domain'}`, checks,
     current_phase: otherHost ? `Another host is serving ${otherHost.issue.host}` : pagesDown ? `Cloudflare Pages does not serve ${pagesDown.pages_issue.host} (custom domain ${pagesDown.pages_issue.status})` : repairPrevious ? 'Public traffic verified; a previous or www address still needs its redirect' : config.rollback_status === 'rolled_back' ? 'previous traffic restored' : (job?.phase === 'awaiting domain cutover approval' ? 'Published; DNS switch pending' : job?.phase) ?? ({ unconfigured: 'Save a website address to begin', declared: 'Ready to publish for the new domain', preparing: 'Preparing and checking requirements', ready_to_switch: 'Ready for your approval', distributing: 'Switching and verifying traffic', live: 'Public traffic verified', failed: 'Needs attention', outdated: 'Publish for the new domain to replace this older preparation.' }[config.state]),
-    traffic_live: config.state === 'live' && !otherHost && !pagesDown, next_action: otherHost ? 'remove_other_host' : pagesDown ? (pagesDown.pages_issue.retryable ? 'retry_validation' : 'prepare') : repairPrevious ? 'repair_previous_host_redirects' : config.state === 'live' ? 'none' : config.state === 'distributing' && !ended ? 'wait' : !lastPublication ? 'publish_first' : noindex.length ? 'resolve_noindex' : config.state === 'ready_to_switch' && publishedMain ? 'approve' : refreshable ? 'refresh' : 'prepare',
+    traffic_live: config.state === 'live' && !otherHost && !pagesDown, next_action: otherHost ? 'remove_other_host' : pagesDown ? (pagesDown.pages_issue.retryable ? 'retry_validation' : 'prepare') : repairPrevious ? 'repair_previous_host_redirects' : config.state === 'live' ? (staleUnapproved ? 'refresh' : 'none') : config.state === 'distributing' && !ended ? 'wait' : !lastPublication ? 'publish_first' : noindex.length ? 'resolve_noindex' : config.state === 'ready_to_switch' && publishedMain ? 'approve' : refreshable ? 'refresh' : 'prepare',
     cutover: cutover ? { state: cutover.state, deadline_at: cutover.deadline_at, errors: cutover.errors, previous_records: cutover.entries.map(entry => ({ hostname: entry.hostname, records: entry.before })) } : null,
     switch_summary: { website: config.preparation, media: config.media_preparation, redirects: config.redirect_preparations, previous_hosts: config.previous_host_preparations, validation_timeout_minutes: config.state === 'distributing' ? config.validation_timeout_minutes ?? DEFAULT_VALIDATION_TIMEOUT_MINUTES : DEFAULT_VALIDATION_TIMEOUT_MINUTES,
       interruption: config.preparation?.validation_blocker?.message ?? 'The same main publication already serves at the current address. This step changes DNS without another build or upload. DNS propagation and provider validation can still take time.',
@@ -194,8 +211,11 @@ export async function domainGuideAction(org: string, site: string, input: Record
     case 'refresh': {
       // Re-read Cloudflare for the candidate that waits for approval: no build and no DNS change.
       await assertSiteNotMigrating(org, site, 'domain');
-      if (!await refreshWaitingCandidate(org, site)) throw new ConnectionError('Refresh applies to a domain change that is published and waits for approval. Prepare the domain change instead.', 409, 'domain_refresh_not_applicable');
-      return readDomainGuide(org, site);
+      if (await refreshWaitingCandidate(org, site)) return readDomainGuide(org, site);
+      // On a live Site, refresh clears a stale candidate and its preparations; any other state refuses as before
+      // (domain_refresh_not_applicable). No build, publication, provider call or DNS change either way.
+      const stale_preparation = await clearStalePreparation(org, site, { revision: input.revision, candidate_id: input.candidate_id });
+      return { ...await readDomainGuide(org, site), stale_preparation };
     }
     case 'approve': return approveDomainCutover(org, site, input, approver);
     case 'rollback': return requestDomainRollback(org, site, await getSiteDomains(org, site), input);

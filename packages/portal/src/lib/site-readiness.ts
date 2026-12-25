@@ -392,7 +392,10 @@ export function buildSiteReadiness(input: ReadinessInput): SiteReadinessReport {
     const others = [...(compression.observed_pages ?? []), ...(compression.observed_assets ?? [])].filter(entry => entry.answered && (entry.content_encoding || entry.no_transform === false));
     const alsoChecked = others.length ? ` ${others.map(entry => { try { return new URL(entry.url).pathname; } catch { return entry.url; } }).join(' and ')} ${others.length > 1 ? 'are' : 'is'} sent compressed too.` : '';
     if (compression.state === 'enabled' && !plain.length) {
-      items.push(item('compressed_pages', 'ok', `HTML is sent compressed on ${compression.hosts?.join(', ') ?? 'the website host'}${encoding ? ` (${encoding})` : ''}.${alsoChecked}`, 'None needed.'));
+      // Still a pass: the pages came without no-transform. The note says that the zone rule itself does not act on a DNS-only host.
+      const dnsOnly = compression.code === 'host_not_proxied' ? ' The website record of the host is DNS only, so Cloudflare Pages serves it directly and Typeroll\'s compression rule does not act on it; nothing needs to be done.' : '';
+      items.push({ ...item('compressed_pages', 'ok', `HTML is sent compressed on ${compression.hosts?.join(', ') ?? 'the website host'}${encoding ? ` (${encoding})` : ''}.${alsoChecked}${dnsOnly}`, 'None needed.'),
+        ...(dnsOnly ? { code: compression.code } : {}) });
     } else if (compression.state === 'enabled' && !plain.some(entry => entry.kind === 'home')) {
       // The home page came compressed, but another page or a stylesheet or script did not.
       const which = describeObservations(plain);
@@ -401,7 +404,12 @@ export function buildSiteReadiness(input: ReadinessInput): SiteReadinessReport {
         'Check Cloudflare → Speed → Optimization → Content Optimization (compression) and any Compression Rule for this host, then publish again.'), code: compression.code });
     } else {
       const waiting = compression.state === 'not_applicable' && ['domain_not_active', 'dry_run', 'next_publication'].includes(compression.code);
-      const fix = compression.next_step
+      // A DNS-only record's next_step says that proxying is optional; that is no fix for uncompressed pages. Only a host
+      // that was read as DNS only gets the proxy as a way out, in words that fit this finding.
+      const dnsOnlyFix = compression.code !== 'host_not_proxied' ? undefined : compression.proxied === false
+        ? 'The website record of the host is DNS only, so Cloudflare Pages answers directly and the zone\'s rule and compression settings do not apply. Turning on the Cloudflare proxy for that record lets them apply; then publish again.'
+        : 'Resolve the cause in the message, then publish again.';
+      const fix = dnsOnlyFix ?? compression.next_step
         ?? (compression.code === 'permission_required' ? 'Approve the Config Settings permission on the organization\'s Cloudflare connection, then publish again.'
           : compression.code === 'external_dns' || compression.code === 'zone_unavailable' ? 'Let Typeroll manage the host\'s DNS in a connected Cloudflare account, then publish again.'
           : compression.code === 'next_publication' ? 'Publish the site again; that publication sends HTML compressed.'

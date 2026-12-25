@@ -55,3 +55,14 @@ it('keeps the inert actions for administrators without publish', async () => {
   expect(buttons(container)).toContain('Retry validation');
   expect(container.textContent).not.toContain(DOMAIN_NO_PUBLISH_TEXT);
 });
+
+it('shows a check that asks for nothing as a note, not as an action', async () => {
+  const body = { ...guide('none'), traffic_live: true, checks: [
+    { id: 'website_record_not_proxied:blog.example.com', status: 'info', message: 'blog.example.com is live and its website record is DNS only. No action is required.' },
+    { id: 'publishing_ready', status: 'action_required', message: 'Connect a repository.' }] };
+  const items = [...(await mount(body)).querySelectorAll('ol li')].map(item => item.textContent ?? '');
+  expect(items[0]).toMatch(/^Note — blog\.example\.com is live/);
+  expect(items[0]).not.toContain('Action needed');
+  expect(items[1]).toMatch(/^Action needed/);
+  expect(buttons(document.body)).not.toContain('Refresh domain setup');
+});

@@ -456,7 +456,7 @@ function releasedConfiguration(config: DomainConfiguration, releaseId: string): 
     preparation: null, media_preparation: null, approved_preparation: null, approved_media_preparation: null,
     redirect_preparations: null, approved_redirect_preparations: null, previous_host_preparations: null, approved_previous_host_preparations: null,
     cutover_approved_revision: null, approved_validation_window: null, rollback_requested: false, rollback_status: null,
-    serving_check: null, implicit_redirects: null,
+    serving_check: null, implicit_redirects: null, hidden_launch_accepted: null,
   };
 }
 

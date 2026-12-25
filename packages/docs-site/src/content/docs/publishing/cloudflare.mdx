@@ -356,6 +356,17 @@ in `job.transport_compression`: `enabled`, `permission_required` (with the
 live), with a reason `code`. On a `pages.dev` website host the state is `enabled`
 with code `pages_dev`.
 
+From Core 0.3.174 `enabled` with code `rule_verified` and `proxied: true` means
+that Typeroll also read the live website host's DNS record as proxied. A domain
+preparation ensures the rule ahead of the switch for a host that is not live
+yet: its report is `rule_verified` without `proxied`, because the record was not
+read. When the record of the live host is DNS only, the rule exists but
+Cloudflare does not apply it: the report keeps state `enabled` with code
+`host_not_proxied`, `proxied: false`, the `records` it read and a `next_step`.
+That is a working setup and not a warning. Code `proxy_unverified` means the
+record could not be read. Neither fails or delays a publication.
+See [a live website record that is DNS only](../../publishing/domains/#a-live-website-record-that-is-dns-only).
+
 A missing permission is not only in that report. The publication's `warnings`
 say that HTML is sent uncompressed and how to approve the permission, the
 publication history shows it with a link to **Publishing settings**, and the
