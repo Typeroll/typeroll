@@ -24,6 +24,7 @@ import { OperatorPersonas } from './personas';
 import { OperatorSiteMembers } from './site-members';
 import { OperatorSiteDns } from './site-dns';
 import { OperatorSiteTransfers } from './site-transfers';
+import { OperatorPlatformLeftovers } from './platform-leftovers';
 
 import type { MigrationStatus, MigrationStepRequest } from '../migration/worker-run';
 
@@ -48,6 +49,7 @@ export function createOperatorApi(deps: OperatorApiDeps = {}): OperatorApiMethod
   const siteMembers = new OperatorSiteMembers(deps.store, now);
   const siteDns = new OperatorSiteDns(deps.store);
   const siteTransfers = new OperatorSiteTransfers(deps.store, env);
+  const platformLeftovers = new OperatorPlatformLeftovers(deps.store);
   const personas = new OperatorPersonas({ store, now, env, auth: deps.auth ?? (() => getPortalAuth(env)) });
   return {
     describe: async () => ({ api: 'typeroll-operator', version: OPERATOR_API_VERSION, data_schema_version: DATA_SCHEMA_VERSION, features: [...OPERATOR_API_FEATURES] }),
@@ -83,6 +85,7 @@ export function createOperatorApi(deps: OperatorApiDeps = {}): OperatorApiMethod
     cancelSiteTransfer: change => siteTransfers.cancelSiteTransfer(change),
     confirmSiteTransferDomainMoved: change => siteTransfers.confirmSiteTransferDomainMoved(change),
     getSiteTransferHookEvent: ref => siteTransfers.getSiteTransferHookEvent(ref),
+    reviewPlatformStorageLeftovers: request => platformLeftovers.reviewPlatformStorageLeftovers(request),
     runMigrationStep: async request => {
       if (!deps.migration) throw new OperatorApiError('not_enabled', 'The migration bucket is not bound on this deployment');
       return deps.migration(request);

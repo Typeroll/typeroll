@@ -60,7 +60,15 @@ async function scheduleMigrationRetry(mediaPath: string, error: unknown, now = D
 }
 interface Cursor { site: string; media: string; phase: 'copying' | 'references' | 'next_site'; reference?: string }
 interface FileError { code: string; message: string }
-interface Migration { pass_deferred?: number; pass_retry_at?: number | null; scope?: 'organization' | 'site'; site_id?: string; failed_files?: number; pass_failed?: number; pass_fresh?: number; pass_file_error?: FileError | null; fan_out?: boolean; fan_out_cursor?: string | null; pass_file_failed?: boolean; pass_request_id?: string; cursor?: Cursor | null; pass_copied?: number; pass_bytes?: number; pass_pending?: number; retry_at?: number; failures?: number; org_id: string; state: 'queued' | 'running' | 'complete' | 'failed'; copied_files: number; copied_bytes: number; pending_files: number; lease_id: string | null; lease_until: number; error?: string | null; request_id?: string; updated_at?: string }
+interface Migration {
+  /**
+   * Site jobs: the follow-up after the copy (the Site's fonts, and the earlier
+   * copies in platform storage that go after their grace period) has work at
+   * `source_cleanup_at`, milliseconds since epoch; `source_cleanup_cursor` is
+   * where a pass that ran out of time continues.
+   */
+  source_cleanup_pending?: boolean; source_cleanup_at?: number; source_cleanup_cursor?: string | null;
+  pass_deferred?: number; pass_retry_at?: number | null; scope?: 'organization' | 'site'; site_id?: string; failed_files?: number; pass_failed?: number; pass_fresh?: number; pass_file_error?: FileError | null; fan_out?: boolean; fan_out_cursor?: string | null; pass_file_failed?: boolean; pass_request_id?: string; cursor?: Cursor | null; pass_copied?: number; pass_bytes?: number; pass_pending?: number; retry_at?: number; failures?: number; org_id: string; state: 'queued' | 'running' | 'complete' | 'failed'; copied_files: number; copied_bytes: number; pending_files: number; lease_id: string | null; lease_until: number; error?: string | null; request_id?: string; updated_at?: string }
 const skippedError = (count: number) => count
   ? `${count} ${count === 1 ? 'file' : 'files'} could not be copied and ${count === 1 ? 'was' : 'were'} skipped. Fix or delete ${count === 1 ? 'it' : 'them'}, then retry media migration.` : null;
 /** Retry state cleared when a file is copied or someone retries it. */
@@ -89,7 +97,8 @@ async function queueSiteMigration(orgId: string, siteId: string) {
   await store.createDocIfMissing(path, { org_id: orgId, site_id: siteId, scope: 'site', ...NEW_JOB });
   await store.compareAndUpdateDoc<Migration>(path, () => true, { state: 'queued', error: null, failures: 0, retry_at: 0, request_id: randomUUID() });
   const current = await completeEmptySite(orgId, siteId, await store.getDoc<Migration>(path));
-  if (current?.state !== 'complete') {
+  // A Site without media may still have fonts in the platform's draft bucket: its chain moves them.
+  if (current?.state !== 'complete' || await (await import('../fonts/font-migration')).siteHasPlatformFonts(orgId, siteId)) {
     const { enqueueMediaMigration } = await import('./media-migration-queue');
     await enqueueMediaMigration(orgId, 0, siteId);
   }
@@ -465,7 +474,8 @@ export async function runMediaMigrationBatch(orgId: string, siteId: string, maxF
                     const changed = await store.compareAndUpdateDoc<Media>(`${paths.media(orgId, site.id)}/${media.id}`,
                       current => current.r2_key === media.r2_key && JSON.stringify(current.storage) === JSON.stringify(media.storage),
                       { storage: { ...destination, key, generation: connection.revision, state: 'ready', grant_expires_at: new Date().toISOString() }, r2_key: key,
-                        migration_source: { provider: sourceLocation.provider, account_id: sourceLocation.account_id, bucket: sourceLocation.bucket, key: sourceLocation.key },
+                        // `recorded_at` starts the grace period after which the earlier copy in platform draft storage is removed (platform-leftovers.ts).
+                        migration_source: { provider: sourceLocation.provider, account_id: sourceLocation.account_id, bucket: sourceLocation.bucket, key: sourceLocation.key, recorded_at: new Date().toISOString() },
                         cdn_url: cdnUrl, source_aliases: aliases, sha256: digest, size_bytes: receipt.size, variants: [], ...NO_MIGRATION_RETRY, ...(svg ?? {}) });
                     if (!changed) pending++;
                     else copiedNow = true;
@@ -647,15 +657,57 @@ async function runOrganizationMediaStep(orgId: string, budgetMs = 45_000) {
 const activeDelay = (current: Migration | null) => !current || !['queued', 'running'].includes(current.state) ? null
   : Math.max(0, (current.retry_at ?? 0) - Date.now(), current.lease_until - Date.now());
 
+/** How long the follow-up waits after a removal storage did not confirm, a check that got no answer, or its own failure. */
+export const SOURCE_CLEANUP_RETRY_MS = 6 * 60 * 60_000;
+
 /**
- * Called only by trusted workers. With a Site, runs that Site's migration;
- * without, the Organization step and pending media preparation. Returns a
- * delay for continued work, or null when finished.
+ * What follows a Site's copy once nothing is left to copy: its fonts move to
+ * the Organization's storage, and earlier copies in platform storage whose
+ * grace period is over are removed (platform-leftovers.ts). Bounded and
+ * repeatable; a failure is logged and tried again later and never changes the
+ * migration's own state. Returns the delay until it has work again, or null.
+ */
+async function runSiteStorageFollowUp(orgId: string, siteId: string): Promise<number | null> {
+  const store = getStore(), path = sitePath(orgId, siteId);
+  let dueAt: number | null = null, cursor: string | null = null;
+  try {
+    const { moveSiteFonts } = await import('../fonts/font-migration');
+    const fonts = await moveSiteFonts(orgId, siteId);
+    const { runPlatformLeftoverPass } = await import('./platform-leftovers');
+    const pass = await runPlatformLeftoverPass(orgId, siteId, { after: (await store.getDoc<Migration>(path))?.source_cleanup_cursor ?? null });
+    cursor = pass.next;
+    const times = [fonts.retry_at, pass.due_at, pass.next !== null ? Date.now() : null, pass.failed ? Date.now() + SOURCE_CLEANUP_RETRY_MS : null]
+      .filter((time): time is number => time !== null);
+    dueAt = times.length ? Math.min(...times) : null;
+  } catch (error) {
+    logWarning('media_source_cleanup_failed', error, { org_id: orgId, site_id: siteId });
+    dueAt = Date.now() + SOURCE_CLEANUP_RETRY_MS;
+  }
+  // Kept on the Site's job, so a lost chain is found again (runPendingMediaMigrations). A Site without a job has only its chain.
+  await store.compareAndUpdateDoc<Migration>(path, () => true, { source_cleanup_pending: dueAt !== null, source_cleanup_at: dueAt ?? 0, source_cleanup_cursor: cursor })
+    .catch(ignoreError('media-migration/runSiteStorageFollowUp/compareAndUpdateDoc'));
+  return dueAt === null ? null : Math.max(0, dueAt - Date.now());
+}
+
+/**
+ * Called only by trusted workers. With a Site, runs that Site's migration and,
+ * once it has nothing left to copy, its follow-up (fonts, earlier copies in
+ * platform storage); without, the Organization step and pending media
+ * preparation. Returns a delay for continued work, or null when finished.
  */
 export async function executeMediaMigration(orgId: string, siteId?: string): Promise<number | null> {
   if (siteId) {
     await runMediaMigrationBatch(orgId, siteId);
-    return activeDelay(await getStore().getDoc<Migration>(sitePath(orgId, siteId)));
+    const delay = activeDelay(await getStore().getDoc<Migration>(sitePath(orgId, siteId)));
+    if (delay !== null) return delay;
+    // A Site being transferred keeps its files and records as they are. Its job
+    // is marked, so the follow-up is asked for again once the move has finished.
+    if (await siteFrozen(orgId, siteId)) {
+      await getStore().compareAndUpdateDoc<Migration>(sitePath(orgId, siteId), () => true, { source_cleanup_pending: true, source_cleanup_at: Date.now() })
+        .catch(ignoreError('media-migration/executeMediaMigration/compareAndUpdateDoc'));
+      return null;
+    }
+    return runSiteStorageFollowUp(orgId, siteId);
   }
   await runOrganizationMediaStep(orgId);
   const { runPendingMediaPreparation } = await import('../media/preparation');
@@ -674,5 +726,15 @@ export async function runPendingMediaMigrations() {
     const siteId = migration.scope === 'site' ? migration.site_id : undefined;
     const { enqueueMediaMigration } = await import('./media-migration-queue');
     await enqueueMediaMigration(migration.org_id, 0, siteId);
+  }
+  // Finished Sites whose follow-up is due (a grace period ended) and whose chain no longer delivers.
+  // The chain joins a delivery that is still pending, so asking again costs nothing.
+  for (const migration of await getStore().listDocs<Migration>('publishing_media_migrations', {
+    filters: [{ field: 'source_cleanup_pending', op: '==', value: true }],
+  })) {
+    if (migration.scope !== 'site' || !migration.site_id || !migration.source_cleanup_at || migration.source_cleanup_at > Date.now()) continue;
+    if (['queued', 'running'].includes(migration.state)) continue;
+    const { enqueueMediaMigration } = await import('./media-migration-queue');
+    await enqueueMediaMigration(migration.org_id, 0, migration.site_id);
   }
 }

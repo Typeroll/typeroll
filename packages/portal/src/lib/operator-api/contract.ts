@@ -7,6 +7,7 @@ import type {
   SiteDnsScope, SiteDnsStatus, SiteRole,
 } from '@typeroll/shared';
 import type { SiteDnsAccessEntry } from '../publishing/site-dns/service';
+import type { LeftoverTotals } from '../publishing/platform-leftovers';
 // The narrow internal API that the private Typeroll Cloud operator uses on
 // Cloudflare instead of writing Core data directly.
 //
@@ -30,7 +31,7 @@ export const OPERATOR_API_VERSION = 1;
  * feature before calling its methods, so a newer operator works against an
  * older Core without a version bump.
  */
-export const OPERATOR_API_FEATURES = ['site_members', 'site_dns', 'site_transfers', 'site_transfer_hook_events'] as const;
+export const OPERATOR_API_FEATURES = ['site_members', 'site_dns', 'site_transfers', 'site_transfer_hook_events', 'platform_storage_leftovers'] as const;
 export type OperatorApiFeature = (typeof OPERATOR_API_FEATURES)[number];
 
 export type DocumentData = Record<string, unknown>;
@@ -221,6 +222,51 @@ export interface OperatorSiteTransferHookEvent {
   signed: boolean;
 }
 
+/**
+ * What Organizations still keep in the platform's storage (feature
+ * `platform_storage_leftovers`), for one Site, one Organization or all of them.
+ * A dry run unless `apply` is true. `ignoreGrace` (only with `apply`) also
+ * removes earlier copies whose grace period is not over; every other
+ * condition still holds (lib/publishing/platform-leftovers.ts).
+ */
+export interface OperatorPlatformLeftoversRequest {
+  operator: OperatorActor;
+  orgId?: string;
+  /** Needs `orgId`. */
+  siteId?: string;
+  apply?: boolean;
+  ignoreGrace?: boolean;
+  /** The `next` of a previous call with the same scope. */
+  cursor?: string | null;
+  /** Pages of media records this call reads at most (default and maximum 20, 100 records each). */
+  limit?: number;
+}
+
+/**
+ * Counts of this call only: add them up over the calls of one run. `totals`
+ * has one entry per storage provider (`draft_r2`, `legacy_r2`) and kind
+ * (`media_source` and `font_source`: earlier copies of moved files, the ones
+ * that can be removed; `media` and `font`: files still stored on the
+ * platform), with how many are eligible, blocked and why (`blocked_by`),
+ * removed and failed. Sizes are the ones recorded on the records.
+ */
+export interface OperatorPlatformLeftoversResult {
+  dry_run: boolean;
+  ignore_grace: boolean;
+  /** Organizations and Sites this call finished. */
+  organizations: number;
+  sites: number;
+  totals: LeftoverTotals[];
+  /** Organizations with leftovers among those read, and whether their media storage is connected. */
+  by_organization: Array<{ org_id: string; connected: boolean; sites: number; totals: LeftoverTotals[] }>;
+  /** Earlier copies recorded without a time whose grace period this call started (`apply` only). */
+  grace_started: number;
+  /** Sites whose media migration was asked to move files still stored on the platform (`apply` only). */
+  migrations_requested: number;
+  /** More remains: call again with `cursor: next`. */
+  next: string | null;
+}
+
 export interface OperatorApiDescription { api: 'typeroll-operator'; version: number; data_schema_version: number; features: OperatorApiFeature[] }
 
 /** The methods of the `OperatorApi` entrypoint. */
@@ -265,6 +311,8 @@ export interface OperatorApiMethods {
   confirmSiteTransferDomainMoved(change: { operator: OperatorActor; authority: OperatorSiteTransferAuthority; transferId: string; domain: string }): Promise<OperatorSiteTransferResult<OperatorSiteTransferView>>;
   /** Feature `site_transfer_hook_events`: the hook event of a completed transfer (or one in its hooks step) for a repair run, signed when the deployment signs. */
   getSiteTransferHookEvent(ref: { operator: OperatorActor; transferId: string; decisions?: Record<string, 'source' | 'target'> }): Promise<OperatorSiteTransferResult<OperatorSiteTransferHookEvent>>;
+  /** Feature `platform_storage_leftovers`: report what Organizations still keep in platform storage; with `apply`, remove the earlier copies that may go. */
+  reviewPlatformStorageLeftovers(request: OperatorPlatformLeftoversRequest): Promise<OperatorPlatformLeftoversResult>;
 }
 
 export const OPERATOR_API_METHOD_NAMES = [
@@ -276,6 +324,7 @@ export const OPERATOR_API_METHOD_NAMES = [
   'readSiteDns', 'listSiteDnsRecords', 'readSiteDnsAudit', 'listSiteDnsAccess', 'listOrganizationSiteDns', 'changeSiteDnsRecord',
   'listSiteTransfers', 'getSiteTransfer', 'readSiteTransferInventory', 'proposeSiteTransfer', 'executeSiteTransfer', 'continueSiteTransfer', 'cancelSiteTransfer', 'confirmSiteTransferDomainMoved',
   'getSiteTransferHookEvent',
+  'reviewPlatformStorageLeftovers',
 ] as const satisfies ReadonlyArray<keyof OperatorApiMethods>;
 
 export const MAX_PAGE = 500;

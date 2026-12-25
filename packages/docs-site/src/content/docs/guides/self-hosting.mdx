@@ -1827,6 +1827,47 @@ moment with `step: "repair"`. It answers 409 `site_transfer_not_completed`
 before the site is in the target, and refuses a decision for an installation the
 target site does not have.
 
+## Files in the installation's private bucket
+
+Files uploaded before an Organization connected its own R2 storage are kept in
+the installation's private bucket (`R2_PRIVATE_BUCKET`). They do not stay there.
+When the Organization's storage becomes ready, each Site's media migration
+copies its media and fonts to the Organization's bucket, verifies each copy
+and switches the record. Seven days after the switch, the copy in the private
+bucket is removed, if the Organization's copy still answers with the recorded
+size and checksum, the key is under the Site's own prefix, and no other record
+or Site uses it. Fonts kept in the document store (an installation without a
+private bucket) stay there.
+
+Nothing is removed for an Organization without connected storage, and nothing
+is ever deleted from an Organization's bucket. If an Organization connects the
+same bucket that the installation uses as its private bucket, source and
+destination are the same storage and every file stays. A different bucket in
+the same Cloudflare account is a separate destination: files move there and
+the private bucket's copies are removed as described. Earlier copies in the
+public media bucket (`R2_BUCKET`, from before private storage) are not removed
+this way, because published pages may still link to them; they go when the
+media item is deleted. With `TYPEROLL_SCHEDULED_WORK=hold`, nothing is deleted.
+
+The removal runs with each Site's media migration, so files migrated before
+Core 0.3.171 are picked up the next time that migration runs, and their seven
+days start then. An operator Worker can review them at once:
+`reviewPlatformStorageLeftovers({ operator, orgId?, siteId?, apply?,
+ignoreGrace?, cursor?, limit? })` (feature `platform_storage_leftovers`).
+Without `apply` it is a dry run: per storage (`draft_r2`, `legacy_r2`) and kind
+(`media_source`, `font_source`: earlier copies of moved files; `media`, `font`:
+files still stored in the installation's bucket) it counts files and recorded
+bytes, how many may be removed now, and how many are blocked and why
+(`grace_not_over`, `destination_missing`, `destination_mismatch`,
+`key_shared`, `organization_not_connected`, `not_moved`, `same_storage`,
+`legacy_public_storage` and others). With `apply: true` it removes what is
+eligible, starts the seven days for copies that never had a start, and asks a
+connected Site's media migration to move what is still in the private bucket.
+`ignoreGrace: true` (only with `apply`) skips the seven days and nothing else.
+One call reads at most 20 pages of 100 media records; while `next` is not
+null, call again with `cursor: next` and add up the counts. Bucket names and
+keys are not returned.
+
 ## Settings reference
 
 The profile sets these variables on both Workers from `self-host.cloudflare.json`:

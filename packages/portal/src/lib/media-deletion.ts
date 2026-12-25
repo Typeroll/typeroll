@@ -47,6 +47,7 @@ import {
 } from './media/public-copies';
 import { assertNoDanglingPointers, forwardSources, pointerFields, validateDeleteTargets, type MediaDeleteOptions } from './media/forwarding';
 import { getSiteDomains } from './publishing/domain-config';
+import { earlierCopy } from './media/migration-source';
 
 /**
  * Where a migrated record's earlier copy sat in the platform's managed bucket,
@@ -101,11 +102,12 @@ export function mediaObjects(media: Media): MediaObject[] {
 
   add(media.storage?.key, 'storage', media.storage ?? null);
   add(media.r2_key, 'r2_key', media.storage ? location : null);
-  if (media.migration_source?.bucket && media.migration_source.key) {
+  // An earlier copy already removed after its grace period (publishing/platform-leftovers.ts) is not an object anymore.
+  const source = earlierCopy(media);
+  if (source) {
     // A legacy source is the platform's managed bucket, never an organization's
     // own R2: mapping it there made it undeletable (the organization's
     // connection never names the platform bucket), so its record was kept forever.
-    const source = media.migration_source;
     add(source.key, 'migration_source', source.provider === 'legacy_r2'
       ? { provider: 'legacy_r2', account_id: source.account_id ?? '', bucket: source.bucket }
       : {

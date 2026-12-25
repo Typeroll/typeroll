@@ -172,6 +172,17 @@ it('reads cache object metadata with HEAD without downloading its body', async (
   } finally { fetch.mockRestore(); }
 });
 
+it('returns an object\'s own metadata from HEAD', async () => {
+  const { HeadObjectCommand } = await import('../../lib/net/s3');
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { headers: { 'content-length': '3', 'x-amz-meta-sha256': 'abc123', 'X-Amz-Meta-Origin': 'migration' } }));
+  try {
+    const r2 = new S3Client({ endpoint: 'https://account.r2.cloudflarestorage.com', credentials: { accessKeyId: 'synthetic', secretAccessKey: 'synthetic' }, forcePathStyle: true });
+    expect((await r2.send(new HeadObjectCommand({ Bucket: 'private', Key: 'file.png' }))).Metadata).toEqual({ sha256: 'abc123', origin: 'migration' });
+    fetch.mockResolvedValue(new Response(null, { headers: { 'content-length': '3' } }));
+    expect((await r2.send(new HeadObjectCommand({ Bucket: 'private', Key: 'file.png' }))).Metadata).toBeUndefined();
+  } finally { fetch.mockRestore(); }
+});
+
 describe('multipart uploads', () => {
   it('opens an upload with the object\'s headers and returns its id, once', async () => {
     const { CreateMultipartUploadCommand } = await import('../../lib/net/s3');

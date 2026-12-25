@@ -123,7 +123,9 @@ export type ObjectBody = ReadableStream<Uint8Array> & AsyncIterable<Uint8Array> 
   transformToByteArray(): Promise<Uint8Array>;
   transformToString(encoding?: string): Promise<string>;
 };
-export interface GetObjectOutput { Body?: ObjectBody; ContentLength?: number; ContentType?: string; ETag?: string; CacheControl?: string; ContentDisposition?: string; LastModified?: Date }
+export interface GetObjectOutput { Body?: ObjectBody; ContentLength?: number; ContentType?: string; ETag?: string; CacheControl?: string; ContentDisposition?: string; LastModified?: Date;
+  /** The object's own metadata (`x-amz-meta-*`), names in lower case; absent when it has none. */
+  Metadata?: Record<string, string> }
 export interface PutObjectOutput { ETag?: string }
 export interface CopyObjectOutput { CopyObjectResult?: { ETag?: string; LastModified?: Date } }
 export type DeleteObjectOutput = Record<string, never>;
@@ -370,6 +372,8 @@ export class S3Client {
     if (command instanceof GetObjectCommand || command instanceof HeadObjectCommand) {
       const length = response.headers.get('content-length');
       const modified = response.headers.get('last-modified');
+      const metadata: Record<string, string> = {};
+      response.headers.forEach((value, name) => { if (name.toLowerCase().startsWith('x-amz-meta-')) metadata[name.toLowerCase().slice('x-amz-meta-'.length)] = value; });
       return {
         ...(response.body ? { Body: withHelpers(response.body) } : {}),
         ...(length !== null ? { ContentLength: Number(length) } : {}),
@@ -377,6 +381,7 @@ export class S3Client {
         CacheControl: response.headers.get('cache-control') ?? undefined,
         ...(response.headers.get('content-disposition') ? { ContentDisposition: response.headers.get('content-disposition')! } : {}),
         ...(modified ? { LastModified: new Date(modified) } : {}),
+        ...(Object.keys(metadata).length ? { Metadata: metadata } : {}),
         ETag: etag,
       } as Output<C>;
     }
