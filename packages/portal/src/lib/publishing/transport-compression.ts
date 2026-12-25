@@ -45,7 +45,19 @@ const ACTION_PARAMETERS = JSON.stringify({ response_body_buffering: 'none' });
 
 export type TransportCompressionState = 'enabled' | 'permission_required' | 'unavailable' | 'not_applicable' | 'degraded';
 export type TransportCompressionCode =
+  /**
+   * `enabled`: the rule was read back exactly. For a live website host its address records were also read as proxied
+   * (`proxied: true`). In a domain preparation the rule is ensured ahead of the switch for a host that is not live
+   * yet: its record is not read and the report has no `proxied`.
+   */
   | 'rule_verified'
+  /**
+   * `enabled`: the rule was read back exactly, but the live website host's record is DNS only, and Cloudflare applies
+   * zone rules to proxied traffic only, so the rule does not act on the host now (`proxied: false`, `next_step`).
+   */
+  | 'host_not_proxied'
+  /** `enabled`: the rule was read back exactly; whether the live website host is proxied could not be read (`proxied: null`). */
+  | 'proxy_unverified'
   /** `enabled`: the website host is the Pages project's own pages.dev address, which needs no rule. */
   | 'pages_dev'
   /** `unavailable`, on a pages.dev website host: the project adds the Web Analytics script, or could not be read. */
@@ -77,6 +89,15 @@ export interface TransportCompressionReport {
   next_step?: string | null;
   /** `approve_update`: one approval on the connection's Cloudflare card adds the permission. */
   action?: 'approve_update' | null;
+  /**
+   * Whether Cloudflare proxies the live website host, read from its address records once the rule was verified: the
+   * rule acts on proxied traffic only. True with rule_verified, false with host_not_proxied, null with
+   * proxy_unverified. Absent in every other report, in a domain preparation's (its host is not live yet, so its record is not read)
+   * and in reports recorded before Core 0.3.174.
+   */
+  proxied?: boolean | null;
+  /** With host_not_proxied: the host's address records as Cloudflare reports them. */
+  records?: Array<{ type: string; content: string; proxied: boolean }>;
   /** With code provider_error: what Cloudflare answered (HTTP status, numeric error codes, operation), when it answered. */
   provider_error?: TransportProviderFailure;
   checked_at: string;
@@ -162,7 +183,7 @@ export function compressionTargets(files: BuiltFile[]): CompressionTargets {
 export interface TransportProviderFailure { status: number; codes: number[]; operation: string | null }
 
 export type TransportRuleResult = { proof: TransportCompressionProof; reason: null } |
-  { proof: null; reason: Exclude<TransportCompressionCode, 'rule_verified' | 'version_address' | 'fallback_host' | 'domain_not_active' | 'external_dns' | 'zone_unavailable' | 'dry_run' | 'rule_changed' | 'next_publication' | 'pages_dev' | 'pages_web_analytics' | 'pages_project_unreadable'> | 'rule_in_use'; provider?: TransportProviderFailure };
+  { proof: null; reason: Exclude<TransportCompressionCode, 'rule_verified' | 'host_not_proxied' | 'proxy_unverified' | 'version_address' | 'fallback_host' | 'domain_not_active' | 'external_dns' | 'zone_unavailable' | 'dry_run' | 'rule_changed' | 'next_publication' | 'pages_dev' | 'pages_web_analytics' | 'pages_project_unreadable'> | 'rule_in_use'; provider?: TransportProviderFailure };
 
 /**
  * The deterministic `ref` of a Site's rule. Site ids are unique only within an Organization, and one Cloudflare zone
@@ -436,9 +457,24 @@ export async function prepareTransportCompression(ctx: TransportCompressionConte
       return report('not_applicable', 'domain_not_active', `${ctx.host} is not the active website host yet and Typeroll's Configuration Rule ${ref} in ${zone.name} still serves the live host, so it moves when the switch makes ${ctx.host} live. ${keeps}`, { hosts, zone_id: zone.id, rule_ref: ref });
     }
     if (result.proof) {
-      return { frozen: { hosts: result.proof.hosts, zone_id: zone.id, rule_ref: ref },
-        report: { state: 'enabled', code: 'rule_verified', hosts: result.proof.hosts, zone_id: zone.id, rule_ref: ref, checked_at: result.proof.verified_at,
-          message: `Typeroll's Configuration Rule ${ref} in ${zone.name} stops Cloudflare from changing HTML on ${result.proof.hosts.join(', ')}, so it is sent compressed.` } };
+      const frozen = { hosts: result.proof.hosts, zone_id: zone.id, rule_ref: ref };
+      const verified = { state: 'enabled' as const, hosts: result.proof.hosts, zone_id: zone.id, rule_ref: ref, checked_at: result.proof.verified_at };
+      const stops = `Typeroll's Configuration Rule ${ref} in ${zone.name} stops Cloudflare from changing HTML on ${result.proof.hosts.join(', ')}`;
+      // A domain preparation's host is not live yet, so its record is not read: the report has no `proxied`. The first
+      // publication after the switch reads it.
+      if (ahead) return { frozen, report: { ...verified, code: 'rule_verified', message: `${stops}, so it is sent compressed.` } };
+      // The rule acts on proxied traffic only, so it is verified for a live host only with a proxied record. A DNS-only
+      // or unreadable record changes what is reported, never what is published: no zone feature changes HTML on a host
+      // Cloudflare does not proxy, and the rule is in place for when it is proxied, so no-transform is dropped either way.
+      const { describeAddressRecords, websiteRecordProxyStep, websiteRecordState } = await import('./domain-provider');
+      const proxy = await websiteRecordState(dns.provider, zone, ctx.host).catch(error => { logSkipped('transport-compression/prepareTransportCompression/websiteRecordState', error); return null; });
+      if (proxy?.proxied === true) return { frozen, report: { ...verified, code: 'rule_verified', proxied: true, message: `${stops}, so it is sent compressed.` } };
+      if (proxy?.dnsOnly) {
+        return { frozen, report: { ...verified, code: 'host_not_proxied', proxied: false, records: proxy.records, next_step: websiteRecordProxyStep(ctx.host, zone.name),
+          message: `Typeroll's Configuration Rule ${ref} is in place in ${zone.name}, but it does not act on ${ctx.host} now: the website record is DNS only (${describeAddressRecords(proxy.records)}), and Cloudflare applies zone rules to proxied traffic only. Zone features that change HTML do not act on a DNS-only host either, so this publication drops no-transform; the check after publishing records whether its pages came compressed.` } };
+      }
+      return { frozen, report: { ...verified, code: 'proxy_unverified', proxied: null,
+        message: `${stops} once Cloudflare proxies it, and this publication drops no-transform. Typeroll could not confirm that the website record of ${ctx.host} is proxied (${proxy ? 'the zone has no address record for that name' : 'its DNS records could not be read'}); the rule acts on proxied traffic only.` } };
     }
     if (result.reason === 'permission_required') return report('permission_required', 'permission_required', permissionMessage, { hosts, zone_id: zone.id, rule_ref: ref, ...await nextStep(dns.groupId) });
     const messages: Record<string, string> = {
@@ -503,7 +539,9 @@ export async function recheckTransportCompression(input: { orgId: string; groupI
   }
   const mine = rules.filter(rule => rule?.ref === ref);
   if (mine.length === 1 && exact(mine[0], ref, expression) && !conflicting(rules, ref)) return null;
-  return { ...report, state: 'degraded', code: 'rule_changed', checked_at: now(),
+  // What the earlier report said about the host's record belongs to that code, not to this one.
+  const { proxied: _proxied, records: _records, next_step: _nextStep, ...kept } = report;
+  return { ...kept, state: 'degraded', code: 'rule_changed', checked_at: now(),
     message: `Typeroll's Configuration Rule ${ref} changed in Cloudflare after this publication verified it, so Cloudflare may change HTML on ${hosts.join(', ')}. ` +
       'This publication was not stopped. The next publication checks the rule again and keeps no-transform unless it is verified.' };
 }

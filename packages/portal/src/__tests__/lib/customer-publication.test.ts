@@ -2848,6 +2848,185 @@ describe('compressed HTML on the website host', () => {
   });
 });
 
+// A site may publish on a subdomain only, such as a blog or documentation host, also several levels below the zone.
+// It has no www name and no apex of its own; a DNS-only website record there is reported, never a reason to stop.
+describe.each(['blog.example.com', 'docs.eu.example.com'])('a site whose only website host is %s', host => {
+  const ref = `typeroll_compression_${createHash('sha256').update('org\0site').digest('hex').slice(0, 16)}`;
+  const hosts = { website_host: host, media_host: null, media_path_prefix: '' };
+  async function onSubdomain(dns_mode: 'automatic' | 'external' = 'automatic') {
+    const domains = await getSiteDomains('org', 'site');
+    await saveSiteDomains('org', 'site', { revision: domains.revision, website_host: host, dns_mode });
+    await getStore().updateDoc(siteDomainConfigPath('org', 'site'), { active: hosts, active_dns_mode: dns_mode });
+  }
+  async function grantConfigSettings() {
+    vi.stubEnv('INTEGRATIONS_SECRET_KEY', 'synthetic-encryption-key-for-tests-only-32chars');
+    await getStore().setDoc(connectionPath('org', 'cloudflare'), { status: 'connected', revision: 'cf', auth_method: 'oauth', media_ready: true, cloudflare: { account_id: 'a'.repeat(32), bucket: 'originals', public_bucket: 'public' },
+      encrypted_credentials: sealCredentials('org', 'cloudflare', { oauth: { access_token: 'synthetic', refresh_token: 'synthetic', expires_at: Date.now() + 3_600_000,
+        scope: 'account-settings.read page.read page.write offline_access zone.read dns.read dns.write config-settings.read config-settings.write' } }) });
+  }
+  /** The zone example.com with the host's website record (`proxied`) and a Configuration Rules entrypoint. */
+  function zone(proxied: boolean) {
+    let ruleset: any = null;
+    let record: any = { id: 'dns', name: host, type: 'CNAME', content: `${project}.pages.dev`, proxied };
+    const provider = mocks.cloudflare.getMockImplementation()!;
+    mocks.cloudflare.mockImplementation(async (route: string, request?: any) => {
+      if (route.startsWith('/zones?')) return route.includes('name=example.com&') ? [{ id: 'zone', name: 'example.com', status: 'active', account: { id: 'a'.repeat(32) } }] : [];
+      if (route.includes('/dns_records') && !request?.method) return [record];
+      // An approved switch writes the reviewed record; the zone then holds what was written.
+      if (route.includes('/dns_records') && request?.body?.name === host) { record = { ...record, ...request.body }; return {}; }
+      if (route === '/zones/zone/rulesets/phases/http_config_settings/entrypoint' && !request?.method) return ruleset ? structuredClone(ruleset) : null;
+      if (route === '/zones/zone/rulesets' && request?.method === 'POST') { ruleset = { id: 'config', rules: request.body.rules.map((rule: any) => ({ ...rule, id: 'own' })) }; return ruleset; }
+      return provider(route, request);
+    });
+  }
+  const dnsWrites = () => mocks.cloudflare.mock.calls.filter(([route, request]) => request?.method && String(route).includes('/dns_records'));
+  async function publish() {
+    expect(await executeCustomerPublication(args)).toBe('waiting');
+    complete(); mocks.probe.mockResolvedValue(true);
+    expect(await executeCustomerPublication(args)).toBe('ran');
+    return getStore().getDoc<any>(jobPath);
+  }
+  const pushed = () => JSON.parse(mocks.push.mock.calls[0][1].files['publication.json']);
+
+  it('publishes and goes live with a proxied record, with nothing to report', async () => {
+    await onSubdomain(); await grantConfigSettings(); zone(true);
+    const job = await publish();
+    expect(job).toMatchObject({ status: 'succeeded', deploy_url: `https://${host}`, transport_compression: { state: 'enabled', code: 'rule_verified', proxied: true, hosts: [host] } });
+    expect(job.warnings ?? []).toEqual([]);
+    expect(await getSiteDomains('org', 'site')).toMatchObject({ state: 'live', active: hosts, published: { hosts } });
+  });
+
+  it('publishes and goes live with a DNS-only record under automatic DNS, and says what that means', async () => {
+    await onSubdomain(); await grantConfigSettings(); zone(false);
+    const job = await publish();
+    // The publication is exactly what it is with a proxied record: live, succeeded and without no-transform on the host.
+    expect(job).toMatchObject({ status: 'succeeded', deploy_url: `https://${host}` });
+    expect(pushed().transport_compression).toEqual({ hosts: [host], zone_id: 'zone', rule_ref: ref });
+    expect(await getSiteDomains('org', 'site')).toMatchObject({ state: 'live', active: hosts, published: { hosts } });
+    // The report no longer claims a verified rule and says what a DNS-only record means. DNS only is a working choice,
+    // so no publication carries a warning for it, the first as little as the next.
+    expect(job.transport_compression).toMatchObject({ state: 'enabled', code: 'host_not_proxied', proxied: false, hosts: [host], records: [{ type: 'CNAME', proxied: false }],
+      next_step: expect.stringMatching(/^No action is required\./), observed: { url: `https://${host}/` } });
+    expect(job.warnings ?? []).toEqual([]);
+    expect(JSON.stringify([job.transport_compression.message, job.transport_compression.next_step])).not.toContain('www.');
+    // Typeroll reported it; it did not change the record.
+    expect(dnsWrites()).toEqual([]);
+  });
+
+  it('publishes and goes live with a DNS-only record where DNS is managed outside Typeroll, without a warning', async () => {
+    await onSubdomain('external'); await grantConfigSettings(); zone(false);
+    const job = await publish();
+    expect(job).toMatchObject({ status: 'succeeded', deploy_url: `https://${host}`, transport_compression: { state: 'not_applicable', code: 'external_dns' } });
+    expect(job.transport_compression).not.toHaveProperty('proxied');
+    expect(job.warnings ?? []).toEqual([]);
+    expect(await getSiteDomains('org', 'site')).toMatchObject({ state: 'live', active: hosts });
+    expect(dnsWrites()).toEqual([]);
+  });
+
+  it('prepares a domain change, takes its approval and goes live, also from a DNS-only record', async () => {
+    await onSubdomain(); await grantConfigSettings(); zone(false);
+    await getStore().setDoc(paths.deploy('org', 'site', 'baseline'), { version_id: 'main', status: 'queued' });
+    const baseline = { ...args, jobId: 'baseline' };
+    await executeCustomerPublication(baseline); complete(); mocks.probe.mockResolvedValue(true);
+    expect(await executeCustomerPublication(baseline)).toBe('ran');
+    expect(await getStore().getDoc<any>(paths.deploy('org', 'site', 'baseline'))).toMatchObject({ status: 'succeeded', transport_compression: { code: 'host_not_proxied' } });
+    expect(dnsWrites()).toEqual([]);
+    // Prepare: the same publication again as a candidate that waits for approval.
+    const target = await getStore().getDoc<any>(`${paths.site('org', 'site')}/publishing_targets/main`);
+    const saved = await getSiteDomains('org', 'site');
+    await getStore().updateDoc(jobPath, { publication_intent: 'domain_prepare', domain_revision: saved.publication_revision ?? saved.revision, source_publication: target.last_publication });
+    mocks.push.mockClear(); mocks.deployment = null; mocks.probe.mockResolvedValue(false);
+    await executeCustomerPublication(args);
+    complete(mocks.push.mock.calls[0][1].branch); mocks.probe.mockResolvedValue(true);
+    expect(await executeCustomerPublication(args)).toBe('ran');
+    const prepared = await getSiteDomains('org', 'site');
+    expect(prepared).toMatchObject({ state: 'ready_to_switch', candidate: { job_id: 'job' }, preparation: { hostname: host, action: 'approve_cutover', certificate_ready: true } });
+    expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'running', phase: 'awaiting domain cutover approval' });
+    expect(dnsWrites()).toEqual([]);
+    // Approve: the reviewed record is switched, proxied, and the host goes live.
+    await getStore().updateDoc(siteDomainConfigPath('org', 'site'), { cutover_approved_revision: prepared.revision, approved_preparation: prepared.preparation });
+    await executeCustomerPublication(args);
+    complete('main');
+    for (let attempt = 0; attempt < 4 && (await getStore().getDoc<any>(jobPath)).status === 'running'; attempt++) await executeCustomerPublication(args);
+    expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded', phase: 'live', deploy_url: `https://${host}` });
+    expect(await getSiteDomains('org', 'site')).toMatchObject({ state: 'live', active: hosts, candidate: { job_id: 'job' } });
+    expect(dnsWrites().map(([, request]) => [request.method, request.body.name, request.body.proxied])).toEqual([['PATCH', host, true]]);
+  });
+
+  const staleChange = () => ({ state: 'live',
+    candidate: { id: 'old', job_id: 'old-job', revision: 'old-revision', commit: 'c', deployment_id: 'd', verified_at: '2026-11-01T00:00:00.000Z', source_publication_id: 'older' },
+    preparation: { hostname: host, provider_status: 'active', certificate_ready: true, requirements: [], dns_fingerprint: 'reviewed', action: 'approve_cutover', has_existing_traffic: true },
+    cutover_approved_revision: null, approved_preparation: null });
+
+  it('clears a stale domain change when a later publication goes live, and keeps publishing', async () => {
+    await onSubdomain(); zone(false);
+    await getStore().updateDoc(siteDomainConfigPath('org', 'site'), staleChange());
+    // The candidate's job still waits for an approval that a live site cannot give.
+    await getStore().setDoc(paths.deploy('org', 'site', 'old-job'), { version_id: 'main', status: 'running', phase: 'awaiting domain cutover approval', publication_intent: 'domain_prepare' });
+    const revision = (await getSiteDomains('org', 'site')).revision;
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const job = await publish();
+    expect(job).toMatchObject({ status: 'succeeded', deploy_url: `https://${host}` });
+    const domains = await getSiteDomains('org', 'site');
+    expect(domains).toMatchObject({ state: 'live', revision, active: hosts, published: { hosts, job_id: 'job' }, candidate: null, preparation: null });
+    expect(domains.hidden_launch_accepted ?? null).toBeNull();
+    expect(info.mock.calls.map(([line]) => { try { return JSON.parse(String(line)); } catch { return null; } }))
+      .toContainEqual({ event: 'domain_stale_preparation_cleared', org_id: 'org', site_id: 'site', candidate_id: 'old', by: 'publication', publication_id: domains.published!.publication_id });
+    // Its job is closed in words that fit a live site: nothing is to be prepared again.
+    const closed = await getStore().getDoc<any>(paths.deploy('org', 'site', 'old-job'));
+    expect(closed).toMatchObject({ status: 'failed', phase: 'superseded', error: expect.stringContaining('The site is live') });
+    expect(closed.error).not.toMatch(/Prepare for domain switch again/);
+    expect(dnsWrites()).toEqual([]);
+  });
+
+  it('keeps the choice to launch hidden from search engines when a publication clears the stale domain change', async () => {
+    await onSubdomain(); zone(true);
+    await getStore().updateDoc(siteDomainConfigPath('org', 'site'), staleChange());
+    await getStore().setDoc(paths.deploy('org', 'site', 'old-job'), { version_id: 'main', status: 'failed', phase: 'superseded', publication_intent: 'domain_prepare', allow_noindex_launch: true });
+    const { hiddenLaunchAccepted } = await import('../../lib/publishing/launch-robots');
+    expect((await publish()).status).toBe('succeeded');
+    const domains = await getSiteDomains('org', 'site');
+    expect(domains).toMatchObject({ state: 'live', candidate: null, preparation: null, hidden_launch_accepted: true });
+    expect(await hiddenLaunchAccepted('org', 'site', domains)).toBe(true);
+    // The job that carried the choice can go; the choice stays with the live site.
+    await getStore().deleteDoc(paths.deploy('org', 'site', 'old-job'));
+    expect(await hiddenLaunchAccepted('org', 'site', domains)).toBe(true);
+  });
+
+  it('does not clear a candidate that waits for approval when a normal publication runs', async () => {
+    await onSubdomain(); await grantConfigSettings(); zone(false);
+    await getStore().setDoc(paths.deploy('org', 'site', 'baseline'), { version_id: 'main', status: 'queued' });
+    const baseline = { ...args, jobId: 'baseline' };
+    await executeCustomerPublication(baseline); complete(); mocks.probe.mockResolvedValue(true);
+    expect(await executeCustomerPublication(baseline)).toBe('ran');
+    // A domain change to another host of the zone is prepared and waits for approval.
+    const next = host.replace(/^[^.]+/, 'new');
+    const before = await getSiteDomains('org', 'site');
+    const saved = await saveSiteDomains('org', 'site', { revision: before.revision, website_host: next, dns_mode: 'automatic' });
+    const target = await getStore().getDoc<any>(`${paths.site('org', 'site')}/publishing_targets/main`);
+    await getStore().setDoc(paths.deploy('org', 'site', 'cand-job'), { version_id: 'main', status: 'running', phase: 'awaiting domain cutover approval', publication_intent: 'domain_prepare' });
+    await getStore().updateDoc(siteDomainConfigPath('org', 'site'), { state: 'ready_to_switch',
+      candidate: { id: 'cand', job_id: 'cand-job', revision: saved.publication_revision ?? saved.revision, commit: 'c', deployment_id: 'd', verified_at: new Date().toISOString(), source_publication_id: target.last_publication.publication_id },
+      preparation: { hostname: next, provider_status: 'active', certificate_ready: true, requirements: [], dns_fingerprint: 'reviewed', action: 'approve_cutover', has_existing_traffic: false } });
+    // A normal publication at the current address: the waiting change is not a leftover and is not cleared.
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    await getStore().setDoc(paths.deploy('org', 'site', 'normal'), { version_id: 'main', status: 'queued' });
+    const normal = { ...args, jobId: 'normal' };
+    mocks.push.mockClear(); mocks.deployment = null; mocks.probe.mockResolvedValue(false);
+    await executeCustomerPublication(normal);
+    if (mocks.push.mock.calls.length) complete(mocks.push.mock.calls[0][1].branch);
+    mocks.probe.mockResolvedValue(true);
+    for (let attempt = 0; attempt < 4 && ['queued', 'running'].includes((await getStore().getDoc<any>(paths.deploy('org', 'site', 'normal')))!.status); attempt++) await executeCustomerPublication(normal);
+    expect(await getStore().getDoc<any>(paths.deploy('org', 'site', 'normal'))).toMatchObject({ status: 'succeeded', deploy_url: `https://${host}` });
+    const after = await getSiteDomains('org', 'site');
+    expect(after.state).not.toBe('live');
+    expect(after).toMatchObject({ candidate: { id: expect.any(String) }, preparation: { hostname: next } });
+    expect(after.active).toEqual(hosts);
+    expect(info.mock.calls.map(([line]) => String(line)).some(line => line.includes('domain_stale_preparation_cleared'))).toBe(false);
+    info.mockRestore();
+  });
+});
+
 describe('repositories with "Only select repositories"', () => {
   const repository = { private: true, owner: { id: 123 }, id: 789, default_branch: 'main', description: `Generated Typeroll site ${prefix}` };
   let delays: readonly number[];

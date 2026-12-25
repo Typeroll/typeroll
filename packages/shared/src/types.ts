@@ -2408,10 +2408,19 @@ export interface DeployJob {
    * (`response_body_buffering: "none"`) was read back in the host's zone and the publication drops `no-transform` for
    * `hosts`, or (code `pages_dev`) the website host is the project's own pages.dev address, which needs no rule. Every
    * other state keeps `no-transform` on the website host: HTML stays byte-exact and uncompressed. Never blocks a
-   * publication. A missing permission is also a line in `warnings`.
+   * publication. A missing permission is also a line in `warnings`. With `enabled`, code `rule_verified` with
+   * `proxied: true` also means the live website host's record was read as proxied; `rule_verified` without `proxied`
+   * is a domain preparation's report, whose host is not live yet and whose record was not read. `host_not_proxied`
+   * means the rule is in place but does not act because the live host's record is DNS only (`proxied: false`,
+   * `records`, `next_step`; a working setup, not a warning), and `proxy_unverified` that the record could not be read
+   * (`proxied: null`). Cloudflare applies zone rules to proxied traffic only.
    */
   transport_compression?: { state: 'enabled' | 'permission_required' | 'unavailable' | 'not_applicable' | 'degraded'; code: string; message: string;
     hosts?: string[]; zone_id?: string; rule_ref?: string; next_step?: string | null; action?: 'approve_update' | null; checked_at: string;
+    /** Whether Cloudflare proxies the live website host (from Core 0.3.174); absent when it was not read, as in a domain preparation. */
+    proxied?: boolean | null;
+    /** With code host_not_proxied: the host's address records as Cloudflare reports them. */
+    records?: Array<{ type: string; content: string; proxied: boolean }>;
     /** Text on the Pages project's own `pages.dev` and version addresses: compressed, or not because the project adds the Web Analytics script or could not be read. */
     pages_dev?: 'compressed' | 'web_analytics' | 'project_unreadable';
     /** With code provider_error: Cloudflare's HTTP status, numeric error codes and the operation, when it answered. */

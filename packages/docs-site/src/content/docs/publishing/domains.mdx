@@ -666,6 +666,83 @@ it. The checks only read public responses and provider status; their only
 provider write is Cloudflare's validation retry for the Pages custom domain.
 Typeroll never changes DNS or rolls back the switch because of them.
 
+## A live site that still shows an unfinished domain change
+
+A site can be live on its domain and still store an earlier domain change that
+asks for approval: a candidate that is not the site's live publication, with a
+preparation nobody approved. This happens when the address became live without
+that stored change being the one that was switched. The site is served
+correctly; the leftover only confuses the domain guide and
+`read_publishing_domains`.
+
+From Core 0.3.174 Typeroll removes it in two ways:
+
+- **The next publication that goes live** at the current address removes it by
+  itself. Nothing in that publication changes otherwise.
+- **Refresh domain setup** in **Publishing** (`refresh` in the domain guide,
+  `guide_publishing_domain_change` with `action: "refresh"`) removes it now. The
+  guide shows the check `stale_preparation` and `next_action: "refresh"` while
+  such a change is stored. The answer carries
+  `stale_preparation: { cleared, candidate_id }`. It does not build, publish or
+  change DNS, and repeating it does nothing.
+
+**The domain change of the live publication is not a leftover.** While the
+stored candidate is the publication the site serves, its preparation is kept,
+with the DNS records it lists (with external DNS, the records your administrator
+applied). The guide then says `next_action: "none"`, and a refresh answers
+`cleared: false` with `kept: "current_publication"`. The next publication that
+goes live replaces it and removes it. A change that was approved, switched and
+later replaced by newer publications is removed the same way, without a check or
+a `next_action` of its own; a refresh you ask for removes it too.
+
+Refresh refuses, and changes nothing, in these cases:
+
+| Answer                              | Meaning                                                                                                                                                  |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `409 domain_rollback_available`     | The stored change belongs to the publication that is live now and its switch can still be rolled back. It is removed when a newer publication goes live. |
+| `409 publication_in_progress`       | A publication is running. It removes the leftover itself when it goes live.                                                                              |
+| `409 domain_refresh_not_applicable` | The site is not live and no candidate waits for Cloudflare. A candidate that waits for approval is never removed; refresh reads it again as before.      |
+| `409 domain_revision_conflict`      | The `revision` or `candidate_id` you sent is not the stored one, or the settings changed meanwhile. Read them again.                                     |
+
+Removing the leftover keeps the domain revision, the active and published hosts,
+the serving check and the redirects of previous addresses. A launch that was
+approved with `allow_noindex_launch` stays approved.
+
+## A live website record that is DNS only
+
+Cloudflare applies a zone's rules (Typeroll's compression rule, redirect rules,
+cache rules, WAF) only to hosts whose DNS record is **Proxied**. When the record
+of the live website host is **DNS only**, Cloudflare Pages serves the site
+directly and those rules do not act on it. That is a working setup, and you may
+have chosen it. From Core 0.3.174 Typeroll says what it means instead of
+reporting a verified rule, and asks for nothing:
+
+- `read_publishing_domains` lists it under `host_checks.notes` (code
+  `website_record_not_proxied`, severity `info`, with `host`, `message`, `remedy`
+  and `records`), apart from `blockers` and `warnings`. **Publishing** shows it
+  under **About the live site**.
+- The domain guide has the check `website_record_not_proxied:<host>` with status
+  `info`, shown as **Note**.
+- The publication reports `transport_compression.code: "host_not_proxied"`
+  (`proxied: false`, with `records` and `next_step`). It is not a line in the
+  publication's `warnings`.
+
+None of these blocks or fails publishing, preparing, approving or switching, and
+Typeroll never changes the record itself. The note applies to any website host,
+an apex, `www` or any other subdomain at any depth. It looks only at the
+records that answer that host: its own, or the closest wildcard record of the
+zone when the host has no record of its own.
+
+No action is required. Turn on the proxy for the record only if you want
+Cloudflare's proxy features on the host (the zone's rules, cache and firewall);
+a later publication then reports the record as proxied. Before you do, check in
+Cloudflare that the host has a valid certificate at Cloudflare's edge: Typeroll
+does not verify that for a record you switch yourself.
+
+With external DNS you decide whether the record is proxied. Typeroll says
+nothing about a DNS-only record there; the publication reports
+`transport_compression` as `not_applicable` with code `external_dns`, as before.
+
 ## Release a domain the site no longer serves
 
 A site that publishes through your organization's accounts keeps its domain

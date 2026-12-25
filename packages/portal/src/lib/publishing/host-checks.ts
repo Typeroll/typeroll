@@ -6,7 +6,7 @@ import { domainPublicationIntent } from './domain-publication-intent';
 import { getConnection, ConnectionError } from './connections';
 import { cloudflareClient } from './cloudflare-oauth';
 import { siteHostingGroup } from './hosting-groups';
-import { findZone, inactiveZoneMessage, type ZoneSummary } from './domain-provider';
+import { coveredByUniversalSsl, describeAddressRecords, findZone, inactiveZoneMessage, websiteRecordProxyStep, websiteRecordState, type AddressRecordSummary, type ZoneSummary } from './domain-provider';
 import { classifyHostname } from '../domain-pair';
 import { observeWebsiteHost, providerDashboard, type ProviderHint } from './serving-host';
 import type { DomainConfiguration, PublicationHosts } from './domain-config';
@@ -16,8 +16,9 @@ type Provider = (route: string, options?: { method?: string; body?: unknown; mis
 export interface HostCheckItem {
   code: 'apex_zone_required' | 'apex_zone_in_other_account' | 'zone_not_active' | 'domain_zone_required' |
     'redirect_zone_required' | 'redirect_host_certificate_unavailable' | 'zone_check_unavailable' | 'redirect_outside_cloudflare' |
-    'previous_host_saas_hostname' | 'bulk_redirects_need_proxied_record' | import('./previous-hosts').PreviousHostIssueCode | import('./www-redirect').ImplicitRedirectIssueCode;
-  severity: 'blocking' | 'warning';
+    'previous_host_saas_hostname' | 'bulk_redirects_need_proxied_record' | 'website_record_not_proxied' | import('./previous-hosts').PreviousHostIssueCode | import('./www-redirect').ImplicitRedirectIssueCode;
+  /** `info` is a note about the live site (HostChecks.notes): nothing to resolve. */
+  severity: 'blocking' | 'warning' | 'info';
   host: string;
   message: string;
   /** What resolves it, when the message alone does not say. */
@@ -25,6 +26,8 @@ export interface HostCheckItem {
   zone?: { name: string; status: string; name_servers: string[] };
   /** The provider that answers the host now, from its response headers. */
   provider?: ProviderHint;
+  /** website_record_not_proxied: the address records of the live website host as Cloudflare reports them. */
+  records?: AddressRecordSummary[];
   /** bulk_redirects_need_proxied_record: the overflow count, who proxies the website record and what blocks it (BulkRedirectOutlook). */
   bulk_redirects?: { count: number; source: string; dns_mode: string; record: string | null; blocker: { code: string; message: string; next_step?: string } | null };
 }
@@ -43,22 +46,26 @@ export interface HostChecks {
   hosts: HostCheck[];
   blockers: HostCheckItem[];
   warnings: HostCheckItem[];
+  /** Facts about the live site that ask for nothing, for example a website record that is DNS only. Omitted when empty. */
+  notes?: HostCheckItem[];
 }
 
 export interface ZoneSource { account: 'hosting' | 'organization'; accountId: string; provider: Provider }
 
-/** Universal SSL covers the zone apex and first-level subdomains only. */
-export function coveredByUniversalSsl(host: string, zoneName: string) {
-  return host === zoneName || (host.endsWith(`.${zoneName}`) && host.slice(0, -zoneName.length - 1).split('.').length === 1);
-}
+export { coveredByUniversalSsl };
 
 /**
  * Classify saved future hosts against the zones Typeroll can read, before any build or DNS step.
  * Pages accepts an apex custom domain only when it is an active zone in the Pages project's account.
  */
+/** The zone each host was found in by checkPublicationHosts, so a later check of the same read does not look it up again. */
+const foundZones = new WeakMap<HostChecks, Map<string, { zone: ZoneSummary; source: ZoneSource }>>();
+
 export async function checkPublicationHosts(hosts: PublicationHosts, dnsMode: DomainConfiguration['dns_mode'], sources: ZoneSource[]): Promise<HostChecks> {
   const result: HostChecks = { checked_at: new Date().toISOString(), hosts: [], blockers: [], warnings: [] };
   const add = (item: HostCheckItem) => (item.severity === 'blocking' ? result.blockers : result.warnings).push(item);
+  const zones = new Map<string, { zone: ZoneSummary; source: ZoneSource }>();
+  foundZones.set(result, zones);
   const targets: Array<{ host: string; role: HostCheck['role'] }> = [
     ...(hosts.website_host ? [{ host: hosts.website_host, role: 'website' as const }] : []),
     ...(hosts.redirect_hosts ?? []).map(host => ({ host, role: 'redirect' as const })),
@@ -70,7 +77,7 @@ export async function checkPublicationHosts(hosts: PublicationHosts, dnsMode: Do
     for (const source of sources) {
       try {
         const zone = await findZone(source.provider, source.accountId, host);
-        if (zone) { found = { zone, source }; break; }
+        if (zone) { found = { zone, source }; zones.set(host, found); break; }
       } catch (error) { logSkipped('host-checks/checkPublicationHosts/findZone', error); unavailable = true; }
     }
     const zone = found ? { name: found.zone.name, status: found.zone.status, account: found.source.account, name_servers: found.zone.name_servers ?? [] } : null;
@@ -159,6 +166,38 @@ export function withPreviousHostChecks(checks: HostChecks, config: Pick<DomainCo
 }
 
 
+/**
+ * A live Site whose DNS Typeroll manages (automatic DNS) and whose active website host is answered by a DNS-only
+ * record: Cloudflare Pages serves it directly, and the zone's rules for the host (Typeroll's compression
+ * Configuration Rule, redirect rules, Bulk Redirects) do not act on it. That is a working setup and may be chosen on
+ * purpose, so this is a note (`info`), never a warning or a blocker: nothing is asked for and publishing, preparing
+ * and switching go on. The same for any website host: an apex, a www name or any other subdomain. Silent with
+ * external DNS and when the record cannot be read. `checked` is the checkPublicationHosts result of the same read:
+ * its zone is reused instead of looked up again. Read only.
+ */
+export async function liveWebsiteRecordCheck(config: DomainConfiguration, sources: ZoneSource[], checked?: HostChecks | null): Promise<HostCheckItem | null> {
+  const host = config.active?.website_host;
+  if (config.state !== 'live' || !host || host.endsWith('.pages.dev') || (config.active_dns_mode ?? config.dns_mode) !== 'automatic') return null;
+  const note = async (zone: ZoneSummary, source: ZoneSource): Promise<HostCheckItem | null> => {
+    if (zone.status !== 'active') return null;
+    const state = await websiteRecordState(source.provider, zone, host);
+    if (!state.dnsOnly) return null;
+    return { code: 'website_record_not_proxied', severity: 'info', host, records: state.records,
+      zone: { name: zone.name, status: zone.status, name_servers: zone.name_servers ?? [] },
+      message: `${host} is live and its website record in ${zone.name} is DNS only: ${describeAddressRecords(state.records)}${state.wildcard ? ` (the wildcard record ${state.wildcard})` : ''}. The site is served without Cloudflare's proxy, so the rules of ${zone.name} do not act on ${host} (Typeroll's compression Configuration Rule, redirect rules and Bulk Redirects among them). Publishing is not affected.`,
+      remedy: websiteRecordProxyStep(host, zone.name) };
+  };
+  try {
+    const known = checked ? foundZones.get(checked)?.get(host) : undefined;
+    if (known) return await note(known.zone, known.source);
+    for (const source of sources) {
+      const zone = await findZone(source.provider, source.accountId, host);
+      if (zone) return await note(zone, source);
+    }
+  } catch (error) { logSkipped('host-checks/liveWebsiteRecordCheck', error); }
+  return null;
+}
+
 const cache = new Map<string, { expires: number; value: HostChecks }>();
 
 /** Connected Cloudflare accounts that can show this site's zones, hosting account first. */
@@ -192,6 +231,8 @@ export async function siteHostChecks(orgId: string, siteId: string, config: Doma
   if (saas) value.warnings.push(saas);
   const bulk = await bulkRedirectCheck(orgId, siteId, config);
   if (bulk) value.warnings.push(bulk);
+  const record = await liveWebsiteRecordCheck(config, sources, value);
+  if (record) value.notes = [record];
   cache.set(key, { expires: Date.now() + 60_000, value });
   if (cache.size > 500) cache.delete(cache.keys().next().value!);
   return value;

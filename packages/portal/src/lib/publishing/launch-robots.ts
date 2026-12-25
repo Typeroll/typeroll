@@ -137,6 +137,8 @@ export async function launchRobotsFindings(orgId: string, siteId: string, config
  * The choice is stored on the preparation job, so the check and the approval honour it.
  */
 export async function hiddenLaunchAccepted(orgId: string, siteId: string, config: DomainConfiguration) {
+  // The candidate that carried the choice was cleared from the live Site; the choice itself was kept.
+  if (config.state === 'live' && config.hidden_launch_accepted === true) return true;
   const jobs = await getStore().listDocs<{ id?: string; status?: string; allow_noindex_launch?: boolean; publication_intent?: string }>(paths.deploys(orgId, siteId)).catch(fallBack('launch-robots/hiddenLaunchAccepted/listDocs', []));
   return jobs.some(job => job.allow_noindex_launch === true && job.publication_intent === 'domain_prepare' &&
     (job.id === config.candidate?.job_id || ['queued', 'running'].includes(String(job.status))));

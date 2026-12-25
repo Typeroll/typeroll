@@ -76,6 +76,63 @@ export async function findPublishingZone(provider: Provider, accountId: string, 
   throw new ConnectionError('This hostname is not in an active zone in the organization’s connected Cloudflare account. Add the domain to that account or use external DNS management.', 409, 'domain_zone_required');
 }
 
+/** Universal SSL covers the zone apex and first-level subdomains only. */
+export function coveredByUniversalSsl(host: string, zoneName: string) {
+  return host === zoneName || (host.endsWith(`.${zoneName}`) && host.slice(0, -zoneName.length - 1).split('.').length === 1);
+}
+
+/** An address record of a hostname as Cloudflare reports it. */
+export interface AddressRecordSummary { type: string; content: string; proxied: boolean }
+
+/**
+ * The address records (A, AAAA, CNAME) that answer `hostname` in a zone, and whether Cloudflare proxies the host:
+ * true when every one is proxied, false when any is DNS only, null when the zone has none (a record in another zone
+ * may answer the host, which this read cannot tell). Without any record of exactly that name, the closest wildcard
+ * record of the zone answers the host, as in DNS; `wildcard` then names it. Pass `zoneName` to look for one. One
+ * read, plus one per level between the host and the zone when a wildcard is looked for; throws what the provider throws.
+ */
+export async function hostProxyState(provider: Provider, zoneId: string, hostname: string, zoneName?: string): Promise<{ proxied: boolean | null; records: AddressRecordSummary[]; wildcard: string | null }> {
+  const read = async (name: string) => {
+    const found = await provider(`/zones/${zoneId}/dns_records?name=${encodeURIComponent(name)}&per_page=100`);
+    return (Array.isArray(found) ? found : []).filter((record: any) => record.name === undefined || String(record.name).toLowerCase().replace(/\.$/, '') === name);
+  };
+  const address = (found: any[]): AddressRecordSummary[] => found.filter(record => ['A', 'AAAA', 'CNAME'].includes(record?.type))
+    .map(record => ({ type: String(record.type), content: String(record.content ?? ''), proxied: record.proxied === true }));
+  const exact = await read(hostname);
+  let records = address(exact), wildcard: string | null = null;
+  // A wildcard answers only a name that has no record of its own, of any type.
+  if (!exact.length && zoneName && hostname.endsWith(`.${zoneName}`)) {
+    const labels = hostname.slice(0, -zoneName.length - 1).split('.');
+    for (let skip = 1; skip <= labels.length && !records.length; skip++) {
+      const name = `*.${[...labels.slice(skip), zoneName].join('.')}`;
+      records = address(await read(name));
+      if (records.length) wildcard = name;
+    }
+  }
+  return { proxied: records.length ? records.every(record => record.proxied) : null, records, wildcard };
+}
+
+export const describeAddressRecords = (records: AddressRecordSummary[]) => records.length
+  ? records.map(record => `${record.type} ${record.content} (${record.proxied ? 'proxied' : 'DNS only'})`).join(', ') : 'no address record';
+
+/**
+ * The one rule for "the live website host is DNS only", shared by the publication's compression report, the host
+ * checks and the domain guide: an address record answers the host in its zone (its own, or the closest wildcard)
+ * and at least one of them is DNS only. Null when no such record was found.
+ */
+export async function websiteRecordState(provider: Provider, zone: Pick<ZoneSummary, 'id' | 'name'>, hostname: string) {
+  const state = await hostProxyState(provider, zone.id, hostname, zone.name);
+  return { ...state, dnsOnly: state.proxied === false };
+}
+
+/**
+ * What a DNS-only website record leaves open. Proxying is a choice, not a repair: the site is served either way, so
+ * the step asks for nothing and makes no promise about certificates. The same text for any host of the zone.
+ */
+export function websiteRecordProxyStep(host: string, zoneName: string): string {
+  return `No action is required. Turning on the Cloudflare proxy (orange cloud) for the website record of ${host} in Cloudflare → DNS → Records of ${zoneName} is optional: do it only if you want Cloudflare's proxy features on this host (the zone's rules, cache and firewall). A later publication then reports the record as proxied.`;
+}
+
 const describeRecord = (record: { type: string; name: string; content: string; proxied?: boolean }) => `${record.type} ${record.name} ${record.content} (${record.proxied ? 'proxied' : 'DNS only'})`;
 
 /**
