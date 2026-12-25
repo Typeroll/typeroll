@@ -35,7 +35,9 @@ Not included:
 - **Font files.** The export has the font settings. The export build copies
   Google Fonts families into the site; a font you uploaded to the site's Fonts
   library is not in the export.
-- **Form submissions, API keys and integration secrets.**
+- **Form submissions, API keys and integration secrets.** Submissions are
+  exported for each form instead, as CSV or JSON: see
+  [Export submissions](../../tools/forms/#export-submissions).
 - **Revision history, users and Organization settings.**
 
 A generated Git repository used for publishing is not a backup of the CMS.
@@ -153,6 +155,8 @@ npm run build --workspace=@typeroll/site-template
 - **Typeroll Cloud:** schedule the export API, for example nightly, and store
   the zip files and mirrored media where your other backups live. The
   published website and its media already live in your own Cloudflare account.
+  The content export has no form submissions; to keep those, also
+  [export each form's submissions](../../tools/forms/#export-submissions).
 - **Self-hosted:** the operator's backup exports every site, setting and
   account in the document store, checks it against its checksums and keeps a
   copy in the installation's EU backups bucket; media files stay in R2. See

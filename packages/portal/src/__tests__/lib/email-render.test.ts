@@ -6,15 +6,28 @@ import {
   buildEmailMessage,
   emailFieldsFromForm,
 } from '../../lib/email/render-email';
+import { formEmailTemplateWarnings, tripleBraceFields, unescapedValuesWarning } from '../../lib/email/unescaped-values';
 import type { EmailActionConfig, EmailConnector, FormStep } from '@typeroll/shared';
 
 const connector: EmailConnector = { type: 'smtp', from: 'Site <no-reply@site.com>', config: {} };
 
 describe('email render', () => {
-  it('escapes {{field}} and leaves {{{field}}} raw in HTML mode', () => {
+  it('escapes {{field}} and {{{field}}} alike in HTML mode', () => {
     const data = { name: '<b>Al</b>', bio: '<i>hi</i>' };
     const out = renderTemplate('Hi {{name}} — {{{bio}}}', data, true);
-    expect(out).toBe('Hi &lt;b&gt;Al&lt;/b&gt; — <i>hi</i>');
+    expect(out).toBe('Hi &lt;b&gt;Al&lt;/b&gt; — &lt;i&gt;hi&lt;/i&gt;');
+  });
+
+  it('leaves {{{field}}} as it was sent only when unescaped values are allowed', () => {
+    const data = { name: '<b>Al</b>', bio: '<i>hi</i>' };
+    expect(renderTemplate('Hi {{name}} — {{{bio}}}', data, true, true)).toBe('Hi &lt;b&gt;Al&lt;/b&gt; — <i>hi</i>');
+    expect(renderTemplate('{{{ bio }}}', data, true, false)).toBe('&lt;i&gt;hi&lt;/i&gt;');
+  });
+
+  it('never reads a substituted value as a token', () => {
+    const data = { a: '{{b}} {{{b}}}', b: 'secret' };
+    expect(renderTemplate('{{{a}}} / {{a}}', data, true, true)).toBe('{{b}} {{{b}}} / {{b}} {{{b}}}');
+    expect(renderTemplate('{{{a}}}', data, false)).toBe('{{b}} {{{b}}}');
   });
 
   it('emits raw values in text mode (no escaping)', () => {
@@ -248,5 +261,65 @@ describe('email render: include_all with a submitted recipient', () => {
   it('keeps include_all for fixed recipients, including a templated reply-to', () => {
     const action: EmailActionConfig = { to: 'owner@site.com', cc: 'sales@site.com', reply_to: '{{email}}', subject: 's', body: 'b', include_all: true, format: 'text' };
     expect(buildEmailMessage(action, data, connector).message!.text).toBe('b\n\nemail: visitor@example.com\nname: Al\nmessage: secret note');
+  });
+});
+
+describe('email render: unescaped values are off by default', () => {
+  const xss = '<img src=x onerror=alert(1)>';
+  const data = { email: 'visitor@example.com', name: 'Al <b>', message: xss };
+  const base: EmailActionConfig = { to: 'owner@site.com', subject: 'From {{{name}}}', body: '<p>{{{message}}}</p><p>{{name}}</p>' };
+
+  it('escapes a triple-brace value in an HTML body by default', () => {
+    const html = buildEmailMessage(base, data, connector).message!.html!;
+    expect(html).toBe('<p>&lt;img src=x onerror=alert(1)&gt;</p><p>Al &lt;b&gt;</p>');
+    // An explicit false, or a value that is not exactly true, is the default too.
+    expect(buildEmailMessage({ ...base, allow_unescaped_values: false }, data, connector).message!.html).toBe(html);
+    expect(buildEmailMessage({ ...base, allow_unescaped_values: 'true' as unknown as boolean }, data, connector).message!.html).toBe(html);
+  });
+
+  it('inserts a triple-brace value as it was sent when the action opts in, and still escapes {{field}}', () => {
+    const html = buildEmailMessage({ ...base, allow_unescaped_values: true }, data, connector).message!.html!;
+    expect(html).toBe(`<p>${xss}</p><p>Al &lt;b&gt;</p>`);
+  });
+
+  it('does not HTML-escape a plain-text body, with either form and either setting', () => {
+    for (const allow of [undefined, false, true]) {
+      const { message } = buildEmailMessage({ ...base, format: 'text', body: 'A: {{message}}\nB: {{{message}}}\nC: {{name}} & co', allow_unescaped_values: allow }, data, connector);
+      expect(message!.text).toBe(`A: ${xss}\nB: ${xss}\nC: Al <b> & co`);
+      expect(message!.html).toBeUndefined();
+    }
+  });
+
+  it('leaves the subject and the address headers as they were: plain text, validated addresses', () => {
+    for (const allow of [undefined, true]) {
+      const { message } = buildEmailMessage({ ...base, subject: 'From {{name}} / {{{name}}}\nX', reply_to: '{{{email}}}', cc: '{{email}}', allow_unescaped_values: allow }, data, connector);
+      expect(message!.subject).toBe('From Al <b> / Al <b> X');
+      expect(message!.replyTo).toBe('visitor@example.com');
+      expect(message!.cc).toBe('visitor@example.com');
+      expect(message!.to).toBe('owner@site.com');
+    }
+    expect(buildEmailMessage({ ...base, reply_to: '{{{message}}}', allow_unescaped_values: true }, data, connector).message!.replyTo).toBeUndefined();
+  });
+
+  it('keeps the all-values listing escaped, also when the action opts in', () => {
+    const html = buildEmailMessage({ ...base, body: '<p>New</p>', include_all: true, allow_unescaped_values: true }, data, connector).message!.html!;
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    expect(html).not.toContain(xss);
+    expect(html).toContain('Al &lt;b&gt;');
+  });
+
+  it('names the triple-brace tokens an editor should be told about', () => {
+    expect(tripleBraceFields('{{{a}}} {{b}} {{{ c-d }}} {{{a}}}')).toEqual(['a', 'c-d']);
+    expect(tripleBraceFields(undefined)).toEqual([]);
+    expect(unescapedValuesWarning({ body: '<p>{{message}}</p>' })).toBeNull();
+    expect(unescapedValuesWarning({ body: '{{{message}}}', format: 'text' })).toBeNull();
+    expect(unescapedValuesWarning({ body: '<p>{{{message}}}</p>' })).toMatch(/\{\{\{message\}\}\}.*HTML-escaped.*unless allow_unescaped_values is on/);
+    expect(unescapedValuesWarning({ body: '<p>{{{message}}}</p>', allow_unescaped_values: true })).toMatch(/allow_unescaped_values is on.*as it was sent/);
+    expect(formEmailTemplateWarnings([
+      { type: 'webhook', config: { url: 'https://x.test' } },
+      { type: 'email', config: { body: 'plain {{a}}' } },
+      { type: 'email', config: { body: '{{{a}}}' } },
+    ])).toEqual([expect.stringMatching(/^Email 2: The body uses \{\{\{a\}\}\}\./)]);
+    expect(formEmailTemplateWarnings(undefined)).toEqual([]);
   });
 });

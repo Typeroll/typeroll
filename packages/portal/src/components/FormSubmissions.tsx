@@ -4,12 +4,16 @@
 // checkbox when the submission recorded it, and, for admins, webhook delivery
 // status and a Spam view: submissions the spam checks held back (with the
 // reasons), which an admin releases to the inbox (running their held actions)
-// or marks by hand. Shares the endpoints with the v1 API and MCP
-// (lib/form-submissions).
+// or marks by hand. Whoever can read the list can export what the view shows
+// as a CSV or JSON file (lib/form-submissions-export). Shares the endpoints
+// with the v1 API and MCP (lib/form-submissions).
 
 import { useEffect, useState } from 'react';
 import { Trash2, ChevronDown } from 'lucide-react';
 import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
+import {
+  submissionsExportFileName, submissionsExportPartName, submissionsExportSummary, submissionsExportUrl, type SubmissionsExportFormat,
+} from './form-submissions-export-model';
 
 interface SubmissionRow {
   id: string;
@@ -41,6 +45,10 @@ export const SPAM_REASON_LABELS: Record<string, string> = {
   links: 'several links',
   link_markup: 'link markup',
   link_in_field: 'link in a one-line field',
+  html_markup: 'HTML markup in an answer',
+  html_tag: 'an HTML tag in an answer',
+  template_probe: 'a template-injection probe in an answer',
+  script_markup: 'script markup in an answer',
   spam_terms: 'spam terms',
   price_template: 'price question template',
   same_value: 'same text in every field',
@@ -49,6 +57,19 @@ export const SPAM_REASON_LABELS: Record<string, string> = {
 };
 
 type View = 'inbox' | 'spam';
+
+/** Save a blob under a file name through a temporary link. */
+function saveBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
 
 export default function FormSubmissions({ siteId, formId, canWrite, showWebhookStatus, canReviewSpam = false }: Props) {
   const [view, setView] = useState<View>('inbox');
@@ -59,6 +80,11 @@ export default function FormSubmissions({ siteId, formId, canWrite, showWebhookS
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  // Exporting needs what listing needs (the forms capability), so the control
+  // appears once a list has loaded.
+  const [canExport, setCanExport] = useState(false);
+  const [exporting, setExporting] = useState<SubmissionsExportFormat | null>(null);
+  const [exportNote, setExportNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   async function load(after?: string, which: View = view) {
     setLoading(true);
@@ -74,6 +100,7 @@ export default function FormSubmissions({ siteId, formId, canWrite, showWebhookS
       if (Array.isArray(data.fields)) setFields(data.fields);
       if (typeof data.spam_count === 'number') setSpamCount(data.spam_count);
       setCursor(data.next_cursor);
+      setCanExport(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Load failed');
     } finally {
@@ -87,7 +114,38 @@ export default function FormSubmissions({ siteId, formId, canWrite, showWebhookS
     setView(next);
     setRows([]);
     setOpen(null);
+    setExportNote(null);
     void load(undefined, next);
+  }
+
+  /** Download what the current view shows. A large export arrives as several files, one per part. */
+  async function exportAs(format: SubmissionsExportFormat) {
+    setExporting(format);
+    setExportNote(null);
+    try {
+      let next: string | null = null;
+      let files = 0;
+      let total = 0;
+      do {
+        const res: Response = await fetch(submissionsExportUrl(window.location.origin, siteId, formId, format, view, next));
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error ?? `Export failed (${res.status})`);
+        }
+        const count = Number(res.headers.get('Typeroll-Export-Rows') ?? 0);
+        next = res.headers.get('Typeroll-Export-Next-Cursor');
+        if (count > 0) {
+          files++;
+          total += count;
+          saveBlob(await res.blob(), submissionsExportPartName(submissionsExportFileName(res.headers.get('Content-Disposition'), `submissions.${format}`), files));
+        }
+      } while (next);
+      setExportNote({ ok: true, text: submissionsExportSummary(total, files) });
+    } catch (e) {
+      setExportNote({ ok: false, text: e instanceof Error ? e.message : 'Export failed' });
+    } finally {
+      setExporting(null);
+    }
   }
 
   async function setSpam(id: string, spam: boolean) {
@@ -124,6 +182,20 @@ export default function FormSubmissions({ siteId, formId, canWrite, showWebhookS
       </button>
     </div>
   ) : null;
+  const exportControl = canExport ? (
+    <div className="row" role="group" aria-label="Export submissions" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
+      <span className="text-sm muted">Export {view === 'spam' ? 'spam' : 'the inbox'}:</span>
+      <button type="button" className="btn btn--secondary btn--sm" disabled={exporting !== null} onClick={() => exportAs('csv')}
+        title="For spreadsheets. A value that starts with =, +, - or @ gets a single quote in front, so it is never run as a formula.">
+        {exporting === 'csv' ? 'Exporting…' : 'CSV'}
+      </button>
+      <button type="button" className="btn btn--secondary btn--sm" disabled={exporting !== null} onClick={() => exportAs('json')}
+        title="The values exactly as they were submitted.">
+        {exporting === 'json' ? 'Exporting…' : 'JSON'}
+      </button>
+      {exportNote && <span className="text-sm" role="status" style={exportNote.ok ? undefined : { color: 'var(--color-danger)' }}>{exportNote.text}</span>}
+    </div>
+  ) : null;
   const spamNote = view === 'spam'
     ? <p className="text-sm muted">Held back by the spam checks: not in the inbox, and no notifications, webhooks or app actions have run. Not spam moves a submission to the inbox and runs them. Spam is deleted after 30 days.</p>
     : null;
@@ -138,6 +210,7 @@ export default function FormSubmissions({ siteId, formId, canWrite, showWebhookS
     <div className="stack-sm">
       {tabs}
       {spamNote}
+      {exportControl}
       {rows.map((s) => {
         const entries = Object.entries(s.data ?? {});
         const preview = entries.slice(0, 2).map(([, value]) => formatSubmissionValue(value)).filter(Boolean).join(' · ');

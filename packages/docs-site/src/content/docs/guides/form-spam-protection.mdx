@@ -19,9 +19,14 @@ Each submission passes these checks:
 - **Honeypot.** A text field that people never see. A submission that fills it in
   is kept as spam.
 - **Rate limit** per visitor address.
-- **Content filter.** Several links, link markup, common spam terms, the
-  recurring "I wanted to know your price" template, the same text in every field
-  or text in another script than the site's language add up to a spam score.
+- **Content filter.** Several links, link markup, HTML markup, common spam
+  terms, the recurring "I wanted to know your price" template, the same text in
+  every field or text in another script than the site's language add up to a
+  spam score.
+- **Markup in answers.** A form answer is text. An answer written as HTML, such
+  as `<b>buy</b>`, `<a href="…">` or `<img src="…">`, is kept as spam by the
+  content filter. An answer with script markup is kept as spam whether the
+  content filter is on or off; see [Markup in answers](#markup-in-answers).
 
 Forms published with [render version 35](../../tools/settings/#render-versions)
 also get:
@@ -54,7 +59,7 @@ A suspected spam submission is stored, but:
 - it is deleted after 30 days.
 
 Site administrators find it under **Forms → Submissions → Spam**. The tab shows
-why each submission was kept (for example `no_ticket`, `honeypot` or `links`).
+[why each submission was kept](#why-a-submission-was-kept-as-spam).
 Select **Not spam** to move it to the inbox. That runs the notifications and
 other actions it held back, once. **Mark as spam** moves an inbox submission to
 spam.
@@ -77,6 +82,87 @@ Send `"run_actions": false` to release without running the held actions, and
 permission. An AI agent uses `list_form_submissions` with `spam` and
 `set_form_submission_spam`; see [Forms tools](../../tools/forms/#submissions).
 
+## Why a submission was kept as spam
+
+The Spam tab names the reasons in words; the API and `list_form_submissions`
+return them as `spam.reasons`:
+
+| Reason              | Meaning                                                                                                       | Content filter |
+| ------------------- | ------------------------------------------------------------------------------------------------------------- | -------------- |
+| `honeypot`          | The hidden field was filled in                                                                                | No             |
+| `turnstile_missing` | The Turnstile answer was missing                                                                              | No             |
+| `no_ticket`         | No ticket came with the submission                                                                            | No             |
+| `unscripted_post`   | The form was posted without the page's script                                                                 | No             |
+| `script_markup`     | A script tag, a tag with an event handler, a `javascript:` address in an attribute, or an encoded form of one | No             |
+| `html_markup`       | HTML in an answer: a tag with an attribute, a closing tag, a comment                                          | Yes            |
+| `html_tag`          | Only bare tags such as `<p>` in the answers; needs another reason beside it                                   | Yes            |
+| `template_probe`    | A template-injection probe such as `{{7*7}}`                                                                  | Yes            |
+| `links`             | Several links                                                                                                 | Yes            |
+| `link_markup`       | Link markup (`[url=…]`, `<a href>`)                                                                           | Yes            |
+| `link_in_field`     | A link in a short field such as the name                                                                      | Yes            |
+| `spam_terms`        | Common spam terms                                                                                             | Yes            |
+| `price_template`    | The recurring price-enquiry template                                                                          | Yes            |
+| `same_value`        | The same text in every field                                                                                  | Yes            |
+| `script_mismatch`   | Text in another writing system than the site's language                                                       | Yes            |
+| `manual`            | An administrator marked it as spam                                                                            | No             |
+
+The reasons marked **Yes** stop counting when the content filter is off.
+
+## Markup in answers
+
+People write text in forms, not HTML. Markup in an answer is nearly always an
+attempt to place a link, or to run a script where the answer is shown later: in
+an e-mail, a spreadsheet, a CRM or a support tool. Typeroll escapes answers
+where it shows them, but it cannot know what the systems behind a webhook do.
+
+Every submitted value is checked, hidden fields included.
+
+**Script markup** (`script_markup`) keeps the submission as spam on its own,
+also when the content filter is off. It is one of:
+
+- a `<script>` tag, in any form;
+- an `<iframe>`, `<frame>`, `<object>`, `<embed>`, `<base>` or `<meta>` tag
+  with an attribute, such as `<iframe src="…">`;
+- an event handler in a tag (`<img src=x onerror=…>`, `<svg/onload=…>`), or
+  after a quote that would close an attribute (`" onmouseover="alert(1)`);
+- an address that starts with `javascript:`, `vbscript:` or `data:text/html`
+  where a browser would follow it: as the value of an attribute
+  (`href="javascript:…"`), in a CSS `url(…)`, or as the whole value of a field;
+- any of these written with HTML entities, percent-encoding or `\u` escapes.
+
+Because this check cannot be turned off, it needs the shape only markup has.
+`Skills: HTML:5, JavaScript:4`, `my link shows javascript:void(0) when I hover`,
+a referrer such as `https://www.google.com/search?q=javascript%3Avoid(0)`,
+`data:image/svg+xml;base64,…`, `the <object> of the contract` and
+`he said "onload=1 is wrong"` are text.
+
+The content filter adds three more reasons:
+
+- **HTML markup** (`html_markup`): HTML that somebody wrote as HTML. A tag of a
+  known element with an attribute (`<a href="…">`, `<img src="…">`), a closing
+  tag (`<b>buy</b>`), a comment or a doctype. On its own this keeps the
+  submission as spam.
+- **Template probe** (`template_probe`): what scanners send to find out whether
+  a value is evaluated: `{{7*7}}`, `${{7*7}}`, `<%= 7*7 %>`. On its own this
+  keeps the submission as spam. `${7*7}` and `#{2*500}` are left alone, since
+  people write them in prose and code.
+- **HTML tag** (`html_tag`): the answers hold nothing but bare tags, such as
+  `<p>` or `<br>`, with no attribute and no closing tag anywhere. People who
+  write "the `<div>` on our homepage is broken" or "Dear `<title>` `<name>`"
+  name a tag; they do not send markup. This is a weak signal: the submission
+  reaches the inbox unless another reason comes with it.
+
+Ordinary writing is not markup. `a < b and c > d`, `x<3`, `<3`, `5 > 3`,
+`<-- see above -->`, `->`, `<<` and `>>`, `Anna <anna@example.com>`,
+`<your name>` and `List<String>` are all accepted: a `<` counts only when the
+name of an HTML element follows it directly and the tag is closed or carries an
+attribute.
+
+A form that is meant to receive code, such as a bug report with an HTML
+snippet, can turn off the content filter to accept plain HTML. Script markup
+still goes to the Spam tab, where an administrator releases it with
+**Not spam**. Nothing is thrown away.
+
 ## Turn off the content filter
 
 If the content filter catches real enquiries on a site, for example one that
@@ -90,7 +176,8 @@ curl -X PUT "https://app.typeroll.com/api/v1/sites/SITE_ID/integrations/form-spa
   -d '{"content_filter":"off"}'
 ```
 
-The ticket, honeypot, raw-value and Turnstile checks stay on.
+The ticket, honeypot, raw-value and Turnstile checks stay on, and an answer
+with [script markup](#markup-in-answers) is still kept as spam.
 
 ## Use the site's own Turnstile widget
 

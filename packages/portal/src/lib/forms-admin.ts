@@ -2,7 +2,7 @@
 // the cookie-auth admin routes, so the two auth surfaces can't drift on what a
 // valid form looks like.
 //
-// Email `actions` carry recipient addresses and templates that read raw
+// Email `actions` carry recipient addresses and templates that read
 // submission data, so only site admins write them: through the portal's Forms
 // editor (cookie-auth admin route) or an admin API key / MCP
 // (form-actions-api.ts). Both validate with validateEmailActions below. The
@@ -223,6 +223,9 @@ export function validateEmailActions(
     if (c.format !== undefined && c.format !== 'html' && c.format !== 'text') {
       return 'format must be "html" or "text"';
     }
+    if (c.allow_unescaped_values !== undefined && c.allow_unescaped_values !== null && typeof c.allow_unescaped_values !== 'boolean') {
+      return 'allow_unescaped_values must be true or false';
+    }
     const config: EmailActionConfig = {
       to: c.to,
       subject: c.subject,
@@ -232,6 +235,8 @@ export function validateEmailActions(
       ...(NON_EMPTY_STR(c.reply_to) ? { reply_to: c.reply_to } : {}),
       ...(c.include_all ? { include_all: true } : {}),
       ...(c.format ? { format: c.format } : {}),
+      // Stored only when on: off is the default.
+      ...(c.allow_unescaped_values === true ? { allow_unescaped_values: true } : {}),
     };
     // An abandoned-partial email records which actions already ran on a
     // submission by id, so it always has one.

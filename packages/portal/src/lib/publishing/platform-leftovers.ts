@@ -25,7 +25,7 @@
 //   (a Site moving to another Organization keeps its id until it has moved).
 //   The Site's records are read again immediately before the deletion, and an
 //   unfinished upload that would be stored at the key keeps the object too;
-// - the grace period is over. A source recorded before Core 0.3.171 has no
+// - the grace period is over. A source recorded before Core 0.3.172 has no
 //   time: its grace starts when a removing run first sees it;
 // - the Organization's copy answers a HEAD with the recorded size, and with
 //   the recorded sha256 when the object carries it. No bytes are read.
@@ -111,7 +111,7 @@ export interface SiteLeftovers {
   org_id: string;
   site_id: string;
   totals: LeftoverTotals[];
-  /** Sources whose grace period this run started (recorded before Core 0.3.171). */
+  /** Sources whose grace period this run started (recorded before Core 0.3.172). */
   grace_started: number;
   /** The earliest time a blocked source's grace period ends, in milliseconds since epoch; null when none is waiting. */
   next_due_at: number | null;

@@ -247,7 +247,8 @@ export function effectFor(name: string): ToolEffect {
   ) return 'admin';
   // Compute an answer and write nothing, like the preview_* tools.
   // copy_blocks builds a clipboard from a page and writes nothing.
-  if (name === 'validate_block_type' || name === 'inspect_package' || name === 'copy_blocks' || name.startsWith('find_')) return 'read';
+  // export_form_submissions reads a page of submissions in export shape.
+  if (name === 'validate_block_type' || name === 'inspect_package' || name === 'copy_blocks' || name === 'export_form_submissions' || name.startsWith('find_')) return 'read';
   if (name === 'diff_version') return 'read';
   if (
     name.startsWith('list_') ||
@@ -286,6 +287,7 @@ export const TOOL_CAPABILITY: Readonly<Record<string, 'publish' | 'dns' | 'forms
   remove_domain: 'publish',
   list_form_submissions: 'forms',
   read_form_submission: 'forms',
+  export_form_submissions: 'forms',
   delete_form_submission: 'forms',
   set_form_submission_spam: 'forms',
   read_site_dns: 'dns',

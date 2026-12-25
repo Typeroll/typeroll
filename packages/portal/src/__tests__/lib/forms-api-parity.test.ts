@@ -187,3 +187,41 @@ describe('form actions and app installation credentials', () => {
     expect(listed.forms.every((f: { actions: unknown[]; submission_count?: number }) => f.actions.length === 0 && f.submission_count === undefined)).toBe(true);
   });
 });
+
+describe('v1 email actions: unescaped values', () => {
+  async function patchForm(body: unknown): Promise<Response> {
+    const mod = await import('../../pages/api/v1/sites/[siteId]/forms/[formId]');
+    return mod.PATCH({ request: req('forms/kontakt', 'PATCH', body), params: { siteId: SITE, formId: 'kontakt' } } as never);
+  }
+  async function readForm(): Promise<Response> {
+    const mod = await import('../../pages/api/v1/sites/[siteId]/forms/[formId]');
+    return mod.GET({ request: req('forms/kontakt'), params: { siteId: SITE, formId: 'kontakt' } } as never);
+  }
+  const email = (config: Record<string, unknown>) => ({ actions: [{ id: 'a1', type: 'email', config: { to: 'owner@site.com', subject: 's', ...config } }] });
+
+  it('warns about triple braces on write and read, and stores the setting only when it is on', async () => {
+    const off = await (await patchForm(email({ body: '<p>{{{email}}}</p>', allow_unescaped_values: false }))).json();
+    expect(off.warnings).toEqual([expect.stringMatching(/^Email 1: The body uses \{\{\{email\}\}\}\. A submitted value is inserted HTML-escaped/)]);
+    expect(off.form.actions[0].config).not.toHaveProperty('allow_unescaped_values');
+    expect((await (await readForm()).json()).warnings).toEqual(off.warnings);
+
+    const on = await (await patchForm(email({ body: '<p>{{{email}}}</p>', allow_unescaped_values: true }))).json();
+    expect(on.form.actions[0].config.allow_unescaped_values).toBe(true);
+    expect(on.warnings).toEqual([expect.stringMatching(/allow_unescaped_values is on/)]);
+
+    const plain = await (await patchForm(email({ body: '<p>{{email}}</p>' }))).json();
+    expect(plain.warnings).toBeUndefined();
+    expect((await (await readForm()).json()).warnings).toBeUndefined();
+  });
+
+  it('refuses a setting that is not true or false, and shows no template warning without admin permission', async () => {
+    const bad = await patchForm(email({ body: 'b', allow_unescaped_values: 'yes' }));
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).error).toBe('allow_unescaped_values must be true or false');
+    await patchForm(email({ body: '{{{email}}}' }));
+    auth.permission = 'write';
+    const body = await (await readForm()).json();
+    expect(body.form.actions).toEqual([]);
+    expect(body.warnings).toBeUndefined();
+  });
+});

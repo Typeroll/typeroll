@@ -52,7 +52,7 @@ when the same file is uploaded again), or when the records naming it changed.
 An object several records name is one leftover: it is counted and removed once. Nothing is
 deleted from an organization's bucket: when the private bucket is the
 organization's own bucket (the same storage configured twice), everything
-stays. A copy recorded before Core 0.3.171 has no time; its grace period starts
+stays. A copy recorded before Core 0.3.172 has no time; its grace period starts
 when a removing run first sees it. A removed copy is marked
 (`migration_source.removed_at`) after storage confirmed; a missing object
 counts as removed. A pass that could not check or remove something (storage
@@ -64,7 +64,7 @@ reported: that bucket is public and pages published before the migration may
 still show the file from there. It goes when the media item is deleted.
 
 The follow-up runs when a site's migration runs. A site whose migration
-finished before Core 0.3.171 has no reason to run it again, so its earlier
+finished before Core 0.3.172 has no reason to run it again, so its earlier
 copies stay until the operator API method `reviewPlatformStorageLeftovers`
 (feature `platform_storage_leftovers`) is called once with `apply`. That call
 starts their grace period and puts the site down for its follow-up when the

@@ -1,18 +1,22 @@
 // Renders an email from an EmailActionConfig + a submission's stored values.
 //
-// Templating mirrors the block renderer's conventions over a flat data object
-// (submission field name → value): `{{field}}` is HTML-escaped, `{{{field}}}`
-// is raw. We deliberately do NOT reuse the block renderer's private
-// substituteFields — email has its own needs (plain-text mode, an "all values"
-// dump, recipient validation) and a flat namespace.
+// Templating is a flat data object (submission field name → value). Every
+// variable is a submitted value, so in an HTML body both `{{field}}` and
+// `{{{field}}}` insert it HTML-escaped. `{{{field}}}` inserts it as it was
+// sent only when the action sets `allow_unescaped_values` (see
+// unescaped-values.ts). Plain-text bodies, subjects and recipients are not
+// HTML and take the value as it is. We deliberately do NOT reuse the block
+// renderer's private substituteFields — email has its own needs (plain-text
+// mode, an "all values" dump, recipient validation) and a flat namespace.
 
 import type { Block, EmailActionConfig, EmailConnector, Form } from '@typeroll/shared';
 import { collectStepFields, escapeHtml } from '@typeroll/shared';
 import type { EmailMessage } from './types';
 import { appendsAllValues } from './submitted-recipient';
+import { insertsUnescapedValues } from './unescaped-values';
 
-const RAW_TOKEN = /\{\{\{\s*([\w.-]+)\s*\}\}\}/g;
-const ESC_TOKEN = /\{\{\s*([\w.-]+)\s*\}\}/g;
+/** `{{{field}}}` (first group) or `{{field}}` (second), found in one pass so a substituted value is never read as a token. */
+const TOKEN = /\{\{\{\s*([\w.-]+)\s*\}\}\}|\{\{\s*([\w.-]+)\s*\}\}/g;
 
 function toScalar(v: unknown): string {
   if (v == null) return '';
@@ -23,19 +27,21 @@ function toScalar(v: unknown): string {
 
 /**
  * Substitute `{{field}}` / `{{{field}}}` tokens.
- * - htmlEscape=true  → `{{x}}` is escaped, `{{{x}}}` is raw (for HTML bodies).
- * - htmlEscape=false → both forms emit the raw value (for plain-text / subjects).
+ * - htmlEscape=true  → both forms are HTML-escaped (for HTML bodies), unless
+ *   allowUnescaped is true: then `{{{x}}}` emits the value as it is.
+ * - htmlEscape=false → both forms emit the value as it is (plain text,
+ *   subjects, recipients: nothing there is HTML).
  */
 export function renderTemplate(
   template: string,
   data: Record<string, unknown>,
   htmlEscape: boolean,
+  allowUnescaped = false,
 ): string {
-  let out = template.replace(RAW_TOKEN, (_m, name: string) => toScalar(data[name]));
-  out = out.replace(ESC_TOKEN, (_m, name: string) =>
-    htmlEscape ? escapeHtml(toScalar(data[name])) : toScalar(data[name]),
-  );
-  return out;
+  return template.replace(TOKEN, (_m, raw: string | undefined, escaped: string | undefined) => {
+    const value = toScalar(data[raw ?? escaped!]);
+    return htmlEscape && !(raw !== undefined && allowUnescaped) ? escapeHtml(value) : value;
+  });
 }
 
 /** A subject is single-line plain text: substitute raw, then strip newlines. */
@@ -199,7 +205,7 @@ export function buildEmailMessage(
 
   const format = action.format === 'text' ? 'text' : 'html';
   const subject = renderSubject(action.subject ?? '', data);
-  let body = renderTemplate(action.body ?? '', data, format === 'html');
+  let body = renderTemplate(action.body ?? '', data, format === 'html', insertsUnescapedValues(action));
   if (appendsAllValues(action)) {
     const all = renderAllValues(data, format, fields);
     body = format === 'html' ? `${body}\n<hr>\n${all}` : `${body}\n\n${all}`;

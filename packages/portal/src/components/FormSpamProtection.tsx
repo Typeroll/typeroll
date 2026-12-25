@@ -113,8 +113,9 @@ export default function FormSpamProtection({ siteId, initial, formNames }: Props
       <label className="row text-sm" style={{ alignItems: 'flex-start', gap: '0.5rem' }}>
         <input type="checkbox" checked={state.content_filter !== 'off'} disabled={busy} onChange={(e) => setContentFilter(e.target.checked)} />
         <span>
-          <strong>Content filter.</strong> Keep messages with several links, link markup, spam terms or known spam templates out of
-          the inbox. Turn it off if it catches real enquiries; the other checks stay on.
+          <strong>Content filter.</strong> Keep messages with several links, HTML or link markup, spam terms or known spam templates
+          out of the inbox. Turn it off if it catches real enquiries; the other checks stay on, and an answer with script markup
+          (a script tag, a tag with an event handler, a javascript: address in an attribute) is kept as spam either way.
         </span>
       </label>
       {message && <p className="text-sm" role="status" style={message.ok ? undefined : { color: 'var(--color-danger)' }}>{message.text}</p>}

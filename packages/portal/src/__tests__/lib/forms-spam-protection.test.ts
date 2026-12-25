@@ -360,6 +360,59 @@ describe('spam in the inbox', () => {
   });
 });
 
+describe('markup in a submitted value', () => {
+  beforeEach(() => { sendMock.mockReset(); sendMock.mockResolvedValue({ ok: true }); });
+
+  it('keeps a submission with a script in any field as spam, sends nothing, and answers as usual', async () => {
+    const token = await setup();
+    const answer = await runtimePost({ _token: token, ...valid, name: '<script>alert(1)</script>' });
+    expect(answer).toMatchObject({ status: 200, body: { ok: true, done: true } });
+    const [held] = await stored();
+    expect(held!.spam).toMatchObject({ status: 'flagged', reasons: ['script_markup'], held_actions: true });
+    expect(held!.data.name).toBe('<script>alert(1)</script>');
+    expect(sendMock).not.toHaveBeenCalled();
+    const { listFormSubmissions, setSubmissionSpam } = await import('../../lib/form-submissions');
+    expect((await listFormSubmissions(ORG, SITE, 'contact', { isAdmin: true })).submissions).toEqual([]);
+    const spam = await listFormSubmissions(ORG, SITE, 'contact', { isAdmin: true, spam: 'only' });
+    expect(spam.submissions[0]!.spam!.reasons).toEqual(['script_markup']);
+    // An administrator can still release it; the notification escapes the value.
+    expect((await setSubmissionSpam(ORG, SITE, 'contact', held!.id, { spam: false })).actions_run).toBe(true);
+    expect(sendMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads hidden fields and encoded forms too, and plain HTML as a content signal', async () => {
+    const token = await setup();
+    await runtimePost({ _token: token, ...valid, utm_source: '"><img src=x onerror=alert(1)>' });
+    await runtimePost({ _token: token, ...valid, message: 'Hi %3Cscript%3Ealert(1)%3C/script%3E' });
+    await runtimePost({ _token: token, ...valid, message: 'Hello <b>there</b>' });
+    await runtimePost({ _token: token, ...valid, message: 'Is a < b when c > d? Write to Ada <ada@example.se> <3' });
+    // A tag's name or a script word in prose is an enquiry, not markup.
+    await runtimePost({ _token: token, ...valid, message: 'The <p> tag is broken on my site' });
+    await runtimePost({ _token: token, ...valid, message: 'My link shows javascript:void(0) when I hover', utm_source: 'https://www.google.com/search?q=javascript%3Avoid(0)+error' });
+    const reasons = (await stored()).map((item) => [String(item.data.message).slice(0, 5), item.spam?.reasons ?? null]);
+    expect(reasons).toEqual(expect.arrayContaining([
+      ['Hej!\r', ['script_markup']], ['Hi %3', ['script_markup']], ['Hello', ['html_markup']], ['Is a ', null],
+      ['The <', null], ['My li', null],
+    ]));
+    expect(sendMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps script markup as spam with the content filter off, and lets plain HTML through then', async () => {
+    const token = await setup();
+    process.env.INTEGRATIONS_SECRET_KEY = 'k'.repeat(48);
+    const { saveFormSpamProtection } = await import('../../lib/forms/turnstile');
+    await saveFormSpamProtection(ORG, SITE, { content_filter: 'off' });
+    await runtimePost({ _token: token, ...valid, message: 'Use <b>bold</b> and <a href="https://example.se">a link</a>' });
+    expect((await stored())[0]!.spam).toBeFalsy();
+    expect(sendMock).toHaveBeenCalledTimes(1);
+    await runtimePost({ _token: token, ...valid, message: 'Try <svg onload=alert(1)>' });
+    const held = (await stored()).filter((item) => item.spam);
+    expect(held).toHaveLength(1);
+    expect(held[0]!.spam.reasons).toEqual(['script_markup']);
+    expect(sendMock).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('what the spam protection settings say about the live pages', () => {
   const read = async () => (await import('../../lib/forms/turnstile')).readFormSpamProtection(ORG, SITE);
   const main = async (data: Record<string, unknown>) => {

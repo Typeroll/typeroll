@@ -5,7 +5,7 @@
 // removal of that earlier copy (publishing/platform-leftovers.ts):
 //
 //   recorded_at  when the record was switched. For a file moved before Core
-//                0.3.171, when the removal first saw it. The earlier copy in
+//                0.3.172, when the removal first saw it. The earlier copy in
 //                the platform's draft storage is removed a grace period later.
 //   removed_at   the earlier copy was removed: it is no longer an object, and
 //                nothing looks for it or deletes it again.
