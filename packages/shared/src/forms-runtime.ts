@@ -435,7 +435,7 @@ function patch(source: string, replacements: ReadonlyArray<readonly [string, str
   let out = source;
   for (const [from, to] of replacements) {
     const at = out.indexOf(from);
-    if (at < 0 || out.indexOf(from, at + 1) >= 0) throw new Error(`forms runtime v35: anchor not unique: ${from.slice(0, 60)}`);
+    if (at < 0 || out.indexOf(from, at + 1) >= 0) throw new Error(`forms runtime: anchor not unique: ${from.slice(0, 60)}`);
     out = out.slice(0, at) + to + out.slice(at + from.length);
   }
   return out;
@@ -466,8 +466,7 @@ function frameTurnstile(form,src){var box=$("[data-tr-turnstile-slot]",form);if(
 function siteTurnstile(form,key,nonce){var box=$("[data-tr-turnstile-slot]",form);if(!box||!/^[0-9A-Za-z_-]{10,128}$/.test(key))return null;box.setAttribute("data-tr-turnstile",key);if(nonce)box.setAttribute("data-tr-turnstile-cdata",nonce);box.hidden=false;return turnstileFor(form)}
 `;
 
-/** The runtime for pages from render version 35. */
-export const FORMS_RUNTIME_JS_V35 = patch(FORMS_RUNTIME_JS, [
+const V35_PATCHES: ReadonlyArray<readonly [string, string]> = [
   // The site's widget carries the ticket's nonce as its cData.
   ['"response-field":false,', '"response-field":false,cData:box.getAttribute("data-tr-turnstile-cdata")||undefined,'],
   // Ticket and frame helpers, next to the Turnstile helper.
@@ -486,14 +485,203 @@ export const FORMS_RUNTIME_JS_V35 = patch(FORMS_RUNTIME_JS, [
   // A ticket is used once the first step is accepted.
   ['if(out.state&&form.elements._state){form.elements._state.value=out.state;if(ts)ts.done()}',
     'if(firstStep&&tk)tk.reset();\n      if(out.state&&form.elements._state){form.elements._state.value=out.state;if(ts)ts.done()}'],
+];
+
+/** The runtime for pages from render version 35. */
+export const FORMS_RUNTIME_JS_V35 = patch(FORMS_RUNTIME_JS, V35_PATCHES);
+
+// ─── Render version 45: a form that could not be sent ──────────────────────
+//
+// Pages from render version 45 run the version 35 runtime with these
+// additions (again exact replacements, so versions 35 to 44 keep
+// FORMS_RUNTIME_JS_V35 byte for byte):
+//   - Requests end, body included. The ticket request is given 10 seconds, a
+//     post 30 and a report 8; the Turnstile check keeps its 30 seconds. A send
+//     that takes more than 3 seconds says so ("sending") in the form's one
+//     status region, which is in the page from the start so that a text set
+//     later is announced.
+//   - A Core form is never posted without a ticket. A ticket the service
+//     refuses (any status, any code) is shown as "rate-limited" for 429 and
+//     as "server" otherwise, and reported as ticket/http_error with the
+//     status. The one exception is `site_transfer_in_progress`: the submit
+//     endpoint holds such a post, so it goes on.
+//   - The visitor is told what happened, in the form's error region
+//     (role="alert", focused) and the site's language (data-msg-*, see
+//     FAILURE_MESSAGES in render-form.ts). The form and what was typed stay
+//     in every case:
+//       unreachable  the ticket request or the post got no answer at all (no
+//                    network, a blocked request) or the ticket request timed
+//                    out: nothing was sent;
+//       slow         a post got no answer in time: it may or may not have
+//                    arrived, and the text says so. When the visitor sends
+//                    again and the service answers `ticket_used`, the first
+//                    post arrived: the confirmation is shown and nothing is
+//                    sent a second time (one-step forms);
+//       server       a server error without a message of its own, or an
+//                    unreadable reply;
+//       check        the Turnstile check the ticket names could not load or
+//                    did not answer within 30 seconds. An error the widget
+//                    reports does not end the wait (Cloudflare retries by
+//                    itself); a widget that could not be loaded at all does.
+//                    A form of one step is then sent without the answer, as
+//                    before, so the answers are not lost: the server keeps
+//                    them as spam and an administrator can release them. But
+//                    the visitor reads this text instead of the confirmation
+//                    (no redirect, no success event), and can send again.
+//                    The server's reply is the same as for any submission, so
+//                    a bot learns nothing from it; the page only knows that
+//                    it had no answer to send;
+//       check-unsent the same for a form of several steps, which is not sent:
+//                    nobody should fill in the remaining steps of a
+//                    submission that is already held;
+//       check-wait   Cloudflare is waiting for the visitor to confirm. After
+//                    the visitor sends, the status region by the widget says
+//                    so (focused, scrolled into view) and the form waits, for
+//                    five minutes at most, and is sent by itself when the
+//                    answer arrives. Earlier versions waited 30 seconds in
+//                    silence and then sent the form without it;
+//       check-run    the check has been running by itself for 3 seconds.
+//     A refusal of a post that the forms service explains itself (a message)
+//     is handled as before.
+//   - Nothing is shown before the visitor sends. A ticket request that fails
+//     when the visitor starts typing is tried again when they send; only that
+//     attempt's failure is shown and reported.
+//   - The failure is reported (failReport), once per attempt: a POST next to
+//     the submit URL (…/api/forms/failure) and, when that host does not answer
+//     within 8 seconds, to the second address the renderer chose
+//     (data-tr-report). The report holds the form's public token, the stage
+//     (ticket, security_check, submit), the kind (network, timeout,
+//     http_error, bad_response, security_check_error), an HTTP status or
+//     Turnstile error code, the render version and its age. It never holds an
+//     answer. It is kept in localStorage ("tr-form-failures", at most five
+//     entries for seven days) until a host answers, and sent again, marked
+//     late, when a form page loads or a ticket arrives.
+//   - A form that posts to an app's endpoint is left as it was: no time limit
+//     on its post, the one "fail" text, no report.
+
+/** How versions before 45 wait for the check: 30 seconds, then the form is sent without its answer. */
+const CHECK_GET = 'ts.get=function(){ts.start();if(ts.token)return Promise.resolve(ts.token);return new Promise(function(resolve){ts.waiters.push(resolve);setTimeout(function(){resolve(ts.token)},30000)})};';
+
+const FAILURE_JS = String.raw`
+// Render version 45: a form that could not be sent says why and reports it (see forms-runtime.ts).
+// A request that ends: after ms (0 = no limit) it fails as "timeout", a request that gets no answer as "network".
+// With read, the answer's JSON body is read within the same limit and the result is {r:response,d:body or null}.
+function timedFetch(url,init,ms,read){return new Promise(function(resolve,reject){var over=false,timer=null,ctl=ms&&window.AbortController?new AbortController():null;if(ctl)init.signal=ctl.signal;
+  var fail=function(kind){if(over)return;over=true;clearTimeout(timer);var e=new Error(kind);e.trKind=kind;reject(e)};
+  var ok=function(v){if(over)return;over=true;clearTimeout(timer);resolve(v)};
+  if(ms)timer=setTimeout(function(){fail("timeout");if(ctl)try{ctl.abort()}catch(e){}},ms);
+  fetch(url,init).then(function(r){if(!read){ok(r);return}return r.json().catch(function(){return null}).then(function(d){ok({r:r,d:d})})},function(){fail("network")})})}
+// The forms service's endpoint next to the submit URL, whether or not that URL ends in a slash.
+function serviceUrl(form,name){try{var u=new URL(form.action,location.href);u.pathname=u.pathname.replace(/\/+$/,"").replace(/[^\/]*$/,name);u.search="";u.hash="";return u.href}catch(e){return ""}}
+function multiStep(form){return $all("[data-form-step]",form).length>1||form.hasAttribute("data-render-version")}
+var FAIL_KEY="tr-form-failures",FAIL_SENDING={};
+function failId(r){return r.a+"."+r.s+"."+r.k}
+function failRead(){try{var a=JSON.parse(localStorage.getItem(FAIL_KEY)||"[]"),min=Date.now()-6048e5;return Array.isArray(a)?a.filter(function(r){return r&&typeof r.t==="string"&&typeof r.a==="number"&&r.a>min}).slice(-5):[]}catch(e){return []}}
+function failWrite(a){try{if(a.length)localStorage.setItem(FAIL_KEY,JSON.stringify(a));else localStorage.removeItem(FAIL_KEY)}catch(e){}}
+function failDrop(r){var id=failId(r);failWrite(failRead().filter(function(x){return failId(x)!==id}))}
+function failUrls(form){var out=[];if(!coreSubmit(form))return out;var own=serviceUrl(form,"failure");if(own)out.push(own);var alt=form.getAttribute("data-tr-report");if(alt&&out.indexOf(alt)===-1)out.push(alt);return out}
+// A host that answers has the report (or refuses it for good); one that does not answer within 8 seconds leaves it for the next host.
+function failSend(urls,r,late,i){i=i||0;if(i>=urls.length)return Promise.resolve(false);var again=function(){return failSend(urls,r,late,i+1)};
+  try{var b=new URLSearchParams();b.set("_token",r.t);b.set("stage",r.s);b.set("kind",r.k);if(r.h)b.set("status",String(r.h));if(r.c)b.set("code",r.c);if(r.v)b.set("rv",r.v);b.set("age",String(Math.max(0,Date.now()-r.a)));if(late)b.set("late","1");
+    return timedFetch(urls[i],{method:"POST",body:b,keepalive:true,credentials:"omit"},8000).then(function(res){return res.status<500||again()},again)}catch(e){return again()}}
+function failDeliver(urls,r,late){var id=failId(r);if(FAIL_SENDING[id])return;FAIL_SENDING[id]=true;failSend(urls,r,late).then(function(ok){FAIL_SENDING[id]=false;if(ok)failDrop(r)})}
+function failFlush(form){var urls=failUrls(form),q=failRead();if(!urls.length||!q.length)return;failWrite(q);q.forEach(function(r){failDeliver(urls,r,true)})}
+// One attempt to send gives one report: a failed check that is followed by a failed post is reported once.
+function failReport(form,stage,kind,status,code){if(form.__trReported)return;var urls=failUrls(form),r={t:(form.elements._token||{}).value||"",s:stage,k:kind,a:Date.now(),v:String(document.documentElement.getAttribute("data-tr-render")||form.getAttribute("data-render-version")||"")};if(!r.t||!urls.length)return;form.__trReported=true;if(status)r.h=status;if(code)r.c=String(code).replace(/[^A-Za-z0-9_.-]/g,"").slice(0,32);
+  var q=failRead();q.push(r);failWrite(q.slice(-5));failDeliver(urls,r,false)}
+// A form that posts to an app's endpoint keeps the one text it always had and reports nothing.
+function failShow(form,stage,kind,status,code){var fallback=msg(form,"fail","Something went wrong.");if(!coreSubmit(form)){topError(form,fallback);return}var key=status===429?"rate-limited":kind==="network"||(kind==="timeout"&&stage==="ticket")?"unreachable":kind==="timeout"?"slow":"server";topError(form,msg(form,key,fallback));failReport(form,stage,kind,status,code)}
+function showDone(form){var redirect=form.getAttribute("data-redirect")||"";if(/^(https?:\/\/|\/(?![\/\\]))/i.test(redirect)){location.assign(redirect);return}var region=form.closest("[data-tr-form]")||form,el=document.createElement("div");el.className="form-done";el.setAttribute("role","status");richText(el,msg(form,"done","Thanks!"));region.replaceChildren(el);revealDone(region)}
+// One status region per form, in the page from the start and empty until there is something to say, so that
+// assistive technology announces a text set later. It stands before the security check, or after the button.
+function noteEl(form){var n=form.__trNote;if(n&&n.isConnected)return n;n=document.createElement("div");n.className="form-status-note";n.setAttribute("role","status");n.setAttribute("tabindex","-1");var box=$("[data-tr-turnstile-slot]",form),b=$('[type="submit"]',form);if(box&&box.parentNode)box.parentNode.insertBefore(n,box);else if(b&&b.parentNode)b.parentNode.insertBefore(n,b.nextSibling);else form.appendChild(n);form.__trNote=n;return n}
+function noteKind(form){return noteEl(form).getAttribute("data-note")||""}
+function setNote(form,kind,text){var n=noteEl(form);n.setAttribute("data-note",kind);n.textContent=text||"";n.className="form-status-note"+(kind?" form-field-help":"");n.style.fontWeight=kind?"600":"";return n}
+// A send that takes more than a few seconds says that it is being sent, so the button is never disabled without a
+// word. Not while the security check has its own note.
+function sendDone(form){clearTimeout(form.__trSlow);if(noteKind(form)==="sending")setNote(form,"")}
+function sendSlow(form){sendDone(form);form.__trSlow=setTimeout(function(){if(!noteKind(form))setNote(form,"sending",msg(form,"sending","Sending your message…"))},3000)}
+// Cloudflare asks the visitor to confirm ("wait"): say so by the widget, bring it into view and move the focus there.
+// A check that runs by itself for more than a few seconds says that it is running ("run"), without taking the focus.
+function checkNote(form,box,on){var k=noteKind(form);if(!on){if(k==="wait"||k==="run")setNote(form,"");return}if(k===on)return;var n=setNote(form,on,on==="run"?msg(form,"check-run","The security check is running."):msg(form,"check-wait","Complete the security check below to send your message."));box.hidden=false;if(on!=="wait")return;if(box.scrollIntoView)box.scrollIntoView({block:"center",behavior:"auto"});if(n.focus)n.focus({preventScroll:true})}
+// The check's answer for a form the visitor sent. While Cloudflare waits for the visitor the form waits too, with the
+// note shown, for at most five minutes, and goes on by itself when the answer comes. A check that does not ask the
+// visitor gets 30 seconds, also after an error the widget may recover from by itself. Then it resolves empty.
+function checkAnswer(form,box,ts){ts.start();if(ts.token)return Promise.resolve(ts.token);sendDone(form);if(ts.err)ts.reset();return new Promise(function(resolve){var timer=null,slow=null,over=false,mode="";
+  var end=function(t){if(over)return;over=true;clearTimeout(timer);clearTimeout(slow);ts.watch=null;checkNote(form,box,"");resolve(t)};
+  ts.watch=function(){var next=ts.inter?"wait":"run";if(next===mode)return;mode=next;clearTimeout(timer);clearTimeout(slow);if(ts.inter){checkNote(form,box,"wait");timer=setTimeout(function(){end("")},300000)}else{checkNote(form,box,"");slow=setTimeout(function(){if(!over)checkNote(form,box,"run")},3000);timer=setTimeout(function(){end(ts.token)},30000)}};
+  ts.waiters.push(end);ts.watch()})}
+`;
+
+// The ticket and frame helpers of version 35, with the outcome of a failed
+// ticket request (tk.err) and of a failed check (ts.err, ts.inter) kept. An
+// error the widget reports does not end the wait: Cloudflare retries by
+// itself. Only a widget that could not be loaded at all ("script", "render")
+// ends it at once.
+const TICKET_JS_V45 = patch(TICKET_JS, [
+  ['// Render version 35: a single-use ticket per page view (see forms-runtime.ts).', '// Render version 35: a single-use ticket per page view; from 45 tk.err says why none came (see forms-runtime.ts).'],
+  ['var tk={p:null,v:null};', 'var tk={p:null,v:null,err:null};'],
+  ['var url;try{url=new URL("ticket",form.action).href}catch(e){return Promise.resolve(null)}', 'var url=serviceUrl(form,"ticket");if(!url)return Promise.resolve(null);'],
+  // A site that is being transferred answers "site_transfer_in_progress": the submit endpoint holds such a post, so it goes on (pass).
+  ['tk.p=fetch(url,{method:"POST",body:body,headers:{Accept:"application/json"}}).then(function(r){return r.ok?r.json():null}).then(function(d){if(!d||typeof d.ticket!=="string"){tk.p=null;return null}',
+    'tk.err=null;tk.p=timedFetch(url,{method:"POST",body:body,headers:{Accept:"application/json"}},10000,true).then(function(x){var d=x.r.ok?x.d:null;if(!d||typeof d.ticket!=="string"){tk.p=null;tk.err=x.d&&x.d.code==="site_transfer_in_progress"?{pass:true}:{kind:x.r.ok?"bad_response":"http_error",status:x.r.status};return null}'],
+  ['try{onTicket(d,tk.v)}catch(e){}return tk.v}).catch(function(){tk.p=null;return null});',
+    'try{onTicket(d,tk.v)}catch(e){}failFlush(form);return tk.v}).catch(function(e){tk.p=null;tk.err={kind:e&&e.trKind||"network",status:0};return null});'],
+  ['if(d.event==="token")settle(String(d.token||""));else if(d.event==="expired")ts.token="";else if(d.event==="error")settle("");',
+    'if(d.event==="token"){ts.err="";ts.inter=false;settle(String(d.token||""))}else if(d.event==="expired")ts.token="";else if(d.event==="error"){ts.err=String(d.code||"error");ts.inter=false;if(ts.err==="script"||ts.err==="render")settle("");else if(ts.watch)ts.watch()}'],
+  ['else if(d.event==="interactive"){', 'else if(d.event==="interactive"){ts.inter=true;if(ts.watch)ts.watch();'],
+  ['else if(d.event==="settled"){', 'else if(d.event==="settled"){ts.inter=false;if(ts.watch)ts.watch();'],
+  [CHECK_GET, 'ts.get=function(){return checkAnswer(form,box,ts)};'],
+  ['ts.reset=function(){ts.token="";if(ts.frame', 'ts.reset=function(){ts.token="";ts.err="";ts.inter=false;if(ts.frame'],
+]);
+
+const HELD_TEXT = 'msg(form,"check",msg(form,"fail","Something went wrong."))';
+
+/** The runtime for pages from render version 45. */
+export const FORMS_RUNTIME_JS_V45 = patch(FORMS_RUNTIME_JS, [
+  V35_PATCHES[0]!,
+  // The site's own widget keeps why it failed and whether Cloudflare waits for the visitor.
+  ['callback:function(t){settle(t)},"expired-callback":function(){ts.token=""},"error-callback":function(){settle("")}})',
+    'callback:function(t){ts.err="";ts.inter=false;settle(t)},"expired-callback":function(){ts.token=""},"error-callback":function(c){ts.err=String(c||"error");ts.inter=false;if(ts.watch)ts.watch()},"before-interactive-callback":function(){ts.inter=true;if(ts.watch)ts.watch()},"after-interactive-callback":function(){ts.inter=false;if(ts.watch)ts.watch()}})'],
+  ['.catch(function(){ts.started=false;settle("")})', '.catch(function(){ts.started=false;ts.err="script";ts.inter=false;settle("")})'],
+  // A check that failed earlier is asked again when the visitor sends, and one that asks the visitor is waited for.
+  [CHECK_GET, 'ts.get=function(){return checkAnswer(form,box,ts)};'],
+  ['ts.reset=function(){ts.token="";if(ts.id!==null', 'ts.reset=function(){ts.token="";ts.err="";ts.inter=false;if(ts.id!==null'],
+  ['// Native constraint validation must only see the visible step.', `${FAILURE_JS.trim()}\n${TICKET_JS_V45.trim()}\n// Native constraint validation must only see the visible step.`],
+  // The status region exists from the start; reports that no host took are sent again when a form page loads.
+  [V35_PATCHES[2]![0], `${V35_PATCHES[2]![1]}if(!preview){noteEl(form);failFlush(form)}`],
+  V35_PATCHES[3]!,
+  // A check that failed or never answered is reported. A form of one step is still sent, so the answers are not
+  // lost (the server keeps them as spam for an administrator to release); a form of several steps is not sent at
+  // all, so that no visitor fills in the remaining steps of a submission that is already held.
+  ['if(ts&&firstStep){var answer=await ts.get();if(answer)fd.set("cf-turnstile-response",answer)}',
+    'if(ts&&firstStep){var answer=await ts.get();sendSlow(form);form.__trHeld=!answer;if(answer)fd.set("cf-turnstile-response",answer);else{failReport(form,"security_check",ts.err?"security_check_error":"timeout",0,ts.err||"");if(multiStep(form)){topError(form,msg(form,"check-unsent",msg(form,"fail","Something went wrong.")));return}}}'],
+  // The visitor is not thanked for a held submission. The form and what was typed stay, and it can be sent again.
+  ['      if(out.done){\n', `      if(out.done&&form.__trHeld){topError(form,${HELD_TEXT});return}\n      if(out.done){\n`],
+  // A Core form is never posted without a ticket: the service would keep it as spam and the visitor be thanked.
+  // A form that posts to an app endpoint has no ticket to wait for and goes on as before.
+  [V35_PATCHES[4]![0], V35_PATCHES[4]![1].replace('var tv=await tk.get();', 'var tv=await tk.get();if(!tv&&coreSubmit(form)&&!(tk.err&&tk.err.pass)){var te=tk.err||{kind:"bad_response",status:0};failShow(form,"ticket",te.kind,te.status,"");return}')],
+  // A post that gets no answer, no answer in time, or an answer nobody can read. A post that got no answer in time
+  // may still have arrived (form.__trPosted): see the retry below.
+  ['var res=await fetch(form.action,{method:"POST",body:fd,headers:hdrs});\n      var out=await res.json().catch(function(){return null});\n      if(!out){topError(form,msg(form,"fail","Something went wrong."));return}',
+    'var res,out;try{var sent=await timedFetch(form.action,{method:"POST",body:fd,headers:hdrs},coreSubmit(form)?30000:0,true);res=sent.r;out=sent.d}catch(e){if(e&&e.trKind==="timeout"&&firstStep&&tk)form.__trPosted=form.__trHeld?"held":"sent";failShow(form,"submit",e&&e.trKind||"network",0,"");return}\n      if(!out||typeof out!=="object"||(res.status>=500&&!out.message&&!out.error&&!(out.errors&&out.errors.length))){failShow(form,"submit",res.status>=500?"http_error":"bad_response",res.status,"");return}'],
+  ['var btn=$(\'[type="submit"]\',form);if(btn)btn.disabled=true;', 'var btn=$(\'[type="submit"]\',form);if(btn)btn.disabled=true;form.__trHeld=false;form.__trReported=false;sendSlow(form);'],
+  ['finally{if(btn)btn.disabled=false;if(ts&&firstStep)ts.reset()}', 'finally{sendDone(form);if(btn)btn.disabled=false;if(ts&&firstStep)ts.reset()}'],
+  // A retry after a post that got no answer in time: "ticket_used" says that the first post arrived. It is not
+  // sent a second time with a new ticket.
+  [V35_PATCHES[5]![0], V35_PATCHES[5]![1].replace('if(firstStep&&tk&&!autoRetry&&(',
+    `if(code==="ticket_used"&&form.__trPosted&&!multiStep(form)){var was=form.__trPosted;form.__trPosted="";tk.reset();if(was==="held")topError(form,${HELD_TEXT});else showDone(form);return}\n        if(firstStep&&tk&&!autoRetry&&(`)],
+  [V35_PATCHES[6]![0], `form.__trPosted="";${V35_PATCHES[6]![1]}`],
 ]);
 
 /**
  * The forms runtime a page renders with at a render version. Every version
- * before 35 gets FORMS_RUNTIME_JS byte for byte.
+ * before 35 gets FORMS_RUNTIME_JS byte for byte, and 35 to 44
+ * FORMS_RUNTIME_JS_V35.
  */
 export function formsRuntimeJs(renderVersion: number | undefined): string {
-  return typeof renderVersion === 'number' && renderVersion >= 35 ? FORMS_RUNTIME_JS_V35 : FORMS_RUNTIME_JS;
+  if (typeof renderVersion !== 'number' || renderVersion < 35) return FORMS_RUNTIME_JS;
+  return renderVersion >= 45 ? FORMS_RUNTIME_JS_V45 : FORMS_RUNTIME_JS_V35;
 }
 
 /**

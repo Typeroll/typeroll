@@ -74,6 +74,22 @@ export function formSubmitUrl(): string {
   return `${apiBase}/api/forms/submit`;
 }
 
+/**
+ * A second address for a published form's failure reports (render version 45,
+ * pages/api/forms/failure.ts): the portal's, when the forms service has a host
+ * of its own. A visitor who cannot reach the forms host may still reach this
+ * one. Null when the installation serves both from one host.
+ */
+export function formFailureReportUrl(): string | null {
+  const forms = (process.env.FORMS_PUBLIC_URL ?? '').trim();
+  const portal = (process.env.PORTAL_PUBLIC_URL ?? '').trim();
+  if (!forms || !portal) return null;
+  try {
+    const second = new URL('/api/forms/failure', portal);
+    return second.protocol === 'https:' && second.origin !== new URL(forms).origin ? second.href : null;
+  } catch { return null; }
+}
+
 export function formEmbedInfo(orgId: string, siteId: string, formId: string): FormEmbedInfo {
   return {
     submit_token: isFormsSigningConfigured() && formTokenOrgAllowed(orgId) ? signFormToken(orgId, siteId, formId) : null,

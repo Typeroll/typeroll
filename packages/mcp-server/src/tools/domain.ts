@@ -247,7 +247,7 @@ export const domainTools: ToolDef[] = [
   },
   {
     name: 'read_publishing_readiness',
-    description: 'Check required publishing connections and domains for the selected site. Returns actionable setup requirements. Editing and temporary previews remain available before publishing is configured.',
+    description: 'Check required publishing connections, storage and domains for the selected site. Returns actionable setup requirements. Every publication needs the Organization\'s own R2 media storage (media_storage_required), also for a site without media; a media host (media_domain_required) only when the site has media. Editing, uploads and temporary previews remain available before publishing is configured: uploads then stay in the installation\'s draft storage, with no time limit and no guarantee that they are kept permanently.',
     inputSchema: {},
     handler: withErrorBoundary(async (_args, { client, siteId }) => ok(await client.get(siteId, 'publishing'))),
   },

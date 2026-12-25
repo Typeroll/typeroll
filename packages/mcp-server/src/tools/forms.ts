@@ -71,7 +71,7 @@ const actionsDescription = 'The complete list of actions after a submission (rep
 export const formTools: ToolDef[] = [
   {
     name: 'list_forms',
-    description: 'List every form defined on the site with its full field schema.',
+    description: 'List every form defined on the site with its full field schema. delivery_failures lists the forms with failed attempts to send them in the last seven days, as reported by the browsers of the visitors (see read_form); it is empty when there are none.',
     handler: withErrorBoundary(async (_args, { client, siteId }) => {
       const res = await client.get(siteId, 'forms');
       return ok(res);
@@ -115,7 +115,7 @@ export const formTools: ToolDef[] = [
   {
     name: 'read_form',
     description:
-      'Read one form by id, including fields/steps, submit_text, success_message and, for admins, its actions (email notifications and webhooks; secrets masked). Place it with a `core/form` block using data.form_id on a block-mode page, or `<x-form id="…" />` in HTML mode. Both references are expanded server-side with validation, signed token, initial state, and the shared runtime.',
+      'Read one form by id, including fields/steps, submit_text, success_message and, for admins, its actions (email notifications and webhooks; secrets masked). Place it with a `core/form` block using data.form_id on a block-mode page, or `<x-form id="…" />` in HTML mode. Both references are expanded server-side with validation, signed token, initial state, and the shared runtime. delivery_failures counts the failed attempts to send the form, as reported by the browsers of the visitors (attempts, not people: a visitor who tries twice is two): last_24_hours and last_7_days, each with total, late (reported by a later page view), by_kind (network: the form service could not be reached, often a content blocker or network filter; timeout; http_error; bad_response; security_check_error: the spam check could not load or failed) by_stage (ticket, security_check, submit) and by_reason (stage.kind), plus last_at and notified_at. A ticket.* or submit.* attempt other than submit.timeout sent and stored nothing; submit.timeout may have arrived all the same; after security_check.* a form with one step was sent without the check and is kept as spam, a form with several steps was not sent. reported_by_live_pages is false when the published pages are older than render version 45 and report nothing, so zeros say nothing; null when unknown.',
     inputSchema: { form_id: z.string() },
     handler: withErrorBoundary(async (args, { client, siteId }) => {
       const res = await client.get(siteId, `forms/${encodeURIComponent(args.form_id)}`);

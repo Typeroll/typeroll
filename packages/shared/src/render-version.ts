@@ -486,7 +486,21 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A logo without a picture, and a before and after comparison that lacks one of its two pictures, are not shown. The editor keeps them, so the picture can be chosen.',
     ],
   },
+  {
+    version: 45, core_version: '0.3.173', title: 'A form says when it could not be sent',
+    changes: [
+      'A form that cannot reach the service that receives it (no connection, a content blocker or network filter, or no answer within 10 seconds for the ticket and 30 seconds for the submission) says that the message was not sent and suggests checking the connection or a content blocker. A form is never sent without the ticket of the forms service: when the service refuses one (too many requests, or an error), the form says so and nothing is sent. Before, the visitor saw "Something went wrong", or a confirmation although the submission was kept as spam for lack of a ticket.',
+      'When the spam check (Cloudflare Turnstile) asks the visitor to confirm and the visitor has pressed send, a note by the check says that it must be completed, the check is scrolled into view, and the form is sent by itself as soon as it is done, for at most five minutes. A check that runs by itself for more than three seconds says that it is running, and so does a send or a ticket request that takes that long ("Sending your message…"), so the button is never disabled without a word. Before, the form waited 30 seconds without a word and was then sent without the check\'s answer.',
+      'A form of one step whose spam check cannot load or does not answer within 30 seconds is still sent without the check\'s answer and kept as spam, as before, so the answers are not lost. But the visitor no longer sees the confirmation or the thank-you page: the form stays, says that the check could not be completed and that the message is held for review, and can be sent again. A form of several steps is not sent at all in that case, so that nobody fills in the remaining steps of a submission that is already held. An error the check reports does not end the wait: Cloudflare may recover by itself.',
+      'A form says that the service has a problem when it answers with a server error or an unreadable reply. When a visitor sends again after a submission that got no answer in time and the service says that it had arrived, the form shows the confirmation instead of sending a second time. The form and what the visitor typed stay in every case.',
+      'The page reports such a failure to the forms service, at once when it can and otherwise with its next visit to a form: the form, the step that failed, the kind of failure, an HTTP status or Turnstile error code, the render version and when it happened. One attempt gives one report. It carries no answers. Until it is delivered the report is kept in the browser\'s local storage, at most five entries for seven days. The form\'s page in the portal counts these reports. A form that posts to an app\'s endpoint reports nothing and keeps its one text.',
+      'A site whose language is Dutch (nl, nl-NL, nl-BE) gets the form\'s built-in texts in Dutch: buttons, validation messages, errors and the texts above. Before, every language but Swedish read English.',
+    ],
+  },
 ];
+
+/** Render version from which a form tells the visitor why it could not be sent and reports the failure (forms-runtime.ts FORMS_RUNTIME_JS_V45, render-form.ts). */
+export const FORM_DELIVERY_FAILURE_RENDER_VERSION = 45;
 
 /**
  * Render version from which a block without its picture has no <img> for it: the element and a wrapper that

@@ -10,6 +10,8 @@ import FormSubmissionRetention from '../../../../../components/FormSubmissionRet
 import { siteSubmissionRetentionDays } from '../../../../../lib/form-submissions';
 import FormSpamProtection from '../../../../../components/FormSpamProtection.tsx';
 import { readFormSpamProtection } from '../../../../../lib/forms/turnstile';
+import FormDeliveryFailures from '../../../../../components/FormDeliveryFailures.astro';
+import { listFormDeliveryFailures } from '../../../../../lib/forms/delivery-failures';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -35,6 +37,9 @@ const initialForms = forms.map((f) => ({
 }));
 const spamProtection = permission === 'admin' ? await readFormSpamProtection(orgId, siteId) : null;
 const formNames = Object.fromEntries(forms.map((f) => [f.id, f.name]));
+// Forms that visitors could not send in the last seven days; a deleted form's counts run out by themselves.
+const deliveryFailures = (await listFormDeliveryFailures(orgId, siteId)).filter((entry) => formNames[entry.form_id] !== undefined)
+  .map((failures) => ({ failures, name: formNames[failures.form_id], href: `/app/sites/${siteId}/forms/${failures.form_id}` }));
 ---
 <AppLayout title={`Forms — ${site.name}`} siteId={siteId}>
   <div class="app-header">
@@ -49,6 +54,7 @@ const formNames = Object.fromEntries(forms.map((f) => [f.id, f.name]));
   </div>
 
   <div style="max-width: 860px;">
+    <FormDeliveryFailures entries={deliveryFailures} />
     <FormsManager client:load siteId={siteId} initialForms={initialForms} canWrite={permission !== 'read'} canDeleteSubmissions={hasSiteCapability(ctx, 'forms')} startCreating={Astro.url.searchParams.get('new') === '1'} />
     {permission === 'admin' && spamProtection && (
       <div style="margin-top: 1.5rem;">

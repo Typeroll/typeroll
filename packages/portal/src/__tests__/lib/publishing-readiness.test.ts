@@ -1,10 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { BUILD_RUNTIME } from '../../lib/builds/contract.mjs';
 import { paths } from '@typeroll/shared';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { getStore } from '../../lib/datastore';
 import { publishingReadiness } from '../../lib/publishing/readiness';
+import { setSiteHostingRuntime } from '../../lib/publishing/site-hosting';
+import { FakeSiteHosting } from '../helpers/fake-site-hosting';
 import { readBuildSettings, selectionPath } from '../../lib/builds/selection';
 import { engineConfigurationPath } from '../../lib/builds/state';
 import { enginePath } from '../../lib/builds/cloudflare';
@@ -21,14 +23,21 @@ async function engine(provider: 'cloudflare' | 'github' = 'cloudflare', extra = 
   await getStore().setDoc(enginePath('org', provider), { provider, state: 'ready', enabled: true });
   await getStore().setDoc(engineConfigurationPath('org', provider), { provider, status: 'ready', revision: 'engine', account_id: 'cf-account', installation_id: 'installation', owner: 'owner', github: { owner_id: 'github-account' }, static_verification: true, media_preparation: true, publication_validation: 1, node_version: BUILD_RUNTIME, ...extra });
 }
+/** The Organization's Cloudflare connection, with or without its own R2 media storage set up. */
+async function storage(ready: boolean) {
+  await getStore().setDoc(connectionPath('org', 'cloudflare'), { status: 'connected', cloudflare: { account_id: 'cf-account', ...ready ? { bucket: 'originals', public_bucket: 'public' } : {} },
+    ...ready ? { media_ready: true, encrypted_credentials: 'synthetic-reference' } : {} });
+}
+const STORAGE_REQUIRED = { code: 'media_storage_required', message: 'Complete R2 media storage setup for your organization.', settings_url: '/app/settings/publishing#media-title' };
 beforeEach(async () => {
   makeTmpFixtures(); await resetDatastore(); const store = getStore();
   await store.setDoc(paths.site('org', 'site'), { publishing_mode: 'customer_git' });
   await store.setDoc(connectionPath('org', 'github'), { status: 'connected', github: { installation_id: 'installation', account_id: 'github-account', owner: 'owner' } });
-  await store.setDoc(connectionPath('org', 'cloudflare'), { status: 'connected', cloudflare: { account_id: 'cf-account' } });
+  await storage(true);
   await store.setDoc(organizationDomainConfigPath('org'), { revision: 'domains', sites_domain: 'sites.example.com' });
   await engine();
 });
+afterEach(() => setSiteHostingRuntime(null));
 it('blocks an outdated engine even when its saved visible status says ready', async () => {
   await engine('cloudflare', { static_verification: false });
   const result = await publishingReadiness('org', 'site');
@@ -108,6 +117,7 @@ it('requires a temporary base for first publication and keeps saved future hosts
   expect((await publishingReadiness('org', 'site', 'new-version')).required).toContainEqual(expect.objectContaining({ code: 'publishing_domain_required' }));
 });
 it('requires media setup where needed, also for a site without a publishing mode or with the former managed one', async () => {
+  await storage(false);
   await getStore().setDoc(`${paths.media('org', 'site')}/image`, { filename: 'image.png' });
   expect((await publishingReadiness('org', 'site')).required.map(item => item.code)).toEqual(['media_storage_required', 'media_domain_required']);
   for (const site of [{}, { publishing_mode: 'managed' }]) {
@@ -116,6 +126,53 @@ it('requires media setup where needed, also for a site without a publishing mode
     expect(result).toMatchObject({ ready: false, mode: 'customer_git' });
     expect(result.required.map(item => item.code)).toEqual(['media_storage_required', 'media_domain_required']);
   }
+});
+it('refuses a site without media until the organization has its own storage, and asks for a media host only with media', async () => {
+  await storage(false);
+  const refused = await publishingReadiness('org', 'site');
+  expect(refused).toMatchObject({ ready: false, mode: 'customer_git' });
+  expect(refused.required).toEqual([STORAGE_REQUIRED]);
+  // An accepted publication is checked again when it continues.
+  expect((await publishingReadiness('org', 'site', 'main', { checkBuild: false })).required).toEqual([STORAGE_REQUIRED]);
+  // Buckets without verified keys are not storage that is set up.
+  await getStore().updateDoc(connectionPath('org', 'cloudflare'), { cloudflare: { account_id: 'cf-account', bucket: 'originals', public_bucket: 'public' }, encrypted_credentials: 'synthetic-reference' });
+  expect((await publishingReadiness('org', 'site')).required).toEqual([STORAGE_REQUIRED]);
+  await storage(true);
+  expect(await publishingReadiness('org', 'site')).toMatchObject({ ready: true, required: [] });
+  await getStore().setDoc(`${paths.media('org', 'site')}/image`, { filename: 'image.png' });
+  expect((await publishingReadiness('org', 'site')).required.map(item => item.code)).toEqual(['media_domain_required']);
+});
+it.each([['UI', deployUi], ['API/MCP', deployApi]] as const)('refuses %s publication of a site without media until storage is set up, then accepts it', async (_label, route) => {
+  const queue = await import('../../lib/deploy/queue');
+  const enqueue = vi.fn();
+  const spy = vi.spyOn(queue, 'getDeployQueue').mockReturnValue({ enqueue } as never);
+  const deploy = () => route({ params: { siteId: 'site' }, request: new Request('http://localhost/deploy', { method: 'POST', body: '{}' }), cookies: {}, locals: {} } as any);
+  try {
+    await storage(false);
+    const refused = await deploy();
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ code: 'publishing_setup_required', required: [STORAGE_REQUIRED] });
+    expect(await getStore().listDocs(paths.deploys('org', 'site'))).toEqual([]);
+    expect(enqueue).not.toHaveBeenCalled();
+    await storage(true);
+    expect((await deploy()).status).toBeLessThan(300);
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(await getStore().listDocs(paths.deploys('org', 'site'))).toHaveLength(1);
+  } finally { spy.mockRestore(); }
+});
+it('holds a hosted site without media to the same storage requirement', async () => {
+  setSiteHostingRuntime(() => new FakeSiteHosting());
+  await getStore().setDoc(paths.site('org', 'site'), { publishing_mode: 'hosted' });
+  await storage(false);
+  const refused = await publishingReadiness('org', 'site');
+  expect(refused).toMatchObject({ ready: false, mode: 'hosted' });
+  expect(refused.required).toEqual([STORAGE_REQUIRED]);
+  expect((await publishingReadiness('org', 'site', 'main', { checkBuild: false })).required).toEqual([STORAGE_REQUIRED]);
+  await storage(true);
+  expect(await publishingReadiness('org', 'site')).toMatchObject({ ready: true, mode: 'hosted', required: [] });
+  // A hosted site has no media host of its own to set up.
+  await getStore().setDoc(`${paths.media('org', 'site')}/image`, { filename: 'image.png' });
+  expect((await publishingReadiness('org', 'site')).ready).toBe(true);
 });
 it.each([['UI', deployUi], ['API/MCP', deployApi]] as const)('rejects %s deployment before creating a job', async (_label, route) => {
   await engine('cloudflare', { static_verification: false });

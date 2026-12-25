@@ -1,0 +1,46 @@
+---
+// Visitors who could not send a form (lib/forms/delivery-failures.ts), on the
+// form's page and in the forms list. Shown only when there is something to say.
+import { describeFailureConsequences, describeFailureKinds, type FailureWindow, type FormDeliveryFailures } from '../lib/forms/delivery-failures';
+
+interface Entry { failures: FormDeliveryFailures; name?: string; href?: string }
+const { entries, reportedByLivePages = null } = Astro.props as { entries: Entry[]; reportedByLivePages?: boolean | null };
+const shown = entries.filter((entry) => entry.failures.last_7_days.total > 0);
+const attempts = (count: number) => `${count} ${count === 1 ? 'attempt' : 'attempts'}`;
+// What became of the answers, for everything shown here together.
+const all: FailureWindow = { total: 0, late: 0, by_kind: {}, by_stage: {}, by_reason: {} };
+for (const { failures } of shown) for (const [reason, count] of Object.entries(failures.last_7_days.by_reason ?? {})) all.by_reason[reason] = (all.by_reason[reason] ?? 0) + (count ?? 0);
+const consequences = describeFailureConsequences(all);
+const date = (value: string | null) => value ? `${new Date(value).toLocaleString('en-GB', { timeZone: 'UTC', dateStyle: 'medium', timeStyle: 'short' })} UTC` : '';
+---
+{shown.length > 0 && (
+  <aside class="form-failures" role="status" aria-label="Failed attempts to send a form" data-testid="form-delivery-failures">
+    {shown.map(({ failures, name, href }) => (
+      <div data-form-id={failures.form_id}>
+        <strong>
+          {name && (href ? <a href={href}>{name}</a> : name)}{name && ': '}
+          {failures.last_24_hours.total > 0
+            ? `${attempts(failures.last_24_hours.total)} to send this form failed in the last 24 hours (${failures.last_7_days.total} in the last 7 days).`
+            : `${attempts(failures.last_7_days.total)} to send this form failed in the last 7 days, none in the last 24 hours.`}
+        </strong>
+        <p>Last 7 days: {describeFailureKinds(failures.last_7_days)}. Latest: {date(failures.last_at)}.</p>
+      </div>
+    ))}
+    <p class="muted">
+      The visitors' browsers reported these attempts. Each attempt is counted, so one visitor who tries three times is three.
+      {consequences.join(' ')} A single report is usually the visitor's own network or content blocker. Several close together can mean that the form service or the spam check
+      cannot be reached: send the form yourself from its page to check. Counts are kept for seven days.
+    </p>
+  </aside>
+)}
+{shown.length === 0 && reportedByLivePages === false && entries.length === 1 && (
+  <p class="muted text-sm" data-testid="form-delivery-failures-unreported" style="margin: 0 0 1rem;">
+    The published pages of this site do not report it when a visitor cannot send a form. They do from render version 45:
+    upgrade the render version in the site settings and publish.
+  </p>
+)}
+<style>
+.form-failures { padding: 1rem 1.25rem; margin-bottom: 1.25rem; border: 1px solid var(--border, #d4d4d8); border-left: 4px solid var(--color-danger, #b3261e); border-radius: 0.5rem; background: var(--surface, #fff); }
+.form-failures p { margin: 0.35rem 0 0; font-size: 0.9rem; overflow-wrap: anywhere; }
+.form-failures div + div { margin-top: 0.75rem; }
+</style>

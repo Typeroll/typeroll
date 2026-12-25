@@ -43,6 +43,8 @@ export const SITE_COLLECTIONS: Readonly<Record<string, SiteCollectionHandling>> 
   forms: 'move',
   form_protection: 'move',
   form_tickets: 'move',
+  // Hourly counts of visitors who could not send a form, kept seven days (lib/forms/delivery-failures.ts): they stay behind and run out.
+  form_failures: 'source',
   // Open while a form post writes; the drain waits for them, and they stay behind.
   form_write_fences: 'source',
   // Short-lived request counters kept under the site (lib/rate-limit.ts, `scope`): they stay behind and run out.

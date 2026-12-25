@@ -755,8 +755,11 @@ set up: a write does not check it, and the answer adds `publishing_setup`
 (`checked: false`) naming `read_publishing_readiness`. Call that once on a new
 site. `ready: false` comes with `required`, each with a `code`, a `message`
 and the `settings_url` where the owner finishes it (GitHub, Cloudflare, the
-build engine, a site address). Tell the user early; editing and previews work
-without it.
+Organization's own R2 media storage, the build engine, a site address).
+Every publication needs that storage (`media_storage_required`), also for a
+site without images; until then uploads stay in the installation's draft
+storage, with no time limit and no guarantee that they are kept permanently.
+Tell the user early; editing and previews work without it.
 
 ## Common operations
 

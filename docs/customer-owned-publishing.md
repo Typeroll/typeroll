@@ -72,7 +72,21 @@ same storage policy. Original bytes are verified before media becomes ready.
 Organization migration verifies copies and reference changes while preserving
 media identities and concurrent edits.
 
-Draft storage is temporary. Once an organization's storage is connected, its
+Every publication needs the organization's own R2 media storage
+(`connectionSummary(...).media_ready`), whether or not the site has media. Both
+readiness paths (`customerReadiness` and `hostedReadiness` in
+`packages/portal/src/lib/publishing/readiness.ts`) report
+`media_storage_required` until it is set up, at admission and again when an
+accepted publication continues. Before Core 0.3.173 the requirement applied
+only to a site with media. `media_domain_required` still applies only to a site
+with media. Build engine setup and every build already needed the same storage
+(`build_storage_required`: the frozen source is written there), so an
+organization that could publish before has it already. The change moves the
+refusal from the build to admission, before a job exists.
+
+Draft storage holds files that are not published. A site that never publishes
+may keep its files there; no time limit applies, and there is no promise that
+they are kept permanently. Once an organization's storage is connected, its
 media and font files are copied there and verified, and the copy in private
 draft storage is removed seven days after the record was switched, provided the
 organization's copy is still there and matches. Nothing is removed for an

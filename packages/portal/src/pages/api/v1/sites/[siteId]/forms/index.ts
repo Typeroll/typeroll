@@ -13,6 +13,7 @@ import { getStore } from '../../../../../../lib/datastore';
 import { extensionIssuer } from '../../../../../../lib/extensions/auth';
 import { paths, collectStepFields, fieldsToSteps, formStepWarnings, safeFormRedirectUrl, validateFormConversionSetting, formConversionWarnings, resolveRenderVersion } from '@typeroll/shared';
 import type { Form, FormStep, SiteApps } from '@typeroll/shared';
+import { listFormDeliveryFailures } from '../../../../../../lib/forms/delivery-failures';
 import { FORM_ID_RE as ID_RE, applyFormNavigation, STEPS_ERROR, validateFields, validateFormNavigation, validSteps } from '../../../../../../lib/forms-admin';
 
 export const GET: APIRoute = async ({ request, params }) => {
@@ -43,6 +44,8 @@ export const GET: APIRoute = async ({ request, params }) => {
       ...(ctx.extensionIdentity ? {} : { submission_count: counts.get(form.id) ?? 0 }),
       created_at: form.created_at,
     })),
+    // The forms that visitors could not send in the last seven days (lib/forms/delivery-failures.ts); empty when none.
+    ...(ctx.extensionIdentity ? {} : { delivery_failures: (await listFormDeliveryFailures(ctx.orgId, ctx.siteId)).filter(entry => forms.some(form => form.id === entry.form_id)) }),
   });
 };
 

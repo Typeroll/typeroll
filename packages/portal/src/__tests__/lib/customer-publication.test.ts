@@ -86,7 +86,8 @@ beforeEach(async () => {
   await store.setDoc(paths.settings('org', 'site'), { site_name: 'Synthetic site' });
   await store.setDoc(`${paths.pages('org', 'site')}/home`, { title: 'Home', slug: '', content_mode: 'html', html_content: '<h1>Frozen first version</h1>', status: 'published' });
   await store.setDoc(connectionPath('org', 'github'), { status: 'connected', revision: 'git', github: { owner: 'Synthetic', account_id: '123', installation_id: '456' } });
-  await store.setDoc(connectionPath('org', 'cloudflare'), { status: 'connected', revision: 'cf', cloudflare: { account_id: 'a'.repeat(32), bucket: '' } });
+  // Every publication needs the Organization's own storage, with or without media.
+  await store.setDoc(connectionPath('org', 'cloudflare'), { status: 'connected', revision: 'cf', media_ready: true, encrypted_credentials: 'synthetic-reference', cloudflare: { account_id: 'a'.repeat(32), bucket: 'originals', public_bucket: 'public' } });
   const domains = await getSiteDomains('org', 'site');
   await saveSiteDomains('org', 'site', { revision: domains.revision, website_host: 'www.example.com', dns_mode: 'automatic' });
   await store.updateDoc(siteDomainConfigPath('org','site'), {active:{website_host:'www.example.com',media_host:null,media_path_prefix:''},active_dns_mode:'automatic'});
@@ -2659,7 +2660,7 @@ describe('compressed HTML on the website host', () => {
   const CONFIG_ENTRYPOINT = '/zones/zone/rulesets/phases/http_config_settings/entrypoint';
   async function grantConfigSettings() {
     vi.stubEnv('INTEGRATIONS_SECRET_KEY', 'synthetic-encryption-key-for-tests-only-32chars');
-    await getStore().setDoc(connectionPath('org', 'cloudflare'), { status: 'connected', revision: 'cf', auth_method: 'oauth', cloudflare: { account_id: 'a'.repeat(32), bucket: '' },
+    await getStore().setDoc(connectionPath('org', 'cloudflare'), { status: 'connected', revision: 'cf', auth_method: 'oauth', media_ready: true, cloudflare: { account_id: 'a'.repeat(32), bucket: 'originals', public_bucket: 'public' },
       encrypted_credentials: sealCredentials('org', 'cloudflare', { oauth: { access_token: 'synthetic', refresh_token: 'synthetic', expires_at: Date.now() + 3_600_000,
         scope: 'account-settings.read page.read page.write offline_access zone.read dns.read dns.write config-settings.read config-settings.write' } }) });
   }
