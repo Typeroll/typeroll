@@ -1,3 +1,4 @@
+import { earlierCopy } from './migration-source';
 import { fallBack, logSkipped } from '../runtime/error-log';
 import { mapPublicationParts } from '../publishing/parallel';
 // Published copies of media in the organization's PUBLIC R2 bucket.
@@ -243,7 +244,7 @@ export function existingClaims(records: Media[], scope: CopyScope, removing: Set
     if (removing.has(record.id)) continue;
     for (const base of [...identityBases(record, scope), ...staticCopyBases(record, scope)]) if (!claims.bases.has(base)) claims.bases.set(base, record.id);
     const variantKeys = (record.variants ?? []).map(variant => { try { return new URL(variant.cdn_url).pathname.replace(/^\/+/, ''); } catch { return undefined; } });
-    for (const key of [record.storage?.key, record.r2_key, record.migration_source?.key, ...variantKeys]) if (key && !claims.private_keys.has(key)) claims.private_keys.set(key, record.id);
+    for (const key of [record.storage?.key, record.r2_key, earlierCopy(record)?.key, ...variantKeys]) if (key && !claims.private_keys.has(key)) claims.private_keys.set(key, record.id);
     if (record.sha256 && !claims.shas.has(record.sha256)) claims.shas.set(record.sha256, record.id);
   }
   return claims;

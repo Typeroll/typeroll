@@ -149,8 +149,9 @@ const CORE_ACTIONS: FormActionDef[] = [
     config_fields: [
       { key: 'to', label: 'To', type: 'text', required: true, help: 'Supports {{field}} — e.g. {{email}} for an autoresponder.' },
       { key: 'subject', label: 'Subject', type: 'text', required: true },
-      { key: 'body', label: 'Body', type: 'text', required: true },
+      { key: 'body', label: 'Body', type: 'text', required: true, help: '{{field}} inserts a submitted value, HTML-escaped in an HTML email. {{{field}}} does the same unless allow_unescaped_values is on.' },
       { key: 'include_all', label: 'Append all submitted values', type: 'boolean', default: true, help: 'Ignored when To, Cc or Bcc uses a {{field}}: an email to a submitted address contains only its own subject and body.' },
+      { key: 'allow_unescaped_values', label: 'Allow unescaped values', type: 'boolean', default: false, help: 'HTML emails only. Off: {{{field}}} is HTML-escaped like {{field}}. On: {{{field}}} inserts the submitted value as it was sent, markup included. Leave it off unless the value is HTML you trust.' },
     ],
     run: async (action, ctx) => {
       const connector = await resolveSiteEmailConnector(ctx.orgId, ctx.siteId);

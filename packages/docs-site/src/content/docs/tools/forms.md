@@ -3,7 +3,7 @@ title: Forms Tools
 description: Server-backed contact, booking and multi-step forms — HMAC-protected, rate-limited, honeypot-guarded.
 ---
 
-These tools wrap `/api/v1/sites/{siteId}/forms`, with `/{formId}`, `/{formId}/actions` and `/{formId}/submissions` beneath it,
+These tools wrap `/api/v1/sites/{siteId}/forms`, with `/{formId}`, `/{formId}/actions` and `/{formId}/submissions` (with `/export`) beneath it,
 and `/api/v1/sites/{siteId}/form-capabilities`.
 The same API key works over REST; see
 [calling the same operations over REST](../overview/#calling-the-same-operations-over-rest).
@@ -123,6 +123,7 @@ Deletes a form. Any embed referencing it stops accepting submissions.
 | `read_form_submission`     | `GET /api/v1/sites/{siteId}/forms/{formId}/submissions/{submissionId}`    |
 | `set_form_submission_spam` | `PATCH /api/v1/sites/{siteId}/forms/{formId}/submissions/{submissionId}`  |
 | `delete_form_submission`   | `DELETE /api/v1/sites/{siteId}/forms/{formId}/submissions/{submissionId}` |
+| `export_form_submissions`  | `GET /api/v1/sites/{siteId}/forms/{formId}/submissions/export`            |
 
 `list_form_submissions` reads what visitors sent, newest first, up to 200 per
 page (pass `next_cursor` back as `cursor` for the next page).
@@ -134,12 +135,14 @@ removes a single entry (useful for clearing spam or a test submission) together
 with its webhook delivery records. `list_forms` includes each form's
 `submission_count`. Reading submissions works with read permission; deleting
 needs write permission. A [site member](../../guides/teams-and-roles/#site-members)
-also needs the `forms` capability for all three.
+also needs the `forms` capability for all of them, the export included.
 
 Submissions kept as spam (see [Protection](#protection)) are left out of the
 list. Admins pass `spam: "only"` or `"include"` to see them, and get
 `spam_count`; each carries `spam` with its `status` (`flagged` by the checks or
-`marked` by hand), `score` and `reasons`. `set_form_submission_spam` with
+`marked` by hand), `score` and `reasons` (see
+[what the reasons mean](../../guides/form-spam-protection/#why-a-submission-was-kept-as-spam)).
+`set_form_submission_spam` with
 `spam: false` releases one to the inbox and runs the actions it held back, once
 (`run_actions: false` skips them); `spam: true` marks one as spam. Both need
 admin permission.
@@ -167,6 +170,86 @@ this change never return the IP address; only admins see their earlier
 an expired submission is deleted rather than listed or read. See
 [Forms privacy and retention](../../apps/forms/#privacy-and-retention).
 
+### Export submissions
+
+`GET /api/v1/sites/{siteId}/forms/{formId}/submissions/export` returns a form's
+submissions as a file, for a spreadsheet, a CRM import or your own backup. The
+portal's **Export** buttons on a form's Submissions tab download the same file.
+Whoever may read the submissions may export them: read permission, and for a
+site member the `forms` capability. Nothing else is needed, and nothing more is
+exported than that person can already read.
+
+| Parameter  | Meaning                                                                                                                                 |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `format`   | `csv` (default) or `json`.                                                                                                              |
+| `spam`     | `exclude` (default), `only` or `include`. Spam is left out unless you ask for it, and only admins may ask.                              |
+| `from`     | Only submissions that arrived at or after this. A date (`2026-03-01`, UTC) or a time with its offset (`2026-03-01T08:00:00Z`).          |
+| `to`       | Only submissions that arrived at or before this. A date covers the whole UTC day.                                                       |
+| `limit`    | Rows in this response, at most 5,000 (the default).                                                                                     |
+| `cursor`   | Where the previous response stopped.                                                                                                    |
+| `envelope` | `true` returns JSON with `columns`, `row_count`, `complete`, `next_cursor` and the page as `rows` (or as `csv` text) instead of a file. |
+
+A response holds at most 5,000 rows and about 8 MB of answers and consent
+wordings (UTF-8). `Typeroll-Export-Complete: false` means there is more: request
+again with the value of `Typeroll-Export-Next-Cursor` as `cursor` and the same
+other parameters, until a response has no `Typeroll-Export-Next-Cursor`. Do not
+stop at a part without rows: Typeroll reads a bounded number of stored
+submissions per request, so with `from`, `to` or `spam=only` on a form with many
+submissions a part can hold few rows or none and still name a next cursor.
+
+Rows come in the order of their ids. That is the order they arrived in, with
+one exception: a submission that was held while the site was being
+[transferred](../organization/) and replayed afterwards has an id that does not
+start with its time. It is out of place in the file, and one that is replayed
+while an export in several parts is running can be missing from that export.
+`created_at` is right in every row; sort on it when the order matters, and
+export again after a transfer has finished. Every part is a complete file with its own header row;
+`Typeroll-Export-Rows` gives the number of rows in it. The portal fetches all
+parts for you and saves them as separate files.
+
+The columns are, in this order: `submission_id`, `created_at` (ISO 8601, UTC),
+`status` (`complete` or `partial`, for a multi-step form left before the last
+step), `spam_status` (empty, `flagged`, `marked` or `cleared`), `spam_reasons`,
+then one column per field: the form's current fields in form order, followed by
+the names that only older submissions have, in alphabetical order. A field
+whose name is the same as one of the first five columns is exported as
+`data.<name>`. A consent checkbox with a recorded wording adds
+`<name>.consent_text` and `<name>.consent_accepted_at`.
+
+The export leaves out what the inbox does not show or what is not the visitor's
+answer: IP addresses and browsers, the spam score, retention timestamps, the
+state of emails, webhooks and app actions, campaign values recorded beside the
+answers, and private questionnaire responses. An expired submission is not
+exported.
+
+The CSV file is UTF-8 with a byte order mark, quoted as RFC 4180 describes, and
+its lines end with CRLF. A field with several values is one cell with the
+values joined by `, `. A spreadsheet treats a cell that starts with `=`, `+`,
+`-` or `@` as a formula, so a visitor could send one. Typeroll therefore puts a
+single quote (`'`) in front of every cell that starts with one of those
+characters (or its full-width form), with a tab or with a carriage return, also
+when spaces come first. The same is done inside a cell after a semicolon, a tab
+or a line break, because a spreadsheet set to another separator starts a new
+cell there: Excel in Swedish, German or Dutch splits on `;`, so `x;=1+1` is
+exported as `x;'=1+1`. A phone number sent as `+46 70 123 45 67` is exported as
+`'+46 70 123 45 67`.
+Use `format=json` when a program reads the file: it is an array of rows with
+`data` holding the values exactly as submitted, and `consents` when recorded.
+
+The response is sent with `Content-Disposition: attachment` (the file is named
+after the form and the day, such as `contact-submissions-2026-03-31.csv`),
+`Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
+
+`export_form_submissions` gives an agent the same rows. MCP returns no file, so
+each call answers one page (`limit`, default 200, at most 1,000) with
+`next_cursor`; call again until `complete` is `true`. A page without rows that
+has a `next_cursor` means continue, not done. With `format: "csv"` the page
+comes as CSV text in `csv`, neutralised as above.
+
+The export holds one form's submissions.
+[Export a site's content](../../guides/export-and-backup/) leaves submissions
+out.
+
 ## Email notifications and webhooks
 
 A form can email you, send the visitor a confirmation, or post selected fields
@@ -185,11 +268,11 @@ update_form form_id=contact patch={ actions: [
 ] }
 ```
 
-| Type               | Config                                                                                                                            |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| `email`            | `to`, `subject`, `body` (required; `{{field}}` placeholders), `cc`, `bcc`, `reply_to`, `include_all`, `format` (`html` or `text`) |
-| `webhook`          | `url` (https), `fields` (the field names sent), `secret` (signing secret; send the masked value to keep it)                       |
-| `connector:<tool>` | The fields `get_form_capabilities` lists for a connected tool, and optional `consent_field`                                       |
+| Type               | Config                                                                                                                                                      |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `email`            | `to`, `subject`, `body` (required; `{{field}}` placeholders), `cc`, `bcc`, `reply_to`, `include_all`, `format` (`html` or `text`), `allow_unescaped_values` |
+| `webhook`          | `url` (https), `fields` (the field names sent), `secret` (signing secret; send the masked value to keep it)                                                 |
+| `connector:<tool>` | The fields `get_form_capabilities` lists for a connected tool, and optional `consent_field`                                                                 |
 
 A `connector:` action sends the submission to a tool the site has connected, for
 example `connector:mailchimp` with `audience_id`, `email_field`, `merge_fields`
@@ -215,6 +298,18 @@ follows its interval.
 After placeholders are filled in, values that are not email addresses are
 dropped. An action left without a valid `to` is skipped; an invalid
 `reply_to` falls back to the site's default Reply-To.
+
+A `{{field}}` placeholder in an HTML body inserts the submitted value as text:
+`<`, `>`, `&` and quotes are escaped, so markup a visitor types is shown, not
+rendered. `{{{field}}}` does the same. Until Core 0.3.172 triple braces inserted
+the value as HTML, which let a visitor put links or markup of their own into an
+email your form sends. An action that needs that sets
+`allow_unescaped_values: true` (admins only, default `false`, HTML format only);
+leave it off unless the value is HTML you trust, for example HTML an app passes
+when it runs the form's actions. A form whose body uses `{{{field}}}` returns a
+`warnings` entry when it is read or written, saying whether the value is escaped
+or inserted as HTML. A plain-text body (`format: "text"`) is never
+HTML-escaped, and subjects and addresses are not HTML at all.
 
 `include_all` appends every submitted value to the email, one row per field
 in the order the fields appear in the form. Each row uses the field's label
@@ -389,10 +484,13 @@ passes these checks:
   by the forms runtime.
 - **Cloudflare Turnstile** (render version 35): the installation's widget in a
   frame from the forms service, or the site's own widget.
-- **Content filter**: links, link markup, spam terms, message templates.
+- **Content filter**: links, link markup, HTML markup, template-injection
+  probes, spam terms, message templates.
+- **Script markup**: a script tag, a tag with an event handler, a `javascript:`
+  address in an attribute or as a whole value, or an encoded form of one.
 
-A submission that fails the honeypot, ticket or Turnstile check, or scores too
-high on the content filter, is kept as spam: hidden from the inbox, with no
+A submission that fails the honeypot, ticket or Turnstile check, contains
+script markup, or scores too high on the content filter, is kept as spam: hidden from the inbox, with no
 e-mail, webhook, app action or conversion, and deleted after 30 days. The visitor
 sees the normal confirmation. An invalid Turnstile answer is refused.
 
@@ -403,7 +501,8 @@ sees the normal confirmation. An invalid Turnstile answer is refused.
 live pages to upgrade, and its forms get the ticket with the first publication
 when `site_render_version` is 35 or later.
 `set_form_spam_protection` with `content_filter: "off"` stops the content filter
-from keeping submissions as spam; the other checks stay on.
+from keeping submissions as spam; the other checks stay on, the one for script
+markup included.
 
 To use the site's own Turnstile widget instead of the installation's:
 

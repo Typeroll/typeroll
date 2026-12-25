@@ -21,7 +21,8 @@ export const SIGN_IN_FLOWS = ['auto', 'password', 'provider'];
 export const DEFAULT_PROVIDER_FORM = Object.freeze({
   email: 'input[type="email"], input[name="email"], input[name="username"], input[autocomplete="username"]',
   password: 'input[type="password"]',
-  submit: 'button[type="submit"], input[type="submit"]',
+  // `#login-submit` is Pulsello's documented marker: its button has carried no `type` attribute.
+  submit: '#login-submit, button[type="submit"], input[type="submit"]',
   consent: null,
 });
 

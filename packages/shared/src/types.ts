@@ -1793,6 +1793,12 @@ export interface EmailActionConfig {
   include_all?: boolean;
   /** 'html' (default) or 'text'. */
   format?: 'html' | 'text';
+  /**
+   * HTML bodies only. Off (the default): `{{{field}}}` inserts the submitted
+   * value HTML-escaped, like `{{field}}`. On: `{{{field}}}` inserts it as it
+   * was sent, markup included. Only for values that are HTML the site trusts.
+   */
+  allow_unescaped_values?: boolean;
 }
 
 /**

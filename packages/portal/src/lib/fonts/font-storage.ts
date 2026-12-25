@@ -9,10 +9,13 @@
 //   organization_r2  the organization's own R2 bucket once it is media ready
 //                    (the same destination private media uploads use);
 //   draft_r2         the platform's private bucket (R2_PRIVATE_BUCKET) before
-//                    that. The object stays there when the organization later
-//                    connects its own R2: the font document records the
-//                    location, so reads keep working, and new uploads go to
-//                    the organization's bucket;
+//                    that, and only until then: when the organization connects
+//                    its own R2, the site's media migration copies the font
+//                    there, verifies it and switches the font document
+//                    (./font-migration.ts), and the platform's copy is removed
+//                    after a grace period (publishing/platform-leftovers.ts).
+//                    Until the switch the document names the draft bucket, so
+//                    reads keep working;
 //   datastore        a portal without any private bucket (self-hosting without
 //                    R2, local development and the E2E Worker) keeps the bytes
 //                    in the datastore, beneath the font document, in chunks

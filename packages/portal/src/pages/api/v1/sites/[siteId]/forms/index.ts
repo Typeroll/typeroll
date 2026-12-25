@@ -7,6 +7,7 @@ import type { APIRoute } from 'astro';
 import { parsePartialTtlDays } from '../../../../../../lib/forms/partial-ttl';
 import { newFormDefaultTexts } from '../../../../../../lib/forms/default-texts';
 import { formActionsPermission, formActionsView, validateFormActionsInput } from '../../../../../../lib/form-actions-api';
+import { formEmailTemplateWarnings } from '../../../../../../lib/email/unescaped-values';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
 import { getStore } from '../../../../../../lib/datastore';
 import { extensionIssuer } from '../../../../../../lib/extensions/auth';
@@ -126,6 +127,8 @@ export const POST: APIRoute = async ({ request, params }) => {
   ]);
   const warnings = [
     ...formStepWarnings(steps),
+    // Triple braces in an email template (admins only, like the actions themselves).
+    ...(fresh && formActionsPermission(ctx) === 'admin' ? formEmailTemplateWarnings(fresh.actions) : []),
     ...(fresh ? formConversionWarnings(fresh, conversionApps?.apps?.integrations, resolveRenderVersion(conversionSettings?.render_version)) : []),
   ];
   // Embed info up front so create→embed is one round-trip; see [formId].ts GET.

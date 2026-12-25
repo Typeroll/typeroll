@@ -72,6 +72,13 @@ same storage policy. Original bytes are verified before media becomes ready.
 Organization migration verifies copies and reference changes while preserving
 media identities and concurrent edits.
 
+Draft storage is temporary. Once an organization's storage is connected, its
+media and font files are copied there and verified, and the copy in private
+draft storage is removed seven days after the record was switched, provided the
+organization's copy is still there and matches. Nothing is removed for an
+organization without connected storage, and nothing is ever removed from an
+organization's own bucket. `docs/large-media-migration.md` lists the conditions.
+
 Customer builds receive short-lived, object-specific media grants outside Git.
 Referenced public files and responsive image variants are written by the
 customer's build engine directly to the organization's public R2 bucket and

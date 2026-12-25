@@ -1,5 +1,5 @@
 // Forms — agents can create/update/delete forms, manage their email
-// notifications and webhooks, and read submissions, like the portal.
+// notifications and webhooks, and read and export submissions, like the portal.
 // The customer-facing submit endpoint is HMAC-signed and lives at
 // /api/forms/submit. Agents place forms by reference: core/form in block mode,
 // or <x-form id="…" /> in HTML mode. Preview/build expands either reference
@@ -57,7 +57,7 @@ const actionSchema = z.object({
   id: z.string().optional().describe('Keep an existing action\'s id to update it in place (webhooks keep their stored secret).'),
   type: z.string().describe('"email", "webhook", "connector:<tool>" for a connected tool such as "connector:mailchimp", or an action type provided by an installed app (see get_form_capabilities).'),
   config: z.record(z.string(), z.unknown()).describe(
-    'email: { to, subject, body, cc?, bcc?, reply_to?, include_all?, format?: "html"|"text" } — to/subject/body may use {{field}} placeholders, e.g. to: "{{email}}" for a confirmation to the visitor. include_all appends every submitted value, but only when to, cc and bcc are fixed addresses; with a {{field}} recipient it is ignored and the email contains only its subject and body. ' +
+    'email: { to, subject, body, cc?, bcc?, reply_to?, include_all?, format?: "html"|"text", allow_unescaped_values? } — to/subject/body may use {{field}} placeholders, e.g. to: "{{email}}" for a confirmation to the visitor. In an HTML body a submitted value is always HTML-escaped: {{{field}}} behaves like {{field}} unless allow_unescaped_values is true (default false; then {{{field}}} inserts what the visitor submitted as HTML, so leave it off unless the value is HTML you trust). A write or read of a form whose body uses {{{field}}} says so in `warnings`. include_all appends every submitted value, but only when to, cc and bcc are fixed addresses; with a {{field}} recipient it is ignored and the email contains only its subject and body. ' +
     'webhook: { url (https), fields: ["name","email"] (only these values are sent), secret (signing secret; send "••••••••" to keep the stored one) }. ' +
     'connector:<tool>: the config_fields get_form_capabilities lists for it, for example connector:mailchimp { audience_id, email_field: "email", merge_fields?: "FNAME=first_name", tags?: "newsletter, events", double_opt_in?: boolean }. Any of them takes consent_field: nothing is sent unless that field was ticked. Keys are not part of the action: the site connects the tool once (list_integrations, update_integration).',
   ),
@@ -86,7 +86,7 @@ export const formTools: ToolDef[] = [
   {
     name: 'set_form_spam_protection',
     description:
-      "Change the site's form spam protection. content_filter: \"off\" stops the content filter (links, spam terms, message templates) from keeping submissions as spam; the honeypot, ticket and Turnstile checks always stay on. Or set the site's own Cloudflare Turnstile widget, which replaces the installation's for this site: create it in the site owner's Cloudflare dashboard (Turnstile → Add widget, mode Managed, with every hostname the site is served on) and pass its site key and secret key. The secret is checked with Cloudflare, encrypted and never returned; omit secret_key to keep the stored one for the same site_key. Pages on render version 35 use the widget from their next page view; earlier render versions render it after the next publication and require its answer from then on. Forms that post to an app or Extension are not covered. Admin permission required.",
+      "Change the site's form spam protection. content_filter: \"off\" stops the content filter (links, HTML markup, template-injection probes, spam terms, message templates) from keeping submissions as spam; the honeypot, ticket and Turnstile checks always stay on, and an answer with script markup (a script tag, a tag with an event handler, a javascript: address in an attribute) is kept as spam either way. Or set the site's own Cloudflare Turnstile widget, which replaces the installation's for this site: create it in the site owner's Cloudflare dashboard (Turnstile → Add widget, mode Managed, with every hostname the site is served on) and pass its site key and secret key. The secret is checked with Cloudflare, encrypted and never returned; omit secret_key to keep the stored one for the same site_key. Pages on render version 35 use the widget from their next page view; earlier render versions render it after the next publication and require its answer from then on. Forms that post to an app or Extension are not covered. Admin permission required.",
     inputSchema: {
       content_filter: z.enum(['standard', 'off']).optional().describe('Whether the content filter may keep submissions as spam. Default standard.'),
       site_key: z.string().min(10).optional().describe('The site\'s own Turnstile widget\'s site key (public).'),
@@ -223,7 +223,7 @@ export const formTools: ToolDef[] = [
   {
     name: 'list_form_submissions',
     description:
-      'List submissions received for a form, newest first, cursor-paginated (cap 200 per page). Admins also see each submission\'s webhook delivery status. Visitor IP addresses are not stored or returned; completed submissions past the site\'s form_submission_retention_days (read_site_settings) are deleted and never listed. Use this to help a customer triage inbound contact / lead submissions; read_form_submission reads one. `data` is keyed by field name; `fields` lists the form\'s current fields (name, label, type, step) to name the answers. A ticked consent checkbox also has its wording in `consents` (text, html, step, accepted_at), recorded from the saved form when the answer arrived; older submissions have none. Submissions kept as spam are left out unless spam is "only" or "include" (admins only); admins get spam_count, and a spam submission carries `spam` (status flagged or marked, score, reasons) and ran no actions. Release one with set_form_submission_spam.',
+      'List submissions received for a form, newest first, cursor-paginated (cap 200 per page). Admins also see each submission\'s webhook delivery status. Visitor IP addresses are not stored or returned; completed submissions past the site\'s form_submission_retention_days (read_site_settings) are deleted and never listed. Use this to help a customer triage inbound contact / lead submissions; read_form_submission reads one. `data` is keyed by field name; `fields` lists the form\'s current fields (name, label, type, step) to name the answers. A ticked consent checkbox also has its wording in `consents` (text, html, step, accepted_at), recorded from the saved form when the answer arrived; older submissions have none. Submissions kept as spam are left out unless spam is "only" or "include" (admins only); admins get spam_count, and a spam submission carries `spam` (status flagged or marked, score, reasons) and ran no actions. reasons name the signals: honeypot, turnstile_missing, no_ticket, unscripted_post, links, link_markup, link_in_field, html_markup (HTML with an attribute, a closing tag or a comment in an answer), html_tag (only bare tags such as <p>; a weak signal that needs another), template_probe (a template-injection probe such as {{7*7}}), script_markup (a script tag, a tag with an event handler, a javascript: address in an attribute or as a whole value, or an encoded form of one; kept as spam also with the content filter off), spam_terms, price_template, same_value, script_mismatch (text in another writing system than the site\'s) or manual. Release one with set_form_submission_spam. export_form_submissions returns them in the shape of the export file.',
     inputSchema: {
       form_id: z.string(),
       limit: z.number().int().min(1).max(200).optional(),
@@ -238,6 +238,26 @@ export const formTools: ToolDef[] = [
         query,
       );
       return ok(res);
+    }),
+  },
+  {
+    name: 'export_form_submissions',
+    description:
+      'Export a form\'s submissions in the shape of the portal\'s export file, for a spreadsheet, a CRM import or a backup. MCP returns no file: each call answers one bounded page (limit, default 200, at most 1,000 rows) with next_cursor; call again with cursor until complete is true (next_cursor is null). A page can hold few rows or none and still have a next_cursor, for example with from/to on a form with many submissions: that means continue, not done. Never stop on an empty page while complete is false. format "json" (default) returns rows: [{ submission_id, created_at (ISO 8601 UTC), status (complete or partial), spam_status (null, flagged, marked or cleared), spam_reasons, data (one key per column: the form\'s current fields in form order, then keys only older submissions have; values as submitted), consents ({ field: { text, accepted_at } } when recorded) }]. format "csv" returns the same page as CSV text in `csv` (UTF-8 with a byte order mark, RFC 4180 quoting, CRLF line ends, lists joined with ", "), in which a value that starts with =, +, -, @, a tab or a carriage return, also after leading whitespace, has a single quote in front, and so has such a start inside a value after a semicolon, tab or line break, so that a spreadsheet does not run it as a formula; write it to a file unchanged. `columns` names the CSV columns of the page; every page has its own header row. Rows come in id order, which is the order of arrival except for submissions replayed after a site transfer; sort on created_at when the order matters. Spam is left out unless spam is "include" or "only" (admins only); from and to bound when a submission arrived. Not included: visitor IP addresses and browsers, spam scores, retention timestamps, action and webhook state, campaign values and private questionnaire responses. The same file is at GET /api/v1/sites/{siteId}/forms/{formId}/submissions/export?format=csv|json (up to 5,000 rows per response; the Typeroll-Export-Next-Cursor header holds the next cursor). Needs the forms capability, like list_form_submissions.',
+    inputSchema: {
+      form_id: z.string(),
+      format: z.enum(['json', 'csv']).optional().describe('"json" (default): rows with the values as submitted. "csv": the page as CSV text, formulas neutralised.'),
+      spam: z.enum(['exclude', 'only', 'include']).optional().describe('Which submissions to export: exclude spam (default), only spam, or include both. Admins only.'),
+      from: z.string().optional().describe('Only submissions that arrived at or after this: a date (2026-03-01, UTC) or a time with its offset (2026-03-01T08:00:00Z).'),
+      to: z.string().optional().describe('Only submissions that arrived at or before this: a date (the whole UTC day) or a time with its offset.'),
+      limit: z.number().int().min(1).max(1000).optional().describe('Rows per call. Default 200.'),
+      cursor: z.string().optional().describe('next_cursor of the previous call, with the same form_id, spam, from and to.'),
+    },
+    handler: withErrorBoundary(async (args, { client, siteId }) => {
+      const { form_id, limit, ...query } = args;
+      return ok(await client.get(siteId, `forms/${encodeURIComponent(form_id)}/submissions/export`, {
+        ...query, format: args.format ?? 'json', limit: limit ?? 200, envelope: 'true',
+      }));
     }),
   },
   {

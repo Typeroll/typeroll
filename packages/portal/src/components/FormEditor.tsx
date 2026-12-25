@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { announceSaved } from './saved-notice';
 import { Plus, Trash2, Mail, ChevronUp, ChevronDown } from 'lucide-react';
 import { hasSubmittedRecipient } from '../lib/email/submitted-recipient';
+import { tripleBraceFields, unescapedValuesWarning } from '../lib/email/unescaped-values';
 import { successEmailWarning, visitorEmailDefaults } from '../lib/forms/success-email';
 import { fieldTypeLabel } from '../lib/forms/field-type-labels';
 import FormSubmissions from './FormSubmissions';
@@ -19,6 +20,7 @@ interface EmailActionConfig {
   body: string;
   include_all?: boolean;
   format?: 'html' | 'text';
+  allow_unescaped_values?: boolean;
 }
 // Config is per-type, so it can't be EmailActionConfig any more — this editor
 // now renders whatever the registry declares. The email panel narrows back to
@@ -360,7 +362,7 @@ export default function FormEditor({ siteId, formId, initialForm, fields: initia
           )}
           {fields.length > 0 && (
             <p className="text-sm muted">
-              Variables: <code>{variables}</code> · use <code>{'{{field}}'}</code> (escaped) or <code>{'{{{field}}}'}</code> (raw).
+              Variables: <code>{variables}</code> · <code>{'{{field}}'}</code> inserts what the visitor submitted, HTML-escaped in an HTML email.
             </p>
           )}
 
@@ -485,17 +487,34 @@ export default function FormEditor({ siteId, formId, initialForm, fields: initia
                   </select>
                 </label>
               </div>
+              {unescapedValuesWarning(a.config) && (
+                <p className="text-sm" role="status" data-testid={`email-${i}-unescaped-warning`} style={{ color: 'var(--warning, #b45309)', margin: 0 }}>
+                  {a.config.allow_unescaped_values === true
+                    ? <>The body uses {tripleBraceFields(a.config.body).map((name) => `{{{${name}}}}`).join(', ')} and unescaped values are allowed: what the visitor submitted is inserted into the HTML of this email as it was sent, markup included.</>
+                    : <>The body uses {tripleBraceFields(a.config.body).map((name) => `{{{${name}}}}`).join(', ')}. The value is inserted HTML-escaped, exactly like {'{{field}}'}, unless <strong>Allow unescaped values</strong> is on under Advanced.</>}
+                </p>
+              )}
               {hasSubmittedRecipient(a.config) && (
                 <p id={`email-${i}-submitted-recipient`} className="text-sm muted">
                   This email goes to an address from the submission, so it contains only its own subject and body. Use {'{{field}}'} in the body for values the recipient should see.
                 </p>
               )}
               <details>
-                <summary className="text-sm muted">Advanced (cc, bcc, reply-to)</summary>
+                <summary className="text-sm muted">Advanced (cc, bcc, reply-to, unescaped values)</summary>
                 <div className="stack" style={{ marginTop: '0.5rem' }}>
                   <label className="field"><span>Cc</span><input value={String(a.config.cc ?? '')} disabled={!canWrite} onChange={(e) => updateAction(i, { cc: e.target.value })} /></label>
                   <label className="field"><span>Bcc</span><input value={String(a.config.bcc ?? '')} disabled={!canWrite} onChange={(e) => updateAction(i, { bcc: e.target.value })} /></label>
                   <label className="field"><span>Reply-To</span><input value={String(a.config.reply_to ?? '')} disabled={!canWrite} onChange={(e) => updateAction(i, { reply_to: e.target.value })} /></label>
+                  {a.config.format !== 'text' && (
+                    <label className="row text-sm" style={{ gap: '0.4rem', alignItems: 'flex-start' }}>
+                      <input type="checkbox" checked={a.config.allow_unescaped_values === true} disabled={!canWrite}
+                        onChange={(e) => updateAction(i, { allow_unescaped_values: e.target.checked })} />
+                      <span>
+                        Allow unescaped values. Off (recommended): {'{{{field}}}'} is HTML-escaped like {'{{field}}'}. On: {'{{{field}}}'} inserts
+                        what the visitor submitted into this email as HTML. Turn it on only for a value that is HTML you trust.
+                      </span>
+                    </label>
+                  )}
                 </div>
               </details>
             </div>

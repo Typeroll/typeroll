@@ -130,6 +130,11 @@ recipients. An email whose `to`, `cc` or `bcc` uses a `{{field}}` (the
 confirmation above) contains only its own subject and body; put the values it
 should show in the body as `{{field}}` placeholders.
 
+A `{{field}}` in an HTML body inserts the answer as text, HTML-escaped.
+`{{{field}}}` does the same: a visitor's answer is never inserted as HTML unless
+the action sets `allow_unescaped_values: true`. Do not set it for a value a
+visitor types; a form that uses triple braces says so in `warnings`.
+
 An email action with `trigger: "partial_abandoned"` and `after_hours: 2` is
 sent once for a multi-step submission that stopped part-way and has not moved
 on for two hours (never for completed ones) — opt-in follow-up on leads who
@@ -171,6 +176,16 @@ removes one. Suspected spam is kept out of the list and runs no actions; admins
 see it with `list_form_submissions spam="only"` (each with its `reasons`) and
 release a real enquiry with `set_form_submission_spam spam=false`, which runs
 its held notifications and webhooks once.
+
+`export_form_submissions` returns a form's submissions in the shape of the
+portal's export file, a bounded page at a time (`next_cursor` until `complete`
+is true): `format="json"` for rows with the values as submitted, `format="csv"`
+for CSV text in which cells that a spreadsheet would run as a formula are
+neutralised with a leading `'`. A page with no rows and a `next_cursor` is not
+the end: keep calling until `complete` is true. Rows are in id order; sort on
+`created_at` when the order matters. Spam is left out unless asked for; `from` and
+`to` bound the dates. To hand a person a file, point them to **Export** on the
+form's Submissions tab, or write the `csv` text to a file unchanged.
 
 ## Verify
 
@@ -238,7 +253,7 @@ across pages. Other hidden fields always send their `default`.
 - Do not hand-write a form, token, honeypot, or submit script.
 - Every form is protected against spam without setup (honeypot, raw-value
   checks, a per-page-view ticket and Turnstile on render version 35, a content
-  filter). Do not add a captcha, honeypot or custom Turnstile script to a page.
+  filter that also catches HTML markup in answers). Do not add a captcha, honeypot or custom Turnstile script to a page.
   If a site still gets spam, check `get_form_spam_protection`: a
   `live_render_version` below 35 means the site needs a render version upgrade
   and a publication. A site may use its own Cloudflare Turnstile widget with
@@ -247,7 +262,11 @@ across pages. Other hidden fields always send their `default`.
 - If a real enquiry is missing from the inbox, look in spam
   (`list_form_submissions spam="only"`) before anything else. If the content
   filter keeps catching real enquiries, `set_form_spam_protection
-  content_filter="off"` turns it off.
+  content_filter="off"` turns it off. An answer with script markup (a
+  `<script>` tag, a tag with an event handler, a `javascript:` address in an
+  attribute) is kept as spam either way (`script_markup`); release a real one
+  by hand. A bare tag name in prose (`html_tag`) never keeps an enquiry as
+  spam on its own.
 - Do not put a raw `<script>` in page HTML; the sanitizer removes it.
 - Do not drop existing actions by accident: `actions` replaces the list.
 - Do not send every submitted field to a webhook by default; choose the

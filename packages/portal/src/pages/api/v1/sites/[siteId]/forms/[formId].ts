@@ -15,6 +15,7 @@ import type { Form, FormField, SiteApps } from '@typeroll/shared';
 
 import { applyFormNavigation, STEPS_ERROR, validateFields, validateFormNavigation, validSteps } from '../../../../../../lib/forms-admin';
 import { formActionsPermission, formActionsView, validateFormActionsInput } from '../../../../../../lib/form-actions-api';
+import { formEmailTemplateWarnings } from '../../../../../../lib/email/unescaped-values';
 import { deleteAllFormSubmissions } from '../../../../../../lib/form-submissions';
 import { requireApiSiteCapability } from '../../../../../../lib/site-authority';
 
@@ -29,7 +30,9 @@ export const GET: APIRoute = async ({ request, params }) => {
   // submit_token + submit_url are what an agent needs to embed a working
   // form: hidden `_token` input + absolute action URL. The token is stable
   // until FORMS_HMAC_SECRET rotates, so baking it into static HTML is fine.
-  return apiResponse(ctx, { form: { ...doc, actions: formActionsView(doc, formActionsPermission(ctx)) }, ...await installedFormEmbedInfo(ctx.orgId, ctx.siteId, doc) });
+  // An admin is told about triple braces in an email template (lib/email/unescaped-values.ts).
+  const warnings = formActionsPermission(ctx) === 'admin' ? formEmailTemplateWarnings(doc.actions) : [];
+  return apiResponse(ctx, { form: { ...doc, actions: formActionsView(doc, formActionsPermission(ctx)) }, ...await installedFormEmbedInfo(ctx.orgId, ctx.siteId, doc), ...(warnings.length ? { warnings } : {}) });
 };
 
 export const PATCH: APIRoute = async ({ request, params }) => {
@@ -132,6 +135,8 @@ export const PATCH: APIRoute = async ({ request, params }) => {
   ]);
   const warnings = [
     ...formStepWarnings(fresh?.steps),
+    // Triple braces in an email template (admins only, like the actions themselves).
+    ...(fresh && formActionsPermission(ctx) === 'admin' ? formEmailTemplateWarnings(fresh.actions) : []),
     ...(fresh ? formConversionWarnings(fresh, conversionApps?.apps?.integrations, resolveRenderVersion(conversionSettings?.render_version)) : []),
   ];
   return apiResponse(ctx, { form: fresh ? { ...fresh, actions: formActionsView(fresh, formActionsPermission(ctx)) } : fresh, ...await installedFormEmbedInfo(ctx.orgId, ctx.siteId, fresh!), ...(warnings.length ? { warnings } : {}) }, 200, body);

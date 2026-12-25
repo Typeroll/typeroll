@@ -20,6 +20,77 @@ preparation build only when it copied files, so unchanged sites never take a
 build-engine slot. A queued organization-wide document from before per-site jobs
 is handed to each site when the worker first runs it.
 
+Platform storage is temporary. A copy that was verified and switched records
+where the file was (`migration_source`, with `recorded_at`). Once a site's job
+has nothing left to copy, its chain runs a follow-up
+(`lib/publishing/platform-leftovers.ts`, `lib/fonts/font-migration.ts`):
+
+- The site's fonts in the platform's private draft bucket are copied to the
+  organization's bucket (size and SHA-256 checked against the font document,
+  the SHA-256 stored as object metadata, the copy looked up again) and the font
+  document is switched. Fonts kept in the datastore stay there. A font that
+  cannot be moved is retried hourly, five times, then with the chain's next run.
+- The earlier copy in the draft bucket, of media and fonts, is removed seven
+  days after the switch (`PLATFORM_SOURCE_GRACE_MS`), so a bad migration can
+  still be diagnosed or reverted. The chain schedules itself for the earliest
+  end of a grace period; the job records it (`source_cleanup_pending`,
+  `source_cleanup_at`, `source_cleanup_cursor`), and the recovery pass asks the
+  chain again when it is due and the chain no longer delivers.
+
+An earlier copy is removed only when the organization's storage is connected,
+the record is stored and ready in exactly that bucket, the copy there answers a
+HEAD with the recorded size (and the recorded SHA-256 when the object carries
+it; no bytes are read), the key is under the site's own private prefix in the
+installation's configured private bucket, no record of the site is stored at
+that key, every record naming the same earlier copy may lose it too, no other
+site has the same media id, and the site is not being transferred. The site's
+records are read again immediately before the deletion: an object stays when a
+record is stored at its key by then, when an unfinished upload with the same
+file name could still be stored there (an upload is kept at
+`originals/<sha256>/<file name>` once verified, which is the earlier copy's key
+when the same file is uploaded again), or when the records naming it changed.
+An object several records name is one leftover: it is counted and removed once. Nothing is
+deleted from an organization's bucket: when the private bucket is the
+organization's own bucket (the same storage configured twice), everything
+stays. A copy recorded before Core 0.3.172 has no time; its grace period starts
+when a removing run first sees it. A removed copy is marked
+(`migration_source.removed_at`) after storage confirmed; a missing object
+counts as removed. A pass that could not check or remove something (storage
+refusing or failing, or `TYPEROLL_SCHEDULED_WORK=hold`, under which nothing is
+deleted) is repeated after six hours, then after twice as long each time, up
+to seven days (`source_cleanup_failures` on the job); the wait starts over
+once a pass leaves nothing undone. An earlier copy in the legacy managed bucket (`legacy_r2`) is only
+reported: that bucket is public and pages published before the migration may
+still show the file from there. It goes when the media item is deleted.
+
+The follow-up runs when a site's migration runs. A site whose migration
+finished before Core 0.3.172 has no reason to run it again, so its earlier
+copies stay until the operator API method `reviewPlatformStorageLeftovers`
+(feature `platform_storage_leftovers`) is called once with `apply`. That call
+starts their grace period and puts the site down for its follow-up when the
+period ends (`source_cleanup_pending`, `source_cleanup_at`; a site without a
+job gets a finished one to carry them), so the copies are then removed without
+a second call. The method runs the same review for one site, one organization
+or all: a dry run by default, removing with `apply`, and ignoring the grace
+period only with `ignoreGrace`. See the self-hosting guide.
+
+Restoring a datastore backup: a backup taken after a file's record was
+switched is safe. Its record names the organization's copy, and if the earlier
+copy has been removed since, the next pass finds it missing and marks it
+removed. A backup taken before the switch and restored after the earlier copy
+was removed (at least seven days later) brings back records, and font
+documents, that name platform objects that no longer exist, while the
+organization's bucket has the files. Nothing repairs this automatically: the
+migration copies from the place the record names, finds nothing and sets the
+file aside as failed, and a font is retried and stays where it is. Each such
+record's `storage` has to be pointed at the organization's copy by hand (the
+connected account and bucket, state `ready`, and the key the file has in that
+bucket, normally `private/<site media prefix>/originals/<sha256>/<file name>`,
+with `r2_key` the same key; for a font document only `storage`, since its keys
+are the same in both buckets). A backup restored within seven days of the
+switch is not affected either: the earlier copy is still there and the
+migration copies it again.
+
 Transfer concurrency is bounded by file count, a byte reservation and source host.
 Transient HTTP failures reduce concurrency; healthy transfers recover capacity.
 Encoding uses a separate gate. Never increase encoding concurrency to compensate

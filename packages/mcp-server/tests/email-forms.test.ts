@@ -3,7 +3,7 @@ import { emailTools } from '../src/tools/email.js';
 import { formTools } from '../src/tools/forms.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { buildServer } from '../src/server.js';
+import { buildServer, effectFor, toolAllowed, TOOL_CAPABILITY } from '../src/server.js';
 import { TyperollClient } from '../src/client.js';
 
 function client() {
@@ -91,7 +91,7 @@ describe('registration', () => {
         ['set_incoming_email_forwarding', 'admin'], ['get_email_settings', 'read'], ['get_incoming_email_settings', 'read'],
         ['read_incoming_email_receipt', 'read'], ['get_form_capabilities', 'read'], ['read_form_submission', 'read'],
         ['set_organization_email_settings', 'admin'], ['remove_organization_email_settings', 'admin'], ['send_organization_test_email', 'admin'], ['get_organization_email_settings', 'read'],
-        ['set_form_submission_spam', 'admin'], ['list_form_submissions', 'read'],
+        ['set_form_submission_spam', 'admin'], ['list_form_submissions', 'read'], ['export_form_submissions', 'read'],
       ] as const) {
         const result = await mcp.callTool({ name: 'describe_tool', arguments: { name } }) as { content: Array<{ text: string }> };
         expect(JSON.parse(result.content[0]!.text)).toMatchObject({ name, effect });
@@ -108,6 +108,22 @@ it('uses private intake query and explicit notification retry contracts', async 
   expect(c.get).toHaveBeenLastCalledWith('site-a', 'forms/survey/intake-responses', { page_id: 'company', after_id: 'a'.repeat(64) });
   await tool(formTools, 'retry_form_intake_notification').handler({ form_id: 'survey', page_id: 'company', submission_id: 'b'.repeat(64), event: 'first_answer' }, deps);
   expect(c.post).toHaveBeenLastCalledWith('site-a', 'forms/survey/intake-responses', { submission_id: 'b'.repeat(64), event: 'first_answer' }, { page_id: 'company' });
+});
+
+it('exports submissions one bounded page at a time, as rows or as CSV text', async () => {
+  const c = client(), deps = { client: c as never, siteId: 'site-a' };
+  await tool(formTools, 'export_form_submissions').handler({ form_id: 'contact' }, deps);
+  expect(c.get).toHaveBeenLastCalledWith('site-a', 'forms/contact/submissions/export', { format: 'json', limit: 200, envelope: 'true' });
+  await tool(formTools, 'export_form_submissions').handler({ form_id: 'a/b', format: 'csv', spam: 'include', from: '2026-03-01', to: '2026-03-31', limit: 50, cursor: 'c1' }, deps);
+  expect(c.get).toHaveBeenLastCalledWith('site-a', 'forms/a%2Fb/submissions/export', { format: 'csv', spam: 'include', from: '2026-03-01', to: '2026-03-31', cursor: 'c1', limit: 50, envelope: 'true' });
+  const schema = tool(formTools, 'export_form_submissions').inputSchema as Record<string, { safeParse: (value: unknown) => { success: boolean } }>;
+  expect(schema.limit!.safeParse(1001).success).toBe(false);
+  expect(schema.limit!.safeParse(1000).success).toBe(true);
+  expect(schema.format!.safeParse('xlsx').success).toBe(false);
+  expect(effectFor('export_form_submissions')).toBe('read');
+  expect(TOOL_CAPABILITY.export_form_submissions).toBe('forms');
+  expect(toolAllowed('export_form_submissions', 'read', 'read', false, ['forms'])).toBe(true);
+  expect(toolAllowed('export_form_submissions', 'read', 'admin', false, ['publish'])).toBe(false);
 });
 
 it('lists and releases spam and changes the spam protection over the v1 routes', async () => {

@@ -28,8 +28,8 @@ const auditEntries = () => getStore().listDocs<SiteMemberAuditEntry>(paths.siteM
 describe('operator API: site members', () => {
   it('announces the feature without a version bump', async () => {
     expect(OPERATOR_API_VERSION).toBe(1);
-    expect(OPERATOR_API_FEATURES).toEqual(['site_members', 'site_dns', 'site_transfers', 'site_transfer_hook_events']);
-    expect(await api.describe()).toMatchObject({ api: 'typeroll-operator', version: 1, features: ['site_members', 'site_dns', 'site_transfers', 'site_transfer_hook_events'] });
+    expect(OPERATOR_API_FEATURES).toEqual(['site_members', 'site_dns', 'site_transfers', 'site_transfer_hook_events', 'platform_storage_leftovers']);
+    expect(await api.describe()).toMatchObject({ api: 'typeroll-operator', version: 1, features: ['site_members', 'site_dns', 'site_transfers', 'site_transfer_hook_events', 'platform_storage_leftovers'] });
     for (const name of OPERATOR_API_METHOD_NAMES) expect(typeof api[name], name).toBe('function');
   });
 
