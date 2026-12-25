@@ -535,8 +535,20 @@ counts as `delivery_failures`:
 ```json
 {
   "form_id": "contact",
-  "last_24_hours": { "total": 3, "late": 1, "by_kind": { "network": 2, "timeout": 1 }, "by_stage": { "ticket": 2, "submit": 1 }, "by_reason": { "ticket.network": 2, "submit.timeout": 1 } },
-  "last_7_days": { "total": 3, "late": 1, "by_kind": { "network": 2, "timeout": 1 }, "by_stage": { "ticket": 2, "submit": 1 }, "by_reason": { "ticket.network": 2, "submit.timeout": 1 } },
+  "last_24_hours": {
+    "total": 3,
+    "late": 1,
+    "by_kind": { "network": 2, "timeout": 1 },
+    "by_stage": { "ticket": 2, "submit": 1 },
+    "by_reason": { "ticket.network": 2, "submit.timeout": 1 }
+  },
+  "last_7_days": {
+    "total": 3,
+    "late": 1,
+    "by_kind": { "network": 2, "timeout": 1 },
+    "by_stage": { "ticket": 2, "submit": 1 },
+    "by_reason": { "ticket.network": 2, "submit.timeout": 1 }
+  },
   "last_at": "2026-12-25T09:14:03.000Z",
   "notified_at": "2026-12-25T09:14:03.000Z",
   "reported_by_live_pages": true
