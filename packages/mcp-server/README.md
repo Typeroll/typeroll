@@ -293,7 +293,9 @@ the full reference + concrete operation recipes.
   verify and freeze the original. Responsive variants are prepared separately
   by the Organization's selected build provider. Ordinary authored uploads may
   use draft storage before connection; import tools must not bypass readiness
-  that way. Legacy maintenance includes `finalize_all_media` and
+  that way. Publishing needs the Organization's own storage for every site
+  (`media_storage_required`); files in draft storage have no time limit and
+  no guarantee of permanent retention. Legacy maintenance includes `finalize_all_media` and
   `generate_image_variants`; neither transcodes images in the portal.
   `readiness.selectable` distinguishes verified files from pending/failed import
   records. Upload/finalize/preparation remain private; website publication makes

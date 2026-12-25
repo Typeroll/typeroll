@@ -296,10 +296,14 @@ the build engine needs both.
    on the form itself.
 2. **R2 upload keys** (**Media storage**, on the same tab). Typeroll prepares
    the buckets and asks for an R2 key pair that can write to both of them.
-   Domains cannot be configured before this is done (`storage_required`).
+   This is the Organization's own storage. Every publication needs it, also
+   of a Site without images or other files (`media_storage_required`; from
+   Core 0.3.173), and domains cannot be configured before it is done
+   (`storage_required`).
 3. **Domains** (the **Domains** tab): the **site address base**, under which
    each Site gets its generated address, and the Organization's **media
-   host**. Neither depends on GitHub.
+   host**. Neither depends on GitHub. The media host is needed once a Site
+   has media.
 
 **GitHub track:**
 
@@ -1840,7 +1844,12 @@ or Site uses it. Fonts kept in the document store (an installation without a
 private bucket) stay there.
 
 Nothing is removed for an Organization without connected storage, and nothing
-is ever deleted from an Organization's bucket. If an Organization connects the
+is ever deleted from an Organization's bucket. Such an Organization cannot
+publish: every publication needs the Organization's own R2 storage
+(`media_storage_required`). The files of a Site that is never published may
+stay in the private bucket, and Typeroll sets no time limit on them. How long
+they are kept is your decision as the operator; Typeroll does not promise the
+Organization that they are kept permanently. If an Organization connects the
 same bucket that the installation uses as its private bucket, source and
 destination are the same storage and every file stays. A different bucket in
 the same Cloudflare account is a separate destination: files move there and

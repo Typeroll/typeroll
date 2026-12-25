@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { paths } from '@typeroll/shared';
 import { getStore } from '../../lib/datastore';
+import { connectionPath } from '../../lib/publishing/connections';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { FakeSiteHosting } from '../helpers/fake-site-hosting';
 import { executeHostedPublication, hostedSourceCommit, HOSTED_VERIFICATION_ATTEMPTS, restoreHostedPublication } from '../../lib/publishing/hosting-runner';
@@ -55,6 +56,13 @@ async function seedSite(mode: string = 'hosted', home = '<h1>Fresh bread</h1>') 
   await store.setDoc(`${paths.pages(ORG, SITE)}/home`, { title: 'Home', slug: '', content_mode: 'html', html_content: home, status: 'published' });
 }
 
+/** The Organization's own R2 media storage, set up or not. Every publication needs it. */
+async function seedStorage(ready = true) {
+  await getStore().setDoc(connectionPath(ORG, 'cloudflare'), ready
+    ? { status: 'connected', media_ready: true, encrypted_credentials: 'synthetic-reference', cloudflare: { account_id: 'a'.repeat(32), bucket: 'originals', public_bucket: 'public' } }
+    : { status: 'connected', cloudflare: { account_id: 'a'.repeat(32) } });
+}
+
 async function queueJob(jobId: string) {
   await getStore().setDoc(jobPath(jobId), { version_id: 'main', status: 'queued', environment: 'production', started_at: new Date().toISOString() });
 }
@@ -84,6 +92,7 @@ beforeEach(async () => {
   vi.stubEnv('TYPEROLL_SOURCE_SHA', 'a'.repeat(40));
   vi.stubEnv('PORTAL_PUBLIC_URL', 'https://cms.example.com');
   hosting = new FakeSiteHosting();
+  await seedStorage();
   mocks.engine.mockResolvedValue(ENGINE);
   mocks.prepare.mockImplementation(async () => ({ state: 'ready', engine: ENGINE }));
   mocks.source.mockImplementation(async (frozen: any) => ({ 'publication.json': JSON.stringify(frozen), 'scripts/build.mjs': 'synthetic source' }));
@@ -175,12 +184,28 @@ describe('with a bound hosting service', () => {
     expect(plain.publishing_mode).toBe('customer_git');
   });
 
-  it('needs only the build engine: no GitHub, Hosting Group or website domain', async () => {
+  it('needs the build engine and the organization\'s own storage: no GitHub, Hosting Group or website domain', async () => {
     await seedSite();
     const readiness = await publishingReadiness(ORG, SITE, 'main');
     expect(readiness.mode).toBe('hosted');
     expect(readiness.required.map(item => item.code)).toEqual(['build_setup_required']);
     expect((await publishingReadiness(ORG, SITE, 'version-a', { checkBuild: false })).required.map(item => item.code)).toEqual(['hosting_version_unsupported']);
+    await seedStorage(false);
+    expect((await publishingReadiness(ORG, SITE, 'main')).required.map(item => item.code)).toEqual(['build_setup_required', 'media_storage_required']);
+  });
+
+  it('refuses a site without media while the organization has no storage of its own, and publishes it once it has', async () => {
+    await seedSite();
+    expect(await getStore().listDocs(paths.media(ORG, SITE))).toEqual([]);
+    await seedStorage(false);
+    await queueJob('no-storage');
+    expect(await run('no-storage')).toBe('ran');
+    const refused = await getStore().getDoc<any>(jobPath('no-storage'));
+    expect(refused).toMatchObject({ status: 'failed', error: expect.stringContaining('Complete R2 media storage setup for your organization.') });
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+    expect(hosting.calls).toEqual([]);
+    await seedStorage();
+    expect(await publish('with-storage')).toMatchObject({ status: 'succeeded', phase: 'live' });
   });
 
   it('builds on the organization engine without a Pages upload, deploys the artifact and verifies it once', async () => {

@@ -80,8 +80,10 @@ async function customerReadiness(orgId: string, siteId: string, versionId: strin
   // Accepted publications validate their frozen engine in the runner. Only new
   // admissions depend on the currently selected engine and its latest capabilities.
   if (options.checkBuild !== false) required.push(...await buildEngineRequirements(orgId));
+  // Publishing needs the organization's own storage whatever the site holds:
+  // files of a site that publishes are kept there, not in the installation's.
+  require(connectionSummary(storage).media_ready, 'media_storage_required', 'Complete R2 media storage setup for your organization.', '/app/settings/publishing#media-title');
   if (media.length) {
-    require(connectionSummary(storage).media_ready, 'media_storage_required', 'Complete R2 media storage setup for your organization.', '/app/settings/publishing#media-title');
     require(domains.desired.media_host || organization.media_host, 'media_domain_required', 'Images are served from the organization’s shared media host. In Publishing, choose a domain in your connected Cloudflare account to set it up, for example media.example.com.');
   }
   return { mode: 'customer_git' as const, hosting_group_id: group.id, required };
@@ -120,8 +122,9 @@ async function buildEngineRequirements(orgId: string): Promise<PublishingRequire
 /**
  * A hosted site is built by the organization's build engine and served by
  * the bound hosting service: no GitHub repository, Hosting Group or website
- * domain to set up. Only the main version publishes (one live site). Refused
- * by name when no hosting service is bound.
+ * domain to set up. Like every site that publishes, it needs the
+ * organization's own storage. Only the main version publishes (one live
+ * site). Refused by name when no hosting service is bound.
  */
 async function hostedReadiness(orgId: string, siteId: string, versionId: string, options: ReadinessOptions) {
   const required: PublishingRequirement[] = [];
@@ -131,8 +134,8 @@ async function hostedReadiness(orgId: string, siteId: string, versionId: string,
   }
   if (versionId !== 'main') required.push({ code: 'hosting_version_unsupported', message: 'This site publishes its main version only. Merge the version into main to publish it.', settings_url });
   if (options.checkBuild !== false) required.push(...await buildEngineRequirements(orgId));
-  const [media, storage] = await Promise.all([getStore().listDocs(paths.media(orgId, siteId), { limit: 1 }), getConnection(orgId, 'cloudflare')]);
-  if (media.length && !connectionSummary(storage).media_ready) {
+  const storage = await getConnection(orgId, 'cloudflare');
+  if (!connectionSummary(storage).media_ready) {
     required.push({ code: 'media_storage_required', message: 'Complete R2 media storage setup for your organization.', settings_url: '/app/settings/publishing#media-title' });
   }
   return { mode: HOSTED_MODE, required };
