@@ -4,7 +4,7 @@ import { getStore } from '../../lib/datastore';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 vi.mock('../../lib/extensions/runtime-snapshot', () => ({ buildExtensionRuntimeSnapshot: async () => ({ installations: [] }) }));
 vi.mock('../../lib/apps/form-endpoint', () => ({ resolveAppFormEndpoint: async () => null }));
-vi.mock('../../lib/forms-signing', () => ({ POW_BITS: 15, formEmbedInfo: (_org: string, _site: string, id: string) => ({ submit_url: 'https://forms.example.invalid/api/forms/submit', token: `token-${id}` }) }));
+vi.mock('../../lib/forms-signing', () => ({ POW_BITS: 15, formFailureReportUrl: () => 'https://portal.example.invalid/api/forms/failure', formEmbedInfo: (_org: string, _site: string, id: string) => ({ submit_url: 'https://forms.example.invalid/api/forms/submit', token: `token-${id}` }) }));
 beforeEach(async () => { makeTmpFixtures(); await resetDatastore(); });
 
 it('publishes which form fields load live choices, without their source configuration', async () => {
@@ -19,4 +19,6 @@ it('publishes which form fields load live choices, without their source configur
   expect(JSON.stringify(live)).not.toContain('private-series');
   expect(JSON.stringify(live)).not.toContain('inst_1');
   expect(plain).not.toHaveProperty('option_sources');
+  // Where a page also reports that a visitor could not send the form (render version 45).
+  expect(plain).toMatchObject({ report_url: 'https://portal.example.invalid/api/forms/failure' });
 });

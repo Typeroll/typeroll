@@ -218,6 +218,113 @@ earlier render versions show it after the site is published, and their forms
 then require its answer. If Cloudflare cannot be reached, a submission is
 accepted and logged, so visitors are never blocked by an outage.
 
+## When a form cannot be sent
+
+A submission that never reaches the forms service leaves no trace there. Forms
+published with [render version 45](../../tools/settings/#render-versions)
+therefore tell the visitor what happened and report it, so that you learn of it
+too. What the visitor typed stays in the form.
+
+| What happened                                                                                                                              | What the visitor reads                                                                                                                                                                                                                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The form could not reach the forms service: no connection, a content blocker or network filter, or no ticket within 10 seconds             | Your message was not sent. The form could not reach the service that receives it. Check your internet connection, turn off any content blocker for this page and try again. What you typed is still here.                                                                                   |
+| Fetching the ticket or sending takes more than three seconds                                                                               | Sending your message…                                                                                                                                                                                                                                                                        |
+| The form was sent but got no answer within 30 seconds                                                                                      | The service that receives this form did not answer in time, so your message may not have been sent. Check your internet connection and try again. What you typed is still here.                                                                                                            |
+| The forms service answered with a server error or something the form could not read                                                        | Your message was not sent. The service that receives this form has a problem right now. Try again in a little while. What you typed is still here.                                                                                                                                         |
+| Cloudflare Turnstile asks the visitor to confirm, and the visitor has pressed send                                                         | Complete the security check below to send your message. It is sent as soon as the check is done.                                                                                                                                                                                             |
+| Turnstile runs by itself for more than three seconds after the visitor pressed send                                                        | The security check is running. Your message is sent as soon as it is done.                                                                                                                                                                                                                   |
+| Turnstile could not load or did not answer within 30 seconds (a form with one step; it stays and can be sent again)                        | The security check that protects this form could not be loaded or completed, so your message was not delivered in the usual way. It is held for review and may not be read. Check your internet connection, turn off any content blocker for this page, then reload the page and send it again, or contact us another way. |
+| The same for a form with several steps, which is not sent                                                                                  | Your message was not sent. The security check that protects this form could not be loaded or completed. Check your internet connection, turn off any content blocker for this page, then reload the page and try again, or contact us another way. What you typed is still here.                                           |
+| The forms service refuses a ticket because of too many requests from the address                                                           | Too many submissions. Try again later.                                                                                                                                                                                                                                                                                     |
+
+The texts follow the site's language: Swedish, Dutch or, for every other
+language, English. They cannot be changed per form.
+
+Two things differ from earlier render versions:
+
+- **A check that waits for the visitor.** The note appears next to the check,
+  the check is scrolled into view, and the form waits for the visitor, five
+  minutes at most. It is sent by itself when the check is done. Before, the
+  form waited 30 seconds without a word and was then sent without the check's
+  answer.
+- **A check that failed.** An error that Turnstile reports does not end the
+  wait, because the widget may recover by itself; the form gives it its 30
+  seconds. After that a form with one step is still sent without the check's
+  answer and kept under **Spam** with the reason `turnstile_missing`, so the
+  answers are not lost and you can release them. But the visitor no longer sees
+  your confirmation text or thank-you page for a message that did not reach
+  your inbox: the form stays as it was, with what was typed, and can be sent
+  again. A form with several steps is not sent at all, so that nobody fills in
+  the remaining steps of a submission that is already held.
+- **No ticket, no submission.** A form is never sent without the ticket of the
+  forms service. Before, a form whose ticket request was refused was sent
+  without one, kept as spam (`no_ticket`) and confirmed to the visitor.
+- **A slow submission that arrived.** When the visitor sends again after "did
+  not answer in time" and the forms service says that the first submission had
+  arrived, the form shows your confirmation. It is not sent twice.
+
+A form that posts to an app's endpoint instead of the forms service keeps its
+one text ("Something went wrong") and its unlimited wait, and reports nothing.
+
+Nothing is shown while a visitor is only filling the form in. If the ticket
+cannot be fetched then, the form asks again when the visitor sends it.
+
+### What you see
+
+Open the form under **Forms**. When attempts to send it failed, a notice above
+the editor says how many in the last 24 hours and the last 7 days, and why:
+could not reach the form service, got no answer in time, got an error, got an
+unreadable answer, or could not complete the spam check. The number counts
+attempts, not people: a visitor who tries three times is three attempts. The forms list shows
+the same for every form with such reports. The API and MCP return it as
+`delivery_failures` on `read_form` and `list_forms`.
+
+A single report usually means the visitor's own network or content blocker.
+Several close together can mean that the forms service or Cloudflare cannot be
+reached: send the form yourself from its page to check. Three failed attempts
+on one form within an hour, from three different addresses, send an e-mail to
+the Organization's owners and administrators, through the site's own
+[e-mail provider](../../tools/forms/#email-provider), at most once per form in
+24 hours. The e-mail gives the numbers of that hour. A report that a page
+delivers late is counted but raises no e-mail. A site without an e-mail
+provider gets no e-mail; the notice in the portal remains.
+
+What became of the answers depends on where the attempt failed:
+
+- **Could not reach the forms service, or got an error from it:** nothing was
+  sent or stored. These attempts are not among the submissions.
+- **No answer in time:** the submission may have arrived all the same. Look for
+  it among the submissions.
+- **Spam check failed:** a form with one step was sent without the check. The
+  answers are in the **Spam** view, where you can release them. A form with
+  several steps was not sent.
+
+Pages published with an earlier render version report nothing, so no notice
+does not mean no failures there. The form's page says so until the site is
+upgraded to render version 45 and published.
+
+### What the page reports
+
+The report says which form, at which step it failed (ticket, spam check or
+submission), the kind of failure, an HTTP status or Turnstile error code, the
+render version, how long ago it happened and whether it was delivered late. It
+holds no answer and nothing else the visitor typed. One attempt gives one
+report. The forms service counts reports per form and hour for seven days and
+stores nothing about the visitor in them. To count an address once per form and
+hour toward the e-mail, its rate limiter keeps a hash for that hour, as it does
+for every other limit.
+
+The page sends the report at once. When the forms service itself cannot be
+reached or does not answer within eight seconds, it tries the portal's address, if the installation serves the two from
+different hosts. When neither answers, the report is kept in the browser's local
+storage (`tr-form-failures`, at most five entries, seven days) and sent with the
+visitor's next visit to a page with a form. It is then counted as late.
+Mention this storage in the site's privacy information if your policy lists
+what a page keeps in the browser.
+
+Anyone who has read a page can post such reports for its form, as with
+submissions. Limits per address and per form bound how many are counted.
+
 ## Custom form front ends
 
 A page that posts to the forms service with its own script, instead of the

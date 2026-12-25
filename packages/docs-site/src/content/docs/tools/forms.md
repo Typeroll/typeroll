@@ -417,7 +417,9 @@ label.
 
 Everything a visitor reads that you did not write yourself follows the site's
 language (**Settings → General → Site language**): Swedish on sites whose language is `sv`,
-English otherwise. That covers button defaults, validation messages, errors
+Dutch on sites whose language is `nl` (also `nl-NL` or `nl-BE`; published
+forms from render version 45), English otherwise. These built-in texts cannot
+be changed per form. That covers button defaults, validation messages, errors
 such as "Vänta en stund och försök igen." for a step sent too quickly, the
 fallback when something goes wrong and the confirmation page shown without
 JavaScript. The texts are part of the published form, so a static page needs
@@ -520,6 +522,47 @@ from its pages; `get_form_spam_protection` lists these under `enforced_forms`.
 If Cloudflare cannot be reached, the submission is accepted and logged.
 `delete_form_spam_protection` removes the site's widget. Forms that post to an
 app or Extension are not covered.
+
+### Forms that could not be sent
+
+From [render version 45](../settings/#render-versions) a published form tells
+the visitor when it could not reach the forms service, when the service
+answered with an error or refused a ticket and when the spam check failed, and
+reports it to
+`POST /api/forms/failure` next to the submit URL. `read_form` returns the
+counts as `delivery_failures`:
+
+```json
+{
+  "form_id": "contact",
+  "last_24_hours": { "total": 3, "late": 1, "by_kind": { "network": 2, "timeout": 1 }, "by_stage": { "ticket": 2, "submit": 1 }, "by_reason": { "ticket.network": 2, "submit.timeout": 1 } },
+  "last_7_days": { "total": 3, "late": 1, "by_kind": { "network": 2, "timeout": 1 }, "by_stage": { "ticket": 2, "submit": 1 }, "by_reason": { "ticket.network": 2, "submit.timeout": 1 } },
+  "last_at": "2026-12-25T09:14:03.000Z",
+  "notified_at": "2026-12-25T09:14:03.000Z",
+  "reported_by_live_pages": true
+}
+```
+
+- `by_kind`: `network` (no answer at all, often a content blocker or network
+  filter), `timeout`, `http_error`, `bad_response`, `security_check_error`.
+- `total`: failed attempts, not people; a visitor who tries twice is two.
+- `by_stage`: `ticket`, `security_check`, `submit`.
+- `by_reason`: stage and kind together. `ticket.*` and `submit.*` other than
+  `submit.timeout` mean that nothing was sent or stored; `submit.timeout` that
+  the submission may have arrived; `security_check.*` that a form with one step
+  was sent without the check and is kept as spam, and a form with several
+  steps was not sent.
+- `late`: reported by a later page view, because no host answered at the time.
+- `notified_at`: when the Organization's owners and administrators were last
+  told by e-mail (three attempts from different addresses within an hour, at
+  most once per form in 24 hours, through the site's e-mail provider).
+- `reported_by_live_pages`: `false` when the published pages are older than
+  render version 45 and report nothing; `null` when unknown.
+
+`list_forms` returns `delivery_failures` as a list of the forms with such
+reports in the last seven days. Counts are kept for seven days. See
+[When a form cannot be sent](../../guides/form-spam-protection/#when-a-form-cannot-be-sent)
+for the visitor's texts and what the report holds.
 
 ### Tickets for custom front ends
 
