@@ -13,8 +13,8 @@
 
 import {
   catalogFont, condensedBodyFontWarning, encodeWoff2, isCondensedFamily, isCondensedWidthClass, FAMILY_PATTERN, FONT_WEIGHTS, FontFileError, fontRoleFamilies, isSystemFont, MAIN_VERSION_ID,
-  MAX_FONT_UPLOAD_BYTES, MAX_SITE_FONT_FILES, paths, readFontFile, SITE_FONT_ROLES, searchFontCatalog,
-  type CatalogFont, type FontFileInfo, type FontSearchFilters, type FontService, type SiteFontFile, type SiteFontRole, type SiteSettings,
+  MAX_FONT_UPLOAD_BYTES, MAX_SITE_FONT_FILES, paths, readFontFile, SITE_FONT_ROLES, searchFontCatalog, siteTransferFrozen,
+  type CatalogFont, type FontFileInfo, type FontSearchFilters, type FontService, type Site, type SiteFontFile, type SiteFontRole, type SiteSettings,
 } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { siteMediaPrefix } from '../media-keys';
@@ -269,6 +269,24 @@ export async function updateSiteFont(orgId: string, siteId: string, fontId: stri
 }
 
 /**
+ * Whether objects in the platform's draft bucket can be shown to belong to
+ * this Site alone: the bucket is the one this installation is configured
+ * with, the keys are under the Site's own private prefix, the Site is not
+ * moving to another Organization (it keeps its files and its media id until
+ * it has moved), and no other Site has the same media id.
+ */
+async function earlierFontCopyIsThisSitesAlone(orgId: string, siteId: string, source: { account_id: string; bucket: string }, keys: string[]): Promise<boolean> {
+  const { platformDraftStorage } = await import('../publishing/platform-leftovers');
+  const platform = platformDraftStorage();
+  if (!platform || platform.account_id !== source.account_id || platform.bucket !== source.bucket) return false;
+  const site = await getStore().getDoc<Site>(paths.site(orgId, siteId));
+  if (!site || siteTransferFrozen(site) || typeof site.media_id !== 'string' || !/^[0-9a-z]{10}$/.test(site.media_id)) return false;
+  if (keys.some(key => !key.startsWith(`private/media/${site.media_id}/`))) return false;
+  const { sitesSharingMediaId } = await import('../media/site-media-sweep');
+  return (await sitesSharingMediaId(orgId, siteId, site.media_id)).length === 0;
+}
+
+/**
  * Remove a library file and its stored bytes. Allowed while a role uses the
  * family: the response names the roles, which fall back to the next source
  * (a font service, Google Fonts, or the fallback stack) at the next publication.
@@ -285,11 +303,18 @@ export async function deleteSiteFont(orgId: string, siteId: string, fontId: stri
   await deleteFontObjects(orgId, font.storage ?? { provider: 'datastore' }, keys);
   // A font that moved to the organization's storage may still have its earlier
   // copy in the platform's draft bucket, waiting out its grace period. Nothing
-  // would find it once the document is gone, so it goes now.
+  // would find it once the document is gone, so it goes now, under the rules
+  // of the scheduled removal (publishing/platform-leftovers.ts). When one of
+  // them does not hold, or cannot be checked, the object is left.
   const source = font.migration_source;
-  if (source && !source.removed_at && font.storage?.provider === 'organization_r2' && !(source.account_id === font.storage.account_id && source.bucket === font.storage.bucket)) {
-    await deleteFontObjects(orgId, { provider: 'draft_r2', account_id: source.account_id, bucket: source.bucket }, keys)
-      .catch(error => console.warn(JSON.stringify({ event: 'font_object_delete_failed', font_id: fontId, error: error instanceof Error ? error.message : String(error) })));
+  if (source && !source.removed_at && keys.length && font.storage?.provider === 'organization_r2' && !(source.account_id === font.storage.account_id && source.bucket === font.storage.bucket)) {
+    try {
+      if (await earlierFontCopyIsThisSitesAlone(orgId, siteId, source, keys)) {
+        await deleteFontObjects(orgId, { provider: 'draft_r2', account_id: source.account_id, bucket: source.bucket }, keys);
+      }
+    } catch (error) {
+      console.warn(JSON.stringify({ event: 'font_object_delete_failed', font_id: fontId, error: error instanceof Error ? error.message : String(error) }));
+    }
   }
   const familyLeft = fonts.some(other => other.id !== fontId && other.family.toLowerCase() === font.family.toLowerCase());
   const roles = familyLeft ? [] : rolesUsing(font.family, await mainFonts(orgId, siteId));

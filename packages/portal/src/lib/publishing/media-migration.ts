@@ -65,9 +65,11 @@ interface Migration {
    * Site jobs: the follow-up after the copy (the Site's fonts, and the earlier
    * copies in platform storage that go after their grace period) has work at
    * `source_cleanup_at`, milliseconds since epoch; `source_cleanup_cursor` is
-   * where a pass that ran out of time continues.
+   * where a pass that ran out of time continues, and
+   * `source_cleanup_failures` how many passes in a row left something they
+   * could not check or remove.
    */
-  source_cleanup_pending?: boolean; source_cleanup_at?: number; source_cleanup_cursor?: string | null;
+  source_cleanup_pending?: boolean; source_cleanup_at?: number; source_cleanup_cursor?: string | null; source_cleanup_failures?: number;
   pass_deferred?: number; pass_retry_at?: number | null; scope?: 'organization' | 'site'; site_id?: string; failed_files?: number; pass_failed?: number; pass_fresh?: number; pass_file_error?: FileError | null; fan_out?: boolean; fan_out_cursor?: string | null; pass_file_failed?: boolean; pass_request_id?: string; cursor?: Cursor | null; pass_copied?: number; pass_bytes?: number; pass_pending?: number; retry_at?: number; failures?: number; org_id: string; state: 'queued' | 'running' | 'complete' | 'failed'; copied_files: number; copied_bytes: number; pending_files: number; lease_id: string | null; lease_until: number; error?: string | null; request_id?: string; updated_at?: string }
 const skippedError = (count: number) => count
   ? `${count} ${count === 1 ? 'file' : 'files'} could not be copied and ${count === 1 ? 'was' : 'were'} skipped. Fix or delete ${count === 1 ? 'it' : 'them'}, then retry media migration.` : null;
@@ -659,32 +661,59 @@ const activeDelay = (current: Migration | null) => !current || !['queued', 'runn
 
 /** How long the follow-up waits after a removal storage did not confirm, a check that got no answer, or its own failure. */
 export const SOURCE_CLEANUP_RETRY_MS = 6 * 60 * 60_000;
+/** The longest it waits: a failure that does not pass (storage refusing, deletions held) is looked at once a week. */
+export const SOURCE_CLEANUP_RETRY_MAX_MS = 7 * 24 * 60 * 60_000;
+/** The wait after `failures` passes in a row that left something undone: doubled each time, up to the longest. */
+export const sourceCleanupRetryMs = (failures: number) => Math.min(SOURCE_CLEANUP_RETRY_MAX_MS, SOURCE_CLEANUP_RETRY_MS * 2 ** Math.max(0, Math.min(10, failures - 1)));
+
+/** A Site whose files were all stored in the Organization's bucket from the start has no job; the follow-up keeps its state on one. */
+const ensureSiteJob = (orgId: string, siteId: string) => getStore().createDocIfMissing(sitePath(orgId, siteId),
+  { org_id: orgId, site_id: siteId, scope: 'site', ...NEW_JOB, state: 'complete' });
+
+/**
+ * Ask for a Site's follow-up at `dueAt` (milliseconds since epoch), unless it
+ * is already asked for earlier. Used when a grace period is started outside
+ * the Site's chain (the operator review): the recovery in
+ * runPendingMediaMigrations puts the Site on its chain once the time has come.
+ */
+export async function scheduleSourceCleanup(orgId: string, siteId: string, dueAt: number) {
+  await ensureSiteJob(orgId, siteId);
+  await getStore().compareAndUpdateDoc<Migration>(sitePath(orgId, siteId),
+    current => !current.source_cleanup_pending || !current.source_cleanup_at || current.source_cleanup_at > dueAt,
+    { source_cleanup_pending: true, source_cleanup_at: dueAt });
+}
 
 /**
  * What follows a Site's copy once nothing is left to copy: its fonts move to
  * the Organization's storage, and earlier copies in platform storage whose
  * grace period is over are removed (platform-leftovers.ts). Bounded and
- * repeatable; a failure is logged and tried again later and never changes the
- * migration's own state. Returns the delay until it has work again, or null.
+ * repeatable; a failure is logged and tried again later, each time after a
+ * longer wait, and never changes the migration's own state. Returns the delay
+ * until it has work again, or null.
  */
 async function runSiteStorageFollowUp(orgId: string, siteId: string): Promise<number | null> {
   const store = getStore(), path = sitePath(orgId, siteId);
-  let dueAt: number | null = null, cursor: string | null = null;
+  const before = await store.getDoc<Migration>(path);
+  let dueAt: number | null = null, cursor: string | null = null, failures = 0;
   try {
     const { moveSiteFonts } = await import('../fonts/font-migration');
     const fonts = await moveSiteFonts(orgId, siteId);
     const { runPlatformLeftoverPass } = await import('./platform-leftovers');
-    const pass = await runPlatformLeftoverPass(orgId, siteId, { after: (await store.getDoc<Migration>(path))?.source_cleanup_cursor ?? null });
+    const pass = await runPlatformLeftoverPass(orgId, siteId, { after: before?.source_cleanup_cursor ?? null });
     cursor = pass.next;
-    const times = [fonts.retry_at, pass.due_at, pass.next !== null ? Date.now() : null, pass.failed ? Date.now() + SOURCE_CLEANUP_RETRY_MS : null]
+    // A pass that stopped for time has not seen everything: its failures are counted when it has.
+    failures = pass.failed ? (before?.source_cleanup_failures ?? 0) + 1 : pass.next !== null ? before?.source_cleanup_failures ?? 0 : 0;
+    const times = [fonts.retry_at, pass.due_at, pass.next !== null ? Date.now() : null, pass.failed ? Date.now() + sourceCleanupRetryMs(failures) : null]
       .filter((time): time is number => time !== null);
     dueAt = times.length ? Math.min(...times) : null;
   } catch (error) {
     logWarning('media_source_cleanup_failed', error, { org_id: orgId, site_id: siteId });
-    dueAt = Date.now() + SOURCE_CLEANUP_RETRY_MS;
+    failures = (before?.source_cleanup_failures ?? 0) + 1;
+    dueAt = Date.now() + sourceCleanupRetryMs(failures);
   }
-  // Kept on the Site's job, so a lost chain is found again (runPendingMediaMigrations). A Site without a job has only its chain.
-  await store.compareAndUpdateDoc<Migration>(path, () => true, { source_cleanup_pending: dueAt !== null, source_cleanup_at: dueAt ?? 0, source_cleanup_cursor: cursor })
+  // Kept on the Site's job, so a lost chain is found again (runPendingMediaMigrations) and the waits grow across deliveries.
+  if (dueAt !== null && !before) await ensureSiteJob(orgId, siteId).catch(ignoreError('media-migration/runSiteStorageFollowUp/createDocIfMissing'));
+  await store.compareAndUpdateDoc<Migration>(path, () => true, { source_cleanup_pending: dueAt !== null, source_cleanup_at: dueAt ?? 0, source_cleanup_cursor: cursor, source_cleanup_failures: failures })
     .catch(ignoreError('media-migration/runSiteStorageFollowUp/compareAndUpdateDoc'));
   return dueAt === null ? null : Math.max(0, dueAt - Date.now());
 }

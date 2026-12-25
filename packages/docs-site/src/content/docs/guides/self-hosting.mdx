@@ -1849,20 +1849,31 @@ public media bucket (`R2_BUCKET`, from before private storage) are not removed
 this way, because published pages may still link to them; they go when the
 media item is deleted. With `TYPEROLL_SCHEDULED_WORK=hold`, nothing is deleted.
 
-The removal runs with each Site's media migration, so files migrated before
-Core 0.3.171 are picked up the next time that migration runs, and their seven
-days start then. An operator Worker can review them at once:
+A datastore backup taken before a file was moved, restored after its copy in
+the private bucket was removed, brings back a record that names an object
+that is gone, while the Organization's bucket has the file. This is not
+repaired automatically; `docs/large-media-migration.md` in the repository
+describes what the record has to be changed to. A backup taken after the move
+is not affected.
+
+For files migrated from Core 0.3.171 on, the removal is automatic: it runs
+with each Site's media migration. Files migrated before that are not removed
+by themselves, because a finished migration does not run again. They need one
+call from an operator Worker with `apply: true`:
 `reviewPlatformStorageLeftovers({ operator, orgId?, siteId?, apply?,
 ignoreGrace?, cursor?, limit? })` (feature `platform_storage_leftovers`).
+That call starts their seven days and schedules each Site's removal for when
+they end; no second call is needed.
 Without `apply` it is a dry run: per storage (`draft_r2`, `legacy_r2`) and kind
 (`media_source`, `font_source`: earlier copies of moved files; `media`, `font`:
-files still stored in the installation's bucket) it counts files and recorded
-bytes, how many may be removed now, and how many are blocked and why
+files still stored in the installation's bucket) it counts stored objects (a file two records name is
+one object) and recorded bytes, how many may be removed now, and how many are blocked and why
 (`grace_not_over`, `destination_missing`, `destination_mismatch`,
 `key_shared`, `organization_not_connected`, `not_moved`, `same_storage`,
 `legacy_public_storage` and others). With `apply: true` it removes what is
-eligible, starts the seven days for copies that never had a start, and asks a
-connected Site's media migration to move what is still in the private bucket.
+eligible, starts the seven days for copies that never had a start and
+schedules their removal, and asks a connected Site's media migration to move
+what is still in the private bucket.
 `ignoreGrace: true` (only with `apply`) skips the seven days and nothing else.
 One call reads at most 20 pages of 100 media records; while `next` is not
 null, call again with `cursor: next` and add up the counts. Bucket names and

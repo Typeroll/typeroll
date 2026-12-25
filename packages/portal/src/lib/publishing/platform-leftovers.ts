@@ -22,7 +22,9 @@
 //   bucket keeps everything);
 // - no record of the Site is stored at that key, every record that names the
 //   same earlier copy may lose it too, and no other Site has the same media id
-//   (a Site moving to another Organization keeps its id until it has moved);
+//   (a Site moving to another Organization keeps its id until it has moved).
+//   The Site's records are read again immediately before the deletion, and an
+//   unfinished upload that would be stored at the key keeps the object too;
 // - the grace period is over. A source recorded before Core 0.3.171 has no
 //   time: its grace starts when a removing run first sees it;
 // - the Organization's copy answers a HEAD with the recorded size, and with
@@ -87,7 +89,11 @@ export type LeftoverBlock =
 export interface LeftoverTotals {
   provider: LeftoverProvider;
   kind: LeftoverKind;
-  /** Objects' owners found: media records or font files. Sizes are the ones recorded on them. */
+  /**
+   * Objects found. An object several records name (the same file imported
+   * twice) is one leftover, counted with the first of them; so are `eligible`,
+   * `blocked`, `removed` and `failed`. Sizes are the ones recorded on the records.
+   */
   leftovers: number;
   bytes: number;
   /** May be removed now (a dry run), or were about to be (an applying run: see `removed` and `failed`). */
@@ -249,22 +255,53 @@ export async function reviewSiteLeftovers(orgId: string, siteId: string, options
     return null;
   };
 
-  try {
-    // ── Media ──────────────────────────────────────────────────────────────
-    const records = (await store.listDocs<Media>(paths.media(orgId, siteId), { omit: ['prepared_image', 'source_aliases', 'public_path_history'] }))
-      .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-    const activeSource = earlierCopy;
-    // Where each record's file is now, and which records name the same earlier copy.
-    const storedAt = new Set<string>(), sharing = new Map<string, Media[]>();
+  /**
+   * Whether a record of the Site keeps its file at an object now, or is about
+   * to. A file being uploaded is frozen at `originals/<sha256>/<file name>` of
+   * its own bucket once verified, which is exactly an earlier copy's key when
+   * the same file is uploaded again. Its hash is not known before that, so an
+   * unfinished upload with the same file name counts as about to land there.
+   */
+  const occupancy = (records: Media[]) => {
+    const storedAt = new Set<string>(), landing = new Set<string>();
     for (const media of records) {
       if (media.storage?.bucket && media.storage.key) storedAt.add(objectId(media.storage, media.storage.key));
       // A record from before the storage field keeps its file in the platform's managed bucket.
       if (media.r2_key && media.r2_key !== media.storage?.key) storedAt.add(objectId(media.storage ?? { account_id: process.env.R2_ACCOUNT_ID, bucket: process.env.R2_BUCKET }, media.r2_key));
+      if (media.storage?.bucket && media.storage.state !== 'ready' && media.filename) landing.add(objectId(media.storage, media.filename.replace(/[^a-zA-Z0-9._-]/g, '_')));
+    }
+    return (location: { account_id?: string; bucket?: string }, key: string) => storedAt.has(objectId(location, key))
+      || (key.includes('/originals/') && landing.has(objectId(location, key.slice(key.lastIndexOf('/') + 1))));
+  };
+  /**
+   * One object's verdict from those of every record that names it: anything
+   * other than a grace period blocks it as it is, a grace period lasts until
+   * the last of them is over, and only then the other Sites are asked.
+   */
+  const weigh = async (verdicts: Verdict[]): Promise<Verdict> => {
+    const held = verdicts.filter((verdict): verdict is Extract<Verdict, { status: 'blocked' }> => verdict.status === 'blocked');
+    const hard = held.find(verdict => verdict.reason !== 'grace_not_over');
+    if (hard) return hard;
+    if (held.length) return blocked('grace_not_over', { due_at: Math.max(...held.map(verdict => verdict.due_at ?? now)), start_grace: held.some(verdict => verdict.start_grace) });
+    return await aloneOrBlock() ?? { status: 'eligible' };
+  };
+
+  try {
+    // ── Media ──────────────────────────────────────────────────────────────
+    const listMedia = () => store.listDocs<Media>(paths.media(orgId, siteId), { omit: ['prepared_image', 'source_aliases', 'public_path_history'] });
+    const records = (await listMedia()).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    const activeSource = earlierCopy;
+    // Which records name the same earlier copy, in id order. One object is one
+    // leftover however many records name it: it is counted, and removed, with
+    // the first of them.
+    const sharing = new Map<string, Media[]>();
+    for (const media of records) {
       const source = activeSource(media);
       if (source) sharing.set(objectId(source, source.key), [...sharing.get(objectId(source, source.key)) ?? [], media]);
     }
+    const occupied = occupancy(records);
     const own = new Map<string, Promise<Verdict>>();
-    /** One record's own conditions; the records sharing its earlier copy are weighed in `sourceVerdict`. */
+    /** One record's own conditions; the records sharing its earlier copy are weighed in `objectVerdict`. */
     const ownVerdict = (media: Media) => {
       let verdict = own.get(media.id);
       if (!verdict) {
@@ -272,7 +309,7 @@ export async function reviewSiteLeftovers(orgId: string, siteId: string, options
           const source = activeSource(media)!;
           const early = sourceBlock(media.storage, source, [source.key], true);
           if (early) return early;
-          if (storedAt.has(objectId(source, source.key))) return blocked('key_shared');
+          if (occupied(source, source.key)) return blocked('key_shared');
           const grace = graceBlock(source);
           if (grace) return grace;
           const problem = await destinationProblem(await toOrganization(), media.storage!.bucket, media.storage!.key, { bytes: media.size_bytes, sha256: media.sha256 });
@@ -282,25 +319,32 @@ export async function reviewSiteLeftovers(orgId: string, siteId: string, options
       }
       return verdict;
     };
-    const sourceVerdict = async (media: Media): Promise<Verdict> => {
-      const verdict = await ownVerdict(media);
-      if (verdict.status !== 'eligible') return verdict;
-      const source = activeSource(media)!;
-      // The same file imported twice shares one object: it goes only when every record that names it may lose it.
-      for (const other of sharing.get(objectId(source, source.key)) ?? []) {
-        if (other.id !== media.id && (await ownVerdict(other)).status !== 'eligible') return blocked('key_shared');
-      }
-      return await aloneOrBlock() ?? verdict;
+    /** The same file imported twice shares one object: it goes only when every record that names it may lose it. */
+    const objectVerdict = async (group: Media[]): Promise<Verdict> => {
+      const verdicts: Verdict[] = [];
+      for (const media of group) verdicts.push(await ownVerdict(media));
+      return await weigh(verdicts);
     };
 
-    const candidates = records.filter(media => activeSource(media)
-      || (media.storage ? media.storage.provider !== 'organization_r2' && media.storage.state === 'ready' : Boolean(media.r2_key)));
+    // Files still stored in platform storage are counted once per object too.
+    const storedFirst = new Map<string, string>();
+    for (const media of records) {
+      if (activeSource(media)) continue;
+      const id = objectId(media.storage ?? {}, media.storage?.key ?? media.r2_key ?? media.id);
+      if (!storedFirst.has(id)) storedFirst.set(id, media.id);
+    }
+    const candidates = records.filter(media => {
+      const source = activeSource(media);
+      if (source) return sharing.get(objectId(source, source.key))![0].id === media.id;
+      return (media.storage ? media.storage.provider !== 'organization_r2' && media.storage.state === 'ready' : Boolean(media.r2_key))
+        && storedFirst.get(objectId(media.storage ?? {}, media.storage?.key ?? media.r2_key ?? media.id)) === media.id;
+    });
     const after = options.after ?? null;
     const remaining = after === null ? candidates : candidates.filter(media => media.id > after);
     const page = remaining.slice(0, Math.max(1, Math.min(PLATFORM_LEFTOVER_PAGE, Math.floor(options.limit ?? PLATFORM_LEFTOVER_PAGE))));
     if (remaining.length > page.length) result.next = page.at(-1)!.id;
 
-    const removable = new Map<string, { bucket: string; key: string; owners: Media[] }>();
+    const removable = new Map<string, { source: { account_id: string; bucket: string }; key: string; bytes: number; group: Media[] }>();
     for (const media of page) {
       const source = activeSource(media);
       if (!source) {
@@ -309,66 +353,85 @@ export async function reviewSiteLeftovers(orgId: string, siteId: string, options
           blocked(frozen ? 'site_transfer' : organization ? 'not_moved' : 'organization_not_connected'));
         continue;
       }
-      const verdict = await sourceVerdict(media);
-      const entry = totals(source.provider === 'legacy_r2' ? 'legacy_r2' : 'draft_r2', 'media_source');
-      count(entry, media.size_bytes ?? 0, verdict);
+      const id = objectId(source, source.key), group = sharing.get(id)!;
+      const verdict = await objectVerdict(group);
+      count(totals(source.provider === 'legacy_r2' ? 'legacy_r2' : 'draft_r2', 'media_source'), media.size_bytes ?? 0, verdict);
       if (verdict.status === 'blocked' && verdict.start_grace && apply) {
-        const started = await store.compareAndUpdateDoc<Media>(`${paths.media(orgId, siteId)}/${media.id}`,
-          current => { const copy = earlierCopy(current); return Boolean(copy && copy.key === source.key && copy.bucket === source.bucket && !copy.recorded_at); },
-          { migration_source: { ...source, recorded_at: new Date(now).toISOString() } });
-        if (started) result.grace_started++;
+        // Every record naming the object waits from now, so none of them holds the others back later.
+        for (const member of group) {
+          const named = activeSource(member)!;
+          if (named.recorded_at) continue;
+          const started = await store.compareAndUpdateDoc<Media>(`${paths.media(orgId, siteId)}/${member.id}`,
+            current => { const copy = earlierCopy(current); return Boolean(copy && copy.key === named.key && copy.bucket === named.bucket && !copy.recorded_at); },
+            { migration_source: { ...named, recorded_at: new Date(now).toISOString() } });
+          if (started) result.grace_started++;
+        }
       }
-      if (verdict.status === 'eligible' && apply) {
-        const id = objectId(source, source.key);
-        removable.set(id, { bucket: source.bucket, key: source.key, owners: [...removable.get(id)?.owners ?? [], media] });
-      }
+      if (verdict.status === 'eligible' && apply) removable.set(id, { source, key: source.key, bytes: media.size_bytes ?? 0, group });
     }
     if (removable.size) {
-      // Just before deleting: a record changed since it was read keeps its earlier copy.
-      const unchanged = new Map<string, { bucket: string; key: string; owners: Media[] }>();
+      const entry = totals('draft_r2', 'media_source');
+      // Immediately before deleting, the Site's records are read again. An
+      // object stays when a record is stored at its key by now or an upload is
+      // about to be (a file with the same bytes and name, finalized while this
+      // pass was checking), and when the records naming it are no longer exactly
+      // the ones that were weighed.
+      const fresh = await listMedia(), occupiedNow = occupancy(fresh);
+      const unchanged = new Map<string, { key: string; bytes: number; group: Media[] }>();
       for (const [id, target] of removable) {
-        const group = sharing.get(id) ?? target.owners;
-        const fresh = await Promise.all(group.map(media => store.getDoc<Media>(`${paths.media(orgId, siteId)}/${media.id}`)));
-        const same = group.every((media, index) => JSON.stringify(fresh[index]?.storage) === JSON.stringify(media.storage)
-          && JSON.stringify(fresh[index]?.migration_source) === JSON.stringify(media.migration_source));
-        if (same) unchanged.set(id, target);
-        else for (const media of target.owners) moveToBlocked(totals('draft_r2', 'media_source'), media.size_bytes ?? 0, 'check_failed');
+        const naming = fresh.filter(media => { const copy = activeSource(media); return Boolean(copy && objectId(copy, copy.key) === id); });
+        const same = naming.length === target.group.length && target.group.every(media => {
+          const current = naming.find(candidate => candidate.id === media.id);
+          return current !== undefined && JSON.stringify(current.storage) === JSON.stringify(media.storage) && JSON.stringify(current.migration_source) === JSON.stringify(media.migration_source);
+        });
+        if (occupiedNow(target.source, target.key)) moveToBlocked(entry, target.bytes, 'key_shared');
+        else if (!same) moveToBlocked(entry, target.bytes, 'check_failed');
+        else unchanged.set(id, target);
       }
       const keys = [...unchanged.values()].map(target => target.key);
       const outcome: RemovalOutcome = keys.length ? await removeFromPlatform(keys) : { deleted: [], failed: [] };
       const failed = new Set(outcome.failed.map(failure => failure.key)), deleted = new Set(outcome.deleted);
       for (const failure of outcome.failed.slice(0, 5)) logWarning('platform_leftover_removal_failed', new Error(failure.reason), { org_id: orgId, site_id: siteId, key: failure.key });
-      const entry = totals('draft_r2', 'media_source');
-      for (const [id, target] of unchanged) {
-        const gone = deleted.has(target.key) && !failed.has(target.key);
-        if (!gone) { entry.failed += target.owners.length; continue; }
+      for (const target of unchanged.values()) {
+        if (!deleted.has(target.key) || failed.has(target.key)) { entry.failed++; continue; }
         // Every record that named the object is marked, also those on other pages.
-        for (const media of sharing.get(id) ?? target.owners) {
+        for (const media of target.group) {
           await store.compareAndUpdateDoc<Media>(`${paths.media(orgId, siteId)}/${media.id}`,
-            current => { const copy = earlierCopy(current); return Boolean(copy && copy.key === target.key && copy.bucket === target.bucket); },
+            current => { const copy = earlierCopy(current); return Boolean(copy && copy.key === target.key && copy.bucket === media.migration_source!.bucket); },
             { migration_source: { ...media.migration_source!, removed_at: new Date().toISOString() } });
         }
-        for (const media of target.owners) { entry.removed++; entry.removed_bytes += media.size_bytes ?? 0; }
+        entry.removed++; entry.removed_bytes += target.bytes;
       }
     }
 
     // ── Fonts (a Site has few: all of them with the first page) ────────────
     if (after === null) {
-      const fonts = await store.listDocs<FontRecord>(paths.fonts(orgId, siteId));
+      const fontPath = (font: FontRecord) => paths.font(orgId, siteId, font.id);
       const fontFiles = (font: FontRecord) => [font.file, font.original].filter((file): file is { key: string; bytes?: number; sha256?: string } => Boolean(file?.key));
-      const fontBytes = (font: FontRecord) => fontFiles(font).reduce((sum, file) => sum + (file.bytes ?? 0), 0);
-      // Keys a font still stored in platform storage reads from there.
-      const fontStoredAt = new Set(fonts.filter(font => font.storage?.provider === 'draft_r2' && font.storage.bucket)
+      const fontSource = (font: FontRecord) => font.storage?.provider !== 'draft_r2' && font.migration_source && !font.migration_source.removed_at ? font.migration_source : null;
+      /** Objects that fonts still stored in platform storage read from there. */
+      const fontsStoredAt = (list: FontRecord[]) => new Set(list.filter(font => font.storage?.provider === 'draft_r2' && font.storage.bucket)
         .flatMap(font => fontFiles(font).map(file => objectId(font.storage!, file.key))));
-      const fontRemovable: Array<{ font: FontRecord; keys: string[] }> = [];
+      const fonts = (await store.listDocs<FontRecord>(paths.fonts(orgId, siteId))).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+      const fontStoredAt = fontsStoredAt(fonts);
+      // Font files are content addressed, so the same file uploaded twice is one object named by two fonts.
+      const naming = new Map<string, FontRecord[]>();
+      const counted = new Set<string>();
+      const ownFont = new Map<string, Verdict>();
       for (const font of fonts) {
         if (font.storage?.provider === 'draft_r2') {
-          count(totals('draft_r2', 'font'), fontBytes(font), blocked(frozen ? 'site_transfer' : organization ? 'not_moved' : 'organization_not_connected'));
+          for (const file of fontFiles(font)) {
+            const id = objectId(font.storage, file.key);
+            if (counted.has(id)) continue;
+            counted.add(id);
+            count(totals('draft_r2', 'font'), file.bytes ?? 0, blocked(frozen ? 'site_transfer' : organization ? 'not_moved' : 'organization_not_connected'));
+          }
           continue;
         }
-        const source = font.migration_source;
-        if (!source || source.removed_at) continue;
+        const source = fontSource(font);
+        if (!source) continue;
         const files = fontFiles(font);
+        for (const file of files) naming.set(objectId(source, file.key), [...naming.get(objectId(source, file.key)) ?? [], font]);
         let verdict: Verdict = sourceBlock(font.storage, source, files.map(file => file.key), false)
           ?? (files.some(file => fontStoredAt.has(objectId(source, file.key))) ? blocked('key_shared') : null)
           ?? graceBlock(source) ?? { status: 'eligible' };
@@ -380,32 +443,55 @@ export async function reviewSiteLeftovers(orgId: string, siteId: string, options
             }
           } catch (error) { logWarning('platform_leftover_check_failed', error, { org_id: orgId, site_id: siteId, font_id: font.id }); verdict = blocked('check_failed'); }
         }
-        if (verdict.status === 'eligible') verdict = await aloneOrBlock() ?? verdict;
-        count(totals('draft_r2', 'font_source'), fontBytes(font), verdict);
-        if (verdict.status === 'blocked' && verdict.start_grace && apply) {
-          const started = await store.compareAndUpdateDoc<FontRecord>(paths.font(orgId, siteId, font.id),
-            current => Boolean(current.migration_source && !current.migration_source.recorded_at && !current.migration_source.removed_at),
-            { migration_source: { ...source, recorded_at: new Date(now).toISOString() } });
-          if (started) result.grace_started++;
-        }
-        if (verdict.status === 'eligible' && apply) fontRemovable.push({ font, keys: files.map(file => file.key) });
+        ownFont.set(font.id, verdict);
       }
       const entry = totals('draft_r2', 'font_source');
-      for (const { font, keys } of fontRemovable) {
-        const fresh = await store.getDoc<FontRecord>(paths.font(orgId, siteId, font.id));
-        if (JSON.stringify(fresh?.storage) !== JSON.stringify(font.storage) || JSON.stringify(fresh?.migration_source) !== JSON.stringify(font.migration_source)) {
-          moveToBlocked(entry, fontBytes(font), 'check_failed');
-          continue;
+      const fontRemovable = new Map<string, { key: string; bytes: number; group: FontRecord[] }>();
+      for (const [id, group] of naming) {
+        // As for media: the object goes only when every font that names it may lose it.
+        const verdict = await weigh(group.map(font => ownFont.get(font.id)!));
+        const first = group[0], source = fontSource(first)!, file = fontFiles(first).find(candidate => objectId(source, candidate.key) === id)!;
+        count(entry, file.bytes ?? 0, verdict);
+        if (verdict.status === 'blocked' && verdict.start_grace && apply) {
+          for (const font of group) {
+            const started = await store.compareAndUpdateDoc<FontRecord>(fontPath(font),
+              current => Boolean(current.migration_source && !current.migration_source.recorded_at && !current.migration_source.removed_at),
+              { migration_source: { ...font.migration_source!, recorded_at: new Date(now).toISOString() } });
+            if (started) result.grace_started++;
+          }
         }
-        const outcome = await removeFromPlatform(keys);
-        if (outcome.failed.length || outcome.deleted.length < new Set(keys).size) {
-          logWarning('platform_leftover_removal_failed', new Error(outcome.failed[0]?.reason ?? 'Storage did not confirm the deletion.'), { org_id: orgId, site_id: siteId, font_id: font.id });
-          entry.failed++;
-          continue;
+        if (verdict.status === 'eligible' && apply) fontRemovable.set(id, { key: file.key, bytes: file.bytes ?? 0, group });
+      }
+      if (fontRemovable.size) {
+        // The same last look as for media, immediately before deleting.
+        const fresh = await store.listDocs<FontRecord>(paths.fonts(orgId, siteId)), storedNow = fontsStoredAt(fresh);
+        const unchanged = new Map<string, { key: string; bytes: number; group: FontRecord[] }>();
+        for (const [id, target] of fontRemovable) {
+          const namingNow = fresh.filter(font => { const source = fontSource(font); return Boolean(source && fontFiles(font).some(file => objectId(source, file.key) === id)); });
+          const same = namingNow.length === target.group.length && target.group.every(font => {
+            const current = namingNow.find(candidate => candidate.id === font.id);
+            return current !== undefined && JSON.stringify(current.storage) === JSON.stringify(font.storage) && JSON.stringify(current.migration_source) === JSON.stringify(font.migration_source);
+          });
+          if (storedNow.has(id)) moveToBlocked(entry, target.bytes, 'key_shared');
+          else if (!same) moveToBlocked(entry, target.bytes, 'check_failed');
+          else unchanged.set(id, target);
         }
-        await store.compareAndUpdateDoc<FontRecord>(paths.font(orgId, siteId, font.id), current => Boolean(current.migration_source && !current.migration_source.removed_at),
-          { migration_source: { ...font.migration_source!, removed_at: new Date().toISOString() } });
-        entry.removed++; entry.removed_bytes += fontBytes(font);
+        const keys = [...new Set([...unchanged.values()].map(target => target.key))];
+        const outcome: RemovalOutcome = keys.length ? await removeFromPlatform(keys) : { deleted: [], failed: [] };
+        const failed = new Set(outcome.failed.map(failure => failure.key)), deleted = new Set(outcome.deleted);
+        for (const failure of outcome.failed.slice(0, 5)) logWarning('platform_leftover_removal_failed', new Error(failure.reason), { org_id: orgId, site_id: siteId, key: failure.key });
+        const gone = new Set<string>(), kept = new Set<string>();
+        for (const [id, target] of unchanged) {
+          if (!deleted.has(target.key) || failed.has(target.key)) { entry.failed++; kept.add(id); continue; }
+          entry.removed++; entry.removed_bytes += target.bytes; gone.add(id);
+        }
+        // A font is marked once every one of its files' earlier copies is gone; one that was held back keeps it unmarked for the next run.
+        for (const font of new Set([...unchanged.values()].flatMap(target => target.group))) {
+          const source = fontSource(font)!;
+          if (!fontFiles(font).every(file => gone.has(objectId(source, file.key)))) continue;
+          await store.compareAndUpdateDoc<FontRecord>(fontPath(font), current => Boolean(current.migration_source && !current.migration_source.removed_at),
+            { migration_source: { ...font.migration_source!, removed_at: new Date().toISOString() } });
+        }
       }
     }
     result.totals = result.totals.filter(entry => entry.leftovers > 0);
@@ -413,7 +499,7 @@ export async function reviewSiteLeftovers(orgId: string, siteId: string, options
   return result;
 }
 
-/** A record counted as eligible that changed before its earlier copy was deleted: it is blocked after all. */
+/** An object counted as eligible whose records changed before it was deleted: it is blocked after all. */
 function moveToBlocked(entry: LeftoverTotals, bytes: number, reason: LeftoverBlock) {
   entry.eligible--; entry.eligible_bytes -= bytes;
   entry.blocked++; entry.blocked_by[reason] = (entry.blocked_by[reason] ?? 0) + 1;

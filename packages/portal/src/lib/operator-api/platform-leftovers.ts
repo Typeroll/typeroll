@@ -12,10 +12,11 @@
 // A call is a dry run unless `apply` is true: it counts leftovers by provider
 // and kind, how many may be removed now and how many are blocked and why, and
 // writes and deletes nothing. With `apply` it removes what is eligible, starts
-// the grace period of copies that never had one (they are removed by a later
-// call, or by the Site's media chain, once it is over), and asks the Site's
-// media chain to move what is still stored on the platform although the
-// Organization is connected. `ignoreGrace` (only with `apply`) removes copies
+// the grace period of copies that never had one, and asks the Site's media
+// chain to move what is still stored on the platform although the
+// Organization is connected. A Site left with copies whose grace period is
+// still running is put down for its follow-up at that time
+// (scheduleSourceCleanup), so they are removed without a second call. `ignoreGrace` (only with `apply`) removes copies
 // whose grace period is not over; every other condition still holds.
 //
 // Bounded and resumable: one call reads at most `limit` pages of media records
@@ -88,7 +89,7 @@ export class OperatorPlatformLeftovers {
         for (const site of sites) {
           if (resumed?.siteId && site < resumed.siteId) continue;
           let after: string | null = resumed?.siteId === site && resumed.after ? resumed.after : null;
-          let moving = false;
+          let moving = false, dueAt: number | null = null;
           for (;;) {
             if (pages >= budget) { result.next = `${organization}/${site}/${after ?? ''}`; break; }
             const page = await reviewSiteLeftovers(organization, site, { apply, ignoreGrace, after });
@@ -96,8 +97,17 @@ export class OperatorPlatformLeftovers {
             addLeftoverTotals(summary.totals, page.totals);
             result.grace_started += page.grace_started;
             moving ||= page.totals.some(entry => (entry.blocked_by.not_moved ?? 0) > 0);
+            if (page.next_due_at !== null) dueAt = Math.min(dueAt ?? page.next_due_at, page.next_due_at);
             after = page.next;
             if (after === null) break;
+          }
+          // Copies waiting out their grace period, also when the call stops inside this Site:
+          // the Site's own follow-up removes them when it is over.
+          if (apply && dueAt !== null) {
+            try {
+              const { scheduleSourceCleanup } = await import('../publishing/media-migration');
+              await scheduleSourceCleanup(organization, site, dueAt);
+            } catch (error) { logWarning('platform_leftover_follow_up_failed', error, { org_id: organization, site_id: site }); }
           }
           if (result.next) break;
           summary.sites++;

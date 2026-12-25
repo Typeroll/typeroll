@@ -10,7 +10,7 @@ import { DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, PutObjectCom
 import { getStore } from '../../lib/datastore';
 import { connectionPath, sealCredentials } from '../../lib/publishing/connections';
 import { PLATFORM_SOURCE_GRACE_MS, reviewSiteLeftovers, runPlatformLeftoverPass } from '../../lib/publishing/platform-leftovers';
-import { executeMediaMigration, mediaMigrationPaths, requestMediaMigration, runPendingMediaMigrations } from '../../lib/publishing/media-migration';
+import { executeMediaMigration, mediaMigrationPaths, requestMediaMigration, runPendingMediaMigrations, SOURCE_CLEANUP_RETRY_MAX_MS, SOURCE_CLEANUP_RETRY_MS, sourceCleanupRetryMs } from '../../lib/publishing/media-migration';
 import { enqueueMediaMigration } from '../../lib/publishing/media-migration-queue';
 import { moveSiteFonts } from '../../lib/fonts/font-migration';
 import { mediaObjects } from '../../lib/media-deletion';
@@ -31,6 +31,10 @@ const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 let objects: Map<string, { bytes: Uint8Array; sha256?: string }>;
 let deletes: Array<{ where: string; keys: string[] }>;
 let failDeletes = false;
+/** Runs once, when the next HEAD arrives: something that happens while a pass is checking. */
+let duringHead: (() => Promise<void>) | null = null;
+/** The status every HEAD in the Organization's bucket is refused with. */
+let refuseHead: number | null = null;
 const put = (account: string, bucket: string, key: string, body: string, withSha = true) =>
   objects.set(`${account}/${bucket}/${key}`, { bytes: Buffer.from(body), ...(withSha ? { sha256: sha(body) } : {}) });
 const has = (account: string, bucket: string, key: string) => objects.has(`${account}/${bucket}/${key}`);
@@ -59,7 +63,7 @@ const connect = (cloudflare: Record<string, unknown> = { account_id: CUSTOMER, b
 
 beforeEach(async () => {
   makeTmpFixtures(); await resetDatastore();
-  objects = new Map(); deletes = []; failDeletes = false;
+  objects = new Map(); deletes = []; failDeletes = false; duringHead = null; refuseHead = null;
   vi.mocked(enqueueMediaMigration).mockClear();
   vi.stubEnv('PORTAL_PUBLIC_URL', 'https://cms.example.com');
   vi.stubEnv('INTEGRATIONS_SECRET_KEY', 'synthetic-encryption-key-for-tests-only-32chars');
@@ -72,6 +76,8 @@ beforeEach(async () => {
     const account = new URL(this.config.endpoint!).hostname.split('.')[0]!;
     const where = `${account}/${command.input.Bucket}`;
     if (command instanceof HeadObjectCommand || command instanceof GetObjectCommand) {
+      if (command instanceof HeadObjectCommand && duringHead) { const happen = duringHead; duringHead = null; await happen(); }
+      if (command instanceof HeadObjectCommand && refuseHead && account === CUSTOMER) throw new S3ServiceError('AccessDenied', 'refused', refuseHead);
       const object = objects.get(`${where}/${command.input.Key}`);
       if (!object) throw new S3ServiceError('NotFound', '', 404);
       return { ContentLength: object.bytes.byteLength, ...(object.sha256 ? { Metadata: { sha256: object.sha256 } } : {}),
@@ -181,11 +187,12 @@ describe('earlier copies of migrated media', () => {
   it('removes a copy two records name only when both may lose it, once', async () => {
     const key = await migrated('first');
     await migrated('second', { body: 'bytes of first', key, recorded: ago(DAY) });
-    expect(await sourceTotals({ apply: true })).toMatchObject({ leftovers: 2, eligible: 0, blocked_by: { key_shared: 1, grace_not_over: 1 } });
+    expect(await sourceTotals({ apply: true })).toMatchObject({ leftovers: 1, eligible: 0, blocked: 1, blocked_by: { grace_not_over: 1 } });
     expect(deletes).toEqual([]);
 
     await getStore().updateDoc(mediaPath('second'), { migration_source: draftSource(key) });
-    expect(await sourceTotals({ apply: true })).toMatchObject({ eligible: 2, removed: 2 });
+    // One object: counted once, with its size once.
+    expect(await sourceTotals({ apply: true })).toMatchObject({ leftovers: 1, eligible: 1, eligible_bytes: 14, removed: 1, removed_bytes: 14 });
     expect(deletes).toEqual([{ where: `${PLATFORM}/${DRAFTS}`, keys: [key] }]);
     expect((await record('first')).migration_source.removed_at).toBeTruthy();
     expect((await record('second')).migration_source.removed_at).toBeTruthy();
@@ -265,6 +272,139 @@ describe('earlier copies of migrated media', () => {
     expect(second).toMatchObject({ next: null, totals: [{ leftovers: 1, removed: 1 }] });
     for (const key of keys) expect(has(PLATFORM, DRAFTS, key)).toBe(false);
   });
+
+  it('counts a shared copy once across pages', async () => {
+    const key = await migrated('first');
+    await migrated('second', { body: 'bytes of first', key });
+    await migrated('third');
+    const first = await reviewSiteLeftovers('org', 'site', { apply: true, limit: 1 });
+    expect(first).toMatchObject({ next: 'first', totals: [{ leftovers: 1, removed: 1, removed_bytes: 14 }] });
+    // The record sharing it was marked with the first page: it is not a second leftover.
+    expect((await record('second')).migration_source.removed_at).toBeTruthy();
+    const second = await reviewSiteLeftovers('org', 'site', { apply: true, limit: 1, after: first.next });
+    expect(second).toMatchObject({ next: null, totals: [{ leftovers: 1, removed: 1 }] });
+    expect(deletes.flatMap(batch => batch.keys)).toHaveLength(2);
+  });
+
+  it('keeps a copy that a record is stored at by the time it would be deleted', async () => {
+    const key = await migrated('image');
+    // The same file is uploaded again and frozen at the same key while the pass is checking the Organization's copy.
+    duringHead = () => getStore().setDoc(mediaPath('late'), { filename: 'image.png', sha256: sha('bytes of image'), size_bytes: 14, r2_key: key, storage: draftStorage(key) });
+    expect(await sourceTotals({ apply: true })).toMatchObject({ leftovers: 1, eligible: 0, blocked: 1, blocked_by: { key_shared: 1 }, removed: 0, failed: 0 });
+    expect(deletes).toEqual([]);
+    expect(has(PLATFORM, DRAFTS, key)).toBe(true);
+    expect((await record('image')).migration_source.removed_at).toBeUndefined();
+  });
+
+  it('keeps a copy while an unfinished upload with the same file name could be stored at its key', async () => {
+    const key = await migrated('image');
+    const uploading = (filename: string) => getStore().setDoc(mediaPath('pending'), { filename, storage: { ...draftStorage(`${PREFIX}/uploads/u1/${filename}`), state: 'uploading' } });
+    await uploading('image.png');
+    expect(await sourceTotals({ apply: true })).toMatchObject({ eligible: 0, blocked_by: { key_shared: 1 } });
+    expect(deletes).toEqual([]);
+    // Another file name can never be frozen at this key.
+    await uploading('other.png');
+    expect(await sourceTotals({ apply: true })).toMatchObject({ removed: 1 });
+    expect(has(PLATFORM, DRAFTS, key)).toBe(false);
+  });
+
+  it('keeps a copy whose record changed, or gained a second record, while it was checked', async () => {
+    const changed = await migrated('changed');
+    duringHead = () => getStore().updateDoc(mediaPath('changed'), { storage: { ...organizationStorage(changed), generation: 'reconnected' } });
+    expect(await sourceTotals({ apply: true })).toMatchObject({ eligible: 0, blocked_by: { check_failed: 1 }, removed: 0 });
+    expect(deletes).toEqual([]);
+
+    await getStore().deleteDoc(mediaPath('changed'));
+    const key = await migrated('image');
+    duringHead = () => migrated('twin', { body: 'bytes of image', key, recorded: ago(DAY) }).then(() => {});
+    expect(await sourceTotals({ apply: true })).toMatchObject({ eligible: 0, blocked_by: { check_failed: 1 }, removed: 0 });
+    expect(deletes).toEqual([]);
+    expect(has(PLATFORM, DRAFTS, key)).toBe(true);
+  });
+
+  it('keeps the copy of a record that is not stored, ready, in the connected bucket', async () => {
+    const uploading = await migrated('uploading');
+    await getStore().updateDoc(mediaPath('uploading'), { storage: { ...organizationStorage(uploading), state: 'uploading' } });
+    // The Organization connected another bucket since: this record's file is not in it.
+    const elsewhere = await migrated('elsewhere');
+    await getStore().updateDoc(mediaPath('elsewhere'), { storage: { ...organizationStorage(elsewhere), bucket: 'customer-earlier' } });
+    const account = await migrated('account');
+    await getStore().updateDoc(mediaPath('account'), { storage: { ...organizationStorage(account), account_id: 'c'.repeat(32) } });
+    expect(await sourceTotals({ apply: true, ignoreGrace: true })).toMatchObject({ leftovers: 3, eligible: 0, blocked_by: { record_not_ready: 3 } });
+    expect(deletes).toEqual([]);
+  });
+
+  it('never deletes an earlier copy named in the Organization public bucket', async () => {
+    const key = await migrated('image');
+    await getStore().updateDoc(mediaPath('image'), { migration_source: { ...draftSource(key), account_id: CUSTOMER, bucket: 'customer-public' } });
+    expect(await sourceTotals({ apply: true, ignoreGrace: true })).toMatchObject({ eligible: 0, blocked_by: { same_storage: 1 } });
+    expect(deletes).toEqual([]);
+  });
+
+  it('tells buckets with the same name in different accounts apart', async () => {
+    // The Organization's bucket has the platform bucket's name, in its own account.
+    await connect({ account_id: CUSTOMER, bucket: DRAFTS, public_bucket: 'customer-public' });
+    const body = 'bytes of image', key = `${PREFIX}/originals/${sha(body)}/image.png`;
+    put(PLATFORM, DRAFTS, key, body, false); put(CUSTOMER, DRAFTS, key, body);
+    await getStore().setDoc(mediaPath('image'), { filename: 'image.png', sha256: sha(body), size_bytes: 14, r2_key: key,
+      storage: { ...organizationStorage(key), bucket: DRAFTS }, migration_source: draftSource(key) });
+    // A source in a third account is not the platform's bucket, whatever its name.
+    const foreign = await migrated('foreign');
+    await getStore().updateDoc(mediaPath('foreign'), { storage: { ...organizationStorage(foreign), bucket: DRAFTS }, migration_source: { ...draftSource(foreign), account_id: 'c'.repeat(32) } });
+    put(CUSTOMER, DRAFTS, foreign, 'bytes of foreign');
+    expect(await sourceTotals({ apply: true })).toMatchObject({ leftovers: 2, removed: 1, blocked_by: { platform_storage_unavailable: 1 } });
+    expect(deletes).toEqual([{ where: `${PLATFORM}/${DRAFTS}`, keys: [key] }]);
+    expect(has(CUSTOMER, DRAFTS, key)).toBe(true);
+    expect(has(PLATFORM, DRAFTS, foreign)).toBe(true);
+  });
+
+  it('removes nothing when this installation has no private draft bucket of its own', async () => {
+    const key = await migrated('image');
+    vi.stubEnv('R2_PRIVATE_BUCKET', '');
+    expect(await sourceTotals({ apply: true, ignoreGrace: true })).toMatchObject({ eligible: 0, blocked_by: { platform_storage_unavailable: 1 } });
+    // One bucket configured as both the private and the managed public one is not a draft bucket either.
+    vi.stubEnv('R2_PRIVATE_BUCKET', DRAFTS); vi.stubEnv('R2_BUCKET', DRAFTS);
+    expect(await sourceTotals({ apply: true, ignoreGrace: true })).toMatchObject({ eligible: 0, blocked_by: { platform_storage_unavailable: 1 } });
+    vi.stubEnv('R2_BUCKET', 'managed-public'); vi.stubEnv('R2_SECRET_ACCESS_KEY', '');
+    expect(await sourceTotals({ apply: true, ignoreGrace: true })).toMatchObject({ eligible: 0, blocked_by: { platform_storage_unavailable: 1 } });
+    expect(deletes).toEqual([]);
+    expect(has(PLATFORM, DRAFTS, key)).toBe(true);
+  });
+
+  it('keeps the copy when the Organization bucket refuses the check, and reports it as failed to the chain', async () => {
+    const key = await migrated('image');
+    refuseHead = 403;
+    expect(await sourceTotals({ apply: true })).toMatchObject({ eligible: 0, blocked_by: { check_failed: 1 }, removed: 0 });
+    expect(await runPlatformLeftoverPass('org', 'site')).toMatchObject({ removed: 0, failed: 1 });
+    expect(deletes).toEqual([]);
+    expect(has(PLATFORM, DRAFTS, key)).toBe(true);
+  });
+
+  it('keeps the copy of a record without a recorded size', async () => {
+    const key = await migrated('image');
+    const { size_bytes: _size, ...rest } = await record('image');
+    await getStore().setDoc(mediaPath('image'), rest);
+    expect(await sourceTotals({ apply: true })).toMatchObject({ eligible: 0, blocked_by: { destination_mismatch: 1 } });
+    expect(has(PLATFORM, DRAFTS, key)).toBe(true);
+  });
+
+  it('keeps everything of a Site without a valid media id', async () => {
+    await migrated('image');
+    for (const mediaId of ['ABCDEFGHIJ', 'abc', '']) {
+      await getStore().updateDoc(paths.site('org', 'site'), { media_id: mediaId });
+      expect(await sourceTotals({ apply: true })).toMatchObject({ eligible: 0, blocked_by: { key_outside_site: 1 } });
+    }
+    expect(deletes).toEqual([]);
+  });
+
+  it('deletes nothing while the installation holds scheduled work', async () => {
+    const key = await migrated('image');
+    vi.stubEnv('TYPEROLL_SCHEDULED_WORK', 'hold');
+    expect(await sourceTotals({ apply: true })).toMatchObject({ eligible: 1, removed: 0, failed: 1 });
+    expect(deletes).toEqual([]);
+    expect(has(PLATFORM, DRAFTS, key)).toBe(true);
+    expect((await record('image')).migration_source.removed_at).toBeUndefined();
+  });
 });
 
 describe('fonts', () => {
@@ -279,7 +419,7 @@ describe('fonts', () => {
 
   it('copies a font to the Organization bucket, verifies it, switches the document and removes the platform copy after the grace period', async () => {
     await draftFont();
-    expect((await reviewSiteLeftovers('org', 'site')).totals).toEqual([expect.objectContaining({ provider: 'draft_r2', kind: 'font', leftovers: 1, bytes: file.bytes + source.bytes, blocked_by: { not_moved: 1 } })]);
+    expect((await reviewSiteLeftovers('org', 'site')).totals).toEqual([expect.objectContaining({ provider: 'draft_r2', kind: 'font', leftovers: 2, bytes: file.bytes + source.bytes, blocked_by: { not_moved: 2 } })]);
 
     expect(await moveSiteFonts('org', 'site')).toEqual({ moved: 1, failed: 0, retry_at: null });
     expect(objects.get(`${CUSTOMER}/${OWN}/${file.key}`)).toMatchObject({ sha256: file.sha256 });
@@ -295,10 +435,10 @@ describe('fonts', () => {
     expect(Buffer.from(await readSiteFontBytes('org', 'site', font)).toString()).toBe(served);
 
     // Within the grace period the platform copy stays; after it, both files go.
-    expect((await reviewSiteLeftovers('org', 'site', { apply: true })).totals).toEqual([expect.objectContaining({ kind: 'font_source', blocked_by: { grace_not_over: 1 } })]);
+    expect((await reviewSiteLeftovers('org', 'site', { apply: true })).totals).toEqual([expect.objectContaining({ kind: 'font_source', leftovers: 2, blocked_by: { grace_not_over: 2 } })]);
     expect(deletes).toEqual([]);
     const later = await reviewSiteLeftovers('org', 'site', { apply: true, now: Date.now() + PLATFORM_SOURCE_GRACE_MS + 60_000 });
-    expect(later.totals).toEqual([expect.objectContaining({ kind: 'font_source', eligible: 1, removed: 1, removed_bytes: file.bytes + source.bytes })]);
+    expect(later.totals).toEqual([expect.objectContaining({ kind: 'font_source', eligible: 2, removed: 2, removed_bytes: file.bytes + source.bytes })]);
     expect(deletes).toEqual([{ where: `${PLATFORM}/${DRAFTS}`, keys: [file.key, source.key] }]);
     expect(has(CUSTOMER, OWN, file.key) && has(CUSTOMER, OWN, source.key)).toBe(true);
     expect((await getStore().getDoc<any>(fontPath)).migration_source.removed_at).toBeTruthy();
@@ -320,7 +460,7 @@ describe('fonts', () => {
     await draftFont();
     await moveSiteFonts('org', 'site');
     objects.delete(`${CUSTOMER}/${OWN}/${source.key}`);
-    expect((await reviewSiteLeftovers('org', 'site', { apply: true, ignoreGrace: true })).totals).toEqual([expect.objectContaining({ kind: 'font_source', eligible: 0, blocked_by: { destination_missing: 1 } })]);
+    expect((await reviewSiteLeftovers('org', 'site', { apply: true, ignoreGrace: true })).totals).toEqual([expect.objectContaining({ kind: 'font_source', eligible: 0, blocked_by: { destination_missing: 2 } })]);
     expect(deletes).toEqual([]);
   });
 
@@ -329,7 +469,7 @@ describe('fonts', () => {
     await getStore().setDoc(paths.font('org', 'site', 'local'), { family: 'Local', file, licence: { confirmed: true, by: '', at: '' }, created_at: '', storage: { provider: 'datastore' } });
     await getStore().updateDoc(connectionPath('org', 'cloudflare'), { media_ready: false });
     expect(await moveSiteFonts('org', 'site')).toEqual({ moved: 0, failed: 0, retry_at: null });
-    expect((await reviewSiteLeftovers('org', 'site', { apply: true, ignoreGrace: true })).totals).toEqual([expect.objectContaining({ kind: 'font', leftovers: 1, blocked_by: { organization_not_connected: 1 } })]);
+    expect((await reviewSiteLeftovers('org', 'site', { apply: true, ignoreGrace: true })).totals).toEqual([expect.objectContaining({ kind: 'font', leftovers: 2, blocked_by: { organization_not_connected: 2 } })]);
     await connect();
     await moveSiteFonts('org', 'site');
     expect((await getStore().getDoc<any>(paths.font('org', 'site', 'local'))).storage).toEqual({ provider: 'datastore' });
@@ -354,6 +494,101 @@ describe('fonts', () => {
     const { deleteSiteFont } = await import('../../lib/fonts/font-library');
     await deleteSiteFont('org', 'site', 'font');
     expect(deletes).toEqual([{ where: `${CUSTOMER}/${OWN}`, keys: [file.key, source.key] }, { where: `${PLATFORM}/${DRAFTS}`, keys: [file.key, source.key] }]);
+  });
+
+  const fontSource = (recorded = ago(8 * DAY)) => ({ provider: 'draft_r2', account_id: PLATFORM, bucket: DRAFTS, recorded_at: recorded });
+  /** A font already moved to the Organization's bucket, with both copies of both files in storage. */
+  const movedFont = async (id = 'font', recorded = ago(8 * DAY)) => {
+    for (const [account, bucket, withSha] of [[PLATFORM, DRAFTS, false], [CUSTOMER, OWN, true]] as const) { put(account, bucket, file.key, served, withSha); put(account, bucket, source.key, original, withSha); }
+    await getStore().setDoc(paths.font('org', 'site', id), { family: 'Test Sans', weight: 400, style: 'normal', file, original: source, licence: { confirmed: true, by: 'a@example.com', at: '' }, created_at: '2026-01-01T00:00:00.000Z',
+      storage: { provider: 'organization_r2', account_id: CUSTOMER, bucket: OWN }, migration_source: fontSource(recorded) });
+  };
+  const fontTotals = async (options: Parameters<typeof reviewSiteLeftovers>[2] = { apply: true }) => (await reviewSiteLeftovers('org', 'site', options)).totals.find(entry => entry.kind === 'font_source');
+
+  it('removes a copy two fonts name only when both may lose it, once', async () => {
+    await movedFont('first');
+    await movedFont('second', ago(DAY));
+    expect(await fontTotals()).toMatchObject({ leftovers: 2, eligible: 0, blocked_by: { grace_not_over: 2 }, removed: 0 });
+    expect(deletes).toEqual([]);
+    expect(has(PLATFORM, DRAFTS, file.key)).toBe(true);
+
+    await getStore().updateDoc(paths.font('org', 'site', 'second'), { migration_source: fontSource() });
+    expect(await fontTotals()).toMatchObject({ leftovers: 2, eligible: 2, removed: 2, removed_bytes: file.bytes + source.bytes });
+    expect(deletes).toEqual([{ where: `${PLATFORM}/${DRAFTS}`, keys: [file.key, source.key] }]);
+    for (const id of ['first', 'second']) expect((await getStore().getDoc<any>(paths.font('org', 'site', id))).migration_source.removed_at).toBeTruthy();
+  });
+
+  it('keeps a copy that a font still stored on the platform reads, also one that appears while it is checked', async () => {
+    await movedFont();
+    await getStore().setDoc(paths.font('org', 'site', 'draft'), { family: 'Test Sans', file, original: source, licence: { confirmed: true, by: '', at: '' }, created_at: '', storage: { provider: 'draft_r2', account_id: PLATFORM, bucket: DRAFTS } });
+    expect(await fontTotals()).toMatchObject({ eligible: 0, blocked_by: { key_shared: 2 }, removed: 0 });
+    expect(deletes).toEqual([]);
+
+    await getStore().deleteDoc(paths.font('org', 'site', 'draft'));
+    duringHead = () => getStore().setDoc(paths.font('org', 'site', 'late'), { family: 'Test Sans', file, licence: { confirmed: true, by: '', at: '' }, created_at: '', storage: { provider: 'draft_r2', account_id: PLATFORM, bucket: DRAFTS } });
+    // The late font reads the served file from the platform: that object stays, the other goes.
+    expect(await fontTotals()).toMatchObject({ eligible: 1, blocked_by: { key_shared: 1 }, removed: 1 });
+    expect(deletes).toEqual([{ where: `${PLATFORM}/${DRAFTS}`, keys: [source.key] }]);
+    expect(has(PLATFORM, DRAFTS, file.key)).toBe(true);
+    // Not marked while one of its files' copies is still there.
+    expect((await getStore().getDoc<any>(fontPath)).migration_source.removed_at).toBeUndefined();
+  });
+
+  it('keeps a font copy outside the Site prefix, of a moving Site, and when another Site has the same media id', async () => {
+    await movedFont();
+    await getStore().updateDoc(paths.site('org', 'site'), { media_id: 'zzzzzzzzzz' });
+    expect(await fontTotals()).toMatchObject({ eligible: 0, blocked_by: { key_outside_site: 2 } });
+    await getStore().updateDoc(paths.site('org', 'site'), { media_id: 'abcdefghij', transfer: { status: 'executing' } });
+    expect(await fontTotals()).toMatchObject({ eligible: 0, blocked_by: { site_transfer: 2 } });
+    await getStore().updateDoc(paths.site('org', 'site'), { transfer: null });
+    await getStore().setDoc('organizations/other', { name: 'Other' });
+    await getStore().setDoc(paths.site('other', 'moved-site'), { name: 'Moved', media_id: 'abcdefghij' });
+    expect(await fontTotals()).toMatchObject({ eligible: 0, blocked_by: { key_shared: 2 } });
+    expect(deletes).toEqual([]);
+  });
+
+  it('leaves a deleted font\'s earlier copy when it cannot be shown to be this Site\'s alone', async () => {
+    const { deleteSiteFont } = await import('../../lib/fonts/font-library');
+    const organizationOnly = [{ where: `${CUSTOMER}/${OWN}`, keys: [file.key, source.key] }];
+
+    // The Site is moving to another Organization.
+    await movedFont();
+    await getStore().updateDoc(paths.site('org', 'site'), { transfer: { status: 'executing' } });
+    await deleteSiteFont('org', 'site', 'font');
+    expect(deletes).toEqual(organizationOnly);
+
+    // Another Site has the same media id.
+    deletes = [];
+    await getStore().updateDoc(paths.site('org', 'site'), { transfer: null });
+    await getStore().setDoc('organizations/other', { name: 'Other' });
+    await getStore().setDoc(paths.site('other', 'moved-site'), { name: 'Moved', media_id: 'abcdefghij' });
+    await movedFont();
+    await deleteSiteFont('org', 'site', 'font');
+    expect(deletes).toEqual(organizationOnly);
+    await getStore().deleteDoc(paths.site('other', 'moved-site'));
+
+    // The earlier copy is not in this installation's draft bucket.
+    deletes = [];
+    await movedFont();
+    await getStore().updateDoc(fontPath, { migration_source: { ...fontSource(), bucket: 'earlier-drafts' } });
+    await deleteSiteFont('org', 'site', 'font');
+    expect(deletes).toEqual(organizationOnly);
+    expect(has(PLATFORM, DRAFTS, file.key) && has(PLATFORM, DRAFTS, source.key)).toBe(true);
+  });
+
+  it('deletes no object of a deleted font that another font still names, and nothing twice in one bucket', async () => {
+    const { deleteSiteFont } = await import('../../lib/fonts/font-library');
+    await movedFont('first');
+    await movedFont('second');
+    await deleteSiteFont('org', 'site', 'first');
+    expect(deletes.flatMap(batch => batch.keys)).toEqual([]);
+    expect(has(PLATFORM, DRAFTS, file.key) && has(CUSTOMER, OWN, file.key)).toBe(true);
+
+    // The earlier copy recorded in the bucket the font is stored in: one deletion, as the font's own files.
+    await getStore().updateDoc(paths.font('org', 'site', 'second'), { migration_source: { ...fontSource(), account_id: CUSTOMER, bucket: OWN } });
+    await deleteSiteFont('org', 'site', 'second');
+    expect(deletes).toEqual([{ where: `${CUSTOMER}/${OWN}`, keys: [file.key, source.key] }]);
+    expect(has(PLATFORM, DRAFTS, file.key)).toBe(true);
   });
 });
 
@@ -401,6 +636,35 @@ describe('with the Site\'s media chain', () => {
     await requestMediaMigration('org', 'site');
     expect(await job()).toMatchObject({ state: 'complete' });
     expect(enqueueMediaMigration).toHaveBeenCalledExactlyOnceWith('org', 0, 'site');
+  });
+
+  it('waits longer after each pass that leaves something undone, up to a week, and starts over once one succeeds', async () => {
+    expect([1, 2, 3, 5, 6, 60].map(sourceCleanupRetryMs)).toEqual([SOURCE_CLEANUP_RETRY_MS, 2 * SOURCE_CLEANUP_RETRY_MS, 4 * SOURCE_CLEANUP_RETRY_MS, 16 * SOURCE_CLEANUP_RETRY_MS, SOURCE_CLEANUP_RETRY_MAX_MS, SOURCE_CLEANUP_RETRY_MAX_MS]);
+    const key = await migrated('image');
+    await requestMediaMigration('org', 'site');
+    // Deletions held (a replacement being restored), then storage refusing the check, then storage failing.
+    vi.stubEnv('TYPEROLL_SCHEDULED_WORK', 'hold');
+    const first = await executeMediaMigration('org', 'site');
+    expect(first).toBeGreaterThan(SOURCE_CLEANUP_RETRY_MS - 60_000);
+    expect(first).toBeLessThanOrEqual(SOURCE_CLEANUP_RETRY_MS);
+    expect(await job()).toMatchObject({ source_cleanup_pending: true, source_cleanup_failures: 1 });
+    vi.stubEnv('TYPEROLL_SCHEDULED_WORK', '');
+    refuseHead = 403;
+    const second = await executeMediaMigration('org', 'site');
+    expect(second).toBeGreaterThan(2 * SOURCE_CLEANUP_RETRY_MS - 60_000);
+    expect(second).toBeLessThanOrEqual(2 * SOURCE_CLEANUP_RETRY_MS);
+    refuseHead = null; failDeletes = true;
+    await getStore().updateDoc(mediaMigrationPaths.site('org', 'site'), { source_cleanup_failures: 9 });
+    const capped = await executeMediaMigration('org', 'site');
+    expect(capped).toBeGreaterThan(SOURCE_CLEANUP_RETRY_MAX_MS - 60_000);
+    expect(capped).toBeLessThanOrEqual(SOURCE_CLEANUP_RETRY_MAX_MS);
+    expect(await job()).toMatchObject({ source_cleanup_failures: 10 });
+    expect(has(PLATFORM, DRAFTS, key)).toBe(true);
+
+    failDeletes = false;
+    expect(await executeMediaMigration('org', 'site')).toBeNull();
+    expect(await job()).toMatchObject({ source_cleanup_pending: false, source_cleanup_failures: 0 });
+    expect(has(PLATFORM, DRAFTS, key)).toBe(false);
   });
 });
 
@@ -455,6 +719,37 @@ describe('operator API: platform storage leftovers', () => {
     const second = await api.reviewPlatformStorageLeftovers({ operator, apply: true, limit: 1, cursor: first.next });
     expect(second).toMatchObject({ sites: 1, next: null, totals: [{ removed: 1 }] });
     expect(has(PLATFORM, DRAFTS, key)).toBe(false);
+  });
+
+  it('puts a Site whose grace period it started down for its follow-up, so no second call is needed', async () => {
+    // Migrated before the removal existed: no time on the source, and the Site never had a job of its own.
+    const key = await migrated('old', { recorded: null });
+    const api = createOperatorApi();
+    const job = () => getStore().getDoc<any>(mediaMigrationPaths.site('org', 'site'));
+    await api.reviewPlatformStorageLeftovers({ operator });
+    expect(await job()).toBeNull();
+
+    expect(await api.reviewPlatformStorageLeftovers({ operator, apply: true })).toMatchObject({ grace_started: 1, totals: [{ removed: 0 }] });
+    const scheduled = await job();
+    expect(scheduled).toMatchObject({ org_id: 'org', site_id: 'site', scope: 'site', state: 'complete', source_cleanup_pending: true });
+    expect(scheduled.source_cleanup_at).toBeGreaterThan(Date.now() + PLATFORM_SOURCE_GRACE_MS - 60_000);
+    expect(scheduled.source_cleanup_at).toBeLessThanOrEqual(Date.now() + PLATFORM_SOURCE_GRACE_MS);
+    // A later call does not push an earlier time back.
+    await getStore().updateDoc(mediaMigrationPaths.site('org', 'site'), { source_cleanup_at: Date.now() + DAY });
+    await api.reviewPlatformStorageLeftovers({ operator, apply: true });
+    expect((await job()).source_cleanup_at).toBeLessThanOrEqual(Date.now() + DAY);
+    await runPendingMediaMigrations();
+    expect(enqueueMediaMigration).not.toHaveBeenCalled();
+
+    // The grace period is over: the recovery puts the Site on its chain, and the chain removes the copy.
+    await getStore().updateDoc(mediaMigrationPaths.site('org', 'site'), { source_cleanup_at: Date.now() - 1_000 });
+    await getStore().updateDoc(mediaPath('old'), { migration_source: draftSource(key) });
+    await runPendingMediaMigrations();
+    expect(enqueueMediaMigration).toHaveBeenCalledExactlyOnceWith('org', 0, 'site');
+    expect(await executeMediaMigration('org', 'site')).toBeNull();
+    expect(has(PLATFORM, DRAFTS, key)).toBe(false);
+    expect(has(CUSTOMER, OWN, key)).toBe(true);
+    expect(await job()).toMatchObject({ state: 'complete', source_cleanup_pending: false });
   });
 
   it('refuses an unnamed administrator, a grace override without apply, and a foreign cursor', async () => {
