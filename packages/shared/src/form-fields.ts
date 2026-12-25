@@ -166,16 +166,41 @@ export function validateFieldValues(
   return errors;
 }
 
-/** Default visitor-facing messages (sv + en); Form.fields error_messages override. */
+/** The languages the form texts exist in; every other site language reads English. */
+export type FormLanguage = 'en' | 'sv' | 'nl';
+
+/**
+ * The language of a form's texts for a site language: "sv…" is Swedish (as it
+ * always was), a language whose primary subtag is "nl" (nl, nl-NL, nl-BE) is
+ * Dutch, everything else English.
+ */
+export function formLanguage(lang: string | undefined): FormLanguage {
+  const value = (lang ?? '').trim().toLowerCase();
+  if (value.startsWith('sv')) return 'sv';
+  return value.split(/[-_]/)[0] === 'nl' ? 'nl' : 'en';
+}
+
+/**
+ * The language a published form is rendered in at a render version. Dutch
+ * came with render version 45; earlier versions keep rendering a Dutch site's
+ * form in English, byte for byte.
+ */
+export function renderedFormLanguage(lang: string | undefined, renderVersion: number | undefined): string | undefined {
+  if (typeof renderVersion === 'number' && renderVersion >= 45) return lang;
+  return formLanguage(lang) === 'sv' ? lang : 'en';
+}
+
+/** Default visitor-facing messages (sv, nl, en); Form.fields error_messages override. */
 export function defaultErrorMessage(code: FieldError['code'], label: string, lang: string): string {
-  const sv = lang.startsWith('sv');
+  const language = formLanguage(lang);
+  const pick = (en: string, sv: string, nl: string) => language === 'sv' ? sv : language === 'nl' ? nl : en;
   switch (code) {
-    case 'invalid_boolean': return sv ? `${label}: välj Ja, Nej eller lämna obesvarat` : `${label}: choose Yes, No or leave unanswered`;
-    case 'required': return sv ? `${label} måste fyllas i` : `${label} is required`;
-    case 'invalid_email': return sv ? `${label} ser inte ut som en giltig e-postadress` : `${label} doesn't look like a valid email address`;
-    case 'pattern': return sv ? `${label} har fel format` : `${label} has the wrong format`;
-    case 'min': return sv ? `${label} är för kort/lågt` : `${label} is too short/low`;
-    case 'max': return sv ? `${label} är för långt/högt` : `${label} is too long/high`;
+    case 'invalid_boolean': return pick(`${label}: choose Yes, No or leave unanswered`, `${label}: välj Ja, Nej eller lämna obesvarat`, `${label}: kies Ja of Nee, of laat het open`);
+    case 'required': return pick(`${label} is required`, `${label} måste fyllas i`, `${label} is verplicht`);
+    case 'invalid_email': return pick(`${label} doesn't look like a valid email address`, `${label} ser inte ut som en giltig e-postadress`, `${label} lijkt geen geldig e-mailadres`);
+    case 'pattern': return pick(`${label} has the wrong format`, `${label} har fel format`, `${label} heeft niet het juiste formaat`);
+    case 'min': return pick(`${label} is too short/low`, `${label} är för kort/lågt`, `${label} is te kort/laag`);
+    case 'max': return pick(`${label} is too long/high`, `${label} är för långt/högt`, `${label} is te lang/hoog`);
   }
 }
 
@@ -200,103 +225,154 @@ export type FormMessageKey =
   | 'payload_too_large' | 'rate_limited' | 'form_busy' | 'preview_refused' | 'missing_token'
   | 'not_configured' | 'invalid_token' | 'form_not_found' | 'no_steps' | 'bad_state' | 'too_fast'
   | 'step_submitted' | 'action_failed' | 'failed' | 'page_ok' | 'page_error'
-  | 'spam_check_required' | 'spam_check_failed' | 'site_moving' | 'site_moving_held';
+  | 'spam_check_required' | 'spam_check_failed' | 'site_moving' | 'site_moving_held'
+  // Forms runtime, a form that could not be sent (render version 45)
+  | 'service_unreachable' | 'service_slow' | 'service_error' | 'spam_check_unavailable' | 'spam_check_waiting' | 'spam_check_running' | 'spam_check_not_sent' | 'sending';
 
-const FORM_MESSAGES: Record<FormMessageKey, { en: string; sv: string }> = {
-  submit: { en: 'Send', sv: 'Skicka' },
-  continue: { en: 'Continue', sv: 'Fortsätt' },
-  back: { en: 'Back', sv: 'Tillbaka' },
-  progress: { en: 'Step {n} of {total}', sv: 'Steg {n} av {total}' },
-  thanks: { en: 'Thanks!', sv: 'Tack!' },
-  choose: { en: 'Choose…', sv: 'Välj…' },
-  fail: { en: 'Something went wrong — please try again.', sv: 'Något gick fel — försök igen.' },
-  preview_notice: { en: 'Preview – nothing is sent', sv: 'Förhandsvisning – inget skickas' },
-  preview_redirect: { en: 'Preview – would redirect to', sv: 'Förhandsvisning – skulle skicka vidare till' },
-  yes: { en: 'Yes', sv: 'Ja' },
-  no: { en: 'No', sv: 'Nej' },
-  clear_answer: { en: 'Clear answer', sv: 'Rensa svaret' },
+const FORM_MESSAGES: Record<FormMessageKey, Record<FormLanguage, string>> = {
+  submit: { en: 'Send', sv: 'Skicka', nl: 'Versturen' },
+  continue: { en: 'Continue', sv: 'Fortsätt', nl: 'Verder' },
+  back: { en: 'Back', sv: 'Tillbaka', nl: 'Terug' },
+  progress: { en: 'Step {n} of {total}', sv: 'Steg {n} av {total}', nl: 'Stap {n} van {total}' },
+  thanks: { en: 'Thanks!', sv: 'Tack!', nl: 'Bedankt!' },
+  choose: { en: 'Choose…', sv: 'Välj…', nl: 'Kies…' },
+  fail: { en: 'Something went wrong — please try again.', sv: 'Något gick fel — försök igen.', nl: 'Er ging iets mis. Probeer het opnieuw.' },
+  preview_notice: { en: 'Preview – nothing is sent', sv: 'Förhandsvisning – inget skickas', nl: 'Voorbeeld – er wordt niets verstuurd' },
+  preview_redirect: { en: 'Preview – would redirect to', sv: 'Förhandsvisning – skulle skicka vidare till', nl: 'Voorbeeld – zou doorsturen naar' },
+  yes: { en: 'Yes', sv: 'Ja', nl: 'Ja' },
+  no: { en: 'No', sv: 'Nej', nl: 'Nee' },
+  clear_answer: { en: 'Clear answer', sv: 'Rensa svaret', nl: 'Antwoord wissen' },
   loading: {
     en: 'Wait for the form to load before submitting. If loading failed, reload this page.',
     sv: 'Vänta tills formuläret har laddats innan du skickar. Ladda om sidan om det inte laddas.',
+    nl: 'Wacht tot het formulier is geladen voordat je het verstuurt. Laad de pagina opnieuw als het laden niet lukt.',
   },
   link_expired: {
     en: 'This link is no longer valid. Please request a new one.',
     sv: 'Länken gäller inte längre. Be om en ny länk.',
+    nl: 'Deze link is niet meer geldig. Vraag een nieuwe aan.',
   },
-  retry_hour: { en: 'Try again in 1 hour.', sv: 'Försök igen om en timme.' },
-  retry_hours: { en: 'Try again in {n} hours.', sv: 'Försök igen om {n} timmar.' },
-  work_email: { en: 'Use a work email on {domains}.', sv: 'Använd en jobbadress på {domains}.' },
-  work_email_limit: { en: 'Two links per profile in 24 hours.', sv: 'Högst två länkar per profil på 24 timmar.' },
-  or: { en: ' or ', sv: ' eller ' },
-  payload_too_large: { en: 'Payload too large', sv: 'Svaret är för stort för att skickas.' },
-  rate_limited: { en: 'Too many submissions. Try again later.', sv: 'För många försök. Försök igen om en stund.' },
+  retry_hour: { en: 'Try again in 1 hour.', sv: 'Försök igen om en timme.', nl: 'Probeer het over 1 uur opnieuw.' },
+  retry_hours: { en: 'Try again in {n} hours.', sv: 'Försök igen om {n} timmar.', nl: 'Probeer het over {n} uur opnieuw.' },
+  work_email: { en: 'Use a work email on {domains}.', sv: 'Använd en jobbadress på {domains}.', nl: 'Gebruik een zakelijk e-mailadres op {domains}.' },
+  work_email_limit: { en: 'Two links per profile in 24 hours.', sv: 'Högst två länkar per profil på 24 timmar.', nl: 'Maximaal twee links per profiel in 24 uur.' },
+  or: { en: ' or ', sv: ' eller ', nl: ' of ' },
+  payload_too_large: { en: 'Payload too large', sv: 'Svaret är för stort för att skickas.', nl: 'Je antwoord is te groot om te versturen.' },
+  rate_limited: { en: 'Too many submissions. Try again later.', sv: 'För många försök. Försök igen om en stund.', nl: 'Te veel pogingen. Probeer het later opnieuw.' },
   form_busy: {
     en: 'This form is receiving too many submissions right now.',
     sv: 'Formuläret tar emot väldigt många svar just nu. Försök igen om en stund.',
+    nl: 'Dit formulier krijgt op dit moment heel veel inzendingen. Probeer het over een tijdje opnieuw.',
   },
-  preview_refused: { en: 'This is a preview – nothing was sent.', sv: 'Det här är en förhandsvisning – inget skickades.' },
+  preview_refused: { en: 'This is a preview – nothing was sent.', sv: 'Det här är en förhandsvisning – inget skickades.', nl: 'Dit is een voorbeeld – er is niets verstuurd.' },
   preview_upgrade_required: {
     en: 'Your form was not sent. This is a preview. The website’s account needs to be upgraded before it can receive submissions.',
     sv: 'Formuläret har inte skickats. Det här är en förhandsvisning. Webbplatsens konto behöver uppgraderas för att kunna ta emot svar.',
+    nl: 'Je formulier is niet verstuurd. Dit is een voorbeeld. Het account van de website moet worden geüpgraded voordat het inzendingen kan ontvangen.',
   },
   account_upgrade_required: {
     en: 'Your form was not sent. This website’s account needs to be upgraded before it can receive submissions. Please contact the website owner.',
     sv: 'Formuläret har inte skickats. Webbplatsens konto behöver uppgraderas för att kunna ta emot svar. Kontakta webbplatsens ägare.',
+    nl: 'Je formulier is niet verstuurd. Het account van deze website moet worden geüpgraded voordat het inzendingen kan ontvangen. Neem contact op met de eigenaar van de website.',
   },
-  missing_token: { en: 'token and data are required', sv: 'Formuläret saknar uppgifter. Ladda om sidan och försök igen.' },
+  missing_token: { en: 'token and data are required', sv: 'Formuläret saknar uppgifter. Ladda om sidan och försök igen.', nl: 'Het formulier mist gegevens. Laad de pagina opnieuw en probeer het nog een keer.' },
   not_configured: {
     en: 'Form signing is not configured on this server (FORMS_HMAC_SECRET missing).',
     sv: 'Formuläret kan inte ta emot svar just nu (FORMS_HMAC_SECRET saknas på servern).',
+    nl: 'Het formulier kan op dit moment geen inzendingen ontvangen (FORMS_HMAC_SECRET ontbreekt op de server).',
   },
-  invalid_token: { en: 'Invalid token', sv: 'Formuläret är inte längre giltigt. Ladda om sidan och försök igen.' },
-  form_not_found: { en: 'Form not found', sv: 'Formuläret finns inte.' },
-  no_steps: { en: 'This form has no steps configured.', sv: 'Formuläret har inga steg.' },
-  bad_state: { en: 'Session expired — reload the page.', sv: 'Sessionen har gått ut — ladda om sidan.' },
-  too_fast: { en: 'Slow down and try again.', sv: 'Vänta en stund och försök igen.' },
+  invalid_token: { en: 'Invalid token', sv: 'Formuläret är inte längre giltigt. Ladda om sidan och försök igen.', nl: 'Het formulier is niet meer geldig. Laad de pagina opnieuw en probeer het nog een keer.' },
+  form_not_found: { en: 'Form not found', sv: 'Formuläret finns inte.', nl: 'Dit formulier bestaat niet.' },
+  no_steps: { en: 'This form has no steps configured.', sv: 'Formuläret har inga steg.', nl: 'Dit formulier heeft geen stappen.' },
+  bad_state: { en: 'Session expired — reload the page.', sv: 'Sessionen har gått ut — ladda om sidan.', nl: 'De sessie is verlopen. Laad de pagina opnieuw.' },
+  too_fast: { en: 'Slow down and try again.', sv: 'Vänta en stund och försök igen.', nl: 'Wacht even en probeer het opnieuw.' },
   spam_check_required: {
     en: 'Complete the check above the send button, then send again. If no check appears, reload the page.',
     sv: 'Slutför kontrollen ovanför skicka-knappen och skicka igen. Ladda om sidan om ingen kontroll visas.',
+    nl: 'Rond de controle boven de verzendknop af en verstuur het formulier opnieuw. Laad de pagina opnieuw als je geen controle ziet.',
   },
   spam_check_failed: {
     en: 'We could not confirm that this was sent by a person. Try again.',
     sv: 'Vi kunde inte bekräfta att svaret skickades av en människa. Försök igen.',
+    nl: 'We konden niet bevestigen dat dit door een mens is verstuurd. Probeer het opnieuw.',
   },
   step_submitted: {
     en: 'This step has already been submitted — reload the page.',
     sv: 'Det här steget är redan skickat — ladda om sidan.',
+    nl: 'Deze stap is al verstuurd. Laad de pagina opnieuw.',
   },
   action_failed: {
     en: 'This submission could not be processed. Please try again.',
     sv: 'Det gick inte att ta emot svaret. Försök igen.',
+    nl: 'Je inzending kon niet worden verwerkt. Probeer het opnieuw.',
   },
   site_moving: {
     en: 'This site is moving to a new owner right now. Please try again later.',
     sv: 'Webbplatsen flyttas till en ny ägare just nu. Försök igen senare.',
+    nl: 'Deze website wordt op dit moment overgedragen aan een nieuwe eigenaar. Probeer het later opnieuw.',
   },
   site_moving_held: {
     en: 'Your answers were received. The site is moving to a new owner, and they are processed as soon as the move has finished.',
     sv: 'Dina svar har tagits emot. Webbplatsen flyttas till en ny ägare, och svaren behandlas så snart flytten är klar.',
+    nl: 'Je antwoorden zijn ontvangen. De website wordt overgedragen aan een nieuwe eigenaar; ze worden verwerkt zodra de overdracht klaar is.',
   },
-  failed: { en: 'Submission failed.', sv: 'Det gick inte att skicka.' },
-  page_ok: { en: 'Sent', sv: 'Skickat' },
-  page_error: { en: 'Not sent', sv: 'Inte skickat' },
+  service_unreachable: {
+    en: 'Your message was not sent. The form could not reach the service that receives it. Check your internet connection, turn off any content blocker for this page and try again. What you typed is still here.',
+    sv: 'Ditt meddelande har inte skickats. Formuläret kunde inte nå tjänsten som tar emot det. Kontrollera din internetanslutning, stäng av eventuell innehållsblockerare för den här sidan och försök igen. Det du har skrivit finns kvar.',
+    nl: 'Je bericht is niet verstuurd. Het formulier kon de dienst die het ontvangt niet bereiken. Controleer je internetverbinding, zet een eventuele adblocker voor deze pagina uit en probeer het opnieuw. Wat je hebt ingevuld, staat er nog.',
+  },
+  service_slow: {
+    en: 'The service that receives this form did not answer in time, so your message may not have been sent. Check your internet connection and try again. What you typed is still here.',
+    sv: 'Tjänsten som tar emot formuläret svarade inte i tid, så ditt meddelande kanske inte har skickats. Kontrollera din internetanslutning och försök igen. Det du har skrivit finns kvar.',
+    nl: 'De dienst die dit formulier ontvangt, reageerde niet op tijd. Je bericht is daardoor misschien niet verstuurd. Controleer je internetverbinding en probeer het opnieuw. Wat je hebt ingevuld, staat er nog.',
+  },
+  service_error: {
+    en: 'Your message was not sent. The service that receives this form has a problem right now. Try again in a little while. What you typed is still here.',
+    sv: 'Ditt meddelande har inte skickats. Tjänsten som tar emot formuläret har problem just nu. Försök igen om en stund. Det du har skrivit finns kvar.',
+    nl: 'Je bericht is niet verstuurd. De dienst die dit formulier ontvangt, heeft op dit moment een storing. Probeer het over een tijdje opnieuw. Wat je hebt ingevuld, staat er nog.',
+  },
+  spam_check_unavailable: {
+    en: 'The security check that protects this form could not be loaded or completed, so your message was not delivered in the usual way. It is held for review and may not be read. Check your internet connection, turn off any content blocker for this page, then reload the page and send it again, or contact us another way.',
+    sv: 'Säkerhetskontrollen som skyddar formuläret kunde inte laddas eller slutföras, så ditt meddelande har inte levererats på vanligt sätt. Det ligger kvar för granskning och blir kanske inte läst. Kontrollera din internetanslutning, stäng av eventuell innehållsblockerare för den här sidan, ladda om sidan och skicka igen, eller kontakta oss på annat sätt.',
+    nl: 'De beveiligingscontrole van dit formulier kon niet worden geladen of afgerond. Je bericht is daardoor niet op de gewone manier afgeleverd. Het wacht op beoordeling en wordt misschien niet gelezen. Controleer je internetverbinding, zet een eventuele adblocker voor deze pagina uit, laad de pagina opnieuw en verstuur het formulier nog een keer, of neem op een andere manier contact met ons op.',
+  },
+  spam_check_waiting: {
+    en: 'Complete the security check below to send your message. It is sent as soon as the check is done.',
+    sv: 'Slutför säkerhetskontrollen nedan för att skicka ditt meddelande. Det skickas så snart kontrollen är klar.',
+    nl: 'Rond de beveiligingscontrole hieronder af om je bericht te versturen. Het wordt verstuurd zodra de controle klaar is.',
+  },
+  spam_check_running: {
+    en: 'The security check is running. Your message is sent as soon as it is done.',
+    sv: 'Säkerhetskontrollen körs. Ditt meddelande skickas så snart den är klar.',
+    nl: 'De beveiligingscontrole is bezig. Je bericht wordt verstuurd zodra die klaar is.',
+  },
+  spam_check_not_sent: {
+    en: 'Your message was not sent. The security check that protects this form could not be loaded or completed. Check your internet connection, turn off any content blocker for this page, then reload the page and try again, or contact us another way. What you typed is still here.',
+    sv: 'Ditt meddelande har inte skickats. Säkerhetskontrollen som skyddar formuläret kunde inte laddas eller slutföras. Kontrollera din internetanslutning, stäng av eventuell innehållsblockerare för den här sidan, ladda om sidan och försök igen, eller kontakta oss på annat sätt. Det du har skrivit finns kvar.',
+    nl: 'Je bericht is niet verstuurd. De beveiligingscontrole van dit formulier kon niet worden geladen of afgerond. Controleer je internetverbinding, zet een eventuele adblocker voor deze pagina uit, laad de pagina opnieuw en probeer het nog een keer, of neem op een andere manier contact met ons op. Wat je hebt ingevuld, staat er nog.',
+  },
+  sending: { en: 'Sending your message…', sv: 'Skickar ditt meddelande…', nl: 'Je bericht wordt verstuurd…' },
+  failed: { en: 'Submission failed.', sv: 'Det gick inte att skicka.', nl: 'Versturen is niet gelukt.' },
+  page_ok: { en: 'Sent', sv: 'Skickat', nl: 'Verstuurd' },
+  page_error: { en: 'Not sent', sv: 'Inte skickat', nl: 'Niet verstuurd' },
 };
 
-/** A visitor-facing form text in the site's language (sv or en). */
+/** A visitor-facing form text in the site's language (Swedish, Dutch or English). */
 export function formMessage(key: FormMessageKey, lang: string | undefined): string {
-  const entry = FORM_MESSAGES[key];
-  return (lang ?? '').toLowerCase().startsWith('sv') ? entry.sv : entry.en;
+  return FORM_MESSAGES[key][formLanguage(lang)];
 }
 
 /**
  * The texts a new form stores when it is created without its own: the submit
  * button and the message shown after a submission, in the site's language
- * (Swedish for a language starting with "sv", English otherwise).
+ * (Swedish, Dutch, or English for every other language).
  */
 export function defaultFormTexts(lang: string | undefined): { submit_text: string; success_message: string } {
-  return (lang ?? '').toLowerCase().startsWith('sv')
-    ? { submit_text: 'Skicka', success_message: 'Tack! Vi har tagit emot ditt meddelande.' }
-    : { submit_text: 'Submit', success_message: 'Thanks — your message has been received.' };
+  switch (formLanguage(lang)) {
+    case 'sv': return { submit_text: 'Skicka', success_message: 'Tack! Vi har tagit emot ditt meddelande.' };
+    case 'nl': return { submit_text: 'Versturen', success_message: 'Bedankt! We hebben je bericht ontvangen.' };
+    default: return { submit_text: 'Submit', success_message: 'Thanks — your message has been received.' };
+  }
 }
 
 /**

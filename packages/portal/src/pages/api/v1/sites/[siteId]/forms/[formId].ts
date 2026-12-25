@@ -18,6 +18,7 @@ import { formActionsPermission, formActionsView, validateFormActionsInput } from
 import { formEmailTemplateWarnings } from '../../../../../../lib/email/unescaped-values';
 import { deleteAllFormSubmissions } from '../../../../../../lib/form-submissions';
 import { requireApiSiteCapability } from '../../../../../../lib/site-authority';
+import { livePagesReportFailures, readFormDeliveryFailures } from '../../../../../../lib/forms/delivery-failures';
 
 export const GET: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -32,7 +33,14 @@ export const GET: APIRoute = async ({ request, params }) => {
   // until FORMS_HMAC_SECRET rotates, so baking it into static HTML is fine.
   // An admin is told about triple braces in an email template (lib/email/unescaped-values.ts).
   const warnings = formActionsPermission(ctx) === 'admin' ? formEmailTemplateWarnings(doc.actions) : [];
-  return apiResponse(ctx, { form: { ...doc, actions: formActionsView(doc, formActionsPermission(ctx)) }, ...await installedFormEmbedInfo(ctx.orgId, ctx.siteId, doc), ...(warnings.length ? { warnings } : {}) });
+  // Visitors who could not send the form (lib/forms/delivery-failures.ts). Like
+  // submission counts, not for an installation credential.
+  const deliveryFailures = ctx.extensionIdentity ? null : {
+    ...await readFormDeliveryFailures(ctx.orgId, ctx.siteId, formId),
+    reported_by_live_pages: await livePagesReportFailures(ctx.orgId, ctx.siteId),
+  };
+  return apiResponse(ctx, { form: { ...doc, actions: formActionsView(doc, formActionsPermission(ctx)) }, ...await installedFormEmbedInfo(ctx.orgId, ctx.siteId, doc),
+    ...(deliveryFailures ? { delivery_failures: deliveryFailures } : {}), ...(warnings.length ? { warnings } : {}) });
 };
 
 export const PATCH: APIRoute = async ({ request, params }) => {

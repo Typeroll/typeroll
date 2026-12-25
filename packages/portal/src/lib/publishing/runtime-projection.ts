@@ -3,7 +3,7 @@ import { getStore } from '../datastore';
 import { publicAppsSnapshot } from '../apps/config';
 import { appDefsFor } from '../apps/registry';
 import { buildExtensionRuntimeSnapshot } from '../extensions/runtime-snapshot';
-import { formEmbedInfo, POW_BITS } from '../forms-signing';
+import { formEmbedInfo, formFailureReportUrl, POW_BITS } from '../forms-signing';
 import { resolveAppFormEndpoint } from '../apps/form-endpoint';
 import { parsePublicHttpsUrl } from '../extensions/public-http';
 import { publicTurnstileSiteKey } from '../forms/turnstile';
@@ -23,9 +23,11 @@ export async function publicationRuntime(orgId: string, siteId: string, versionI
     apps.apps.analytics.config = { ...apps.apps.analytics.config, ...analyticsEventEmbedInfo(orgId, siteId) };
   }
   const turnstileSiteKey = publicTurnstileSiteKey(site);
+  // Where a Core form's failure reports also go (render version 45); an app's endpoint gets none.
+  const reportUrl = formFailureReportUrl();
   const forms = await Promise.all(storedForms.map(async form => {
     const endpoint = await resolveAppFormEndpoint(form, { orgId, siteId, portalUrl: (process.env.PORTAL_PUBLIC_URL ?? '').replace(/\/$/, '') }) ||
-      { ...formEmbedInfo(orgId, siteId, form.id), pow_bits: POW_BITS, ...(turnstileSiteKey ? { turnstile_site_key: turnstileSiteKey } : {}) };
+      { ...formEmbedInfo(orgId, siteId, form.id), pow_bits: POW_BITS, ...(turnstileSiteKey ? { turnstile_site_key: turnstileSiteKey } : {}), ...(reportUrl ? { report_url: reportUrl } : {}) };
     parsePublicHttpsUrl(endpoint.submit_url);
     return { id: form.id, name: form.name, kind: form.kind, submit_text: form.submit_text, success_message: form.success_message, success_redirect_url: form.success_redirect_url,
       styles: form.styles, steps: form.steps, target: form.target, allow_back: form.allow_back, show_progress: form.show_progress, required_marker: form.required_marker,

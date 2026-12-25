@@ -126,6 +126,9 @@ function configChecks(env: NodeJS.ProcessEnv, backend: StoreBackend): { role: Se
     checks.push(requirement(env, 'forms_signing', ['FORMS_HMAC_SECRET'], true));
   }
 
+  // Optional: the operator's own alarm when visitors cannot send a form (lib/forms/delivery-failures.ts).
+  checks.push(requirement(env, 'form_failure_alert', ['FORM_FAILURE_ALERT_EMAIL', 'ACCOUNT_EMAIL'], false));
+
   checks.push(
     queueCheck(env, role),
     requirement(env, 'media_storage', [

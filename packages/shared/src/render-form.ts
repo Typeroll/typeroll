@@ -10,8 +10,8 @@
 import { renderBlocks, escapeHtml, type RenderBlocksOptions } from './render-blocks.js';
 import type { Block, Form, FormField, FormStep } from './types.js';
 import { BOOLEAN_LABELS, FORM_BLOCKS_CSS, FORM_CONTROLS_CSS_V29, FORM_FIELD_TOUCH_CSS_V31, FORM_SELECT_CSS_V31 } from './form-blocks.js';
-import { collectStepFields, defaultErrorMessage, formMessage, formStepPath, isCheckboxGroupField, nextStep, showsStepTitle, type FieldError, type FormMessageKey } from './form-fields.js';
-import { FORM_BOT_PROTECTION_RENDER_VERSION, FORM_FIELD_TOUCH_RENDER_VERSION, FORM_SELECT_HEIGHT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_DEFAULT_PLACEHOLDER_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { collectStepFields, defaultErrorMessage, formMessage, formStepPath, isCheckboxGroupField, nextStep, renderedFormLanguage, showsStepTitle, type FieldError, type FormMessageKey } from './form-fields.js';
+import { FORM_BOT_PROTECTION_RENDER_VERSION, FORM_DELIVERY_FAILURE_RENDER_VERSION, FORM_FIELD_TOUCH_RENDER_VERSION, FORM_SELECT_HEIGHT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_DEFAULT_PLACEHOLDER_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { platformLayer } from './cascade-layers.js';
 import { honeypotFieldName } from './form-spam.js';
 
@@ -33,6 +33,13 @@ export interface FormEmbed {
    * widget and the runtime sends its answer as `cf-turnstile-response`.
    */
   turnstile_site_key?: string | null;
+  /**
+   * A second address for reports of a form that could not be sent (render
+   * version 45): the same endpoint on another host of the installation, tried
+   * when the forms service itself cannot be reached. Absent when the
+   * installation has one host.
+   */
+  report_url?: string | null;
 }
 
 // Inline so the shared shell CSS (and every published page) stays unchanged.
@@ -50,6 +57,29 @@ const REMOTE_MESSAGES: ReadonlyArray<readonly [string, FormMessageKey]> = [
   ['work-email-limit', 'work_email_limit'],
   ['or', 'or'],
 ];
+
+/** Runtime messages of a form that could not be sent (render version 45): data-msg-{attribute} → text. */
+const FAILURE_MESSAGES: ReadonlyArray<readonly [string, FormMessageKey]> = [
+  ['unreachable', 'service_unreachable'],
+  ['slow', 'service_slow'],
+  ['server', 'service_error'],
+  ['check', 'spam_check_unavailable'],
+  ['check-wait', 'spam_check_waiting'],
+  ['check-run', 'spam_check_running'],
+  ['sending', 'sending'],
+  ['check-unsent', 'spam_check_not_sent'],
+  ['rate-limited', 'rate_limited'],
+];
+
+/** The second report address, when it is an https URL on another host than the submit URL. */
+function failureReportAttr(embed: FormEmbed): string {
+  if (!embed.report_url) return '';
+  try {
+    const report = new URL(embed.report_url);
+    if (report.protocol !== 'https:' || report.origin === new URL(embed.submit_url).origin) return '';
+    return ` data-tr-report="${escapeHtml(report.href)}"`;
+  } catch { return ''; }
+}
 
 /** Wire marker posted by preview forms; the submit endpoint refuses it. */
 export const FORM_PREVIEW_FIELD = '_preview';
@@ -186,7 +216,7 @@ export function renderFormHtml(form: Form, embed: FormEmbed, opts: RenderFormOpt
   // steps is an empty/broken doc, not a legacy shape.
   const steps = form.steps ?? [];
   if (steps.length === 0) return `<!-- form ${escapeHtml(form.id)} has no steps -->`;
-  const lang = opts.lang;
+  const lang = renderedFormLanguage(opts.lang, resolveRenderVersion(opts.renderVersion));
   const submitLabel = opts.submit_label ?? form.submit_text ?? formMessage('submit', lang);
   const failMsg = formMessage('fail', lang);
   const doneMsg = form.success_message ?? formMessage('thanks', lang);
@@ -263,7 +293,7 @@ export function renderFormHtml(form: Form, embed: FormEmbed, opts: RenderFormOpt
   // Preview: nothing to sign or prove, and the runtime needs the step graph
   // and the server's validation rules to simulate the submit endpoint.
   const previewAttrs = preview
-    ? ` data-tr-preview="${escapeHtml(JSON.stringify(formPreviewSteps(form, opts.lang)))}" data-msg-preview-refused="${escapeHtml(formMessage(embed.preview_requires_upgrade ? 'preview_upgrade_required' : 'preview_refused', lang))}" data-msg-redirect="${escapeHtml(formMessage('preview_redirect', lang))}"`
+    ? ` data-tr-preview="${escapeHtml(JSON.stringify(formPreviewSteps(form, lang)))}" data-msg-preview-refused="${escapeHtml(formMessage(embed.preview_requires_upgrade ? 'preview_upgrade_required' : 'preview_refused', lang))}" data-msg-redirect="${escapeHtml(formMessage('preview_redirect', lang))}"`
     : '';
   const previewHtml = preview
     ? `<input type="hidden" name="${FORM_PREVIEW_FIELD}" value="1" />
@@ -287,6 +317,11 @@ ${embed.preview_requires_upgrade ? `<input type="hidden" name="${FORM_PREVIEW_UP
     ? `<div class="form-hp" aria-hidden="true"><label>Website <input type="text" name="${escapeHtml(honeypotFieldName(steps.flatMap((step) => collectStepFields(step.blocks).map((field) => field.name))))}" value="" tabindex="-1" autocomplete="off" /></label></div>\n<input type="hidden" name="_ticket" value="" />`
     : `<input type="text" name="_hp" class="form-hp" hidden tabindex="-1" autocomplete="off" aria-hidden="true" />`;
   const powBits = preview || protection ? 0 : (opts.pow_bits ?? 0);
+  // Render version 45: what the runtime says when the form could not be sent,
+  // and the second address for its report (FORMS_RUNTIME_JS_V45).
+  const failureAttrs = !preview && renderVersion >= FORM_DELIVERY_FAILURE_RENDER_VERSION
+    ? `${FAILURE_MESSAGES.map(([attr, key]) => ` data-msg-${attr}="${escapeHtml(formMessage(key, lang))}"`).join('')}${failureReportAttr(embed)}`
+    : '';
   // Render version 16: the form's own width and alignment, and the buttons
   // in a row of their own that the submit settings align.
   const v16 = renderVersion >= 16;
@@ -294,7 +329,7 @@ ${embed.preview_requires_upgrade ? `<input type="hidden" name="${FORM_PREVIEW_UP
   const submitHtml = `<button type="submit" class="form-submit">${escapeHtml(labelFor(steps[0]!))}</button>`;
   const actionsHtml = v16 ? `<div class="form-actions">${backHtml}${submitHtml}</div>` : `${backHtml}${submitHtml}`;
   return `<div data-tr-form="${escapeHtml(form.id)}"${hydrate}${sessionParam} data-tr-context-params="${escapeHtml(JSON.stringify(form.target?.context_params ?? []))}"${presentation}${requiredMarker ? ' data-required-marker="true"' : ''}>
-${styles}${markerStyles}<form data-tr-form-el${!preview && form.option_sources?.length ? ' data-live-options="true"' : ''} method="POST" action="${escapeHtml(embed.submit_url)}" data-pow-bits="${powBits}" data-msg-fail="${escapeHtml(failMsg)}" data-msg-done="${escapeHtml(doneMsg)}"${remoteMsgAttrs}${redirect ? ` data-redirect="${escapeHtml(redirect)}"` : ''}${labelAttrs}${versionAttr}${previewAttrs}>
+${styles}${markerStyles}<form data-tr-form-el${!preview && form.option_sources?.length ? ' data-live-options="true"' : ''} method="POST" action="${escapeHtml(embed.submit_url)}" data-pow-bits="${powBits}" data-msg-fail="${escapeHtml(failMsg)}" data-msg-done="${escapeHtml(doneMsg)}"${failureAttrs}${remoteMsgAttrs}${redirect ? ` data-redirect="${escapeHtml(redirect)}"` : ''}${labelAttrs}${versionAttr}${previewAttrs}>
 ${previewHtml}<input type="hidden" name="_token" value="${escapeHtml(preview ? '' : (embed.submit_token ?? ''))}" />
 <input type="hidden" name="_state" value="" />
 <input type="hidden" name="_form_id" value="${escapeHtml(form.id)}" />
@@ -326,7 +361,8 @@ export function formStepBodyHtml(step: FormStep, registry: RenderBlocksOptions['
  * language. From render version 31 a select without a placeholder shows
  * "Choose…" ("Välj…") as its first, unselectable answer instead of an empty one.
  */
-function localizeFormBlocks(blocks: Block[], lang: string | undefined, renderVersion: number): Block[] {
+function localizeFormBlocks(blocks: Block[], siteLang: string | undefined, renderVersion: number): Block[] {
+  const lang = renderedFormLanguage(siteLang, renderVersion);
   return blocks.map((block) => {
     let next = block;
     if (block.type === 'form/select' && renderVersion >= SELECT_DEFAULT_PLACEHOLDER_RENDER_VERSION && !String(block.data?.placeholder ?? '').trim()) {

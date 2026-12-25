@@ -55,7 +55,7 @@
 import type { APIRoute } from 'astro';
 import { getStore } from '../../../lib/datastore';
 import { assertOrganizationAccess, OrganizationAccessError } from '../../../lib/organization-access';
-import { paths, FORM_PREVIEW_FIELD, FORM_PREVIEW_UPGRADE_FIELD, formMessage, collectStepFields, MAIN_VERSION_ID } from '@typeroll/shared';
+import { paths, FORM_PREVIEW_FIELD, FORM_PREVIEW_UPGRADE_FIELD, formMessage, formLanguage, collectStepFields, MAIN_VERSION_ID } from '@typeroll/shared';
 import type { Site } from '@typeroll/shared';
 import { siteTransferFrozen } from '@typeroll/shared';
 import { siteForToken } from '../../../lib/site-transfer/forwarding';
@@ -335,11 +335,12 @@ export const POST: APIRoute = async (context) => {
 
 /**
  * The visitor's preferred language from Accept-Language, for refusals sent
- * before the token names the site: "sv" when Swedish is the first choice.
+ * before the token names the site: "sv" when Swedish is the first choice,
+ * "nl" when Dutch is.
  */
 export function requestLanguage(header: string | null): string {
   const first = (header ?? '').split(',')[0]?.split(';')[0]?.trim().toLowerCase() ?? '';
-  return first.startsWith('sv') ? 'sv' : 'en';
+  return formLanguage(first);
 }
 
 // Only link back to http(s) URLs — Referer is attacker-controlled input and

@@ -272,7 +272,7 @@ across pages. Other hidden fields always send their `default`.
 - Do not send every submitted field to a webhook by default; choose the
   smallest allowlist the external register needs.
 - Built-in visitor messages (button defaults, validation and error messages,
-  the no-JS confirmation page) follow the site's language, Swedish for `sv` and
-  English otherwise. Do not add `error_messages` only to translate them.
+  the no-JS confirmation page) follow the site's language: Swedish for `sv`, Dutch for `nl` (published
+  forms from render version 45) and English otherwise. Do not add `error_messages` only to translate them.
 - `submit_token` is stable until the platform rotates its form-signing secret;
   a rebuild refreshes it after rotation.

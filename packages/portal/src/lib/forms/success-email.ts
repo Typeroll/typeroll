@@ -28,9 +28,13 @@ export function successEmailWarning(form: { success_message?: string; success_re
   return 'The success message mentions an email, but this form sends no email to the visitor. Add an email to the visitor under Actions, or change the message.';
 }
 
-/** Subject and body of a new email to the visitor, in the site's language (Swedish for "sv…", English otherwise). */
+/** Subject and body of a new email to the visitor, in the site's language (Swedish, Dutch, or English for every other language). */
 export function visitorEmailDefaults(lang: string | undefined): { subject: string; body: string } {
-  return (lang ?? '').toLowerCase().startsWith('sv')
-    ? { subject: 'Tack för ditt meddelande', body: '<p>Tack! Vi har tagit emot ditt meddelande och hör av oss.</p>' }
-    : { subject: 'Thanks for your message', body: '<p>Thanks — we received your message and will be in touch.</p>' };
+  // As formLanguage in @typeroll/shared, kept here so this file stays dependency-free.
+  const value = (lang ?? '').trim().toLowerCase();
+  switch (value.startsWith('sv') ? 'sv' : value.split(/[-_]/)[0] === 'nl' ? 'nl' : 'en') {
+    case 'sv': return { subject: 'Tack för ditt meddelande', body: '<p>Tack! Vi har tagit emot ditt meddelande och hör av oss.</p>' };
+    case 'nl': return { subject: 'Bedankt voor je bericht', body: '<p>Bedankt! We hebben je bericht ontvangen en nemen contact met je op.</p>' };
+    default: return { subject: 'Thanks for your message', body: '<p>Thanks — we received your message and will be in touch.</p>' };
+  }
 }

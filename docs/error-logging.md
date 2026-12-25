@@ -18,6 +18,8 @@ The portal and the forms service write one JSON line per error to the Worker's l
 | `operator_api_failed` | An internal operation failed. |
 | `step_skipped`, `maintenance_failed` | The work went on without a step, or with a replacement value. `step` is `file/function/call`. |
 | `browser_error` | An error in one of the portal's own pages, reported by `public/error-report.js`. |
+| `form_client_failure` | A published form (render version 45) reports that a visitor could not send it (`pages/api/forms/failure.ts`): `stage`, `kind`, `status` or `code`, `render_version`, `late`, `age_seconds`. No answer and no address. |
+| `form_client_failure_alert` | Three such reports for one form arrived within an hour, from three addresses and not delivered late; at most once per form in 24 hours. `last_hour`, `by_kind` and `by_stage` are that hour's. `notice` says whether the administrators' e-mail was sent, `operator` whether the installation operator's was (`FORM_FAILURE_ALERT_EMAIL`). |
 
 ## What is not logged
 

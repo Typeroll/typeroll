@@ -1470,6 +1470,56 @@ A custom front end that posts JSON to the forms service instead of the form
 block must fetch a ticket first; see
 [Custom form front ends](../form-spam-protection/#custom-form-front-ends).
 
+Pages published with render version 45 report it when a visitor could not send
+a form (`POST /api/forms/failure`): the forms service could not be reached,
+answered with an error, or the spam check failed. See
+[When a form cannot be sent](../form-spam-protection/#when-a-form-cannot-be-sent).
+There is nothing to configure. What an operator can use:
+
+- **Log lines.** Each report writes one line with `event: "form_client_failure"`
+  and `org_id`, `site_id`, `form_id`, `stage`, `kind`, `status`, `code`,
+  `render_version`, `late` and `age_seconds`. Three reports for one form within
+  an hour, from three different addresses and not delivered late, write `event: "form_client_failure_alert"` (at most once per form in
+  24 hours) with the counts and whether the administrators' e-mail was sent
+  (`notice`: `sent`, `not_configured`, `no_recipient` or `failed`) and whether
+  yours was (`operator`, below). Point your
+  log alerts at these two events.
+- **A second host.** When `FORMS_PUBLIC_URL` and `PORTAL_PUBLIC_URL` have
+  different hosts, published forms also know the portal's
+  `/api/forms/failure` and use it when the Forms host does not answer, so a
+  visitor who cannot reach the Forms host can still report it. The portal must
+  serve that path publicly. With one host there is no second address, and a
+  report that cannot be delivered waits in the visitor's browser for their next
+  visit.
+- **The operator API.** An operator Worker bound to the portal's `OperatorApi`
+  entrypoint can call `listFormDeliveryFailures({ operator, orgId?, siteId?,
+cursor?, limit? })` (feature `form_delivery_failures`) for the forms with
+  reports in the last seven days across Organizations. One call reads at most
+  200 Sites and returns `next` for the following call.
+- **E-mail to the Organization.** The notice to an Organization's owners and
+  administrators goes through the site's own e-mail provider. Core sends none
+  for a site without one.
+- **E-mail to you (optional).** Set the variable `FORM_FAILURE_ALERT_EMAIL` to
+  one to five addresses, comma-separated, on the Worker that serves
+  `/api/forms/failure` (the Forms Worker, and the portal when it is the second
+  host). The same threshold then also sends a short message to those addresses
+  through `ACCOUNT_EMAIL`, whether or not the site has an e-mail provider, so
+  that Worker needs `ACCOUNT_EMAIL` too. It names the Organization, the Site
+  and the form, gives that hour's counts by step and kind and the 24-hour
+  total, and links to the form's page in the portal; it holds no visitor data.
+  A form raises an alert at most once in 24 hours, an Organization gets you
+  mailed at most once an hour, and the whole installation at most six times an
+  hour. An alert that is not mailed is in the log only, and the next message
+  says how many were left out. The alert line says what happened in
+  `operator`: `sent`, `capped`,
+  `unset`, `withheld` (by `MAIL_ALLOWED_RECIPIENT_DOMAINS`), `not_configured`
+  (no `ACCOUNT_EMAIL` on that Worker) or `failed`. A failed send never fails
+  the report. `/api/readyz` lists the optional check `form_failure_alert` as
+  `pass` when both variables are set and `disabled` otherwise.
+
+A report from a visitor's browser cannot be verified beyond its form token, so
+treat single reports as hints and a burst as a reason to test the form.
+
 ### Turnstile for every site (optional)
 
 You can add Cloudflare Turnstile to every form on the installation with one

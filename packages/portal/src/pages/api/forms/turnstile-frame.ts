@@ -10,7 +10,8 @@
 //   interactive (Cloudflare asks the visitor to confirm: show the frame),
 //   settled (hide it again).
 // The page may send { type: "typeroll:turnstile", command: "reset" } for a
-// fresh answer. The ticket nonce goes with the answer as its cData; the
+// fresh answer; when Cloudflare's script never loaded, the frame answers with
+// the same error again, so the page does not wait for nothing. The ticket nonce goes with the answer as its cData; the
 // submit endpoint checks it and the hostname (lib/forms/turnstile.ts).
 
 import type { APIRoute } from 'astro';
@@ -51,7 +52,7 @@ export function turnstileFrameHtml(input: { siteKey: string; cdata: string; orig
 "use strict";
 var c=${config};
 function send(m){m.type="typeroll:turnstile";try{parent.postMessage(m,c.origin)}catch(e){}}
-var id=null;
+var id=null,failed="";
 window.trTurnstileReady=function(){
   try{
     id=turnstile.render("#w",{sitekey:c.sitekey,cData:c.cdata,action:"form",appearance:"interaction-only","response-field":false,
@@ -60,16 +61,17 @@ window.trTurnstileReady=function(){
       "error-callback":function(code){send({event:"error",code:String(code||"")});return true},
       "before-interactive-callback":function(){send({event:"interactive"})},
       "after-interactive-callback":function(){send({event:"settled"})}});
-  }catch(e){send({event:"error",code:"render"})}
+  }catch(e){failed="render";send({event:"error",code:"render"})}
 };
 window.addEventListener("message",function(ev){
   if(ev.source!==parent||ev.origin!==c.origin)return;
   var d=ev.data;if(!d||d.type!=="typeroll:turnstile"||d.command!=="reset")return;
   if(id!==null&&window.turnstile)try{turnstile.reset(id)}catch(e){}
+  else if(failed)send({event:"error",code:failed});
 });
 var s=document.createElement("script");
 s.src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=trTurnstileReady";
-s.async=true;s.onerror=function(){send({event:"error",code:"script"})};
+s.async=true;s.onerror=function(){failed="script";send({event:"error",code:"script"})};
 document.head.appendChild(s);
 })();
 </script>

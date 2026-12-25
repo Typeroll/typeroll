@@ -8,6 +8,7 @@ import type {
 } from '@typeroll/shared';
 import type { SiteDnsAccessEntry } from '../publishing/site-dns/service';
 import type { LeftoverTotals } from '../publishing/platform-leftovers';
+import type { FormDeliveryFailures } from '../forms/delivery-failures';
 // The narrow internal API that the private Typeroll Cloud operator uses on
 // Cloudflare instead of writing Core data directly.
 //
@@ -31,7 +32,7 @@ export const OPERATOR_API_VERSION = 1;
  * feature before calling its methods, so a newer operator works against an
  * older Core without a version bump.
  */
-export const OPERATOR_API_FEATURES = ['site_members', 'site_dns', 'site_transfers', 'site_transfer_hook_events', 'platform_storage_leftovers'] as const;
+export const OPERATOR_API_FEATURES = ['site_members', 'site_dns', 'site_transfers', 'site_transfer_hook_events', 'platform_storage_leftovers', 'form_delivery_failures'] as const;
 export type OperatorApiFeature = (typeof OPERATOR_API_FEATURES)[number];
 
 export type DocumentData = Record<string, unknown>;
@@ -267,6 +268,37 @@ export interface OperatorPlatformLeftoversResult {
   next: string | null;
 }
 
+/**
+ * Forms that visitors could not send (feature `form_delivery_failures`), for
+ * one Site, one Organization or all of them. Read-only.
+ */
+export interface OperatorFormDeliveryFailuresRequest {
+  operator: OperatorActor;
+  orgId?: string;
+  /** Needs `orgId`. */
+  siteId?: string;
+  /** The `next` of a previous call with the same scope. */
+  cursor?: string | null;
+  /** Sites this call reads at most (default and maximum 200). */
+  limit?: number;
+}
+
+/**
+ * The forms with a failure a visitor's browser reported in the last seven
+ * days, among the Sites this call read: how many in the last 24 hours and
+ * seven days, by kind (`network`, `timeout`, `http_error`, `bad_response`,
+ * `security_check_error`) and stage (`ticket`, `security_check`, `submit`),
+ * when the newest happened and when the Organization's administrators were
+ * last notified (lib/forms/delivery-failures.ts). Counts only.
+ */
+export interface OperatorFormDeliveryFailuresResult {
+  /** Sites this call read. */
+  sites: number;
+  forms: Array<FormDeliveryFailures & { org_id: string; site_id: string }>;
+  /** More Sites remain: call again with `cursor: next`. */
+  next: string | null;
+}
+
 export interface OperatorApiDescription { api: 'typeroll-operator'; version: number; data_schema_version: number; features: OperatorApiFeature[] }
 
 /** The methods of the `OperatorApi` entrypoint. */
@@ -313,6 +345,8 @@ export interface OperatorApiMethods {
   getSiteTransferHookEvent(ref: { operator: OperatorActor; transferId: string; decisions?: Record<string, 'source' | 'target'> }): Promise<OperatorSiteTransferResult<OperatorSiteTransferHookEvent>>;
   /** Feature `platform_storage_leftovers`: report what Organizations still keep in platform storage; with `apply`, remove the earlier copies that may go. */
   reviewPlatformStorageLeftovers(request: OperatorPlatformLeftoversRequest): Promise<OperatorPlatformLeftoversResult>;
+  /** Feature `form_delivery_failures`: the forms that visitors could not send in the last seven days, as their browsers reported it. */
+  listFormDeliveryFailures(request: OperatorFormDeliveryFailuresRequest): Promise<OperatorFormDeliveryFailuresResult>;
 }
 
 export const OPERATOR_API_METHOD_NAMES = [
@@ -325,6 +359,7 @@ export const OPERATOR_API_METHOD_NAMES = [
   'listSiteTransfers', 'getSiteTransfer', 'readSiteTransferInventory', 'proposeSiteTransfer', 'executeSiteTransfer', 'continueSiteTransfer', 'cancelSiteTransfer', 'confirmSiteTransferDomainMoved',
   'getSiteTransferHookEvent',
   'reviewPlatformStorageLeftovers',
+  'listFormDeliveryFailures',
 ] as const satisfies ReadonlyArray<keyof OperatorApiMethods>;
 
 export const MAX_PAGE = 500;

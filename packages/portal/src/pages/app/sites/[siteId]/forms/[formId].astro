@@ -7,6 +7,8 @@ import type { Form, FormField, SiteIntegrations } from '@typeroll/shared';
 import FormEditor from '../../../../../components/FormEditor.tsx';
 import { maskFormActionsForAdmin } from '../../../../../lib/forms-admin';
 import { formSiteLanguage } from '../../../../../lib/forms/default-texts';
+import FormDeliveryFailures from '../../../../../components/FormDeliveryFailures.astro';
+import { livePagesReportFailures, readFormDeliveryFailures } from '../../../../../lib/forms/delivery-failures';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -35,6 +37,9 @@ const integrations = await store.getDoc<SiteIntegrations>(paths.integrations(org
 const hasConnector = Boolean(integrations?.email);
 // Default texts the editor writes (a new email to the visitor) follow the site's language.
 const siteLanguage = await formSiteLanguage(orgId, siteId);
+// Visitors who could not send this form, as their browsers reported it. A form an app owns has no such reports.
+const deliveryFailures = form.target ? null : await readFormDeliveryFailures(orgId, siteId, formId);
+const reportedByLivePages = form.target ? null : await livePagesReportFailures(orgId, siteId);
 ---
 <AppLayout title={`${form.name} — Forms`} siteId={siteId}>
   <div class="app-header">
@@ -47,6 +52,7 @@ const siteLanguage = await formSiteLanguage(orgId, siteId);
   </div>
 
   <div style="max-width: 860px;">
+    {deliveryFailures && <FormDeliveryFailures entries={[{ failures: deliveryFailures }]} reportedByLivePages={reportedByLivePages} />}
     <FormEditor
       client:load
       siteId={siteId}

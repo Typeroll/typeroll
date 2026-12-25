@@ -137,7 +137,8 @@ export async function contentSnapshot(store: Store, orgId: string, siteId: strin
   // Forms carry their public embed info (submit_url, signed token, proof-of-work
   // difficulty), so form blocks render complete working markup without secrets.
   {
-    const { formEmbedInfo, POW_BITS } = await import('./forms-signing');
+    const { formEmbedInfo, formFailureReportUrl, POW_BITS } = await import('./forms-signing');
+    const reportUrl = formFailureReportUrl();
     const { publicTurnstileSiteKey } = await import('./forms/turnstile');
     const { resolveAppFormEndpoint } = await import('./apps/form-endpoint');
     const turnstileSiteKey = publicTurnstileSiteKey(site);
@@ -163,6 +164,7 @@ export async function contentSnapshot(store: Store, orgId: string, siteId: strin
         submit_token: embed.submit_token,
         pow_bits: POW_BITS,
         ...(turnstileSiteKey ? { turnstile_site_key: turnstileSiteKey } : {}),
+        ...(reportUrl ? { report_url: reportUrl } : {}),
       });
     }
   }
