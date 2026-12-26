@@ -46,7 +46,7 @@ test('site members are refused everything outside their grant @server', async ({
     expect((await page.request.get(`/api/sites/${site}/${path}`)).status(), path).toBe(403);
   }
   // The built-in AI assistant and workflows spend the organization's AI key.
-  for (const path of ['chat', 'workflows/start']) {
+  for (const path of ['chat/conversations', 'workflows/start']) {
     expect((await page.request.post(`/api/sites/${site}/${path}`, { headers: { Origin: origin }, data: {} })).status(), path).toBe(403);
   }
   const submissions = await page.request.get(`/api/sites/${site}/forms/contact/submissions`);

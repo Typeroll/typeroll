@@ -27,16 +27,16 @@ acts with the person's own permission, read again for every tool call.
 All routes are below `/api/v1/sites/{siteId}/chat`. Add `?version={versionId}`
 to work on a branch.
 
-| Action                      | Route                                           |
-| --------------------------- | ----------------------------------------------- |
-| List the person's conversations | `GET /conversations`                        |
-| Start a conversation        | `POST /conversations`                           |
-| Read a conversation         | `GET /conversations/{id}`                       |
-| Send a message              | `POST /conversations/{id}/messages`             |
-| Follow changes              | `GET /conversations/{id}/events`                |
-| Stop the running answer     | `POST /conversations/{id}/stop`                 |
-| Delete a conversation       | `DELETE /conversations/{id}`                    |
-| Open a film upload          | `POST /film-uploads`                            |
+| Action                          | Route                               |
+| ------------------------------- | ----------------------------------- |
+| List the person's conversations | `GET /conversations`                |
+| Start a conversation            | `POST /conversations`               |
+| Read a conversation             | `GET /conversations/{id}`           |
+| Send a message                  | `POST /conversations/{id}/messages` |
+| Follow changes                  | `GET /conversations/{id}/events`    |
+| Stop the running answer         | `POST /conversations/{id}/stop`     |
+| Delete a conversation           | `DELETE /conversations/{id}`        |
+| Open a film upload              | `POST /film-uploads`                |
 
 ## Start and list
 
@@ -44,7 +44,15 @@ to work on a branch.
 conversation started from a page. It answers `201` with the conversation:
 
 ```json
-{ "conversation": { "id": "my41a7kv5y9mmt", "title": "", "status": "idle", "created_at": "…", "updated_at": "…" } }
+{
+  "conversation": {
+    "id": "my41a7kv5y9mmt",
+    "title": "",
+    "status": "idle",
+    "created_at": "…",
+    "updated_at": "…"
+  }
+}
 ```
 
 The title is taken from the first message. `GET /conversations` returns the
@@ -57,7 +65,13 @@ this person can attach film here.
 {
   "id": "b3c1f2a09d7e4c55",
   "text": "Add a section with our opening hours to the Contact page.",
-  "attachments": [{ "cdn_url": "https://…/shop-front.jpg", "filename": "shop-front.jpg", "mime_type": "image/jpeg" }],
+  "attachments": [
+    {
+      "cdn_url": "https://…/shop-front.jpg",
+      "filename": "shop-front.jpg",
+      "mime_type": "image/jpeg"
+    }
+  ],
   "active_page_id": "contact"
 }
 ```
@@ -94,22 +108,62 @@ stored and the assistant has started. While it works, another message answers
 
 ```json
 {
-  "conversation": { "id": "…", "title": "Add a section with our opening hours…", "status": "idle", "created_at": "…", "updated_at": "…" },
+  "conversation": {
+    "id": "…",
+    "title": "Add a section with our opening hours…",
+    "status": "idle",
+    "created_at": "…",
+    "updated_at": "…"
+  },
   "snapshot": {
     "id": "…",
     "status": "idle",
     "revision": 1798266234864,
     "messages": [
-      { "id": "b3c1f2a09d7e4c55", "role": "user", "text": "Add a section…", "created_at": "…" },
       {
-        "id": "a-12", "role": "assistant", "text": "I added the opening hours…", "created_at": "…",
-        "tool_calls": [{ "name": "get_page_blocks", "ok": true }, { "name": "add_block", "ok": true }],
-        "actions": [{ "type": "add_block", "description": "Added a block", "href": "/app/sites/…/pages/contact", "link_label": "Open page" }]
+        "id": "b3c1f2a09d7e4c55",
+        "role": "user",
+        "text": "Add a section…",
+        "created_at": "…"
+      },
+      {
+        "id": "a-12",
+        "role": "assistant",
+        "text": "I added the opening hours…",
+        "created_at": "…",
+        "tool_calls": [
+          { "name": "get_page_blocks", "ok": true },
+          { "name": "add_block", "ok": true }
+        ],
+        "actions": [
+          {
+            "type": "add_block",
+            "description": "Added a block",
+            "href": "/app/sites/…/pages/contact",
+            "link_label": "Open page"
+          }
+        ]
       }
     ],
     "usage": {
-      "assistant": { "requests": 3, "input_tokens": 41250, "output_tokens": 1830, "cache_read_tokens": 27400, "cache_write_tokens": 13700, "cost_usd": 0.0832, "models": ["claude-sonnet-5-5"] },
-      "review": { "requests": 1, "input_tokens": 2100, "output_tokens": 310, "cache_read_tokens": 0, "cache_write_tokens": 0, "cost_usd": 0.000365, "models": ["claude-haiku-5-5"] }
+      "assistant": {
+        "requests": 3,
+        "input_tokens": 41250,
+        "output_tokens": 1830,
+        "cache_read_tokens": 27400,
+        "cache_write_tokens": 13700,
+        "cost_usd": 0.0832,
+        "models": ["claude-sonnet-5-5"]
+      },
+      "review": {
+        "requests": 1,
+        "input_tokens": 2100,
+        "output_tokens": 310,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "cost_usd": 0.000365,
+        "models": ["claude-haiku-5-5"]
+      }
     }
   }
 }
@@ -182,19 +236,19 @@ The assistant then asks the app to prepare the film and places the result.
 
 ## Errors
 
-| Code                      | Status | Meaning                                                                                  |
-| ------------------------- | ------ | ---------------------------------------------------------------------------------------- |
-| `personal_token_required` | 403    | The call was made with an Organization or Site API key.                                  |
-| `ai_not_enabled`          | 403    | The Site has no access to the assistant.                                                 |
-| `insufficient_permission` | 403    | The person can only read the Site.                                                       |
-| `conversation_not_found`  | 404    | No such conversation, or it is another person's.                                         |
-| `invalid_message`         | 400    | The id, text or attachments do not fit the limits above.                                 |
-| `conversation_busy`       | 409    | The assistant is still answering the previous message.                                   |
-| `rate_limited`            | 429    | More than 30 messages in a minute.                                                       |
-| `film_not_available`      | 404, 400 | The Site does not have Advanced Design, or the person is not a Site administrator.     |
-| `unsupported_film_type`   | 415    | Not an MP4, MOV or WebM file.                                                            |
-| `film_too_large`          | 413    | Larger than 4 GB.                                                                        |
-| `assistant_unavailable`   | 503    | This server has no conversation runtime.                                                 |
+| Code                      | Status   | Meaning                                                                            |
+| ------------------------- | -------- | ---------------------------------------------------------------------------------- |
+| `personal_token_required` | 403      | The call was made with an Organization or Site API key.                            |
+| `ai_not_enabled`          | 403      | The Site has no access to the assistant.                                           |
+| `insufficient_permission` | 403      | The person can only read the Site.                                                 |
+| `conversation_not_found`  | 404      | No such conversation, or it is another person's.                                   |
+| `invalid_message`         | 400      | The id, text or attachments do not fit the limits above.                           |
+| `conversation_busy`       | 409      | The assistant is still answering the previous message.                             |
+| `rate_limited`            | 429      | More than 30 messages in a minute.                                                 |
+| `film_not_available`      | 404, 400 | The Site does not have Advanced Design, or the person is not a Site administrator. |
+| `unsupported_film_type`   | 415      | Not an MP4, MOV or WebM file.                                                      |
+| `film_too_large`          | 413      | Larger than 4 GB.                                                                  |
+| `assistant_unavailable`   | 503      | This server has no conversation runtime.                                           |
 
 ## Limits of one answer
 

@@ -294,16 +294,16 @@ key. A personal OAuth connection must select, with the `Typeroll-Organization`
 header, an Organization where the person is an owner or admin. A site-scoped API
 key receives `403`.
 
-| Action               | MCP tool                          | API route below `/api/v1`          |
-| -------------------- | --------------------------------- | ---------------------------------- |
-| Read status          | `read_organization_ai_settings`   | `GET /organization/ai`             |
-| Add or replace a key | `set_organization_ai_key`         | `PUT /organization/ai/key`         |
-| Remove the key       | `remove_organization_ai_key`      | `DELETE /organization/ai/key`      |
-| Choose Sites         | `set_organization_ai_site_access` | `PUT /organization/ai/site-access` |
-| Set the second check | `set_organization_ai_review`      | `PUT /organization/ai/review`      |
-| Choose the models    | `set_organization_ai_models`      | `PUT /organization/ai/models`      |
-| Add another provider's key | `set_organization_ai_provider_key` | `PUT /organization/ai/providers/{provider}/key` |
-| Remove it            | `remove_organization_ai_provider_key` | `DELETE /organization/ai/providers/{provider}/key` |
+| Action                     | MCP tool                              | API route below `/api/v1`                          |
+| -------------------------- | ------------------------------------- | -------------------------------------------------- |
+| Read status                | `read_organization_ai_settings`       | `GET /organization/ai`                             |
+| Add or replace a key       | `set_organization_ai_key`             | `PUT /organization/ai/key`                         |
+| Remove the key             | `remove_organization_ai_key`          | `DELETE /organization/ai/key`                      |
+| Choose Sites               | `set_organization_ai_site_access`     | `PUT /organization/ai/site-access`                 |
+| Set the second check       | `set_organization_ai_review`          | `PUT /organization/ai/review`                      |
+| Choose the models          | `set_organization_ai_models`          | `PUT /organization/ai/models`                      |
+| Add another provider's key | `set_organization_ai_provider_key`    | `PUT /organization/ai/providers/{provider}/key`    |
+| Remove it                  | `remove_organization_ai_provider_key` | `DELETE /organization/ai/providers/{provider}/key` |
 
 `GET /organization/ai` returns the provider (`anthropic`), whether a key is
 `configured`, the masked `key` (`last4`, `verified_at`, `set_at`, `set_by`,
@@ -356,31 +356,31 @@ and `DELETE` removes it.
 
 ## Cloud and self-hosting
 
-| Topic       | Typeroll Cloud                                                                               | Self-hosting                                                                    |
-| ----------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| Setup       | An owner or admin adds the key in the portal. Existing Organizations must add their own key. | The same portal page. The server needs `INTEGRATIONS_SECRET_KEY` to store keys. |
-| Server key  | None. Typeroll Cloud has no platform AI key.                                                 | None. `ANTHROPIC_API_KEY` is no longer read; remove it from an old environment. |
+| Topic       | Typeroll Cloud                                                                               | Self-hosting                                                                                        |
+| ----------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Setup       | An owner or admin adds the key in the portal. Existing Organizations must add their own key. | The same portal page. The server needs `INTEGRATIONS_SECRET_KEY` to store keys.                     |
+| Server key  | None. Typeroll Cloud has no platform AI key.                                                 | None. `ANTHROPIC_API_KEY` is no longer read; remove it from an old environment.                     |
 | AI endpoint | Anthropic, and OpenAI when the Organization adds that key                                    | The same, or compatible endpoints set with the optional `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL`. |
 
 See [self-hosting](../self-hosting/) for the server environment.
 
 ## Troubleshooting
 
-| Code                     | Status | Meaning and action                                                                                                   |
-| ------------------------ | ------ | -------------------------------------------------------------------------------------------------------------------- |
-| `ai_not_enabled`         | 403    | The Site has no AI access. An owner or admin adds a key and allows the Site. Your own agent can still work over MCP. |
-| `api_key_required`       | 400    | No key was sent. Send `api_key`.                                                                                     |
-| `api_key_invalid_format` | 400    | The value is not an Anthropic API key. Copy the whole key; it starts with `sk-ant-`.                                 |
-| `ai_key_rejected`        | 422    | Anthropic rejected the key. Check that it is active in the Anthropic Console and copied in full. Nothing was saved.  |
-| `ai_key_unverified`      | 502    | Anthropic could not be reached to verify the key. Nothing was saved. Try again later.                                |
-| `encryption_unavailable` | 503    | The server cannot store secrets. A self-hosting operator configures `INTEGRATIONS_SECRET_KEY`.                       |
-| `ai_key_required`        | 409    | Sites or models were chosen, or the second check was set, before a key exists. Add a key first.                      |
-| `invalid_review_changes` | 400    | The body must be `{ "review_changes": true }` or `{ "review_changes": false }`.                                      |
-| `invalid_model_family`   | 400    | Send `assistant`, `review` or both, each a family id from `models.families`, and nothing else.                       |
-| `ai_provider_key_required` | 409  | The family belongs to a provider whose key is not set. Add that provider's key first.                                |
-| `unknown_ai_provider`    | 404    | No key can be added for this provider. `providers` in the summary lists the ones that can.                           |
-| `unknown_site`           | 400    | A Site id does not belong to this Organization. Shared Sites follow their owner Organization's setting.              |
-| `invalid_site_access`    | 400    | `mode` must be `all` or `selected`, and `selected` needs a `site_ids` array.                                         |
+| Code                       | Status | Meaning and action                                                                                                   |
+| -------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------- |
+| `ai_not_enabled`           | 403    | The Site has no AI access. An owner or admin adds a key and allows the Site. Your own agent can still work over MCP. |
+| `api_key_required`         | 400    | No key was sent. Send `api_key`.                                                                                     |
+| `api_key_invalid_format`   | 400    | The value is not an Anthropic API key. Copy the whole key; it starts with `sk-ant-`.                                 |
+| `ai_key_rejected`          | 422    | Anthropic rejected the key. Check that it is active in the Anthropic Console and copied in full. Nothing was saved.  |
+| `ai_key_unverified`        | 502    | Anthropic could not be reached to verify the key. Nothing was saved. Try again later.                                |
+| `encryption_unavailable`   | 503    | The server cannot store secrets. A self-hosting operator configures `INTEGRATIONS_SECRET_KEY`.                       |
+| `ai_key_required`          | 409    | Sites or models were chosen, or the second check was set, before a key exists. Add a key first.                      |
+| `invalid_review_changes`   | 400    | The body must be `{ "review_changes": true }` or `{ "review_changes": false }`.                                      |
+| `invalid_model_family`     | 400    | Send `assistant`, `review` or both, each a family id from `models.families`, and nothing else.                       |
+| `ai_provider_key_required` | 409    | The family belongs to a provider whose key is not set. Add that provider's key first.                                |
+| `unknown_ai_provider`      | 404    | No key can be added for this provider. `providers` in the summary lists the ones that can.                           |
+| `unknown_site`             | 400    | A Site id does not belong to this Organization. Shared Sites follow their owner Organization's setting.              |
+| `invalid_site_access`      | 400    | `mode` must be `all` or `selected`, and `selected` needs a `site_ids` array.                                         |
 
 `ai_not_enabled` is returned by the conversation routes
 (`/api/v1/sites/{siteId}/chat/…`). MCP tools and the public API for content are
