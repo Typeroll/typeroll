@@ -896,6 +896,14 @@ file that does not match fails the job with
 `upload_recovery` on each failed publication whose built site is kept, so the
 number of parts that already arrived shows without reading each job. The field
 is additive and absent on every other job.
+
+`list_deploys` answers each job as a summary. The lists of publication check
+findings (`seo_report.errors`, `seo_report.warnings`), `link_warnings` and
+`changed_pages.pages` are left out; their counts stay (`error_count`,
+`warning_count`, `link_warnings_total` and the totals in `changed_pages`),
+and `details_omitted` names what was left out of that job. Read one job whole
+with `get_deploy_status`, or pass `full: true` (`?full=true`) to get every
+job whole, which is several megabytes on a large site.
 In the portal the same retry is **Retry upload** on the site overview, in Recent
 deploys and in the editor's Publish menu, for people who may publish.
 
