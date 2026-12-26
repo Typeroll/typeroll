@@ -50,9 +50,12 @@ export const deployTools: ToolDef[] = [
   },
   {
     name: 'list_deploys',
-    description: 'Recent deploy jobs, newest first (capped at 50). Returns { jobs }. A failed publication whose built site is kept for an upload retry (job.failure.retry.action retry_publication_upload) also carries upload_recovery { kept, parts, files, uploaded_parts, uploading_again, upload_retries, message }, as get_deploy_status reports it in build_progress: uploaded_parts of parts already arrived, and retry_publication_upload skips them. Absent for every other job and from older servers.',
-    handler: withErrorBoundary(async (_args, { client, siteId }) => {
-      const res = await client.get(siteId, 'deploys');
+    description: 'Recent deploy jobs, newest first (capped at 50). Returns { jobs }. Each job is a summary: the lists of publication check findings (seo_report.errors, seo_report.warnings), link_warnings and changed_pages.pages are left out, their counts stay (error_count, warning_count, link_warnings_total, changed_pages totals) and details_omitted names what was left out; read one job whole with get_deploy_status, or pass full: true for every job whole (megabytes on a large site). A failed publication whose built site is kept for an upload retry (job.failure.retry.action retry_publication_upload) also carries upload_recovery { kept, parts, files, uploaded_parts, uploading_again, upload_retries, message }, as get_deploy_status reports it in build_progress: uploaded_parts of parts already arrived, and retry_publication_upload skips them. Absent for every other job and from older servers.',
+    inputSchema: {
+      full: z.boolean().optional().describe('Answer every job whole, with all findings and changed pages. Default false.'),
+    },
+    handler: withErrorBoundary(async (args, { client, siteId }) => {
+      const res = await client.get(siteId, 'deploys', args.full ? { full: 'true' } : undefined);
       return ok(res);
     }),
   },

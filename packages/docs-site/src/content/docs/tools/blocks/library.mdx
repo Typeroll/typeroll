@@ -1157,6 +1157,11 @@ At deploy time, if any page uses the block, the built HTML is indexed with
 the site. Search runs entirely in the visitor's browser against that index — no
 search server, no per-query cost, and it works on any static host.
 
+The search field's script and stylesheet are fetched after the page has loaded,
+or at once when a visitor points at or focuses the field, so search does not
+slow down the first view of a page. The space for the field is kept free
+meanwhile.
+
 Sites without the block skip the indexing step entirely, so adding search costs
 build time only when you actually use it.
 

@@ -95,6 +95,8 @@ export const waitingPlaces = (visibility: Pick<Visibility, 'waits_for_publicatio
 /** The word for a stored status. Stored values and API values do not change. */
 export const STATUS_LABEL: Record<string, string> = { draft: 'Draft', review: 'In review', unlisted: 'Unlisted', published: 'Visible' };
 export const statusLabel = (status: string): string => STATUS_LABEL[status] ?? status;
+/** A draft that becomes visible by itself is not called a draft: an editor reads that as nothing being set. */
+export const SCHEDULED = 'Scheduled';
 const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** The answer in one or more plain sentences. */
@@ -113,7 +115,7 @@ export function visibilityMessage(facts: VisibilityFacts, words: VisibilityWords
   const text = ((): string => {
     switch (facts.state) {
       case 'draft': return record.status === 'unlisted' ? `Unlisted. No list shows it, so visitors do not see it.${schedule}` : `${word}. Visitors do not see it.`;
-      case 'scheduled': return `${word}. Visitors do not see it until ${time(facts.scheduled!.at)}, when it becomes visible and the site is published.`;
+      case 'scheduled': return `${SCHEDULED}. Visitors do not see it until ${time(facts.scheduled!.at)}, when it becomes visible and the site is published.`;
       case 'deleted': return `Deleted. Visitors no longer see it.${searchText}`;
       case 'visible': {
         if (!record.has_own_page && !facts.shown_in.length) return `Part of the site since ${time(facts.visible_since!)}. Lists show it where their settings include it.${schedule}${version}`;
@@ -148,7 +150,7 @@ export function saveLabel(input: { status: string; live: boolean }): { full: str
 }
 
 /** A page's row in a list: the word, and what it waits for. */
-export function visibilityLabel(visibility: Pick<Visibility, 'state' | 'earlier_version_visible'> | null, status: string): { label: string; note: string | null; tone: 'visible' | 'waiting' | 'problem' | 'quiet' } {
+export function visibilityLabel(visibility: (Pick<Visibility, 'state' | 'earlier_version_visible'> & { scheduled?: Visibility['scheduled'] }) | null, status: string, time?: (iso: string) => string): { label: string; note: string | null; tone: 'visible' | 'waiting' | 'problem' | 'quiet' } {
   // "Visible" is the word for the status `published`, but in a list it is read as a fact.
   const label = statusLabel(status), saved = status === 'published' ? 'Saved' : label;
   if (!visibility) return { label: saved, note: null, tone: 'quiet' };
@@ -159,7 +161,7 @@ export function visibilityLabel(visibility: Pick<Visibility, 'state' | 'earlier_
     case 'failed': return { label: 'Not shown', note: 'The live site was not updated', tone: 'problem' };
     case 'not_listed': return { label: saved, note: 'No list shows it now', tone: 'quiet' };
     case 'leaving': return { label, note: 'Visitors see it until the site is published', tone: 'waiting' };
-    case 'scheduled': return { label, note: 'Becomes visible at a set time', tone: 'quiet' };
+    case 'scheduled': return { label: SCHEDULED, note: visibility.scheduled && time ? `Becomes visible ${time(visibility.scheduled.at)}` : 'Becomes visible at a set time', tone: 'waiting' };
     default: return { label: saved, note: null, tone: 'quiet' };
   }
 }
@@ -174,7 +176,7 @@ export function visibilityShort(visibility: VisibilityFacts, time: (iso: string)
     case 'failed': return 'Saved, but not shown on the site';
     case 'not_listed': return 'Saved. No list shows it now';
     case 'leaving': return visibility.problem ? `${word}, but still on the site` : visibility.settled ? `${word}. On the site until it is published` : `${word}. Being taken off the site now`;
-    case 'scheduled': return `${word} until ${time(visibility.scheduled!.at)}`;
+    case 'scheduled': return `${SCHEDULED}. Becomes visible ${time(visibility.scheduled!.at)}`;
     case 'draft': return `${word}. Visitors do not see it`;
     case 'deleted': return 'Deleted';
     default: return 'Saved';

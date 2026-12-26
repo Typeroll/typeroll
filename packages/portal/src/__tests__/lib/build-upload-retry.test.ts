@@ -215,8 +215,12 @@ it('job.failure names the upload retry, and retry_publication_upload queues the 
   expect((await withUploadRecovery(org, 'site', job)).upload_recovery).toMatchObject({ kept: true, parts: 2, uploading_again: false });
   expect((await withUploadRecovery(org, 'site', { ...job, failure: { stage: 'building', code: 'other' } })).upload_recovery).toBeUndefined();
   // So does the public deploy list (GET /api/v1/sites/{site}/deploys, MCP list_deploys); every other field is unchanged.
-  const listed = await (await listDeploys({ request: new Request('https://app.example.invalid/api/v1/sites/site/deploys'), params: { siteId: 'site' } } as any)).json();
+  const listed = await (await listDeploys({ request: new Request('https://app.example.invalid/api/v1/sites/site/deploys?full=true'), params: { siteId: 'site' } } as any)).json();
   expect(listed.jobs).toHaveLength(1);
+  // Without full=true the job is a summary: the same job without its lists of findings.
+  const summary = (await (await listDeploys({ request: new Request('https://app.example.invalid/api/v1/sites/site/deploys'), params: { siteId: 'site' } } as any)).json()).jobs[0];
+  expect(summary.upload_recovery).toMatchObject({ kept: true, parts: 2 });
+  expect(summary.seo_report).not.toHaveProperty('errors');
   expect(listed.jobs[0]).toEqual({ ...job, upload_recovery: expect.objectContaining({ kept: true, parts: 2, uploaded_parts: expect.any(Number), uploading_again: false }) });
 
   const result = await retryPublicationUpload(org, 'site', 'job', 'main');

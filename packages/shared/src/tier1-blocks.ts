@@ -1739,8 +1739,8 @@ const featureRow: BlockType = {
  * `search` — site search over the deployed static site. The deploy
  * pipeline runs Pagefind over the built HTML whenever any page uses this
  * block (index scoped by data-pagefind-body: page content only, noindex
- * pages excluded); the block's script lazy-loads the Pagefind UI from
- * /pagefind/ at visit time. In the editor preview (no index) it degrades
+ * pages excluded); the block's script loads the Pagefind UI from /pagefind/
+ * once the page has loaded (CORE_SEARCH_LOAD). In the editor preview (no index) it degrades
  * to a friendly note.
  *
  * Until the script has mounted the field, a page whose block scripts will run
@@ -1755,6 +1755,39 @@ const CORE_SEARCH_STYLES = `
 [data-block="search"]${EXPECTS_ENHANCEMENT} .block-search-mount:empty { min-block-size: calc(64px * var(--pagefind-ui-scale, 0.8)); }
 `.trim();
 
+/**
+ * Fetches Pagefind's UI (its stylesheet and script) and mounts the field.
+ * Nothing above the fold needs it, so it waits until the page has loaded and
+ * the browser is idle, and no longer competes with the page's own images and
+ * fonts. A visitor who reaches for the field first gets it at once.
+ */
+const CORE_SEARCH_LOAD = `
+  let asked = false;
+  const load = () => {
+    if (asked) return;
+    asked = true;
+    const link = document.createElement('link');
+    link.rel = 'stylesheet'; link.href = '/pagefind/pagefind-ui.css';
+    document.head.appendChild(link);
+    const s = document.createElement('script');
+    s.src = '/pagefind/pagefind-ui.js';
+    s.onload = () => {
+      try {
+        new window.PagefindUI({
+          element: mount,
+          showSubResults: true,
+          showImages: false,
+          translations: el.dataset.placeholder ? { placeholder: el.dataset.placeholder } : undefined,
+        });
+      } catch (e) { fail(); }
+    };
+    s.onerror = fail;
+    document.body.appendChild(s);
+  };
+  const whenIdle = () => (window.requestIdleCallback ? window.requestIdleCallback(load, { timeout: 2000 }) : setTimeout(load, 200));
+  for (const type of ['pointerenter', 'pointerdown', 'focusin', 'keydown']) el.addEventListener(type, load, { once: true, passive: true });
+  if (document.readyState === 'complete') whenIdle(); else window.addEventListener('load', whenIdle, { once: true });`.replace(/^\n/, '');
+
 const CORE_SEARCH_SCRIPT = `
 window.TyperollBlocks = window.TyperollBlocks || { register(){}, init(){} };
 window.TyperollBlocks.register('core/search', (el) => {
@@ -1762,23 +1795,7 @@ window.TyperollBlocks.register('core/search', (el) => {
   if (!mount || el.dataset.trSearchInit) return;
   el.dataset.trSearchInit = '1';
   const fail = () => { mount.innerHTML = '<p class="block-search-note">Search is available on the published site.</p>'; };
-  const link = document.createElement('link');
-  link.rel = 'stylesheet'; link.href = '/pagefind/pagefind-ui.css';
-  document.head.appendChild(link);
-  const s = document.createElement('script');
-  s.src = '/pagefind/pagefind-ui.js';
-  s.onload = () => {
-    try {
-      new window.PagefindUI({
-        element: mount,
-        showSubResults: true,
-        showImages: false,
-        translations: el.dataset.placeholder ? { placeholder: el.dataset.placeholder } : undefined,
-      });
-    } catch (e) { fail(); }
-  };
-  s.onerror = fail;
-  document.body.appendChild(s);
+${CORE_SEARCH_LOAD}
 });
 `.trim();
 
@@ -1795,23 +1812,7 @@ window.TyperollBlocks.register('core/search', (el) => {
     input.placeholder = el.dataset.placeholder || ''; input.setAttribute('aria-label', el.dataset.placeholder || '');
     mount.replaceChildren(input);
   };
-  const link = document.createElement('link');
-  link.rel = 'stylesheet'; link.href = '/pagefind/pagefind-ui.css';
-  document.head.appendChild(link);
-  const s = document.createElement('script');
-  s.src = '/pagefind/pagefind-ui.js';
-  s.onload = () => {
-    try {
-      new window.PagefindUI({
-        element: mount,
-        showSubResults: true,
-        showImages: false,
-        translations: el.dataset.placeholder ? { placeholder: el.dataset.placeholder } : undefined,
-      });
-    } catch (e) { fail(); }
-  };
-  s.onerror = fail;
-  document.body.appendChild(s);
+${CORE_SEARCH_LOAD}
 });
 `.trim();
 
