@@ -20,6 +20,7 @@ import { logError, logSkipped } from '../runtime/error-log';
 import { portalFetch } from '../runtime/loopback';
 import { asInvocation } from '../runtime/request-owned';
 import { chatActionFor } from './actions';
+import { ASSISTANT_TOOLS, GENERATE_IMAGE, MAX_GENERATED_IMAGES, SHOW_MEDIA, generateImage, showMedia, type ImageUsage } from './assistant-tools';
 import type { ChatEngineHost, EngineTool, EngineToolResult } from './engine';
 import { reviewChanges, type ReviewAsk, type ReviewUsage } from './review';
 import { issueChatTurnToken } from './turn-token';
@@ -51,17 +52,20 @@ export interface TurnContext {
   /** The message as the model is given it, and its pictures. */
   content: string;
   attachments: ChatAttachmentRef[];
+  /** The Organization has a key that makes pictures. */
+  images?: boolean;
 }
 
 /** Every tool a conversation can be offered: the catalog for a site administrator who may design. */
 let catalog: EngineTool[] | undefined;
 export function chatCatalog(): EngineTool[] {
   catalog ??= chatTools({ client: null as never, siteId: '', permission: 'admin', design: true })
-    .map(tool => ({ name: tool.name, description: tool.description, parameters: tool.parameters }));
+    .map(tool => ({ name: tool.name, description: tool.description, parameters: tool.parameters }))
+    .concat(ASSISTANT_TOOLS);
   return catalog;
 }
 
-export function createChatHost(state: { meta(): ConversationMeta | null; turn(): TurnContext | null; reviewed?(usage: ReviewUsage): void }): ChatEngineHost {
+export function createChatHost(state: { meta(): ConversationMeta | null; turn(): TurnContext | null; reviewed?(usage: ReviewUsage): void; imaged?(usage: ImageUsage): void }): ChatEngineHost {
   const scope = () => {
     const meta = state.meta();
     if (!meta) throw new Error('This conversation has not been started.');
@@ -89,7 +93,7 @@ export function createChatHost(state: { meta(): ConversationMeta | null; turn():
     };
   };
 
-  let tools: { at: number; list: ChatTool[] } | undefined;
+  let tools: { at: number; list: ChatTool[]; client: TyperollClient; made: number } | undefined;
   const turnTools = (): ChatTool[] => {
     const meta = scope(), turn = state.turn();
     if (!turn) return [];
@@ -98,12 +102,26 @@ export function createChatHost(state: { meta(): ConversationMeta | null; turn():
       const token = issueChatTurnToken({ userId: meta.userId, orgId: meta.orgId, siteId: meta.siteId }, turn.startedAt);
       const client = new TyperollClient({ baseUrl: turn.portalOrigin, apiKey: token, fetchImpl: portalFetch(turn.portalOrigin) })
         .forOrganization(meta.orgId, meta.siteId, meta.versionId);
-      tools = { at: turn.startedAt, list: chatTools({ client, siteId: meta.siteId, permission: turn.permission, design: turn.design }) };
+      tools = { at: turn.startedAt, client, made: 0, list: chatTools({ client, siteId: meta.siteId, permission: turn.permission, design: turn.design }) };
     }
     return tools.list;
   };
 
+  /** The assistant's own tools the person of this message has: pictures are made only with a key for it. */
+  const ownTools = (): string[] => state.turn() ? [SHOW_MEDIA, ...(state.turn()!.images ? [GENERATE_IMAGE] : [])] : [];
+
+  const invokeOwn = async (name: string, args: Record<string, unknown>): Promise<EngineToolResult> => {
+    turnTools();
+    const { client } = tools!, meta = scope();
+    if (name === SHOW_MEDIA) return asInvocation(() => showMedia(client, meta.siteId, args));
+    if (tools!.made >= MAX_GENERATED_IMAGES) return { text: `This message has made ${MAX_GENERATED_IMAGES} pictures, which is the most one message makes. Show the user what there is and let them choose or ask for more.`, isError: true, wrote: false };
+    tools!.made += 1;
+    const result = await asInvocation(() => generateImage(client, meta.siteId, args, { key: () => key('openai'), used: usage => state.imaged?.(usage) }));
+    return result.isError ? result : { ...result, action: chatActionFor(meta.siteId, GENERATE_IMAGE, args, result.text) };
+  };
+
   const invoke = async (name: string, args: Record<string, unknown>): Promise<EngineToolResult> => {
+    if (ownTools().includes(name)) return invokeOwn(name, args);
     const tool = turnTools().find(candidate => candidate.name === name);
     if (!tool) return { text: 'Your role on this site does not include this tool.', isError: true, wrote: false };
     const result = await asInvocation(() => tool.invoke(args));
@@ -121,7 +139,7 @@ export function createChatHost(state: { meta(): ConversationMeta | null; turn():
     model: () => modelOf(state.turn()?.model ?? ASSISTANT_MODEL),
     thinkingLevel: 'medium',
     catalog: chatCatalog(),
-    allowed: () => turnTools().map(tool => tool.name),
+    allowed: () => [...turnTools().map(tool => tool.name), ...ownTools()],
     systemPrompt: () => state.turn()?.prompt,
     invoke,
 

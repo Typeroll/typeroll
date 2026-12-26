@@ -178,7 +178,7 @@ export async function sendMessage(caller: ChatCaller, id: string | undefined, in
     permission: caller.permission,
     design: caller.design,
     portalOrigin: caller.portalOrigin,
-    prompt: buildChatSystemPrompt(site.name, settings, guidance, { film: Boolean(film) }),
+    prompt: buildChatSystemPrompt(site.name, settings, guidance, { film: Boolean(film), images: usable('openai') }),
     guidance: siteGuidanceSection(guidance),
     htmlBlockAllowed: settings?.allow_html_block !== false,
     review: ai?.review_changes !== false,
@@ -187,6 +187,7 @@ export async function sendMessage(caller: ChatCaller, id: string | undefined, in
     content: modelContent(message.text, attachments, activePageLine(page ? { id: page.id, title: page.title, slug: page.slug } : null),
       film ? { installationId: film.installation.id, pageId: film.pageId } : null),
     attachments,
+    images: usable('openai'),
   };
   const meta: ConversationMeta = { orgId, siteId: site.id, versionId, conversationId: record.id, userId: caller.userId };
   const now = new Date().toISOString();

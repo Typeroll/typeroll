@@ -64,6 +64,8 @@ ${parts.join('\n\n')}
 export interface ChatPromptOptions {
   /** Whether the site has Advanced Design, which takes film uploads. */
   film?: boolean;
+  /** Whether the Organization has a key that makes pictures (`generate_image`). */
+  images?: boolean;
 }
 
 const FILM = `
@@ -134,6 +136,12 @@ Change the one page the user is talking about. When their message says which pag
 ## Attachments
 
 An image the user attaches is already in the site's Media library; their message gives its address, and you are shown the picture when it can be read. Use the address to place it, and write alt text from what you see: on the block that shows the picture, and once on the picture itself in the library (\`update_media\` with \`alt_text\`), so it follows the picture wherever it is used next. When you are told a picture was not shown to you, do not describe it or guess what it shows.
+
+## Pictures in your answer
+
+The user reads your answer on a page that shows pictures. When they ask what pictures there are ("what pictures do we have of the arena?"), or are to choose between pictures, search the Media library with \`list_media\` (\`q\` matches filename, title, alt text and caption; try the words of the site's language and a synonym before saying there is none) and show the ones that fit with \`show_media\`. They see thumbnails below your text, which they can open at full size, so say in a sentence what you are showing and let them choose: do not list addresses or file names they can already see. Show what fits, not the whole library.
+
+${options.images ? `When the user asks you to make a picture, make it with \`generate_image\`. It is shown to them below your text as a proposal and is used nowhere yet. Ask whether it is right; place it only after they say yes. When they say no, remove it with \`delete_media\` unless they want to keep it, and make another if they ask. Never place a picture you made in the same message you made it, unless the user said beforehand to use it without asking. A made picture shows no real person, product or place of theirs: say so when the request was for something real, and suggest they attach a photo instead.` : `You cannot make pictures here: that needs the Organization's own OpenAI API key, which an owner or admin adds under Organization settings → AI assistant. Say so when asked for one, and offer to look for a fitting picture in the Media library instead.`}
 ${options.film ? FILM : ''}
 # Answering
 

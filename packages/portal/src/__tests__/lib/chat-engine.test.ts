@@ -533,4 +533,19 @@ describe('pictures', () => {
     // The picture is not kept in the conversation.
     expect(JSON.stringify(engine.snapshot('c'))).not.toContain('AAAA');
   });
+  it('a tool shows are on the answer, each once, and not when the tool failed', async () => {
+    const item = (id: string, more: Record<string, unknown> = {}) => ({ id, url: `/media/${id}`, filename: `${id}.jpg`, ...more });
+    const shown: Record<string, EngineToolResult> = {
+      read_page: { text: '{}', isError: false, wrote: false, media: [item('a'), item('b')] },
+      update_block: { text: '{}', isError: false, wrote: false, media: [item('a', { proposed: true })] },
+      call_tool: { text: 'Could not read it.', isError: true, wrote: false, media: [item('z')] },
+    };
+    const { engine } = await start([calls(['read_page']), calls(['update_block'], ['call_tool']), fauxAssistantMessage('Here they are.')], {
+      invoke: async name => shown[name]!,
+    });
+    await run(engine, 'client-msg-1', 'What pictures do we have of the arena?');
+    const answer = engine.snapshot('c').messages.at(-1)!;
+    expect(answer.text).toBe('Here they are.');
+    expect(answer.media).toEqual([item('b'), item('a', { proposed: true })]);
+  });
 });

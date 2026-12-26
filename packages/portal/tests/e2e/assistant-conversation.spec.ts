@@ -52,6 +52,10 @@ test.beforeAll(async () => {
       requests.push({ key, stream: body.stream === true, model: body.model, system: JSON.stringify(body.system ?? ''), tools: (body.tools ?? []).map(tool => tool.name), last });
       // The reviewing model: one request without tools, and nothing to remark on.
       if (!body.tools?.length) { sse(response, streamed(body.model, { type: 'text', text: '' }, { type: 'text_delta', text: 'OK' }, 'end_turn')); return; }
+      // Asked what pictures there are, the assistant shows one of the Media library.
+      const shows = JSON.stringify(body.messages).includes(SHOW_ASK);
+      if (shows && last.includes('tool_result')) { sse(response, streamed(body.model, { type: 'text', text: '' }, { type: 'text_delta', text: 'This is the picture of the arena.' }, 'end_turn')); return; }
+      if (shows) { sse(response, streamed(body.model, { type: 'tool_use', id: `toolu_${requests.length}`, name: 'show_media', input: {} }, { type: 'input_json_delta', partial_json: JSON.stringify({ media_ids: [PICTURE] }) }, 'tool_use')); return; }
       if (last.includes('tool_result')) sse(response, streamed(body.model, { type: 'text', text: '' }, { type: 'text_delta', text: 'I created the page as a draft.' }, 'end_turn'));
       else sse(response, streamed(body.model, { type: 'tool_use', id: `toolu_${requests.length}`, name: 'create_page', input: {} }, { type: 'input_json_delta', partial_json: JSON.stringify({ title: `${TITLE} ${++made}`, body_html: '<p>Made in a conversation.</p>' }) }, 'tool_use'));
     });
@@ -65,6 +69,11 @@ test.afterAll(async () => {
   for (const { id } of await e2eStore.list(`${CORE_MAIN}/chat_conversations`)) await e2eStore.deleteTree(`${CORE_MAIN}/chat_conversations/${id}`);
   await new Promise<void>(resolve => anthropic.close(() => resolve()));
 });
+
+const SHOW_ASK = 'What pictures do we have of the arena?';
+const PICTURE = 'e2e-chat-arena';
+// A 2 × 1 PNG.
+const PIXELS = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAD0lEQVR4nGP4z8Dwn4EBAAj+Af9gGrpXAAAAAElFTkSuQmCC';
 
 async function settled(request: APIRequestContext, id: string) {
   let body: { conversation: { status: string; title: string }; snapshot: { status: string; messages: Array<Record<string, any>> } } | undefined;
@@ -179,4 +188,42 @@ test('the assistant page sends a message, shows the answer with its link, and fi
   await page.reload();
   await expect(page.locator('.chat__msg--assistant', { hasText: 'I created the page as a draft.' })).toBeVisible();
   await expect(page.getByLabel('Conversation')).toContainText(text);
+});
+
+test('asked what pictures there are, the assistant shows them as thumbnails that open at full size', async ({ page }) => {
+  const mediaDoc = `${orgDoc}/sites/${SITE}/media/${PICTURE}`;
+  await e2eStore.set(mediaDoc, { id: PICTURE, filename: 'arena-evening.png', mime_type: 'image/png', size_bytes: 80, width: 2, height: 1, alt_text: 'The arena in the evening', cdn_url: PIXELS, created_at: new Date().toISOString() });
+  try {
+    await authenticatePersona(page, 'owner');
+    expect((await page.request.put('/api/orgs/ai/key', { headers, data: { api_key: KEY } })).status()).toBe(200);
+    expect((await page.request.put('/api/orgs/ai/site-access', { headers, data: { mode: 'selected', site_ids: [SITE] } })).status()).toBe(200);
+
+    await page.goto(`/app/sites/${SITE}/ai`);
+    await expect(page.getByLabel('Conversation')).toBeEnabled();
+    await page.getByLabel('Message').fill(SHOW_ASK);
+    await page.getByRole('button', { name: 'Send' }).click();
+
+    const answer = page.locator('.chat__msg--assistant', { hasText: 'This is the picture of the arena.' });
+    await expect(answer).toBeVisible({ timeout: 30_000 });
+    const thumbnail = answer.getByRole('button', { name: 'Enlarge: The arena in the evening' });
+    await expect(thumbnail).toBeVisible();
+    // No smaller version is prepared for this file, so the thumbnail is the file itself.
+    await expect.poll(() => thumbnail.locator('img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(2);
+
+    await thumbnail.click();
+    const enlarged = page.getByRole('dialog', { name: 'The arena in the evening' });
+    await expect(enlarged).toBeVisible();
+    await expect(enlarged).toContainText('arena-evening.png · 2 × 1');
+    await expect(enlarged.locator('img')).toHaveAttribute('src', PIXELS);
+    await enlarged.getByRole('button', { name: 'Close' }).click();
+    await expect(enlarged).toHaveCount(0);
+
+    // The snapshot carries the picture, for any client; a picture the assistant only showed is no proposal.
+    const id = ((await (await page.request.get(`${api}/conversations`)).json()).conversations as Array<{ id: string }>)[0]!.id;
+    // The page continues the person's newest conversation, the first of the list.
+    const shown = (await settled(page.request, id)).snapshot.messages.at(-1)!.media;
+    expect(shown).toEqual([{ id: PICTURE, url: PIXELS, filename: 'arena-evening.png', alt_text: 'The arena in the evening', mime_type: 'image/png', width: 2, height: 1 }]);
+  } finally {
+    await e2eStore.deleteTree(mediaDoc);
+  }
 });

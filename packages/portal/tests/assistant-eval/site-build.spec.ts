@@ -1,8 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
-import { createServer, type Server } from 'node:http';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { authenticatePersona } from '../e2e/helpers/auth';
 import { PORTAL_ORIGIN as origin, e2eStore } from '../e2e/helpers/store';
+import { useDraftStorage } from './storage';
 
 // A small website built through the assistant's chat in the browser, once per
 // model family: a brief of several messages with attached pictures, a home
@@ -39,39 +39,8 @@ const STEPS: Step[] = [
 ];
 
 
-/** Object storage for the Organization's media, kept in memory. */
-const objects = new Map<string, { body: Buffer; type: string }>();
-let storage: Server;
 const out = (family: string) => `test-results/site-build/${family}`;
-
-test.beforeAll(async () => {
-  storage = createServer((request, response) => {
-    const chunks: Buffer[] = [];
-    request.on('data', chunk => chunks.push(chunk));
-    request.on('end', () => {
-      const key = decodeURIComponent(new URL(request.url!, 'http://storage').pathname);
-      const cors = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET,PUT,HEAD,DELETE', 'access-control-allow-headers': '*', 'access-control-expose-headers': 'etag' };
-      if (request.method === 'OPTIONS') { response.writeHead(204, cors).end(); return; }
-      if (request.method === 'PUT') {
-        const source = request.headers['x-amz-copy-source'];
-        const copied = typeof source === 'string' ? objects.get(decodeURIComponent(source.startsWith('/') ? source : `/${source}`)) : undefined;
-        objects.set(key, copied ?? { body: Buffer.concat(chunks), type: String(request.headers['content-type'] ?? 'application/octet-stream') });
-        response.writeHead(200, { ...cors, etag: '"eval"', 'content-type': 'application/xml' }).end(typeof source === 'string' ? '<CopyObjectResult><ETag>"eval"</ETag></CopyObjectResult>' : '');
-        return;
-      }
-      if (request.method === 'DELETE') { objects.delete(key); response.writeHead(204, cors).end(); return; }
-      const held = objects.get(key);
-      if (!held) { response.writeHead(404, { ...cors, 'content-type': 'application/xml' }).end('<Error><Code>NoSuchKey</Code></Error>'); return; }
-      response.writeHead(200, { ...cors, 'content-type': held.type, 'content-length': String(held.body.length), etag: '"eval"', 'last-modified': new Date().toUTCString() });
-      response.end(request.method === 'HEAD' ? undefined : held.body);
-    });
-  });
-  await new Promise<void>(resolve => storage.listen(4330, '127.0.0.1', resolve));
-});
-
-test.afterAll(async () => {
-  await new Promise(resolve => storage.close(resolve));
-});
+useDraftStorage(test);
 
 /** Two pictures that read as photographs with a subject, drawn by the browser. */
 async function pictures(page: Page, dir: string): Promise<Record<string, string>> {

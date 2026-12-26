@@ -159,6 +159,37 @@ uploaded and can be placed on a page by its address, and the assistant is told
 that it has not seen it. Pictures from earlier messages are remembered by
 their address only.
 
+### See what is in the Media library
+
+Ask what pictures there are, for example "What pictures do we have of the
+arena?". The assistant searches the Media library by filename, title, alt
+text and caption and shows the pictures that fit in its answer, as thumbnails.
+Select a thumbnail to see the picture at full size, with its filename, size
+and alt text. Then say which one to use and where. The search reads the words
+stored with a picture, not the picture itself, so pictures without alt text
+or a telling filename are harder to find.
+
+### Let the assistant make a picture
+
+When the Organization has added its own OpenAI API key (**Organization
+settings → AI assistant → OpenAI API key**), you can ask the assistant to make
+a picture: "Make a picture of the stands at an evening match for the top of
+the home page".
+
+1. The assistant makes the picture and shows it in its answer, marked
+   **Proposal**. Select it to see it at full size.
+2. The picture is stored in the Media library with alt text. It is not on any
+   page.
+3. Answer yes and the assistant places it where you asked. Answer no and it
+   removes the picture from the library, or makes another when you ask.
+
+A picture takes up to a minute, and one message makes at most four. It is
+made by the newest image model OpenAI offers the key, whatever model family
+the assistant itself runs on, and is billed by OpenAI to the Organization's
+key. A made picture never shows your real premises, people or products: attach
+a photo for those. Without an OpenAI key the assistant says what is missing and
+offers to look in the Media library instead.
+
 ### Film in the chat
 
 A film is taken by the Advanced Design app. On a Site that has the app, a Site
@@ -219,8 +250,10 @@ AI workflows use the same key and Site access:
   site" and `failure_code: "ai_not_enabled"`.
 - **Plan a new site with AI** (the New site page and `create_site_and_plan`)
   needs the key with **All sites, including sites created later**. Otherwise the
-  button is disabled and the API answers `403 ai_not_enabled` without creating
-  anything. You can create a blank Site, allow it and start site planning there.
+  New site page does not show it and the API answers `403 ai_not_enabled`
+  without creating anything. The page always links to the
+  [site starter](https://github.com/Typeroll/site-starter), the recommended
+  way to build a new Site with your own agent.
 - **SEO audit** still runs and returns its per-page issue list without AI
   prioritization.
 

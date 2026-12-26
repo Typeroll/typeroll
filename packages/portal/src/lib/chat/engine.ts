@@ -16,7 +16,7 @@ import {
   ConversationBusy, createRegistry, defineExtension, defineTool, GenerationTask, Harness, hook, section, ToolTask,
   type Conversation, type ConversationView, type Storage, type Wake,
 } from '@earendil-works/pi-durable';
-import type { ChatActionSummary, ChatAttachmentRef, ChatSnapshot, ChatSnapshotMessage, ChatToolCallSummary, ChatUsage } from './types';
+import type { ChatActionSummary, ChatAttachmentRef, ChatMediaItem, ChatSnapshot, ChatSnapshotMessage, ChatToolCallSummary, ChatUsage } from './types';
 
 export const MAX_MODEL_REQUESTS = 30;
 export const MAX_TOOL_CALLS = 80;
@@ -40,6 +40,8 @@ export interface EngineToolResult {
   /** Whether the call changed the site. */
   wrote: boolean;
   action?: ChatActionSummary;
+  /** Files to show with the answer. */
+  media?: ChatMediaItem[];
 }
 
 /** A change of the turn, as the reviewing model is shown it. */
@@ -80,7 +82,9 @@ export interface EngineMessage {
 export type SendOutcome = 'accepted' | 'busy';
 
 interface UserEntryData { id: string; text: string; attachments?: ChatAttachmentRef[]; created_at: string }
-interface ToolDetails { name?: string; action?: ChatActionSummary; wrote?: boolean }
+interface ToolDetails { name?: string; action?: ChatActionSummary; wrote?: boolean; media?: ChatMediaItem[] }
+/** Files one answer shows. */
+const MAX_ANSWER_MEDIA = 24;
 
 const REVIEW_KIND = 'chat.review';
 /** Requests a model gets to answer in once its tool calls are refused; a run that still goes on is ended. */
@@ -147,7 +151,7 @@ export class ChatEngine {
       execute: async (args: unknown) => {
         const result = await inTurn(() => host.invoke(tool.name, (args ?? {}) as Record<string, unknown>));
         if (result.wrote && !result.isError) engine?.wrote({ name: tool.name, arguments: (args ?? {}) as Record<string, unknown>, result: result.text.slice(0, 4000) });
-        const details: ToolDetails = { name: tool.name, wrote: result.wrote, ...(result.action ? { action: result.action } : {}) };
+        const details: ToolDetails = { name: tool.name, wrote: result.wrote, ...(result.action ? { action: result.action } : {}), ...(result.media?.length ? { media: result.media } : {}) };
         return { output: [{ type: 'text' as const, text: cut(result.text) }], isError: result.isError, details: details as never };
       },
     }));
@@ -391,6 +395,12 @@ export function project(view: ConversationView): ChatSnapshotMessage[] {
         // A run stopped while a tool ran ends with that call aborted, and no answer after it.
         const stopped = ((entry.data as { diagnostics?: Diagnostic[] } | undefined)?.diagnostics ?? []).some(item => item?.code === 'aborted');
         if (stopped && answer) (answer as ChatSnapshotMessage).error = 'Stopped.';
+        const media = result.details?.media;
+        if (media?.length && !result.isError && answer) {
+          const current: ChatSnapshotMessage = answer;
+          // Shown once each, the newest showing of a file last.
+          current.media = [...(current.media ?? []).filter(item => !media.some(shown => shown.id === item.id)), ...media].slice(-MAX_ANSWER_MEDIA);
+        }
         const action = result.details?.action;
         if (action && !result.isError && answer) {
           const current: ChatSnapshotMessage = answer;

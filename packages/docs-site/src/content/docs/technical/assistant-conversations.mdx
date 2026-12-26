@@ -114,11 +114,21 @@ stored and the assistant has started. While it works, another message answers
   had remarks; `review_remarks` lists them, one sentence each.
 - `actions` are the changes of the answer, each with the portal address where
   a person continues.
+- `media` are files of the Media library the assistant shows with the answer,
+  because the person asked what there is or the assistant made a picture:
+  `{ "id": "…", "url": "…", "filename": "arena-evening.jpg", "alt_text": "…", "mime_type": "image/jpeg", "width": 1536, "height": 1024 }`,
+  at most 24 per answer. `url` is the item's `cdn_url`, the file at full size;
+  read a smaller version as for any media item. `proposed: true` marks a
+  picture the assistant made in this answer: it is in the Media library and
+  used nowhere until the person says yes. A client shows these as pictures the
+  person can enlarge.
 - `usage` counts the requests of the whole conversation and what they cost at
   list price in US dollars: `assistant` for the conversation's own requests and
   `review` for its second checks, each with `requests`, the token counts,
   `cost_usd` and the `models` used. It is an estimate for the person; the
-  invoice comes from the model provider.
+  invoice comes from the model provider. `images`, present once a picture
+  was made, counts the pictures (`requests`), their tokens and the image
+  `models`, without a cost: the model catalog has no price for image models.
 - The snapshot holds the newest 200 messages.
 
 ## Follow changes

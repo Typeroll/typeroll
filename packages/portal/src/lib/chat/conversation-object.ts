@@ -13,7 +13,8 @@
 
 import { modelPrice, tokenCost } from '../ai/models';
 import type { ReviewUsage } from './review';
-import type { ChatUsage } from './types';
+import type { ImageUsage } from './assistant-tools';
+import type { ChatImageUsage, ChatUsage } from './types';
 import { DurableObject } from 'cloudflare:workers';
 import type { Wake } from '@earendil-works/pi-durable';
 import { openDurableObjectSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/cloudflare';
@@ -64,7 +65,7 @@ export class ChatConversation extends DurableObject implements ChatConversationR
 
   async #open(): Promise<void> {
     const storage = await openDurableObjectSqliteStorage(this.ctx.storage as never);
-    this.#engine = await ChatEngine.open(storage as never, createChatHost({ meta: () => this.#meta, turn: () => this.#turn, reviewed: usage => this.#reviewed(usage) }), {
+    this.#engine = await ChatEngine.open(storage as never, createChatHost({ meta: () => this.#meta, turn: () => this.#turn, reviewed: usage => this.#reviewed(usage), imaged: usage => this.#imaged(usage) }), {
       // A failed alarm write resets the object; it arms again when it next starts.
       onWake: wake => void this.#arm(wake).catch(() => this.ctx.abort('Alarm write failed')),
     });
@@ -94,7 +95,8 @@ export class ChatConversation extends DurableObject implements ChatConversationR
     if (!this.#mine(userId)) return null;
     const snapshot = this.#engine.snapshot(this.#meta!.conversationId);
     const review = await this.#storage.get<ChatUsage>('chat:review-usage');
-    return review && snapshot.usage ? { ...snapshot, usage: { ...snapshot.usage, review } } : snapshot;
+    const images = await this.#storage.get<ChatImageUsage>('chat:image-usage');
+    return (review || images) && snapshot.usage ? { ...snapshot, usage: { ...snapshot.usage, ...(review ? { review } : {}), ...(images ? { images } : {}) } } : snapshot;
   }
 
   async stop(userId: string): Promise<boolean> {
@@ -154,6 +156,18 @@ export class ChatConversation extends DurableObject implements ChatConversationR
       if (!total.models.includes(used.model)) total.models.push(used.model);
       await this.#storage.put('chat:review-usage', total);
     })().catch(() => { /* a count that could not be written is not worth failing a review for */ });
+  }
+
+  /** Pictures are made outside the transcript too. */
+  #imaged(used: ImageUsage): void {
+    void (async () => {
+      const total = await this.#storage.get<ChatImageUsage>('chat:image-usage') ?? { requests: 0, input_tokens: 0, output_tokens: 0, models: [] };
+      total.requests += 1;
+      total.input_tokens += used.input_tokens;
+      total.output_tokens += used.output_tokens;
+      if (!total.models.includes(used.model)) total.models.push(used.model);
+      await this.#storage.put('chat:image-usage', total);
+    })().catch(() => { /* as for the second check */ });
   }
 
   #mine(userId: string): boolean {

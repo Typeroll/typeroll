@@ -23,6 +23,21 @@ export interface ChatActionSummary {
   link_label?: string;
 }
 
+/** A file of the Media library the assistant shows in an answer. */
+export interface ChatMediaItem {
+  /** The media item's id. */
+  id: string;
+  /** Its address (`cdn_url`), the file at full size. */
+  url: string;
+  filename?: string;
+  alt_text?: string;
+  mime_type?: string;
+  width?: number;
+  height?: number;
+  /** A picture the assistant made in this answer: in the library, used nowhere until the person says yes. */
+  proposed?: boolean;
+}
+
 export interface ChatToolCallSummary {
   name: string;
   ok: boolean;
@@ -39,6 +54,8 @@ export interface ChatSnapshotMessage {
   attachments?: ChatAttachmentRef[];
   tool_calls?: ChatToolCallSummary[];
   actions?: ChatActionSummary[];
+  /** Files the assistant shows with the answer: what the person asked to see, or a picture it made. */
+  media?: ChatMediaItem[];
   /** Why an answer could not be given; `text` is then empty. */
   error?: string;
   /** Set on an assistant message written after the reviewing model's remarks. */
@@ -61,6 +78,15 @@ export interface ChatUsage {
   models: string[];
 }
 
+/** What making pictures has used of the Organization's OpenAI key. The provider's catalog has no price for it, so no cost is given. */
+export interface ChatImageUsage {
+  /** Pictures made. */
+  requests: number;
+  input_tokens: number;
+  output_tokens: number;
+  models: string[];
+}
+
 export type ChatConversationStatus = 'idle' | 'working';
 
 export interface ChatSnapshot {
@@ -70,7 +96,7 @@ export interface ChatSnapshot {
   revision: number;
   messages: ChatSnapshotMessage[];
   /** The assistant's own requests, and those of the second check when it has run. */
-  usage?: { assistant: ChatUsage; review?: ChatUsage };
+  usage?: { assistant: ChatUsage; review?: ChatUsage; images?: ChatImageUsage };
   /** The answer being written and the tools running, while `status` is `working`. */
   live?: { text: string; tool_calls: ChatToolCallSummary[] };
 }

@@ -4,7 +4,7 @@ import { chatActionEditLink } from '../lib/chat-action-links';
 import { finalizeUpload } from '../lib/media/client-upload';
 import { confirmInPage, dangerConfirmation } from '../lib/confirm-dialog';
 import { CHAT_MAX_ATTACHMENTS } from '../lib/chat/types';
-import type { ChatAttachmentRef, ChatConversationSummary, ChatSnapshot } from '../lib/chat/types';
+import type { ChatAttachmentRef, ChatConversationSummary, ChatMediaItem, ChatSnapshot } from '../lib/chat/types';
 import {
   CHAT_FILM_MAX_BYTES, CHAT_FILM_TYPES, coalesce, httpUrl, initialConversation, isChatFilmType, isFilmAttachment,
   newMessageId, newMessagesChangingPage, readableToolName, reconcileMessages, stepCount, uploadFilmParts,
@@ -32,8 +32,14 @@ function renderBubbleContent(text: string): React.ReactNode {
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let key = 0;
+  /** Plain text, with what a model marks as **bold** shown bold. */
+  const plain = (part: string) => {
+    part.split(/\*\*([^*\n]+)\*\*/g).forEach((piece, index) => {
+      if (piece) nodes.push(index % 2 ? <strong key={`b-${key++}`}>{piece}</strong> : piece);
+    });
+  };
   while ((match = pattern.exec(text)) !== null) {
-    if (match.index > lastIndex) nodes.push(text.slice(lastIndex, match.index));
+    if (match.index > lastIndex) plain(text.slice(lastIndex, match.index));
     const href = match[2] ?? match[3];
     const label = match[1] ?? match[3]!;
     nodes.push(
@@ -43,7 +49,7 @@ function renderBubbleContent(text: string): React.ReactNode {
     );
     lastIndex = match.index + match[0].length;
   }
-  if (lastIndex < text.length) nodes.push(text.slice(lastIndex));
+  if (lastIndex < text.length) plain(text.slice(lastIndex));
   return nodes;
 }
 
@@ -664,6 +670,67 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
   );
 }
 
+/** Pictures of an answer: thumbnails that open at full size. */
+function MediaGrid({ items, siteId }: { items: ChatMediaItem[]; siteId: string }) {
+  const [open, setOpen] = useState<ChatMediaItem | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (open && !dialog.current?.open) dialog.current?.showModal();
+  }, [open]);
+  const name = (item: ChatMediaItem) => item.alt_text || item.filename || 'Picture';
+  const isImage = (item: ChatMediaItem) => !item.mime_type || item.mime_type.startsWith('image/');
+  return (
+    <>
+      <ul className="chat__media">
+        {items.map((item) => (
+          <li key={item.id}>
+            {isImage(item) ? (
+              <button type="button" className="chat__media-item" onClick={() => setOpen(item)} aria-label={`Enlarge: ${name(item)}`}>
+                <img
+                  src={`/api/sites/${encodeURIComponent(siteId)}/media/${encodeURIComponent(item.id)}/content?variant=w320.webp`}
+                  alt={item.alt_text ?? ''}
+                  loading="lazy"
+                  onError={(event) => {
+                    // No prepared small version yet: the file itself.
+                    const img = event.currentTarget;
+                    if (img.dataset.full) return;
+                    img.dataset.full = '1';
+                    img.src = item.url;
+                  }}
+                />
+                {item.proposed && <span className="chat__media-badge">Proposal</span>}
+              </button>
+            ) : (
+              <a className="chat__media-file" href={item.url} target="_blank" rel="noopener">{item.filename || 'File'}</a>
+            )}
+            <span className="chat__media-name" title={item.filename}>{item.filename || item.alt_text || ''}</span>
+          </li>
+        ))}
+      </ul>
+      {open && (
+        <dialog
+          ref={dialog}
+          className="chat__lightbox"
+          aria-label={name(open)}
+          onClose={() => setOpen(null)}
+          onClick={(event) => { if (event.target === event.currentTarget) dialog.current?.close(); }}
+        >
+          <img src={open.url} alt={open.alt_text ?? ''} />
+          <div className="chat__lightbox-bar">
+            <span>
+              {open.filename}
+              {open.width && open.height ? ` · ${open.width} × ${open.height}` : ''}
+              {open.proposed ? ' · Proposal made by the assistant' : ''}
+            </span>
+            <button type="button" className="btn btn--secondary btn--sm" onClick={() => dialog.current?.close()}>Close</button>
+          </div>
+          {open.alt_text && <p className="chat__lightbox-alt">{open.alt_text}</p>}
+        </dialog>
+      )}
+    </>
+  );
+}
+
 function Message({ msg, siteId, onRetry, retryDisabled }: {
   msg: ThreadMessage;
   siteId: string;
@@ -701,6 +768,7 @@ function Message({ msg, siteId, onRetry, retryDisabled }: {
           {msg.text && (
             <div style={{ whiteSpace: 'pre-wrap' }}>{renderBubbleContent(msg.text)}</div>
           )}
+          {msg.media && msg.media.length > 0 && <MediaGrid items={msg.media} siteId={siteId} />}
           {msg.error && <div>{msg.error}</div>}
           {steps.length > 0 && (
             <details className="chat__steps">
@@ -838,6 +906,39 @@ const styles = `
   max-width: 140px; max-height: 140px;
   border-radius: var(--radius-sm); display: block;
 }
+.chat__media {
+  list-style: none; margin: 0.6rem 0 0; padding: 0;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 0.5rem;
+}
+.chat__media li { min-width: 0; }
+.chat__media-item {
+  position: relative; display: block; width: 100%; aspect-ratio: 1; padding: 0;
+  border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  background: var(--color-surface-alt, transparent); overflow: hidden; cursor: zoom-in;
+}
+.chat__media-item:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.chat__media-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.chat__media-badge {
+  position: absolute; left: 0.3rem; top: 0.3rem; padding: 0.1rem 0.4rem;
+  border-radius: 999px; background: rgba(0,0,0,0.72); color: #fff; font-size: 0.6875rem;
+}
+.chat__media-name {
+  display: block; margin-top: 0.2rem; font-size: 0.6875rem; color: var(--color-text-muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.chat__media-file { font-size: 0.8125rem; overflow-wrap: anywhere; }
+.chat__lightbox {
+  max-width: min(96vw, 1400px); max-height: 96vh; padding: 0.75rem;
+  border: 1px solid var(--color-border); border-radius: var(--radius-md, 8px);
+  background: var(--color-surface, #fff); color: var(--color-text);
+}
+.chat__lightbox::backdrop { background: rgba(0,0,0,0.7); }
+.chat__lightbox img { display: block; max-width: 100%; max-height: calc(96vh - 7rem); margin: 0 auto; object-fit: contain; }
+.chat__lightbox-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
+  margin-top: 0.6rem; font-size: 0.8125rem; overflow-wrap: anywhere;
+}
+.chat__lightbox-alt { margin: 0.35rem 0 0; font-size: 0.8125rem; color: var(--color-text-muted); }
 .chat__actions {
   margin-top: 0.75rem; padding-top: 0.75rem;
   border-top: 1px solid var(--color-border);
