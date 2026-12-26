@@ -53,6 +53,29 @@ function renderBubbleContent(text: string): React.ReactNode {
   return nodes;
 }
 
+/** The size above which the assistant is not shown a file itself (MAX_VIEWED_IMAGE_BYTES on the server). */
+const SHOWN_AS_IS_BYTES = 3_500_000;
+
+/** A small JPEG copy of a large picture, as base64, for the assistant to look at. Null when the browser cannot draw the file. */
+async function smallCopy(file: File): Promise<string | null> {
+  if (file.size <= SHOWN_AS_IS_BYTES || !/^image\/(png|jpeg|webp|avif)$/.test(file.type)) return null;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    for (const quality of [0.8, 0.6, 0.4]) {
+      const encoded = canvas.toDataURL('image/jpeg', quality).replace(/^data:image\/jpeg;base64,/, '');
+      // MAX_PREVIEW_CHARS on the server.
+      if (encoded.length <= 400_000) return encoded;
+    }
+  } catch { /* the picture is still uploaded; the assistant is told it has not seen it */ }
+  return null;
+}
+
 interface PendingAttachment {
   id: string;
   file: File;
@@ -276,6 +299,9 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
     };
   }, []);
 
+  /** Small copies of large pictures, by address, sent with the message that attaches them. */
+  const smallCopies = useRef(new Map<string, string>());
+
   const uploadsPending = pending.some((p) => p.status === 'uploading');
   const readyAttachments = pending.filter((p) => p.status === 'ready' && (p.kind === 'film' ? !!p.upload_id : !!p.cdn_url));
 
@@ -311,6 +337,8 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
       // removed again and the attachment shows the reason.
       await finalizeUpload(siteId, presignData);
 
+      const small = await smallCopy(file);
+      if (small) smallCopies.current.set(presignData.cdnUrl, small);
       patchPending(id, { status: 'ready', cdn_url: presignData.cdnUrl });
     } catch (e) {
       patchPending(id, { status: 'error', error: e instanceof Error ? e.message : 'Upload failed' });
@@ -408,7 +436,9 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
       await chatApi(`${base}/conversations/${encodeURIComponent(target)}/messages`, 'POST', {
         id: message.id,
         text: message.text,
-        attachments: message.attachments?.length ? message.attachments : undefined,
+        attachments: message.attachments?.length
+          ? message.attachments.map((item) => (smallCopies.current.has(item.cdn_url) ? { ...item, preview: smallCopies.current.get(item.cdn_url) } : item))
+          : undefined,
         active_page_id: activePageId,
       });
       markOptimistic(message.id, { state: 'sent' });
@@ -442,6 +472,21 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
     // from cdn_url.
     pending.forEach((p) => { if (p.preview) URL.revokeObjectURL(p.preview); });
     setPending([]);
+    void deliver(message);
+  }
+
+  /** The person chooses a picture the assistant showed: said to the assistant as a message with the picture. */
+  function choose(item: ChatMediaItem) {
+    if (busy || uploadsPending) return;
+    const message: OptimisticMessage = {
+      id: newMessageId(),
+      text: `I choose this picture${item.filename ? `: ${item.filename}` : ''}.`,
+      attachments: [{ cdn_url: item.url, ...(item.filename ? { filename: item.filename } : {}), ...(item.mime_type ? { mime_type: item.mime_type } : {}) }],
+      state: 'sending',
+      created_at: new Date().toISOString(),
+    };
+    setOptimistic((list) => [...list, message]);
+    setNotice('');
     void deliver(message);
   }
 
@@ -546,7 +591,7 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
           <Message key={msg.id} msg={msg} siteId={siteId} onRetry={(id) => {
             const failed = optimistic.find((message) => message.id === id);
             if (failed && !busy) void deliver(failed);
-          }} retryDisabled={busy} />
+          }} retryDisabled={busy} onChoose={busy || uploadsPending ? undefined : choose} />
         ))}
         <div className="chat__live" aria-live="polite">
           {busy && (
@@ -671,7 +716,7 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
 }
 
 /** Pictures of an answer: thumbnails that open at full size. */
-function MediaGrid({ items, siteId }: { items: ChatMediaItem[]; siteId: string }) {
+function MediaGrid({ items, siteId, onChoose }: { items: ChatMediaItem[]; siteId: string; onChoose?: (item: ChatMediaItem) => void }) {
   const [open, setOpen] = useState<ChatMediaItem | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -722,7 +767,18 @@ function MediaGrid({ items, siteId }: { items: ChatMediaItem[]; siteId: string }
               {open.width && open.height ? ` · ${open.width} × ${open.height}` : ''}
               {open.proposed ? ' · Proposal made by the assistant' : ''}
             </span>
-            <button type="button" className="btn btn--secondary btn--sm" onClick={() => dialog.current?.close()}>Close</button>
+            <span className="chat__lightbox-buttons">
+              <button type="button" className="btn btn--secondary btn--sm" onClick={() => dialog.current?.close()}>Close</button>
+              <button
+                type="button"
+                className="btn btn--primary btn--sm"
+                disabled={!onChoose}
+                title={onChoose ? undefined : 'Wait until the assistant has answered'}
+                onClick={() => { const chosen = open; dialog.current?.close(); onChoose?.(chosen); }}
+              >
+                Choose
+              </button>
+            </span>
           </div>
           {open.alt_text && <p className="chat__lightbox-alt">{open.alt_text}</p>}
         </dialog>
@@ -731,9 +787,11 @@ function MediaGrid({ items, siteId }: { items: ChatMediaItem[]; siteId: string }
   );
 }
 
-function Message({ msg, siteId, onRetry, retryDisabled }: {
+function Message({ msg, siteId, onRetry, retryDisabled, onChoose }: {
   msg: ThreadMessage;
   siteId: string;
+  /** Absent while the assistant works or a file uploads. */
+  onChoose?: (item: ChatMediaItem) => void;
   onRetry: (id: string) => void;
   retryDisabled: boolean;
 }) {
@@ -768,7 +826,7 @@ function Message({ msg, siteId, onRetry, retryDisabled }: {
           {msg.text && (
             <div style={{ whiteSpace: 'pre-wrap' }}>{renderBubbleContent(msg.text)}</div>
           )}
-          {msg.media && msg.media.length > 0 && <MediaGrid items={msg.media} siteId={siteId} />}
+          {msg.media && msg.media.length > 0 && <MediaGrid items={msg.media} siteId={siteId} onChoose={onChoose} />}
           {msg.error && <div>{msg.error}</div>}
           {steps.length > 0 && (
             <details className="chat__steps">
@@ -938,6 +996,7 @@ const styles = `
   display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
   margin-top: 0.6rem; font-size: 0.8125rem; overflow-wrap: anywhere;
 }
+.chat__lightbox-buttons { display: inline-flex; gap: 0.5rem; flex-shrink: 0; }
 .chat__lightbox-alt { margin: 0.35rem 0 0; font-size: 0.8125rem; color: var(--color-text-muted); }
 .chat__actions {
   margin-top: 0.75rem; padding-top: 0.75rem;

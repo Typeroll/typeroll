@@ -122,6 +122,8 @@ export interface ChatSendInput {
   text: string;
   attachments?: ChatAttachmentRef[];
   active_page_id?: string;
+  /** Small copies of attached pictures made by the sender, by address: base64 of a JPEG. Shown to the model for a picture too large to show; never stored with the conversation. */
+  previews?: Record<string, string>;
 }
 
 export const CHAT_MAX_TEXT = 20_000;

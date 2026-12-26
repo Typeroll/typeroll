@@ -15,6 +15,7 @@ import { assistantFamily, familyModel, reviewFamily } from '../ai/models';
 import { paths, type SharePermission, type Site } from '@typeroll/shared';
 import { getStore, generateDocId } from '../datastore';
 import { AI_NOT_ENABLED_CODE, AI_NOT_ENABLED_MESSAGE, readAiSettings, settingsAllowSite, settingsHaveProvider } from '../ai/organization-ai';
+import { MAX_PREVIEW_CHARS } from '../ai/chat-attachments';
 import { rateLimit } from '../rate-limit';
 import { logError } from '../runtime/error-log';
 import { vstore } from '../version-store';
@@ -112,6 +113,9 @@ export async function readConversation(caller: ChatCaller, id: string | undefine
   return answer(200, { conversation: summary({ ...record, status: snapshot.status }), snapshot });
 }
 
+/** All small copies of one message: they are kept with the running message in the conversation object. */
+const MAX_PREVIEWS_CHARS = 1_400_000;
+
 function parseAttachments(input: unknown): ChatAttachmentRef[] | null {
   if (input === undefined) return [];
   if (!Array.isArray(input) || input.length > CHAT_MAX_ATTACHMENTS) return null;
@@ -137,7 +141,17 @@ export function parseSend(input: unknown): ChatSendInput | null {
   const text = typeof body.text === 'string' ? body.text.trim() : '';
   const attachments = parseAttachments(body.attachments);
   if (!ID.test(id) || text.length > CHAT_MAX_TEXT || !attachments || (!text && !attachments.length)) return null;
-  return { id, text, attachments, ...(typeof body.active_page_id === 'string' && body.active_page_id.trim() ? { active_page_id: body.active_page_id.trim() } : {}) };
+  // A small copy the sender made of a picture, sent beside its attachment as `preview` (a JPEG as base64 or a data address).
+  const previews: Record<string, string> = {};
+  let held = 0;
+  for (const item of Array.isArray(body.attachments) ? body.attachments as Array<Record<string, unknown>> : []) {
+    const address = typeof item?.cdn_url === 'string' ? item.cdn_url.trim() : '';
+    const encoded = typeof item?.preview === 'string' ? item.preview.replace(/^data:image\/jpeg;base64,/, '') : '';
+    if (!address || !encoded || encoded.length > MAX_PREVIEW_CHARS || held + encoded.length > MAX_PREVIEWS_CHARS || !/^[A-Za-z0-9+/]+=*$/.test(encoded)) continue;
+    previews[address] = encoded;
+    held += encoded.length;
+  }
+  return { id, text, attachments, ...(typeof body.active_page_id === 'string' && body.active_page_id.trim() ? { active_page_id: body.active_page_id.trim() } : {}), ...(held ? { previews } : {}) };
 }
 
 /** The message as the model reads it: the page the person is on, their text, and what they attached. */
@@ -187,6 +201,7 @@ export async function sendMessage(caller: ChatCaller, id: string | undefined, in
     content: modelContent(message.text, attachments, activePageLine(page ? { id: page.id, title: page.title, slug: page.slug } : null),
       film ? { installationId: film.installation.id, pageId: film.pageId } : null),
     attachments,
+    ...(message.previews ? { previews: message.previews } : {}),
     images: usable('openai'),
   };
   const meta: ConversationMeta = { orgId, siteId: site.id, versionId, conversationId: record.id, userId: caller.userId };

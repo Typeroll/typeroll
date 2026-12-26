@@ -69,6 +69,18 @@ this person can attach film here.
 - `attachments` holds up to eight files. A picture is first uploaded to the
   Site's Media library and named by its `cdn_url`. A film is named by its
   `upload_id`; see [Film](#film).
+- A picture attachment may carry `preview`: a small JPEG copy of the picture
+  made by the client, as base64 or a `data:image/jpeg;base64,…` address, at
+  most 400,000 characters each and 1,400,000 for one message. The assistant is
+  shown a picture of more than 3.5 MB as the Media library's prepared smaller
+  version; for a file uploaded a moment ago there is none yet, and the
+  `preview` is shown instead. It is used for the answer to this message only
+  and is never part of the snapshot. A client that sends none still works: the
+  assistant is then told that it has not seen the picture.
+- To tell the assistant that the person chose a picture it showed, send an
+  ordinary message with that picture as the attachment (`cdn_url` is the
+  `url` of the shown item), as the portal's **Choose** button does with the
+  text "I choose this picture: …".
 - `active_page_id` names the page the person is looking at, so "this page"
   means something.
 

@@ -244,6 +244,9 @@ describe('what counts as a message', () => {
     expect(parseSend({ id: 'a'.repeat(64), text: '  Hello  ', active_page_id: ' home ' })).toEqual({ id: 'a'.repeat(64), text: 'Hello', attachments: [], active_page_id: 'home' });
     expect(parseSend({ ...valid, text: '', attachments: [{ cdn_url: ' https://cdn.test/a.png ' }] })).toEqual({ id: valid.id, text: '', attachments: [{ cdn_url: 'https://cdn.test/a.png' }] });
     expect(parseSend({ ...valid, text: 'x'.repeat(CHAT_MAX_TEXT) })!.text).toHaveLength(CHAT_MAX_TEXT);
+    // A small copy of a large picture travels beside the attachment and is not part of it.
+    expect(parseSend({ ...valid, attachments: [{ cdn_url: 'https://cdn.test/a.png', preview: 'data:image/jpeg;base64,AAAA' }, { cdn_url: 'https://cdn.test/b.png', preview: '<script>' }] }))
+      .toEqual({ id: valid.id, text: 'Hello', attachments: [{ cdn_url: 'https://cdn.test/a.png' }, { cdn_url: 'https://cdn.test/b.png' }], previews: { 'https://cdn.test/a.png': 'AAAA' } });
     expect(parseSend({ ...valid, active_page_id: '  ' })).not.toHaveProperty('active_page_id');
     expect(parseSend({ ...valid, active_page_id: 7 })).not.toHaveProperty('active_page_id');
   });

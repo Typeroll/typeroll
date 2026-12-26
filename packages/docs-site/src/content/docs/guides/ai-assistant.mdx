@@ -154,10 +154,13 @@ WebP, AVIF or SVG, at most 25 MB each). They are uploaded to the Site's Media
 library. From Core 0.3.175 the assistant also sees a picture, so it can
 describe it, write its alt text and choose between several, when the picture
 is a PNG, JPEG, GIF or WebP of at most 3.5 MB, and all pictures of the message
-together are at most 10 MB. A larger picture, an AVIF or an SVG is still
-uploaded and can be placed on a page by its address, and the assistant is told
-that it has not seen it. Pictures from earlier messages are remembered by
-their address only.
+together are at most 10 MB. A larger PNG, JPEG, WebP or AVIF is shown to the
+assistant reduced in size, so it can describe a full-size photo from a phone or
+camera as well; the file in the Media library stays the full one. An SVG, or a
+picture the browser cannot reduce, is still uploaded and can be placed on a
+page by its address, and the assistant is told that it has not seen it.
+Pictures from earlier messages are remembered by their address only; the
+assistant can look at a picture of the Media library again when it needs to.
 
 ### See what is in the Media library
 
@@ -165,9 +168,15 @@ Ask what pictures there are, for example "What pictures do we have of the
 arena?". The assistant searches the Media library by filename, title, alt
 text and caption and shows the pictures that fit in its answer, as thumbnails.
 Select a thumbnail to see the picture at full size, with its filename, size
-and alt text. Then say which one to use and where. The search reads the words
-stored with a picture, not the picture itself, so pictures without alt text
-or a telling filename are harder to find.
+and alt text. Select **Choose** there to tell the assistant that this is the
+one: it is sent as your message, with the picture, and the assistant uses it
+for what you were talking about or asks where it goes. You can also write
+which one to use and where.
+
+The search reads the words stored with a picture, so pictures without alt
+text or a telling filename are harder to find. When those words do not say
+what a picture shows, the assistant can look at up to twelve pictures of the
+library per message itself, for example to write the alt text they lack.
 
 ### Let the assistant make a picture
 
@@ -180,8 +189,9 @@ the home page".
    **Proposal**. Select it to see it at full size.
 2. The picture is stored in the Media library with alt text. It is not on any
    page.
-3. Answer yes and the assistant places it where you asked. Answer no and it
-   removes the picture from the library, or makes another when you ask.
+3. Answer yes, or open the picture and select **Choose**, and the assistant
+   places it where you asked. Answer no and it removes the picture from the
+   library, or makes another when you ask.
 
 A picture takes up to a minute, and one message makes at most four. It is
 made by the newest image model OpenAI offers the key, whatever model family

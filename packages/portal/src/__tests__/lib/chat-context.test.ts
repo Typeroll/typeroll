@@ -8,8 +8,11 @@ const getDoc = vi.fn();
 const listDocs = vi.fn();
 vi.mock('../../lib/datastore', () => ({ getStore: () => ({ getDoc: (...args: unknown[]) => getDoc(...args), listDocs: (...args: unknown[]) => listDocs(...args) }) }));
 
+const prepared = vi.fn();
+vi.mock('../../lib/media/prepared-image-source', () => ({ preparedImageSource: (...args: unknown[]) => prepared(...args) }));
+
 import { chatHistory } from '../../lib/ai/chat-history';
-import { MAX_VIEWED_IMAGE_BYTES, viewedAttachments } from '../../lib/ai/chat-attachments';
+import { MAX_PREVIEW_CHARS, MAX_VIEWED_IMAGE_BYTES, viewedAttachments, viewedMedia } from '../../lib/ai/chat-attachments';
 import { buildChatSystemPrompt, siteGuidanceSection } from '../../lib/chat/prompt';
 
 let clock = 0;
@@ -77,7 +80,7 @@ describe('attached pictures shown to the model', () => {
   const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]);
   const media = (extra: Partial<Media> = {}) => ({ id: 'med1', cdn_url: 'https://cdn.test/site/a.png', filename: 'a.png', mime_type: 'image/png', size_bytes: PNG.byteLength, ...extra });
 
-  beforeEach(() => { getDoc.mockReset(); listDocs.mockReset().mockResolvedValue([media()]); });
+  beforeEach(() => { getDoc.mockReset(); listDocs.mockReset().mockResolvedValue([media()]); prepared.mockReset().mockReturnValue(null); });
 
   it('sends a library picture as an image, labelled with its address', async () => {
     const read = vi.fn().mockResolvedValue(PNG);
@@ -110,5 +113,58 @@ describe('attached pictures shown to the model', () => {
     listDocs.mockResolvedValue([media()]);
     expect((await viewedAttachments('org', 'site', [{ cdn_url: 'https://cdn.test/site/a.png' }], vi.fn().mockResolvedValue(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>')))).unseen).toHaveLength(1);
     expect((await viewedAttachments('org', 'site', [{ cdn_url: 'https://cdn.test/site/a.png' }], vi.fn().mockRejectedValue(new Error('storage down')))).unseen).toHaveLength(1);
+  });
+
+  const ADDRESS = 'https://cdn.test/site/a.png';
+  const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0]);
+  const WEBP = new Uint8Array([0x52, 0x49, 0x46, 0x46, 4, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20]);
+  const small = Buffer.from(JPEG).toString('base64');
+
+  it('shows a picture that is too large as its prepared smaller version', async () => {
+    listDocs.mockResolvedValue([media({ size_bytes: 13_000_000 })]);
+    prepared.mockReturnValue('/api/sites/site/media/med1/content?variant=w1280.webp');
+    const read = vi.fn(), readVariant = vi.fn().mockResolvedValue(WEBP);
+    const viewed = await viewedAttachments('org', 'site', [{ cdn_url: ADDRESS }], read, { [ADDRESS]: small }, readVariant);
+    expect(viewed.unseen).toEqual([]);
+    expect(viewed.blocks).toEqual([
+      { type: 'text', text: `Attached image ${ADDRESS}, shown to you reduced in size (the file in the library is the full one):` },
+      { type: 'image', source: { type: 'base64', media_type: 'image/webp', data: Buffer.from(WEBP).toString('base64') } },
+    ]);
+    // The full file is never read, and the library's own version goes before the sender's copy.
+    expect(read).not.toHaveBeenCalled();
+    expect(readVariant).toHaveBeenCalledWith('org', 'site', expect.objectContaining({ id: 'med1' }), 'w1280.webp');
+  });
+
+  it('shows the sender\'s small copy of a large picture that has no prepared version yet', async () => {
+    listDocs.mockResolvedValue([media({ size_bytes: 13_000_000 })]);
+    const readVariant = vi.fn();
+    const viewed = await viewedAttachments('org', 'site', [{ cdn_url: ADDRESS }], vi.fn(), { [ADDRESS]: small }, readVariant);
+    expect(viewed.unseen).toEqual([]);
+    expect(viewed.blocks[1]).toEqual({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: small } });
+    expect(readVariant).not.toHaveBeenCalled();
+  });
+
+  it('takes a small copy only when it is a JPEG of bounded size, and only for a file of this site\'s library', async () => {
+    listDocs.mockResolvedValue([media({ size_bytes: 13_000_000 })]);
+    for (const copy of [Buffer.from(WEBP).toString('base64'), 'not base64 at all!', 'A'.repeat(MAX_PREVIEW_CHARS + 4)]) {
+      expect((await viewedAttachments('org', 'site', [{ cdn_url: ADDRESS }], vi.fn(), { [ADDRESS]: copy }, vi.fn())).unseen).toEqual([ADDRESS]);
+    }
+    listDocs.mockResolvedValue([]);
+    expect(await viewedAttachments('org', 'site', [{ cdn_url: ADDRESS }], vi.fn(), { [ADDRESS]: small }, vi.fn())).toEqual({ blocks: [], unseen: [ADDRESS] });
+  });
+
+  it('a prepared version that cannot be read leaves the sender\'s copy', async () => {
+    listDocs.mockResolvedValue([media({ size_bytes: 13_000_000 })]);
+    prepared.mockReturnValue('/api/sites/site/media/med1/content?variant=w1280.webp');
+    const viewed = await viewedAttachments('org', 'site', [{ cdn_url: ADDRESS }], vi.fn(), { [ADDRESS]: small }, vi.fn().mockRejectedValue(new Error('storage down')));
+    expect(viewed.blocks[1]).toEqual({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: small } });
+  });
+
+  it('library pictures the assistant asks to look at are read by id on this site only', async () => {
+    getDoc.mockImplementation(async (path: string) => path === 'organizations/org/sites/site/media/med1' ? { ...media({ alt_text: 'A loaf' }), id: undefined } : null);
+    const seen = await viewedMedia('org', 'site', ['med1', 'gone', '../other'], 10_000_000, vi.fn().mockResolvedValue(PNG));
+    expect(seen.map(item => [item.id, item.picture?.mediaType ?? null, item.missing === true])).toEqual([['med1', 'image/png', false], ['gone', null, true], ['../other', null, true]]);
+    expect(seen[0]).toMatchObject({ filename: 'a.png', alt_text: 'A loaf' });
+    expect(getDoc).toHaveBeenCalledTimes(2);
   });
 });

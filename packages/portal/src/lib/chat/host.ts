@@ -12,7 +12,7 @@ import { TyperollClient } from '@typeroll/mcp-server/client';
 import { chatTools, chatToolWrites, type ChatTool } from '@typeroll/mcp-server/chat-tools';
 import { paths, type SharePermission } from '@typeroll/shared';
 import { ASSISTANT_MODEL, REVIEW_MODEL, modelProvider } from '../ai/models';
-import { viewedAttachments } from '../ai/chat-attachments';
+import { MAX_VIEWED_TOTAL_BYTES, viewedAttachments, viewedMedia } from '../ai/chat-attachments';
 import { resolveProviderKey } from '../ai/organization-ai';
 import { organizationModels } from '../ai/provider-models';
 import { getStore } from '../datastore';
@@ -20,7 +20,7 @@ import { logError, logSkipped } from '../runtime/error-log';
 import { portalFetch } from '../runtime/loopback';
 import { asInvocation } from '../runtime/request-owned';
 import { chatActionFor } from './actions';
-import { ASSISTANT_TOOLS, GENERATE_IMAGE, MAX_GENERATED_IMAGES, SHOW_MEDIA, generateImage, showMedia, type ImageUsage } from './assistant-tools';
+import { ASSISTANT_TOOLS, GENERATE_IMAGE, MAX_GENERATED_IMAGES, MAX_VIEWED_PER_CALL, MAX_VIEWED_PER_MESSAGE, SHOW_MEDIA, VIEW_MEDIA, generateImage, showMedia, type ImageUsage } from './assistant-tools';
 import type { ChatEngineHost, EngineTool, EngineToolResult } from './engine';
 import { reviewChanges, type ReviewAsk, type ReviewUsage } from './review';
 import { issueChatTurnToken } from './turn-token';
@@ -54,6 +54,8 @@ export interface TurnContext {
   attachments: ChatAttachmentRef[];
   /** The Organization has a key that makes pictures. */
   images?: boolean;
+  /** Small copies of attached pictures made by the sender, by address. */
+  previews?: Record<string, string>;
 }
 
 /** Every tool a conversation can be offered: the catalog for a site administrator who may design. */
@@ -93,7 +95,9 @@ export function createChatHost(state: { meta(): ConversationMeta | null; turn():
     };
   };
 
-  let tools: { at: number; list: ChatTool[]; client: TyperollClient; made: number } | undefined;
+  type PictureBlock = { type: 'image'; data: string; mimeType: string };
+  /** What this message has made and looked at. The pictures looked at are kept here, not in the transcript. */
+  let tools: { at: number; list: ChatTool[]; client: TyperollClient; made: number; looked: Map<string, PictureBlock>; lookedBytes: number } | undefined;
   const turnTools = (): ChatTool[] => {
     const meta = scope(), turn = state.turn();
     if (!turn) return [];
@@ -102,18 +106,33 @@ export function createChatHost(state: { meta(): ConversationMeta | null; turn():
       const token = issueChatTurnToken({ userId: meta.userId, orgId: meta.orgId, siteId: meta.siteId }, turn.startedAt);
       const client = new TyperollClient({ baseUrl: turn.portalOrigin, apiKey: token, fetchImpl: portalFetch(turn.portalOrigin) })
         .forOrganization(meta.orgId, meta.siteId, meta.versionId);
-      tools = { at: turn.startedAt, client, made: 0, list: chatTools({ client, siteId: meta.siteId, permission: turn.permission, design: turn.design }) };
+      tools = { at: turn.startedAt, client, made: 0, looked: new Map(), lookedBytes: 0, list: chatTools({ client, siteId: meta.siteId, permission: turn.permission, design: turn.design }) };
     }
     return tools.list;
   };
 
   /** The assistant's own tools the person of this message has: pictures are made only with a key for it. */
-  const ownTools = (): string[] => state.turn() ? [SHOW_MEDIA, ...(state.turn()!.images ? [GENERATE_IMAGE] : [])] : [];
+  const ownTools = (): string[] => state.turn() ? [SHOW_MEDIA, VIEW_MEDIA, ...(state.turn()!.images ? [GENERATE_IMAGE] : [])] : [];
 
   const invokeOwn = async (name: string, args: Record<string, unknown>): Promise<EngineToolResult> => {
     turnTools();
     const { client } = tools!, meta = scope();
     if (name === SHOW_MEDIA) return asInvocation(() => showMedia(client, meta.siteId, args));
+    if (name === VIEW_MEDIA) {
+      const held = tools!;
+      const ids = [...new Set(Array.isArray(args.media_ids) ? args.media_ids.filter((id): id is string => typeof id === 'string' && Boolean(id)) : [])].slice(0, MAX_VIEWED_PER_CALL);
+      if (!ids.length) return { text: 'media_ids must name at least one media item.', isError: true, wrote: false };
+      const fresh = ids.filter(id => !held.looked.has(id));
+      if (held.looked.size + fresh.length > MAX_VIEWED_PER_MESSAGE) return { text: `This message has looked at ${held.looked.size} pictures; one message looks at ${MAX_VIEWED_PER_MESSAGE} at most. Work with what you have seen, or ask the user which pictures matter.`, isError: true, wrote: false };
+      const seen = await asInvocation(() => viewedMedia(meta.orgId, meta.siteId, fresh, MAX_VIEWED_TOTAL_BYTES - held.lookedBytes));
+      for (const item of seen) if (item.picture) { held.looked.set(item.id, { type: 'image', data: item.picture.data, mimeType: item.picture.mediaType }); held.lookedBytes += item.picture.bytes; }
+      const pictures = ids.map(id => {
+        const item = seen.find(candidate => candidate.id === id);
+        return { media_id: id, ...(item?.filename ? { filename: item.filename } : {}), ...(item?.alt_text ? { alt_text: item.alt_text } : {}),
+          shown: held.looked.has(id), ...(held.looked.has(id) ? {} : { reason: item?.missing ? 'No such media item on this site.' : 'Not a picture you can be shown: another format, too large with no smaller version prepared yet, or unreadable. Do not describe it.' }) };
+      });
+      return { text: JSON.stringify({ pictures, note: 'The pictures marked shown follow, in this order, for as long as this message is being answered. Write down what you need of them now.' }), isError: !pictures.some(item => item.shown), wrote: false };
+    }
     if (tools!.made >= MAX_GENERATED_IMAGES) return { text: `This message has made ${MAX_GENERATED_IMAGES} pictures, which is the most one message makes. Show the user what there is and let them choose or ask for more.`, isError: true, wrote: false };
     tools!.made += 1;
     const result = await asInvocation(() => generateImage(client, meta.siteId, args, { key: () => key('openai'), used: usage => state.imaged?.(usage) }));
@@ -148,14 +167,26 @@ export function createChatHost(state: { meta(): ConversationMeta | null; turn():
     // is the newest.
     async hydrate(messages) {
       const turn = state.turn();
-      const images = turn?.attachments.filter(attachment => !attachment.upload_id) ?? [];
-      if (!turn || !images.length) return messages;
+      if (!turn) return messages;
+      // What `view_media` looked at follows its result, while the message that asked is being answered.
+      const looked = tools?.at === turn.startedAt ? tools.looked : undefined;
+      if (looked?.size) {
+        messages = messages.map(message => {
+          if (message.role !== 'toolResult' || message.toolName !== VIEW_MEDIA || !Array.isArray(message.content)) return message;
+          let ids: string[] = [];
+          try { ids = (JSON.parse(String((message.content[0] as { text?: unknown })?.text ?? '')).pictures as Array<{ media_id: string; shown?: boolean }>).filter(item => item.shown).map(item => item.media_id); } catch { /* a result that was cut names no pictures */ }
+          const blocks = ids.flatMap(id => looked.has(id) ? [looked.get(id)!] : []);
+          return blocks.length ? { ...message, content: [...message.content, ...blocks] } : message;
+        });
+      }
+      const images = turn.attachments.filter(attachment => !attachment.upload_id);
+      if (!images.length) return messages;
       const at = messages.findLastIndex(message => message.role === 'user' && Array.isArray(message.content) && message.content.length === 1
         && (message.content[0] as { text?: unknown }).text === turn.content);
       if (at < 0) return messages;
       if (pictures?.at !== turn.startedAt) {
         const meta = scope();
-        const viewed = await asInvocation(() => viewedAttachments(meta.orgId, meta.siteId, images));
+        const viewed = await asInvocation(() => viewedAttachments(meta.orgId, meta.siteId, images, undefined, turn.previews));
         pictures = { at: turn.startedAt, blocks: [
           ...viewed.blocks.map(block => block.type === 'text'
             ? { type: 'text' as const, text: block.text }

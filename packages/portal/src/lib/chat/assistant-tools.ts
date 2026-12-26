@@ -14,6 +14,10 @@ import type { ChatMediaItem } from './types';
 
 export const SHOW_MEDIA = 'show_media';
 export const GENERATE_IMAGE = 'generate_image';
+export const VIEW_MEDIA = 'view_media';
+/** Pictures one call looks at, and one message. */
+export const MAX_VIEWED_PER_CALL = 4;
+export const MAX_VIEWED_PER_MESSAGE = 12;
 /** Pictures one answer shows. */
 export const MAX_SHOWN_MEDIA = 24;
 /** Pictures one message may have made. */
@@ -23,6 +27,14 @@ const SHAPES = { landscape: '1536x1024', portrait: '1024x1536', square: '1024x10
 const QUALITIES = { draft: 'low', standard: 'medium', high: 'high' } as const;
 
 export const ASSISTANT_TOOLS: readonly EngineTool[] = [
+  {
+    name: VIEW_MEDIA,
+    description: `Look at pictures of the Media library yourself: you are shown each picture, reduced in size when the file is large. Use it when the words stored with a picture (filename, alt text) do not tell you what it shows and you need to know: to write alt text, to say whether a picture fits, or to choose between pictures. Do not look at pictures whose alt text already answers the question. At most ${MAX_VIEWED_PER_CALL} per call and ${MAX_VIEWED_PER_MESSAGE} per message. The user sees nothing of this: use show_media to show them pictures.`,
+    parameters: {
+      type: 'object', additionalProperties: false, required: ['media_ids'],
+      properties: { media_ids: { type: 'array', minItems: 1, maxItems: MAX_VIEWED_PER_CALL, items: { type: 'string' }, description: 'Ids of media items, as list_media returns them.' } },
+    },
+  },
   {
     name: SHOW_MEDIA,
     description: 'Show files of the Media library to the user in your answer, as thumbnails they can open at full size. Use it whenever the user asks what pictures there are or is to choose between pictures: find them with list_media (q searches filename, title, alt text and caption), then show the ones that fit. The user sees the pictures themselves, so do not list their addresses in your text. Returns what was shown.',

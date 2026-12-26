@@ -52,6 +52,8 @@ test.beforeAll(async () => {
       requests.push({ key, stream: body.stream === true, model: body.model, system: JSON.stringify(body.system ?? ''), tools: (body.tools ?? []).map(tool => tool.name), last });
       // The reviewing model: one request without tools, and nothing to remark on.
       if (!body.tools?.length) { sse(response, streamed(body.model, { type: 'text', text: '' }, { type: 'text_delta', text: 'OK' }, 'end_turn')); return; }
+      // The person chose a picture with the Choose button.
+      if (last.includes('I choose this picture')) { sse(response, streamed(body.model, { type: 'text', text: '' }, { type: 'text_delta', text: 'Then I use that one.' }, 'end_turn')); return; }
       // Asked what pictures there are, the assistant shows one of the Media library.
       const shows = JSON.stringify(body.messages).includes(SHOW_ASK);
       if (shows && last.includes('tool_result')) { sse(response, streamed(body.model, { type: 'text', text: '' }, { type: 'text_delta', text: 'This is the picture of the arena.' }, 'end_turn')); return; }
@@ -218,10 +220,20 @@ test('asked what pictures there are, the assistant shows them as thumbnails that
     await enlarged.getByRole('button', { name: 'Close' }).click();
     await expect(enlarged).toHaveCount(0);
 
+    // Choose tells the assistant, as a message of the person with the picture.
+    await thumbnail.click();
+    await enlarged.getByRole('button', { name: 'Choose' }).click();
+    await expect(enlarged).toHaveCount(0);
+    const chosen = page.locator('.chat__msg--user', { hasText: 'I choose this picture: arena-evening.png.' });
+    await expect(chosen).toHaveCount(1);
+    await expect(chosen.locator('img')).toHaveAttribute('src', PIXELS);
+    await expect(page.locator('.chat__msg--assistant', { hasText: 'Then I use that one.' })).toBeVisible({ timeout: 30_000 });
+    expect(requests.at(-1)!.last).toContain(`[Attached image: ${PIXELS} (filename: arena-evening.png)]`);
+
     // The snapshot carries the picture, for any client; a picture the assistant only showed is no proposal.
     const id = ((await (await page.request.get(`${api}/conversations`)).json()).conversations as Array<{ id: string }>)[0]!.id;
     // The page continues the person's newest conversation, the first of the list.
-    const shown = (await settled(page.request, id)).snapshot.messages.at(-1)!.media;
+    const shown = (await settled(page.request, id)).snapshot.messages.findLast((message: Record<string, any>) => message.media)!.media;
     expect(shown).toEqual([{ id: PICTURE, url: PIXELS, filename: 'arena-evening.png', alt_text: 'The arena in the evening', mime_type: 'image/png', width: 2, height: 1 }]);
   } finally {
     await e2eStore.deleteTree(mediaDoc);

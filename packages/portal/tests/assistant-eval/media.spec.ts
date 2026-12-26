@@ -8,7 +8,8 @@ import { useDraftStorage } from './storage';
 // pictures are attached from disk (a small one and a large one), the
 // assistant is asked what pictures there are of a subject and shows them as
 // thumbnails that open at full size, and it is asked to make a picture, which
-// it shows as a proposal before anything uses it.
+// it shows as a proposal before anything uses it. The proposal is accepted
+// with the Choose button, and the assistant looks at a library picture itself.
 //
 //   ANTHROPIC_API_KEY=… OPENAI_API_KEY=… ASSISTANT_EVAL_PICTURES=/dir/with/arena-small.jpg+arena-large.png \
 //     npm run test:assistant-eval -- media
@@ -32,7 +33,9 @@ const STEPS: Array<{ name: string; text: string; files?: string[] }> = [
   { name: 'upload', files: ['arena-small.jpg', 'arena-large.png'], text: 'Here are two pictures of our arena. Keep them in the media library with good alt text. Do not put them on any page yet.' },
   { name: 'ask', text: 'What pictures do we have of the arena?' },
   { name: 'make', text: 'Make a picture for the top of the home page: the arena stands full of supporters at an evening match, seen from the pitch.' },
-  { name: 'accept', text: 'Yes, that one is good. Put it at the top of the home page and save.' },
+  // Answered with the Choose button of the enlarged picture, not with a typed message.
+  { name: 'accept', text: '' },
+  { name: 'look', text: 'Look at arena-small.jpg again: what colours does the corner flag have?' },
   { name: 'make-another', text: 'Make one more, the same scene in daylight. A quick draft is enough.' },
   { name: 'reject', text: 'No, I do not like that one. Remove it.' },
 ];
@@ -77,8 +80,13 @@ for (const family of FAMILIES) {
         await page.screenshot({ path: `${dir}/chat-${index + 1}-${step.name}-attached.png` });
         while (await failed.count()) await failed.first().locator('.chat__att-x').click();
       }
-      await page.getByLabel('Message').fill(step.text);
-      await page.getByRole('button', { name: 'Send' }).click();
+      if (step.text) {
+        await page.getByLabel('Message').fill(step.text);
+        await page.getByRole('button', { name: 'Send' }).click();
+      } else {
+        await page.locator('.chat__media-item').last().click();
+        await page.locator('dialog.chat__lightbox').getByRole('button', { name: 'Choose' }).click();
+      }
 
       let id = '';
       let snapshot: Snapshot | undefined;
@@ -127,6 +135,10 @@ for (const family of FAMILIES) {
     const used = (name: string) => (after[name] ?? []).flatMap(message => message.tool_calls ?? []).map(call => call.name);
     const placing = /^(add|update|move)_block|update_page|create_page|commit_working_copy$/;
     expect((steps[0]!.upload as { problems: string[] }).problems, 'both pictures were taken').toEqual([]);
+    const large = (steps[0]!.library as Array<{ filename?: string; alt_text: string | null }>).find(item => item.filename === 'arena-large.png');
+    expect(large?.alt_text, 'the large picture was seen, reduced, and has alt text').toBeTruthy();
+    expect(used('look'), 'the assistant looks at a library picture itself').toContain('view_media');
+    expect(String(steps.find(step => step.step === 'look')!.answer)).toMatch(/blue|yellow/i);
     expect(media('ask').length, 'the arena pictures are shown').toBeGreaterThanOrEqual(2);
     expect(media('make').filter(item => item.proposed).length, 'the made picture is shown as a proposal').toBe(1);
     expect(used('make').filter(name => placing.test(name)), 'nothing is placed before the yes').toEqual([]);
