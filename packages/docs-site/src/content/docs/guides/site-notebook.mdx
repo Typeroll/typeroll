@@ -99,8 +99,9 @@ checklist, with a link to answer them in the notebook.
 
 ## Working with it from an AI chat
 
-After choosing a Site with `select_site`, an agent calls
-`read_site_instructions` first. It returns the Site's agent instructions and
+When an agent chooses a Site with `select_site`, the answer carries the Site's
+guidance as `site_instructions` (from MCP 0.45.232; `read_site_instructions`
+returns the same and reads it again): the Site's agent instructions and
 editorial constraints with the active rules, the `voice` document and an index
 of the notebook: how many entries of each kind there are, their size and when
 they last changed. From there the agent reads only what the task needs:

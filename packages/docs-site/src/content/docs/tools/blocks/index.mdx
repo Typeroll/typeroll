@@ -531,6 +531,34 @@ one without an id, is checked whole. In `update_block` and
 option such as a font weight accepts the number as well as the text
 (`600` or `"600"`).
 
+### Styling inside text
+
+A write that sends a text with styling of its own, a `style` attribute or a
+`<style>` element, is stored as written and answers with the warning
+`custom_styling_in_text`:
+
+```json
+{
+  "code": "custom_styling_in_text",
+  "block_id": "intro",
+  "path": "intro.data.html",
+  "block_type": "core/prose",
+  "field": "html",
+  "message": "The text carries styling of its own (2 style attributes). It is saved as written. Styling inside text cannot be changed in the editor and does not follow the site's theme: when a block setting, the block's style field (a site Style), another block type or a custom block type gives the same look, use that instead. Keep it when the page is meant to match a source exactly or the editor asked for it."
+}
+```
+
+Nothing is refused or removed: a page that matches a migrated source, or a
+design the editor asked for, keeps its styling. The warning is for an agent
+that reached for a style attribute where a block setting, a
+[Style](../styles/), another block type or a
+[custom block type](../custom-block-types/) does the same and stays editable.
+It is reported once per block, for the texts the write sent: `add_block` and
+`update_block` name the block, and a write of a whole tree names at most ten
+blocks. Text the block already held is not read again by an unrelated edit.
+Raw HTML blocks (`core/html`) and embeds (`core/embed`) hold markup by design
+and are not checked. Available from Core 0.3.175.
+
 ### Heading anchors
 
 A heading without an explicit id gets one from its text when the page renders

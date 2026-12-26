@@ -18,6 +18,8 @@ import { AI_NOT_ENABLED_CODE, AI_NOT_ENABLED_MESSAGE, isAiEnabledForSite } from 
 import { paths } from '@typeroll/shared';
 import type { ChatAttachment, ChatMessage, SiteVersion } from '@typeroll/shared';
 import { logError } from '../../../../lib/runtime/error-log';
+import { viewedAttachments } from '../../../../lib/ai/chat-attachments';
+import { chatHistory } from '../../../../lib/ai/chat-history';
 
 const HISTORY_TURNS = 20;
 
@@ -56,20 +58,22 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   const now = new Date().toISOString();
 
   // Compose the message the model actually sees: user text plus a tail
-  // listing each attached image's CDN URL. The model already knows from
-  // the playbook + prompt that it can <img src="..."> these into pages.
+  // listing each attached image's CDN URL, which is what it writes into a
+  // page. The pictures themselves follow as images where the model can read
+  // them (chat-attachments.ts); it is told which ones it has not seen.
+  const viewed = attachments.length ? await viewedAttachments(owner_org_id, siteId, attachments) : { blocks: [], unseen: [] };
   const modelMessage = attachments.length
     ? [
         message || 'See attached image(s).',
         '',
         attachments
-          .map((a) => `[Attached image: ${a.cdn_url}${a.filename ? ` (filename: ${a.filename})` : ''}]`)
+          .map((a) => `[Attached image: ${a.cdn_url}${a.filename ? ` (filename: ${a.filename})` : ''}${viewed.unseen.includes(a.cdn_url) ? ' — not shown to you: do not describe it or guess what it shows' : ''}]`)
           .join('\n'),
       ].join('\n')
     : message;
 
   // Persist the user message first so it survives errors in the tool loop.
-  await store.addDoc(paths.chat(owner_org_id, siteId, versionId), {
+  const messageId = await store.addDoc(paths.chat(owner_org_id, siteId, versionId), {
     user_id: session.userId,
     role: 'user',
     content: message,
@@ -81,11 +85,7 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   // so multi-user sites don't leak cross-user context, and drop the message
   // we just persisted (it goes in as the new turn).
   const allMessages = await store.listDocs<ChatMessage>(paths.chat(owner_org_id, siteId, versionId));
-  const recent = allMessages
-    .filter((m) => m.user_id === session.userId && m.content !== message)
-    .sort((a, b) => (a.created_at ?? '').localeCompare(b.created_at ?? ''))
-    .slice(-HISTORY_TURNS)
-    .map<ChatMessageInput>((m) => ({ role: m.role, content: m.content }));
+  const recent: ChatMessageInput[] = chatHistory(allMessages, { userId: session.userId, exceptId: messageId, turns: HISTORY_TURNS });
 
   const version = await store.getDoc<SiteVersion>(paths.version(owner_org_id, siteId, versionId));
 
@@ -105,6 +105,7 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
       portalOrigin,
       message: modelMessage,
       history: recent,
+      attachmentBlocks: viewed.blocks,
       activePage,
       permission,
       design,

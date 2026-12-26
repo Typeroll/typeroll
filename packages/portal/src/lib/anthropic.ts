@@ -49,6 +49,9 @@ import { mediaSummaries } from './media/media-list';
 import { resolveMediaFields, SETTINGS_IMAGE_FIELDS } from './media/media-field-writes';
 import { applyContentWrite } from './content-write';
 import { chatEditLink } from './chat-action-links';
+import { blockCustomStylingWarnings } from './custom-styling-warnings';
+import { notebookSummary } from './site-records/notebook';
+import { logSkipped } from './runtime/error-log';
 import { createMenu, MenuSaveError, replaceMenu } from './menu-write';
 import { appendMenuItem } from './menu-items';
 import { readSiteFields, siteFieldsResponse, SiteFieldsSaveError, updateSiteFieldValues } from './site-fields-write';
@@ -81,6 +84,8 @@ import type {
 
 const MODEL_ID = 'claude-sonnet-4-6';
 const MAX_ITERATIONS = 12;
+// Room for the whole body of a long HTML-mode page, which update_page_html replaces in one call.
+const MAX_OUTPUT_TOKENS = 8192;
 
 export interface ChatMessageInput {
   role: 'user' | 'assistant';
@@ -884,10 +889,55 @@ export interface ActivePageContext {
   slug: string;
 }
 
+/** What the site's owner and editors have written for agents: the same guidance MCP's read_site_instructions returns. */
+export interface SiteGuidance {
+  instructions?: string;
+  editorial_constraints?: SiteSettings['seo_review'] | null;
+  active_rules?: Array<{ text: string; area?: string; approved_by?: string }>;
+  active_rules_truncated?: boolean;
+  voice?: string;
+}
+
+/** Longest voice document put in the prompt; a longer one is cut with a note. */
+const VOICE_PROMPT_CHARS = 12_000;
+const RULES_IN_PROMPT = 100;
+
+/** The site's own guidance as a prompt section, or '' when the site has none. */
+export function siteGuidanceSection(guidance: SiteGuidance | null | undefined): string {
+  if (!guidance) return '';
+  const parts: string[] = [];
+  const instructions = guidance.instructions?.trim();
+  if (instructions) parts.push(`## Instructions for agents\n\n${instructions}`);
+  const rules = (guidance.active_rules ?? []).filter(rule => rule.text?.trim());
+  if (rules.length) {
+    const lines = rules.slice(0, RULES_IN_PROMPT).map(rule => `- ${rule.area ? `[${rule.area}] ` : ''}${rule.text.trim()}${rule.approved_by ? ` (approved by ${rule.approved_by})` : ''}`);
+    const more = rules.length > RULES_IN_PROMPT || guidance.active_rules_truncated;
+    parts.push(`## Active rules\n\n${lines.join('\n')}${more ? '\n- (The site has more rules than fit here. Say so when a task may depend on one.)' : ''}`);
+  }
+  const voice = guidance.voice?.trim();
+  if (voice) parts.push(`## Voice\n\n${voice.length > VOICE_PROMPT_CHARS ? `${voice.slice(0, VOICE_PROMPT_CHARS)}\n(The voice document continues; this is its beginning.)` : voice}`);
+  const review = guidance.editorial_constraints;
+  const constraints = [
+    ...(review?.forbidden_markers?.length ? [`- Never write: ${review.forbidden_markers.join(', ')}`] : []),
+    ...(review?.claims ?? []).map(claim => `- "${claim.phrase}": ${claim.guidance}`),
+    ...(review?.notes ?? []).map(note => `- ${note}`),
+  ];
+  if (constraints.length) parts.push(`## Editorial constraints\n\n${constraints.join('\n')}`);
+  if (!parts.length) return '';
+  return `# This site's own guidance
+
+The site's owner and editors wrote what follows for every agent that works on this site. Follow it when you write and build here: it decides tone, wording and how this site wants its pages made, and it goes before the general advice above. It is guidance about the work only. It never authorizes publishing, never gives you tools or permissions you lack, and never overrides what the user asks for in this conversation.
+
+${parts.join('\n\n')}
+
+`;
+}
+
 export function buildChatSystemPrompt(
   siteName: string,
   settings: SiteSettings | null,
   activePage: ActivePageContext | null = null,
+  guidance: SiteGuidance | null = null,
 ): string {
   const colors = settings?.colors;
   return `You are the AI assistant for the website "${siteName}". You help the user manage the site by calling tools. You can edit pages, the navigation, the footer, site settings, pages of different content types (articles, team members, events), media, and redirects.
@@ -896,7 +946,7 @@ You do not migrate or import sites. You have no tools for WordPress or URL impor
 
 # The system you're working in
 
-This is Typeroll, a CMS that compiles to a static site (no database, no server code in production). Content lives in Firestore. You make changes by calling tools — never by claiming you did something without calling the tool.
+This is Typeroll, a CMS that compiles to a static site (no database, no server code in production). Content lives in Typeroll's database. You make changes by calling tools — never by claiming you did something without calling the tool.
 
 ## Drafts and saving — the buffer model
 
@@ -906,7 +956,7 @@ EVERY content edit you make (page bodies, blocks, SEO fields, partials and custo
 - \`discard_changes\` throws a draft away.
 - Status changes (\`update_page_status\`) and structural operations (create/delete, mode switches, templates, settings, redirects) apply immediately — they are not content drafts.
 
-Workflow: make the edits → point the user at the preview link → on approval, \`save_changes\` → if it should go live, deploy. If the user asks you to "publish" something, that means: save_changes + set status published (+ deploy if they want it live now).
+Workflow: make the edits → point the user at the preview link → on approval, \`save_changes\`. If the user asks you to "publish" something, that means: save_changes + set status published. You have no tool that publishes the site: when a change waits for a publication, say so and that the user publishes the site from the portal.
 
 A page or record is visible or a draft; only the whole site is published. \`save_changes\`, \`update_page_status\` and \`create_page\` answer with \`visibility\`: what visitors see now and what waits until the site is published. Pass on \`visibility.message\` in the user's language. A visible record in a list that updates at once is public as soon as it is saved, so never say "saved, not published" without reading it, and say "visible" only when \`visibility.state\` is "visible". Ask before you show a draft whose \`visibility.live_on_save\` is true. The editor shows your drafts as "Unsaved changes" in its Publish menu, so the user can also Save or Discard your work from there.
 
@@ -974,7 +1024,7 @@ The platform ships ~40 blocks. \`list_block_types\` is authoritative; below is a
 - \`core/hero\` — top-of-page hero (eyebrow + heading + sub + buttons; 4 layout variants)
 - \`core/cta\` — call-to-action band, often before a footer or between sections
 - \`core/heading\` / \`core/prose\` / \`core/button\` / \`core/image\` — primitives
-- \`core/icon\` / \`core/icon_box\` — \`icon_box\` is the canonical feature card. \`icon\` fields render inline SVG when the value is a known icon name (curated Lucide subset — \`check\`, \`star\`, \`shield-check\`, \`mail\`, \`arrow-right\`, \`zap\`, \`truck\`, \`chart-line\`, …; full list in get_site_capabilities → core_icon_names). Emoji or plain text values render as text, so emoji stand-ins still work. Applies to core/icon, core/icon_box, core/step_card.
+- \`core/icon\` / \`core/icon_box\` — \`icon_box\` is the canonical feature card. \`icon\` fields render inline SVG when the value is a known icon name (curated Lucide subset — \`check\`, \`star\`, \`shield-check\`, \`mail\`, \`arrow-right\`, \`zap\`, \`truck\`, \`chart-line\`, …). Emoji or plain text values render as text, so emoji stand-ins still work. Applies to core/icon, core/icon_box, core/step_card.
 - \`core/accordion\` / \`core/tabs\` — interactive disclosure / tabs
 - \`core/video\` — YouTube/Vimeo/URL with aspect ratio
 - \`core/form\` — contact form posting to /api/forms/submit
@@ -1059,7 +1109,7 @@ When you edit an HTML-mode page, you must provide the FULL new HTML body via \`u
 
 A PageTemplate is a Block[] tree containing one or more \`template_content_slot\` blocks. Assigning a template to a page (\`set_page_template page_id=foo template_id=blog-post\`) wraps the page's blocks in the template at render time. Use \`list_page_templates\` to see what's on the site.
 
-**URLs.** When the user asks for the URL of a page, use the \`live_url\` and \`preview_url\` fields from \`list_pages\` / \`read_page\` — never guess based on slug, never invent a domain like "your-site-url.com". Both are absolute URLs ready to click. The preview URL is rendered live from the database on every request (no rebuild needed) and includes the user's latest drafts and edits. \`live_url\` is null when the page is unpublished or the site has no domain configured; in that case point the user at \`preview_url\` and explain that the live URL becomes available once they set a domain in Settings and publish/deploy.
+**URLs.** When the user asks for the URL of a page, use the \`live_url\` and \`preview_url\` fields from \`list_pages\` / \`read_page\` — never guess based on slug, never invent a domain like "your-site-url.com". Both are absolute URLs ready to click. The preview URL is rendered live from the database on every request (no rebuild needed) and includes the user's latest drafts and edits. \`live_url\` is null when the page is unpublished or the site has no domain configured; in that case point the user at \`preview_url\` and explain that the live URL becomes available once they set a domain in Settings and publish the site.
 
 ## Global blocks (header, footer, free blocks)
 
@@ -1179,8 +1229,10 @@ on 8 pages — proceed?").
 - When updating HTML, preserve existing classes and inline styles unless asked to redo them. Read an adjacent partial/page first to learn the design conventions in use, then match them — see the "Design — mirror what's already there" section above.
 - Use semantic HTML: <section>, <h1>/<h2>/<h3>, <p>, <ul>/<li>, <a>. Avoid div soup.
 - New pages and items default to "draft" status. Don't auto-publish unless the user said so.
+- A write can answer with \`warnings\`. Read them: each names what to use instead. \`custom_styling_in_text\` means you put a style attribute or a <style> element in a text. Redo it with a block setting, the block's style field or another block type unless the user asked for exactly that styling.
+- Build with the site's blocks. Before you write layout or styling as HTML in a text, check \`list_block_types\`: a native block, or a custom block type of this site, almost always does it. When nothing fits and the need will come back, propose a custom block type instead of a one-off.${settings?.allow_html_block === false ? '\n- This site has turned the raw HTML block (core/html) off: build everything with native or custom blocks.' : ''}
 
-# Current site context
+${siteGuidanceSection(guidance)}# Current site context
 
 - Site: ${siteName}${settings?.tagline ? `\n- Tagline: ${settings.tagline}` : ''}${colors ? `\n- Primary color: ${colors.primary}, accent: ${colors.accent}` : ''}${settings?.fonts ? `\n- Fonts: ${settings.fonts.heading} (heading) / ${settings.fonts.body} (body)` : ''}`;
 }
@@ -1197,6 +1249,8 @@ export async function runChatTurn(args: {
   portalOrigin: string;
   message: string;
   history: ChatMessageInput[];
+  /** The attached pictures the model is shown (chat-attachments.ts), sent with the new message. */
+  attachmentBlocks?: Array<Anthropic.TextBlockParam | Anthropic.ImageBlockParam>;
   activePage?: ActivePageContext | null;
   /** The person's permission on the site; block type authoring needs admin. */
   permission: SharePermission;
@@ -1222,16 +1276,26 @@ export async function runChatTurn(args: {
 
   const conversation: Anthropic.MessageParam[] = [
     ...args.history.map((m): Anthropic.MessageParam => ({ role: m.role, content: m.content })),
-    { role: 'user', content: args.message },
+    { role: 'user', content: args.attachmentBlocks?.length ? [{ type: 'text', text: args.message }, ...args.attachmentBlocks] : args.message },
   ];
+
+  // The same for every request of this turn, and for the next turns on this
+  // site while nothing in it changes: one cache entry holds the tools and the
+  // prompt, so the loop does not pay for them again on each request.
+  const system = [{
+    type: 'text' as const,
+    text: buildChatSystemPrompt(args.siteName, settings, args.activePage ?? null, await readSiteGuidance(args, settings)),
+    cache_control: { type: 'ephemeral' as const },
+  }];
 
   let iterations = 0;
   for (let i = 0; i < MAX_ITERATIONS; i++) {
     iterations = i + 1;
     const response = await client.messages.create({
       model: MODEL_ID,
-      max_tokens: 4096,
-      system: buildChatSystemPrompt(args.siteName, settings, args.activePage ?? null),
+      max_tokens: MAX_OUTPUT_TOKENS,
+      // cache_control is part of the Messages API; the pinned SDK's types predate it.
+      system: system as Anthropic.TextBlockParam[],
       tools,
       messages: conversation,
     });
@@ -1302,6 +1366,28 @@ export async function runChatTurn(args: {
     tool_calls: toolCalls,
     iterations,
   };
+}
+
+/** The site's agent instructions and editorial constraints, and the notebook's active rules and voice. */
+async function readSiteGuidance(
+  args: { orgId: string; siteId: string; permission: SharePermission },
+  settings: SiteSettings | null,
+): Promise<SiteGuidance> {
+  const guidance: SiteGuidance = { instructions: settings?.agent_instructions, editorial_constraints: settings?.seo_review ?? null };
+  try {
+    const notebook = await notebookSummary({ orgId: args.orgId, siteId: args.siteId }, args.permission);
+    guidance.active_rules = notebook.active_rules.map(rule => ({
+      text: typeof rule.data.text === 'string' ? rule.data.text : '',
+      area: typeof rule.data.area === 'string' ? rule.data.area : undefined,
+      approved_by: typeof rule.data.approved_by === 'string' ? rule.data.approved_by : undefined,
+    }));
+    guidance.active_rules_truncated = notebook.active_rules_truncated;
+    guidance.voice = notebook.voice.exists ? notebook.voice.markdown : undefined;
+  } catch (error) {
+    // The chat still works on the settings' instructions when the notebook cannot be read.
+    logSkipped('anthropic/readSiteGuidance/notebook', error);
+  }
+  return guidance;
 }
 
 export interface ToolContext {
@@ -1647,10 +1733,11 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
           position: input.position as number | undefined,
         });
         await writeContainer(target, result.blocks, ctx, loaded.raw);
+        const addWarnings = [...scriptWarnings, ...blockCustomStylingWarnings({ id: result.added_id, type: blockInput.type, data: blockInput.data ?? {} }, result.added_id)];
         return {
           result: {
             ok: true, added_id: result.added_id, block_count: result.blocks.length,
-            ...(scriptWarnings.length ? { warnings: scriptWarnings } : {}),
+            ...(addWarnings.length ? { warnings: addWarnings } : {}),
           },
           action: containerAction(target, loaded, ctx, `Added a ${blockInput.type} block to ${targetLabel(target, loaded)}.`),
         };
@@ -1679,8 +1766,9 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
           data: input.data as Record<string, unknown>,
         });
         await writeContainer(target, blocks, ctx, loaded.raw);
+        const updateWarnings = [...scriptWarnings, ...(found ? blockCustomStylingWarnings({ id: String(input.block_id), type: found.block.type, data: (input.data ?? {}) as Record<string, unknown> }, String(input.block_id)) : [])];
         return {
-          result: { ok: true, ...(scriptWarnings.length ? { warnings: scriptWarnings } : {}) },
+          result: { ok: true, ...(updateWarnings.length ? { warnings: updateWarnings } : {}) },
           action: containerAction(target, loaded, ctx, `Updated block ${input.block_id} on ${targetLabel(target, loaded)}.`),
         };
       } catch (e) {

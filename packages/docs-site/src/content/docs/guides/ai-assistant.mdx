@@ -78,6 +78,43 @@ the [visual editor](../the-editor/) and connect their own agent.
 AI changes use the normal [saving and review workflow](../../tools/drafts-and-saving/).
 A chat answer is not evidence that a change has been published.
 
+The assistant cannot publish the Site. It saves changes and sets a page's
+status, and says when a change waits for a publication, which a person starts
+in the portal.
+
+### What the assistant knows about the Site
+
+From Core 0.3.175 the assistant is given the Site's own guidance with every
+message, the same guidance an agent gets over MCP: the agent instructions and
+editorial constraints from **Settings**, and the active rules and the voice
+document of the [Site notebook](../site-notebook/). Nobody has to paste them
+into the chat. A change there applies from the next message. Up to 100 rules
+and the first 12,000 characters of the voice document are included; the
+assistant is told when there is more. The guidance decides tone, wording and
+how the Site wants its pages built. It gives the assistant no tools or
+permissions and does not replace what the editor asks for.
+
+The assistant builds with the Site's blocks. When it puts a `style` attribute
+or a `<style>` element into a text, the write answers with the warning
+[`custom_styling_in_text`](../../tools/blocks/#styling-inside-text) and the
+assistant is told to use a block setting, a Style or a block type instead,
+unless the editor asked for exactly that styling.
+
+### Pictures in the chat
+
+Drop, paste or choose up to eight pictures with a message (PNG, JPEG, GIF,
+WebP, AVIF or SVG, at most 25 MB each). They are uploaded to the Site's Media
+library. From Core 0.3.175 the assistant also sees a picture, so it can
+describe it, write its alt text and choose between several, when the picture
+is a PNG, JPEG, GIF or WebP of at most 3.5 MB, and all pictures of the message
+together are at most 10 MB. A larger picture, an AVIF or an SVG is still
+uploaded and can be placed on a page by its address, and the assistant is told
+that it has not seen it. Pictures from earlier messages are remembered by
+their address only. Video cannot be attached in the chat.
+
+Each message is sent with the last 20 messages of the same person on that Site
+version. A message that failed is not part of what the assistant reads back.
+
 AI workflows use the same key and Site access:
 
 - **Site planning, content generation, content improvement and schema markup**
