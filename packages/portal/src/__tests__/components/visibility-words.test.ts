@@ -58,6 +58,14 @@ describe('the words', () => {
     expect(row({ state: 'draft' }, 'draft')).toEqual(['Draft', null]);
     expect(row({ state: 'leaving' }, 'draft')).toEqual(['Draft', 'Visitors see it until the site is published']);
   });
+
+  it('call a draft with a set time scheduled, not a draft', () => {
+    const facts = seen({ state: 'scheduled', visible_since: null, record: { status: 'draft', has_own_page: true, deleted: false }, scheduled: { action: 'show', at } });
+    expect(visibilityLabel(facts, 'draft', iso => `on ${iso}`)).toEqual({ label: 'Scheduled', note: `Becomes visible on ${at}`, tone: 'waiting' });
+    expect(visibilityLabel(facts, 'draft').note).toBe('Becomes visible at a set time');
+    expect(visibilityShort(facts)).toBe(`Scheduled. Becomes visible ${at}`);
+    expect(visibilityMessage(facts)).toBe(`Scheduled. Visitors do not see it until ${at}, when it becomes visible and the site is published.`);
+  });
 });
 
 describe('the status line', () => {

@@ -725,6 +725,10 @@ Saved schedules create a pending task for the chosen time. The task updates anyt
 re-run can't double-fire, and triggers **one** deploy per site no matter how many
 pages changed, regardless of content type.
 
+While it waits, the portal calls the page **Scheduled** and shows the time; its stored
+`status` stays `draft`, and `visibility.state` is `scheduled` with the time in
+`visibility.scheduled`. Nothing needs to be published by hand before or after.
+
 The times are absolute (ISO 8601). A scheduled publish still only shows content
 that was **saved** — a page with unsaved drafts publishes its saved version.
 

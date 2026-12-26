@@ -3,6 +3,8 @@
 ## 0.3.177
 
 - **Changed behaviour:** the deploy list answers job summaries. `GET /api/v1/sites/{siteId}/deploys` and `list_deploys` returned every job with all its publication check findings, link warnings and changed pages, which was several megabytes for 50 jobs on a large site and more than an AI client can read. Each job is now answered without `seo_report.errors`, `seo_report.warnings`, `link_warnings` and `changed_pages.pages`; the counts stay (`error_count`, `warning_count`, `link_warnings_total`, the totals in `changed_pages`) and `details_omitted` names what was left out. `?full=true` (`full: true`) answers every job whole as before, and one job (`get_deploy_status`) is always whole. MCP 0.45.234.
+- **A scheduled page is called Scheduled.** A draft with a set time to become visible was shown as "Draft" in the page list, the editor's top bar and the sentence about what visitors see, so it looked as if nothing was set. The portal now says **Scheduled** with the time (the page list in the Site's time zone), and `visibility.message` reads "Scheduled. Visitors do not see it until …". The stored `status` is still `draft` and `visibility.state` still `scheduled`.
+- **The search field loads after the page.** The Search block fetched Pagefind's script and stylesheet as soon as the page was parsed, in competition with the page's first picture and fonts. It now fetches them once the page has loaded and the browser is idle, or at once when a visitor points at or focuses the field. The space for the field is kept free as before, so nothing moves. Applies at every render version from the Site's next publication.
 
 ## 0.3.176
 
