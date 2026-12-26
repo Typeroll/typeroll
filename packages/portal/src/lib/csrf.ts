@@ -144,6 +144,9 @@ export function enforceCsrf(args: { request: Request; url: URL }): Response | nu
 
   const auth = request.headers.get('authorization') ?? '';
   if (auth.toLowerCase().startsWith('bearer typeroll_live_')) return null;
+  // The built-in assistant's own calls to the site API (lib/chat/turn-token.ts): a sealed
+  // token the portal issues to itself, never a cookie. Only the site API accepts it.
+  if (url.pathname.startsWith('/api/v1/sites/') && /^Bearer typeroll_chat_\S+$/i.test(auth)) return null;
 
   // Installation credentials are explicit server-to-server authorization.
   // Limit the exemption to bearer-only routes; never let a token-shaped header

@@ -54,6 +54,7 @@
 // Every attempt by an owner writes an audit record on the organization
 // (`organizations/{org}/site_deletions/{id}`), which outlives the site.
 
+import { eraseVersionConversations } from './chat/conversations';
 import { isOpenMigration } from './publishing/hosting-migration-guard';
 import { forgetSiteMembers } from './site-members';
 import { createHash, randomUUID } from 'node:crypto';
@@ -792,6 +793,10 @@ export async function deleteSite(input: {
   const tree = (await siteTree(orgId, site.id)) ?? [];
   const depth = sitePrefixLength(orgId, site.id);
   const rel = (item: string) => item.split('/').slice(depth);
+  // The transcripts of the assistant's conversations live in their own objects; erase them while their records still say which exist.
+  for (const versionId of new Set(tree.map(rel).filter(r => r[0] === 'versions' && r[2] === 'chat_conversations').map(r => r[1]!))) {
+    await eraseVersionConversations(orgId, site.id, versionId);
+  }
   const versionDocs = tree.filter(item => { const r = rel(item); return r[0] === 'versions' && r.length === 2; })
     .sort((a, b) => Number(rel(a)[1] === 'main') - Number(rel(b)[1] === 'main'));
   const nested = tree.filter(item => { const r = rel(item); return r[0] !== 'versions' && r.length > 2; })

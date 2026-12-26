@@ -138,73 +138,14 @@ describe('script_fields is not writable through an agent surface', () => {
     expect(whitelist).not.toContain('script_fields');
   });
 
-  it("is absent from the chat's block-type patch builders", async () => {
-    const src = await read('src/lib/anthropic.ts');
-    expect(src).not.toContain('patch.script_fields');
-    expect(src).not.toContain('input.script_fields');
+  it("is absent from the block-type tools the built-in assistant and MCP share", async () => {
+    // The assistant's tools are the MCP server's definitions; each sends only
+    // the arguments its schema names, and the v1 route above keeps its whitelist.
+    const src = await read('../mcp-server/src/tools/block-types.ts');
+    expect(src).not.toContain('script_fields');
   });
 });
 
-describe('the gate is reachable from the chat tool path', () => {
-  beforeEach(async () => {
-    makeTmpFixtures();
-    await resetDatastore();
-  });
-
-  it('add_block through the chat drops JS on a gated site', async () => {
-    await seedType();
-    const { getStore } = await import('../../lib/datastore');
-    const store = getStore();
-    await store.setDoc(paths.site(ORG, SITE), {
-      name: 'Mine', hosting_adapter: 'cloudflare', ai_scripts_enabled: false,
-    });
-    await store.setDoc(paths.page(ORG, SITE, 'home'), {
-      title: 'Home', slug: 'home', status: 'published',
-      content_mode: 'blocks', blocks: [],
-    });
-
-    const { runTool } = await import('../../lib/anthropic');
-    const ctx = {
-      orgId: ORG, siteId: SITE, versionId: VERSION,
-      site: { id: SITE, name: 'Mine', ai_scripts_enabled: false },
-      version: null, portalOrigin: 'https://app.typeroll.com',
-    };
-    const res = await runTool('add_block', {
-      target: { kind: 'page', id: 'home' },
-      block: { type: 'user/embed', data: { html: '<div></div>', js: 'alert(1)' } },
-    }, ctx as never);
-
-    expect((res.result as { ok?: boolean }).ok).toBe(true);
-    expect((res.result as { warnings?: string[] }).warnings).toHaveLength(1);
-
-    // And the JS really didn't land in the stored tree.
-    const { loadContainer } = await import('../../lib/block-containers');
-    const loaded = await loadContainer({ kind: 'page', id: 'home' }, ctx as never);
-    const stored = loaded.blocks[0];
-    expect(stored.type).toBe('user/embed');
-    expect(stored.data.html).toBe('<div></div>');
-    expect(stored.data.js).toBeUndefined();
-  });
-
-  it('add_block through the chat drops JS from a route override on a gated site too', async () => {
-    await seedType();
-    const { getStore } = await import('../../lib/datastore');
-    const store = getStore();
-    await store.setDoc(paths.site(ORG, SITE), { name: 'Mine', hosting_adapter: 'cloudflare', ai_scripts_enabled: false });
-    await store.setDoc(paths.page(ORG, SITE, 'home'), { title: 'Home', slug: 'home', status: 'published', content_mode: 'blocks', blocks: [] });
-    const { runTool } = await import('../../lib/anthropic');
-    const ctx = {
-      orgId: ORG, siteId: SITE, versionId: VERSION,
-      site: { id: SITE, name: 'Mine', ai_scripts_enabled: false },
-      version: null, portalOrigin: 'https://app.typeroll.com',
-    };
-    const res = await runTool('add_block', {
-      target: { kind: 'page', id: 'home' },
-      block: { type: 'user/embed', data: { html: '<div></div>' }, route_overrides: { home: { data_overrides: { js: 'alert(1)', html: '<p></p>' } } } },
-    }, ctx as never);
-    expect((res.result as { warnings?: string[] }).warnings).toHaveLength(1);
-    const { loadContainer } = await import('../../lib/block-containers');
-    const stored = (await loadContainer({ kind: 'page', id: 'home' }, ctx as never)).blocks[0];
-    expect(stored.route_overrides).toEqual({ home: { data_overrides: { html: '<p></p>' } } });
-  });
-});
+// The built-in assistant's writes reach the site's REST API with a token that
+// stands for the person; the API refuses code in them on a site without
+// ai_scripts_enabled. Covered in chat-turn-auth.test.ts.

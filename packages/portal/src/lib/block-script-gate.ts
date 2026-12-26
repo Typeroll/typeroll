@@ -12,10 +12,12 @@
 //   and answered like any other, and every API write is audit-logged
 //   (api-audit) like the rest of the v1 surface.
 //
-// - **The in-portal chat AI (cookie session)** stays gated behind
-//   `Site.ai_scripts_enabled`: its operators are often non-technical
-//   editors with no key ceremony and no review habit, and the chat reads
-//   page content (prompt-injection surface) in the same loop.
+// - **The built-in assistant** stays gated behind `Site.ai_scripts_enabled`:
+//   its operators are often non-technical editors with no key ceremony and
+//   no review habit, and it reads page content (prompt-injection surface) in
+//   the same loop. Its tool calls reach the site's API with a chat turn token
+//   (lib/chat/turn-token.ts); the API refuses code in them (api-auth.ts
+//   assistantCodeGated, and the block type and settings routes).
 //
 // Portal-cookie surfaces (BlockTypeEditor with its consent toggle) are not
 // gated here — a human in the UI is the trusted author.
@@ -34,6 +36,13 @@ export const SCRIPT_GATE_WARNING =
   '("Allow AI to write block scripts"), add the script manually in the ' +
   'block type editor, or ship it via an API key (MCP/REST), where script ' +
   'writes are allowed and audit-logged.';
+
+/** What the built-in assistant is answered when a write through the site's API would add or change code. */
+export const ASSISTANT_SCRIPT_REFUSAL =
+  'The built-in assistant cannot add or change executable code on this site: a block type script, or block fields ' +
+  'a block type declares as code (such as the JavaScript of an Embed block). A site administrator can allow it under ' +
+  'Settings ("Allow AI to write block scripts") or add the code in the portal. Send the change without the code, ' +
+  'and tell the person what they need to add themselves.';
 
 /** True when a site admin has switched on "Allow AI to write block scripts" for the chat assistant. */
 export function aiScriptsEnabled(site: Pick<Site, 'ai_scripts_enabled'> | Record<string, unknown>): boolean {

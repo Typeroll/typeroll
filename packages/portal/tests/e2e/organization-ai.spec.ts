@@ -134,7 +134,7 @@ test('an editor on a site without access sees no chat and can still edit the sit
   }
   await page.goto(`/app/sites/${SECOND_SITE}/ai`);
   await expect(page).toHaveURL(`${origin}/app/sites/${SECOND_SITE}`);
-  const refused = await page.request.post(`/api/sites/${SECOND_SITE}/chat`, { headers: { Origin: origin }, data: { message: 'Hello' } });
+  const refused = await page.request.post(`/api/sites/${SECOND_SITE}/chat/conversations`, { headers: { Origin: origin }, data: {} });
   expect(refused.status()).toBe(403);
   expect((await refused.json()).code).toBe('ai_not_enabled');
 

@@ -130,7 +130,7 @@ Organization routes need an organization-scoped key; a site-scoped key gets
 | Organization API keys | `GET /organization/api-keys`, `DELETE /organization/api-keys/{keyId}` (keys are created in the portal) |
 | Invites | `GET/POST /organization/invites`, `DELETE /organization/invites/{inviteId}` |
 | Analytics across Sites | `GET/POST /organization/analytics` (every active Site with Analytics on or off and its setup; `POST { sites: [{ site_id, enabled }] }` changes only those Sites, at most 50, with one result each) |
-| Built-in AI assistant | `GET /organization/ai`, `PUT/DELETE /organization/ai/key`, `PUT /organization/ai/site-access` (the Organization's own Anthropic key, never returned, and the Sites that show the portal AI chat) |
+| Built-in AI assistant | `GET /organization/ai`, `PUT/DELETE /organization/ai/key`, `PUT /organization/ai/site-access`, `PUT /organization/ai/review`, `PUT /organization/ai/models` (the Organization's own Anthropic key, never returned, the Sites that show the portal AI chat, whether a second, small model checks the assistant's changes, and the model family of each: the newest model of the family that the installed Core release knows) |
 | Publishing connections | `GET /publishing/connections`, `GET /publishing/github-diagnosis`, `GET /publishing/cloudflare-diagnosis`, `POST /publishing/connections/cloudflare`, `DELETE /publishing/connections/{provider}` |
 | Publishing builds, domains, Hosting Groups, media migration | `/publishing/builds`, `/publishing/domains`, `/publishing/zones`, `/publishing/hosting-groups`, `/publishing/media-migration`, `/publishing/github-permissions` |
 

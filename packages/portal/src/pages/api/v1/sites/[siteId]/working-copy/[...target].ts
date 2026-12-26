@@ -14,7 +14,7 @@ import { writtenValidationIssues } from '../../../../../../lib/written-validatio
 import type { APIRoute } from 'astro';
 import { visibilityAfterWrite } from '../../../../../../lib/page-visibility';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
-import { vstore } from '../../../../../../lib/version-store';
+import { PageWriteConflict, vstore } from '../../../../../../lib/version-store';
 import { apiWriteAuthority } from '../../../../../../lib/field-authority';
 import { treeWriteWarnings } from '../../../../../../lib/block-write-warnings';
 import { headingAnchorWarnings, pageDraftBody } from '../../../../../../lib/heading-anchor-warnings';
@@ -99,6 +99,8 @@ export const POST: APIRoute = async ({ request, params }) => {
     return apiResponse(ctx, { ok: true, ...result, ...(saved ? { visibility: await visibilityAfterWrite(ctx, { page: saved }) } : {}), ...(warnings.length ? { warnings } : {}), ...written }, 200, {});
   } catch (e) {
     if (e instanceof WorkingCopyError) return apiError(e.message, e.status, ctx, e);
+    // The saved page changed while its draft was written (two saves at once): the caller reads it again and retries.
+    if (e instanceof PageWriteConflict) return apiError(`${e.message} Read the page again and repeat the change.`, 409, ctx);
     throw e;
   }
 };

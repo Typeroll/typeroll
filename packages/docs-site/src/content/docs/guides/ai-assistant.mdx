@@ -46,9 +46,11 @@ written to logs. The page shows only its last four characters, when Anthropic
 verified it and who set it, and when.
 
 - **Replace a key:** paste a new key under **Replace with a new key**. The Site
-  selection is kept.
+  selection, the [second check](#second-check-of-the-assistants-changes)
+  choice and the [model](#choose-the-models) choice are kept.
 - **Remove a key:** select **Remove key**. The assistant is turned off on every
-  Site and the Site selection is reset.
+  Site, and the Site selection, the second check choice and the model choice
+  are reset.
 
 ## Choose Sites
 
@@ -61,6 +63,51 @@ The list contains the Organization's own Sites. A Site shared into another
 Organization follows its **owner** Organization's key and choice. Members of the
 other Organization see the assistant only when the owner Organization allows
 that Site, and the owner's key is used and billed.
+
+## Second check of the assistant's changes
+
+After a message in which the assistant changed pages, blocks, templates or
+styles, a second, small model reads those changes against the rules for
+building on Typeroll and the Site's own guidance. Its remarks go back to the
+assistant once, which can then correct its work. The second check never edits
+or blocks anything itself.
+
+It is on by default and uses the Organization's key: one request to a small
+model for each message that changed something. A message that changed nothing
+costs nothing extra. To switch it off, clear **Second check of the assistant's
+changes** on the same settings page; the switch is saved at once and appears
+when a key is stored.
+
+## Choose the models
+
+Under **Models** on the same page, choose a model family for the assistant and,
+separately, for the second check. The card appears when a key is stored, and a
+choice is saved at once.
+
+The families, the model each stands for and its list price per million tokens
+are read from the model catalog of the installed Core release and shown on the
+page; none of them is fixed in Typeroll. The families offered are those of each
+provider's newest generation, for example **Claude Opus**, **Claude Sonnet**,
+**Claude Haiku** and **GPT Sol**. Where nothing is chosen, the assistant runs
+on Claude Sonnet and the second check on Claude Haiku.
+
+You choose a family, never a version. The newest model of the family that the
+installed Core release knows is used; a newer model or a new family arrives
+with a Core release, not on the day a provider announces it. Usage is billed to
+the Organization's own account at the provider of the chosen family, at that
+provider's prices.
+
+### Models of another provider
+
+The Anthropic key switches the assistant on and decides which Sites have it.
+To choose OpenAI models as well, add an OpenAI API key under **OpenAI API key**
+on the same page. It is checked with OpenAI before it is saved, stored
+encrypted and never shown again. Until it is added, the OpenAI families are
+listed but cannot be chosen. Removing it sets a chosen OpenAI family back to
+the default.
+
+The choice applies to the assistant's conversations and their second check.
+AI workflows use the default model.
 
 ## What editors see
 
@@ -110,10 +157,59 @@ is a PNG, JPEG, GIF or WebP of at most 3.5 MB, and all pictures of the message
 together are at most 10 MB. A larger picture, an AVIF or an SVG is still
 uploaded and can be placed on a page by its address, and the assistant is told
 that it has not seen it. Pictures from earlier messages are remembered by
-their address only. Video cannot be attached in the chat.
+their address only.
 
-Each message is sent with the last 20 messages of the same person on that Site
-version. A message that failed is not part of what the assistant reads back.
+### Film in the chat
+
+A film is taken by the Advanced Design app. On a Site that has the app, a Site
+administrator can attach an MP4, MOV or WebM file of up to 4 GB in the chat,
+also from a phone. The file goes straight to the app, the assistant asks the
+app to prepare it for the web, and places the result on the page. On a Site
+without the app, or for an editor who is not a Site administrator, the chat
+takes pictures only.
+
+### Conversations
+
+From Core 0.3.176 the chat keeps separate conversations. **New conversation**
+starts an empty one, the list above the messages opens an earlier one, and the
+bin deletes the conversation shown. A conversation is one person's on one Site
+version: nobody else sees it, and deleting a branch or the Site erases it.
+
+The assistant works on the server. A message keeps being answered when the
+page is closed, the phone is locked or the connection drops; open the chat
+again to see the result. **Stop** ends the running answer and keeps what the
+assistant already changed. While it works, the chat shows what it is doing.
+One message can lead to at most 30 requests to the model and 80 tool calls;
+an answer that reaches the limit says so, and **continue** takes it further.
+
+The assistant uses the same tools as an agent connected over MCP, with the
+same checks and warnings, and reads the same guides. It remembers the whole
+conversation. Start a new conversation for a new task: a long conversation
+costs more for every message, because the model reads it again.
+
+Messages written in the chat before Core 0.3.176 are not carried over to the
+conversations.
+
+### What the assistant may not change
+
+The assistant acts with the permissions of the person who writes to it, and
+never beyond them. A few things stay with people whatever the person's role:
+
+- Scripts. A block script, an embed's JavaScript and a block type's script are
+  refused (`assistant_code_refused`) unless the Site has **Allow AI to write
+  block scripts** switched on in its settings. The assistant cannot switch it
+  on itself.
+- Site-wide scripts, cookie consent scripts, the list of hosts allowed in
+  iframes, external routes, the raw HTML block switch, the render version and
+  the Site's own instructions to agents (`assistant_setting_refused`).
+- Publishing. The assistant says what is ready and what is missing; a person
+  publishes.
+
+A refused change is shown as a failed step in the chat with its reason.
+
+The same conversations are available to apps and scripts through the
+[Assistant conversations API](../../technical/assistant-conversations/), which
+also reports what each conversation has used and cost.
 
 AI workflows use the same key and Site access:
 
@@ -155,10 +251,17 @@ key receives `403`.
 | Add or replace a key | `set_organization_ai_key`         | `PUT /organization/ai/key`         |
 | Remove the key       | `remove_organization_ai_key`      | `DELETE /organization/ai/key`      |
 | Choose Sites         | `set_organization_ai_site_access` | `PUT /organization/ai/site-access` |
+| Set the second check | `set_organization_ai_review`      | `PUT /organization/ai/review`      |
+| Choose the models    | `set_organization_ai_models`      | `PUT /organization/ai/models`      |
+| Add another provider's key | `set_organization_ai_provider_key` | `PUT /organization/ai/providers/{provider}/key` |
+| Remove it            | `remove_organization_ai_provider_key` | `DELETE /organization/ai/providers/{provider}/key` |
 
 `GET /organization/ai` returns the provider (`anthropic`), whether a key is
 `configured`, the masked `key` (`last4`, `verified_at`, `set_at`, `set_by`,
-`set_by_email`) or `null`, `site_access` (`mode` and `site_ids`), every Site of
+`set_by_email`) or `null`, `site_access` (`mode` and `site_ids`),
+`review_changes` (the second check, `true` by default), `models`, `providers`
+(other model providers a key can be added for, such as `openai`, each with
+`configured` and the masked `key`), every Site of
 the Organization with `ai_enabled`, `encryption_available` and the portal's
 `settings_path`. Every route returns the same summary with
 `Cache-Control: no-store`.
@@ -173,6 +276,29 @@ the Organization with `ai_enabled`, `encryption_available` and the portal's
 
 Send `{ "mode": "all" }` to allow every Site, including future Sites.
 
+```json
+{ "review_changes": false }
+```
+
+`PUT /organization/ai/review` takes exactly this field, `true` or `false`.
+
+```json
+{ "assistant": "claude-sonnet", "review": "claude-haiku" }
+```
+
+`PUT /organization/ai/models` takes `assistant`, `review` or both, each the
+`id` of a family in `models.families`. A family that is not sent keeps its
+choice. In the summary, `models.assistant` and `models.review` each hold the
+chosen `family` with the `model` id and `name` it stands for in this Core
+release, and `models.families` lists the families to choose from with `label`,
+`provider`, `provider_label`, `available` (whether that provider's key is
+set), `model`, `name` and list `price` (`input` and `output`, US dollars per
+million tokens). Read the list instead of assuming ids: it follows the model
+catalog of the installed release.
+
+`PUT /organization/ai/providers/openai/key` takes `{ "api_key": "sk-..." }`
+and `DELETE` removes it.
+
 <Aside type="caution">
   Prefer entering the key in the portal. A key sent through an agent passes
   through that conversation and the client's history. Typeroll never returns the
@@ -185,7 +311,7 @@ Send `{ "mode": "all" }` to allow every Site, including future Sites.
 | ----------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | Setup       | An owner or admin adds the key in the portal. Existing Organizations must add their own key. | The same portal page. The server needs `INTEGRATIONS_SECRET_KEY` to store keys. |
 | Server key  | None. Typeroll Cloud has no platform AI key.                                                 | None. `ANTHROPIC_API_KEY` is no longer read; remove it from an old environment. |
-| AI endpoint | Anthropic                                                                                    | Anthropic, or a compatible endpoint set with the optional `ANTHROPIC_BASE_URL`. |
+| AI endpoint | Anthropic, and OpenAI when the Organization adds that key                                    | The same, or compatible endpoints set with the optional `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL`. |
 
 See [self-hosting](../self-hosting/) for the server environment.
 
@@ -199,10 +325,14 @@ See [self-hosting](../self-hosting/) for the server environment.
 | `ai_key_rejected`        | 422    | Anthropic rejected the key. Check that it is active in the Anthropic Console and copied in full. Nothing was saved.  |
 | `ai_key_unverified`      | 502    | Anthropic could not be reached to verify the key. Nothing was saved. Try again later.                                |
 | `encryption_unavailable` | 503    | The server cannot store secrets. A self-hosting operator configures `INTEGRATIONS_SECRET_KEY`.                       |
-| `ai_key_required`        | 409    | Sites were chosen before a key exists. Add a key first.                                                              |
+| `ai_key_required`        | 409    | Sites or models were chosen, or the second check was set, before a key exists. Add a key first.                      |
+| `invalid_review_changes` | 400    | The body must be `{ "review_changes": true }` or `{ "review_changes": false }`.                                      |
+| `invalid_model_family`   | 400    | Send `assistant`, `review` or both, each a family id from `models.families`, and nothing else.                       |
+| `ai_provider_key_required` | 409  | The family belongs to a provider whose key is not set. Add that provider's key first.                                |
+| `unknown_ai_provider`    | 404    | No key can be added for this provider. `providers` in the summary lists the ones that can.                           |
 | `unknown_site`           | 400    | A Site id does not belong to this Organization. Shared Sites follow their owner Organization's setting.              |
 | `invalid_site_access`    | 400    | `mode` must be `all` or `selected`, and `selected` needs a `site_ids` array.                                         |
 
-`ai_not_enabled` is returned by the portal's chat route
-(`POST /api/sites/{siteId}/chat`). MCP tools and the public API for content are
+`ai_not_enabled` is returned by the conversation routes
+(`/api/v1/sites/{siteId}/chat/…`). MCP tools and the public API for content are
 never gated by this setting.

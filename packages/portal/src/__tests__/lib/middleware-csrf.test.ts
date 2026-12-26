@@ -68,6 +68,30 @@ describe('middleware CSRF — bearer auth exemption', () => {
     expect(res.status).toBe(403);
   });
 
+  // The built-in assistant's own calls (lib/chat/turn-token.ts) carry a sealed token, never a cookie.
+  it.each([
+    ['POST', '/api/v1/sites/s/pages'],
+    ['PATCH', '/api/v1/sites/s/pages/home/blocks/b1'],
+    ['DELETE', '/api/v1/sites/s/redirects/r1'],
+  ])('permits the assistant\'s turn token %s on the site API without Origin: %s', async (method, pathname) => {
+    const res = await callMiddleware({ method, pathname, authorization: 'Bearer typeroll_chat_x' });
+    expect(res.status).toBe(200);
+  });
+
+  it.each([
+    '/api/sites/s/pages', '/api/sites/s/chat/conversations', '/api/sites/s/deploy',
+    '/api/v1/organization/ai', '/api/v1/organization/api-keys', '/api/v1/organization/members',
+    '/api/v1/sites', '/api/v1/sites-other/s', '/api/orgs/o/members', '/api/internal-admin/builds',
+  ])('does not exempt a turn-token-shaped bearer outside the site API: %s', async (pathname) => {
+    const res = await callMiddleware({ method: 'POST', pathname, authorization: 'Bearer typeroll_chat_x' });
+    expect(res.status).toBe(403);
+  });
+
+  it.each(['Bearer typeroll_chat_', 'Bearer typeroll_chat_a b', 'typeroll_chat_x', 'Basic typeroll_chat_x'])('does not exempt a malformed turn token header on the site API: %s', async (authorization) => {
+    const res = await callMiddleware({ method: 'POST', pathname: '/api/v1/sites/s/pages', authorization });
+    expect(res.status).toBe(403);
+  });
+
   it('keeps site API mutations without bearer subject to CSRF', async () => {
     const res = await callMiddleware({ method: 'PUT', pathname: '/api/v1/sites/site/pages/page/owner-fields' });
     expect(res.status).toBe(403);

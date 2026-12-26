@@ -11,6 +11,7 @@
 .org-ai__actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
 .org-ai .btn { min-height: 44px; }
 .org-ai .field input { min-height: 44px; }
+.org-ai .field select { min-height: 44px; }
 .org-ai__fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .org-ai__fieldset legend { font-size: 0.875rem; font-weight: 500; padding: 0; margin-bottom: 0.25rem; }
 .org-ai__choice {

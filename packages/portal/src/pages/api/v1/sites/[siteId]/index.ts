@@ -4,7 +4,7 @@
 // their own endpoint at /v1/sites/{siteId}/settings.
 
 import type { APIRoute } from 'astro';
-import { apiError, requireApiKey, apiResponse } from '../../../../../lib/api-auth';
+import { apiError, requireApiKey, apiResponse, isAssistantCall } from '../../../../../lib/api-auth';
 import { publicUrlsFor } from '../../../../../lib/site-public-urls';
 import { getStore } from '../../../../../lib/datastore';
 import { siteLifecycleState } from '../../../../../lib/site-lifecycle';
@@ -104,6 +104,8 @@ export const PATCH: APIRoute = async ({ request, params }) => {
 
   if (body.ai_scripts_enabled !== undefined) {
     if (ctx.permission !== 'admin') return apiError('Insufficient permission (admin required)', 403, ctx);
+    // The assistant does not decide what the assistant may do.
+    if (isAssistantCall(ctx)) return apiError('The built-in assistant cannot change this setting. A site administrator changes it under Settings ("Allow AI to write block scripts").', 403, ctx, { code: 'assistant_setting_refused' });
     if (typeof body.ai_scripts_enabled !== 'boolean') return apiError('ai_scripts_enabled must be boolean');
     update.ai_scripts_enabled = body.ai_scripts_enabled;
   }

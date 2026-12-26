@@ -15,7 +15,9 @@
     "bindings": [
       // One object per site, per organization and one global object. Stubs are
       // always created through `jurisdiction("eu")`.
-      { "name": "STORE", "class_name": "DocumentStore" }
+      { "name": "STORE", "class_name": "DocumentStore" },
+      // One object per conversation with the built-in assistant, in the same jurisdiction.
+      { "name": "CHAT", "class_name": "ChatConversation" }
     ]
   },
   // Cutover exports and checkpoints (runbook). Steps run only with
@@ -24,7 +26,8 @@
     { "binding": "MIGRATION", "bucket_name": "typeroll-migration", "jurisdiction": "eu" }
   ],
   "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["DocumentStore"] }
+    { "tag": "v1", "new_sqlite_classes": ["DocumentStore"] },
+    { "tag": "v2", "new_sqlite_classes": ["ChatConversation"] }
   ],
   "triggers": { "crons": ["*/5 * * * *"] },
   // Store alarms deliver due work through this Worker's own entrypoint.

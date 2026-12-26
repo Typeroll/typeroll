@@ -107,6 +107,18 @@ export interface OrganizationAiSettings {
   /** When Anthropic accepted the key. A key is stored only after it did. */
   key_verified_at: string | null;
   site_access: AiSiteAccess;
+  /**
+   * Whether a second, small model reads the assistant's changes against the
+   * rules for building on Typeroll and the site's own guidance, once per
+   * message (portal: lib/chat/review.ts). On unless set to false.
+   */
+  review_changes?: boolean;
+  /** The model family of the assistant, for example `claude-sonnet` or `gpt-sol`. Absent: `claude-sonnet`. The newest model of the family is used. */
+  assistant_model_family?: string;
+  /** The model family of the second check. Absent: `claude-haiku`. */
+  review_model_family?: string;
+  /** Keys for other model providers (for example `openai`), sealed like `encrypted_api_key` and never returned. */
+  provider_keys?: Record<string, { encrypted_api_key: string; key_last4: string; set_by: string; set_by_email: string | null; set_at: string }>;
   updated_at: string;
   updated_by: string;
 }

@@ -1,7 +1,8 @@
 // Organization AI settings routes and gating.
-//   Portal: /api/orgs/ai, /api/orgs/ai/key, /api/orgs/ai/site-access
-//   API:    /api/v1/organization/ai, .../key, .../site-access
-//   Chat:   /api/sites/{siteId}/chat answers 403 ai_not_enabled without access
+//   Portal: /api/orgs/ai, /api/orgs/ai/key, /api/orgs/ai/site-access, /api/orgs/ai/review,
+//           /api/orgs/ai/models
+//   API:    /api/v1/organization/ai, .../key, .../site-access, .../review, .../models
+//   Chat:   /api/sites/{siteId}/chat/conversations answers 403 ai_not_enabled without access
 // MCP and the public API never depend on the setting.
 //
 // The cookie-less dev session is `dev-user` in organization `default`.
@@ -10,11 +11,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { APIRoute } from 'astro';
 import { MAIN_VERSION_ID, paths } from '@typeroll/shared';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
-
-vi.mock('../../lib/anthropic', async (original) => ({
-  ...(await original<typeof import('../../lib/anthropic')>()),
-  runChatTurn: vi.fn(async () => ({ reply: 'synthetic reply', actions: [], tool_calls: [], iterations: 1 })),
-}));
 
 const ORG = 'default';
 const OWNER_ORG = 'owner-org';
@@ -74,6 +70,8 @@ async function portalRoutes() {
     index: await import('../../pages/api/orgs/ai/index'),
     key: await import('../../pages/api/orgs/ai/key'),
     access: await import('../../pages/api/orgs/ai/site-access'),
+    review: await import('../../pages/api/orgs/ai/review'),
+    models: await import('../../pages/api/orgs/ai/models'),
   };
 }
 
@@ -105,6 +103,59 @@ describe('portal organization AI routes', () => {
     expect(removed.json).toMatchObject({ configured: false, key: null });
   });
 
+  it('lets an owner switch the second check off and on, and only with a key', async () => {
+    const { index, key, review } = await portalRoutes();
+    const early = await call(review.PUT, 'PUT', '/api/orgs/ai/review', { body: { review_changes: false } });
+    expect(early.status).toBe(409);
+    expect(early.json.code).toBe('ai_key_required');
+    anthropic(200);
+    expect((await call(key.PUT, 'PUT', '/api/orgs/ai/key', { body: { api_key: FAKE_KEY } })).json.review_changes).toBe(true);
+
+    const off = await call(review.PUT, 'PUT', '/api/orgs/ai/review', { body: { review_changes: false } });
+    expect(off.status).toBe(200);
+    expect(off.headers.get('cache-control')).toBe('no-store');
+    expect(off.json.review_changes).toBe(false);
+    expect(off.text).not.toContain(FAKE_KEY);
+    expect((await call(index.GET, 'GET', '/api/orgs/ai')).json.review_changes).toBe(false);
+    expect((await store().then((s) => s.getDoc<{ review_changes?: boolean }>(paths.organizationAiSettings(ORG))))!.review_changes).toBe(false);
+
+    for (const body of [{ review_changes: 'false' }, {}, { review_changes: true, mode: 'all' }]) {
+      const bad = await call(review.PUT, 'PUT', '/api/orgs/ai/review', { body });
+      expect(bad.status).toBe(400);
+      expect(bad.json.code).toBe('invalid_review_changes');
+    }
+    expect((await call(index.GET, 'GET', '/api/orgs/ai')).json.review_changes).toBe(false);
+    expect((await call(review.PUT, 'PUT', '/api/orgs/ai/review', { body: { review_changes: true } })).json.review_changes).toBe(true);
+  });
+
+  it('lets an owner choose the model families, and only with a key', async () => {
+    const { index, key, models } = await portalRoutes();
+    const path = '/api/orgs/ai/models';
+    const early = await call(models.PUT, 'PUT', path, { body: { assistant: 'claude-opus' } });
+    expect(early.status).toBe(409);
+    expect(early.json.code).toBe('ai_key_required');
+    anthropic(200);
+    const first = await call(key.PUT, 'PUT', '/api/orgs/ai/key', { body: { api_key: FAKE_KEY } });
+    expect(first.json.models).toMatchObject({ assistant: { family: 'claude-sonnet' }, review: { family: 'claude-haiku' } });
+    expect(first.json.models.families.map((family: { id: string }) => family.id)).toEqual(expect.arrayContaining(['claude-opus', 'claude-sonnet', 'claude-haiku', 'gpt-sol']));
+
+    const set = await call(models.PUT, 'PUT', path, { body: { assistant: 'claude-opus' } });
+    expect(set.status).toBe(200);
+    expect(set.headers.get('cache-control')).toBe('no-store');
+    expect(set.json.models).toMatchObject({ assistant: { family: 'claude-opus' }, review: { family: 'claude-haiku' } });
+    expect(set.json.models.assistant.model).toBe(set.json.models.families.find((family: { id: string }) => family.id === 'claude-opus').model);
+    expect(set.text).not.toContain(FAKE_KEY);
+    expect((await call(models.PUT, 'PUT', path, { body: { review: 'claude-sonnet' } })).json.models).toMatchObject({ assistant: { family: 'claude-opus' }, review: { family: 'claude-sonnet' } });
+
+    for (const body of [{}, { assistant: 'gpt' }, { assistant: 'claude-opus', review: 'x' }, { assistant: 'claude-haiku', version: '5' }, { review: true }]) {
+      const bad = await call(models.PUT, 'PUT', path, { body });
+      expect(bad.status).toBe(400);
+      expect(bad.json.code).toBe('invalid_model_family');
+    }
+    expect((await call(index.GET, 'GET', '/api/orgs/ai')).json.models).toMatchObject({ assistant: { family: 'claude-opus' }, review: { family: 'claude-sonnet' } });
+    expect(await (await store()).getDoc(paths.organizationAiSettings(ORG))).toMatchObject({ assistant_model_family: 'claude-opus', review_model_family: 'claude-sonnet' });
+  });
+
   it('reports a rejected key without echoing it', async () => {
     const { key } = await portalRoutes();
     anthropic(401);
@@ -125,7 +176,9 @@ describe('portal organization AI routes', () => {
       await (await store()).deleteDoc(`${paths.members(ORG)}/dev-user`);
     } else await setRole(role, enforced);
     const verify = anthropic(200);
-    const { index, key, access } = await portalRoutes();
+    const { index, key, access, review, models } = await portalRoutes();
+    expect((await call(models.PUT, 'PUT', '/api/orgs/ai/models', { body: { assistant: 'claude-opus' } })).status).toBe(403);
+    expect((await call(review.PUT, 'PUT', '/api/orgs/ai/review', { body: { review_changes: false } })).status).toBe(403);
     expect((await call(index.GET, 'GET', '/api/orgs/ai')).status).toBe(403);
     expect((await call(key.PUT, 'PUT', '/api/orgs/ai/key', { body: { api_key: FAKE_KEY } })).status).toBe(403);
     expect((await call(key.DELETE, 'DELETE', '/api/orgs/ai/key')).status).toBe(403);
@@ -140,6 +193,8 @@ describe('public API organization AI routes', () => {
       index: await import('../../pages/api/v1/organization/ai/index'),
       key: await import('../../pages/api/v1/organization/ai/key'),
       access: await import('../../pages/api/v1/organization/ai/site-access'),
+      review: await import('../../pages/api/v1/organization/ai/review'),
+      models: await import('../../pages/api/v1/organization/ai/models'),
     };
   }
   async function token(orgId: string, siteId: string | null) {
@@ -170,6 +225,54 @@ describe('public API organization AI routes', () => {
     expect((await call(key.DELETE, 'DELETE', '/api/v1/organization/ai/key', { token: orgKey })).json.configured).toBe(false);
   });
 
+  it('lets an organization key switch the second check, and refuses it without a key', async () => {
+    const { index, key, review } = await apiRoutes();
+    const orgKey = await token(ORG, null);
+    const path = '/api/v1/organization/ai/review';
+    const early = await call(review.PUT, 'PUT', path, { token: orgKey, body: { review_changes: false } });
+    expect(early.status).toBe(409);
+    expect(early.json.code).toBe('ai_key_required');
+    anthropic(200);
+    await call(key.PUT, 'PUT', '/api/v1/organization/ai/key', { token: orgKey, body: { api_key: FAKE_KEY } });
+    expect((await call(index.GET, 'GET', '/api/v1/organization/ai', { token: orgKey })).json.review_changes).toBe(true);
+    const off = await call(review.PUT, 'PUT', path, { token: orgKey, body: { review_changes: false } });
+    expect(off.status).toBe(200);
+    expect(off.headers.get('cache-control')).toBe('no-store');
+    expect(off.json.review_changes).toBe(false);
+    const bad = await call(review.PUT, 'PUT', path, { token: orgKey, body: { review_changes: 0 } });
+    expect(bad.status).toBe(400);
+    expect(bad.json.code).toBe('invalid_review_changes');
+    expect((await call(review.PUT, 'PUT', path, { token: orgKey, body: { review_changes: true } })).json.review_changes).toBe(true);
+    // A site-scoped key and another organization's key never reach this one.
+    expect((await call(review.PUT, 'PUT', path, { token: await token(ORG, SITE), body: { review_changes: false } })).status).toBe(403);
+    expect((await call(review.PUT, 'PUT', path, { token: await token(OWNER_ORG, null), body: { review_changes: false } })).status).toBe(409);
+    expect((await call(index.GET, 'GET', '/api/v1/organization/ai', { token: orgKey })).json.review_changes).toBe(true);
+    expect((await call(review.PUT, 'PUT', path, { body: { review_changes: false } })).status).toBe(401);
+  });
+
+  it('lets an organization key choose the model families, and refuses it without a key', async () => {
+    const { index, key, models } = await apiRoutes();
+    const orgKey = await token(ORG, null);
+    const path = '/api/v1/organization/ai/models';
+    const early = await call(models.PUT, 'PUT', path, { token: orgKey, body: { review: 'claude-sonnet' } });
+    expect(early.status).toBe(409);
+    expect(early.json.code).toBe('ai_key_required');
+    anthropic(200);
+    await call(key.PUT, 'PUT', '/api/v1/organization/ai/key', { token: orgKey, body: { api_key: FAKE_KEY } });
+    const set = await call(models.PUT, 'PUT', path, { token: orgKey, body: { assistant: 'claude-haiku', review: 'claude-sonnet' } });
+    expect(set.status).toBe(200);
+    expect(set.headers.get('cache-control')).toBe('no-store');
+    expect(set.json.models).toMatchObject({ assistant: { family: 'claude-haiku' }, review: { family: 'claude-sonnet' } });
+    const bad = await call(models.PUT, 'PUT', path, { token: orgKey, body: { assistant: 'claude-sonnet-5-5' } });
+    expect(bad.status).toBe(400);
+    expect(bad.json.code).toBe('invalid_model_family');
+    // A site-scoped key and another organization's key never reach this one.
+    expect((await call(models.PUT, 'PUT', path, { token: await token(ORG, SITE), body: { assistant: 'claude-opus' } })).status).toBe(403);
+    expect((await call(models.PUT, 'PUT', path, { token: await token(OWNER_ORG, null), body: { assistant: 'claude-opus' } })).status).toBe(409);
+    expect((await call(models.PUT, 'PUT', path, { body: { assistant: 'claude-opus' } })).status).toBe(401);
+    expect((await call(index.GET, 'GET', '/api/v1/organization/ai', { token: orgKey })).json.models).toMatchObject({ assistant: { family: 'claude-haiku' }, review: { family: 'claude-sonnet' } });
+  });
+
   it('refuses site-scoped keys and keeps organizations apart', async () => {
     const { index, key } = await apiRoutes();
     anthropic(200);
@@ -198,42 +301,76 @@ describe('public API organization AI routes', () => {
 });
 
 describe('AI chat gating', () => {
+  const stored = async (orgId: string, siteId: string) => (await store()).listDocs<{ id: string; user_id: string }>(paths.chatConversations(orgId, siteId, MAIN_VERSION_ID));
   async function chat(siteId: string) {
-    const route = await import('../../pages/api/sites/[siteId]/chat');
-    return call(route.POST, 'POST', `/api/sites/${siteId}/chat`, { body: { message: 'Hello' }, params: { siteId } });
+    const route = await import('../../pages/api/sites/[siteId]/chat/conversations/index');
+    return call(route.POST, 'POST', `/api/sites/${siteId}/chat/conversations`, { body: {}, params: { siteId } });
   }
   async function enable(orgId: string, access: { mode: string; site_ids?: string[] }) {
     const { setAiKey, setAiSiteAccess } = await import('../../lib/ai/organization-ai');
     await setAiKey(orgId, { userId: 'owner' }, FAKE_KEY, (async () => new Response('{}', { status: 200 })) as never);
     await setAiSiteAccess(orgId, { userId: 'owner' }, access);
   }
+  // Creating a conversation only writes its record; the object is not called.
+  async function runtime() {
+    const unused = async () => { throw new Error('The conversation object is not expected to be called.'); };
+    (await import('../../lib/chat/runtime')).setChatRuntime(() => ({
+      conversation: () => ({ send: unused, snapshot: unused, stop: unused, events: unused, destroy: unused }),
+    }));
+  }
+  afterEach(async () => { (await import('../../lib/chat/runtime')).setChatRuntime(null); });
 
   it('answers 403 ai_not_enabled and stores nothing without access', async () => {
+    await runtime();
+    const { AI_NOT_ENABLED_MESSAGE } = await import('../../lib/ai/organization-ai');
     const res = await chat(SITE);
     expect(res.status).toBe(403);
     expect(res.json.code).toBe('ai_not_enabled');
+    expect(res.json.error).toBe(AI_NOT_ENABLED_MESSAGE);
     expect(res.json.error).toContain('Organization settings → AI assistant');
-    expect(await (await store()).listDocs(paths.chat(ORG, SITE))).toEqual([]);
+    expect(await stored(ORG, SITE)).toEqual([]);
+  });
+
+  it('creates and stores a conversation with access', async () => {
+    await runtime();
+    await enable(ORG, { mode: 'selected', site_ids: [SITE] });
+    const res = await chat(SITE);
+    expect(res.status).toBe(201);
+    expect(res.json.conversation).toMatchObject({ status: 'idle', title: '' });
+    expect(await stored(ORG, SITE)).toEqual([expect.objectContaining({ id: res.json.conversation.id, user_id: 'dev-user' })]);
+  });
+
+  it('answers 503 assistant_unavailable and stores nothing on a server without a conversation runtime', async () => {
+    await enable(ORG, { mode: 'all' });
+    const res = await chat(SITE);
+    expect(res.status).toBe(503);
+    expect(res.json.code).toBe('assistant_unavailable');
+    expect(await stored(ORG, SITE)).toEqual([]);
   });
 
   it('allows only the selected Site, and an editor there', async () => {
+    await runtime();
     await enable(ORG, { mode: 'selected', site_ids: [SITE] });
     await setRole('editor', true);
-    expect((await chat(SITE)).status).toBe(200);
+    expect((await chat(SITE)).status).toBe(201);
     expect((await chat(OTHER_SITE)).json.code).toBe('ai_not_enabled');
+    expect(await stored(ORG, OTHER_SITE)).toEqual([]);
   });
 
   it('never gives read-only viewers the chat', async () => {
+    await runtime();
     await enable(ORG, { mode: 'all' });
     await (await store()).setDoc(paths.org(ORG), { name: 'Default', roles_enforced: true });
     await (await store()).deleteDoc(`${paths.members(ORG)}/dev-user`);
     expect((await chat(SITE)).status).toBe(403);
+    expect(await stored(ORG, SITE)).toEqual([]);
     const { canUseAiChat } = await import('../../lib/ai/organization-ai');
     expect(await canUseAiChat({ orgId: ORG, siteId: SITE }, 'read')).toBe(false);
     expect(await canUseAiChat({ orgId: ORG, siteId: SITE }, 'write')).toBe(true);
   });
 
   it('uses the OWNER organization’s key and allowlist on a shared-in Site', async () => {
+    await runtime();
     const s = await store();
     const share = { site_id: SHARED_SITE, owner_org_id: OWNER_ORG, shared_with_org_id: ORG, permission: 'write', created_at: Date.now(), created_by: 'seed' };
     await s.setDoc(paths.share(OWNER_ORG, SHARED_SITE, 'share-1'), share);
@@ -242,7 +379,9 @@ describe('AI chat gating', () => {
     await enable(ORG, { mode: 'all' });
     expect((await chat(SHARED_SITE)).json.code).toBe('ai_not_enabled');
     await enable(OWNER_ORG, { mode: 'selected', site_ids: [SHARED_SITE] });
-    expect((await chat(SHARED_SITE)).status).toBe(200);
+    expect((await chat(SHARED_SITE)).status).toBe(201);
+    // The record belongs to the Site, so it lives with the owner organization.
+    expect(await stored(OWNER_ORG, SHARED_SITE)).toHaveLength(1);
   });
 });
 

@@ -7,6 +7,7 @@
 // for markup and CSS problems), and the definition as it would be stored.
 // Writes nothing, so a read-only key may call it.
 
+import { assistantCodeGated } from '../../../../../../lib/api-auth';
 import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
 import { validateBlockTypeDraft } from '../../../../../../lib/block-type-write';
@@ -20,6 +21,6 @@ export const POST: APIRoute = async ({ request, params }) => {
   const typeId = new URL(request.url).searchParams.get('type_id') ?? undefined;
   // As in the portal: a read-only caller's definition may not carry a script,
   // nor may an Extension installation's (lib/installation-script-guard.ts).
-  const outcome = await validateBlockTypeDraft(ctx, body, { typeId, allowScript: ctx.permission !== 'read' && !ctx.extensionIdentity });
+  const outcome = await validateBlockTypeDraft(ctx, body, { typeId, allowScript: ctx.permission !== 'read' && !ctx.extensionIdentity && !assistantCodeGated(ctx) });
   return apiResponse(ctx, outcome.body, outcome.status);
 };

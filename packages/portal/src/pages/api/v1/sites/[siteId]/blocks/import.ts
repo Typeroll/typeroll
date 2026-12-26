@@ -12,6 +12,8 @@ import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-
 import { blockPackageBodyTooLarge, MAX_BLOCK_PACKAGE_BODY_BYTES, unpackBlockPackage, BlockPackageError } from '../../../../../../lib/block-packages';
 import { readBoundedRequest } from '../../../../../../lib/packages/package-requests';
 import { BLOCK_TYPE_WRITE_REQUIRED, importBlockTypePackage, parseConflictMode } from '../../../../../../lib/block-type-write';
+import { assistantCodeGated } from '../../../../../../lib/api-auth';
+import { ASSISTANT_SCRIPT_REFUSAL } from '../../../../../../lib/block-script-gate';
 import { INSTALLATION_SCRIPT_REFUSAL, installationPackageCodeWrites } from '../../../../../../lib/installation-script-guard';
 
 export const POST: APIRoute = async ({ request, params }) => {
@@ -58,6 +60,10 @@ export const POST: APIRoute = async ({ request, params }) => {
   // on create (see lib/block-script-gate.ts); the import is audit-logged.
   // An Extension installation credential cannot import code: neither a type's
   // `script` nor code fields in a composition (lib/installation-script-guard.ts).
+  if (assistantCodeGated(ctx)) {
+    const refused = await installationPackageCodeWrites(ctx, result.blocks);
+    if (refused.length) return apiError(ASSISTANT_SCRIPT_REFUSAL, 403, ctx, { code: 'assistant_code_refused', details: { paths: refused } });
+  }
   if (ctx.extensionIdentity) {
     const refused = await installationPackageCodeWrites(ctx, result.blocks);
     if (refused.length) return apiError(INSTALLATION_SCRIPT_REFUSAL, 403, ctx, { code: 'installation_code_refused', details: { paths: refused } });

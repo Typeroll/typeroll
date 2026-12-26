@@ -35,6 +35,7 @@ const RUNTIME_ONLY = new Set([
   'deploys',
   'working_copies',
   'chat_messages',
+  'chat_conversations',
 ]);
 
 const isRuntimeOnly = (name) => RUNTIME_ONLY.has(name) || name.startsWith('_tombstones_');

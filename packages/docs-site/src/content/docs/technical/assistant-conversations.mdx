@@ -1,0 +1,181 @@
+---
+title: Assistant conversations API
+description: Start a conversation with the built-in AI assistant, send messages, follow the answer and stop it, from the portal, a mobile app or a script.
+---
+
+The built-in [AI assistant](../../guides/ai-assistant/) is reached through one
+API, which the portal's own chat uses too. A client starts a conversation,
+sends a message, and reads the conversation's **snapshot** until the assistant
+is done. The work runs on the server: a client that loses its connection, or
+is closed, misses nothing and reads the result when it returns.
+
+Available from Core 0.3.176.
+
+## Who may call it
+
+A conversation belongs to one person on one Site version. Authenticate as that
+person: a personal connection (OAuth), sent as `Authorization: Bearer …`, with
+the `Typeroll-Organization` header where the person belongs to several
+Organizations. An Organization or Site API key stands for no person and
+receives `403 personal_token_required`.
+
+The person needs write permission on the Site, and the Site needs the
+assistant: an Organization owner or admin
+[adds a key and allows the Site](../../guides/ai-assistant/). The assistant
+acts with the person's own permission, read again for every tool call.
+
+All routes are below `/api/v1/sites/{siteId}/chat`. Add `?version={versionId}`
+to work on a branch.
+
+| Action                      | Route                                           |
+| --------------------------- | ----------------------------------------------- |
+| List the person's conversations | `GET /conversations`                        |
+| Start a conversation        | `POST /conversations`                           |
+| Read a conversation         | `GET /conversations/{id}`                       |
+| Send a message              | `POST /conversations/{id}/messages`             |
+| Follow changes              | `GET /conversations/{id}/events`                |
+| Stop the running answer     | `POST /conversations/{id}/stop`                 |
+| Delete a conversation       | `DELETE /conversations/{id}`                    |
+| Open a film upload          | `POST /film-uploads`                            |
+
+## Start and list
+
+`POST /conversations` takes an empty object, or `{ "page_id": "…" }` for a
+conversation started from a page. It answers `201` with the conversation:
+
+```json
+{ "conversation": { "id": "my41a7kv5y9mmt", "title": "", "status": "idle", "created_at": "…", "updated_at": "…" } }
+```
+
+The title is taken from the first message. `GET /conversations` returns the
+person's conversations on this Site version, newest first, and `film`: whether
+this person can attach film here.
+
+## Send a message
+
+```json
+{
+  "id": "b3c1f2a09d7e4c55",
+  "text": "Add a section with our opening hours to the Contact page.",
+  "attachments": [{ "cdn_url": "https://…/shop-front.jpg", "filename": "shop-front.jpg", "mime_type": "image/jpeg" }],
+  "active_page_id": "contact"
+}
+```
+
+- `id` is the client's own id for this message: 8 to 64 letters, digits, `-`
+  or `_`. Sending the same id again never adds a second message, so a client
+  that did not see the answer to its request sends it again.
+- `text` is at most 20,000 characters. A message needs a text or an attachment.
+- `attachments` holds up to eight files. A picture is first uploaded to the
+  Site's Media library and named by its `cdn_url`. A film is named by its
+  `upload_id`; see [Film](#film).
+- `active_page_id` names the page the person is looking at, so "this page"
+  means something.
+
+The answer is `202` with `{ "id": "…", "status": "accepted" }`: the message is
+stored and the assistant has started. While it works, another message answers
+`409 conversation_busy`; wait for the answer or stop it.
+
+## Read the snapshot
+
+`GET /conversations/{id}` returns the conversation and its snapshot:
+
+```json
+{
+  "conversation": { "id": "…", "title": "Add a section with our opening hours…", "status": "idle", "created_at": "…", "updated_at": "…" },
+  "snapshot": {
+    "id": "…",
+    "status": "idle",
+    "revision": 1798266234864,
+    "messages": [
+      { "id": "b3c1f2a09d7e4c55", "role": "user", "text": "Add a section…", "created_at": "…" },
+      {
+        "id": "a-12", "role": "assistant", "text": "I added the opening hours…", "created_at": "…",
+        "tool_calls": [{ "name": "get_page_blocks", "ok": true }, { "name": "add_block", "ok": true }],
+        "actions": [{ "type": "add_block", "description": "Added a block", "href": "/app/sites/…/pages/contact", "link_label": "Open page" }]
+      }
+    ],
+    "usage": {
+      "assistant": { "requests": 3, "input_tokens": 41250, "output_tokens": 1830, "cache_read_tokens": 27400, "cache_write_tokens": 13700, "cost_usd": 0.0832, "models": ["claude-sonnet-5-5"] },
+      "review": { "requests": 1, "input_tokens": 2100, "output_tokens": 310, "cache_read_tokens": 0, "cache_write_tokens": 0, "cost_usd": 0.000365, "models": ["claude-haiku-5-5"] }
+    }
+  }
+}
+```
+
+- `status` is `working` while the assistant runs and `idle` when it is done.
+- While it works, `live` holds the answer written so far and the tools
+  running: `{ "text": "…", "tool_calls": [{ "name": "add_block", "ok": true, "running": true }] }`.
+- A message the assistant could not answer has `error` and an empty `text`.
+- A tool call that failed has `ok: false` and `error`, the reason the assistant
+  was given (at most 400 characters).
+- `after_review: true` marks an answer written after the
+  [second check](../../guides/ai-assistant/#second-check-of-the-assistants-changes)
+  had remarks.
+- `actions` are the changes of the answer, each with the portal address where
+  a person continues.
+- `usage` counts the requests of the whole conversation and what they cost at
+  list price in US dollars: `assistant` for the conversation's own requests and
+  `review` for its second checks, each with `requests`, the token counts,
+  `cost_usd` and the `models` used. It is an estimate for the person; the
+  invoice comes from the model provider.
+- The snapshot holds the newest 200 messages.
+
+## Follow changes
+
+`GET /conversations/{id}/events` is a server-sent event stream. It sends one
+event when it opens and one for every change, at most four a second:
+
+```
+event: change
+data: {"revision":1798266234864,"status":"working"}
+```
+
+The event carries no content. Read the snapshot when `revision` is newer than
+the one you hold. A client without event streams polls the snapshot instead;
+the result is the same.
+
+## Stop and delete
+
+`POST /conversations/{id}/stop` ends the running answer. Changes the assistant
+already made stay. `DELETE /conversations/{id}` stops it and erases the
+conversation with its transcript. Deleting a branch or a Site erases its
+conversations.
+
+## Film
+
+Film is taken by the Advanced Design app, so a
+person can attach one on a Site that has the app, as a Site administrator.
+`GET /conversations` says so with `film: true`.
+
+1. `POST /film-uploads` with `{ "filename": "tour.mp4", "content_type": "video/mp4", "size": 48211200 }`.
+   MP4, MOV or WebM, at most 4 GB. The answer names the `upload_id`, the
+   `part_size`, the number of `parts`, a `part_url` and a `complete_url`.
+2. `PUT` each part to `part_url` with `{n}` replaced by the part number, from 1.
+   Keep the `part_number` and `etag` of each answer.
+3. `POST` `{ "parts": [{ "part_number": 1, "etag": "…" }] }` to `complete_url`.
+4. Send the message with the attachment `{ "upload_id": "…", "filename": "tour.mp4", "mime_type": "video/mp4" }`.
+
+The assistant then asks the app to prepare the film and places the result.
+
+## Errors
+
+| Code                      | Status | Meaning                                                                                  |
+| ------------------------- | ------ | ---------------------------------------------------------------------------------------- |
+| `personal_token_required` | 403    | The call was made with an Organization or Site API key.                                  |
+| `ai_not_enabled`          | 403    | The Site has no access to the assistant.                                                 |
+| `insufficient_permission` | 403    | The person can only read the Site.                                                       |
+| `conversation_not_found`  | 404    | No such conversation, or it is another person's.                                         |
+| `invalid_message`         | 400    | The id, text or attachments do not fit the limits above.                                 |
+| `conversation_busy`       | 409    | The assistant is still answering the previous message.                                   |
+| `rate_limited`            | 429    | More than 30 messages in a minute.                                                       |
+| `film_not_available`      | 404, 400 | The Site does not have Advanced Design, or the person is not a Site administrator.     |
+| `unsupported_film_type`   | 415    | Not an MP4, MOV or WebM file.                                                            |
+| `film_too_large`          | 413    | Larger than 4 GB.                                                                        |
+| `assistant_unavailable`   | 503    | This server has no conversation runtime.                                                 |
+
+## Limits of one answer
+
+One message can lead to at most 30 requests to the model and 80 tool calls.
+An answer that reaches a limit ends with an explanation; send a new message to
+continue.

@@ -199,6 +199,7 @@ export default defineConfig({
           items: [
             { label: 'Overview', slug: 'technical/overview' },
             { label: 'REST API reference', slug: 'technical/rest-api-reference' },
+            { label: 'Assistant conversations API', slug: 'technical/assistant-conversations' },
             { label: 'SEO & indexing', slug: 'technical/seo-and-indexing' },
           ],
         },

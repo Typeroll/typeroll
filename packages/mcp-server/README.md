@@ -225,10 +225,14 @@ the full reference + concrete operation recipes.
   further than the caller. New API keys are created only in the portal, so the
   secret never passes through an agent conversation.
 - **Portal AI assistant** — `read_organization_ai_settings`,
-  `set_organization_ai_key`, `remove_organization_ai_key` and
-  `set_organization_ai_site_access`: the Organization's own Anthropic key
-  (verified, encrypted, never returned) and the Sites that show the built-in
-  AI chat. Organization key, owner/admin. MCP itself never depends on it.
+  `set_organization_ai_key`, `remove_organization_ai_key`,
+  `set_organization_ai_site_access`, `set_organization_ai_review`,
+  `set_organization_ai_models`, `set_organization_ai_provider_key` and
+  `remove_organization_ai_provider_key`: the Organization's own Anthropic key
+  (verified, encrypted, never returned), the Sites that show the built-in AI
+  chat, whether a second, small model checks the assistant's changes (on by
+  default), the model family of each, and an optional key at another model
+  provider (OpenAI) for its families. Organization key, owner/admin. MCP itself never depends on it.
 - **Workflows** — `list_workflows`, `start_workflow` (migration, site planning,
   SEO/link/performance audits, content generation and improvement, schema
   markup, URL parity, rebuild & deploy), `get_workflow`, `approve_workflow`,

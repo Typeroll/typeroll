@@ -23,7 +23,7 @@ import { DELETE as revokeInvite } from '../../pages/api/sites/[siteId]/members/i
 import { POST as acceptInvite } from '../../pages/api/site-invites/accept';
 import { GET as listShares } from '../../pages/api/sites/[siteId]/shares/index';
 import { GET as listApiKeys } from '../../pages/api/sites/[siteId]/api-keys/index';
-import { POST as chat } from '../../pages/api/sites/[siteId]/chat';
+import { POST as chat } from '../../pages/api/sites/[siteId]/chat/conversations/index';
 import { GET as exportSite } from '../../pages/api/sites/[siteId]/export';
 import { GET as deletion } from '../../pages/api/sites/[siteId]/deletion';
 import { GET as apps } from '../../pages/api/sites/[siteId]/apps/index';
@@ -163,7 +163,7 @@ describe('organization surfaces stay closed to site members', () => {
   const closed: Array<[string, Handler, string, string?]> = [
     ['shares', listShares as Handler, 'shares'],
     ['api-keys', listApiKeys as Handler, 'api-keys'],
-    ['chat', chat as Handler, 'chat', 'POST'],
+    ['chat', chat as Handler, 'chat/conversations', 'POST'],
     ['export', exportSite as Handler, 'export'],
     ['deletion', deletion as Handler, 'deletion'],
     ['apps', apps as Handler, 'apps'],
@@ -181,7 +181,7 @@ describe('organization surfaces stay closed to site members', () => {
         expect(await refusal(response), name).toEqual({ status: 403, code: 'site_member_not_allowed' });
       }
       // The v1 equivalents are refused by the same rule.
-      for (const rest of ['shares', 'api-keys', 'workflows', 'chat', 'apps', 'extensions', 'integrations', 'export', 'deletion']) {
+      for (const rest of ['shares', 'api-keys', 'workflows', 'chat', 'chat/conversations', 'chat/film-uploads', 'apps', 'extensions', 'integrations', 'export', 'deletion']) {
         const guard = await guardAt(`/api/v1/sites/${SITE}/${rest}`);
         expect(!guard.ok && (await refusal(guard.response)).code, rest).toBe('site_member_not_allowed');
       }

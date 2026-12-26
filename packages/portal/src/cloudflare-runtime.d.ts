@@ -21,6 +21,8 @@ interface DurableObjectState {
   readonly storage: unknown;
   waitUntil(promise: Promise<unknown>): void;
   blockConcurrencyWhile<T>(callback: () => Promise<T>): Promise<T>;
+  /** Reset the object: the next call starts a new instance from its storage. */
+  abort(reason?: string): void;
 }
 
 interface ExecutionContext {

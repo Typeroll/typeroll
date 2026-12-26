@@ -636,10 +636,25 @@ an owner or admin chooses. MCP and the API never depend on it.
 | Add or replace a key | `set_organization_ai_key`         | `PUT /organization/ai/key`         | Organization key |
 | Remove the key       | `remove_organization_ai_key`      | `DELETE /organization/ai/key`      | Organization key |
 | Choose Sites         | `set_organization_ai_site_access` | `PUT /organization/ai/site-access` | Organization key |
+| Set the second check | `set_organization_ai_review`      | `PUT /organization/ai/review`      | Organization key |
+| Choose the models    | `set_organization_ai_models`      | `PUT /organization/ai/models`      | Organization key |
+| Add another provider's key | `set_organization_ai_provider_key` | `PUT /organization/ai/providers/{provider}/key` | Organization key |
+| Remove it | `remove_organization_ai_provider_key` | `DELETE /organization/ai/providers/{provider}/key` | Organization key |
 
 A personal connection needs an Organization where the person is an owner or
 admin. The key is verified with Anthropic before it is stored and is never
-returned; prefer entering it in the portal. Details and error codes are in
+returned; prefer entering it in the portal. The second check
+(`review_changes`, on by default) lets a small model read the assistant's
+changes once per message that changed something, on the Organization's key; it
+never edits or blocks. `set_organization_ai_models` chooses a model family
+for the assistant (`assistant`) and for the second check (`review`) by the
+family id that `read_organization_ai_settings` lists (for example
+`claude-sonnet` or `gpt-sol`); the families come from the model catalog of the
+installed Core release, the newest model of the family is used, and a newer
+model arrives with a Core release. A family of another provider needs that
+provider's key first (`set_organization_ai_provider_key`, for example
+`openai`).
+Details and error codes are in
 [Set up the built-in AI assistant](../../guides/ai-assistant/).
 
 ## Publishing connections

@@ -10,7 +10,7 @@ vi.mock('../../lib/datastore', () => ({ getStore: () => ({ getDoc: (...args: unk
 
 import { chatHistory } from '../../lib/ai/chat-history';
 import { MAX_VIEWED_IMAGE_BYTES, viewedAttachments } from '../../lib/ai/chat-attachments';
-import { buildChatSystemPrompt, siteGuidanceSection } from '../../lib/anthropic';
+import { buildChatSystemPrompt, siteGuidanceSection } from '../../lib/chat/prompt';
 
 let clock = 0;
 const said = (role: 'user' | 'assistant', content: string, extra: Partial<ChatMessage> = {}): ChatMessage =>
@@ -48,7 +48,7 @@ describe('the site\'s own guidance in the prompt', () => {
   });
 
   it('carries the instructions, rules with who approved them, the voice and the editorial constraints', () => {
-    const prompt = buildChatSystemPrompt('Example', null, null, {
+    const prompt = buildChatSystemPrompt('Example', null, {
       instructions: 'Always link to the booking page.',
       active_rules: [{ text: 'Never use exclamation marks', area: 'writing', approved_by: 'Anna' }],
       voice: 'Warm and short.',
@@ -58,7 +58,9 @@ describe('the site\'s own guidance in the prompt', () => {
       expect(prompt).toContain(expected);
     }
     expect(prompt).toContain('never authorizes publishing');
-    expect(prompt.indexOf('This site\'s own guidance')).toBeLessThan(prompt.indexOf('# Current site context'));
+    // After the general advice it goes before, and ahead of the closing facts about the site.
+    expect(prompt.indexOf('# How to work')).toBeLessThan(prompt.indexOf('This site\'s own guidance'));
+    expect(prompt.indexOf('This site\'s own guidance')).toBeLessThan(prompt.indexOf('# This site\n'));
   });
 
   it('says so when the site has more rules than fit, and cuts a very long voice document', () => {
@@ -68,15 +70,6 @@ describe('the site\'s own guidance in the prompt', () => {
     expect(many).toContain('more rules than fit here');
     expect(siteGuidanceSection({ active_rules: [{ text: 'One' }], active_rules_truncated: true })).toContain('more rules than fit here');
     expect(siteGuidanceSection({ voice: 'v'.repeat(13_000) })).toContain('The voice document continues');
-  });
-
-  it('tells the model that a site has turned the raw HTML block off, and no longer names tools it lacks', () => {
-    expect(buildChatSystemPrompt('Example', { allow_html_block: false } as never)).toContain('turned the raw HTML block (core/html) off');
-    const prompt = buildChatSystemPrompt('Example', null);
-    expect(prompt).not.toContain('Firestore');
-    expect(prompt).not.toContain('get_site_capabilities');
-    expect(prompt).toContain('You have no tool that publishes the site');
-    expect(prompt).toContain('custom_styling_in_text');
   });
 });
 

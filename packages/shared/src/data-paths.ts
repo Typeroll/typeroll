@@ -59,6 +59,9 @@ export const paths = {
     `organizations/${orgId}/sites/${siteId}/versions/${versionId}/redirects`,
   chat: (orgId: string, siteId: string, versionId: string = MAIN_VERSION_ID) =>
     `organizations/${orgId}/sites/${siteId}/versions/${versionId}/chat_messages`,
+  /** A person's conversations with the built-in assistant; each transcript is in its own conversation object. */
+  chatConversations: (orgId: string, siteId: string, versionId: string = MAIN_VERSION_ID) =>
+    `organizations/${orgId}/sites/${siteId}/versions/${versionId}/chat_conversations`,
   blockTypes: (orgId: string, siteId: string, versionId: string = MAIN_VERSION_ID) =>
     `organizations/${orgId}/sites/${siteId}/versions/${versionId}/block_types`,
   blockType: (orgId: string, siteId: string, blockTypeId: string, versionId: string = MAIN_VERSION_ID) =>

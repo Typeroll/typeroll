@@ -4,9 +4,11 @@
 //    already authorises, and as a person in the portal. The write is
 //    audit-logged like every API write and answered without a warning.
 //    The ai_scripts_enabled flag has NO effect on bearer paths.
-//  - The in-portal chat AI writes block type `script` and per-block code
-//    only when the site has ai_scripts_enabled (anthropic-tools.test.ts).
-//    gateBlockScript (unit tests here) is that site-setting gate.
+//  - The in-portal chat AI was to write block type `script` and per-block
+//    code only when the site has ai_scripts_enabled. gateBlockScript (unit
+//    tests here) is that site-setting gate. The assistant now writes through
+//    the v1 routes with the person's token and nothing calls the gate for it:
+//    see the todo in block-instance-script-gate.test.ts.
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
