@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.178
+
+- **Changed behaviour:** the deploy list is answered in pages. `GET /api/v1/sites/{siteId}/deploys` and `list_deploys` answered the newest 50 jobs at once, which was still 800 KB of summaries on a large site, and older jobs could not be read at all. They now answer 10 jobs, newest first, with `total` and `next_cursor`; `limit` (1–50) sets the page size and `cursor` (the previous `next_cursor`) reads older jobs, back to the first. A summary also leaves out the publication's bookkeeping (`git_publication`, named in `details_omitted`); `?full=true` and one job (`get_deploy_status`) answer it. A `limit` or `cursor` that cannot be read is refused with 400 `invalid_limit` or `invalid_cursor`. MCP 0.45.235.
+
 ## 0.3.177
 
 - **Changed behaviour:** the deploy list answers job summaries. `GET /api/v1/sites/{siteId}/deploys` and `list_deploys` returned every job with all its publication check findings, link warnings and changed pages, which was several megabytes for 50 jobs on a large site and more than an AI client can read. Each job is now answered without `seo_report.errors`, `seo_report.warnings`, `link_warnings` and `changed_pages.pages`; the counts stay (`error_count`, `warning_count`, `link_warnings_total`, the totals in `changed_pages`) and `details_omitted` names what was left out. `?full=true` (`full: true`) answers every job whole as before, and one job (`get_deploy_status`) is always whole. MCP 0.45.234.

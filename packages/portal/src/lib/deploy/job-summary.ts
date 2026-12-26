@@ -28,6 +28,47 @@ export function summarizeDeployJob<T extends DeployJob>(job: T): T & { details_o
     summary.changed_pages = totals;
     if (list.length) omitted.push('changed_pages.pages');
   }
+  // The publication's own bookkeeping (source snapshot, commits, checkpoints): a third of a job, and of use only for one job.
+  if (source.git_publication && typeof source.git_publication === 'object') {
+    delete summary.git_publication;
+    omitted.push('git_publication');
+  }
   if (omitted.length) summary.details_omitted = omitted;
   return summary as T & { details_omitted?: string[] };
+}
+
+export const DEPLOY_LIST_DEFAULT_LIMIT = 10;
+export const DEPLOY_LIST_MAX_LIMIT = 50;
+
+export class DeployListQueryError extends Error {
+  constructor(message: string, readonly code: 'invalid_cursor' | 'invalid_limit') { super(message); }
+}
+
+interface Listed { id?: string; started_at?: string }
+const position = (job: Listed): [string, string] => [job.started_at ?? '', job.id ?? ''];
+/** Newest first; jobs started at the same moment by id, so a page boundary between them is stable. */
+const newestFirst = (a: Listed, b: Listed): number => position(b)[0].localeCompare(position(a)[0]) || position(b)[1].localeCompare(position(a)[1]);
+const encodeCursor = (job: Listed): string => Buffer.from(JSON.stringify(position(job)), 'utf8').toString('base64url');
+
+function decodeCursor(cursor: string): [string, string] {
+  try {
+    const value = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+    if (Array.isArray(value) && value.length === 2 && value.every(part => typeof part === 'string')) return value as [string, string];
+  } catch { /* refused below */ }
+  throw new DeployListQueryError('The cursor is not one this list returned.', 'invalid_cursor');
+}
+
+/**
+ * One page of a site's deploy jobs, newest first. The cursor is the position
+ * (start time, id) of the last job of the previous page, so a job queued while
+ * someone pages does not shift the pages after it.
+ */
+export function pageDeployJobs<T extends Listed>(jobs: readonly T[], query: { cursor?: string | null; limit?: string | number | null }): { jobs: T[]; total: number; next_cursor: string | null } {
+  const limit = query.limit === undefined || query.limit === null || query.limit === '' ? DEPLOY_LIST_DEFAULT_LIMIT : Number(query.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > DEPLOY_LIST_MAX_LIMIT) throw new DeployListQueryError(`limit must be a whole number from 1 to ${DEPLOY_LIST_MAX_LIMIT}.`, 'invalid_limit');
+  const sorted = [...jobs].sort(newestFirst);
+  const after = query.cursor ? decodeCursor(query.cursor) : null;
+  const rest = after ? sorted.filter(job => newestFirst({ started_at: after[0], id: after[1] }, job) < 0) : sorted;
+  const page = rest.slice(0, limit);
+  return { jobs: page, total: sorted.length, next_cursor: rest.length > page.length ? encodeCursor(page[page.length - 1]!) : null };
 }

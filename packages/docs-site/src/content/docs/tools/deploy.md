@@ -897,13 +897,18 @@ file that does not match fails the job with
 number of parts that already arrived shows without reading each job. The field
 is additive and absent on every other job.
 
-`list_deploys` answers each job as a summary. The lists of publication check
-findings (`seo_report.errors`, `seo_report.warnings`), `link_warnings` and
-`changed_pages.pages` are left out; their counts stay (`error_count`,
+`list_deploys` answers the jobs newest first, in pages: 10 at a time unless
+`limit` (1–50) says otherwise, with `total` and `next_cursor`. Pass
+`next_cursor` back as `cursor` for older jobs; it is `null` on the last page.
+
+Each job is a summary. The lists of publication check
+findings (`seo_report.errors`, `seo_report.warnings`), `link_warnings`,
+`changed_pages.pages` and the publication's bookkeeping (`git_publication`)
+are left out; their counts stay (`error_count`,
 `warning_count`, `link_warnings_total` and the totals in `changed_pages`),
 and `details_omitted` names what was left out of that job. Read one job whole
 with `get_deploy_status`, or pass `full: true` (`?full=true`) to get every
-job whole, which is several megabytes on a large site.
+job of the page whole, which is large on a big site.
 In the portal the same retry is **Retry upload** on the site overview, in Recent
 deploys and in the editor's Publish menu, for people who may publish.
 

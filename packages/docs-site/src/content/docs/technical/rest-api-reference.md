@@ -1773,11 +1773,13 @@ Upload a failed publication's built site again without building it (no rendering
 
 Permission: `read`
 
-Recent deploy jobs, newest first (capped at 50). Returns { jobs }. Each job is a summary: the lists of publication check findings (seo_report.errors, seo_report.warnings), link_warnings and changed_pages.pages are left out, their counts stay (error_count, warning_count, link_warnings_total, changed_pages totals) and details_omitted names what was left out; read one job whole with get_deploy_status, or pass full: true for every job whole (megabytes on a large site). A failed publication whose built site is kept for an upload retry (job.failure.retry.action retry_publication_upload) also carries upload_recovery { kept, parts, files, uploaded_parts, uploading_again, upload_retries, message }, as get_deploy_status reports it in build_progress: uploaded_parts of parts already arrived, and retry_publication_upload skips them. Absent for every other job and from older servers.
+The Site's deploy jobs, newest first, in pages. Returns { jobs, total, next_cursor }: 10 jobs unless limit says otherwise (1–50); pass next_cursor back as cursor for older jobs, null on the last page. Each job is a summary: the lists of publication check findings (seo_report.errors, seo_report.warnings), link_warnings, changed_pages.pages and the publication bookkeeping (git_publication) are left out, their counts stay (error_count, warning_count, link_warnings_total, changed_pages totals) and details_omitted names what was left out; read one job whole with get_deploy_status, or pass full: true for every job of the page whole (large on a big site: use a small limit). A failed publication whose built site is kept for an upload retry (job.failure.retry.action retry_publication_upload) also carries upload_recovery { kept, parts, files, uploaded_parts, uploading_again, upload_retries, message }, as get_deploy_status reports it in build_progress: uploaded_parts of parts already arrived, and retry_publication_upload skips them. Absent for every other job and from older servers. Servers before Core 0.3.178 answer the newest 50 jobs at once without total and next_cursor.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
-| `full` | query | boolean | no | Answer every job whole, with all findings and changed pages. Default false. |
+| `limit` | query | integer | no | Jobs per page, default 10. |
+| `cursor` | query | string | no | next_cursor from the previous page. |
+| `full` | query | boolean | no | Answer every job of the page whole, with all findings and changed pages. Default false. |
 
 ### `list_published_files`
 
