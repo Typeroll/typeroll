@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.177
+
+- **Changed behaviour:** the deploy list answers job summaries. `GET /api/v1/sites/{siteId}/deploys` and `list_deploys` returned every job with all its publication check findings, link warnings and changed pages, which was several megabytes for 50 jobs on a large site and more than an AI client can read. Each job is now answered without `seo_report.errors`, `seo_report.warnings`, `link_warnings` and `changed_pages.pages`; the counts stay (`error_count`, `warning_count`, `link_warnings_total`, the totals in `changed_pages`) and `details_omitted` names what was left out. `?full=true` (`full: true`) answers every job whole as before, and one job (`get_deploy_status`) is always whole. MCP 0.45.234.
+
 ## 0.3.176
 
 - **The built-in AI assistant keeps conversations and works on the server.** The chat has separate conversations per person and Site version (**New conversation**, a list of earlier ones, delete). A message keeps being answered when the page is closed or the connection drops, **Stop** ends a running answer, and the chat shows the steps as they run, with the reason of a step that failed. The assistant now uses the same tools as an agent connected over MCP, with the same checks and warnings. Messages written in the chat before this version are not carried over.

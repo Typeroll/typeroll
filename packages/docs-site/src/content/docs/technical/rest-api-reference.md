@@ -1773,7 +1773,11 @@ Upload a failed publication's built site again without building it (no rendering
 
 Permission: `read`
 
-Recent deploy jobs, newest first (capped at 50). Returns { jobs }. A failed publication whose built site is kept for an upload retry (job.failure.retry.action retry_publication_upload) also carries upload_recovery { kept, parts, files, uploaded_parts, uploading_again, upload_retries, message }, as get_deploy_status reports it in build_progress: uploaded_parts of parts already arrived, and retry_publication_upload skips them. Absent for every other job and from older servers.
+Recent deploy jobs, newest first (capped at 50). Returns { jobs }. Each job is a summary: the lists of publication check findings (seo_report.errors, seo_report.warnings), link_warnings and changed_pages.pages are left out, their counts stay (error_count, warning_count, link_warnings_total, changed_pages totals) and details_omitted names what was left out; read one job whole with get_deploy_status, or pass full: true for every job whole (megabytes on a large site). A failed publication whose built site is kept for an upload retry (job.failure.retry.action retry_publication_upload) also carries upload_recovery { kept, parts, files, uploaded_parts, uploading_again, upload_retries, message }, as get_deploy_status reports it in build_progress: uploaded_parts of parts already arrived, and retry_publication_upload skips them. Absent for every other job and from older servers.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `full` | query | boolean | no | Answer every job whole, with all findings and changed pages. Default false. |
 
 ### `list_published_files`
 
