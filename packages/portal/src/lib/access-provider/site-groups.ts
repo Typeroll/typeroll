@@ -42,7 +42,9 @@ import { siteAccessAuditEffect, listSiteMemberAudit } from '../site-members';
 import type { AccessGroup } from './contract';
 import { CREATE_GRANT, PERMISSION_GRANTS } from './capabilities';
 import { providerOrganization, type KnownOrganization } from './external';
-import { accessDecisions, accessProviderMode, linkedAccessProvider } from './index';
+import { accessDecisions, accessProviderDescription, accessProviderMode, linkedAccessProvider } from './index';
+import { fallBack } from '../runtime/error-log';
+import { DEFAULT_GROUP_WORDS, type AccessGroupWords } from './group-words';
 
 export const ACCESS_GROUP_INVALID = 'invalid_access_group';
 export const ACCESS_GROUP_UNKNOWN = 'access_group_unknown';
@@ -89,8 +91,16 @@ export interface AccessGroupOption {
 export interface OrganizationAccessGroups {
   /** `core`: no provider is bound, only the default group exists. `provider`: the bound provider's groups. */
   managed_by: 'core' | 'provider';
+  /** What people call an access group here, in lower case: the provider's word (e.g. "workspace"), else "access group". */
+  label: AccessGroupWords;
   /** The person's groups in the Organization, the default first. Empty when the provider gives them none there. */
   groups: AccessGroupOption[];
+}
+
+/** The deciding provider's word for an access group (`describe().group_label`); Core's own without one. */
+export async function accessGroupWords(): Promise<AccessGroupWords> {
+  const description = await accessProviderDescription().catch(fallBack('site-groups/accessGroupWords', null));
+  return description?.group_label ?? DEFAULT_GROUP_WORDS;
 }
 
 export interface AccessGroupMoveEntry {
@@ -105,6 +115,8 @@ export interface AccessGroupMoveEntry {
 
 export interface SiteAccessGroupView {
   managed_by: 'core' | 'provider';
+  /** As OrganizationAccessGroups.label. */
+  label: AccessGroupWords;
   /** The Site's group: `id` is what the Site stores (null: none, so the default group). */
   access_group: { id: string | null; name: string; default: boolean };
   /** Whether the person may move this Site, and where to. */
@@ -177,13 +189,14 @@ export async function organizationAccessGroups(userId: string | null, orgId: str
   const service = linkedAccessProvider();
   if (!service) {
     const admin = userId === null || (await accessDecisions().organizationAccess(orgId, userId)).permission === 'admin';
-    return { managed_by: 'core', groups: [builtInDefault(admin)] };
+    return { managed_by: 'core', label: DEFAULT_GROUP_WORDS, groups: [builtInDefault(admin)] };
   }
   // A key carries no person to ask: it creates in the default group and moves nothing.
-  if (userId === null) return { managed_by: 'provider', groups: [{ ...builtInDefault(false) }] };
+  const label = await accessGroupWords();
+  if (userId === null) return { managed_by: 'provider', label, groups: [{ ...builtInDefault(false) }] };
   const organization = await providerOrganization(service, userId, orgId);
-  if (!organization) return { managed_by: 'provider', groups: [] };
-  return { managed_by: 'provider', groups: sortGroups(organization.groups.map(group => option(organization, group))) };
+  if (!organization) return { managed_by: 'provider', label, groups: [] };
+  return { managed_by: 'provider', label, groups: sortGroups(organization.groups.map(group => option(organization, group))) };
 }
 
 /**
@@ -250,7 +263,7 @@ export async function siteAccessGroupView(args: { orgId: string; site: Site & { 
     // Only back into the default group, for a Site that still names a group of an earlier provider.
     const canMove = args.siteAdmin && stored !== null;
     return {
-      managed_by: 'core',
+      managed_by: 'core', label: DEFAULT_GROUP_WORDS,
       access_group: { id: stored, name: stored ?? DEFAULT_NAME, default: stored === null },
       can_move: canMove, targets: canMove ? [builtInDefault(true)] : [], moves,
     };
@@ -258,7 +271,7 @@ export async function siteAccessGroupView(args: { orgId: string; site: Site & { 
   const organization = args.userId ? await providerOrganization(service, args.userId, args.orgId) : null;
   const { current, targets } = moveOptions(organization, stored, args.siteAdmin);
   return {
-    managed_by: 'provider',
+    managed_by: 'provider', label: await accessGroupWords(),
     access_group: current ? { id: stored, name: current.name, default: current.default } : { id: stored, name: stored ?? DEFAULT_NAME, default: stored === null },
     can_move: targets.length > 0, targets, moves,
   };

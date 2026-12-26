@@ -23,6 +23,8 @@ import type { Site } from '@typeroll/shared';
 import { isLoopbackPortal, isLoopbackUrl } from '../local-e2e';
 import type { AccessNavigation, AccessNavigationLink, AccessNavigationQuery, AccessNavigationScript, AccessProviderMethods, AccessResult } from './contract';
 import { accessDecisions, accessProviderDescription, boundAccessProvider } from './index';
+import { chooseCurrentGroup } from './current-group';
+import { organizationAccessGroups } from './site-groups';
 import {
   NAVIGATION_CACHE_MS, NAVIGATION_FAILURE_MS, _resetNavigationStoreForTests, keepSharedNavigation, localNavigation, localNavigationKey,
   navigationDropMark, navigationDroppedSince, readSharedNavigation, rememberLocalNavigation, type NavigationContext, type SharedNavigationRead,
@@ -161,14 +163,32 @@ export async function navigationScript(): Promise<{ script: AccessNavigationScri
   }
 }
 
+/** A page of the portal, as the navigation needs it. */
+export interface NavigationPage {
+  orgId?: string | null;
+  site?: Pick<Site, 'access_group'> | null;
+  /**
+   * Without a Site: the group the person chose last (null: none chosen), so the answer names the group they
+   * stand in. Left out, a page without a Site names no group.
+   */
+  preferredGroup?: string | null;
+}
+
 /**
  * The Organization and group of a page: the open Site's Organization and group (its `access_group`, else the
- * default group the person's access answer names), or the person's current Organization.
+ * default group the person's access answer names), or the person's current Organization with the group they
+ * stand in there.
  */
-export async function navigationContext(userId: string, page: { orgId?: string | null; site?: Pick<Site, 'access_group'> | null }): Promise<Omit<AccessNavigationQuery, 'user_id'>> {
+export async function navigationContext(userId: string, page: NavigationPage): Promise<Omit<AccessNavigationQuery, 'user_id'>> {
   const organizationId = page.orgId && ID.test(page.orgId) ? page.orgId : undefined;
   if (!organizationId) return {};
-  if (!page.site) return { organization_id: organizationId };
+  if (!page.site) {
+    if (page.preferredGroup === undefined) return { organization_id: organizationId };
+    // Without a Site: the group the person stands in, read against their groups (./current-group.ts).
+    const groups = (await organizationAccessGroups(userId, organizationId).catch(fallBack('navigation/navigationContext/groups', null)))?.groups ?? [];
+    const current = chooseCurrentGroup(groups, { preferred: page.preferredGroup });
+    return { organization_id: organizationId, ...(current?.id && ID.test(current.id) ? { group_id: current.id } : {}) };
+  }
   const own = typeof page.site.access_group === 'string' && ID.test(page.site.access_group) ? page.site.access_group : null;
   const group = own ?? await accessDecisions().defaultGroup?.(userId, organizationId).catch(fallBack('navigation/navigationContext/defaultGroup', null)) ?? null;
   return { organization_id: organizationId, ...(group && ID.test(group) ? { group_id: group } : {}) };
@@ -286,7 +306,7 @@ async function ask(service: AccessProviderMethods, query: AccessNavigationQuery)
 }
 
 /** The shared navigation for a page of the portal's app layout, or null; never throws. */
-export async function pageNavigation(userId: string, page: { orgId?: string | null; site?: Pick<Site, 'access_group'> | null }): Promise<string | null> {
+export async function pageNavigation(userId: string, page: NavigationPage): Promise<string | null> {
   if (!boundAccessProvider()) return null;
   try {
     return await sharedNavigation({ user_id: userId, ...await navigationContext(userId, page) });

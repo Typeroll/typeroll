@@ -19,6 +19,8 @@ import { resolveExtensionVersion } from '../lib/extensions/resolution';
 import OrganizationSwitcher from '../components/OrganizationSwitcher.tsx';
 import { listOrganizations } from '../lib/organization-session';
 import SiteSwitcher from '../components/SiteSwitcher.tsx';
+import AccessGroupSwitcher from '../components/AccessGroupSwitcher.tsx';
+import { currentAccessGroup, preferredAccessGroup, sitesInCurrentGroup, type CurrentAccessGroup } from '../lib/access-provider/current-group';
 import SavedNotice from '../components/SavedNotice.tsx';
 import VersionPicker from '../components/VersionPicker.tsx';
 import Icon from '../components/Icon.astro';
@@ -43,6 +45,8 @@ interface Props {
     sharedSites: Array<{ share: SiteShare; site: Site & { id: string } }>;
     /** pageNavigation for the person's Organization and no Site, already started. */
     navigation?: Promise<string | null>;
+    /** currentAccessGroup for the person's Organization and no Site. */
+    accessGroup?: CurrentAccessGroup | null;
   };
 }
 const { title = 'Typeroll', siteId, accessSiteId, bare = false, preloaded } = Astro.props;
@@ -62,14 +66,19 @@ const activeOwnerOrgId = activeContext?.owner_org_id ?? session.orgId;
 // A shared top navigation from an external access provider that draws one
 // (lib/access-provider/navigation.ts); null shows only the portal's own.
 // Started now, so the provider answers while the reads below run.
-const navigation = bare ? null : reused?.navigation ?? pageNavigation(session.userId, { orgId: activeOwnerOrgId, site: activeContext?.site ?? null });
+// A page of the person's own Organization without a Site names the access group they stand in.
+const ownOrganizationPage = !!session.orgId && activeOwnerOrgId === session.orgId;
+const navigation = bare ? null : reused?.navigation ?? pageNavigation(session.userId, {
+  orgId: activeOwnerOrgId, site: activeContext?.site ?? null,
+  preferredGroup: ownOrganizationPage && !activeContext ? preferredAccessGroup(Astro.cookies, session.userId, session.orgId!) : null,
+});
 navigation?.catch(() => {});
 
 const store = getStore();
 // Independent reads, done together: the person's site memberships, Organizations, the organization's Sites
 // they may open (all of them with built-in access; lib/access-provider), Sites shared in, and the open
 // Organization's service access.
-const [siteMemberships, organizations, ownedSites, sharedSites, serviceAccess] = await Promise.all([
+const [siteMemberships, organizations, ownedSites, sharedSites, serviceAccess, accessGroup] = await Promise.all([
   siteOnly || !activeContext || activeContext.access === 'site_member' || !siteId
     ? reused?.siteMemberships ?? listSiteMemberships(session.userId)
     : [],
@@ -77,6 +86,10 @@ const [siteMemberships, organizations, ownedSites, sharedSites, serviceAccess] =
   session.orgId ? reused?.ownedSites ?? store.listDocs<Site>(paths.sites(session.orgId)).then(list => accessDecisions().visibleOrganizationSites(session.userId, session.orgId!, list)) : [],
   session.orgId ? reused?.sharedSites ?? hydrateSharedSites(session.orgId) : [],
   activeOwnerOrgId ? readOrganizationAccess(activeOwnerOrgId) : null,
+  // The access group the person stands in (lib/access-provider/current-group.ts): the open Site's, when it is
+  // a Site of their own Organization. Null without a deciding access provider.
+  !session.orgId || bare ? null : reused && 'accessGroup' in reused ? reused.accessGroup ?? null
+    : currentAccessGroup({ cookies: Astro.cookies, userId: session.userId, orgId: session.orgId, site: ownOrganizationPage ? activeContext?.site ?? null : null }),
 ]);
 if (siteOnly && !siteMemberships.length) return Astro.redirect('/onboarding');
 if (siteOnly && activeSiteId && !activeContext) return Astro.redirect('/app');
@@ -90,7 +103,8 @@ const canManageOrganizationPeople = canManagePublishing;
 // that is open.
 const reachable = new Set<string>([...ownedSites.map(site => site.id), ...sharedSites.map(entry => entry.site.id)]);
 const memberSites = siteMemberships.map(entry => entry.site).filter(site => !reachable.has(site.id));
-const sites = [...ownedSites, ...sharedSites.map((s) => s.site), ...memberSites].filter((site) => !isDemoSite(site) || site.id === siteId);
+// With access groups, the Organization's own Sites are those of the group the person stands in.
+const sites = [...sitesInCurrentGroup(ownedSites, accessGroup), ...sharedSites.map((s) => s.site), ...memberSites].filter((site) => !isDemoSite(site) || site.id === siteId);
 const pathname = Astro.url.pathname;
 
 const activePermission: SharePermission = activeContext?.permission ?? 'admin';
@@ -265,6 +279,8 @@ const initials = (session.displayName ?? session.email ?? 'U')
           </div>
 
           {!siteOnly && <OrganizationSwitcher client:load organizations={organizations} currentOrgId={session.orgId!} managed={externalAccessActive()} />}
+          {!siteOnly && accessGroup && <AccessGroupSwitcher client:load orgId={session.orgId!} currentId={accessGroup.current.id!} words={accessGroup.words}
+            groups={accessGroup.groups.map(group => ({ id: group.id!, name: group.name }))} />}
           <SiteSwitcher client:load sites={sites} currentSiteId={siteId} />
           {siteId && activeSiteMember && activeContext?.site_member && (
             <div class={`shared-badge shared-badge--${activePermission}`} title="You were invited to this site. The organization that owns it decides who has access.">

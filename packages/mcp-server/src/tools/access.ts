@@ -22,19 +22,19 @@ const ROLES =
 
 const accessGroupId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/).describe('Access group id from list_access_groups or get_site_access_group (targets).');
 const ACCESS_GROUPS =
-  'Access groups come from an external access provider (for example a client\'s workspace): a Site belongs to one group of its Organization, and the group decides who reaches the Site. Without a provider (managed_by "core") there is only the default group (id null) and nothing to choose.';
+  'Access groups come from an external access provider: a Site belongs to one group of its Organization, and the group decides who reaches the Site. The provider may call the level something else, such as a workspace: label { singular, plural } is that word, in lower case ("access group" without one). Use it when you talk to the user; fields and tools keep saying access_group. Without a provider (managed_by "core") there is only the default group (id null) and nothing to choose.';
 
 export const accessTools: ToolDef[] = [
   {
     name: 'list_access_groups',
     noSite: true,
-    description: 'List the access groups of the Organization you may create Sites in and move Sites between: { managed_by: "core" | "provider", groups: [{ id, name, default, internal, can_create_sites, can_move_sites }] }, the default first. ' + ACCESS_GROUPS + ' An Organization API key sees only the default group (it carries no person to ask). Requires an organization API key or a personal connection of an owner or administrator, like create_site. Pass a group with can_create_sites as access_group to create_site.',
+    description: 'List the access groups of the Organization you may create Sites in and move Sites between: { managed_by: "core" | "provider", label: { singular, plural }, groups: [{ id, name, default, internal, can_create_sites, can_move_sites }] }, the default first. ' + ACCESS_GROUPS + ' An Organization API key sees only the default group (it carries no person to ask). Requires an organization API key or a personal connection of an owner or administrator, like create_site. Pass a group with can_create_sites as access_group to create_site.',
     inputSchema: {},
     handler: withErrorBoundary(async (_args, { client }) => ok(await client.rootGet('organization/access-groups'))),
   },
   {
     name: 'get_site_access_group',
-    description: 'Read which access group this Site is in and where you may move it: { managed_by, access_group: { id (null: the default group), name, default }, can_move, targets: [{ id, name, default, internal, can_create_sites, can_move_sites }], moves: [{ from_group, to_group, actor, via, reason, at }] } (the latest moves; read_site_member_audit has all). ' + ACCESS_GROUPS + ' The Organization that owns the Site only; shares and site members get 403 owner_organization_required.',
+    description: 'Read which access group this Site is in and where you may move it: { managed_by, label, access_group: { id (null: the default group), name, default }, can_move, targets: [{ id, name, default, internal, can_create_sites, can_move_sites }], moves: [{ from_group, to_group, actor, via, reason, at }] } (the latest moves; read_site_member_audit has all). ' + ACCESS_GROUPS + ' The Organization that owns the Site only; shares and site members get 403 owner_organization_required.',
     inputSchema: {},
     handler: withErrorBoundary(async (_args, { client, siteId }) => ok(await client.get(siteId, 'access-group'))),
   },

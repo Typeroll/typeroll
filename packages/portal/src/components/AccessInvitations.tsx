@@ -7,8 +7,9 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { AccessInvitationRole } from '../lib/access-provider/contract';
 import {
-  OWN_GROUP_TEXT, accessInvitationsApi, administersOrganization, invitationApiError, invitationDetail, nextRequest, orderRoles, pendingInvitations, revokedOutcome, type InvitationForm, type ListedInvitation, type OwnGroup,
+  ownGroupText, accessInvitationsApi, administersOrganization, invitationApiError, invitationDetail, nextRequest, orderRoles, pendingInvitations, revokedOutcome, type InvitationForm, type ListedInvitation, type OwnGroup,
 } from './access-invitations-model';
+import { DEFAULT_GROUP_WORDS, titled, type AccessGroupWords } from '../lib/access-provider/group-words';
 import { ContentTypeChecks, contentTypeLabels, type ContentTypeOption } from './ContentTypeChoice';
 import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
@@ -25,6 +26,8 @@ interface Props {
   /** On the People page of a Site that shares its group with others. */
   ownGroup?: OwnGroup | null;
   providerName: string;
+  /** What the provider calls an access group; Core's own words without it. */
+  groupWords?: AccessGroupWords;
   /** On a Site's People page: what a limited role can be given. */
   contentTypes?: ContentTypeOption[];
   /** Tests start from loaded invitations. */
@@ -34,7 +37,8 @@ interface Props {
 const NAMED_SITES = 8;
 const readJson = async (response: Response) => response.json().catch(() => null) as Promise<Record<string, unknown> | null>;
 
-export default function AccessInvitations({ orgId, organizationName, site, group, reach, roles, ownGroup, providerName, contentTypes = [], initial }: Props) {
+export default function AccessInvitations({ orgId, organizationName, site, group, reach, roles, ownGroup, providerName, groupWords = DEFAULT_GROUP_WORDS, contentTypes = [], initial }: Props) {
+  const ownText = ownGroupText(groupWords);
   const id = useId();
   const api = accessInvitationsApi(orgId);
   const offered = orderRoles(roles, Boolean(site));
@@ -150,11 +154,11 @@ export default function AccessInvitations({ orgId, organizationName, site, group
             : onlyThisSite ? <p>The person gets access to <strong>{site!.name}</strong> and no other Site.</p>
             : total === 0 ? <p>There are no Sites here yet. The person gets access to the ones you add.</p>
             : <>
-              <p>{site ? <><strong>{site.name}</strong> shares its access group with other Sites. The person gets access to all of them, and to Sites added to the group later:</>
+              <p>{site ? <><strong>{site.name}</strong> shares its {groupWords.singular} with other Sites. The person gets access to all of them, and to Sites added there later:</>
                 : 'The person gets access to these Sites, and to Sites added later:'}</p>
               <ul>{named.map(entry => <li key={entry.id}>{entry.name}</li>)}{more > 0 && <li>and {more} more</li>}</ul>
               {role?.content_limited && <p>On the other Sites the person only reads until content types are chosen there.</p>}
-              {ownGroup && <p className="access-invitations__own">{OWN_GROUP_TEXT[0]}{ownGroup.href ? <a href={ownGroup.href}>{OWN_GROUP_TEXT[1]}</a> : OWN_GROUP_TEXT[1]}{OWN_GROUP_TEXT[2]}{!ownGroup.href && ` Groups are managed in ${providerName}.`}</p>}
+              {ownGroup && <p className="access-invitations__own">{ownText[0]}{ownGroup.href ? <a href={ownGroup.href}>{ownText[1]}</a> : ownText[1]}{ownText[2]}{!ownGroup.href && ` ${titled(groupWords.plural)} are managed in ${providerName}.`}</p>}
             </>}
         </div>
         <div><button type="submit" className="btn" disabled={!ready || busy !== null}>{busy === 'invite' ? 'Sending…' : 'Send invitation'}</button></div>

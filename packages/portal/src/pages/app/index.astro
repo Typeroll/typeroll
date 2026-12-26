@@ -10,6 +10,8 @@ import { siteOwnerLink } from '../../lib/access';
 import { paths, isArchivedSite, isDemoSite, SITE_ROLE_LABELS, SITE_CAPABILITY_LABELS } from '@typeroll/shared';
 import { listSiteMemberships } from '../../lib/site-member-access';
 import { pageNavigation } from '../../lib/access-provider/navigation';
+import { currentAccessGroup, preferredAccessGroup, sitesInCurrentGroup } from '../../lib/access-provider/current-group';
+import { titled } from '../../lib/access-provider/group-words';
 import { domainState, DOMAIN_STATE_LABEL } from '../../lib/site-public-urls';
 import type { Site } from '@typeroll/shared';
 import { siteDisplayHost } from '../../lib/site-urls';
@@ -22,18 +24,22 @@ const orgId = session.orgId ?? '';
 // The layout's shared navigation (lib/access-provider/navigation.ts) for this page, started now so the
 // provider answers while the Sites below are read. Only with an organization: without one the page may
 // still redirect, and the layout asks itself.
-const navigation = orgId ? pageNavigation(session.userId, { orgId, site: null }) : undefined;
+const navigation = orgId ? pageNavigation(session.userId, { orgId, site: null, preferredGroup: preferredAccessGroup(Astro.cookies, session.userId, orgId) }) : undefined;
 navigation?.catch(ignoreError('app/index/navigation'));
 // Independent reads, done together:
 // - Sites the person was invited to as a site member. A person without an
 //   organization sees only these (middleware lets them through).
 // - The organization's Sites the person may open (all of them with built-in access; lib/access-provider).
 // - Sites shared in from other organizations.
-const [memberships, allSites, sharedWithOrganization] = await Promise.all([
+const [memberships, allSites, sharedWithOrganization, accessGroup] = await Promise.all([
   listSiteMemberships(session.userId),
   orgId ? getStore().listDocs<Site>(paths.sites(orgId)).then(sites => accessDecisions().visibleOrganizationSites(session.userId, orgId, sites)) : [],
   orgId ? hydrateSharedSites(orgId) : [],
+  // The access group the person stands in (lib/access-provider/current-group.ts); null without such a level.
+  orgId ? currentAccessGroup({ cookies: Astro.cookies, userId: session.userId, orgId }) : null,
 ]);
+// The Organization's own Sites listed here are those of that group; every Site stays reachable by its address.
+const groupSites = sitesInCurrentGroup(allSites, accessGroup);
 if (!orgId && memberships.length === 0) return Astro.redirect('/onboarding');
 // Sites other organizations offered to share and nobody answered yet. They
 // grant nothing; an owner or administrator accepts or declines them here.
@@ -44,7 +50,7 @@ const answersShares = pendingShares.length > 0
 // hundred of them never crowd out the sites people work on. Promoting a demo
 // moves it to the main list.
 const view = dashboardView(Astro.url.searchParams.get('view'));
-const { sites: ordinarySites } = splitSitesByKind(allSites);
+const { sites: ordinarySites } = splitSitesByKind(groupSites);
 // Sites shared in from other organizations; archived ones stay off the dashboard.
 const sharedIn = sharedWithOrganization.filter(({ site }) => !isArchivedSite(site));
 // A site the person already reaches through their organization is not listed twice.
@@ -66,7 +72,7 @@ const siteHref = (siteId: string, owner: string) => siteOwnerLink(siteId, owner,
 // Demo sites shared in from another organization belong in the demo list too,
 // marked as shared like the main list marks shared sites. `owner` keys each
 // entry: site ids are unique per organization only.
-const allDemos = dashboardDemoEntries(orgId, allSites, sharedIn);
+const allDemos = dashboardDemoEntries(orgId, groupSites, sharedIn);
 // Archived sites leave the dashboard but stay reachable, behind ?archived=1
 // and their own URLs. Hiding them completely would turn "retired" into
 // "vanished" and leave no way back without operator help.
@@ -102,11 +108,12 @@ const ambiguousSite = Astro.url.searchParams.get('ambiguous_site')?.slice(0, 128
 const ambiguousChoices = ambiguousSite ? reachedById.get(ambiguousSite) ?? [] : [];
 const createdOn = (site: Site) => (site.created_at ?? '').slice(0, 10);
 ---
-<AppLayout title="Dashboard" preloaded={{ siteMemberships: memberships, ownedSites: allSites, sharedSites: sharedWithOrganization, navigation }}>
+<AppLayout title="Dashboard" preloaded={{ siteMemberships: memberships, ownedSites: allSites, sharedSites: sharedWithOrganization, navigation, accessGroup }}>
   <div class="app-header">
     <div>
       <h1>Dashboard</h1>
       <p class="muted">Welcome back, {session.displayName ?? session.email}.</p>
+      {accessGroup && <p class="muted text-sm" style="margin: 0.25rem 0 0;" data-dashboard-access-group>{titled(accessGroup.words.singular)}: <strong>{accessGroup.current.name}</strong></p>}
     </div>
     {orgId && <a href="/app/sites/new" class="btn">+ New site</a>}
   </div>

@@ -273,7 +273,7 @@ newest first, 100 by default (`?limit=` 1–500). Each entry has `id`, `action`
 `member_updated`, `member_removed`, `member_left`, `content_types_changed` or
 `access_group_moved`, with
 `from_group` and `to_group`, see [Access groups](#access-groups)), `actor`
-`{ kind, id, email }` (`kind`: `org_member`, `org_key`, `platform_admin` or
+`{ kind, id, email }` (`kind`: `org_member`, `org_key`, `platform_admin`, `system` or
 `site_member`), `via` (`portal`, `api` or `operator`), `target_user_id`,
 `target_email`, `invite_id`, `before` and `after` (`{ role, capabilities }`),
 `reason` (set for a Typeroll Cloud platform administrator) and `at`. Entries
@@ -344,8 +344,10 @@ workflows, answer `403 site_member_not_allowed`.
 
 With an [external access provider](../../guides/self-hosting/#external-access-provider)
 (Typeroll Cloud with Pulsello, for example), a Site belongs to one **access
-group** of its Organization, such as a client's workspace, and the group decides
-who reaches the Site and what they may do there. To give people access to one
+group** of its Organization, and the group decides who reaches the Site and what
+they may do there. A provider may call the level by its own name (with Pulsello:
+a **workspace**); the answers carry that word as `label`, and fields and tools
+keep saying `access_group`. To give people access to one
 Site only, put the Site in a group of its own and add them to that group at the
 provider. Without a provider there is one group, the Organization's default, and
 nothing to choose.
@@ -357,13 +359,16 @@ nothing to choose.
 | Move a Site to another group            | `move_site_access_group`                        | `POST /sites/{site}/access-group` |
 | Create a Site in a group                | `create_site` and the `create_site_and_*` tools | `access_group` in the body        |
 
-In the portal: the **Access group** field on the **New site** page (shown when
-you may create Sites in more than one group) and **Site settings › Access & AI ›
-Access group**.
+In the portal: the group a person works in is shown in the sidebar between the
+Organization and the Site; the **New site** page shows the group the Site is
+created in, and **Site settings › Access & AI** moves a Site. Each is named
+with the provider's word.
 
 **List.** `list_access_groups` answers
-`{ managed_by, groups: [{ id, name, default, internal, can_create_sites, can_move_sites }] }`,
-the default first. `managed_by` is `core` without a provider (one group, the
+`{ managed_by, label: { singular, plural }, groups: [{ id, name, default, internal, can_create_sites, can_move_sites }] }`,
+the default first. `label` is what people call an access group here, in lower
+case: the provider's word (`workspace`, `workspaces`), otherwise `access group`.
+Use it when you talk to the user. `managed_by` is `core` without a provider (one group, the
 default, with `id: null`) and `provider` with one: your groups as the provider
 answers them. Like the other Organization routes it needs an Organization API
 key or a personal connection of an owner or administrator. An Organization API
@@ -630,16 +635,16 @@ returns `403` with code `ai_not_enabled` and creates nothing.
 The portal's AI chat uses the Organization's own Anthropic API key on the Sites
 an owner or admin chooses. MCP and the API never depend on it.
 
-| Action               | MCP tool                          | API route below `/api/v1`          | Permission       |
-| -------------------- | --------------------------------- | ---------------------------------- | ---------------- |
-| Read status          | `read_organization_ai_settings`   | `GET /organization/ai`             | Organization key |
-| Add or replace a key | `set_organization_ai_key`         | `PUT /organization/ai/key`         | Organization key |
-| Remove the key       | `remove_organization_ai_key`      | `DELETE /organization/ai/key`      | Organization key |
-| Choose Sites         | `set_organization_ai_site_access` | `PUT /organization/ai/site-access` | Organization key |
-| Set the second check | `set_organization_ai_review`      | `PUT /organization/ai/review`      | Organization key |
-| Choose the models    | `set_organization_ai_models`      | `PUT /organization/ai/models`      | Organization key |
-| Add another provider's key | `set_organization_ai_provider_key` | `PUT /organization/ai/providers/{provider}/key` | Organization key |
-| Remove it | `remove_organization_ai_provider_key` | `DELETE /organization/ai/providers/{provider}/key` | Organization key |
+| Action                     | MCP tool                              | API route below `/api/v1`                          | Permission       |
+| -------------------------- | ------------------------------------- | -------------------------------------------------- | ---------------- |
+| Read status                | `read_organization_ai_settings`       | `GET /organization/ai`                             | Organization key |
+| Add or replace a key       | `set_organization_ai_key`             | `PUT /organization/ai/key`                         | Organization key |
+| Remove the key             | `remove_organization_ai_key`          | `DELETE /organization/ai/key`                      | Organization key |
+| Choose Sites               | `set_organization_ai_site_access`     | `PUT /organization/ai/site-access`                 | Organization key |
+| Set the second check       | `set_organization_ai_review`          | `PUT /organization/ai/review`                      | Organization key |
+| Choose the models          | `set_organization_ai_models`          | `PUT /organization/ai/models`                      | Organization key |
+| Add another provider's key | `set_organization_ai_provider_key`    | `PUT /organization/ai/providers/{provider}/key`    | Organization key |
+| Remove it                  | `remove_organization_ai_provider_key` | `DELETE /organization/ai/providers/{provider}/key` | Organization key |
 
 A personal connection needs an Organization where the person is an owner or
 admin. The key is verified with Anthropic before it is stored and is never

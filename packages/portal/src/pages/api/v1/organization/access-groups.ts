@@ -1,8 +1,10 @@
 // GET /api/v1/organization/access-groups — the access groups of the
 // Organization (the key's, or the one Typeroll-Organization names for a
 // personal connection) that new Sites can be created in and Sites moved
-// between: { managed_by: "core" | "provider", groups: [{ id, name, default,
-// internal, can_create_sites, can_move_sites }] }.
+// between: { managed_by: "core" | "provider", label: { singular, plural },
+// groups: [{ id, name, default, internal, can_create_sites, can_move_sites }] }.
+// `label` is what people call an access group here: the provider's word (for
+// example "workspace"), else "access group".
 //
 // Without an external access provider (`managed_by: "core"`) there is one
 // group, the default (`id: null`). With one, the caller's groups as the

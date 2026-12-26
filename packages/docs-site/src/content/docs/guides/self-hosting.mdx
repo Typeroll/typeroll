@@ -1000,14 +1000,36 @@ and give an internal member the role whose capabilities their grant in the
 default group fully covers: all of them `admin`, read, write, design, forms and
 create `builder`, anything else `editor`.
 
+`describe()` may name the level with `group_label: { singular, plural }`, in
+lower case (for example `workspace` and `workspaces`; each at most 40
+characters). The portal then says that word wherever it shows access groups,
+and `list_access_groups` answers it as `label`. Without it Typeroll says
+"access group". Fields, routes and tool names keep saying `access_group`.
+
+The portal shows the group a person works in between the Organization and the
+Site, also when they have only one: the open Site's group, otherwise the group
+they chose last (a browser-local preference, read against their `access`
+answer on every request), otherwise the default group, otherwise their first
+group by name. The dashboard and the site picker list the Sites of that group.
+
 A new Site is created in the creator's default group when it grants
 `typeroll.site.create`, otherwise in the first group that does; without one,
 creation is refused with `site_create_not_allowed`. The creator may choose
 another group that grants them `typeroll.site.create` (`access_group` when
-creating, the **Access group** field on the **New site** page). A Site created
+creating; the **New site** page preselects the group they work in). A Site created
 with an Organization API key goes to the default group; such a key cannot
 choose one (`access_group_requires_person`). A Site transferred to another
 Organization joins the receiver's default group.
+
+A Site that names no group follows the default group, and Typeroll writes that
+group's id on it the next time a person whose `access` answer names the default
+group lists the Organization's Sites, so that every Site says itself which
+group it is in. Nobody gains or loses access by it: it is the group the Site
+was in already. Each such write is an entry in the Site's access history
+(`access_group_moved` from no group, actor `system`). Without a default group
+in the answer nothing is written, and the Site keeps following the default.
+A provider that stops naming a default group should do so only after its
+Sites name their groups.
 
 #### Moving a Site to another group
 
@@ -1123,9 +1145,10 @@ within contract version 1: without it Typeroll shows only its own navigation.
 
 For every signed-in page Typeroll calls `navigation({ user_id,
 organization_id?, group_id? })`: the page's Organization (the open Site's,
-otherwise the person's current Organization) and, with a Site open, its access
-group (its `access_group`, otherwise the Organization's default group as the
-person's `access` answer names it). The answer:
+otherwise the person's current Organization) and its access group: with a Site
+open, the Site's (its `access_group`, otherwise the Organization's default
+group as the person's `access` answer names it); on a page without a Site,
+the group the person works in. The answer:
 
 | Field        | Meaning                                                                                                                                                                                                                                                                                                  |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1156,8 +1179,9 @@ Typeroll renders, above its own navigation:
 `GET /app/switch?organization_id=<id>` opens Typeroll in one of the
 person's Organizations (it selects it, like the Organization switcher, and
 shows its dashboard); use it for the element's Organization and group links.
-`group_id` is accepted and not used. An Organization the person does not work
-in leaves the selection unchanged. A link from another site
+With `group_id` it also selects that group as the one the person works in,
+when it is one of theirs; another value is ignored. An Organization the person
+does not work in leaves the selection unchanged. A link from another site
 (`Sec-Fetch-Site: cross-site`), such as the provider's other products on
 their own domain, first shows a page asking the person to confirm, so another
 site cannot change the selection unnoticed; links in the navigation drawn

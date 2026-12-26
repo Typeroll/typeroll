@@ -34,11 +34,11 @@ const grantText = ({ role, capabilities, content_types: types }: { role: SiteRol
 const AUDIT_LABELS: Record<string, string> = {
   invite_created: 'Invited', invite_resent: 'Invite sent again', invite_revoked: 'Invite withdrawn', invite_accepted: 'Accepted the invite',
   member_updated: 'Access changed', member_removed: 'Removed', member_left: 'Left the site',
-  access_group_moved: 'Moved to another access group', content_types_changed: 'Content types changed',
+  access_group_moved: 'Moved to another group', content_types_changed: 'Content types changed',
 };
 const groupText = (id: string | null | undefined) => id ? id : 'the default group';
 const actorText = (actor: SiteAuditRow['actor']) =>
-  actor.kind === 'platform_admin' ? 'Typeroll support' : actor.kind === 'org_key' ? 'API key' : actor.email ?? actor.id;
+  actor.kind === 'platform_admin' ? 'Typeroll support' : actor.kind === 'system' ? 'Typeroll' : actor.kind === 'org_key' ? 'API key' : actor.email ?? actor.id;
 
 async function call(url: string, method: string, body?: unknown) {
   const res = await fetch(url, { method, headers: body === undefined ? undefined : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });

@@ -1,6 +1,7 @@
 // Pure helpers behind AccessInvitations.tsx: the roles in the order a page
 // offers them, the request a form sends and what the person reads about it.
 
+import { DEFAULT_GROUP_WORDS, withArticle, type AccessGroupWords } from '../lib/access-provider/group-words';
 import type { AccessInvitation, AccessInvitationRole } from '../lib/access-provider/contract';
 import { shortDate } from './members-model';
 
@@ -21,7 +22,8 @@ export const administersOrganization = (role: AccessInvitationRole, group: strin
  * else null. The link's text is the middle part.
  */
 export interface OwnGroup { href: string | null }
-export const OWN_GROUP_TEXT = ['To give access to only this Site, first ', 'move it to an access group of its own', '.'] as const;
+export const ownGroupText = (words: AccessGroupWords = DEFAULT_GROUP_WORDS) =>
+  ['To give access to only this Site, first ', `move it to ${withArticle(words.singular)} of its own`, '.'] as const;
 
 export interface InvitationForm { email: string; roleId: string; contentTypes: string[] }
 
