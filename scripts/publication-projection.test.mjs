@@ -20,6 +20,14 @@ test('publication carries the built-in Page excerpt and drops a cleared one', ()
   assert.equal('excerpt' in value.pages.find(entry => entry.id === 'about'), false);
 });
 
+test('a Page saved with cleared optional fields still publishes', () => {
+  const cleared = { language: null, kind: null, author: null, breadcrumb_label: null, excerpt: null, seo_title: null, append_seo_suffix: null, seo_description: null, og_title: null, og_description: null, og_image: null, seo_image_alt: null, noindex: null, nofollow: null, template: null, sort_order: null, image_sizes_default: null };
+  const value = projectStaticPublication({ site: { name: 'Example' }, settings: {}, pages: [{ ...cleared, id: 'profiles', slug: 'profiles', title: 'Profiles', content_mode: 'blocks', blocks: [], status: 'published' }, { id: 'first', slug: 'first', title: 'First', content_mode: 'blocks', blocks: [], status: 'published', sort_order: 1 }], partials: [], media: [], forms: [], extensions: [], contentTypes: [], pageTemplates: [], blockTypes: [], redirects: [] }, identity);
+  assert.equal('sort_order' in value.pages.find(entry => entry.id === 'profiles'), false);
+  assert.equal(value.pages.find(entry => entry.id === 'first').sort_order, 1);
+  assert.throws(() => projectStaticPublication({ site: { name: 'Example' }, settings: {}, pages: [{ id: 'bad', slug: 'bad', title: 'Bad', content_mode: 'blocks', blocks: [], status: 'published', sort_order: '1' }], partials: [], media: [], forms: [], extensions: [], contentTypes: [], pageTemplates: [], blockTypes: [], redirects: [] }, identity), /Invalid public number: sort_order/);
+});
+
 test('dynamic Repeater rows preserve public item fields and discard private fields', () => {
   const definitions = [...CORE_BLOCK_TYPES, { id: 'custom-card', schema: [{ name: 'title', type: 'text' }, { name: 'href', type: 'url' }, { name: 'internal', type: 'text', rendered: false }] }];
   const blocks = [{ id: 'list', type: 'core/repeater', data: { source_type: 'static', item_block: 'custom-card', items: [{ title: 'Visible title', href: '/visible/', internal: 'private', unknown: 'private' }], item_overrides: { internal: 'private', title: 'Override' } } }];
