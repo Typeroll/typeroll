@@ -94,7 +94,7 @@ export const CHAT_DIRECT_TOOLS: readonly string[] = [
   'read_working_copy', 'commit_working_copy', 'discard_working_copy',
   'list_block_types', 'read_block_type', 'list_content_types', 'list_page_templates',
   'list_partials', 'read_partial', 'list_menus', 'read_menu', 'update_menu', 'add_menu_item',
-  'read_site_fields', 'update_site_fields', 'read_site_settings', 'list_media', 'read_media',
+  'read_site_fields', 'update_site_fields', 'read_site_settings', 'list_media', 'read_media', 'update_media',
   'list_skills', 'read_skill',
 ];
 

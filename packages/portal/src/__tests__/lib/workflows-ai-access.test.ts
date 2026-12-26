@@ -53,3 +53,11 @@ describe('schema_markup without AI access', () => {
     expect(summary.failure_reason).toMatch(/AI assistant is not enabled for this site/);
   });
 });
+
+describe('workflows that ask the model', () => {
+  it('are marked, so a Site without the AI assistant is not offered them', async () => {
+    const { workflows } = await import('../../lib/workflows/registry');
+    expect(Object.values(workflows).filter(def => def.requiresAi).map(def => def.type).sort())
+      .toEqual(['content_generation', 'content_improvement', 'schema_markup', 'site_planning']);
+  });
+});

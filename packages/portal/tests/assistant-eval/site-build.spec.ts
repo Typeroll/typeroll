@@ -98,7 +98,7 @@ function flatten(blocks: Block[] | undefined, into: Block[] = []): Block[] {
 }
 
 interface Usage { requests: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number; cost_usd: number; models: string[] }
-interface Snapshot { status: string; messages: Array<{ role: string; text: string; error?: string; after_review?: boolean; tool_calls?: Array<{ name: string; ok: boolean; error?: string }> }>; usage?: { assistant: Usage; review?: Usage } }
+interface Snapshot { status: string; messages: Array<{ role: string; text: string; error?: string; after_review?: boolean; review_remarks?: string[]; tool_calls?: Array<{ name: string; ok: boolean; error?: string }> }>; usage?: { assistant: Usage; review?: Usage } }
 
 for (const family of FAMILIES) {
   test(`a small website through the chat: ${family}`, async ({ page }) => {
@@ -169,6 +169,10 @@ for (const family of FAMILIES) {
         failed_tool_calls: calls.filter(call => !call.ok).map(call => `${call.name}: ${call.error ?? ''}`),
         tools: [...new Set(calls.map(call => call.name))].sort(),
         reviewer_had_remarks: answers.some(message => message.after_review),
+        // What the second check said, and what the assistant then did about it.
+        review_remarks: answers.flatMap(message => message.review_remarks ?? []),
+        calls_after_review: answers.filter(message => message.after_review).flatMap(message => (message.tool_calls ?? []).map(call => `${call.name}${call.ok ? '' : ' (failed)'}`)),
+        answer_after_review: answers.find(message => message.after_review)?.text.slice(0, 600) ?? null,
         error: answers.find(message => message.error)?.error ?? null,
         upload_problem: uploadProblem,
         answer: answers.at(-1)?.text.slice(0, 900) ?? '',
@@ -200,11 +204,13 @@ for (const family of FAMILIES) {
           html_blocks: blocks.filter(block => block.type === 'core/html').length,
           inline_styles: (text.match(/style=\\?"/g) ?? []).length,
           blocks_with_pictures: images.length,
-          pictures_without_alt: images.filter(block => !/"alt[^"]*":"[^"]+/.test(JSON.stringify(block.data ?? {}))).length,
+          pictures_without_alt: images.filter(block => !/"[a-z_]*alt[a-z_]*":"[^"]+/.test(JSON.stringify(block.data ?? {}))).length,
+          icons: blocks.flatMap(block => [block.data, ...(Array.isArray(block.data?.items) ? block.data!.items as Array<Record<string, unknown>> : [])]).flatMap(data => typeof data?.icon === 'string' ? [data.icon] : []),
         };
       }),
     };
     writeFileSync(`${dir}/report.json`, JSON.stringify(report, null, 2));
+    writeFileSync(`${dir}/pages.json`, JSON.stringify(pages, null, 2));
     console.log(JSON.stringify({ family, total_cost_usd: report.total_cost_usd, seconds: report.seconds, pages: report.pages }, null, 2));
 
     // What a visitor would get: each page from its preview.

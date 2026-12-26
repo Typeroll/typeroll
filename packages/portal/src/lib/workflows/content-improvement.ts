@@ -14,6 +14,7 @@ import { generateText } from '../ai/claude';
 export const contentImprovementWorkflow: WorkflowDef = {
   type: 'content_improvement',
   label: 'Improve content',
+  requiresAi: true,
   description: 'AI identifies weak pages and produces improved versions saved as drafts for review.',
   steps: [
     {

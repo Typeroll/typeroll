@@ -59,6 +59,16 @@ describe('generateText', () => {
     for (const parameter of ['temperature', 'top_p', 'top_k', 'thinking']) expect(request).not.toHaveProperty(parameter);
   });
 
+  it('asks the newest model of the family the Organization chose for its assistant', async () => {
+    const { generateText } = await claude();
+    const { setAiModels } = await import('../../lib/ai/organization-ai');
+    const { familyModel } = await import('../../lib/ai/models');
+    await setAiModels(ORG, { assistant: 'claude-opus' }, { userId: 'owner' });
+    answers({ content: [text('ok')], stop_reason: 'end_turn' });
+    await generateText(scope, 's', 'u');
+    expect(create.mock.calls[0]![0].model).toBe(familyModel('claude-opus').id);
+  });
+
   it('never asks for less than the default, and passes a larger limit on', async () => {
     const { generateText } = await claude();
     answers({ content: [text('ok')], stop_reason: 'end_turn' });

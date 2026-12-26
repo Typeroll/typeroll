@@ -676,7 +676,12 @@ function Message({ msg, siteId, onRetry, retryDisabled }: {
     <div className={`chat__msg chat__msg--${msg.role} ${state}`}>
       <div className="chat__stack">
         <div className="chat__bubble">
-          {msg.after_review && <div className="chat__label">After a second check</div>}
+          {msg.after_review && (msg.review_remarks?.length ? (
+            <details className="chat__review">
+              <summary className="chat__label">After a second check</summary>
+              <ul>{msg.review_remarks.map((remark, i) => <li key={i}>{remark}</li>)}</ul>
+            </details>
+          ) : <div className="chat__label">After a second check</div>)}
           {msg.attachments && msg.attachments.length > 0 && (
             <div className="chat__bubble-atts">
               {msg.attachments.map((a, i) => (
@@ -812,6 +817,8 @@ const styles = `
 .chat__steps ul { list-style: none; margin: 0.375rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 0.125rem; }
 .chat__steps li { display: flex; justify-content: space-between; gap: 1rem; }
 .chat__step--failed .chat__step-state { color: var(--color-danger); }
+.chat__review summary { cursor: pointer; }
+.chat__review ul { margin: 0.25rem 0 0.5rem; padding-left: 1.1rem; color: var(--color-text-muted); font-size: 0.8125rem; }
 .chat__step-error { flex-basis: 100%; color: var(--color-text-muted); font-size: 0.75rem; overflow-wrap: anywhere; }
 .chat__bubble-film {
   display: inline-flex; align-items: center; gap: 0.375rem;

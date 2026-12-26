@@ -8,15 +8,13 @@
 // REST API with a token that stands for the person (turn-token.ts), where
 // their access is read again.
 
-import { createModels } from '@earendil-works/pi-ai/models';
-import { anthropicProvider } from '@earendil-works/pi-ai/providers/anthropic';
-import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
 import { TyperollClient } from '@typeroll/mcp-server/client';
 import { chatTools, chatToolWrites, type ChatTool } from '@typeroll/mcp-server/chat-tools';
 import { paths, type SharePermission } from '@typeroll/shared';
 import { ASSISTANT_MODEL, REVIEW_MODEL, modelProvider } from '../ai/models';
 import { viewedAttachments } from '../ai/chat-attachments';
-import { AI_NOT_ENABLED_MESSAGE, resolveProviderKey } from '../ai/organization-ai';
+import { resolveProviderKey } from '../ai/organization-ai';
+import { organizationModels } from '../ai/provider-models';
 import { getStore } from '../datastore';
 import { logError, logSkipped } from '../runtime/error-log';
 import { portalFetch } from '../runtime/loopback';
@@ -63,33 +61,6 @@ export function chatCatalog(): EngineTool[] {
   return catalog;
 }
 
-/** The providers whose models a conversation may run on, each at another address when the server names one (tests, a proxy). */
-const PROVIDERS = [
-  { id: 'anthropic', create: anthropicProvider, baseUrl: () => process.env.ANTHROPIC_BASE_URL },
-  { id: 'openai', create: openaiProvider, baseUrl: () => process.env.OPENAI_BASE_URL },
-] as const;
-
-function chatModels(key: (provider: string) => Promise<string | null>) {
-  const models = createModels();
-  for (const provider of PROVIDERS) {
-    const base = provider.create();
-    const baseUrl = provider.baseUrl()?.trim().replace(/\/+$/, '') || null;
-    models.setProvider({
-      ...base,
-      // Without a list of every model type, the provider's chat models are read through getModels.
-      ...(baseUrl ? { getModels: () => base.getModels().map(model => ({ ...model, baseUrl })), getAllModels: undefined } : {}),
-      // Only the Organization's own key: never a sign-in or a key of the server's environment.
-      auth: { apiKey: { ...base.auth.apiKey!, resolve: async () => {
-        const apiKey = await key(provider.id);
-        // The key was removed, or this site lost its access, after the message was sent.
-        if (!apiKey) throw new Error(AI_NOT_ENABLED_MESSAGE);
-        return { auth: { apiKey }, source: 'organization' };
-      } } },
-    } as never);
-  }
-  return models;
-}
-
 export function createChatHost(state: { meta(): ConversationMeta | null; turn(): TurnContext | null; reviewed?(usage: ReviewUsage): void }): ChatEngineHost {
   const scope = () => {
     const meta = state.meta();
@@ -97,7 +68,7 @@ export function createChatHost(state: { meta(): ConversationMeta | null; turn():
     return meta;
   };
   const key = (provider: string) => asInvocation(() => resolveProviderKey({ orgId: scope().orgId, siteId: scope().siteId }, provider));
-  const models = chatModels(key);
+  const models = organizationModels(key);
   const modelOf = (id: string) => ({ provider: modelProvider(id), modelId: id });
 
   /** The second reader, on whichever provider its model belongs to. */

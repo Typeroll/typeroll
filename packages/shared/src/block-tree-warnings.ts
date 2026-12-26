@@ -149,18 +149,26 @@ export function blockTreeWarnings(value: unknown, root = 'blocks', registry?: Re
   return warnings;
 }
 
-/** Icon names the core set does not have: the place stays empty. */
-function unknownIconWarnings(block: { id?: unknown; type: string; data?: unknown }, types: ReadonlyMap<string, BlockType>, at: string): BlockTreeWarning[] {
+/** Icon names the core set does not have, on the block and in the items of its lists: the place stays empty. */
+export function unknownIconWarnings(block: { id?: unknown; type: string; data?: unknown }, types: ReadonlyMap<string, BlockType>, at: string): BlockTreeWarning[] {
   const data = block.data && typeof block.data === 'object' ? block.data as Record<string, unknown> : {};
+  const warning = (value: string, path: string, field: string): BlockTreeWarning => {
+    const suggestions = closestFieldNames(value, CORE_ICON_NAMES);
+    return {
+      code: 'unknown_icon' as const, ...(typeof block.id === 'string' && block.id ? { block_id: block.id } : {}), block_type: block.type,
+      path, field, ...(suggestions.length ? { suggestions } : {}),
+      message: `There is no icon named "${value}", so nothing is shown.${suggestions.length ? ` Did you mean ${suggestions.join(', ')}?` : ''} Use a name from the icon set (core_icon_names in get_site_capabilities), or an emoji.`,
+    };
+  };
   return (types.get(block.type)?.schema ?? []).flatMap(field => {
     const value = data[field.name];
-    if (field.type !== 'icon' || !isUnknownIconName(value)) return [];
-    const suggestions = closestFieldNames(value, CORE_ICON_NAMES);
-    return [{
-      code: 'unknown_icon' as const, ...(typeof block.id === 'string' && block.id ? { block_id: block.id } : {}), block_type: block.type,
-      path: `${at}.data.${field.name}`, field: field.name, ...(suggestions.length ? { suggestions } : {}),
-      message: `There is no icon named "${value}", so nothing is shown.${suggestions.length ? ` Did you mean ${suggestions.join(', ')}?` : ' Use a name from the icon set, or an emoji.'}`,
-    }];
+    if (field.type === 'icon') return isUnknownIconName(value) ? [warning(value, `${at}.data.${field.name}`, field.name)] : [];
+    if (field.type !== 'array' || !Array.isArray(value)) return [];
+    const icons = (field.fields ?? []).filter(item => item.type === 'icon').map(item => item.name);
+    return value.flatMap((item, index) => !item || typeof item !== 'object' ? [] : icons.flatMap(name => {
+      const icon = (item as Record<string, unknown>)[name];
+      return isUnknownIconName(icon) ? [warning(icon, `${at}.data.${field.name}[${index}].${name}`, name)] : [];
+    }));
   });
 }
 

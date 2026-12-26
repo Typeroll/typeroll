@@ -129,6 +129,14 @@ export class ChatEngine {
 
   static async open(storage: Storage, host: ChatEngineHost, options: { onWake?: (wake: Wake) => void } = {}): Promise<ChatEngine> {
     let engine: ChatEngine | undefined;
+    // A model may ask for several tools in one step. They run one after the other in the order it named them,
+    // so a save asked for together with the change it saves does not run first and find nothing to save.
+    let queue: Promise<unknown> = Promise.resolve();
+    const inTurn = <T>(run: () => Promise<T>): Promise<T> => {
+      const next = queue.then(run);
+      queue = next.catch(() => {});
+      return next;
+    };
     const tools = host.catalog.map(tool => defineTool({
       name: tool.name,
       description: tool.description,
@@ -137,7 +145,7 @@ export class ChatEngine {
       // limits (50 KB, 2000 lines) would cut first and drop that note. Counted in bytes and lines, so set above any text of that length.
       outputLimits: { maxBytes: 4 * MAX_TOOL_RESULT_CHARS + 1024, maxLines: MAX_TOOL_RESULT_CHARS + 16 },
       execute: async (args: unknown) => {
-        const result = await host.invoke(tool.name, (args ?? {}) as Record<string, unknown>);
+        const result = await inTurn(() => host.invoke(tool.name, (args ?? {}) as Record<string, unknown>));
         if (result.wrote && !result.isError) engine?.wrote({ name: tool.name, arguments: (args ?? {}) as Record<string, unknown>, result: result.text.slice(0, 4000) });
         const details: ToolDetails = { name: tool.name, wrote: result.wrote, ...(result.action ? { action: result.action } : {}) };
         return { output: [{ type: 'text' as const, text: cut(result.text) }], isError: result.isError, details: details as never };
@@ -333,9 +341,10 @@ export function project(view: ConversationView): ChatSnapshotMessage[] {
   let answer: ChatSnapshotMessage | null = null;
   let calls = new Map<string, ChatToolCallSummary>();
   let afterReview = false;
+  let remarks: string[] = [];
   const open = (id: string, at: string): ChatSnapshotMessage => {
     if (!answer) {
-      answer = { id: `a-${id}`, role: 'assistant', text: '', created_at: at, ...(afterReview ? { after_review: true } : {}) };
+      answer = { id: `a-${id}`, role: 'assistant', text: '', created_at: at, ...(afterReview ? { after_review: true, ...(remarks.length ? { review_remarks: remarks } : {}) } : {}) };
       calls = new Map();
       messages.push(answer);
     }
@@ -347,13 +356,14 @@ export function project(view: ConversationView): ChatSnapshotMessage[] {
     const at = new Date(typeof model[0]?.timestamp === 'number' ? model[0].timestamp : 0).toISOString();
     if (entry.kind === 'chat.user') {
       const data = (entry.data ?? {}) as unknown as UserEntryData;
-      answer = null; afterReview = false;
+      answer = null; afterReview = false; remarks = [];
       messages.push({ id: data.id ?? id, role: 'user', text: data.text ?? '', created_at: data.created_at ?? at, ...(data.attachments?.length ? { attachments: data.attachments } : {}) });
       continue;
     }
     if (entry.kind === 'pi.user' || entry.kind === REVIEW_KIND) {
       // The reviewing model's remarks: the next answer follows them.
       answer = null; afterReview = true;
+      remarks = textOf(model[0]?.content).split('\n').filter(line => line.startsWith('- ')).map(line => line.slice(2));
       continue;
     }
     for (const message of model) {

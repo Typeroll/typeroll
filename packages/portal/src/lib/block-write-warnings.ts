@@ -33,6 +33,7 @@ import {
   styleOverrideWarnings,
   unknownBlockDataFields,
   unknownBlockFields,
+  unknownIconWarnings,
   unknownItemFields,
   unknownRouteOverrideFields,
   invalidSelectValues,
@@ -97,6 +98,8 @@ export async function singleBlockWriteWarnings(
     const types = registry ?? await siteBlockRegistry(ctx);
     warnings.push(...blockDataTypeWarnings({ id: blockId, type: found.block.type, data }, types, blockId, colorNames));
     warnings.push(...unknownItemFields({ id: blockId, type: found.block.type, data }, types));
+    // An icon name the set does not have, in a field or a list item this write sent.
+    warnings.push(...unknownIconWarnings({ id: blockId, type: found.block.type, data }, types, blockId));
     // Styling of its own in a text this write sent; older text in the block is not read.
     warnings.push(...blockCustomStylingWarnings({ id: blockId, type: found.block.type, data }, blockId));
   }

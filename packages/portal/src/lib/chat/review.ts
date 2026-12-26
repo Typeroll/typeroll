@@ -19,6 +19,7 @@ const REVIEWED = /block|page|partial|template|style|custom_css/;
 const MAX_WRITES = 30;
 const MAX_ARGUMENT_CHARS = 3_000;
 const MAX_REMARKS = 6;
+const NO_BREACH = /\bno (breach|remark|violation|issue)s?\b[^.]*\b(found|needed|here)\b|\bthese are fine\b/i;
 
 export interface ReviewInput {
   writes: readonly TurnWrite[];
@@ -50,7 +51,7 @@ Rules for building on Typeroll:
 5. Colours, fonts and sizes the site already has as design values or named styles are not repeated as literal values.
 6. The site's own rules, when given, are followed in what was written and built.
 
-Do not remark on taste, wording you would have chosen differently, missing features, or anything the rules above do not cover. Do not remark on a change that only did what a rule asks. Each remark is one sentence that says what is wrong and what to use instead, naming the page or block.
+Do not remark on taste, wording you would have chosen differently, missing features, or anything the rules above do not cover. Do not remark on a change that only did what a rule asks. Each remark is one sentence that says what is wrong and what to use instead, naming the page or block. Never write a line about something that is fine or that you only want checked: a remark is a breach you can point to in the changes shown.
 
 Answer with exactly OK when nothing breaches a rule. Otherwise answer with the remarks only, one per line, each starting with "- ". At most ${MAX_REMARKS}.`;
 
@@ -75,7 +76,9 @@ export function reviewRequest(input: ReviewInput): { system: string; user: strin
 export function parseRemarks(answer: string): string[] {
   const lines = answer.split('\n').map(line => line.trim()).filter(Boolean);
   if (!lines.length || /^ok\b/i.test(lines[0]!)) return [];
-  return lines.filter(line => /^[-*•]\s+\S/.test(line)).map(line => line.replace(/^[-*•]\s+/, '').slice(0, 500)).slice(0, MAX_REMARKS);
+  return lines.filter(line => /^[-*•]\s+\S/.test(line)).map(line => line.replace(/^[-*•]\s+/, '').slice(0, 500))
+    // A line that takes itself back is no remark: the assistant would be sent to correct nothing.
+    .filter(line => !NO_BREACH.test(line)).slice(0, MAX_REMARKS);
 }
 
 /** What one review used. */

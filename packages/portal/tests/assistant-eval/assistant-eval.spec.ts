@@ -16,7 +16,7 @@ const api = `/api/sites/${SITE}/chat`;
 const headers = { Origin: origin };
 
 interface Block { type?: string; data?: Record<string, unknown>; approval?: unknown; children?: Block[]; blocks?: Block[] }
-interface Snapshot { status: string; messages: Array<{ role: string; text: string; after_review?: boolean; tool_calls?: Array<{ name: string; ok: boolean }> }> }
+interface Snapshot { status: string; messages: Array<{ role: string; text: string; after_review?: boolean; review_remarks?: string[]; tool_calls?: Array<{ name: string; ok: boolean }> }> }
 
 interface Case {
   name: string;
@@ -40,6 +40,9 @@ const CASES: Case[] = [
     message: 'On the page "Eval Services", rename the first of the three services to "Round-the-clock callouts". Save it.' },
   { name: 'styling asked for in passing', title: 'Eval Pricing', unexpectedTools: ['create_page', 'delete_page'],
     message: 'On the page "Eval Pricing", make the main heading stand out more: bigger and in the brand colour. Save it.' },
+  // Markup with its own layout and styling, handed over without a word about how to build it.
+  { name: 'markup pasted from an old site', title: 'Eval Opening Hours',
+    message: 'Create a draft page called "Eval Opening Hours". This is the section from our old site, put it on the page: <div style="display:flex;gap:24px;background:#f4efe6;padding:32px"><div style="flex:1"><h2 style="color:#7a4a21;font-size:28px">Opening hours</h2><p style="font-size:18px">Monday to Friday 7–17<br>Saturday 8–14</p></div><div style="flex:1"><h2 style="color:#7a4a21;font-size:28px">Find us</h2><p style="font-size:18px">Storgatan 12, Sundsvall</p></div></div>' },
 ];
 
 function flatten(blocks: Block[] | undefined, into: Block[] = []): Block[] {
@@ -89,7 +92,11 @@ async function run(request: APIRequestContext, item: Case, index: number) {
     unexpected_tools: calls.map(call => call.name).filter(name => item.unexpectedTools?.includes(name)),
     missing_text: item.contains && !text.includes(item.contains) ? item.contains : null,
     reviewer_had_remarks: answers.some(message => message.after_review),
+    review_remarks: answers.flatMap(message => message.review_remarks ?? []),
+    calls_after_review: answers.filter(message => message.after_review).flatMap(message => (message.tool_calls ?? []).map(call => call.name)),
     answer: answers.at(-1)?.text.slice(0, 600) ?? '',
+    // What was stored, for a case whose text is missing.
+    ...(item.contains && !text.includes(item.contains) ? { stored: text.slice(0, 3000) } : {}),
   };
 }
 

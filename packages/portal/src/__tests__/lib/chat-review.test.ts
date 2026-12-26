@@ -35,6 +35,9 @@ describe('the remarks in a reviewer\'s answer', () => {
       'The heading on Home is raw HTML: use core/heading.', 'The intro has a style attribute: use a named style.',
     ]);
     expect(parseRemarks('Remarks:\n\n  * First\n• Second\n\nThat is all.')).toEqual(['First', 'Second']);
+    // A line that takes itself back sends nobody to correct anything.
+    expect(parseRemarks('- The Prices page uses core/table and core/accordion; these are fine, no breach found here, so no remark is needed.')).toEqual([]);
+    expect(parseRemarks('- No breach found.\n- The intro has a style attribute: use a named style.')).toEqual(['The intro has a style attribute: use a named style.']);
     // A word that merely starts with "ok" is not OK.
     expect(parseRemarks('Okay, one thing:\n- First')).toEqual(['First']);
     expect(parseRemarks('-not a list item\n-\n- \n- Real')).toEqual(['Real']);

@@ -43,6 +43,8 @@ export interface ChatSnapshotMessage {
   error?: string;
   /** Set on an assistant message written after the reviewing model's remarks. */
   after_review?: boolean;
+  /** What the reviewing model remarked on, one sentence each. */
+  review_remarks?: string[];
   created_at: string;
 }
 

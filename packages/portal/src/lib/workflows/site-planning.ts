@@ -23,6 +23,7 @@ interface PlannedPage {
 export const sitePlanningWorkflow: WorkflowDef = {
   type: 'site_planning',
   label: 'Plan a new site',
+  requiresAi: true,
   description: 'Describe a business; AI proposes a site structure and writes content for each page.',
   steps: [
     {

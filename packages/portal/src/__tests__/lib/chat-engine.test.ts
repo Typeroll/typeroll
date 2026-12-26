@@ -238,6 +238,21 @@ describe('what readers are told', () => {
     expect(engine.snapshot('c').messages[1]!.tool_calls).toEqual([{ name: 'create_redirect', ok: true }]);
   });
 
+  it('tools asked for in one step run one after the other, in the order the model named them', async () => {
+    const order: string[] = [];
+    const { engine } = await start([calls(['update_block', { page_id: 'home' }], ['call_tool', { name: 'commit_working_copy' }]), fauxAssistantMessage('Saved.')], {
+      // The change takes longer than the save: run together, the save would end first and find nothing to save.
+      invoke: async name => {
+        order.push(`${name} starts`);
+        await new Promise(resolve => setTimeout(resolve, name === 'update_block' ? 40 : 0));
+        order.push(`${name} ends`);
+        return { text: '{}', isError: false, wrote: true };
+      },
+    });
+    await run(engine, 'client-msg-1');
+    expect(order).toEqual(['update_block starts', 'update_block ends', 'call_tool starts', 'call_tool ends']);
+  });
+
   it('a failed tool call as not ok, without a line for a change that was not made', async () => {
     const { engine } = await start([calls(['update_block', { page_id: 'home' }]), fauxAssistantMessage('That did not work.')], {
       invoke: async () => ({ text: 'Error: 403', isError: true, wrote: true, action: { type: 'update_block', description: 'Update block', href: '/app/sites/s/pages/home' } }),
@@ -454,7 +469,8 @@ describe('the second reader', () => {
       ['assistant', 'I rebuilt the heading with the heading block.', true],
     ]);
     expect(messages[2]!.tool_calls).toEqual([{ name: 'update_block', ok: true }]);
-    // The remarks themselves are not a message of the conversation.
+    expect(messages[2]!.review_remarks).toEqual(['The heading on Home is raw HTML: use core/heading.']);
+    // The instruction around the remarks are not a message of the conversation.
     expect(JSON.stringify(messages)).not.toContain('A second reader');
   });
 

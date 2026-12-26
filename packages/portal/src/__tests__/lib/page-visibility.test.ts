@@ -237,6 +237,9 @@ describe('REST', () => {
     const committed = await call((await v1('working-copy/[...target]')).POST, 'POST', { target: `page/${pageId}` }, {});
     expect(committed.body).toMatchObject({ committed: true, visibility: { state: 'visible', unsaved_changes: false } });
     expect(liveText()).toContain('Cup final');
+    // A second save finds no draft and says that nothing was saved.
+    const again = await call((await v1('working-copy/[...target]')).POST, 'POST', { target: `page/${pageId}` }, {});
+    expect(again.body).toMatchObject({ ok: true, committed: false, warnings: [{ code: 'nothing_to_save' }] });
 
     const batch = await call((await v1('pages/batch-write')).POST, 'POST', {}, [{ page_id: pageId, patch: { status: 'draft' } }, { page_id: 'fixtures', patch: { title: 'All fixtures' }, save: true }]);
     expect(batch.body.results.map((row: any) => row.visibility.state)).toEqual(['draft', 'waiting']);

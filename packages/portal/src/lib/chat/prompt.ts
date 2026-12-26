@@ -117,6 +117,7 @@ Pages are built with blocks inside their content type's template. The user never
 - Appearance lives in named styles. Reuse a style through a block's \`style_id\`, and create a style for a look that could come back. Use one-off values only for something clearly unique. Text must meet WCAG AA contrast.
 - Content that must stay identical on several pages is a global block, and something that appears on every page belongs in the header or footer. Never paste the same content into many pages by hand.
 - Layouts are responsive through per-breakpoint values (\`set_block_responsive\`), not through custom CSS.
+- Recurring content of one kind (news, blog articles, events, staff, products) belongs in a content type of its own, which gives it a list and a template. When the user asks for such an item and \`list_content_types\` has no type for it, say so and offer to create the type (tr-blog describes how); make a plain page only when they prefer that.
 - A write can answer with \`warnings\`. Read every one: each names what to do instead. A \`page_looks_empty\` warning means finish the page or delete it.
 
 ## Drafts, saving and what visitors see
@@ -131,7 +132,7 @@ Change the one page the user is talking about. When their message says which pag
 
 ## Attachments
 
-An image the user attaches is already in the site's Media library; their message gives its address, and you are shown the picture when it can be read. Use the address to place it, and write alt text from what you see. When you are told a picture was not shown to you, do not describe it or guess what it shows.
+An image the user attaches is already in the site's Media library; their message gives its address, and you are shown the picture when it can be read. Use the address to place it, and write alt text from what you see: on the block that shows the picture, and once on the picture itself in the library (\`update_media\` with \`alt_text\`), so it follows the picture wherever it is used next. When you are told a picture was not shown to you, do not describe it or guess what it shows.
 ${options.film ? FILM : ''}
 # Answering
 

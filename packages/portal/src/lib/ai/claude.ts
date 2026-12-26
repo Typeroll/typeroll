@@ -1,7 +1,8 @@
 // Workflow-friendly helpers around the Anthropic SDK.
 //
 // These wrap a single non-streaming request and return either text or
-// parsed JSON, on the model the assistant's conversations use (models.ts).
+// parsed JSON, on the model family the Organization chose for its assistant
+// (models.ts); a family of another provider is asked through Pi.
 // The key is the Site owner organization's own key (organization-ai.ts);
 // there is no platform key. Without access for the Site they throw
 // AiNotEnabledError, which fails the workflow step with a message that points
@@ -14,8 +15,9 @@
 // failures, not empty results.
 
 import type Anthropic from '@anthropic-ai/sdk';
-import { ASSISTANT_MODEL } from './models';
-import { AiNotEnabledError, getAnthropicForSite, type AiScope } from './organization-ai';
+import { PRIMARY_PROVIDER, assistantFamily, familyModel, modelProvider } from './models';
+import { AiNotEnabledError, getAnthropicForSite, readAiSettings, resolveProviderKey, settingsHaveProvider, type AiScope } from './organization-ai';
+import { organizationModels } from './provider-models';
 
 // Also the floor: a caller's own limit was set when thinking did not count,
 // so a smaller one would now cut the answer off.
@@ -33,10 +35,14 @@ export async function generateText(
   user: string,
   opts: { maxTokens?: number } = {}
 ): Promise<string> {
+  const settings = await readAiSettings(scope.orgId);
+  const model = familyModel(assistantFamily(settings, provider => settingsHaveProvider(settings, provider))).id;
+  const maxTokens = Math.max(opts.maxTokens ?? 0, DEFAULT_MAX_TOKENS);
+  if (modelProvider(model) !== PRIMARY_PROVIDER) return generateElsewhere(scope, model, system, user, maxTokens);
   const c = await client(scope);
   const res = await c.messages.create({
-    model: ASSISTANT_MODEL,
-    max_tokens: Math.max(opts.maxTokens ?? 0, DEFAULT_MAX_TOKENS),
+    model,
+    max_tokens: maxTokens,
     system,
     messages: [{ role: 'user', content: user }],
   });
@@ -51,6 +57,26 @@ export async function generateText(
   if (!text && stopReason === 'max_tokens') {
     throw new Error('The model ran out of room before it wrote an answer. Try again with a smaller request.');
   }
+  return text;
+}
+
+/** The same request on a model of another provider. */
+async function generateElsewhere(scope: AiScope, modelId: string, system: string, user: string, maxTokens: number): Promise<string> {
+  const provider = modelProvider(modelId);
+  if (!await resolveProviderKey(scope, provider)) throw new AiNotEnabledError();
+  const models = organizationModels(asked => resolveProviderKey(scope, asked));
+  const model = models.getModel(provider, modelId);
+  if (!model) throw new Error(`Unknown model ${modelId}.`);
+  const answer = await models.completeSimple(model, {
+    systemPrompt: system,
+    messages: [{ role: 'user', content: [{ type: 'text', text: user }], timestamp: Date.now() }],
+  }, { maxTokens } as never);
+  if (answer.stopReason === 'error') throw new Error(answer.errorMessage || 'The model could not answer.');
+  const text = answer.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n').trim();
+  if (!text && answer.stopReason === 'length') {
+    throw new Error('The model ran out of room before it wrote an answer. Try again with a smaller request.');
+  }
+  if (!text) throw new Error('The model declined this request.');
   return text;
 }
 

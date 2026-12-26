@@ -95,7 +95,9 @@ export const POST: APIRoute = async ({ request, params }) => {
     // A saved page reports its malformed links (stored as written), like page writes do.
     const saved = target.kind === 'page' ? await vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, target.id) : null;
     const written = saved ? writtenValidationIssues(saved, saved) : {};
-    const warnings = await pageEmptyFieldsWarnings(ctx, saved);
+    const warnings: Array<{ code: string; message: string }> = await pageEmptyFieldsWarnings(ctx, saved);
+    // Nothing to save reads as a success unless it is said: a change sent at the same moment may still be on its way into the draft.
+    if (!result.committed) warnings.unshift({ code: 'nothing_to_save', message: `There was no unsaved draft of this ${target.kind}, so nothing was saved. A change sent together with this call is not saved by it: make the change first, then save.` });
     return apiResponse(ctx, { ok: true, ...result, ...(saved ? { visibility: await visibilityAfterWrite(ctx, { page: saved }) } : {}), ...(warnings.length ? { warnings } : {}), ...written }, 200, {});
   } catch (e) {
     if (e instanceof WorkingCopyError) return apiError(e.message, e.status, ctx, e);

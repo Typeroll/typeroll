@@ -107,7 +107,7 @@ listed but cannot be chosen. Removing it sets a chosen OpenAI family back to
 the default.
 
 The choice applies to the assistant's conversations and their second check.
-AI workflows use the default model.
+AI workflows run on the family chosen for the assistant.
 
 ## What editors see
 
@@ -214,8 +214,9 @@ also reports what each conversation has used and cost.
 AI workflows use the same key and Site access:
 
 - **Site planning, content generation, content improvement and schema markup**
-  fail on a Site without access, with "The AI assistant is not enabled for this
-  site" and, through the API and MCP, `failure_code: "ai_not_enabled"`.
+  are not shown under **Workflows** on a Site without access. Started through
+  the API or MCP they fail there with "The AI assistant is not enabled for this
+  site" and `failure_code: "ai_not_enabled"`.
 - **Plan a new site with AI** (the New site page and `create_site_and_plan`)
   needs the key with **All sites, including sites created later**. Otherwise the
   button is disabled and the API answers `403 ai_not_enabled` without creating

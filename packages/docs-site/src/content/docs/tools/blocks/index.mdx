@@ -559,6 +559,17 @@ blocks. Text the block already held is not read again by an unrelated edit.
 Raw HTML blocks (`core/html`) and embeds (`core/embed`) hold markup by design
 and are not checked. Available from Core 0.3.175.
 
+### Icon names
+
+An icon field holds a name from the core icon set (`core_icon_names` in
+`get_site_capabilities`) or an emoji. A name the set does not have is stored
+and shows nothing; the write answers with the warning `unknown_icon`, which
+names the field, also for an icon in an item of a list such as
+`data.items[0].icon` of a Feature grid, and suggests close names. From Core
+0.3.176 it is reported by `create_page`, `add_block` and `update_block` too,
+and for icons in list items; earlier only writes of a whole tree to an existing
+page reported it, and only for a block's own icon field.
+
 ### Heading anchors
 
 A heading without an explicit id gets one from its text when the page renders
