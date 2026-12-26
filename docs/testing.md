@@ -25,6 +25,17 @@ npm run test:coverage -w @typeroll/portal     # v8 coverage report
 
 Tests are isolated per file. The portal's `vitest.setup.ts` resets env vars and removes any tmp dirs the test created in `afterEach`. You don't need to clean up manually.
 
+### Assistant evaluation (manual, costs money)
+
+`npm run test:assistant-eval -w @typeroll/portal` holds real conversations with the built-in assistant in the local Worker and measures them. It is the only suite that calls a model provider, so it never runs in CI and needs a key: `ANTHROPIC_API_KEY=… npm run test:assistant-eval -w @typeroll/portal`. Without the key every case is skipped.
+
+- `tests/assistant-eval/assistant-eval.spec.ts`: one message per case against the page-building rules. It counts built-in blocks against raw HTML blocks, inline styling, refused tool calls and rebuilding where an edit was asked for, and fails when a rule is broken. Results: `test-results/assistant-eval.json`. A run costs a few cents.
+- `tests/assistant-eval/site-build.spec.ts`: a small website built through the chat in the browser, with attached pictures, once per model family in `ASSISTANT_EVAL_FAMILIES` (default `claude-sonnet`; `ASSISTANT_EVAL_REVIEW_FAMILY` sets the second check). It writes `test-results/site-build/<family>/report.json` with the cost and time of every message and what the pages are built from, and photographs the chat and every page's preview. Run one file with `-- site-build`.
+- `tests/assistant-eval/media.spec.ts`: pictures in the chat. Two pictures from `ASSISTANT_EVAL_PICTURES` (a folder with `arena-small.jpg` and `arena-large.png`) are attached, the assistant is asked what pictures there are and shows them as thumbnails that open at full size, and it makes a picture with the image model of the OpenAI key (`OPENAI_API_KEY` is required), which must be shown as a proposal, placed only after the **Choose** button and removed after a no. The large picture must get alt text (it is shown reduced), and the assistant must look at a library picture itself when asked what it shows. Report and pictures of the chat: `test-results/media/<family>/`.
+- `tests/assistant-eval/reviewer.spec.ts`: the second check by itself. Changes with a planted breach and changes without one are shown to the reviewing model of each family in `ASSISTANT_EVAL_REVIEW_FAMILIES` (default `claude-haiku`); the report counts what it caught and what it remarked on without cause (`test-results/reviewer/<family>.json`).
+
+Run it after a change to the assistant's prompt, tools, limits or models, and compare with the previous numbers. The offline proof of the same path, with Anthropic served by a stub, is `tests/e2e/assistant-conversation.spec.ts`.
+
 ## Test personas
 
 The complete persona contract lives in
@@ -303,7 +314,7 @@ The rule of thumb: write a test that reproduces the bug, watch it fail, then fix
 
 ## What's not currently tested (known gaps)
 
-- **`lib/anthropic.ts` (chat tool loop).** `anthropic-tools.test.ts` covers the tools through `runTool` against fixtures; the conversation loop itself still needs a mocked Anthropic SDK.
+- **The built-in assistant (`lib/chat/`).** `chat-*.test.ts` cover the engine (with Pi's faux provider), the conversations API, the turn token, the prompt, the second reader, action lines, film and the assistant's own tools (`chat-assistant-tools.test.ts`: showing media and making a picture, with the provider and the upload stubbed); the MCP package's `chat-tools.test.ts` covers the tool catalog. `host.ts` (tools, pictures and the reviewer wired to a running turn) and the Durable Object in `conversation-object.ts` have no unit tests: they need the Workers runtime.
 - **`lib/workflows/*` (workflow engine and one-shot workflows).** Durable runs, interruption, routes and several workflows (SEO audit, URL parity, site planning) have tests; not every step of every workflow does.
 - **`pages/api/*` routes.** Many v1 routes have route-level tests (`api-v1-*.test.ts`); others are covered only indirectly through `requireSiteAccess`.
 - **URL inventory network verification.** Unit coverage is strong, but provider-specific edge behavior still benefits from integration tests.

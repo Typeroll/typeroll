@@ -1,4 +1,5 @@
-import { logSkipped } from './runtime/error-log';
+import { ASSISTANT_SCRIPT_REFUSAL, aiScriptsEnabled } from './block-script-gate';
+import { identifyRequest, logSkipped } from './runtime/error-log';
 import { withUnsavedWorkingCopyWarnings } from './unsaved-warning';
 import { organizationRequestRefusal } from './organization-access';
 import { authorizeRequestTiming, measureRequestStep, measureRequestSync, withoutRequestTiming } from './runtime/request-timing';
@@ -24,7 +25,9 @@ import { paths, MAIN_VERSION_ID, ARCHIVED_SITE_MESSAGE, EXTENSION_SCOPE_REGISTRY
 import type { ExtensionScope, MemberRole, Site, SharePermission, SiteCapability } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { json, resolveRequestedVersion, siteOwnerConflictBody, unknownVersionResponse, type SiteOwnerConflict } from './access';
-import { apiKeyCreatedOutsideOwner, recordKeyUse, verifyApiToken } from './api-keys';
+import { apiKeyCreatedOutsideOwner, recordKeyUse, verifyApiToken, type VerifiedKey } from './api-keys';
+import { CHAT_TURN_PREFIX, verifyChatTurnToken } from './chat/turn-token';
+import { accountAllowsDelegatedAccess } from './identity/account-standing';
 import { rateLimit } from './rate-limit';
 import { recordAudit, previewBody, shouldAudit } from './api-audit';
 import { hydrateCanonicalSharedSites } from './shares';
@@ -397,13 +400,15 @@ async function installationCodeRefusal(
   request: Request,
   pathname: string,
   ctx: { orgId: string; siteId: string; versionId: string },
+  message?: string,
+  code = 'installation_code_refused',
 ): Promise<Response | null> {
   let body: unknown;
   try { body = JSON.parse(await request.clone().text()); } catch { return null; }
   const { INSTALLATION_SCRIPT_REFUSAL, installationCodeWrites } = await import('./installation-script-guard');
   const rest = (SITE_API_PATH.exec(pathname)?.[1] ?? '').replace(/\/+$/, '');
   const refused = await installationCodeWrites(ctx, rest, body);
-  return refused.length ? json({ error: INSTALLATION_SCRIPT_REFUSAL, code: 'installation_code_refused', details: { paths: refused } }, 403) : null;
+  return refused.length ? json({ error: message ?? INSTALLATION_SCRIPT_REFUSAL, code, details: { paths: refused } }, 403) : null;
 }
 
 function clientIp(request: Request): string | undefined {
@@ -586,6 +591,29 @@ export interface RequireApiKeyOptions {
   siteMemberSelfService?: boolean;
 }
 
+/**
+ * True for a call of the built-in assistant (lib/chat/turn-token.ts) on a site that has not switched on
+ * "Allow AI to write block scripts". Such a call may not add or change code that runs in visitors' browsers.
+ */
+export function assistantCodeGated(ctx: { keyPrefix: string; site: Pick<Site, 'ai_scripts_enabled'> }): boolean {
+  return isAssistantCall(ctx) && !aiScriptsEnabled(ctx.site);
+}
+
+/** True for a call the built-in assistant makes for a person. */
+export function isAssistantCall(ctx: { keyPrefix: string }): boolean {
+  return ctx.keyPrefix.startsWith('chat-');
+}
+
+/** A chat turn token as a personal credential; null unless it is valid for this site and organization. */
+async function chatTurnKey(token: string, urlSiteId: string, declaredOrg: string | undefined): Promise<VerifiedKey | null> {
+  const grant = verifyChatTurnToken(token);
+  if (!grant || grant.siteId !== urlSiteId || grant.orgId !== declaredOrg) return null;
+  // As for any delegated credential: a disabled account or revoked credentials end it at once.
+  if (!await accountAllowsDelegatedAccess(grant.userId, grant.issuedAt)) return null;
+  identifyRequest({ key: 'chat', user_id: grant.userId });
+  return { orgId: '', siteId: null, prefix: `chat-${grant.userId}`, personalUserId: grant.userId };
+}
+
 async function resolveApiKey(
   request: Request,
   urlSiteId: string | undefined,
@@ -607,11 +635,15 @@ async function resolveApiKey(
     };
   }
   if (token.startsWith('tri_')) return requireExtensionApiCredential(request, urlSiteId, token);
-  const verified = await verifyApiToken(token);
+  const declaredOrg = request.headers.get(ORGANIZATION_HEADER)?.trim();
+  // The built-in assistant's own calls (lib/chat/turn-token.ts) are the
+  // person's, on the one site their conversation belongs to.
+  const verified = token.startsWith(CHAT_TURN_PREFIX)
+    ? await chatTurnKey(token, urlSiteId, declaredOrg)
+    : await verifyApiToken(token);
   if (!verified) {
     return { ok: false, response: json({ error: 'Invalid or revoked token' }, 401) };
   }
-  const declaredOrg = request.headers.get(ORGANIZATION_HEADER)?.trim();
   if (verified.personalUserId && !declaredOrg) {
     return { ok: false, response: json({ error: 'Select a site first. Personal connections require Typeroll-Organization.' }, 400) };
   }
@@ -744,6 +776,13 @@ async function resolveApiKey(
   const grantedCapabilities = verified.personalUserId
     ? 'capabilities' in resolved ? (resolved as { capabilities?: SiteCapability[] }).capabilities : undefined
     : verified.capabilities;
+
+  // The built-in assistant writes block code only where the site allows it
+  // (lib/block-script-gate.ts), on every route that takes a block tree.
+  if (assistantCodeGated({ keyPrefix: verified.prefix, site }) && request.method !== 'GET' && request.method !== 'HEAD') {
+    const refused = await installationCodeRefusal(request, new URL(request.url).pathname, { orgId: ownerOrgId, siteId: urlSiteId, versionId }, ASSISTANT_SCRIPT_REFUSAL, 'assistant_code_refused');
+    if (refused) return { ok: false, response: refused };
+  }
 
   return {
     ok: true,

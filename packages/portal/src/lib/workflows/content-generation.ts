@@ -14,6 +14,7 @@ import { generateText } from '../ai/claude';
 export const contentGenerationWorkflow: WorkflowDef = {
   type: 'content_generation',
   label: 'Generate page',
+  requiresAi: true,
   description: 'AI writes a new page on a topic, saved as a draft for review.',
   steps: [
     {

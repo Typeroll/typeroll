@@ -1,8 +1,8 @@
 {
   "name": "@typeroll/mcp-server",
   "mcpName": "io.github.Typeroll/typeroll",
-  "version": "0.45.231",
-  "description": "Typeroll CMS MCP server \u2013 connect AI agents to the REST API to manage content and publish static websites.",
+  "version": "0.45.233",
+  "description": "Typeroll CMS MCP server – connect AI agents to the REST API to manage content and publish static websites.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -41,6 +41,10 @@
     "./structured-data": {
       "types": "./dist/structured-data.d.ts",
       "default": "./dist/structured-data.js"
+    },
+    "./chat-tools": {
+      "types": "./dist/chat-tools.d.ts",
+      "default": "./dist/chat-tools.js"
     },
     "./bundled-content": {
       "types": "./dist/bundled-content.d.ts",

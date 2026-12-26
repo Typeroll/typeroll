@@ -41,7 +41,7 @@ const invite = roles && membership?.role === 'owner' ? await invitationReach(ses
     <ManagedPeople provider={provider} people={people} title="People" empty="Nobody is listed yet."
       invitations={!!roles} inviting={roles && !invite ? 'An owner of the organization invites people here.' : undefined}
       own={!canManage && membership ? { label: ROLE_LABELS[membership.role], detail: ROLE_DESCRIPTIONS[membership.role] } : undefined}>
-      {roles && invite && <AccessInvitations client:load orgId={orgId} organizationName={membership?.name ?? 'the organization'} group={invite.target.group} reach={invite.reach} roles={roles} providerName={provider?.name ?? 'your identity provider'} />}
+      {roles && invite && <AccessInvitations client:load orgId={orgId} organizationName={membership?.name ?? 'the organization'} group={invite.target.group} reach={invite.reach} roles={roles} providerName={provider?.name ?? 'your identity provider'} groupWords={provider?.group_label ?? undefined} />}
     </ManagedPeople>
   ) : <OrganizationMembers client:load orgId={orgId} organizationName={membership?.name} currentUserId={session.userId} currentRole={membership?.role} canManage={canManage} />}
 </AppLayout>

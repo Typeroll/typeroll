@@ -1,3 +1,4 @@
+import { eraseVersionConversations } from '../../../../../lib/chat/conversations';
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, json, requirePermission } from '../../../../../lib/access';
 import { getStore } from '../../../../../lib/datastore';
@@ -26,6 +27,7 @@ export const DELETE: APIRoute = async ({ cookies, params, locals }) => {
   // Wipe the whole version subtree — overrides, tombstones, revisions, chat
   // history — so nothing survives as an orphan. If a new branch is later
   // created with a name that slugs to the same id, it starts clean.
+  await eraseVersionConversations(owner_org_id, site.id, versionId);
   await store.deleteTree(docPath);
   // Best effort and bounded: the Version's static redirect overflow leaves the managed list.
   await pruneBulkRedirectsAfter(owner_org_id, 'version_deleted');

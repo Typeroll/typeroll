@@ -7,7 +7,7 @@ import { handle } from '@astrojs/cloudflare/handler';
 import { setRuntimeStore } from './lib/datastore';
 import { setPublicationTemplateLoader } from './lib/publishing/source-tree';
 import { setStoreTransferRuntime } from './lib/runtime/store-transfer';
-import { cloudflareMigrationTarget, cloudflareStore, storeObject, type StoreEnv } from './lib/runtime/cloudflare-store';
+import { cloudflareMigrationTarget, cloudflareStore, storeJurisdiction, storeObject, type DurableObjectNamespaceLike, type StoreEnv } from './lib/runtime/cloudflare-store';
 import { runMigrationStep, type MigrationBucket } from './lib/migration/worker-run';
 import { getPortalAuth } from './lib/identity/portal-auth';
 import { scheduledDocumentStore, type ScheduledDelivery, type ScheduledDocumentStore } from './lib/store/object-scheduler';
@@ -25,6 +25,9 @@ import { asInvocation } from './lib/runtime/request-owned';
 import { advanceGithubClaimsBackfill, GITHUB_BACKFILL_SCHEDULED_STEPS } from './lib/publishing/connections';
 import { registerSiteTransferHook, serviceSiteTransferHook, type SiteTransferHookService } from './lib/site-transfer/hooks';
 import { extensionIssuer } from './lib/extensions/auth';
+import { conversationObjectName, setChatRuntime, type ChatConversationRpc } from './lib/chat/runtime';
+
+export { ChatConversation } from './lib/chat/conversation-object';
 
 setRuntimeStore(() => cloudflareStore(env as unknown as StoreEnv));
 // Sites in the `hosted` mode exist only on a deployment that binds a hosting service.
@@ -59,11 +62,22 @@ registerSiteTransferHook('deployment', serviceSiteTransferHook(
 // (lib/access-provider); otherwise by Core's own members and roles.
 setAccessProviderRuntime(() => (env as unknown as { ACCESS_PROVIDER?: AccessProviderMethods }).ACCESS_PROVIDER ?? null);
 
+// Conversations with the built-in assistant: one object each, in the store's jurisdiction.
+setChatRuntime(() => {
+  const portal = env as unknown as PortalEnv;
+  if (!portal.CHAT) return null;
+  const jurisdiction = storeJurisdiction(portal);
+  const namespace = jurisdiction === 'global' || jurisdiction === 'none' ? portal.CHAT : portal.CHAT.jurisdiction('eu');
+  return { conversation: key => namespace.get(namespace.idFromName(conversationObjectName(key))) as ChatConversationRpc };
+});
+
 // A Worker cannot fetch its own hostname (Cloudflare answers 522), so
 // requests to the portal's own origin go through the self binding below.
 setLoopbackDispatch(request => (env as unknown as PortalEnv).SCHEDULER.fetch(request));
 
 interface PortalEnv extends StoreEnv {
+  /** The conversations of the built-in assistant (lib/chat/conversation-object.ts). */
+  CHAT?: DurableObjectNamespaceLike;
   /** EU-jurisdiction bucket holding cutover exports and checkpoints. */
   MIGRATION?: MigrationBucket;
   /** `allow` only during the cutover window. */

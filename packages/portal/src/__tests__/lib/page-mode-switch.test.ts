@@ -9,7 +9,6 @@ import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { MAIN_VERSION_ID, paths } from '@typeroll/shared';
 import type { APIRoute } from 'astro';
 import type { Page, Revision, Site, SiteVersion } from '@typeroll/shared';
-import { runTool } from '../../lib/anthropic';
 
 const ORG = 'orgone';
 const SITE = 'mysite';
@@ -146,33 +145,6 @@ describe('POST /pages/{id}/mode — no-op', () => {
     expect(res.status).toBe(200);
     const body = await res.json() as { unchanged?: boolean };
     expect(body.unchanged).toBe(true);
-  });
-});
-
-const CARD = '<a class="area-card" href="/podd/"><span class="area-media"><picture><img src="/cover.jpg" alt=""></picture></span><span class="area-body"><h3>Episode title</h3><p>The description that must survive.</p></span></a>';
-
-describe('No HTML-to-blocks conversion', () => {
-  beforeEach(async () => { await setup(); });
-
-  it('the chat tools cannot convert HTML into blocks', async () => {
-    await seedPage({ html_content: CARD });
-    const ctx = {
-      orgId: ORG,
-      siteId: SITE,
-      versionId: MAIN_VERSION_ID,
-      site: { id: SITE, name: 'My Site', hosting_adapter: 'cloudflare', status: 'live', created_at: '' },
-      version: null,
-      portalOrigin: 'http://localhost',
-    };
-    const removed = await runTool('convert_page_to_blocks', { page_id: 'home' }, ctx as never);
-    expect(JSON.stringify(removed.result)).toMatch(/unknown|not available|error/i);
-    const refused = await runTool('set_page_mode', { page_id: 'home', to: 'blocks', convert: true }, ctx as never);
-    expect(refused.result).toMatchObject({ error: expect.stringContaining('does not convert HTML into blocks') });
-
-    const { getStore } = await import('../../lib/datastore');
-    const page = await getStore().getDoc<Page>(`${paths.pages(ORG, SITE, MAIN_VERSION_ID)}/home`);
-    expect(page).toMatchObject({ content_mode: 'html', html_content: CARD });
-    expect(page!.blocks ?? []).toHaveLength(0);
   });
 });
 

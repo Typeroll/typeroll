@@ -5,10 +5,10 @@
 // access provider's shared navigation, lib/access-provider/navigation.ts),
 // which can only link, not post. Selecting is the same as the organization
 // switcher's POST /api/orgs/switch: a browser-local preference, never an
-// authorization claim; every page checks membership again. `group_id` is
-// accepted for such templates and not used: the dashboard lists every Site
-// the person may open. An Organization the person does not work in leaves
-// the selection unchanged.
+// authorization claim; every page checks membership again. `group_id` selects
+// the access group the person stands in there (lib/access-provider/
+// current-group.ts), when it is one of theirs; another value is ignored. An
+// Organization the person does not work in leaves the selection unchanged.
 //
 // A link on another site (`Sec-Fetch-Site: cross-site`) does not switch by
 // itself: another site could otherwise change the selection unnoticed. The
@@ -21,6 +21,10 @@
 import type { APIRoute } from 'astro';
 import { getSession } from '../../lib/auth';
 import { organizationMembership, rememberOrganization, selectOrganization } from '../../lib/organization-session';
+import { fallBack } from '../../lib/runtime/error-log';
+import { externalAccessActive } from '../../lib/access-provider';
+import { rememberAccessGroup } from '../../lib/access-provider/current-group';
+import { organizationAccessGroups } from '../../lib/access-provider/site-groups';
 
 const go = (location: string) => new Response(null, { status: 303, headers: { Location: location, 'Cache-Control': 'no-store' } });
 
@@ -45,7 +49,12 @@ export const GET: APIRoute = async ({ cookies, url, request }) => {
     if (request.headers.get('sec-fetch-site') === 'cross-site') return confirmation(membership.name, url);
     if (session.orgId) await rememberOrganization(session.userId, session.orgId);
     await rememberOrganization(session.userId, orgId);
-    selectOrganization(cookies, session.userId, orgId);
+    if (orgId !== session.orgId) selectOrganization(cookies, session.userId, orgId);
+    const groupId = url.searchParams.get('group_id');
+    if (groupId && externalAccessActive()) {
+      const groups = (await organizationAccessGroups(session.userId, orgId).catch(fallBack('app/switch/organizationAccessGroups', null)))?.groups ?? [];
+      if (groups.some(group => group.id === groupId)) rememberAccessGroup(cookies, session.userId, orgId, groupId);
+    }
   }
   return go('/app');
 };

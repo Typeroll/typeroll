@@ -13,7 +13,7 @@
 import { pageEmptyFieldsWarnings } from '../../../../../../lib/required-fields';
 import type { APIRoute } from 'astro';
 import { pageSort, comparePageValues, pageContentValues, contentPagePath, pageExcerpt, invalidFieldValuesBody, invalidSelectValues, DEFAULT_CONTENT_TYPE, PAGE_BODY_FIELDS, type Page, type PageRecord, type PageSummary } from '@typeroll/shared';
-import { siteBlockRegistry } from '../../../../../../lib/block-write-warnings';
+import { siteBlockRegistry, treeWriteWarnings } from '../../../../../../lib/block-write-warnings';
 import { writtenValidationIssues } from '../../../../../../lib/written-validation';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
 import { vstore } from '../../../../../../lib/version-store';
@@ -163,7 +163,8 @@ export const POST: APIRoute = async ({ request, params }) => {
     const result = await createPage(ctx, input, body.write_mode === 'import' ? 'import' : authority.actor, `api-key:${ctx.keyPrefix}`);
     // Malformed links are stored as written and reported; an error-severity one will refuse publication until fixed.
     const written = writtenValidationIssues(result.page, input);
-    const warnings = [...result.warnings ?? [], ...await pageEmptyFieldsWarnings(ctx, result.page), ...await pageLooksEmptyWarnings(ctx, result.page)];
+    // The blocks of a new page are checked as any written tree: what was stored and will not show as meant.
+    const warnings = [...result.warnings ?? [], ...await treeWriteWarnings(ctx, Array.isArray(input.blocks) ? input.blocks : undefined), ...await pageEmptyFieldsWarnings(ctx, result.page), ...await pageLooksEmptyWarnings(ctx, result.page)];
     return apiResponse(ctx, { ...result, ...(warnings.length ? { warnings } : {}), page: { ...projectPage(result.page, true), url: await pageAddress(ctx, result.page) }, visibility: await visibilityAfterWrite(ctx, { page: result.page, before: null }), ...written }, 201, body);
   } catch (error) {
     if (error instanceof WorkingCopyError) return apiError(error.message, error.status, ctx, error);

@@ -5,6 +5,7 @@
 // removes the SiteVersion doc and the per-branch overrides + tombstones;
 // any docs that branched-overrode will fall back to main automatically.
 
+import { eraseVersionConversations } from '../../../../../../lib/chat/conversations';
 import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
 import { getStore } from '../../../../../../lib/datastore';
@@ -46,6 +47,7 @@ export const DELETE: APIRoute = async ({ request, params }) => {
   }
   const doc = await getStore().getDoc<SiteVersion>(paths.version(ctx.orgId, ctx.siteId, versionId));
   if (!doc) return apiError('Not found', 404);
+  await eraseVersionConversations(ctx.orgId, ctx.siteId, versionId);
   await getStore().deleteTree(paths.version(ctx.orgId, ctx.siteId, versionId));
   // Best effort and bounded: the Version's static redirect overflow leaves the managed list.
   await pruneBulkRedirectsAfter(ctx.orgId, 'version_deleted');

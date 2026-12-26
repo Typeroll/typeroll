@@ -74,7 +74,8 @@ function projectStrings(value, fields) {
 function projectNumbers(value, fields) {
   const output = {};
   for (const field of fields) {
-    if (value?.[field] === undefined) continue;
+    // A cleared number is stored as null, like a cleared text or flag.
+    if (value?.[field] === undefined || value[field] === null) continue;
     if (typeof value[field] !== 'number' || !Number.isFinite(value[field])) throw new Error(`Invalid public number: ${field}`);
     output[field] = value[field];
   }

@@ -22,19 +22,19 @@ const ROLES =
 
 const accessGroupId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/).describe('Access group id from list_access_groups or get_site_access_group (targets).');
 const ACCESS_GROUPS =
-  'Access groups come from an external access provider (for example a client\'s workspace): a Site belongs to one group of its Organization, and the group decides who reaches the Site. Without a provider (managed_by "core") there is only the default group (id null) and nothing to choose.';
+  'Access groups come from an external access provider: a Site belongs to one group of its Organization, and the group decides who reaches the Site. The provider may call the level something else, such as a workspace: label { singular, plural } is that word, in lower case ("access group" without one). Use it when you talk to the user; fields and tools keep saying access_group. Without a provider (managed_by "core") there is only the default group (id null) and nothing to choose.';
 
 export const accessTools: ToolDef[] = [
   {
     name: 'list_access_groups',
     noSite: true,
-    description: 'List the access groups of the Organization you may create Sites in and move Sites between: { managed_by: "core" | "provider", groups: [{ id, name, default, internal, can_create_sites, can_move_sites }] }, the default first. ' + ACCESS_GROUPS + ' An Organization API key sees only the default group (it carries no person to ask). Requires an organization API key or a personal connection of an owner or administrator, like create_site. Pass a group with can_create_sites as access_group to create_site.',
+    description: 'List the access groups of the Organization you may create Sites in and move Sites between: { managed_by: "core" | "provider", label: { singular, plural }, groups: [{ id, name, default, internal, can_create_sites, can_move_sites }] }, the default first. ' + ACCESS_GROUPS + ' An Organization API key sees only the default group (it carries no person to ask). Requires an organization API key or a personal connection of an owner or administrator, like create_site. Pass a group with can_create_sites as access_group to create_site.',
     inputSchema: {},
     handler: withErrorBoundary(async (_args, { client }) => ok(await client.rootGet('organization/access-groups'))),
   },
   {
     name: 'get_site_access_group',
-    description: 'Read which access group this Site is in and where you may move it: { managed_by, access_group: { id (null: the default group), name, default }, can_move, targets: [{ id, name, default, internal, can_create_sites, can_move_sites }], moves: [{ from_group, to_group, actor, via, reason, at }] } (the latest moves; read_site_member_audit has all). ' + ACCESS_GROUPS + ' The Organization that owns the Site only; shares and site members get 403 owner_organization_required.',
+    description: 'Read which access group this Site is in and where you may move it: { managed_by, label, access_group: { id (null: the default group), name, default }, can_move, targets: [{ id, name, default, internal, can_create_sites, can_move_sites }], moves: [{ from_group, to_group, actor, via, reason, at }] } (the latest moves; read_site_member_audit has all). ' + ACCESS_GROUPS + ' The Organization that owns the Site only; shares and site members get 403 owner_organization_required.',
     inputSchema: {},
     handler: withErrorBoundary(async (_args, { client, siteId }) => ok(await client.get(siteId, 'access-group'))),
   },
@@ -237,21 +237,21 @@ export const accessTools: ToolDef[] = [
   {
     name: 'read_organization_ai_settings',
     noSite: true,
-    description: 'Read the Organization\'s built-in AI assistant settings: whether its own Anthropic API key is set (last four characters, verified_at, who set it and when — never the key), site_access ({ mode: "all" | "selected", site_ids }) and every Site of the Organization with ai_enabled. The portal AI chat appears only on Sites with ai_enabled. This setting never limits MCP or the API: you can edit every Site you have access to. Requires an organization API key, or a personal connection in an Organization where the person is an owner or admin.',
+    description: 'Read the Organization\'s built-in AI assistant settings: whether its own Anthropic API key is set (last four characters, verified_at, who set it and when — never the key), site_access ({ mode: "all" | "selected", site_ids }), review_changes (whether a second, small model reads the assistant\'s changes; on by default), models (the chosen model family of the assistant and of the second check with the model each stands for, and the families to choose from with their provider, whether that provider\'s key is set (available) and list prices in US dollars per million tokens), providers (other model providers a key can be added for, such as openai, with the last four characters when set) and every Site of the Organization with ai_enabled. The portal AI chat appears only on Sites with ai_enabled. This setting never limits MCP or the API: you can edit every Site you have access to. Requires an organization API key, or a personal connection in an Organization where the person is an owner or admin.',
     inputSchema: {},
     handler: withErrorBoundary(async (_args, { client }) => ok(await client.rootGet('organization/ai'))),
   },
   {
     name: 'set_organization_ai_key',
     noSite: true,
-    description: 'Add or replace the Organization\'s own Anthropic API key for the portal\'s built-in AI assistant. Typeroll checks the key with Anthropic before saving: a rejected key returns 422 ai_key_rejected and an unreachable Anthropic 502 ai_key_unverified, and nothing is stored. The key is stored encrypted and never returned. A first key enables no Sites; replacing a key keeps the Site choice. Only call this with a key the user gave you for this purpose and their explicit go-ahead; prefer that an owner or admin enters it in the portal (Organization settings → AI assistant) so it does not pass through this conversation. Never repeat the key back. Requires an organization API key.',
+    description: 'Add or replace the Organization\'s own Anthropic API key for the portal\'s built-in AI assistant. Typeroll checks the key with Anthropic before saving: a rejected key returns 422 ai_key_rejected and an unreachable Anthropic 502 ai_key_unverified, and nothing is stored. The key is stored encrypted and never returned. A first key enables no Sites; replacing a key keeps the Site choice, the second-check choice and the model choice. Only call this with a key the user gave you for this purpose and their explicit go-ahead; prefer that an owner or admin enters it in the portal (Organization settings → AI assistant) so it does not pass through this conversation. Never repeat the key back. Requires an organization API key.',
     inputSchema: { api_key: z.string().min(20).max(512).describe('The Anthropic API key (starts with sk-ant-).') },
     handler: withErrorBoundary(async (args, { client }) => ok(await client.rootPut('organization/ai/key', { api_key: args.api_key }))),
   },
   {
     name: 'remove_organization_ai_key',
     noSite: true,
-    description: 'Remove the Organization\'s Anthropic API key. The portal AI chat disappears from every Site and the Site choice starts over; MCP and the API are unaffected. Requires an organization API key and the user\'s explicit go-ahead.',
+    description: 'Remove the Organization\'s Anthropic API key. The portal AI chat disappears from every Site, and the Site choice, the second check and the model choice start over; MCP and the API are unaffected. Requires an organization API key and the user\'s explicit go-ahead.',
     inputSchema: {},
     handler: withErrorBoundary(async (_args, { client }) => ok(await client.rootDelete('organization/ai/key'))),
   },
@@ -265,5 +265,44 @@ export const accessTools: ToolDef[] = [
     },
     handler: withErrorBoundary(async (args, { client }) => ok(await client.rootPut('organization/ai/site-access',
       args.mode === 'all' ? { mode: 'all' } : { mode: 'selected', site_ids: args.site_ids ?? [] }))),
+  },
+  {
+    name: 'set_organization_ai_review',
+    noSite: true,
+    description: 'Switch the second check of the portal AI assistant\'s changes on or off for the Organization (on by default). When on, after a message whose run changed pages, blocks, templates or styles, a second, small model reads those changes against the rules for building on Typeroll and the Site\'s own guidance, and its remarks go back to the assistant once. It costs one small-model request on the Organization\'s own Anthropic key per message that changed something, and it never edits or blocks anything itself. It concerns only the portal\'s built-in assistant, never MCP or the API. Needs a key first (409 ai_key_required). Requires an organization API key.',
+    inputSchema: {
+      review_changes: z.boolean().describe('true: the second check runs. false: it does not.'),
+    },
+    handler: withErrorBoundary(async (args, { client }) => ok(await client.rootPut('organization/ai/review', { review_changes: args.review_changes }))),
+  },
+  {
+    name: 'set_organization_ai_models',
+    noSite: true,
+    description: 'Choose the model family the portal AI assistant runs on, the family of its second check, or both, by the family id from read_organization_ai_settings (models.families: for example claude-sonnet, claude-haiku or gpt-sol). The families, the model each stands for and its list price come from the installed Core release, so read them first. Give at least one; a family not given keeps its choice. Nobody chooses a version: the newest model of the family that the installed Core release knows is used, and a newer model arrives with a Core release. A family runs on the key of its provider: one whose family has available false needs that provider\'s key first (409 ai_provider_key_required; set_organization_ai_provider_key). Usage is billed to the Organization\'s own key at that provider, so confirm a more expensive family with the user first. It concerns only the portal\'s built-in assistant, never MCP or the API. Needs an Anthropic key first (409 ai_key_required). Requires an organization API key.',
+    inputSchema: {
+      assistant: z.string().max(60).optional().describe('Model family id of the assistant.'),
+      review: z.string().max(60).optional().describe('Model family id of the second check.'),
+    },
+    handler: withErrorBoundary(async (args, { client }) => ok(await client.rootPut('organization/ai/models', {
+      ...(args.assistant ? { assistant: args.assistant } : {}),
+      ...(args.review ? { review: args.review } : {}),
+    }))),
+  },
+  {
+    name: 'set_organization_ai_provider_key',
+    noSite: true,
+    description: 'Add or replace the Organization\'s own API key at another model provider (provider id from read_organization_ai_settings providers, for example openai), so that provider\'s model families can be chosen for the portal AI assistant and its second check. Typeroll checks the key with the provider before saving: a rejected key returns 422 ai_key_rejected and an unreachable provider 502 ai_key_unverified, and nothing is stored. The key is stored encrypted and never returned. The Anthropic key stays what switches AI on and which Sites have it (409 ai_key_required without it). Only call this with a key the user gave you for this purpose and their explicit go-ahead; prefer that an owner or admin enters it in the portal (Organization settings → AI assistant) so it does not pass through this conversation. Never repeat the key back. Requires an organization API key.',
+    inputSchema: {
+      provider: z.string().max(40).describe('Provider id, for example openai.'),
+      api_key: z.string().min(20).max(512).describe('The API key at that provider.'),
+    },
+    handler: withErrorBoundary(async (args, { client }) => ok(await client.rootPut(`organization/ai/providers/${encodeURIComponent(String(args.provider))}/key`, { api_key: args.api_key }))),
+  },
+  {
+    name: 'remove_organization_ai_provider_key',
+    noSite: true,
+    description: 'Remove the Organization\'s API key at another model provider (for example openai). A model family of that provider goes back to the default family; nothing else changes. Requires an organization API key and the user\'s explicit go-ahead.',
+    inputSchema: { provider: z.string().max(40).describe('Provider id, for example openai.') },
+    handler: withErrorBoundary(async (args, { client }) => ok(await client.rootDelete(`organization/ai/providers/${encodeURIComponent(String(args.provider))}/key`))),
   },
 ];

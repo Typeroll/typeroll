@@ -5,6 +5,7 @@ import { workflows as registry } from '../../../../../lib/workflows/registry';
 import { loadSiteContext } from '../../../../../lib/access';
 import { listSiteWorkflows, workflowStartRefusal } from '../../../../../lib/workflows/service';
 import { canPublishSite } from '../../../../../lib/site-authority';
+import { isAiEnabledForSite } from '../../../../../lib/ai/organization-ai';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -16,7 +17,11 @@ const siteId = site.id;
 // resuming keeps failing, rather than running for ever.
 const recent = await listSiteWorkflows(orgId, siteId, 20);
 // Rebuild & deploy publishes: offered only to people who may publish (the start route refuses everyone else).
-const available = Object.entries(registry).filter(([type]) => type !== 'rebuild_deploy' || !workflowStartRefusal('rebuild_deploy', ctx.permission, canPublishSite(ctx)));
+// A workflow that asks the model is not shown on a site without the AI assistant.
+const aiEnabled = await isAiEnabledForSite({ orgId, siteId });
+const available = Object.entries(registry)
+  .filter(([type]) => type !== 'rebuild_deploy' || !workflowStartRefusal('rebuild_deploy', ctx.permission, canPublishSite(ctx)))
+  .filter(([, def]) => aiEnabled || !def.requiresAi);
 ---
 <AppLayout title={`Workflows — ${site.name}`} siteId={siteId}>
   <div class="app-header">

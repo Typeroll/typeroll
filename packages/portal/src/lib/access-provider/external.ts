@@ -33,13 +33,14 @@ import type { OrganizationChoice } from '../organization-session';
 import type { ResolvedSiteMembership } from '../site-member-access';
 import {
   ACCESS_PROVIDER_API, ACCESS_PROVIDER_VERSION,
-  type AccessGroup, type AccessInvitationRole, type AccessMember, type AccessProviderDescription, type AccessProviderMethods, type AccessResult, type PersonAccess,
+  type AccessGroup, type AccessGroupLabel, type AccessInvitationRole, type AccessMember, type AccessProviderDescription, type AccessProviderMethods, type AccessResult, type PersonAccess,
 } from './contract';
 import { contentTypesFor } from '../site-content-access';
 import { CREATE_GRANT, externalSiteGrant, internalSiteGrant, knownCapabilities } from './capabilities';
 import { AccessProviderFailure } from './errors';
 import { forgetLocalNavigation, forgetNavigation } from './navigation-store';
 import { providerOrganizationName } from './organizations';
+import { nameSiteGroups } from './site-group-naming';
 import type { AccessDecisions, OrganizationPerson, OrganizationSiteGrant, SiteCreationDecision } from './index';
 
 /** How long a person's access is reused. Providers may ask for at most a minute. */
@@ -384,9 +385,22 @@ function invitationRoles(value: unknown): AccessInvitationRole[] | null {
   return roles.length ? roles : null;
 }
 
-function checkedDescription({ invitations, ...value }: AccessProviderDescription): AccessProviderDescription {
+/** A provider's word for an access group as Core shows it, or null when it is not two usable words. */
+function groupLabel(given: unknown): AccessGroupLabel | null {
+  if (!given || typeof given !== 'object') return null;
+  const word = (value: unknown): string | null => {
+    const text = typeof value === 'string' ? value.trim() : '';
+    return text && text.length <= 40 && !/[\x00-\x1f\x7f<>]/.test(text) ? text : null;
+  };
+  const singular = word((given as Partial<AccessGroupLabel>).singular);
+  const plural = word((given as Partial<AccessGroupLabel>).plural);
+  return singular && plural ? { singular, plural } : null;
+}
+
+function checkedDescription({ invitations, group_label, ...value }: AccessProviderDescription): AccessProviderDescription {
   const roles = invitationRoles(invitations);
-  return { ...value, manage_url: safeManageUrl(value.manage_url), ...(roles ? { invitations: { roles } } : {}) };
+  const label = groupLabel(group_label);
+  return { ...value, manage_url: safeManageUrl(value.manage_url), ...(roles ? { invitations: { roles } } : {}), ...(label ? { group_label: label } : {}) };
 }
 
 /**
@@ -452,6 +466,8 @@ function createExternalAccess(service: AccessProviderMethods): AccessDecisions {
     visibleOrganizationSites: async (userId, orgId, sites) => {
       const organization = await organizationOf(userId, orgId);
       if (!organization) return [];
+      // Sites that name no group get the default group's id written on them (./site-group-naming.ts).
+      await nameSiteGroups(orgId, organization.groups.find(group => group.default)?.id ?? null, sites);
       return sites.filter(site => {
         const group = groupOf(organization, site);
         return group?.internal === true && internalSiteGrant(group.capabilities) !== null;

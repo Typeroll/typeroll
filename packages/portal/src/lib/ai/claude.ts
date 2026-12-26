@@ -1,15 +1,27 @@
 // Workflow-friendly helpers around the Anthropic SDK.
 //
 // These wrap a single non-streaming request and return either text or
-// parsed JSON, with the same model the chat uses. The key is the Site owner
-// organization's own key (organization-ai.ts); there is no platform key.
-// Without access for the Site they throw AiNotEnabledError, which fails the
-// workflow step with a message that points to Organization settings.
+// parsed JSON, on the model family the Organization chose for its assistant
+// (models.ts); a family of another provider is asked through Pi.
+// The key is the Site owner organization's own key (organization-ai.ts);
+// there is no platform key. Without access for the Site they throw
+// AiNotEnabledError, which fails the workflow step with a message that points
+// to Organization settings.
+//
+// The model thinks by default and its thinking counts toward `max_tokens`, so
+// the default leaves room for both. No sampling parameters and no `thinking`
+// parameter are sent. A refusal arrives as a normal response with
+// `stop_reason: 'refusal'`; it and an answer cut off before any text are
+// failures, not empty results.
 
 import type Anthropic from '@anthropic-ai/sdk';
-import { AiNotEnabledError, getAnthropicForSite, type AiScope } from './organization-ai';
+import { PRIMARY_PROVIDER, assistantFamily, familyModel, modelProvider } from './models';
+import { AiNotEnabledError, getAnthropicForSite, readAiSettings, resolveProviderKey, settingsHaveProvider, type AiScope } from './organization-ai';
+import { organizationModels } from './provider-models';
 
-const MODEL_ID = 'claude-sonnet-4-6';
+// Also the floor: a caller's own limit was set when thinking did not count,
+// so a smaller one would now cut the answer off.
+const DEFAULT_MAX_TOKENS = 16000;
 
 async function client(scope: AiScope): Promise<Anthropic> {
   const c = await getAnthropicForSite({ orgId: scope.orgId, siteId: scope.siteId });
@@ -23,18 +35,49 @@ export async function generateText(
   user: string,
   opts: { maxTokens?: number } = {}
 ): Promise<string> {
+  const settings = await readAiSettings(scope.orgId);
+  const model = familyModel(assistantFamily(settings, provider => settingsHaveProvider(settings, provider))).id;
+  const maxTokens = Math.max(opts.maxTokens ?? 0, DEFAULT_MAX_TOKENS);
+  if (modelProvider(model) !== PRIMARY_PROVIDER) return generateElsewhere(scope, model, system, user, maxTokens);
   const c = await client(scope);
   const res = await c.messages.create({
-    model: MODEL_ID,
-    max_tokens: opts.maxTokens ?? 4096,
+    model,
+    max_tokens: maxTokens,
     system,
     messages: [{ role: 'user', content: user }],
   });
-  return res.content
+  // The pinned SDK's types predate these stop reasons.
+  const stopReason = res.stop_reason as string | null;
+  if (stopReason === 'refusal') throw new Error('The model declined this request.');
+  const text = res.content
     .filter((b): b is Anthropic.TextBlock => b.type === 'text')
     .map((b) => b.text)
     .join('\n')
     .trim();
+  if (!text && stopReason === 'max_tokens') {
+    throw new Error('The model ran out of room before it wrote an answer. Try again with a smaller request.');
+  }
+  return text;
+}
+
+/** The same request on a model of another provider. */
+async function generateElsewhere(scope: AiScope, modelId: string, system: string, user: string, maxTokens: number): Promise<string> {
+  const provider = modelProvider(modelId);
+  if (!await resolveProviderKey(scope, provider)) throw new AiNotEnabledError();
+  const models = organizationModels(asked => resolveProviderKey(scope, asked));
+  const model = models.getModel(provider, modelId);
+  if (!model) throw new Error(`Unknown model ${modelId}.`);
+  const answer = await models.completeSimple(model, {
+    systemPrompt: system,
+    messages: [{ role: 'user', content: [{ type: 'text', text: user }], timestamp: Date.now() }],
+  }, { maxTokens } as never);
+  if (answer.stopReason === 'error') throw new Error(answer.errorMessage || 'The model could not answer.');
+  const text = answer.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n').trim();
+  if (!text && answer.stopReason === 'length') {
+    throw new Error('The model ran out of room before it wrote an answer. Try again with a smaller request.');
+  }
+  if (!text) throw new Error('The model declined this request.');
+  return text;
 }
 
 export async function generateJson<T>(

@@ -6,7 +6,8 @@
 // (AccessInvitations.tsx) and only roles and removals are left to the provider.
 import type { AccessProviderDescription } from '../lib/access-provider/contract';
 import type { ManagedPeople } from '../lib/access-provider/managed-people';
-import { OWN_GROUP_TEXT, type OwnGroup } from './access-invitations-model';
+import { ownGroupText, type OwnGroup } from './access-invitations-model';
+import { DEFAULT_GROUP_WORDS, titled } from '../lib/access-provider/group-words';
 import { contentTypeLabels, type ContentTypeOption } from './ContentTypeChoice';
 
 interface Props {
@@ -28,6 +29,8 @@ interface Props {
   contentAccess?: { href: (userId: string) => string; options: ContentTypeOption[] };
 }
 const { provider, people, title, empty, own, invitations = false, inviting, ownGroup, contentAccess } = Astro.props;
+const groupWords = provider?.group_label ?? DEFAULT_GROUP_WORDS;
+const ownText = ownGroupText(groupWords);
 const name = provider?.name ?? 'your identity provider';
 const manager = people.state !== 'not_allowed';
 ---
@@ -82,7 +85,7 @@ const manager = people.state !== 'not_allowed';
         </ul>
       )}
       {people.state === 'listed' && <p class="muted text-sm">People who have not signed in to Typeroll yet are not listed.</p>}
-      {ownGroup && <p class="text-sm managed-people__own">{OWN_GROUP_TEXT[0]}{ownGroup.href ? <a href={ownGroup.href}>{OWN_GROUP_TEXT[1]}</a> : OWN_GROUP_TEXT[1]}{OWN_GROUP_TEXT[2]}{!ownGroup.href && ` Groups are managed in ${name}.`}</p>}
+      {ownGroup && <p class="text-sm managed-people__own">{ownText[0]}{ownGroup.href ? <a href={ownGroup.href}>{ownText[1]}</a> : ownText[1]}{ownText[2]}{!ownGroup.href && ` ${titled(groupWords.plural)} are managed in ${name}.`}</p>}
     </section>
   )}
   <slot />

@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { AiSettingsSummary } from '../lib/ai/organization-ai';
 import './OrganizationAiSettings.css';
 import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
@@ -22,17 +22,23 @@ async function request(path: string, method: string, body?: unknown): Promise<Ai
   return data as AiSettingsSummary;
 }
 
-function formatDate(value: string | null): string {
+function formatDate(value: string | null, timeZone: string | undefined): string {
   if (!value) return '';
   const date = new Date(value);
-  return Number.isNaN(date.valueOf()) ? '' : date.toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+  return Number.isNaN(date.valueOf()) ? '' : date.toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone });
 }
 
 export default function OrganizationAiSettings({ organizationName, initial }: Props) {
   const [settings, setSettings] = useState<AiSettingsSummary>(initial);
-  const [busy, setBusy] = useState<'key' | 'remove' | 'access' | null>(null);
+  const [busy, setBusy] = useState<'key' | 'remove' | 'access' | 'review' | 'models' | 'provider' | null>(null);
+  const [providerFeedback, setProviderFeedback] = useState<Record<string, Feedback>>({});
+  // The server renders times in UTC; the person's own time zone takes over once the page is theirs.
+  const [timeZone, setTimeZone] = useState<string | undefined>('UTC');
+  useEffect(() => setTimeZone(undefined), []);
   const [keyFeedback, setKeyFeedback] = useState<Feedback>(null);
   const [accessFeedback, setAccessFeedback] = useState<Feedback>(null);
+  const [reviewFeedback, setReviewFeedback] = useState<Feedback>(null);
+  const [modelsFeedback, setModelsFeedback] = useState<Feedback>(null);
   const [mode, setMode] = useState<'all' | 'selected'>(initial.site_access.mode);
   const [selected, setSelected] = useState<string[]>(initial.site_access.site_ids);
   const keyInput = useRef<HTMLInputElement>(null);
@@ -49,6 +55,31 @@ export default function OrganizationAiSettings({ organizationName, initial }: Pr
     (target === 'key' ? setKeyFeedback : setAccessFeedback)(feedback);
     // Move focus to the result so keyboard and screen reader users hear it.
     requestAnimationFrame(() => (target === 'key' ? keyFeedbackRef : accessFeedbackRef).current?.focus());
+  }
+
+  // Saved as it is switched. Focus stays on the switch; the result is a live region.
+  async function saveReview(reviewChanges: boolean) {
+    setBusy('review');
+    setReviewFeedback(null);
+    try {
+      adopt(await request('/review', 'PUT', { review_changes: reviewChanges }));
+      setReviewFeedback({ error: false, message: reviewChanges ? 'Second check on.' : 'Second check off.' });
+    } catch (error) {
+      setReviewFeedback({ message: error instanceof Error ? error.message : String(error), error: true });
+    } finally { setBusy(null); }
+  }
+
+  // Saved as it is chosen, like the switch.
+  async function saveModel(use: 'assistant' | 'review', family: string) {
+    setBusy('models');
+    setModelsFeedback(null);
+    try {
+      const next = await request('/models', 'PUT', { [use]: family });
+      adopt(next);
+      setModelsFeedback({ error: false, message: `${use === 'assistant' ? 'Assistant' : 'Second check'}: ${next.models[use].name}.` });
+    } catch (error) {
+      setModelsFeedback({ message: error instanceof Error ? error.message : String(error), error: true });
+    } finally { setBusy(null); }
   }
 
   async function saveKey(event: FormEvent<HTMLFormElement>) {
@@ -70,6 +101,34 @@ export default function OrganizationAiSettings({ organizationName, initial }: Pr
         : 'The key was verified with Anthropic and saved. No sites use it yet: choose them below.' });
     } catch (error) {
       announce('key', { message: error instanceof Error ? error.message : String(error), error: true });
+    } finally { setBusy(null); }
+  }
+
+  // Another provider's key: verified with that provider, then its model families can be chosen.
+  async function saveProviderKey(event: FormEvent<HTMLFormElement>, provider: { id: string; label: string }) {
+    event.preventDefault();
+    const input = event.currentTarget.elements.namedItem('api_key') as HTMLInputElement | null;
+    const apiKey = input?.value.trim() ?? '';
+    const tell = (feedback: Feedback) => setProviderFeedback((current) => ({ ...current, [provider.id]: feedback }));
+    if (!apiKey) { tell({ message: `Enter an ${provider.label} API key.`, error: true }); input?.focus(); return; }
+    setBusy('provider');
+    try {
+      adopt(await request(`/providers/${provider.id}/key`, 'PUT', { api_key: apiKey }));
+      if (input) input.value = '';
+      tell({ error: false, message: `The key was verified with ${provider.label} and saved. Choose its models below.` });
+    } catch (error) {
+      tell({ message: error instanceof Error ? error.message : String(error), error: true });
+    } finally { setBusy(null); }
+  }
+
+  async function removeProviderKey(provider: { id: string; label: string }) {
+    if (!await confirmInPage(dangerConfirmation(`Remove the ${provider.label} API key?`, `A ${provider.label} model chosen below goes back to the default.`, 'Remove key'))) return;
+    setBusy('provider');
+    try {
+      adopt(await request(`/providers/${provider.id}/key`, 'DELETE'));
+      setProviderFeedback((current) => ({ ...current, [provider.id]: { error: false, message: 'The key was removed.' } }));
+    } catch (error) {
+      setProviderFeedback((current) => ({ ...current, [provider.id]: { message: error instanceof Error ? error.message : String(error), error: true } }));
     } finally { setBusy(null); }
   }
 
@@ -117,9 +176,9 @@ export default function OrganizationAiSettings({ organizationName, initial }: Pr
             <>
               <p><strong>Verified key ending in {key.last4}</strong></p>
               <p className="muted text-sm">
-                Checked with Anthropic {formatDate(key.verified_at)}
+                Checked with Anthropic {formatDate(key.verified_at, timeZone)}
                 {key.set_by_email || key.set_by ? ` · Set by ${key.set_by_email || key.set_by}` : ''}
-                {key.set_at ? ` on ${formatDate(key.set_at)}` : ''}
+                {key.set_at ? ` on ${formatDate(key.set_at, timeZone)}` : ''}
               </p>
             </>
           ) : (
@@ -160,6 +219,48 @@ export default function OrganizationAiSettings({ organizationName, initial }: Pr
           </p>
         )}
       </section>
+
+      {key && settings.encryption_available && settings.providers.map((provider) => {
+        const feedback = providerFeedback[provider.id];
+        return (
+          <section className="card stack" key={provider.id} aria-labelledby={`org-ai-provider-${provider.id}-title`}>
+            <h2 id={`org-ai-provider-${provider.id}-title`}>{provider.label} API key</h2>
+            <div className="org-ai__status" role="group" aria-label={`${provider.label} key status`}>
+              {provider.key ? (
+                <>
+                  <p><strong>Verified key ending in {provider.key.last4}</strong></p>
+                  <p className="muted text-sm">
+                    {provider.key.set_by_email || provider.key.set_by ? `Set by ${provider.key.set_by_email || provider.key.set_by}` : ''}
+                    {provider.key.set_at ? ` on ${formatDate(provider.key.set_at, timeZone)}` : ''}
+                  </p>
+                </>
+              ) : (
+                <p><strong>No key.</strong> Optional: adds {provider.label} models to choose from.</p>
+              )}
+            </div>
+            <form className="stack" onSubmit={(event) => void saveProviderKey(event, provider)} autoComplete="off" noValidate>
+              <div className="field">
+                <label htmlFor={`org-ai-provider-${provider.id}-key`}>{provider.key ? 'Replace with a new key' : 'API key'}</label>
+                <input
+                  id={`org-ai-provider-${provider.id}-key`}
+                  name="api_key"
+                  type="password"
+                  autoComplete="new-password"
+                  spellCheck={false}
+                  maxLength={512}
+                  aria-invalid={feedback?.error ? true : undefined}
+                  defaultValue=""
+                />
+              </div>
+              <div className="org-ai__actions">
+                <button type="submit" className="btn" disabled={busy !== null}>{busy === 'provider' ? 'Verifying…' : 'Verify and save key'}</button>
+                {provider.key && <button type="button" className="btn btn--secondary" disabled={busy !== null} onClick={() => void removeProviderKey(provider)}>Remove key</button>}
+              </div>
+            </form>
+            <p role={feedback?.error ? 'alert' : 'status'} className={feedback?.error ? 'org-ai__error' : 'org-ai__success'}>{feedback?.message}</p>
+          </section>
+        );
+      })}
 
       <section className="card stack" aria-labelledby="org-ai-sites-title">
         <h2 id="org-ai-sites-title">Sites that can use the AI assistant</h2>
@@ -211,6 +312,66 @@ export default function OrganizationAiSettings({ organizationName, initial }: Pr
           </p>
         )}
       </section>
+
+      {key && (
+        <section className="card stack" aria-labelledby="org-ai-review-title">
+          <h2 id="org-ai-review-title">Second check</h2>
+          <div className="field">
+            <label className="org-ai__choice">
+              <input
+                type="checkbox"
+                role="switch"
+                checked={settings.review_changes}
+                disabled={busy !== null}
+                aria-describedby="org-ai-review-help"
+                onChange={(event) => void saveReview(event.currentTarget.checked)}
+              />
+              <span>Second check of the assistant’s changes</span>
+            </label>
+            <p id="org-ai-review-help" className="muted text-sm">
+              After a message that changed the site, a small model reads the changes once. It uses your key and never edits or blocks.
+            </p>
+          </div>
+          <p role={reviewFeedback?.error ? 'alert' : 'status'} className={reviewFeedback?.error ? 'org-ai__error' : 'org-ai__success'}>
+            {reviewFeedback?.message}
+          </p>
+        </section>
+      )}
+      {key && (
+        <section className="card stack" aria-labelledby="org-ai-models-title">
+          <h2 id="org-ai-models-title">Models</h2>
+          {([['assistant', 'Assistant'], ['review', 'Second check']] as const).map(([use, label]) => {
+            const chosen = settings.models.families.find((family) => family.id === settings.models[use].family);
+            return (
+              <div className="field" key={use}>
+                <label htmlFor={`org-ai-model-${use}`}>{label}</label>
+                <select
+                  id={`org-ai-model-${use}`}
+                  value={settings.models[use].family}
+                  disabled={busy !== null}
+                  aria-describedby={`org-ai-model-${use}-help`}
+                  onChange={(event) => void saveModel(use, event.currentTarget.value)}
+                >
+                  {[...new Set(settings.models.families.map((family) => family.provider))].map((provider) => {
+                    const families = settings.models.families.filter((family) => family.provider === provider);
+                    return (
+                      <optgroup key={provider} label={families[0]!.available ? families[0]!.provider_label : `${families[0]!.provider_label} (add a key above)`}>
+                        {families.map((family) => <option key={family.id} value={family.id} disabled={!family.available}>{family.label}</option>)}
+                      </optgroup>
+                    );
+                  })}
+                </select>
+                <p id={`org-ai-model-${use}-help`} className="muted text-sm">
+                  {settings.models[use].name}{chosen ? ` · $${chosen.price.input} in / $${chosen.price.output} out per million tokens` : ''}
+                </p>
+              </div>
+            );
+          })}
+          <p role={modelsFeedback?.error ? 'alert' : 'status'} className={modelsFeedback?.error ? 'org-ai__error' : 'org-ai__success'}>
+            {modelsFeedback?.message}
+          </p>
+        </section>
+      )}
     </div>
   );
 }

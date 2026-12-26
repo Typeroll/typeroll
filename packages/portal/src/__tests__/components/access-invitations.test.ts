@@ -45,9 +45,17 @@ describe('the invitation form', () => {
     const href = '/app/sites/shop/settings?section=access#access-group';
     expect(render({ ...shared, ownGroup: { href } })).toContain(`To give access to only this Site, first <a href="${href}">move it to an access group of its own</a>.`);
     const unlinked = render({ ...shared, ownGroup: { href: null } });
-    expect(unlinked).toContain('first move it to an access group of its own. Groups are managed in Example Accounts.');
+    expect(unlinked).toContain('first move it to an access group of its own. Access groups are managed in Example Accounts.');
     expect(unlinked).not.toContain('<a ');
     expect(render(shared)).not.toContain('group of its own');
+  });
+
+  it('uses the provider’s word for an access group', () => {
+    const html = render({ site: { id: 'shop', name: 'Shop' }, group: 'client', reach: { sites: [{ id: 'blog', name: 'Blog' }, { id: 'shop', name: 'Shop' }], others: 0 },
+      ownGroup: { href: null }, groupWords: { singular: 'workspace', plural: 'workspaces' } });
+    expect(html).toContain('<strong>Shop</strong> shares its workspace with other Sites.');
+    expect(html).toContain('first move it to a workspace of its own. Workspaces are managed in Example Accounts.');
+    expect(html).not.toContain('access group');
   });
 
   it('says when the Site is the only one', () => {

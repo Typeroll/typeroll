@@ -72,11 +72,14 @@ const showAccessGroup = ctx.is_owner && !siteMember
   && (linkedAccessProvider() !== null || (typeof site.access_group === 'string' && site.access_group !== ''));
 let accessGroupView: SiteAccessGroupView | null | undefined;
 let accessProviderName: string | null = null;
+let accessGroupLabel: { singular: string; plural: string } | undefined;
 // With an external access provider: whether this person invites people on the Site's People page.
 const invitesPeople = externalAccessActive() && ctx.access === 'organization' && !!await invitationRoles() && await canInvite(ctx.session.userId, ctx.owner_org_id);
 if (showAccessGroup) {
   if (section === 'access') accessGroupView = await siteAccessGroupView({ orgId, site, userId: session.userId, siteAdmin: ctx.permission === 'admin' && !archived && !siteTransferFrozen(site) }).catch(fallBack('settings/siteAccessGroupView', null));
-  accessProviderName = (await accessProviderDescription().catch(fallBack('settings/accessProviderDescription', null)))?.name ?? null;
+  const provider = await accessProviderDescription().catch(fallBack('settings/accessProviderDescription', null));
+  accessProviderName = provider?.name ?? null;
+  accessGroupLabel = provider?.group_label ?? undefined;
 }
 const siteImageFields = [
   { name: 'logo', label: 'Logo', help: 'Your logo as an image file, for example an SVG or PNG.' },
@@ -648,7 +651,7 @@ const siteImageFields = [
   </div>
 
   {showAccessGroup && <div id="access-group" data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 1rem;">
-    <SiteAccessGroup client:load siteId={siteId} siteName={site.name} view={accessGroupView} providerName={accessProviderName} />
+    <SiteAccessGroup client:load siteId={siteId} siteName={site.name} view={accessGroupView} providerName={accessProviderName} words={accessGroupLabel} />
   </div>}
 
   {!siteMember && <div data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 1rem;">

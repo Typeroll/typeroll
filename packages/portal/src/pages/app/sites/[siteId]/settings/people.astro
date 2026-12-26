@@ -70,7 +70,7 @@ const [access, audit] = manager && !managed ? await Promise.all([listSiteAccess(
       ownGroup={invite ? null : ownGroup} invitations={!!roles} inviting={!roles || invite ? undefined : isArchivedSite(site) ? 'This site is archived. Restore it to invite people.' : 'An owner of the organization invites people here.'}
       own={ctx.site_member ? { label: [SITE_ROLE_LABELS[ctx.site_member.role], ...ctx.site_member.capabilities.map(capability => SITE_CAPABILITY_LABELS[capability])].join(' · '), detail: ownContent ?? SITE_ROLE_DESCRIPTIONS[ctx.site_member.role] } : undefined}
       contentAccess={{ href: userId => `/app/sites/${siteId}/settings/people/${encodeURIComponent(userId)}`, options: contentOptions }}>
-      {roles && invite && <AccessInvitations client:load orgId={orgId} organizationName={organizationName} site={{ id: siteId, name: site.name }} group={invite.target.group} reach={invite.reach} roles={roles} ownGroup={ownGroup} providerName={provider?.name ?? 'your identity provider'} contentTypes={contentOptions} />}
+      {roles && invite && <AccessInvitations client:load orgId={orgId} organizationName={organizationName} site={{ id: siteId, name: site.name }} group={invite.target.group} reach={invite.reach} roles={roles} ownGroup={ownGroup} providerName={provider?.name ?? 'your identity provider'} groupWords={provider?.group_label ?? undefined} contentTypes={contentOptions} />}
     </ManagedPeople>
   ) : <div style="max-width: 760px;">
     {manager && access

@@ -9,6 +9,7 @@ import { workflows as registry } from '../../../../../lib/workflows/registry';
 import { loadSiteContext } from '../../../../../lib/access';
 import { workflowStartRefusal } from '../../../../../lib/workflows/service';
 import { canPublishSite } from '../../../../../lib/site-authority';
+import { isAiEnabledForSite } from '../../../../../lib/ai/organization-ai';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -22,6 +23,8 @@ const def = registry[type];
 if (!def) return Astro.redirect(`/app/sites/${siteId}/workflows`);
 // Rebuild & deploy publishes; without publish it is not offered (workflows/index.astro).
 if (type === 'rebuild_deploy' && workflowStartRefusal(type, ctx.permission, canPublishSite(ctx))) return Astro.redirect(`/app/sites/${siteId}/workflows`);
+// Not offered without the AI assistant (workflows/index.astro).
+if (def.requiresAi && !await isAiEnabledForSite({ orgId, siteId })) return Astro.redirect(`/app/sites/${siteId}/workflows`);
 const importStorage = type === 'migration' ? await importStorageStatus(orgId) : undefined;
 ---
 <AppLayout title={`${def.label} — ${site.name}`} siteId={siteId}>

@@ -20,6 +20,7 @@ interface SchemaProposal {
 export const schemaMarkupWorkflow: WorkflowDef = {
   type: 'schema_markup',
   label: 'Schema markup',
+  requiresAi: true,
   description: 'Generate JSON-LD structured data for every published page.',
   steps: [
     {

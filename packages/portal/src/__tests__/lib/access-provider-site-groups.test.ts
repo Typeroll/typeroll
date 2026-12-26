@@ -114,7 +114,7 @@ describe('built in (no access provider)', () => {
 
   it('offers only the default group, and no other group at creation', async () => {
     expect(await organizationAccessGroups('u1', 'acme')).toEqual({
-      managed_by: 'core',
+      managed_by: 'core', label: { singular: 'access group', plural: 'access groups' },
       groups: [{ id: null, name: 'Default', default: true, internal: true, can_create_sites: true, can_move_sites: true }],
     });
     const decided = await authorizeSiteCreation('u1', 'acme');
@@ -166,7 +166,7 @@ describe('with a provider deciding access (enforce)', () => {
       ['partner', false, false, false],
     ]);
     // A key carries no person: the default group only.
-    expect(await organizationAccessGroups(null, 'acme')).toEqual({ managed_by: 'provider', groups: [expect.objectContaining({ id: null, default: true, can_create_sites: true, can_move_sites: false })] });
+    expect(await organizationAccessGroups(null, 'acme')).toEqual({ managed_by: 'provider', label: { singular: 'access group', plural: 'access groups' }, groups: [expect.objectContaining({ id: null, default: true, can_create_sites: true, can_move_sites: false })] });
   });
 
   it('creates in a chosen group only where the person may create Sites', async () => {

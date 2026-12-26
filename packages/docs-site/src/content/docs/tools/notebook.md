@@ -169,6 +169,12 @@ instructions and editorial constraints together with the active rules, the
 content type's template, `body_html` for plain HTML, no whole-page HTML for new
 pages, and whether this site allows approved raw HTML blocks.
 
+From MCP 0.45.232, `select_site` carries the same answer as
+`site_instructions`, so an agent has the Site's guidance without a second
+call. When it could not be read, the selection still succeeds and the answer
+has `site_instructions_error` instead: call `read_site_instructions` then.
+Call it also to read the guidance again later in a long conversation.
+
 ## Over REST
 
 | Method  | Path                                                                    | Body or query                                                                   |

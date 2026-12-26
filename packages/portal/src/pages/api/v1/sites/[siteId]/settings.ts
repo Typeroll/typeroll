@@ -6,8 +6,9 @@
 // permission; a builder may change the design keys only. `scripts_head`, `scripts_body_end`, `custom_css` and the
 // cookie-consent scripts are writable here: an authenticated API caller
 // (Bearer token) takes responsibility for what they ship, exactly as a site
-// admin does in the portal. The chat AI in lib/anthropic.ts does not expose
-// these fields.
+// admin does in the portal. The built-in assistant reaches this route with a
+// token that stands for the person (lib/chat/turn-token.ts), so it writes
+// these fields with that person's permission like any other bearer caller.
 //
 // `staging_url` is stored on the Site document, not in versioned settings, so
 // a branch cannot reroute it; it is written the same way whichever `?version=`
@@ -33,7 +34,7 @@
 import { logSkipped } from '../../../../../lib/runtime/error-log';
 import { footerSpacingError, styleFontWeightWarnings } from '@typeroll/shared';
 import type { APIRoute } from 'astro';
-import { apiCanDesign, apiError, apiResponse, requireApiKey } from '../../../../../lib/api-auth';
+import { apiCanDesign, apiError, apiResponse, isAssistantCall, requireApiKey } from '../../../../../lib/api-auth';
 import { DESIGN_SETTINGS_KEYS } from '../../../../../lib/site-settings-sections';
 import { vstore } from '../../../../../lib/version-store';
 import { publicUrlsFor } from '../../../../../lib/site-public-urls';
@@ -133,6 +134,17 @@ const INSTALLATION_REFUSED_CONSENT = new Set(['scripts_necessary', 'scripts_opti
 /** Font services load a stylesheet from another company's CDN on every page. */
 const INSTALLATION_REFUSED_FONTS = new Set(['services']);
 
+/**
+ * Of those, what the built-in assistant may not change either, whoever it works for: code that runs on every
+ * page, what the site embeds and routes, and the rules the assistant itself is given. Everything else follows the
+ * person's own permission.
+ */
+const ASSISTANT_REFUSED = new Set([
+  'scripts_head', 'scripts_body_end', 'cookie_consent.scripts_necessary', 'cookie_consent.scripts_optional',
+  'iframe_allowed_hosts', 'external_routes', 'staging_url', 'render_version', 'agent_instructions', 'allow_html_block',
+  'form_submission_retention_days', 'fonts.services',
+]);
+
 function installationRefusedFields(body: Record<string, unknown>): string[] {
   const refused = Object.keys(body).filter((key) => INSTALLATION_REFUSED.has(key));
   const consent = body.cookie_consent;
@@ -188,6 +200,12 @@ export const PATCH: APIRoute = async ({ request, params }) => {
   if (ctx.permission !== 'admin' && !ctx.extensionIdentity) {
     const notDesign = Object.keys(body).filter((key) => !DESIGN_SETTINGS_KEYS.has(key) && key !== 'handover');
     if (notDesign.length) return apiError(`These settings need admin permission on the site; a builder changes the design settings only: ${notDesign.join(', ')}`, 403, ctx);
+  }
+  if (isAssistantCall(ctx)) {
+    const refused = installationRefusedFields(body).filter(field => ASSISTANT_REFUSED.has(field));
+    if (refused.length > 0) {
+      return apiError(`The built-in assistant cannot change these settings; a site administrator changes them under Settings: ${refused.join(', ')}. Send the other changes without them and tell the person.`, 403, ctx, { code: 'assistant_setting_refused' });
+    }
   }
   if (ctx.extensionIdentity) {
     const refused = installationRefusedFields(body);

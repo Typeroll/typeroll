@@ -77,6 +77,8 @@ export interface WorkflowDef {
   type: WorkflowType;
   label: string;
   description: string;
+  /** The run asks the model, so it is offered only on a site the Organization gave the AI assistant to. */
+  requiresAi?: boolean;
   steps: WorkflowStep[];
 }
 

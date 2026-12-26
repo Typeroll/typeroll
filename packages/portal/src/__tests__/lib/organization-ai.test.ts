@@ -98,6 +98,203 @@ describe('storing the key', () => {
   });
 });
 
+describe('second check of the assistant’s changes', () => {
+  it('is on by default, switches off and on, and is what the conversation reads', async () => {
+    const { setAiKey, setAiReview, readAiSettings, aiSettingsSummary, settingsReviewChanges } = await lib();
+    // Nothing stored yet: the summary still answers with the default.
+    expect((await aiSettingsSummary(ORG)).review_changes).toBe(true);
+    expect(settingsReviewChanges(null)).toBe(true);
+    const first = await setAiKey(ORG, actor, FAKE_KEY, anthropicAnswers(200) as never);
+    expect(first.review_changes).toBe(true);
+    expect((await readAiSettings(ORG))!.review_changes).toBeUndefined();
+
+    const off = await setAiReview(ORG, { userId: 'admin-user' }, { review_changes: false });
+    expect(off.review_changes).toBe(false);
+    const stored = (await readAiSettings(ORG))!;
+    expect(stored).toMatchObject({ review_changes: false, updated_by: 'admin-user', key_last4: 'WXYZ' });
+    // The exact expression lib/chat/conversations.ts sends with a turn.
+    expect(stored.review_changes !== false).toBe(false);
+    expect(settingsReviewChanges(stored)).toBe(false);
+    // The key and the Site choice are untouched.
+    expect(off).toMatchObject({ configured: true, key: { last4: 'WXYZ' }, site_access: { mode: 'selected', site_ids: [] } });
+
+    const on = await setAiReview(ORG, actor, { review_changes: true });
+    expect(on.review_changes).toBe(true);
+    expect((await readAiSettings(ORG))!.review_changes).toBe(true);
+  });
+
+  it('needs a key and accepts only a boolean', async () => {
+    const { setAiKey, setAiReview, readAiSettings } = await lib();
+    await expect(setAiReview(ORG, actor, { review_changes: false })).rejects.toMatchObject({ status: 409, code: 'ai_key_required' });
+    expect(await readAiSettings(ORG)).toBeNull();
+    await setAiKey(ORG, actor, FAKE_KEY, anthropicAnswers(200) as never);
+    for (const input of [undefined, null, false, 'false', [], {}, { review_changes: 'false' }, { review_changes: 0 }, { review_changes: null }, { review_changes: false, site_access: { mode: 'all' } }]) {
+      await expect(setAiReview(ORG, actor, input)).rejects.toMatchObject({ status: 400, code: 'invalid_review_changes' });
+    }
+    expect((await readAiSettings(ORG))!.review_changes).toBeUndefined();
+  });
+
+  it('is kept when the key is replaced, reset when it is removed, and separate per organization', async () => {
+    const { setAiKey, setAiReview, setAiSiteAccess, removeAiKey, readAiSettings, aiSettingsSummary } = await lib();
+    await setAiKey(ORG, actor, FAKE_KEY, anthropicAnswers(200) as never);
+    await setAiKey(OTHER, actor, FAKE_KEY, anthropicAnswers(200) as never);
+    await setAiReview(ORG, actor, { review_changes: false });
+    expect((await aiSettingsSummary(OTHER)).review_changes).toBe(true);
+    // Choosing Sites does not touch it.
+    expect((await setAiSiteAccess(ORG, actor, { mode: 'all' })).review_changes).toBe(false);
+
+    const replaced = await setAiKey(ORG, actor, `${FAKE_KEY.slice(0, -4)}NEW1`, anthropicAnswers(200) as never);
+    expect(replaced).toMatchObject({ review_changes: false, key: { last4: 'NEW1' }, site_access: { mode: 'all' } });
+    expect((await readAiSettings(ORG))!.review_changes).toBe(false);
+
+    const removed = await removeAiKey(ORG, actor);
+    expect(removed.review_changes).toBe(true);
+    expect((await readAiSettings(ORG))!.review_changes).toBeUndefined();
+    // A new key after removal starts with the default again.
+    expect((await setAiKey(ORG, actor, FAKE_KEY, anthropicAnswers(200) as never)).review_changes).toBe(true);
+  });
+});
+
+describe('model families', () => {
+  async function models() { return import('../../lib/ai/models'); }
+
+  it('defaults to Claude Sonnet and Haiku and lists the catalog\'s newest families with model and list price', async () => {
+    const { aiSettingsSummary, setAiKey } = await lib();
+    const { familyModel, modelFamilies } = await models();
+    for (const summary of [await aiSettingsSummary(ORG), await setAiKey(ORG, actor, FAKE_KEY, anthropicAnswers(200) as never)]) {
+      expect(summary.models.assistant).toEqual({ family: 'claude-sonnet', model: familyModel('claude-sonnet').id, name: familyModel('claude-sonnet').name });
+      expect(summary.models.review).toEqual({ family: 'claude-haiku', model: familyModel('claude-haiku').id, name: familyModel('claude-haiku').name });
+      // Read from the catalog, never a list in the code: the families of each provider's newest generation.
+      expect(summary.models.families.map((family) => family.id)).toEqual(modelFamilies().filter((family) => family.current).map((family) => family.id));
+      expect(summary.models.families.map((family) => family.id)).toEqual(expect.arrayContaining(['claude-opus', 'claude-sonnet', 'claude-haiku', 'gpt-sol']));
+      for (const family of summary.models.families) {
+        const model = familyModel(family.id);
+        expect(family).toMatchObject({ model: model.id, name: model.name, price: { input: model.price.input, output: model.price.output } });
+        // Another provider's families are listed, and wait for that provider's key.
+        expect(family.available).toBe(family.provider === 'anthropic');
+        expect(family.price.input).toBeGreaterThan(0);
+        expect(family.price.output).toBeGreaterThan(family.price.input);
+      }
+      expect(summary.providers).toEqual([{ id: 'openai', label: 'OpenAI', key_hint: 'OpenAI Platform', configured: false, key: null }]);
+    }
+  });
+
+  it('takes the newest version of a family, never a dated snapshot, and keeps an older family valid', async () => {
+    const { familyInfo, familyModel, modelFamilies } = await models();
+    for (const family of modelFamilies()) expect(family.model.id).not.toMatch(/\d{8}$/);
+    expect(familyModel('claude-sonnet').id).toMatch(/^claude-sonnet-\d+(-\d+)?$/);
+    expect(familyModel('gpt-sol').id).toMatch(/^gpt-\d+(\.\d+)?-sol$/);
+    // A family of an older generation is not offered, but a stored choice of it still resolves.
+    const older = modelFamilies().find((family) => !family.current);
+    if (older) expect(familyInfo(older.id)?.model.id).toBe(older.model.id);
+  });
+
+  it('adds another provider\'s key after checking it there, and lets its families be chosen', async () => {
+    const { aiSettingsSummary, removeProviderKey, setAiKey, setAiModels, setProviderKey, resolveProviderKey } = await lib();
+    const { assistantFamily } = await models();
+    const OPENAI_KEY = 'sk-proj-SYNTHETIC-not-a-real-key-000000000000OAI9';
+    await expect(setProviderKey(ORG, 'openai', actor, OPENAI_KEY, anthropicAnswers(200) as never)).rejects.toMatchObject({ status: 409, code: 'ai_key_required' });
+    await setAiKey(ORG, actor, FAKE_KEY, anthropicAnswers(200) as never);
+    await expect(setAiModels(ORG, { assistant: 'gpt-sol' }, actor)).rejects.toMatchObject({ status: 409, code: 'ai_provider_key_required' });
+    await expect(setProviderKey(ORG, 'mistral', actor, OPENAI_KEY, anthropicAnswers(200) as never)).rejects.toMatchObject({ status: 404, code: 'unknown_ai_provider' });
+    await expect(setProviderKey(ORG, 'anthropic', actor, OPENAI_KEY, anthropicAnswers(200) as never)).rejects.toMatchObject({ code: 'unknown_ai_provider' });
+    await expect(setProviderKey(ORG, 'openai', actor, 'short', anthropicAnswers(200) as never)).rejects.toMatchObject({ status: 400, code: 'api_key_invalid_format' });
+    await expect(setProviderKey(ORG, 'openai', actor, OPENAI_KEY, anthropicAnswers(401) as never)).rejects.toMatchObject({ status: 422, code: 'ai_key_rejected' });
+    await expect(setProviderKey(ORG, 'openai', actor, OPENAI_KEY, anthropicAnswers(500) as never)).rejects.toMatchObject({ status: 502, code: 'ai_key_unverified' });
+
+    const fetchImpl = anthropicAnswers(200);
+    const saved = await setProviderKey(ORG, 'openai', actor, OPENAI_KEY, fetchImpl as never);
+    expect(String(fetchImpl.mock.calls[0]![0])).toBe('https://api.openai.com/v1/models');
+    expect((fetchImpl.mock.calls[0]![1]!.headers as Record<string, string>).authorization).toBe(`Bearer ${OPENAI_KEY}`);
+    expect(saved.providers[0]).toMatchObject({ id: 'openai', configured: true, key: { last4: 'OAI9' } });
+    expect(JSON.stringify(saved)).not.toContain(OPENAI_KEY);
+    expect(JSON.stringify(await (await store()).getDoc(paths.organizationAiSettings(ORG)))).not.toContain(OPENAI_KEY);
+    expect(saved.models.families.find((family) => family.id === 'gpt-sol')?.available).toBe(true);
+    await (await store()).updateDoc(paths.organizationAiSettings(ORG), { site_access: { mode: 'all', site_ids: [] } });
+    expect(await resolveProviderKey({ orgId: ORG, siteId: 'alpha' }, 'openai')).toBe(OPENAI_KEY);
+    expect(await resolveProviderKey({ orgId: OTHER, siteId: 'gamma' }, 'openai')).toBeNull();
+
+    expect((await setAiModels(ORG, { assistant: 'gpt-sol' }, actor)).models.assistant.family).toBe('gpt-sol');
+    // Replacing the Anthropic key keeps the other provider's key and the choice.
+    expect((await setAiKey(ORG, actor, FAKE_KEY, anthropicAnswers(200) as never)).models.assistant.family).toBe('gpt-sol');
+    // Without its provider's key a family goes back to the default.
+    const removed = await removeProviderKey(ORG, 'openai', actor);
+    expect(removed.providers[0]).toMatchObject({ configured: false, key: null });
+    expect(removed.models.assistant.family).toBe('claude-sonnet');
+    const stored = await (await store()).getDoc<{ assistant_model_family?: string }>(paths.organizationAiSettings(ORG));
+    expect(assistantFamily(stored)).toBe('claude-sonnet');
+    expect((await aiSettingsSummary(ORG)).configured).toBe(true);
+  });
+
+  it('sets one or both, leaves the other alone, and is what the conversation resolves', async () => {
+    const { setAiKey, setAiModels, readAiSettings } = await lib();
+    const { assistantFamily, reviewFamily, familyModel } = await models();
+    await setAiKey(ORG, actor, FAKE_KEY, anthropicAnswers(200) as never);
+    const first = await setAiModels(ORG, { assistant: 'claude-opus' }, { userId: 'admin-user' });
+    expect(first.models.assistant).toEqual({ family: 'claude-opus', model: familyModel('claude-opus').id, name: familyModel('claude-opus').name });
+    expect(first.models.review.family).toBe('claude-haiku');
+    let stored = (await readAiSettings(ORG))!;
+    expect(stored).toMatchObject({ assistant_model_family: 'claude-opus', updated_by: 'admin-user', key_last4: 'WXYZ' });
+    expect(stored.review_model_family).toBeUndefined();
+
+    const second = await setAiModels(ORG, { review: 'claude-sonnet' }, actor);
+    expect(second.models).toMatchObject({ assistant: { family: 'claude-opus' }, review: { family: 'claude-sonnet', model: familyModel('claude-sonnet').id } });
+    const both = await setAiModels(ORG, { assistant: 'claude-haiku', review: 'claude-opus' }, actor);
+    expect(both.models).toMatchObject({ assistant: { family: 'claude-haiku' }, review: { family: 'claude-opus' } });
+    stored = (await readAiSettings(ORG))!;
+    expect([assistantFamily(stored), reviewFamily(stored)]).toEqual(['claude-haiku', 'claude-opus']);
+    // The key, the Site choice and the second check are untouched.
+    expect(both).toMatchObject({ configured: true, key: { last4: 'WXYZ' }, site_access: { mode: 'selected', site_ids: [] }, review_changes: true });
+  });
+
+  it('needs a key and accepts only known families', async () => {
+    const { setAiKey, setAiModels, readAiSettings } = await lib();
+    await expect(setAiModels(ORG, { assistant: 'claude-opus' }, actor)).rejects.toMatchObject({ status: 409, code: 'ai_key_required' });
+    expect(await readAiSettings(ORG)).toBeNull();
+    await setAiKey(ORG, actor, FAKE_KEY, anthropicAnswers(200) as never);
+    for (const input of [
+      undefined, null, 'claude-opus', [], {}, { assistant: 'gpt' }, { assistant: 'Opus' }, { assistant: 'claude-opus-4-5' }, { review: null }, { review: 1 },
+      { assistant: 'claude-opus', review: 'best' }, { assistant: 'claude-opus', review: undefined }, { assistant: 'claude-opus', model: 'x' }, { assistant_model_family: 'claude-opus' },
+    ]) {
+      await expect(setAiModels(ORG, input, actor)).rejects.toMatchObject({ status: 400, code: 'invalid_model_family' });
+    }
+    const stored = (await readAiSettings(ORG))!;
+    expect(stored.assistant_model_family).toBeUndefined();
+    expect(stored.review_model_family).toBeUndefined();
+  });
+
+  it('is kept when the key is replaced, reset when it is removed, and separate per organization', async () => {
+    const { setAiKey, setAiModels, setAiReview, setAiSiteAccess, removeAiKey, readAiSettings, aiSettingsSummary } = await lib();
+    await setAiKey(ORG, actor, FAKE_KEY, anthropicAnswers(200) as never);
+    await setAiKey(OTHER, actor, FAKE_KEY, anthropicAnswers(200) as never);
+    await setAiModels(ORG, { assistant: 'claude-opus', review: 'claude-sonnet' }, actor);
+    expect((await aiSettingsSummary(OTHER)).models).toMatchObject({ assistant: { family: 'claude-sonnet' }, review: { family: 'claude-haiku' } });
+    // The other settings do not touch it.
+    await setAiSiteAccess(ORG, actor, { mode: 'all' });
+    expect((await setAiReview(ORG, actor, { review_changes: false })).models).toMatchObject({ assistant: { family: 'claude-opus' }, review: { family: 'claude-sonnet' } });
+
+    const replaced = await setAiKey(ORG, actor, `${FAKE_KEY.slice(0, -4)}NEW1`, anthropicAnswers(200) as never);
+    expect(replaced).toMatchObject({ key: { last4: 'NEW1' }, review_changes: false, models: { assistant: { family: 'claude-opus' }, review: { family: 'claude-sonnet' } } });
+
+    const removed = await removeAiKey(ORG, actor);
+    expect(removed.models).toMatchObject({ assistant: { family: 'claude-sonnet' }, review: { family: 'claude-haiku' } });
+    const stored = (await readAiSettings(ORG))!;
+    expect(stored.assistant_model_family).toBeUndefined();
+    expect(stored.review_model_family).toBeUndefined();
+    expect((await setAiKey(ORG, actor, FAKE_KEY, anthropicAnswers(200) as never)).models).toMatchObject({ assistant: { family: 'claude-sonnet' }, review: { family: 'claude-haiku' } });
+  });
+
+  it('answers with the default for a stored value that is not a family', async () => {
+    const { setAiKey, readAiSettings, aiSettingsSummary } = await lib();
+    await setAiKey(ORG, actor, FAKE_KEY, anthropicAnswers(200) as never);
+    await (await store()).setDoc(paths.organizationAiSettings(ORG), { ...(await readAiSettings(ORG))!, assistant_model_family: 'claude-9', review_model_family: 'tiny' });
+    expect((await aiSettingsSummary(ORG)).models).toMatchObject({ assistant: { family: 'claude-sonnet' }, review: { family: 'claude-haiku' } });
+    // Replacing the key does not carry the unknown value along.
+    await setAiKey(ORG, actor, FAKE_KEY, anthropicAnswers(200) as never);
+    expect((await readAiSettings(ORG))!.assistant_model_family).toBeUndefined();
+  });
+});
+
 describe('Site access', () => {
   it('needs a key, accepts only the organization’s own Sites and validates the shape', async () => {
     const { setAiKey, setAiSiteAccess } = await lib();

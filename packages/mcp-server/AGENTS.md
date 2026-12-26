@@ -1298,7 +1298,17 @@ on the Sites an owner or admin chooses. `read_organization_ai_settings` shows
 whether a key is set (last four characters only) and `ai_enabled` per Site;
 `set_organization_ai_site_access` (`mode: "all"` or `"selected"` with
 `site_ids`), `set_organization_ai_key` and `remove_organization_ai_key` change
-it (organization key, owner/admin). Prefer that the person enters the key in
+it (organization key, owner/admin). `set_organization_ai_review` switches the
+assistant's second check on or off (`review_changes`, on by default): one
+small-model request on the Organization's key per message that changed
+something; it never edits or blocks. `set_organization_ai_models` chooses the
+model family of the assistant (`assistant`) and of the second check (`review`)
+by a family id from `read_organization_ai_settings` (`models.families`, for
+example `claude-sonnet` or `gpt-sol`; read them, they follow the installed
+release's model catalog); the newest model of the family is used. A family of
+another provider needs that provider's key first:
+`set_organization_ai_provider_key` and `remove_organization_ai_provider_key`
+(for example `openai`). Prefer that the person enters the key in
 the portal (Organization settings → AI assistant) so it never passes through
 your conversation; never repeat a key back.
 
@@ -1517,7 +1527,7 @@ preview.
 | **Demo sites** | `create_site` with `kind: "demo"`, `list_sites` with `kind` (`site` or `demo`), `promote_demo_site` (turns a demo into an ordinary site; owner-organization admin, irreversible). |
 | **Site lifecycle** | `archive_site`, `restore_site`, `release_publishing_domain` (a custom domain the site provably no longer serves; datastore-only), `purge_site_media` (archived sites only, irreversible). Owner-organization admin, as in the portal. `get_site_deletion_inventory`, `delete_site` (archived sites only, permanent; an organization owner's own connection, after the owner confirms the inventory). `get_site_transfer_inventory`, `create_site_transfer` (an owner's own connection), `list_site_transfers`, `get_site_transfer`, `accept_site_transfer`, `continue_site_transfer`, `decline_site_transfer`, `cancel_site_transfer`, `get_site_transfer_backup`, `confirm_site_transfer_domain_moved` (owners and administrators, personal connection; each step after the person confirms). |
 | **Workflows** | `list_workflows`, `start_workflow` (write; `rebuild_deploy` admin), `get_workflow`, `approve_workflow` (only `paused_for_review`, with the user's consent), `cancel_workflow` |
-| **Access** | `list_api_keys`, `revoke_api_key` (site admin), `list_organization_api_keys`, `get_organization_api_key_link`, `revoke_organization_api_key` (organization key; new keys are created only in the portal), `list_site_shares`, `share_site`, `update_site_share`, `revoke_site_share` (site admin), `create_organization_invite`, `list_organization_invites`, `revoke_organization_invite` (organization key), `read_organization_ai_settings`, `set_organization_ai_key`, `remove_organization_ai_key`, `set_organization_ai_site_access` (the portal AI chat's own key and Sites; organization key) |
+| **Access** | `list_api_keys`, `revoke_api_key` (site admin), `list_organization_api_keys`, `get_organization_api_key_link`, `revoke_organization_api_key` (organization key; new keys are created only in the portal), `list_site_shares`, `share_site`, `update_site_share`, `revoke_site_share` (site admin), `create_organization_invite`, `list_organization_invites`, `revoke_organization_invite` (organization key), `read_organization_ai_settings`, `set_organization_ai_key`, `remove_organization_ai_key`, `set_organization_ai_site_access`, `set_organization_ai_review`, `set_organization_ai_models`, `set_organization_ai_provider_key`, `remove_organization_ai_provider_key` (the portal AI chat's own key, its Sites, the second check of its changes and their model families; organization key) |
 | **Organization publishing** | `read_organization_publishing_connections`, `diagnose_organization_github_connection`, `diagnose_organization_cloudflare_connection`, `disconnect_organization_publishing_provider`, `connect_organization_cloudflare`, `prepare_organization_media_storage`, `save_organization_media_access`, plus builds, Hosting Groups, domains and media migration tools (organization key) |
 | **Insights** | `get_site_insights` — traffic, AI-assistant referrals, and first-party conversion events over 7/30/90 days. Read-only. Traffic is powered by Cloudflare Web Analytics in the account that hosts the site; a non-ok `status` carries a `reason` with the next step. Conversion rows come from validated Analytics attribution `click_event` targets and can be present even when the traffic provider is unavailable. |
 | **Pages — reads** | `list_pages`, `read_page`, `batch_read_pages`, `find_record_appearances` (where a record without its own page is shown), `read_page_visibility` (what visitors see now and what waits for a publication; `retry_page_visibility` writes again what failed) |

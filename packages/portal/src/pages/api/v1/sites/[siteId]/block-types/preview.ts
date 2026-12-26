@@ -13,6 +13,7 @@
 // (`ok: false`, problems listed). Block scripts never run in a preview.
 // Writes nothing, so a read-only key may call it.
 
+import { assistantCodeGated } from '../../../../../../lib/api-auth';
 import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
 import { previewBlockTypeDraft } from '../../../../../../lib/block-type-write';
@@ -25,6 +26,6 @@ export const POST: APIRoute = async ({ request, params }) => {
   if (body === null) return apiError('Invalid JSON', 400, ctx);
   // As in the portal: a read-only caller's definition may not carry a script,
   // nor may an Extension installation's (lib/installation-script-guard.ts).
-  const outcome = await previewBlockTypeDraft(ctx, body, { allowScript: ctx.permission !== 'read' && !ctx.extensionIdentity });
+  const outcome = await previewBlockTypeDraft(ctx, body, { allowScript: ctx.permission !== 'read' && !ctx.extensionIdentity && !assistantCodeGated(ctx) });
   return apiResponse(ctx, outcome.body, outcome.status);
 };

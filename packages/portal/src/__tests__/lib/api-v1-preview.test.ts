@@ -114,6 +114,24 @@ describe('POST /v1/.../preview-link', () => {
     expect(body).not.toHaveProperty('frame_limitations');
   });
 
+  it('mints a link on a site with a form, whose endpoint a publication would still refuse', async () => {
+    const { token } = await setup();
+    await seedPage('contact', { slug: 'contact', title: 'Contact' });
+    const { getStore } = await import('../../lib/datastore');
+    // On a portal address without HTTPS (local development) the form's endpoint is not publishable.
+    await getStore().setDoc(`${paths.forms(ORG, SITE)}/contact`, { name: 'Contact', kind: 'contact', fields: [], created_at: new Date().toISOString() });
+    const previous = process.env.PORTAL_PUBLIC_URL;
+    process.env.PORTAL_PUBLIC_URL = 'http://127.0.0.1:4322';
+    try {
+      const res = await callRoute(import('../../pages/api/v1/sites/[siteId]/preview-link'), 'POST',
+        `http://127.0.0.1:4322/api/v1/sites/${SITE}/preview-link`, { siteId: SITE }, { headers: bearer(token), body: { page_id: 'contact' } });
+      expect(res.status).toBe(200);
+      expect((await res.json()).url).toContain(`/preview/${SITE}/contact`);
+    } finally {
+      if (previous === undefined) delete process.env.PORTAL_PUBLIC_URL; else process.env.PORTAL_PUBLIC_URL = previous;
+    }
+  });
+
   it('home page URL omits the slug segment', async () => {
     const { token } = await setup();
     await seedPage('home', { slug: 'home' });

@@ -114,9 +114,12 @@ export type SiteMemberAuditAction =
   /** The content types a limited editor may change were chosen (`SiteContentAccess`). */
   | 'content_types_changed';
 
-/** Who changed site access: an organization member, an organization API key or a platform administrator. */
+/**
+ * Who changed site access: an organization member, an organization API key, a platform administrator, or
+ * Typeroll itself (`system`: a Site's access group written on it, see the portal's site-group-naming.ts).
+ */
 export interface SiteMemberAuditActor {
-  kind: 'org_member' | 'org_key' | 'platform_admin' | 'site_member';
+  kind: 'org_member' | 'org_key' | 'platform_admin' | 'site_member' | 'system';
   id: string;
   email?: string | null;
 }

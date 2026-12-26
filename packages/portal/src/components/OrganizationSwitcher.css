@@ -128,3 +128,10 @@
 @media (max-width: 960px) {
   .app-sidebar .organization-switcher__menu { position: static; margin-top: 0; }
 }
+
+/* The access group of a person with only one: the level is shown, with nothing to open. */
+.organization-switcher__trigger--static { cursor: default; }
+.organization-switcher__trigger--static:hover {
+  border-color: var(--sb-border, var(--color-border));
+  background: var(--sb-bg-elevated, var(--color-surface));
+}

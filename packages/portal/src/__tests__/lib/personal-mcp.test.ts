@@ -12,8 +12,18 @@ import { GET as resolvePage } from '../../pages/api/v1/sites/[siteId]/resolve-pa
 import { POST as complete } from '../../pages/api/mcp/oauth/complete';
 import { signClientId, exchangeAuthorizationCode } from '../../lib/mcp-tokens';
 import crypto from 'node:crypto';
+import { setLoopbackDispatch } from '../../lib/runtime/loopback';
 
 vi.mock('../../lib/auth', () => ({ getSession: async () => ({ userId: 'person', email: 'person@example.test', orgId: 'alpha', authSource: 'account', signedInAtMs: Date.now() }) }));
+// The hosted MCP server reads the REST API of its own origin. Offline, that is
+// this dispatch: the selected site's settings and notebook, nothing else.
+const loopback = vi.fn(async (request: Request) => {
+  const { pathname } = new URL(request.url);
+  if (pathname.endsWith('/settings')) return Response.json({ settings: { agent_instructions: `Guidance of ${request.headers.get('Typeroll-Organization')}` } });
+  if (pathname.endsWith('/notebook')) return Response.json({ index: [], active_rules: [{ id: 'r1', data: { text: 'No exclamation marks' } }], active_rules_truncated: false, voice: { markdown: 'Warm.', exists: true } });
+  return Response.json({ error: 'not found' }, { status: 404 });
+});
+setLoopbackDispatch(loopback);
 let token: string;
 let prefix: string;
 const origin = 'https://portal.test';
@@ -137,9 +147,22 @@ describe('stateless site selection', () => {
     expect((await callTool('get_site')).isError).toBe(true);
     const selected = await callTool('select_site', { organization_id: 'alpha', site_id: 'same-id', version: 'main' });
     const alpha = JSON.parse(selected.content[0].text);
+    // The site's guidance travels with the selection, so no second call is needed to have it.
+    expect(alpha.site_instructions_error).toBeUndefined();
+    expect(alpha.site_instructions).toMatchObject({
+      instructions: 'Guidance of alpha', active_rules: [{ id: 'r1', data: { text: 'No exclamation marks' } }], voice: { markdown: 'Warm.' },
+      page_building: expect.stringContaining('Pages are built with blocks'),
+    });
     const beta = JSON.parse((await callTool('select_site', { organization_id: 'beta', site_id: 'same-id', version: 'main' })).content[0].text);
     expect(verifySiteContext(alpha.site_context, token)?.organizationId).toBe('alpha');
     expect(verifySiteContext(beta.site_context, token)?.organizationId).toBe('beta');
+    expect(beta.site_instructions.instructions).toBe('Guidance of beta');
+    // The selection stands when the guidance cannot be read, and the answer says what to do.
+    loopback.mockImplementationOnce(async () => Response.json({ error: 'down' }, { status: 503 }));
+    const unread = JSON.parse((await callTool('select_site', { organization_id: 'alpha', site_id: 'same-id', version: 'main' })).content[0].text);
+    expect(verifySiteContext(unread.site_context, token)?.organizationId).toBe('alpha');
+    expect(unread.site_instructions).toBeUndefined();
+    expect(unread.site_instructions_error).toContain('Call read_site_instructions');
     expect((await callTool('select_site', { organization_id: 'alpha', site_id: 'same-id', version: 'missing' })).isError).toBe(true);
     await getStore().deleteDoc(`${paths.members('alpha')}/person`);
     expect((await callTool('get_site', { site_context: alpha.site_context })).isError).toBe(true);

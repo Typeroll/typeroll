@@ -21,6 +21,8 @@ import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-
 import { vstore } from '../../../../../../lib/version-store';
 import { CORE_BLOCK_TYPES, type BlockOrigin, type BlockType } from '@typeroll/shared';
 import { BLOCK_TYPE_WRITE_REQUIRED, blockTypeView, createSiteBlockType } from '../../../../../../lib/block-type-write';
+import { assistantCodeGated } from '../../../../../../lib/api-auth';
+import { ASSISTANT_SCRIPT_REFUSAL } from '../../../../../../lib/block-script-gate';
 import { INSTALLATION_SCRIPT_REFUSAL, installationBlockTypeScriptRefused } from '../../../../../../lib/installation-script-guard';
 
 export const GET: APIRoute = async ({ request, params }) => {
@@ -57,6 +59,9 @@ export const POST: APIRoute = async ({ request, params }) => {
   // write is audit-logged by apiResponse. See lib/block-script-gate.ts.
   // An Extension installation credential cannot set it, like scripts_head
   // (lib/installation-script-guard.ts).
+  if (assistantCodeGated(ctx) && installationBlockTypeScriptRefused(body.script, null)) {
+    return apiError(ASSISTANT_SCRIPT_REFUSAL, 403, ctx, { code: 'assistant_code_refused', details: { paths: ['/script'] } });
+  }
   if (ctx.extensionIdentity && installationBlockTypeScriptRefused(body.script, null)) {
     return apiError(INSTALLATION_SCRIPT_REFUSAL, 403, ctx, { code: 'installation_code_refused', details: { paths: ['/script'] } });
   }

@@ -33,6 +33,7 @@ import {
   styleOverrideWarnings,
   unknownBlockDataFields,
   unknownBlockFields,
+  unknownIconWarnings,
   unknownItemFields,
   unknownRouteOverrideFields,
   invalidSelectValues,
@@ -51,6 +52,7 @@ import {
   type UnknownFieldIssue,
 } from '@typeroll/shared';
 import { findBlock } from './block-mutations';
+import { blockCustomStylingWarnings, treeCustomStylingWarnings } from './custom-styling-warnings';
 import { logoAnimationValueProblem } from './media/logo-animation';
 import { listSiteFonts } from './fonts/font-library';
 import { vstore } from './version-store';
@@ -96,6 +98,10 @@ export async function singleBlockWriteWarnings(
     const types = registry ?? await siteBlockRegistry(ctx);
     warnings.push(...blockDataTypeWarnings({ id: blockId, type: found.block.type, data }, types, blockId, colorNames));
     warnings.push(...unknownItemFields({ id: blockId, type: found.block.type, data }, types));
+    // An icon name the set does not have, in a field or a list item this write sent.
+    warnings.push(...unknownIconWarnings({ id: blockId, type: found.block.type, data }, types, blockId));
+    // Styling of its own in a text this write sent; older text in the block is not read.
+    warnings.push(...blockCustomStylingWarnings({ id: blockId, type: found.block.type, data }, blockId));
   }
   if (routes && found) {
     // The block after the write holds the route overrides as written.
@@ -329,6 +335,7 @@ export async function treeWriteWarnings(
   warnings.push(...siteLogoTreeWarnings(blocks, site.renderVersion));
   warnings.push(...await logoAnimationWarnings(ctx, treeLogoAnimations(blocks)));
   warnings.push(...await headingFontWarnings(ctx, smallNavigationHeadingFonts(blocks)));
+  warnings.push(...treeCustomStylingWarnings(blocks));
   return warnings;
 }
 

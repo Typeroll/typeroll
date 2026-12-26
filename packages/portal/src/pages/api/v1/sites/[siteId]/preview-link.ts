@@ -14,7 +14,7 @@ import { vstore } from '../../../../../lib/version-store';
 import { signPreviewTicket, isPreviewSigningConfigured } from '../../../../../lib/preview-signing';
 import { contentPagePath, DEFAULT_CONTENT_TYPE, isRenderVersion, LATEST_RENDER_VERSION, resolveRenderVersion } from '@typeroll/shared';
 import { previewDerivation, receiptOf } from '../../../../../lib/publishing/preview-derivation';
-import { publicationRuntime } from '../../../../../lib/publishing/runtime-projection';
+import { buildExtensionRuntimeSnapshot } from '../../../../../lib/extensions/runtime-snapshot';
 
 export const POST: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -58,9 +58,11 @@ export const POST: APIRoute = async ({ request, params }) => {
   // revision, the render version, the app releases, and the receipt of the
   // derivation the next publication would run on that content. A failed
   // derivation is reported here and shown in the preview, never hidden.
-  const [derivation, runtime, settings] = await Promise.all([
+  // Only the app releases are read here: what a publication needs beyond them
+  // (a public form endpoint, for one) is the derivation's to report, not a reason to refuse a link.
+  const [derivation, extensions, settings] = await Promise.all([
     previewDerivation(ctx.orgId, ctx.siteId, ctx.versionId),
-    publicationRuntime(ctx.orgId, ctx.siteId, ctx.versionId),
+    buildExtensionRuntimeSnapshot(ctx.orgId, ctx.siteId, { reconcileBlocks: false, strict: true, versionId: ctx.versionId }),
     vstore.settings(ctx.orgId, ctx.siteId, ctx.versionId),
   ]);
 
@@ -102,7 +104,7 @@ export const POST: APIRoute = async ({ request, params }) => {
     render_version: body.render_version ?? resolveRenderVersion(settings?.render_version),
     site_render_version: resolveRenderVersion(settings?.render_version),
     content_revision: derivation.content_revision,
-    apps: runtime.extensions.installations.map(({ installation_id, extension_id, version }) => ({ installation_id, extension_id, version })),
+    apps: extensions.installations.map(({ installation_id, extension_id, version }) => ({ installation_id, extension_id, version })),
     derivation: receiptOf(derivation),
   }, 200, body);
 };

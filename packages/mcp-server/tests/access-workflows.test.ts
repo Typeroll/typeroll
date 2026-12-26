@@ -240,7 +240,7 @@ describe('organization AI assistant tools', () => {
     const s = await session();
     try {
       const { tools } = await s.client.listTools();
-      for (const name of ['read_organization_ai_settings', 'set_organization_ai_key', 'remove_organization_ai_key', 'set_organization_ai_site_access']) {
+      for (const name of ['read_organization_ai_settings', 'set_organization_ai_key', 'remove_organization_ai_key', 'set_organization_ai_site_access', 'set_organization_ai_review', 'set_organization_ai_models']) {
         const tool = tools.find(t => t.name === name);
         expect(tool, name).toBeDefined();
         expect(tool!.inputSchema.properties ?? {}, name).not.toHaveProperty('site_id');
@@ -249,13 +249,31 @@ describe('organization AI assistant tools', () => {
       const set = await s.call('set_organization_ai_key', { api_key: FAKE });
       await s.call('set_organization_ai_site_access', { mode: 'selected', site_ids: ['site-a'] });
       await s.call('set_organization_ai_site_access', { mode: 'all', site_ids: ['ignored'] });
+      await s.call('set_organization_ai_review', { review_changes: false });
       await s.call('remove_organization_ai_key');
       expect(s.calls.map(c => `${c.method} ${c.url.replace('https://example.test/api/v1/', '')}`)).toEqual([
-        'GET organization/ai', 'PUT organization/ai/key', 'PUT organization/ai/site-access', 'PUT organization/ai/site-access', 'DELETE organization/ai/key',
+        'GET organization/ai', 'PUT organization/ai/key', 'PUT organization/ai/site-access', 'PUT organization/ai/site-access', 'PUT organization/ai/review', 'DELETE organization/ai/key',
       ]);
       expect(s.calls[1]!.body).toEqual({ api_key: FAKE });
       expect(s.calls[2]!.body).toEqual({ mode: 'selected', site_ids: ['site-a'] });
       expect(s.calls[3]!.body).toEqual({ mode: 'all' });
+      expect(s.calls[4]!.body).toEqual({ review_changes: false });
+      // The switch takes a boolean and nothing else.
+      expect((await s.call('set_organization_ai_review', { review_changes: 'off' }) as { isError?: boolean }).isError).toBe(true);
+      expect(s.calls).toHaveLength(6);
+      await s.call('set_organization_ai_models', { assistant: 'claude-opus' });
+      await s.call('set_organization_ai_models', { assistant: 'claude-sonnet', review: 'claude-haiku' });
+      expect(s.calls.slice(6).map(c => `${c.method} ${c.url.replace('https://example.test/api/v1/', '')}`)).toEqual(['PUT organization/ai/models', 'PUT organization/ai/models']);
+      // Only the family that was given is sent, so the other keeps its choice.
+      expect(s.calls[6]!.body).toEqual({ assistant: 'claude-opus' });
+      expect(s.calls[7]!.body).toEqual({ assistant: 'claude-sonnet', review: 'claude-haiku' });
+      // The families come from the installed release, so the API decides which exist; only the shape is checked here.
+      expect((await s.call('set_organization_ai_models', { assistant: 5 }) as { isError?: boolean }).isError).toBe(true);
+      expect(s.calls).toHaveLength(8);
+      await s.call('set_organization_ai_provider_key', { provider: 'openai', api_key: FAKE });
+      await s.call('remove_organization_ai_provider_key', { provider: 'openai' });
+      expect(s.calls.slice(8).map(c => `${c.method} ${c.url.replace('https://example.test/api/v1/', '')}`)).toEqual(['PUT organization/ai/providers/openai/key', 'DELETE organization/ai/providers/openai/key']);
+      expect(s.calls[8]!.body).toEqual({ api_key: FAKE });
       // The tool result is the API response, which never carries the key.
       expect(JSON.stringify(set)).not.toContain(FAKE);
     } finally { await s.close(); }
@@ -272,6 +290,7 @@ describe('organization AI assistant tools', () => {
       for (const [name, effect] of [
         ['read_organization_ai_settings', 'read'], ['set_organization_ai_key', 'admin'],
         ['remove_organization_ai_key', 'admin'], ['set_organization_ai_site_access', 'admin'],
+        ['set_organization_ai_review', 'admin'], ['set_organization_ai_models', 'admin'],
       ] as const) {
         const result = await client.callTool({ name: 'describe_tool', arguments: { name } }) as { content: Array<{ text: string }> };
         expect(JSON.parse(result.content[0]!.text)).toMatchObject({ name, effect });

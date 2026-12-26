@@ -1,12 +1,11 @@
 // Schema.org JSON-LD builders for Page.json_ld: FAQPage, Recipe and Event.
 //
 // One implementation for every caller. The MCP tools (tools/structured-data.ts)
-// and the portal's built-in AI chat (portal/src/lib/anthropic.ts, imported as
-// @typeroll/mcp-server/structured-data) both validate input with these zod
-// shapes and build JSON-LD with these functions, so the two cannot drift. It
-// lives in this package rather than @typeroll/shared because the standalone
-// MCP package is published without @typeroll/shared, while the portal already
-// depends on this package.
+// validate input with these zod shapes and build JSON-LD with these functions,
+// and the portal's built-in assistant uses those same tools (chat-tools.ts),
+// so the two cannot drift. It lives in this package rather than
+// @typeroll/shared because the standalone MCP package is published without
+// @typeroll/shared, while the portal already depends on this package.
 //
 // mergeJsonLd() adds the new node to whatever the page already carries: a node
 // of the same @type is replaced (re-running a tool updates it), other nodes are

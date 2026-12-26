@@ -276,18 +276,27 @@ its Organization with `Typeroll-Organization`.
 
 On installations with an
 [external access provider](../self-hosting/#external-access-provider), such as
-Typeroll Cloud with Pulsello, the provider manages people in groups (for
-example a workspace per client), and each site belongs to one group of its
-Organization. The people of a site's group work on it with what the provider
-gives them there; Typeroll's own site members and sharing are switched off. To
-give someone access to one site only, put the site in a group of its own and
-add them to that group at the provider.
+Typeroll Cloud with Pulsello, the provider manages people in groups, and each
+site belongs to one group of its Organization. The people of a site's group
+work on it with what the provider gives them there; Typeroll's own site members
+and sharing are switched off. To give someone access to one site only, put the
+site in a group of its own and add them to that group at the provider.
 
-- **When creating a site**, choose the group under **Access group** on the
-  **New site** page. The field appears when you may create sites in more than
-  one group; otherwise the site joins your default group.
-- **To move a site**, open **Site settings → Access & AI → Access group**,
-  choose the group and select **Move Site**. You need administrator rights in
+A provider may call the level by its own name, and the portal then uses that
+word everywhere. With Pulsello it is a **workspace**: Organization › Workspace
+› Site.
+
+- **The group you work in** is shown in the sidebar between the Organization
+  and the Site, also when you have only one. With more than one, choose
+  another there. The dashboard and the site picker list the sites of that
+  group; sites shared with your Organization and sites you were invited to
+  are always listed.
+- **When creating a site**, the **New site** page shows the group it is
+  created in: the one you work in, when you may create sites there. With more
+  than one such group you can choose another.
+- **To move a site**, open **Site settings → Access & AI**, choose the group
+  under **Access group** (or the provider's word, such as **Workspace**) and
+  select **Move Site**. You need administrator rights in
   both the site's current group and the new one (or to be an owner or
   administrator of the Organization), and Typeroll checks them with the
   provider at that moment. The people of the new group reach the site at once;

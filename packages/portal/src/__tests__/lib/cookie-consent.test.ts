@@ -28,77 +28,8 @@ async function seedSite(): Promise<void> {
   } satisfies Partial<SiteVersion>);
 }
 
-describe('cookie consent — AI tool cannot write cookie_consent', () => {
-  beforeEach(async () => {
-    makeTmpFixtures();
-    await resetDatastore();
-  });
-
-  it('silently drops cookie_consent from update_site_settings input', async () => {
-    await seedSite();
-    const { runTool } = await import('../../lib/anthropic');
-    const { vstore } = await import('../../lib/version-store');
-
-    const out = await runTool(
-      'update_site_settings',
-      {
-        site_name: 'New Name',
-        // Crafted input attempting to smuggle script through the AI tool.
-        cookie_consent: {
-          enabled: true,
-          scripts_optional: '<script>alert("xss")</script>',
-        },
-      },
-      {
-        orgId: ORG,
-        siteId: SITE,
-        versionId: MAIN_VERSION_ID,
-        site: { id: SITE, name: 'My Site' } as Site,
-        version: null,
-        portalOrigin: 'http://localhost:4321',
-        permission: 'admin',
-      },
-    );
-
-    expect((out.result as { ok: boolean }).ok).toBe(true);
-
-    const persisted = (await vstore.settings(ORG, SITE, MAIN_VERSION_ID)) as SiteSettings | null;
-    // site_name (whitelisted) should be there:
-    expect(persisted?.site_name).toBe('New Name');
-    // cookie_consent must NOT have been persisted — same regression guard as
-    // scripts_head, custom_css.
-    expect(persisted?.cookie_consent).toBeUndefined();
-  });
-
-  it('also drops scripts_head/scripts_body_end/custom_css for parity', async () => {
-    await seedSite();
-    const { runTool } = await import('../../lib/anthropic');
-    const { vstore } = await import('../../lib/version-store');
-
-    await runTool(
-      'update_site_settings',
-      {
-        scripts_head: '<script>track()</script>',
-        scripts_body_end: '<script>track()</script>',
-        custom_css: 'body{display:none}',
-      },
-      {
-        orgId: ORG,
-        siteId: SITE,
-        versionId: MAIN_VERSION_ID,
-        site: { id: SITE, name: 'My Site' } as Site,
-        version: null,
-        portalOrigin: 'http://localhost:4321',
-        permission: 'admin',
-      },
-    );
-
-    const persisted = (await vstore.settings(ORG, SITE, MAIN_VERSION_ID)) as SiteSettings | null;
-    expect(persisted?.scripts_head).toBeUndefined();
-    expect(persisted?.scripts_body_end).toBeUndefined();
-    expect(persisted?.custom_css).toBeUndefined();
-  });
-});
+// The built-in assistant's settings writes reach PATCH /api/v1/sites/{siteId}/settings,
+// which refuses the scripts in them (chat-turn-auth.test.ts).
 
 describe('cookie consent — settings POST handler', () => {
   beforeEach(async () => {

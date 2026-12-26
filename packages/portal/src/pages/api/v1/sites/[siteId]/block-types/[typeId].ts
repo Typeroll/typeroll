@@ -25,6 +25,8 @@ import {
   deleteSiteBlockType,
   updateSiteBlockType,
 } from '../../../../../../lib/block-type-write';
+import { assistantCodeGated } from '../../../../../../lib/api-auth';
+import { ASSISTANT_SCRIPT_REFUSAL } from '../../../../../../lib/block-script-gate';
 import { INSTALLATION_SCRIPT_REFUSAL, carriesCode, installationBlockTypeScriptRefused } from '../../../../../../lib/installation-script-guard';
 
 export const GET: APIRoute = async ({ request, params }) => {
@@ -63,6 +65,10 @@ export const PATCH: APIRoute = async ({ request, params }) => {
   // write is audit-logged by apiResponse. See lib/block-script-gate.ts.
   // An Extension installation credential may clear it or send it back
   // unchanged, but not set it (lib/installation-script-guard.ts).
+  if (assistantCodeGated(ctx) && carriesCode(body.script)
+    && installationBlockTypeScriptRefused(body.script, await vstore.blockType(ctx.orgId, ctx.siteId, ctx.versionId, typeId))) {
+    return apiError(ASSISTANT_SCRIPT_REFUSAL, 403, ctx, { code: 'assistant_code_refused', details: { paths: ['/script'] } });
+  }
   if (ctx.extensionIdentity && carriesCode(body.script)) {
     const stored = await vstore.blockType(ctx.orgId, ctx.siteId, ctx.versionId, typeId);
     if (installationBlockTypeScriptRefused(body.script, stored)) {

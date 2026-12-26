@@ -227,6 +227,18 @@ export interface AccessProviderDescription {
    * `revokeInvitation`), with these roles. Absent or null: not supported, and Core links to `manage_url`.
    */
   invitations?: { roles: AccessInvitationRole[] } | null;
+  /**
+   * Optional: what the provider calls an access group, in lower case, e.g. `workspace` and `workspaces`. Core
+   * uses it wherever it shows the level to people. Absent or null: "access group". Each 1–40 characters after
+   * trimming, no control characters; fields, routes and tool names keep saying `access_group`.
+   */
+  group_label?: AccessGroupLabel | null;
+}
+
+/** The provider's word for an access group, singular and plural, in lower case. */
+export interface AccessGroupLabel {
+  singular: string;
+  plural: string;
 }
 
 /** A role a person can be invited with. */
@@ -308,7 +320,10 @@ export interface AccessNavigationScript {
 export interface AccessNavigationQuery extends AccessPerson {
   /** The Organization of the page: the open Site's, otherwise the person's current Organization. Absent: none. */
   organization_id?: string;
-  /** The open Site's access group (its `access_group`, else the Organization's default group). Absent: no Site, or not known. */
+  /**
+   * The access group of the page: the open Site's (its `access_group`, else the Organization's default group);
+   * without a Site, the group the person stands in. Absent: not known.
+   */
   group_id?: string;
 }
 

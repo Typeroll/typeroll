@@ -91,6 +91,11 @@ the saved one, along with a `has_unsaved_changes` flag. So "add a section" then
 "now make its heading shorter" works exactly as you'd expect — the second edit
 sees the first.
 
+**A save that found nothing says so.** `commit_working_copy` answers `committed: false` with the warning
+`nothing_to_save` when there was no draft. An agent that sends a change and its save at the same moment can get
+this answer while the change is still on its way into the draft: make the change, read its answer, then save. The
+built-in assistant runs the tools of one step in the order it asked for them.
+
 **Publishing never carries unsaved work.** A publication is built from _saved_
 content only. If you publish with unsaved changes outstanding, the draft stays behind, waiting. This is
 deliberate: an unreviewed edit can never ride along with an unrelated publish.
