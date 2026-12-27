@@ -15,17 +15,20 @@ const REFRESH_TTL_SECONDS = 60 * 60 * 24 * 365 * 100;
 // replay.
 const REFRESH_RETRY_WINDOW_MS = 60 * 1000;
 const CODE_TTL_SECONDS = 10 * 60; // 10 minutes
+/** How long an authorization code can be exchanged. */
+export const AUTHORIZATION_CODE_TTL_MS = CODE_TTL_SECONDS * 1000;
 
 type TokenKind = 'access' | 'refresh';
 /**
  * What a token may be used for. `mcp` (the default, and every token minted
  * before scopes existed) is accepted only by the MCP endpoint; `build_agent`
- * only by the build-agent registration endpoint, with its own audience.
+ * only by the build-agent registration endpoint, with its own audience;
+ * `mobile` (the Typeroll app, lib/mobile-app.ts) only by the REST API.
  */
-export type OAuthScope = 'mcp' | 'build_agent';
+export type OAuthScope = 'mcp' | 'build_agent' | 'mobile';
 /** The Organization (and optionally one Site) a `build_agent` grant was approved for. */
 export interface BuildAgentTarget { org_id: string; site_id: string | null }
-const SCOPES: readonly OAuthScope[] = ['mcp', 'build_agent'];
+const SCOPES: readonly OAuthScope[] = ['mcp', 'build_agent', 'mobile'];
 
 interface TokenPayload {
   /** The underlying typeroll_live_... key. Embedded so the MCP route can
@@ -105,6 +108,7 @@ export function issueToken(args: IssueArgs): { token: string; expiresIn: number 
     exp,
     jti: args.jti ?? newTokenId(),
     ...(scope === 'build_agent' ? { scope, target: { org_id: args.target!.org_id, site_id: args.target!.site_id } } : {}),
+    ...(scope === 'mobile' ? { scope } : {}),
   };
   const nonce = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', grantEncryptionKey(), nonce);
@@ -269,6 +273,7 @@ export async function issueAuthorizationCode(args: {
   scope?: OAuthScope; target?: BuildAgentTarget;
 }): Promise<{ token: string; expiresIn: number }> {
   if (args.scope === 'build_agent' && (!validTarget(args.target) || !args.clientId)) throw new Error('A build agent grant needs a client and target');
+  if (args.scope === 'mobile' && !args.clientId) throw new Error('A mobile grant needs its client');
   const token = crypto.randomBytes(32).toString('base64url');
   const id = crypto.createHash('sha256').update(token).digest('hex');
   const nonce = crypto.randomBytes(12);
@@ -283,6 +288,7 @@ export async function issueAuthorizationCode(args: {
     redirect_uri: args.redirectUri,
     ...(args.clientId ? { client_id: args.clientId } : {}),
     ...(args.scope === 'build_agent' ? { scope: 'build_agent' as const, target: { org_id: args.target!.org_id, site_id: args.target!.site_id } } : {}),
+    ...(args.scope === 'mobile' ? { scope: 'mobile' as const } : {}),
     expires_at: Date.now() + CODE_TTL_SECONDS * 1000,
     delete_at: Date.now() + CODE_TTL_SECONDS * 1000 + USED_RECORD_GRACE_MS,
     consumed: false,
@@ -322,7 +328,7 @@ export async function exchangeAuthorizationGrant(args: {
   );
   if (!grant?.sealed_key) return null;
   const scope = grant.scope ?? 'mcp';
-  if (!SCOPES.includes(scope) || (scope === 'build_agent' && (!validTarget(grant.target) || !grant.client_id))) return null;
+  if (!SCOPES.includes(scope) || (scope === 'build_agent' && (!validTarget(grant.target) || !grant.client_id)) || (scope === 'mobile' && !grant.client_id)) return null;
   try {
     const sealed = Buffer.from(grant.sealed_key, 'base64url');
     const decipher = crypto.createDecipheriv('aes-256-gcm', grantEncryptionKey(), sealed.subarray(0, 12));

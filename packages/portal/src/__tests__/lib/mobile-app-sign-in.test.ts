@@ -1,0 +1,534 @@
+// Sign-in for the Typeroll app (lib/mobile-app.ts): the built-in client, its
+// tokens on the REST API, the device record and sign-out.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import crypto from 'node:crypto';
+import { paths } from '@typeroll/shared';
+import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
+import { getStore } from '../../lib/datastore';
+import { rememberOrganization } from '../../lib/organization-session';
+import { issueAuthorizationCode, issueToken, parseClientId, signClientId, verifyToken } from '../../lib/mcp-tokens';
+import { createPersonalConnection, listMobileDevices, listPersonalConnections, revokePersonalConnection, verifyApiToken } from '../../lib/api-keys';
+import { requireAnyApiKey, requireApiKey } from '../../lib/api-auth';
+import { apiCaller } from '../../lib/chat/callers';
+import { enforceCsrf } from '../../lib/csrf';
+import { MAX_ACTIVE_DEVICES, MOBILE_CLIENT_ID, MOBILE_REDIRECT_URI, deviceHash, deviceName, endStreamAt, mobileAppDiscovery } from '../../lib/mobile-app';
+import { validRedirectUri } from '../../lib/mcp-consent';
+
+const session = vi.hoisted(() => ({
+  value: { userId: 'person', email: 'person@example.test', orgId: 'org', authSource: 'account', signedInAtMs: Date.now() } as Record<string, unknown> | null,
+  sid: null as string | null,
+}));
+vi.mock('../../lib/auth', () => ({ getSession: async () => session.value && { ...session.value }, currentProviderSessionId: async () => session.sid }));
+
+const { POST: complete } = await import('../../pages/api/mcp/oauth/complete');
+const { POST: tokenRoute } = await import('../../pages/api/mcp/oauth/token');
+const { POST: revokeRoute } = await import('../../pages/api/mcp/oauth/revoke');
+const { GET: authorize } = await import('../../pages/api/mcp/oauth/authorize');
+const { POST: registerClient } = await import('../../pages/api/mcp/oauth/register');
+const { GET: metadata } = await import('../../pages/.well-known/oauth-authorization-server');
+const { POST: hostedMcp } = await import('../../pages/api/mcp/index');
+const { GET: version } = await import('../../pages/api/version');
+const { GET: organizations } = await import('../../pages/api/v1/organizations');
+const { GET: mediaContent } = await import('../../pages/api/sites/[siteId]/media/[mediaId]/content');
+const { POST: revokeInPortal } = await import('../../pages/api/account/ai-connections');
+
+const origin = 'https://portal.test';
+const audience = `${origin}/api/v1`;
+const verifier = 'synthetic-mobile-app-verifier-with-at-least-43-characters';
+const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+const DEVICE = 'device-0123456789abcdef';
+const request = { client_id: MOBILE_CLIENT_ID, redirect_uri: MOBILE_REDIRECT_URI, scope: 'mobile', code_challenge: challenge, code_challenge_method: 'S256',
+  device_id: DEVICE, device_name: 'Pascal’s iPhone', device_platform: 'ios' };
+
+const form = (path: string, fields: Record<string, string>, headers: Record<string, string> = {}) =>
+  new Request(`${origin}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...headers }, body: new URLSearchParams(fields) });
+const ask = (fields: Record<string, string | undefined> = {}) => {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries({ response_type: 'code', ...request, ...fields })) if (value !== undefined) params.set(key, value);
+  const url = new URL(`${origin}/api/mcp/oauth/authorize?${params}`);
+  return authorize({ url, request: new Request(url) } as never) as Promise<Response>;
+};
+const consent = (fields: Record<string, string> = {}) =>
+  complete({ request: form('/api/mcp/oauth/complete', { decision: 'allow', ...request, ...fields }, { Origin: origin }), cookies: {} } as never) as Promise<Response>;
+const exchange = (code: string, fields: Record<string, string> = {}) =>
+  tokenRoute({ request: form('/api/mcp/oauth/token', { grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: MOBILE_REDIRECT_URI, client_id: MOBILE_CLIENT_ID, ...fields }) } as never) as Promise<Response>;
+const refresh = (refreshToken: string, clientId = MOBILE_CLIENT_ID) =>
+  tokenRoute({ request: form('/api/mcp/oauth/token', { grant_type: 'refresh_token', refresh_token: refreshToken, client_id: clientId }) } as never) as Promise<Response>;
+const revoke = (token: string, clientId = MOBILE_CLIENT_ID) => revokeRoute({ request: form('/api/mcp/oauth/revoke', { token, client_id: clientId }) } as never) as Promise<Response>;
+const api = (path: string, token: string, org?: string, method = 'GET') => new Request(`${origin}${path}`, { method, headers: { authorization: `Bearer ${token}`, ...(org ? { 'Typeroll-Organization': org } : {}) } });
+const mcp = (token: string) => hostedMcp({ request: new Request(`${origin}/api/mcp`, { method: 'POST',
+  headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+  body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) }) } as never) as Promise<Response>;
+
+interface Tokens { access_token: string; refresh_token: string; expires_in: number; scope: string; device?: { id: string; name: string } }
+async function approve(fields: Record<string, string> = {}): Promise<string> {
+  const response = await consent(fields);
+  expect(response.status).toBe(302);
+  const location = response.headers.get('location')!;
+  expect(location.startsWith(`${MOBILE_REDIRECT_URI}?`)).toBe(true);
+  return new URL(location).searchParams.get('code')!;
+}
+async function signIn(fields: Record<string, string> = {}): Promise<Tokens> {
+  const response = await exchange(await approve(fields));
+  expect(response.status).toBe(200);
+  return await response.json() as Tokens;
+}
+const reads = async (token: string) => (await requireAnyApiKey(api('/api/v1/organizations', token))).ok;
+
+afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
+
+beforeEach(async () => {
+  makeTmpFixtures(); await resetDatastore();
+  vi.stubEnv('PORTAL_PUBLIC_URL', origin);
+  vi.stubEnv('MCP_OAUTH_SIGNING_KEY', 'synthetic-mobile-app-signing-key-32-characters!!');
+  session.value = { userId: 'person', email: 'person@example.test', orgId: 'org', authSource: 'account', signedInAtMs: Date.now() };
+  session.sid = null;
+  const store = getStore();
+  await store.setDoc(paths.org('org'), { name: 'Example Organization', roles_enforced: true });
+  await store.setDoc(`${paths.members('org')}/person`, { role: 'editor' });
+  await store.setDoc(paths.site('org', 'site'), { name: 'Main Site' });
+  await rememberOrganization('person', 'org');
+});
+
+describe('the built-in client', () => {
+  it('is authorized only with its exact callback, scope, S256 PKCE and device parameters', async () => {
+    const ok = await ask();
+    expect(ok.status).toBe(302);
+    expect(ok.headers.get('location')).toContain('/mcp/consent?');
+    expect((await ask({ resource: audience })).status).toBe(302);
+    for (const refused of [
+      { redirect_uri: 'typerollmobile://oauth/' }, { redirect_uri: 'typerollmobile://oauth?x=1' }, { redirect_uri: 'typerollmobile://other' },
+      { redirect_uri: 'https://evil.example/cb' }, { redirect_uri: 'TYPEROLLMOBILE://oauth' },
+      { scope: 'mcp' }, { scope: undefined }, { scope: 'mobile mcp' }, { scope: 'build_agent' },
+      { code_challenge_method: 'plain' }, { code_challenge: undefined }, { code_challenge: 'short' },
+      { resource: `${origin}/api/mcp` }, { response_type: 'token' },
+      { device_id: undefined }, { device_id: 'short' }, { device_id: 'has spaces in it 0123456789' },
+      { device_name: undefined }, { device_name: 'x'.repeat(65) }, { device_name: '<b>phone</b>' }, { device_name: '   ' },
+      { device_platform: 'windows' }, { state: 'x'.repeat(2049) },
+    ]) expect((await ask(refused)).status, JSON.stringify(refused)).toBe(400);
+    expect((await ask({ device_platform: undefined })).status).toBe(302);
+  });
+
+  it('gives no other client its scope or callback, and cannot be registered', async () => {
+    const registered = signClientId(['https://client.test/callback']);
+    expect((await ask({ client_id: registered, redirect_uri: 'https://client.test/callback' })).status).toBe(400);
+    expect((await ask({ client_id: registered })).status).toBe(400);
+    // A hand-signed client id that claims the callback is refused too: the scheme is reserved.
+    expect((await ask({ client_id: signClientId([MOBILE_REDIRECT_URI]), scope: 'mcp' })).status).toBe(400);
+    expect(validRedirectUri(MOBILE_REDIRECT_URI)).toBe(false);
+    expect(validRedirectUri('typerollmobile://anything')).toBe(false);
+    expect(parseClientId(MOBILE_CLIENT_ID)).toBeNull();
+    const register = (body: unknown) => registerClient({ request: new Request(`${origin}/api/mcp/oauth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) } as never) as Promise<Response>;
+    for (const body of [
+      { redirect_uris: [MOBILE_REDIRECT_URI] }, { redirect_uris: ['https://client.test/callback', 'typerollmobile://x'] }, { redirect_uris: ['TyperollMobile://oauth'] },
+      { client_id: MOBILE_CLIENT_ID, redirect_uris: ['https://client.test/callback'] },
+    ]) expect((await register(body)).status, JSON.stringify(body)).toBe(400);
+    const other = await register({ redirect_uris: ['https://client.test/callback'] });
+    expect(other.status).toBe(201);
+    expect((await other.json()).client_id).not.toBe(MOBILE_CLIENT_ID);
+  });
+
+  it('is advertised with the revocation address', async () => {
+    const body = await (await metadata({ request: new Request(`${origin}/.well-known/oauth-authorization-server`) } as never) as Response).json();
+    expect(body.scopes_supported).toEqual(['mcp', 'build_agent', 'mobile']);
+    expect(body.revocation_endpoint).toBe(`${origin}/api/mcp/oauth/revoke`);
+  });
+
+  it('needs a signed-in person, and Cancel returns access_denied without a device', async () => {
+    session.value = null;
+    expect((await consent()).status).toBe(401);
+    session.value = { userId: 'person', email: 'person@example.test', orgId: 'org', authSource: 'account', signedInAtMs: Date.now() };
+    const denied = await consent({ decision: 'deny' });
+    expect(new URL(denied.headers.get('location')!).searchParams.get('error')).toBe('access_denied');
+    expect(await listPersonalConnections('person')).toEqual([]);
+    // The form is posted from the portal's own page only.
+    const foreign = await complete({ request: form('/api/mcp/oauth/complete', { decision: 'allow', ...request }, { Origin: 'https://evil.example' }), cookies: {} } as never) as Response;
+    expect(foreign.status).toBe(403);
+  });
+
+  it('signs in a person who has no Organization or Site yet', async () => {
+    session.value = { userId: 'newcomer', email: 'new@example.test', orgId: undefined, authSource: 'account', signedInAtMs: Date.now() };
+    const tokens = await signIn();
+    const listed = await organizations({ request: api('/api/v1/organizations', tokens.access_token) } as never) as Response;
+    expect(listed.status).toBe(200);
+    expect((await listed.json()).organizations).toEqual([]);
+  });
+
+  it('asks for the password after an older sign-in and keeps the device parameters', async () => {
+    const { getPortalAuth, _resetPortalAuthForTests } = await import('../../lib/identity/portal-auth');
+    session.value = { ...session.value, signedInAtMs: Date.now() - 60 * 60_000 };
+    vi.stubEnv('AUTH_SECRET', 'test-auth-secret-0123456789abcdef-0123456789');
+    try {
+      const context = await getPortalAuth()!.$context;
+      await context.internalAdapter.linkAccount({ userId: 'person', providerId: 'credential', accountId: 'person', password: await context.password.hash('correct horse battery') });
+      const stale = await consent();
+      expect(stale.status).toBe(303);
+      const back = new URL(stale.headers.get('location')!, origin);
+      expect(back.pathname).toBe('/mcp/consent');
+      expect(back.searchParams.get('confirm')).toBe('password_required');
+      expect(back.searchParams.get('device_id')).toBe(DEVICE);
+      expect(back.searchParams.get('device_name')).toBe('Pascal’s iPhone');
+      expect(await listPersonalConnections('person')).toEqual([]);
+      expect((await consent({ password: 'wrong horse battery' })).status).toBe(303);
+      expect(new URL((await consent({ password: 'correct horse battery' })).headers.get('location')!).searchParams.get('code')).toBeTruthy();
+    } finally { _resetPortalAuthForTests(); }
+  });
+});
+
+describe('the code exchange', () => {
+  it('issues an hour-long access token and a refresh token for the REST API', async () => {
+    const tokens = await signIn({ state: 'opaque-state' });
+    expect(tokens).toMatchObject({ scope: 'mobile', expires_in: 3600, device: { name: 'Pascal’s iPhone' } });
+    expect(verifyToken(tokens.access_token, audience)).toMatchObject({ kind: 'access', scope: 'mobile', clientId: MOBILE_CLIENT_ID });
+    expect(verifyToken(tokens.refresh_token, audience)).toMatchObject({ kind: 'refresh', scope: 'mobile', clientId: MOBILE_CLIENT_ID });
+    expect(verifyToken(tokens.access_token, `${origin}/api/mcp`)).toBeNull();
+    const [device] = await listMobileDevices('person');
+    expect(device).toMatchObject({ id: tokens.device!.id, name: 'Pascal’s iPhone', kind: 'mobile_app', platform: 'ios', device_hash: deviceHash('person', DEVICE) });
+    expect(device).not.toHaveProperty('pending_until');
+    expect(JSON.stringify(await getStore().listDocs('personal_connections/person/connections'))).not.toContain(DEVICE);
+  });
+
+  it('returns the state with the code', async () => {
+    const response = await consent({ state: 'opaque-state' });
+    expect(new URL(response.headers.get('location')!).searchParams.get('state')).toBe('opaque-state');
+  });
+
+  it('refuses a missing or wrong verifier, another callback or client, a reused code and an MCP resource', async () => {
+    expect((await exchange(await approve(), { code_verifier: 'another-verifier-that-is-also-at-least-43-characters' })).status).toBe(400);
+    expect((await exchange(await approve(), { code_verifier: '' })).status).toBe(400);
+    expect((await exchange(await approve(), { redirect_uri: 'typerollmobile://other' })).status).toBe(400);
+    expect((await exchange(await approve(), { client_id: signClientId(['https://client.test/callback']) })).status).toBe(400);
+    expect((await exchange(await approve(), { resource: `${origin}/api/mcp` })).status).toBe(400);
+    const code = await approve();
+    expect((await exchange(code)).status).toBe(200);
+    const reused = await exchange(code);
+    expect(reused.status).toBe(400);
+    expect((await reused.json()).error).toBe('invalid_grant');
+  });
+
+  it('does not turn an MCP grant into app tokens, nor an app grant into MCP tokens', async () => {
+    // A grant some other flow minted for the app's client id but the MCP scope is refused.
+    const { token: key } = await createPersonalConnection('person', 'MCP: client');
+    const { token: code } = await issueAuthorizationCode({ apiKey: key, audience, pkce: challenge, redirectUri: MOBILE_REDIRECT_URI, clientId: MOBILE_CLIENT_ID });
+    expect((await exchange(code)).status).toBe(400);
+    // The app's own grant, exchanged for a connection that is no device, is refused and revoked.
+    const { token: plain } = await createPersonalConnection('person', 'MCP: other');
+    const { token: forged } = await issueAuthorizationCode({ apiKey: plain, audience, pkce: challenge, redirectUri: MOBILE_REDIRECT_URI, clientId: MOBILE_CLIENT_ID, scope: 'mobile' });
+    expect((await exchange(forged)).status).toBe(400);
+    expect(await verifyApiToken(plain)).toBeNull();
+  });
+
+  it('leaves no device behind for an approval that was never completed', async () => {
+    await approve();
+    expect(await listMobileDevices('person')).toEqual([]);
+    const pending = (await listPersonalConnections('person')).filter(entry => !entry.revoked_at);
+    expect(pending).toHaveLength(1);
+    vi.useFakeTimers({ now: Date.now() + 11 * 60_000, toFake: ['Date'] });
+    session.value = { ...session.value, signedInAtMs: Date.now() };
+    await signIn({ device_id: 'another-device-0123456789' });
+    const active = (await listPersonalConnections('person')).filter(entry => !entry.revoked_at);
+    expect(active).toHaveLength(1);
+    expect(active[0]!.id).not.toBe(pending[0]!.id);
+  });
+});
+
+describe('the access token on the REST API', () => {
+  it('works wherever a personal token works, with the person’s own role', async () => {
+    const tokens = await signIn();
+    const root = await requireAnyApiKey(api('/api/v1/organizations', tokens.access_token));
+    expect(root.ok && root.value).toMatchObject({ personalUserId: 'person', mobileApp: true, keyPrefix: tokens.device!.id });
+    const site = await requireApiKey(api('/api/v1/sites/site', tokens.access_token, 'org'), 'site');
+    expect(site.ok && site.value).toMatchObject({ personalUserId: 'person', orgId: 'org', siteId: 'site', permission: 'write', mobileApp: true, keyPrefix: tokens.device!.id });
+    expect(site.ok && site.value.credentialExpiresAtMs).toBeGreaterThan(Date.now());
+    expect((await requireApiKey(api('/api/v1/sites/site/pages', tokens.access_token, 'org', 'POST'), 'site')).ok).toBe(true);
+    // An editor does not administer the Organization, as in the portal.
+    const admin = await requireAnyApiKey(api('/api/v1/organization/members', tokens.access_token, 'org'));
+    expect(admin.ok).toBe(false);
+    if (!admin.ok) expect(admin.response.status).toBe(403);
+    // A Site of an Organization the person does not belong to stays out of reach.
+    await getStore().setDoc(paths.org('other'), { name: 'Other', roles_enforced: true });
+    await getStore().setDoc(paths.site('other', 'theirs'), { name: 'Theirs' });
+    const foreign = await requireApiKey(api('/api/v1/sites/theirs', tokens.access_token, 'other'), 'theirs');
+    expect(foreign.ok).toBe(false);
+    // Chat routes take a personal caller.
+    expect((await apiCaller(api('/api/v1/sites/site/chat/conversations', tokens.access_token, 'org'), 'site')).ok).toBe(true);
+    // The media content route of an unpublished Site authenticates the bearer token (it then asks storage).
+    const media = await mediaContent({ request: api('/api/sites/site/media/m1/content', tokens.access_token, 'org'), params: { siteId: 'site', mediaId: 'm1' }, cookies: {}, locals: {} } as never) as Response;
+    expect([401, 403]).not.toContain(media.status);
+    const anonymous = await mediaContent({ request: api('/api/sites/site/media/m1/content', 'trm1_nonsense', 'org'), params: { siteId: 'site', mediaId: 'm1' }, cookies: {}, locals: {} } as never) as Response;
+    expect(anonymous.status).toBe(401);
+  });
+
+  it('passes the CSRF check on the REST API only', () => {
+    const post = (path: string) => enforceCsrf({ request: new Request(`${origin}${path}`, { method: 'POST', headers: { authorization: 'Bearer trm1_abc' } }), url: new URL(`${origin}${path}`) });
+    expect(post('/api/v1/sites/site/pages')).toBeNull();
+    expect(post('/api/v1/organizations')).toBeNull();
+    expect(post('/api/orgs/create')?.status).toBe(403);
+    expect(post('/api/account/api-tokens')?.status).toBe(403);
+  });
+
+  it('is refused with the wrong audience, scope, kind or client', async () => {
+    const tokens = await signIn();
+    const key = verifyToken(tokens.access_token)!.apiKey;
+    expect(await reads(tokens.access_token)).toBe(true);
+    // The refresh token is no access token.
+    expect(await reads(tokens.refresh_token)).toBe(false);
+    for (const forged of [
+      issueToken({ apiKey: key, audience: `${origin}/api/mcp`, kind: 'access', clientId: MOBILE_CLIENT_ID, scope: 'mobile' }),
+      issueToken({ apiKey: key, audience, kind: 'access', clientId: MOBILE_CLIENT_ID }),
+      issueToken({ apiKey: key, audience, kind: 'access', clientId: signClientId(['https://client.test/callback']), scope: 'mobile' }),
+      issueToken({ apiKey: key, audience: 'https://other.test/api/v1', kind: 'access', clientId: MOBILE_CLIENT_ID, scope: 'mobile' }),
+    ]) expect(await reads(forged.token)).toBe(false);
+    // The device's own key is never accepted as an API key, on the REST API or the MCP endpoint.
+    expect(await reads(key)).toBe(false);
+    expect((await requireApiKey(api('/api/v1/sites/site', key, 'org'), 'site')).ok).toBe(false);
+    expect((await mcp(key)).status).toBe(401);
+  });
+
+  it('is not accepted by the MCP endpoint, and an MCP token is not accepted by the REST API', async () => {
+    const tokens = await signIn();
+    expect((await mcp(tokens.access_token)).status).toBe(401);
+    // Even re-addressed to the MCP audience, a device is no MCP connection.
+    const key = verifyToken(tokens.access_token)!.apiKey;
+    expect((await mcp(issueToken({ apiKey: key, audience: `${origin}/api/mcp`, kind: 'access', clientId: MOBILE_CLIENT_ID }).token)).status).toBe(401);
+    const { token: connection } = await createPersonalConnection('person', 'MCP: client');
+    const mcpToken = issueToken({ apiKey: connection, audience: `${origin}/api/mcp`, kind: 'access', clientId: 'client' });
+    expect((await mcp(mcpToken.token)).status).not.toBe(401);
+    expect(await reads(mcpToken.token)).toBe(false);
+    expect((await requireApiKey(api('/api/v1/sites/site', mcpToken.token, 'org'), 'site')).ok).toBe(false);
+    // An MCP connection's key inside a token shaped like the app's is still no device.
+    expect(await reads(issueToken({ apiKey: connection, audience, kind: 'access', clientId: MOBILE_CLIENT_ID, scope: 'mobile' }).token)).toBe(false);
+  });
+
+  it('stops at once when the device is revoked in the portal', async () => {
+    const tokens = await signIn();
+    expect(await reads(tokens.access_token)).toBe(true);
+    const response = await revokeInPortal({ request: form('/api/account/ai-connections', { connection_id: tokens.device!.id, from: 'account' }, { Origin: origin }), cookies: {} } as never) as Response;
+    expect(response.headers.get('location')).toBe('/app/settings/account?device_signed_out=1');
+    expect(await reads(tokens.access_token)).toBe(false);
+    expect((await refresh(tokens.refresh_token)).status).toBe(400);
+    expect(await listMobileDevices('person')).toEqual([]);
+  });
+
+  it('stops for a disabled account, an unconfirmed address and after a password change', async () => {
+    const tokens = await signIn();
+    const user = 'auth_user/person';
+    vi.stubEnv('AUTH_SECRET', 'test-auth-secret-0123456789abcdef-0123456789');
+    await getStore().setDoc(user, { email: 'person@example.test', emailVerified: true });
+    expect(await reads(tokens.access_token)).toBe(true);
+    await getStore().setDoc(user, { email: 'person@example.test', emailVerified: true, disabled: true });
+    expect(await reads(tokens.access_token)).toBe(false);
+    expect((await refresh(tokens.refresh_token)).status).toBe(400);
+    await getStore().setDoc(user, { email: 'person@example.test', emailVerified: false });
+    expect(await reads(tokens.access_token)).toBe(false);
+    await getStore().setDoc(user, { email: 'person@example.test', emailVerified: true, credentialsValidAfter: new Date(Date.now() + 1000).toISOString() });
+    expect(await reads(tokens.access_token)).toBe(false);
+    await getStore().deleteDoc(user);
+    expect(await reads(tokens.access_token)).toBe(false);
+  });
+
+  it('expires after an hour and is renewed with the refresh token', async () => {
+    const tokens = await signIn();
+    vi.useFakeTimers({ now: Date.now() + 61 * 60_000, toFake: ['Date'] });
+    expect(await reads(tokens.access_token)).toBe(false);
+    const renewed = await refresh(tokens.refresh_token);
+    expect(renewed.status).toBe(200);
+    const next = await renewed.json() as Tokens;
+    expect(next.scope).toBe('mobile');
+    expect(await reads(next.access_token)).toBe(true);
+    // A refresh token works years later: the device stays signed in until it is revoked.
+    vi.setSystemTime(Date.now() + 3 * 365 * 86_400_000);
+    expect((await refresh(next.refresh_token)).status).toBe(200);
+  });
+
+  it('leaves read-only and limited personal tokens as they were', async () => {
+    const limited = await createPersonalConnection('person', 'Script', 'api_token', { read_only: true, allowed_org_ids: ['org'] });
+    const read = await requireApiKey(api('/api/v1/sites/site', limited.token, 'org'), 'site');
+    expect(read.ok && read.value).toMatchObject({ permission: 'read' });
+    expect(read.ok && read.value.mobileApp).toBeUndefined();
+    const write = await requireApiKey(api('/api/v1/sites/site/pages', limited.token, 'org', 'POST'), 'site');
+    expect(write.ok).toBe(false);
+    const elsewhere = await requireAnyApiKey(api('/api/v1/access', limited.token, 'other'));
+    expect(!elsewhere.ok && elsewhere.response.status).toBe(403);
+  });
+});
+
+describe('refresh tokens', () => {
+  it('rotate, and a reused one signs the device out', async () => {
+    const tokens = await signIn();
+    const first = await refresh(tokens.refresh_token);
+    expect(first.status).toBe(200);
+    const rotated = await first.json() as Tokens;
+    expect(rotated.refresh_token).not.toBe(tokens.refresh_token);
+    // The token just rotated is accepted again for a minute and names the same successor.
+    const retried = await refresh(tokens.refresh_token);
+    expect(retried.status).toBe(200);
+    expect(verifyToken((await retried.json() as Tokens).refresh_token)!.jti).toBe(verifyToken(rotated.refresh_token)!.jti);
+    vi.useFakeTimers({ now: Date.now() + 2 * 60_000, toFake: ['Date'] });
+    const replayed = await refresh(tokens.refresh_token);
+    expect(replayed.status).toBe(400);
+    expect((await replayed.json()).error).toBe('invalid_grant');
+    expect(await reads(rotated.access_token)).toBe(false);
+    expect((await refresh(rotated.refresh_token)).status).toBe(400);
+    expect(await listMobileDevices('person')).toEqual([]);
+  });
+
+  it('are bound to the app’s client and never cross to MCP', async () => {
+    const tokens = await signIn();
+    const other = signClientId(['https://client.test/callback']);
+    expect((await refresh(tokens.refresh_token, other)).status).toBe(400);
+    expect((await refresh(tokens.access_token)).status).toBe(400);
+    // An MCP refresh token is not renewed as the app, and a device's key is not renewed as MCP.
+    const { token: connection } = await createPersonalConnection('person', 'MCP: client');
+    const mcpRefresh = issueToken({ apiKey: connection, audience: `${origin}/api/mcp`, kind: 'refresh', clientId: other });
+    expect((await refresh(mcpRefresh.token)).status).toBe(400);
+    expect((await refresh(mcpRefresh.token, other)).status).toBe(200);
+    const key = verifyToken(tokens.refresh_token)!.apiKey;
+    expect((await refresh(issueToken({ apiKey: key, audience: `${origin}/api/mcp`, kind: 'refresh', clientId: other }).token, other)).status).toBe(400);
+    // None of the refused attempts signed the device out.
+    expect(await reads(tokens.access_token)).toBe(true);
+  });
+});
+
+describe('devices', () => {
+  it('replaces the earlier sign-in from the same device', async () => {
+    const first = await signIn();
+    const second = await signIn({ device_name: 'Work phone' });
+    expect(await reads(first.access_token)).toBe(false);
+    expect((await refresh(first.refresh_token)).status).toBe(400);
+    expect(await reads(second.access_token)).toBe(true);
+    expect((await listMobileDevices('person')).map(device => device.name)).toEqual(['Work phone']);
+  });
+
+  it('keeps another person’s device with the same id', async () => {
+    const mine = await signIn();
+    session.value = { userId: 'colleague', email: 'colleague@example.test', orgId: 'org', authSource: 'account', signedInAtMs: Date.now() };
+    const theirs = await signIn();
+    expect(await reads(mine.access_token)).toBe(true);
+    expect(await reads(theirs.access_token)).toBe(true);
+    expect(deviceHash('person', DEVICE)).not.toBe(deviceHash('colleague', DEVICE));
+    expect(await listMobileDevices('person')).toHaveLength(1);
+    expect(await listMobileDevices('colleague')).toHaveLength(1);
+    // Neither can revoke the other's device in the portal.
+    expect(await revokePersonalConnection('person', theirs.device!.id)).toBe(false);
+    expect(await reads(theirs.access_token)).toBe(true);
+  });
+
+  it('are not blocked by API tokens, and beyond the limit the one used longest ago is signed out', async () => {
+    for (let index = 0; index < 20; index++) await createPersonalConnection('person', `Token ${index}`, 'api_token');
+    const oldest = await signIn({ device_id: 'device-number-000000' });
+    await getStore().updateDoc(`personal_connections/person/connections/${oldest.device!.id}`, { last_used_at: '2020-01-01T00:00:00.000Z' });
+    for (let index = 1; index < MAX_ACTIVE_DEVICES; index++) {
+      const key = await import('../../lib/api-keys').then(keys => keys.createMobileDevice('person', { hash: deviceHash('person', `device-number-${String(index).padStart(6, '0')}`), name: `Device ${index}` }, 600_000));
+      await import('../../lib/api-keys').then(keys => keys.activateMobileDevice('person', key.prefix, MAX_ACTIVE_DEVICES));
+    }
+    expect(await listMobileDevices('person')).toHaveLength(MAX_ACTIVE_DEVICES);
+    expect(await reads(oldest.access_token)).toBe(true);
+    const newest = await signIn({ device_id: 'device-number-999999' });
+    expect(await listMobileDevices('person')).toHaveLength(MAX_ACTIVE_DEVICES);
+    expect(await reads(oldest.access_token)).toBe(false);
+    expect(await reads(newest.access_token)).toBe(true);
+    expect((await listPersonalConnections('person')).filter(entry => entry.kind === 'api_token' && !entry.revoked_at)).toHaveLength(20);
+  });
+
+  it('records the identity provider’s session of the approving browser', async () => {
+    session.sid = 'provider-session-1';
+    const tokens = await signIn();
+    expect((await listMobileDevices('person'))[0]).toMatchObject({ id: tokens.device!.id, oidc_sid: 'provider-session-1' });
+  });
+
+  it('accepts a plain one-line name only', () => {
+    expect(deviceName('  Pascal’s   iPhone ')).toBe('Pascal’s iPhone');
+    expect(deviceName('a\u0000b')).toBeNull();
+    expect(deviceName('<img>')).toBeNull();
+    expect(deviceName(7)).toBeNull();
+  });
+});
+
+describe('sign-out in the app', () => {
+  it('revokes that device only, with either token', async () => {
+    const phone = await signIn();
+    const tablet = await signIn({ device_id: 'tablet-0123456789abcdef', device_name: 'Tablet' });
+    const { token: connection } = await createPersonalConnection('person', 'MCP: client');
+    const response = await revoke(phone.refresh_token);
+    expect(response.status).toBe(200);
+    expect(await reads(phone.access_token)).toBe(false);
+    expect((await refresh(phone.refresh_token)).status).toBe(400);
+    expect(await reads(tablet.access_token)).toBe(true);
+    expect(await verifyApiToken(connection)).not.toBeNull();
+    expect((await revoke(tablet.access_token)).status).toBe(200);
+    expect(await reads(tablet.access_token)).toBe(false);
+    expect(await listMobileDevices('person')).toEqual([]);
+  });
+
+  it('answers 200 for a token it does not know, and does nothing for another client', async () => {
+    const tokens = await signIn();
+    expect((await revoke('trm1_nonsense')).status).toBe(200);
+    expect((await revoke(tokens.refresh_token, signClientId(['https://client.test/callback']))).status).toBe(200);
+    expect(await reads(tokens.access_token)).toBe(true);
+    expect((await revokeRoute({ request: form('/api/mcp/oauth/revoke', { token: tokens.refresh_token }) } as never) as Response).status).toBe(400);
+    expect(await reads(tokens.access_token)).toBe(true);
+  });
+
+  it('ends an MCP connection for the client it was issued to', async () => {
+    const client = signClientId(['https://client.test/callback']);
+    const { token: connection } = await createPersonalConnection('person', 'MCP: client');
+    const mcpRefresh = issueToken({ apiKey: connection, audience: `${origin}/api/mcp`, kind: 'refresh', clientId: client });
+    expect((await revoke(mcpRefresh.token)).status).toBe(200);
+    expect(await verifyApiToken(connection)).not.toBeNull();
+    expect((await revoke(mcpRefresh.token, client)).status).toBe(200);
+    expect(await verifyApiToken(connection)).toBeNull();
+  });
+});
+
+describe('discovery in GET /api/version', () => {
+  const read = async () => (await (await version({ request: new Request(`${origin}/api/version`) } as never) as Response).json()).mobile_app;
+
+  it('names the client, the addresses and the device parameters, and nothing secret', async () => {
+    const body = await read();
+    expect(body).toEqual({
+      client_id: 'typeroll-mobile', redirect_uri: 'typerollmobile://oauth', scope: 'mobile', resource: audience,
+      authorization_endpoint: `${origin}/api/mcp/oauth/authorize`, token_endpoint: `${origin}/api/mcp/oauth/token`, revocation_endpoint: `${origin}/api/mcp/oauth/revoke`,
+      code_challenge_method: 'S256', device_id_parameter: 'device_id', device_name_parameter: 'device_name', device_platform_parameter: 'device_platform',
+      device_platforms: ['ios', 'android'], account_deletion_url: `${origin}/account/delete`,
+    });
+    expect(JSON.stringify(body)).not.toContain('synthetic-mobile-app-signing-key');
+  });
+
+  it('is null without a signing key', async () => {
+    vi.stubEnv('MCP_OAUTH_SIGNING_KEY', '');
+    expect(await read()).toBeNull();
+  });
+
+  it('names the provider’s account deletion page only when one is configured', () => {
+    const ask = new Request(`${origin}/api/version`);
+    const env = { MCP_OAUTH_SIGNING_KEY: 'x'.repeat(32), PORTAL_PUBLIC_URL: origin };
+    expect(mobileAppDiscovery(ask, 'provider_only', env)).not.toHaveProperty('account_deletion_url');
+    expect(mobileAppDiscovery(ask, 'provider_only', { ...env, OIDC_SIGNIN_ACCOUNT_DELETION_URL: 'https://id.example.test/account/delete' })).toMatchObject({ account_deletion_url: 'https://id.example.test/account/delete' });
+    expect(mobileAppDiscovery(ask, 'provider_only', { ...env, OIDC_SIGNIN_ACCOUNT_DELETION_URL: 'http://id.example.test/delete' })).not.toHaveProperty('account_deletion_url');
+    expect(mobileAppDiscovery(ask, 'provider_only', { ...env, OIDC_SIGNIN_ACCOUNT_DELETION_URL: 'javascript:alert(1)' })).not.toHaveProperty('account_deletion_url');
+    expect(mobileAppDiscovery(ask, 'unavailable', env)).toBeNull();
+  });
+});
+
+describe('an event stream opened with an access token', () => {
+  const stream = () => new Response(new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new TextEncoder().encode('event: change\ndata: {}\n\n')); } }),
+    { headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } });
+
+  it('ends when the token does', async () => {
+    const response = endStreamAt(stream(), Date.now() + 40);
+    expect(response.headers.get('content-type')).toContain('text/event-stream');
+    const reader = response.body!.getReader();
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain('event: change');
+    const started = Date.now();
+    expect((await reader.read()).done).toBe(true);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it('is left alone for a credential without an expiry, and ends with its source', async () => {
+    const untouched = stream();
+    expect(endStreamAt(untouched, undefined)).toBe(untouched);
+    const finite = endStreamAt(new Response('event: change\ndata: {}\n\n'), Date.now() + 60_000);
+    expect(await finite.text()).toContain('event: change');
+  });
+});

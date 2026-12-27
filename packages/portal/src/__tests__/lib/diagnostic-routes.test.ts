@@ -12,7 +12,7 @@ describe('public diagnostic routes', () => {
   });
 
   it('exposes the public release contract without secrets', async () => {
-    const response = await version({} as never);
+    const response = await version({ request: new Request('https://portal.test/api/version') } as never);
     const body = await response.json();
 
     expect(response.status).toBe(200);
@@ -31,11 +31,11 @@ describe('public diagnostic routes', () => {
     const previous = process.env.SITE_TRANSFER_HOOK_SIGNING_KEY;
     try {
       process.env.SITE_TRANSFER_HOOK_SIGNING_KEY = JSON.stringify({ kty: 'OKP', crv: 'Ed25519', d, x, kid: 'k1' });
-      const body = await (await version({} as never)).json();
+      const body = await (await version({ request: new Request('https://portal.test/api/version') } as never)).json();
       expect(body.site_transfer_hook_signing_key).toEqual({ kty: 'OKP', crv: 'Ed25519', x, kid: 'k1' });
       expect(JSON.stringify(body)).not.toContain(d);
       process.env.SITE_TRANSFER_HOOK_SIGNING_KEY = '{"kty":"OKP"}';
-      expect((await (await version({} as never)).json()).site_transfer_hook_signing_key).toBe('invalid');
+      expect((await (await version({ request: new Request('https://portal.test/api/version') } as never)).json()).site_transfer_hook_signing_key).toBe('invalid');
     } finally {
       if (previous === undefined) delete process.env.SITE_TRANSFER_HOOK_SIGNING_KEY;
       else process.env.SITE_TRANSFER_HOOK_SIGNING_KEY = previous;

@@ -27,6 +27,7 @@ import { getStore } from './datastore';
 import { json, resolveRequestedVersion, siteOwnerConflictBody, unknownVersionResponse, type SiteOwnerConflict } from './access';
 import { apiKeyCreatedOutsideOwner, recordKeyUse, verifyApiToken, type VerifiedKey } from './api-keys';
 import { CHAT_TURN_PREFIX, verifyChatTurnToken } from './chat/turn-token';
+import { verifyMobileAccessToken } from './mobile-app';
 import { accountAllowsDelegatedAccess } from './identity/account-standing';
 import { rateLimit } from './rate-limit';
 import { recordAudit, previewBody, shouldAudit } from './api-audit';
@@ -104,6 +105,14 @@ export interface ApiContext {
   organizationAdmin?: boolean;
   /** Root routes: a read-only personal token. Site routes fold it into `permission`. */
   tokenReadOnly?: boolean;
+  /**
+   * The caller is a device signed in with the Typeroll app (lib/mobile-app.ts):
+   * the person's own access, as in the portal. `keyPrefix` names the device's
+   * connection. Account routes (lib/mobile-account.ts) admit only such a caller.
+   */
+  mobileApp?: boolean;
+  /** When the presented access token ends (ms epoch); set for a device of the Typeroll app. */
+  credentialExpiresAtMs?: number;
   /**
    * Root routes, organization and site keys: the site capabilities recorded
    * on the key at creation. Site routes carry them as `grantedCapabilities`;
@@ -185,6 +194,26 @@ function getBearer(request: Request): string | null {
   const h = request.headers.get('authorization') ?? '';
   if (!h.toLowerCase().startsWith('bearer ')) return null;
   return h.slice(7).trim() || null;
+}
+
+type VerifiedBearer = VerifiedKey & { tokenExpiresAtMs?: number };
+
+/**
+ * The credential behind a bearer token of the REST API: an API key or
+ * personal token, or an access token of the Typeroll app (`trm1_`, audience
+ * and scope `mobile`, lib/mobile-app.ts). No other `trm1_` token is one: an
+ * MCP or build-agent token has another audience. A device's own key is
+ * accepted only inside the app's token, never presented as is.
+ */
+async function verifyBearer(token: string, request: Request): Promise<VerifiedBearer | null> {
+  if (token.startsWith('trm1_')) return verifyMobileAccessToken(token, request);
+  const verified = await verifyApiToken(token);
+  return verified?.mobileApp ? null : verified;
+}
+
+/** The fields a device of the Typeroll app adds to the request's context. */
+function mobileContext(verified: VerifiedBearer): Pick<ApiContext, 'mobileApp' | 'credentialExpiresAtMs'> {
+  return verified.mobileApp ? { mobileApp: true, ...(verified.tokenExpiresAtMs ? { credentialExpiresAtMs: verified.tokenExpiresAtMs } : {}) } : {};
 }
 
 /**
@@ -500,7 +529,7 @@ async function resolveAnyApiKey(request: Request): Promise<GuardResult<ApiContex
   if (token.startsWith('tri_')) {
     return { ok: false, response: json({ error: 'Extension credentials require a site-bound API route' }, 403) };
   }
-  const verified = await verifyApiToken(token);
+  const verified = await verifyBearer(token, request);
   if (!verified) {
     return { ok: false, response: json({ error: 'Invalid or revoked token' }, 401) };
   }
@@ -533,6 +562,7 @@ async function resolveAnyApiKey(request: Request): Promise<GuardResult<ApiContex
       keyPrefix: verified.prefix, permission: discovery || accessRead ? 'read' : organizationAdmin || leaving ? 'admin' : isWrite ? 'write' : 'read', request, path: pathname,
       ...(discovery ? {} : { organizationAdmin }),
       ...(verified.readOnly ? { tokenReadOnly: true } : {}),
+      ...mobileContext(verified),
     } };
   }
   // Checked against the token's own organization here: with no site in the
@@ -734,7 +764,7 @@ async function resolveApiKey(
   // person's, on the one site their conversation belongs to.
   const verified = token.startsWith(CHAT_TURN_PREFIX)
     ? await chatTurnKey(token, urlSiteId, declaredOrg)
-    : await verifyApiToken(token);
+    : await verifyBearer(token, request);
   if (!verified) {
     return { ok: false, response: json({ error: 'Invalid or revoked token' }, 401) };
   }
@@ -896,6 +926,7 @@ async function resolveApiKey(
         grantedCapabilities: grantedCapabilities.filter(capability => !verified.readOnly || capability === 'forms'),
       } : {}),
       ...(contentTypes ? { contentTypes } : {}),
+      ...mobileContext(verified),
       request,
       path: new URL(request.url).pathname,
     },

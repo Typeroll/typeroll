@@ -158,7 +158,7 @@ describe('confirmation mail and test sessions', () => {
 });
 
 describe('/api/version', () => {
-  const signIn = async () => ((await (await version({} as never)).json()) as { sign_in: unknown }).sign_in;
+  const signIn = async () => ((await (await version({ request: new Request('https://portal.test/api/version') } as never)).json()) as { sign_in: unknown }).sign_in;
 
   it('names the sign-in flow for test harnesses', async () => {
     signInEnv('standard');

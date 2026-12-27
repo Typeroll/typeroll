@@ -10,7 +10,8 @@ import { personalOrganizations } from '../../../lib/personal-site-access';
 const session = await getSession(Astro.cookies);
 if (!session) return Astro.redirect('/login');
 Astro.response.headers.set('Cache-Control', 'no-store');
-const connections = await listPersonalConnections(session.userId);
+// Devices of the Typeroll app are listed with the person's sign-ins, in Account.
+const connections = (await listPersonalConnections(session.userId)).filter(connection => connection.kind !== 'mobile_app');
 const date = (value: string) => new Date(value).toLocaleDateString('en-GB');
 const describe = (connection: (typeof connections)[number]) => [
   connection.kind === 'api_token' ? 'API token' : 'AI connection',

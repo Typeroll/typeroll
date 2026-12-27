@@ -3,6 +3,7 @@ import MarketingLayout from '../../layouts/MarketingLayout.astro';
 import { getSession } from '../../lib/auth';
 import { listOrganizations } from '../../lib/organization-session';
 import { consentError, requestedScope } from '../../lib/mcp-consent';
+import { DEVICE_ID_PARAM, DEVICE_NAME_PARAM, DEVICE_PLATFORM_PARAM, MOBILE_CLIENT_NAME, deviceName } from '../../lib/mobile-app';
 import { needsPassword } from '../../lib/password-confirmation';
 import { PASSWORD_INCORRECT } from '../../lib/recent-sign-in';
 import { buildAgentTargets } from '../../lib/builds/agents';
@@ -16,15 +17,18 @@ const error = consentError(params, Astro.request);
 const session = error ? null : await getSession(Astro.cookies);
 const continuation = Astro.url.pathname + Astro.url.search;
 if (!error && !session) return Astro.redirect(`/login?next=${encodeURIComponent(continuation)}`);
+// The Typeroll app (lib/mobile-app.ts) signs in a person with or without an Organization.
+const mobileApp = !error && requestedScope(params) === 'mobile';
 // A person without an organization connects as a site member of their invited sites.
 const invitedSites = session ? await listSiteMemberships(session.userId) : [];
-if (!error && session && !session.orgId && invitedSites.length === 0) return Astro.redirect(`/onboarding?next=${encodeURIComponent(continuation)}`);
+if (!error && !mobileApp && session && !session.orgId && invitedSites.length === 0) return Astro.redirect(`/onboarding?next=${encodeURIComponent(continuation)}`);
 // An older sign-in confirms the password with the approval.
 const askPassword = !error && !!session && await needsPassword(session);
 const passwordIncorrect = params.get('confirm') === PASSWORD_INCORRECT;
 const organizations = session ? await listOrganizations(session) : [];
 const callback = error ? '' : new URL(params.get('redirect_uri')!);
-const oauthFields = [...params.entries()].filter(([name]) => ['client_id', 'redirect_uri', 'code_challenge', 'code_challenge_method', 'state', 'resource', 'scope'].includes(name));
+const oauthFields = [...params.entries()].filter(([name]) => ['client_id', 'redirect_uri', 'code_challenge', 'code_challenge_method', 'state', 'resource', 'scope',
+  ...(mobileApp ? [DEVICE_ID_PARAM, DEVICE_NAME_PARAM, DEVICE_PLATFORM_PARAM] : [])].includes(name));
 const buildAgent = !error && requestedScope(params) === 'build_agent';
 // Organizations where this person is an owner or admin, and Sites they administer.
 const targets = buildAgent && session ? await buildAgentTargets(session.userId, organizations) : [];
@@ -34,12 +38,34 @@ const targetValues = targets.flatMap(org => [...(org.organization ? [`org:${org.
 const chosen = params.get('build_agent_target');
 const selectedTarget = chosen ? (targetValues.includes(chosen) ? chosen : '') : targetValues[0] ?? '';
 ---
-<MarketingLayout title={buildAgent ? 'Approve a build agent — Typeroll' : 'Connect your AI tool — Typeroll'}>
+<MarketingLayout title={mobileApp ? 'Sign in to the Typeroll app — Typeroll' : buildAgent ? 'Approve a build agent — Typeroll' : 'Connect your AI tool — Typeroll'}>
   <section class="container--narrow" style="padding: 3rem 1.25rem;">
     <div class="card stack">
       {error ? <>
-        <h1>{requestedScope(params) === 'build_agent' ? 'Approve a build agent' : 'Connect your AI tool'}</h1>
+        <h1>{params.get('scope') === 'mobile' ? 'Sign in to the Typeroll app' : requestedScope(params) === 'build_agent' ? 'Approve a build agent' : 'Connect your AI tool'}</h1>
         <p role="alert">{error}</p>
+      </> : mobileApp ? <>
+        <h1>Sign in to the {MOBILE_CLIENT_NAME}?</h1>
+        <p><strong style="overflow-wrap: anywhere;">{deviceName(params.get(DEVICE_NAME_PARAM))}</strong> · {session?.displayName ? `${session.displayName} (${session.email})` : session?.email}</p>
+        <form method="POST" action="/api/mcp/oauth/complete" class="stack">
+          {oauthFields.map(([name, value]) => <input type="hidden" name={name} value={value} />)}
+          {askPassword && <>
+            {passwordIncorrect && <p role="alert" style="color: var(--color-danger)">That password is not correct.</p>}
+            <div class="field">
+              <label for="consent-password">Confirm your password</label>
+              <input id="consent-password" type="password" name="password" autocomplete="current-password" maxlength="128" required />
+            </div>
+          </>}
+          <p class="muted text-sm">The app can do what you can do in Typeroll. Sign this device out in the app, or in Account → AI connections.</p>
+          <div style="display:flex; gap:0.75rem; flex-wrap:wrap;">
+            <button type="submit" class="btn" name="decision" value="allow">Sign in</button>
+            <button type="submit" class="btn btn--ghost" name="decision" value="deny" formnovalidate>Cancel</button>
+          </div>
+        </form>
+        <form method="POST" action="/api/auth/logout">
+          <input type="hidden" name="next" value={continuation} />
+          <button type="submit" class="btn btn--ghost">Use another account</button>
+        </form>
       </> : buildAgent ? <>
         <h1>Build on a computer of yours?</h1>
         <p>The <strong>Typeroll Build Agent</strong> app asks to build, on the computer it runs on, publications for an Organization, or for one of its Sites.</p>

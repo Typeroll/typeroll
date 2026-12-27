@@ -62,7 +62,7 @@ beforeEach(async () => {
 
 describe('build_agent OAuth scope', () => {
   it('is advertised and accepted only with a loopback callback', async () => {
-    expect((await (await metadata({ request: new Request(`${origin}/.well-known/oauth-authorization-server`) } as never) as Response).json()).scopes_supported).toEqual(['mcp', 'build_agent']);
+    expect((await (await metadata({ request: new Request(`${origin}/.well-known/oauth-authorization-server`) } as never) as Response).json()).scopes_supported).toEqual(['mcp', 'build_agent', 'mobile']);
     const ask = (redirect: string, extra: Record<string, string> = {}) => authorize({ url: new URL(`${origin}/api/mcp/oauth/authorize?${new URLSearchParams({ response_type: 'code',
       client_id: signClientId([redirect]), redirect_uri: redirect, code_challenge: challenge, code_challenge_method: 'S256', scope: 'build_agent', ...extra })}`),
       request: new Request(`${origin}/api/mcp/oauth/authorize`) } as never) as Promise<Response>;

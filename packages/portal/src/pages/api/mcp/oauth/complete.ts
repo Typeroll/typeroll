@@ -1,7 +1,7 @@
 import type { APIRoute } from 'astro';
-import { getSession } from '../../../../lib/auth';
-import { createPersonalConnection, revokePersonalConnection } from '../../../../lib/api-keys';
-import { issueAuthorizationCode } from '../../../../lib/mcp-tokens';
+import { getSession, currentProviderSessionId } from '../../../../lib/auth';
+import { createPersonalConnection, createMobileDevice, revokePersonalConnection } from '../../../../lib/api-keys';
+import { issueAuthorizationCode, AUTHORIZATION_CODE_TTL_MS } from '../../../../lib/mcp-tokens';
 import { consentError, consentAudience, requestedScope } from '../../../../lib/mcp-consent';
 import { requireAuthOrigin, limitAuthRequest, readAuthBody } from '../../../../lib/auth-request';
 import { listOrganizations } from '../../../../lib/organization-session';
@@ -9,6 +9,8 @@ import { mayCreatePersonalConnection } from '../../../../lib/personal-site-acces
 import { confirmPassword } from '../../../../lib/password-confirmation';
 import { asksForPassword } from '../../../../lib/recent-sign-in';
 import { mayApproveBuildAgent } from '../../../../lib/builds/agents';
+import { DEVICE_ID_PARAM, DEVICE_NAME_PARAM, DEVICE_PLATFORM_PARAM, MOBILE_CLIENT_ID, deviceHash, requestedDevice } from '../../../../lib/mobile-app';
+import { fallBack } from '../../../../lib/runtime/error-log';
 
 export const prerender = false;
 const SEGMENT = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/;
@@ -33,7 +35,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   try { form = new URLSearchParams(await readAuthBody(request)); } catch { return new Response('Invalid consent form.', { status: 400 }); }
   if (!['allow', 'deny'].includes(String(form.get('decision')))) return new Response('Choose Allow access or Cancel.', { status: 400 });
   const params = new URLSearchParams();
-  for (const key of ['client_id', 'redirect_uri', 'code_challenge', 'code_challenge_method', 'state', 'resource', 'scope']) {
+  for (const key of ['client_id', 'redirect_uri', 'code_challenge', 'code_challenge_method', 'state', 'resource', 'scope', DEVICE_ID_PARAM, DEVICE_NAME_PARAM, DEVICE_PLATFORM_PARAM]) {
     const value = form.get(key);
     if (typeof value === 'string' && value) params.set(key, value);
   }
@@ -57,6 +59,23 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   }
   if (form.get('decision') === 'deny') {
     redirect.searchParams.set('error', 'access_denied');
+  } else if (scope === 'mobile') {
+    // The Typeroll app signs the person in on one device. The device has
+    // exactly the person's own access, also when that is no Organization or
+    // Site yet: the app creates an Organization and accepts invitations.
+    const device = requestedDevice(params);
+    if (typeof device === 'string') return new Response(device, { status: 400 });
+    // The identity provider's session of this browser, so its sign-out there ends the device too.
+    const oidcSid = await currentProviderSessionId(cookies).catch(fallBack('mcp-oauth/complete/currentProviderSessionId', null));
+    const created = await createMobileDevice(session.userId, { hash: deviceHash(session.userId, device.id), name: device.name, platform: device.platform, oidcSid }, AUTHORIZATION_CODE_TTL_MS);
+    try {
+      const { token } = await issueAuthorizationCode({ apiKey: created.token, audience: consentAudience(params, request),
+        pkce: params.get('code_challenge')!, redirectUri: params.get('redirect_uri')!, clientId: MOBILE_CLIENT_ID, scope: 'mobile' });
+      redirect.searchParams.set('code', token);
+    } catch (error) {
+      await revokePersonalConnection(session.userId, created.prefix);
+      throw error;
+    }
   } else if (scope === 'build_agent') {
     // A build agent is approved for one Organization, or one of its Sites, by
     // someone who administers it. Its grant is limited to that Organization,

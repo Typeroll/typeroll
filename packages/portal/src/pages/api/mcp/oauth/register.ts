@@ -9,12 +9,14 @@ import { authClientAddress, limitAuthRequest, readAuthBody } from '../../../../l
 // lib/mcp-tokens.signClientId for the format.
 
 import { validRedirectUri } from '../../../../lib/mcp-consent';
+import { MOBILE_CLIENT_ID, usesMobileScheme } from '../../../../lib/mobile-app';
 import type { APIRoute } from 'astro';
 import { signClientId } from '../../../../lib/mcp-tokens';
 
 export const prerender = false;
 
 interface RegisterRequest {
+  client_id?: unknown;
   redirect_uris?: string[];
   client_name?: string;
   token_endpoint_auth_method?: string;
@@ -36,6 +38,13 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
 
   if (body?.token_endpoint_auth_method && body.token_endpoint_auth_method !== 'none') {
     return json({ error: 'invalid_client_metadata', error_description: 'Only public clients using PKCE and token_endpoint_auth_method none are supported.' }, 400);
+  }
+  // The Typeroll app is a built-in client: neither its id nor its callback scheme can be registered.
+  if (body?.client_id === MOBILE_CLIENT_ID) {
+    return json({ error: 'invalid_client_metadata', error_description: 'This client id is reserved.' }, 400);
+  }
+  if (Array.isArray(body?.redirect_uris) && body.redirect_uris.some(uri => typeof uri === 'string' && usesMobileScheme(uri))) {
+    return json({ error: 'invalid_redirect_uri', error_description: 'This callback scheme is reserved for the Typeroll app.' }, 400);
   }
   const redirectUris = Array.isArray(body?.redirect_uris)
     ? body.redirect_uris.filter((u): u is string => typeof u === 'string')

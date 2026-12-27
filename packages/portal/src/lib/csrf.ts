@@ -148,6 +148,10 @@ export function enforceCsrf(args: { request: Request; url: URL }): Response | nu
   // token the portal issues to itself, never a cookie. Only the site API accepts it.
   if (url.pathname.startsWith('/api/v1/sites/') && /^Bearer typeroll_chat_\S+$/i.test(auth)) return null;
 
+  // The Typeroll app's access token (lib/mobile-app.ts): a bearer credential the REST API
+  // verifies itself, never a cookie. requireApiKey refuses it without falling back to a session.
+  if (url.pathname.startsWith('/api/v1/') && /^Bearer trm1_\S+$/i.test(auth)) return null;
+
   // Installation credentials are explicit server-to-server authorization.
   // Limit the exemption to bearer-only routes; never let a token-shaped header
   // exempt a cookie-authenticated portal route. requireApiKey rejects invalid

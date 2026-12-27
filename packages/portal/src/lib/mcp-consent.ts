@@ -1,4 +1,5 @@
 import { parseClientId, type OAuthScope } from './mcp-tokens';
+import { MOBILE_CLIENT_ID, mobileAudience, mobileConsentError, usesMobileScheme } from './mobile-app';
 
 function publicBase(request: Request): string {
   return (process.env.PORTAL_PUBLIC_URL || new URL(request.url).origin).replace(/\/+$/, '');
@@ -13,21 +14,34 @@ export function publicBuildAgentUrl(request: Request): string {
   return `${publicBase(request)}/api/build-agents`;
 }
 
-/** The requested scope; absent means `mcp`. Null for anything else, including several scopes. */
+/** Whether the request names the Typeroll app, the one built-in client (lib/mobile-app.ts). */
+export function isMobileClient(params: URLSearchParams): boolean {
+  return params.get('client_id') === MOBILE_CLIENT_ID;
+}
+
+/**
+ * The requested scope; absent means `mcp`. Null for anything else, including
+ * several scopes. `mobile` belongs to the Typeroll app alone: that client gets
+ * no other scope, and no other client gets it.
+ */
 export function requestedScope(params: URLSearchParams): OAuthScope | null {
+  if (isMobileClient(params)) return params.get('scope') === 'mobile' ? 'mobile' : null;
   const scope = params.get('scope') || 'mcp';
   return scope === 'mcp' || scope === 'build_agent' ? scope : null;
 }
 
 /** The token audience for a consent request's scope. */
 export function consentAudience(params: URLSearchParams, request: Request): string {
-  return requestedScope(params) === 'build_agent' ? publicBuildAgentUrl(request) : publicMcpUrl(request);
+  const scope = requestedScope(params);
+  return scope === 'mobile' ? mobileAudience(request) : scope === 'build_agent' ? publicBuildAgentUrl(request) : publicMcpUrl(request);
 }
 
 export function validRedirectUri(value: string): boolean {
   try {
     const uri = new URL(value);
     if (uri.username || uri.password || uri.hash) return false;
+    // Reserved for the Typeroll app, which is not a registered client.
+    if (usesMobileScheme(uri.protocol)) return false;
     if (uri.protocol === 'https:') return true;
     if (uri.protocol === 'http:') return ['localhost', '127.0.0.1', '[::1]'].includes(uri.hostname);
     // Native applications must use a reverse-domain private scheme.
@@ -48,6 +62,8 @@ export function loopbackRedirectUri(value: string): boolean {
 }
 
 export function consentError(params: URLSearchParams, request: Request): string | null {
+  // The Typeroll app is checked by its own exact rules and never as a registered client.
+  if (isMobileClient(params)) return mobileConsentError(params, request);
   const client = parseClientId(params.get('client_id') || '');
   const redirect = params.get('redirect_uri') || '';
   const scope = requestedScope(params);

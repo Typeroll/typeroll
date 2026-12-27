@@ -69,6 +69,11 @@ export interface ApiKeyLookupEntry {
   /** Personal API tokens: optional end of validity (ISO time). */
   expires_at?: string;
   /**
+   * A device signed in with the Typeroll app (lib/mobile-app.ts). Its key is
+   * accepted only inside the app's own access tokens, never presented as is.
+   */
+  mobile_app?: boolean;
+  /**
    * Organization and site keys created while an external access provider decides access: the site
    * capabilities (publish, dns, forms) the key holds, which are those its creator held then. Unset: the
    * key's permission decides them (lib/site-authority.ts), as for every key created before.
@@ -307,6 +312,8 @@ export interface VerifiedKey {
   /** Limits a personal API token chose when it was created. */
   allowedOrgIds?: string[];
   readOnly?: boolean;
+  /** A device signed in with the Typeroll app (ApiKeyLookupEntry.mobile_app). */
+  mobileApp?: boolean;
   /** Organization and site keys: the site capabilities recorded at creation (ApiKeyLookupEntry.capabilities). */
   capabilities?: SiteCapability[];
 }
@@ -347,7 +354,8 @@ export async function verifyApiToken(token: string): Promise<VerifiedKey | null>
     void recordPersonalUse(lookup.personal_user_id, parsed.prefix);
     return { orgId: '', siteId: null, prefix: parsed.prefix, personalUserId: lookup.personal_user_id,
       ...(Array.isArray(lookup.allowed_org_ids) ? { allowedOrgIds: lookup.allowed_org_ids } : {}),
-      ...(lookup.read_only ? { readOnly: true } : {}) };
+      ...(lookup.read_only ? { readOnly: true } : {}),
+      ...(lookup.mobile_app ? { mobileApp: true } : {}) };
   }
   if (lookup.oauth_user_id) {
     const member = await organizationMembership(lookup.oauth_user_id, lookup.org_id);
@@ -505,8 +513,100 @@ async function recordPersonalUse(userId: string, prefix: string): Promise<void> 
   try { await getStore().updateDoc(`${personalConnectionsPath(userId)}/${prefix}`, { last_used_at: new Date(now).toISOString() }); } catch (error) { logSkipped('api-keys/recordPersonalUse/updateDoc', error); /* telemetry only */ }
 }
 
-export async function listPersonalConnections(userId: string) {
-  return getStore().listDocs<{ name: string; created_at: string; revoked_at?: string; kind?: 'api_token'; last_used_at?: string } & PersonalTokenLimits>(personalConnectionsPath(userId));
+/** A stored personal connection: an AI connection (no `kind`), an API token or a device of the Typeroll app. */
+export type PersonalConnection = {
+  id: string; name: string; created_at: string; revoked_at?: string; kind?: 'api_token' | 'mobile_app'; last_used_at?: string;
+} & PersonalTokenLimits & Partial<MobileDeviceRecord>;
+
+export async function listPersonalConnections(userId: string): Promise<PersonalConnection[]> {
+  return getStore().listDocs<Omit<PersonalConnection, 'id'>>(personalConnectionsPath(userId));
+}
+
+// ─── Devices of the Typeroll app (lib/mobile-app.ts) ─────────────────────
+
+/** What a device's connection records besides its name. */
+export interface MobileDeviceRecord {
+  /** deviceHash() of the id the app sent; never the id itself. */
+  device_hash: string;
+  platform?: 'ios' | 'android';
+  /**
+   * Set from the approval until the app exchanges its code. A pending device
+   * is not listed; one whose code expired unused is revoked at the person's
+   * next sign-in on a device.
+   */
+  pending_until?: string;
+  /** The identity provider's session the approving browser was signed in with, for its back-channel logout. */
+  oidc_sid?: string;
+}
+
+/**
+ * The connection of a device being signed in, created when the person
+ * approves. It has no limits: the app has exactly the person's own access.
+ */
+export async function createMobileDevice(userId: string, device: { hash: string; name: string; platform?: 'ios' | 'android' | null; oidcSid?: string | null }, pendingMs: number): Promise<NewKey> {
+  const key = generateNewKey();
+  const now = Date.now();
+  const createdAt = new Date(now).toISOString();
+  const store = getStore();
+  // Approvals that were never completed leave nothing behind.
+  for (const stale of await listPersonalConnections(userId)) {
+    if (stale.kind === 'mobile_app' && !stale.revoked_at && stale.pending_until && Date.parse(stale.pending_until) <= now) await revokePersonalConnection(userId, stale.id);
+  }
+  await store.createDocIfMissing(`personal_connections/${encodeURIComponent(userId)}`, { schema_version: 1 });
+  await store.setDoc(`${personalConnectionsPath(userId)}/${key.prefix}`, {
+    name: device.name.slice(0, 80), created_at: createdAt, kind: 'mobile_app', device_hash: device.hash,
+    ...(device.platform ? { platform: device.platform } : {}),
+    ...(device.oidcSid ? { oidc_sid: device.oidcSid } : {}),
+    pending_until: new Date(now + pendingMs).toISOString(),
+  });
+  await store.setDoc(paths.apiKeyLookupEntry(key.prefix), {
+    org_id: '', site_id: null, personal_user_id: userId, mobile_app: true,
+    key_hash: hashSecret(parseKey(key.token)!.secret), oauth_created_at: createdAt,
+  });
+  return key;
+}
+
+const deviceLastSeen = (device: PersonalConnection) => device.last_used_at || device.created_at || '';
+
+/** The person's signed-in devices, most recently used first. */
+export async function listMobileDevices(userId: string): Promise<PersonalConnection[]> {
+  return (await listPersonalConnections(userId))
+    .filter(entry => entry.kind === 'mobile_app' && !entry.revoked_at && !entry.pending_until)
+    .sort((a, b) => deviceLastSeen(b).localeCompare(deviceLastSeen(a)));
+}
+
+/**
+ * The app exchanged its code: the device is signed in. Its earlier sign-in
+ * from the same device ends, and beyond `limit` devices the ones used longest
+ * ago are signed out. Returns the device, or null when it is not a pending
+ * device of this person.
+ */
+export async function activateMobileDevice(userId: string, prefix: string, limit: number): Promise<PersonalConnection | null> {
+  const store = getStore();
+  const path = `${personalConnectionsPath(userId)}/${prefix}`;
+  const device = await store.getDoc<Omit<PersonalConnection, 'id'>>(path);
+  if (!device || device.kind !== 'mobile_app' || device.revoked_at || !device.device_hash) return null;
+  const { pending_until: _pending, ...active } = device;
+  void _pending;
+  await store.setDoc(path, { ...active, last_used_at: new Date().toISOString() });
+  const others = (await listMobileDevices(userId)).filter(entry => entry.id !== prefix);
+  const replaced = others.filter(entry => entry.device_hash === device.device_hash);
+  // Most recently used first: what is beyond the limit is at the end.
+  const kept = others.filter(entry => entry.device_hash !== device.device_hash);
+  for (const entry of [...replaced, ...kept.slice(Math.max(0, limit - 1))]) await revokePersonalConnection(userId, entry.id);
+  return { ...active, id: prefix };
+}
+
+/**
+ * Sign the person's devices out: all of them, or with `oidcSid` those whose
+ * sign-in was approved in that session of the identity provider. Returns how
+ * many ended. Approvals not completed yet end too.
+ */
+export async function revokeMobileDevices(userId: string, only?: { oidcSid: string }): Promise<number> {
+  const devices = (await listPersonalConnections(userId))
+    .filter(entry => entry.kind === 'mobile_app' && !entry.revoked_at && (!only || entry.oidc_sid === only.oidcSid));
+  for (const device of devices) await revokePersonalConnection(userId, device.id);
+  return devices.length;
 }
 
 export async function revokePersonalConnection(userId: string, prefix: string): Promise<boolean> {

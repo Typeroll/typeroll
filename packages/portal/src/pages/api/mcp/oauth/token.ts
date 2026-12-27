@@ -13,9 +13,14 @@ import { authClientAddress, limitAuthRequest, readAuthBody } from '../../../../l
 //     the same successor (lib/mcp-tokens.ts).
 //
 // Every token is bound to the registered client_id.
+//
+// The Typeroll app (lib/mobile-app.ts) uses the same two grants with its own
+// client id, scope and audience: its tokens are accepted by the REST API and
+// never by the MCP endpoint, and an MCP token is never refreshed into one.
 
 import type { APIRoute } from 'astro';
-import { verifyApiToken, revokeVerifiedConnection } from '../../../../lib/api-keys';
+import { verifyApiToken, revokeVerifiedConnection, activateMobileDevice } from '../../../../lib/api-keys';
+import { MAX_ACTIVE_DEVICES, MOBILE_CLIENT_ID, MOBILE_SCOPE, mobileAudience } from '../../../../lib/mobile-app';
 import { issueToken, verifyToken, exchangeAuthorizationGrant, newTokenId, startRefreshChain, advanceRefreshChain } from '../../../../lib/mcp-tokens';
 import { publicBuildAgentUrl } from '../../../../lib/mcp-consent';
 
@@ -32,6 +37,16 @@ function err(code: string, description: string, status = 400): Response {
     status,
     headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
   });
+}
+
+const MOBILE_SIGNED_OUT = 'This device is signed out, or its account no longer has access. Sign in again in the Typeroll app.';
+
+/** An access token and the next refresh token of a device; `device` names it after the first exchange. */
+function mobileTokens(apiKey: string, audience: string, refreshJti: string, device?: { id: string; name: string }): Response {
+  const access = issueToken({ apiKey, audience, kind: 'access', clientId: MOBILE_CLIENT_ID, scope: MOBILE_SCOPE });
+  const refresh = issueToken({ apiKey, audience, kind: 'refresh', clientId: MOBILE_CLIENT_ID, scope: MOBILE_SCOPE, jti: refreshJti });
+  return new Response(JSON.stringify({ token_type: 'Bearer', access_token: access.token, expires_in: access.expiresIn, refresh_token: refresh.token, scope: MOBILE_SCOPE,
+    ...(device ? { device } : {}) }), { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 }
 
 export const POST: APIRoute = async ({ request, clientAddress }) => {
@@ -62,7 +77,10 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
   const audience = publicMcpUrl(request);
   // A build-agent grant has its own audience; refresh tokens exist only for MCP.
   const agentAudience = publicBuildAgentUrl(request);
-  if (body.resource && body.resource !== audience && !(grant === 'authorization_code' && body.resource === agentAudience)) return err('invalid_target', 'Resource does not match this MCP server');
+  // The Typeroll app's tokens are for the REST API.
+  const appAudience = mobileAudience(request);
+  const mobileClient = body.client_id === MOBILE_CLIENT_ID;
+  if (body.resource && body.resource !== (mobileClient ? appAudience : audience) && !(grant === 'authorization_code' && !mobileClient && body.resource === agentAudience)) return err('invalid_target', 'Resource does not match this server');
 
   if (grant === 'authorization_code') {
     const code = body.code;
@@ -72,9 +90,23 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
     if (!code || !codeVerifier || !redirectUri || !clientId) {
       return err('invalid_request', 'code, code_verifier, redirect_uri, client_id required');
     }
-    const exchanged = await exchangeAuthorizationGrant({ code, audiences: [audience, agentAudience], resource: body.resource || undefined, codeVerifier, redirectUri, clientId });
+    const exchanged = await exchangeAuthorizationGrant({ code, audiences: mobileClient ? [appAudience] : [audience, agentAudience], resource: body.resource || undefined, codeVerifier, redirectUri, clientId });
     if (!exchanged) return err('invalid_grant', 'Code is invalid, expired, already used, or does not match the request');
     const apiKey = exchanged.apiKey;
+    // The app's client gets the app's scope and nothing else gets it.
+    if (mobileClient !== (exchanged.scope === MOBILE_SCOPE)) return err('invalid_grant', 'Code is invalid, expired, already used, or does not match the request');
+    if (exchanged.scope === MOBILE_SCOPE) {
+      const live = await verifyApiToken(apiKey);
+      // The approval made a device of this person; the exchange signs it in and ends its earlier sign-in.
+      const device = live?.personalUserId && live.mobileApp ? await activateMobileDevice(live.personalUserId, live.prefix, MAX_ACTIVE_DEVICES) : null;
+      if (!live || !device) {
+        if (live) await revokeVerifiedConnection(live);
+        return err('invalid_grant', MOBILE_SIGNED_OUT);
+      }
+      const jti = newTokenId();
+      await startRefreshChain(live.prefix, clientId, jti);
+      return mobileTokens(apiKey, appAudience, jti, { id: live.prefix, name: device.name });
+    }
     if (exchanged.scope === 'build_agent') {
       // One short access token, accepted only by POST /api/build-agents to register the agent.
       const live = await verifyApiToken(apiKey);
@@ -110,12 +142,26 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
   if (grant === 'refresh_token') {
     const refreshToken = body.refresh_token;
     if (!refreshToken) return err('invalid_request', 'refresh_token required');
+    if (mobileClient) {
+      const verified = verifyToken(refreshToken, appAudience);
+      if (!verified || verified.kind !== 'refresh' || verified.scope !== MOBILE_SCOPE || verified.clientId !== MOBILE_CLIENT_ID) return err('invalid_grant', MOBILE_SIGNED_OUT);
+      const live = await verifyApiToken(verified.apiKey);
+      if (!live?.personalUserId || !live.mobileApp) return err('invalid_grant', MOBILE_SIGNED_OUT);
+      const successor = await advanceRefreshChain(verified, live.prefix, newTokenId());
+      if (!successor) {
+        await revokeVerifiedConnection(live);
+        return err('invalid_grant', 'This refresh token was used twice, so Typeroll signed this device out to protect it. Sign in again in the Typeroll app.');
+      }
+      return mobileTokens(verified.apiKey, appAudience, successor);
+    }
     const verified = verifyToken(refreshToken, audience);
     if (!verified || verified.kind !== 'refresh' || (verified.scope ?? 'mcp') !== 'mcp') {
       return err('invalid_grant', 'This Typeroll connection has expired or its refresh token is invalid. Reconnect Typeroll in your assistant’s connector settings.');
     }
     if (body.client_id !== verified.clientId) return err('invalid_grant', 'Client does not match this connection');
     const live = await verifyApiToken(verified.apiKey);
+    // A device of the Typeroll app is refreshed only as the app's client, above.
+    if (live?.mobileApp) return err('invalid_grant', 'This Typeroll connection has expired or its refresh token is invalid. Reconnect Typeroll in your assistant’s connector settings.');
     if (!live) {
       return err('invalid_grant', 'This Typeroll connection was revoked, or its account no longer has access. Reconnect Typeroll in your assistant’s connector settings.');
     }
