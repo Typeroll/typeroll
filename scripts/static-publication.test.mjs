@@ -259,7 +259,7 @@ const FULL_SETTINGS = {
   }, twitter_handle: '@site',
   default_seo_suffix: ' | Site', default_meta_description: 'Description', image_sizes_default: '100vw', default_og_image: '/og.png',
   organization: { name: 'Org', logo: '/org.png', same_as: ['https://example.invalid/org'] },
-  robots_txt: 'User-agent: *', ai_crawler_policy: 'no_training', header_behavior: 'reveal_on_scroll_up', date_format: 'long', time_zone: 'Europe/Oslo', motion: 'reduced', footer_spacing: { mobile: 'lg', desktop: 64 }, footer_min_spacing: { mobile: 24, laptop: 48 }, content_widths: { narrow: 640, normal: 1120, wide: 1360 }, sitewide_noindex: true, sitewide_nofollow: true,
+  robots_txt: 'User-agent: *', ai_crawler_policy: 'no_training', header_behavior: 'reveal_on_scroll_up', stylesheet_delivery: 'inline', date_format: 'long', time_zone: 'Europe/Oslo', motion: 'reduced', footer_spacing: { mobile: 'lg', desktop: 64 }, footer_min_spacing: { mobile: 24, laptop: 48 }, content_widths: { narrow: 640, normal: 1120, wide: 1360 }, sitewide_noindex: true, sitewide_nofollow: true,
   external_routes: [{ path: '/app', owner: 'Separate deployment' }],
   seo_review: { forbidden_markers: ['TODO'], claims: [{ phrase: 'best', guidance: 'Check' }], notes: ['Note'] },
   language_sections: [{ language: 'en', home_path: '/en/', tagline: 'English', default_meta_description: 'In English',
@@ -350,7 +350,7 @@ test('generated projects contain real renderer source, no Firebase dependency an
   assert.ok(manifest.files['scripts/source/search-index.ts']);
   // Shared stylesheets (render version 37) are written by the frozen postprocess from frozen shared code.
   assert.ok(manifest.files['packages/shared/src/shared-stylesheets.ts']);
-  assert.match(await fs.readFile(path.join(destination, 'scripts/postprocess.ts'), 'utf8'), /await writeSharedStylesheets\(dist, publication\.settings\.render_version\)/);
+  assert.match(await fs.readFile(path.join(destination, 'scripts/postprocess.ts'), 'utf8'), /await writeSharedStylesheets\(dist, publication\.settings\.render_version, publication\.settings\.stylesheet_delivery\)/);
   assert.ok(manifest.files['publication.json']);
   assert.equal(sealed.files, Object.keys(manifest.files).length);
   await assert.rejects(createStaticPublicationProject(projectStaticPublication(input(), identity), destination), { code: 'EEXIST' });
@@ -923,6 +923,31 @@ test('render version 37 publishes shared platform CSS as content-hashed styleshe
   const small = await fs.readFile(path.join(minified.destination, 'dist', sheets(fast)[0].href.slice(1)), 'utf8');
   assert.ok(small.startsWith('@layer typeroll.') && small.indexOf('@layer typeroll.base') < small.indexOf('@layer typeroll.tokens'));
   assert.equal(JSON.parse(await fs.readFile(path.join(minified.destination, '.publication-work/seo-report.json'), 'utf8')).passed, true);
+
+  // stylesheet_delivery "inline": the same CSS, minified, stays in each page at the same position; no file is written or linked.
+  const inlineSite = site(40); inlineSite.settings.stylesheet_delivery = 'inline';
+  assert.equal(inlineSite.settings.stylesheet_delivery, 'inline', 'the setting travels with the frozen publication');
+  const inlined = await publicationBuildHarness(inlineSite); t.after(inlined.cleanup);
+  await inlined.run(true);
+  for (const name of ['index.html', 'about/index.html']) {
+    const page = await fs.readFile(path.join(inlined.destination, 'dist', name), 'utf8');
+    assert.deepEqual(sheets(page), []);
+    assert.ok(!page.includes('data-tr-shared-css') && !/<link rel="stylesheet" href="\/_astro\//.test(page), name);
+    const head = page.slice(0, page.indexOf('</head>'));
+    assert.ok(head.includes(`<style>${small}</style>`), 'the platform CSS is in the page exactly as its file had it');
+  }
+  const inlineHome = await fs.readFile(path.join(inlined.destination, 'dist/index.html'), 'utf8');
+  // Same order as the links: platform, blocks, the block's own CSS, then the site's styles.
+  const order = [];
+  for (const sheet of sheets(fast)) {
+    const css = await fs.readFile(path.join(minified.destination, 'dist', sheet.href.slice(1)), 'utf8');
+    assert.ok(inlineHome.includes(`<style>${css}</style>`), `${sheet.name} is inline`);
+    order.push(inlineHome.indexOf(`<style>${css}</style>`));
+  }
+  assert.deepEqual([...order].sort((a, b) => a - b), order);
+  assert.match(inlineHome, /<\/style><style>\/\* instance own \*\/\n\[data-block-id="own"\] \{ color: rebeccapurple; \}<\/style>/);
+  assert.ok(!(await fs.readdir(path.join(inlined.destination, 'dist/_astro')).catch(() => [])).some(file => file.startsWith('typeroll-')), 'no shared stylesheet file');
+  assert.equal(JSON.parse(await fs.readFile(path.join(inlined.destination, '.publication-work/seo-report.json'), 'utf8')).passed, true);
 
   // Render version 36 is unchanged: platform CSS inline, no shared files.
   const older = await publicationBuildHarness(site(36)); t.after(older.cleanup);

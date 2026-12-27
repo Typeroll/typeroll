@@ -18,6 +18,11 @@
  *
  * From render version 40 the files are minified. They stay shared files, so a
  * visitor who reads several pages downloads them once.
+ *
+ * A site whose visitors mostly read one page can set `stylesheet_delivery` to
+ * `inline`: the same postprocess then leaves the CSS in the page, as a plain
+ * `<style>` at the same position, and writes no files. The page needs no
+ * stylesheet request before it is drawn; every page carries the CSS again.
  */
 import { MINIFIED_STYLESHEETS_RENDER_VERSION, resolveRenderVersion, SHARED_STYLESHEETS_RENDER_VERSION } from './render-version.js';
 
@@ -34,6 +39,17 @@ export const SHARED_STYLESHEET_PATH = /^\/_astro\/typeroll-[a-z][a-z0-9-]{0,31}\
 /** Whether pages of this render version link their shared platform CSS instead of inlining it. */
 export function usesSharedStylesheets(renderVersion: number | undefined): boolean {
   return resolveRenderVersion(renderVersion) >= SHARED_STYLESHEETS_RENDER_VERSION;
+}
+
+/** Values for `SiteSettings.stylesheet_delivery`. `files` is the default and is stored as an absent value. */
+export const STYLESHEET_DELIVERIES = ['files', 'inline'] as const;
+export type StylesheetDelivery = (typeof STYLESHEET_DELIVERIES)[number];
+export function isStylesheetDelivery(value: unknown): value is StylesheetDelivery {
+  return typeof value === 'string' && (STYLESHEET_DELIVERIES as readonly string[]).includes(value);
+}
+/** Whether the publication keeps the shared CSS in each page instead of in files. Anything but `inline` is `files`. */
+export function inlinesSharedStylesheets(delivery: unknown): boolean {
+  return delivery === 'inline';
 }
 
 /** Whether the publication minifies the shared stylesheet files. */
@@ -76,13 +92,18 @@ export interface SharedStylesheet {
  * files it links (write each once per build). CSS that would read differently
  * from a file stays inline as a plain `<style>`; an empty one is dropped.
  * `sha256` returns the hex SHA-256 of the CSS as UTF-8; `minify` returns the CSS a file gets.
+ * With `inline` (the site's `stylesheet_delivery`), every marked element stays
+ * in the page as a plain `<style>` with the CSS a file would have had, and no
+ * file is returned.
  */
-export function extractSharedStylesheets(html: string, sha256: (css: string) => string, minify: (css: string) => string = css => css): { html: string; stylesheets: SharedStylesheet[] } {
+export function extractSharedStylesheets(html: string, sha256: (css: string) => string, minify: (css: string) => string = css => css, options: { inline?: boolean } = {}): { html: string; stylesheets: SharedStylesheet[] } {
   const stylesheets: SharedStylesheet[] = [];
   const output = html.replace(MARKED_STYLE, (_element, name: string, source: string) => {
     if (!source.trim()) return '';
     if (!isShareableCss(source)) return `<style>${source}</style>`;
     const css = minify(source);
+    // Minified CSS that could end the element early stays as the renderer wrote it.
+    if (options.inline) return `<style>${/<\/style/i.test(css) ? source : css}</style>`;
     const path = sharedStylesheetPath(name, sha256(css));
     if (!stylesheets.some(sheet => sheet.path === path)) stylesheets.push({ path, css });
     return `<link rel="stylesheet" href="${path}">`;

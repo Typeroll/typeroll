@@ -46,11 +46,11 @@ import { setSubmissionRetention, siteSubmissionRetentionDays, submissionRetentio
 import { normalizeStagingUrl, normalizeTwitterHandle, parseOrganizationInput } from '../../../../../lib/site-settings-fields';
 import { fontSettingsWarnings, listSiteFonts } from '../../../../../lib/fonts/font-library';
 import { handoverWriteErrors, normalizedHandover } from '../../../../../lib/site-handover-write';
-import { dateFormatError, siteTimeZone, timeZoneError, contentWidthsError, typographyError, designScalesError, responsiveBreakpointsError, seoReviewError, externalRoutesError, normalizeIframeAllowedHosts, renderVersionStatus, isRenderVersion, resolveRenderVersion, isFontSmoothing, FONT_SMOOTHING_VALUES, isHeadingWrap, HEADING_WRAP_VALUES, LATEST_RENDER_VERSION, paths, isOnColorValue, THEME_COLOR_KEYS, themeColorError, ownColorError, OWN_PALETTE_RENDER_VERSION, fontSizeBaseError, onColorContrasts, onColorWarnings, ON_COLOR_TOKENS, normalizeCookieConsentLabels, cookieConsentManageButtonError, cookieReopenLinkWarning, normalizeLanguageSections, isAiCrawlerPolicy, isHeaderBehavior, HEADER_BEHAVIORS, AI_CRAWLER_POLICIES, siteFontsErrors, TYPOGRAPHY_DEFAULTS, TOKEN_SCALES, type SiteSettings } from '@typeroll/shared';
+import { dateFormatError, siteTimeZone, timeZoneError, contentWidthsError, typographyError, designScalesError, responsiveBreakpointsError, seoReviewError, externalRoutesError, normalizeIframeAllowedHosts, renderVersionStatus, isRenderVersion, resolveRenderVersion, isFontSmoothing, FONT_SMOOTHING_VALUES, isHeadingWrap, HEADING_WRAP_VALUES, LATEST_RENDER_VERSION, paths, isOnColorValue, THEME_COLOR_KEYS, themeColorError, ownColorError, OWN_PALETTE_RENDER_VERSION, fontSizeBaseError, onColorContrasts, onColorWarnings, ON_COLOR_TOKENS, normalizeCookieConsentLabels, cookieConsentManageButtonError, cookieReopenLinkWarning, normalizeLanguageSections, isAiCrawlerPolicy, isHeaderBehavior, HEADER_BEHAVIORS, isStylesheetDelivery, STYLESHEET_DELIVERIES, AI_CRAWLER_POLICIES, siteFontsErrors, TYPOGRAPHY_DEFAULTS, TOKEN_SCALES, type SiteSettings } from '@typeroll/shared';
 
 const TOP_LEVEL = new Set([
   'typography', 'design_scales', 'agent_instructions', 'responsive_breakpoints', 'site_name', 'tagline', 'logo', 'favicon', 'apple_touch_icon', 'icon_192', 'trailing_slash', 'iframe_allowed_hosts', 'default_seo_suffix',
-  'default_meta_description', 'language', 'robots_txt', 'ai_crawler_policy', 'header_behavior', 'date_format', 'time_zone', 'content_widths', 'footer_spacing', 'footer_min_spacing', 'motion', 'image_sizes_default',
+  'default_meta_description', 'language', 'robots_txt', 'ai_crawler_policy', 'header_behavior', 'stylesheet_delivery', 'date_format', 'time_zone', 'content_widths', 'footer_spacing', 'footer_min_spacing', 'motion', 'image_sizes_default',
   'sitewide_noindex', 'sitewide_nofollow', 'seo_review', 'external_routes', 'render_version',
   // Whether Pages may add approved raw HTML blocks (core/html).
   'allow_html_block',
@@ -248,6 +248,9 @@ export const PATCH: APIRoute = async ({ request, params }) => {
   if (body.header_behavior !== undefined && body.header_behavior !== null && !isHeaderBehavior(body.header_behavior)) {
     return apiError(`header_behavior must be one of: ${HEADER_BEHAVIORS.join(', ')} (or null for the default, static)`, 400);
   }
+  if (body.stylesheet_delivery !== undefined && body.stylesheet_delivery !== null && !isStylesheetDelivery(body.stylesheet_delivery)) {
+    return apiError(`stylesheet_delivery must be one of: ${STYLESHEET_DELIVERIES.join(', ')} (or null for the default, files)`, 400);
+  }
   if (body.date_format !== undefined && body.date_format !== null) { const error = dateFormatError(body.date_format); if (error) return apiError(error, 400); }
   if (body.time_zone !== undefined && body.time_zone !== null) { const error = timeZoneError(body.time_zone); if (error) return apiError(error, 400); }
   if (body.motion !== undefined && body.motion !== null && body.motion !== 'full' && body.motion !== 'reduced') return apiError('motion must be "full" or "reduced"', 400);
@@ -373,7 +376,7 @@ export const PATCH: APIRoute = async ({ request, params }) => {
       // null clears an optional field; the store drops undefined values.
       // A site always has a time zone: null resets it to the usual one for its language.
       if (k === 'time_zone' && v === null) { update[k] = siteTimeZone({ language: body.language ?? existing.language }); continue; }
-      update[k] = v === null && (CLEARABLE_STRINGS as readonly string[]).concat('organization', 'language_sections', 'ai_crawler_policy', 'header_behavior', 'date_format', 'content_widths', 'footer_spacing', 'footer_min_spacing', 'motion').includes(k) || (k === 'motion' && v === 'full') ? undefined : v;
+      update[k] = v === null && (CLEARABLE_STRINGS as readonly string[]).concat('organization', 'language_sections', 'ai_crawler_policy', 'header_behavior', 'stylesheet_delivery', 'date_format', 'content_widths', 'footer_spacing', 'footer_min_spacing', 'motion').includes(k) || (k === 'motion' && v === 'full') || (k === 'stylesheet_delivery' && v === 'files') ? undefined : v;
     } else if (SITE_LEVEL.has(k)) {
       continue;
     } else {

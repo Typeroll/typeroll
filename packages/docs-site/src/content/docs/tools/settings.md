@@ -96,6 +96,7 @@ refused with 403. Over REST this is
 | `robots_txt`               | string   | Full content of robots.txt                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `ai_crawler_policy`        | string   | `allow_all` (default), `no_training` or `block_all`; see [AI crawlers](#ai-crawlers)                                                                                                                                                                                                                                                                                                                                                            |
 | `header_behavior`          | string   | `static` (default), `sticky` or `reveal_on_scroll_up`; see [Header while scrolling](#header-while-scrolling)                                                                                                                                                                                                                                                                                                                                    |
+| `stylesheet_delivery`      | string   | `files` (default) or `inline`; see [Stylesheets](#stylesheets)                                                                                                                                                                                                                                                                                                                                                                                  |
 | `date_format`              | string   | How page and card dates read, in the page language (render version 14): `medium` (default, "12 okt. 2026"), `long`, `numeric`, `iso` or a pattern of `YYYY`, `MMMM`, `MMM`, `MM`, `M`, `DD` and `D`. From render version 36 a Swedish post card without a `date_format` uses `long` ("3 april 2027")                                                                                                                                            |
 | `time_zone`                | string   | Where the business is (an IANA zone such as `Europe/Oslo`): decides which day and hour it is there, for "today", "open now" and dated snippets. Opening hours are shown exactly as typed. Always set: new sites get the usual zone for their language (Swedish Europe/Stockholm, Norwegian Europe/Oslo, Danish Europe/Copenhagen, Finnish Europe/Helsinki, British English Europe/London; otherwise Europe/Stockholm); `null` resets it to that |
 | `content_widths`           | object   | The shared `narrow`, `normal` and `wide` content widths in px (render version 14); defaults 672, 1040 and 1280                                                                                                                                                                                                                                                                                                                                  |
@@ -129,6 +130,25 @@ opens from the menu button at every width, not only below the menu's collapse
 width. Style the compact state in custom CSS or a Style, for example to hide a
 secondary link row: `header[data-header-compact] .my-header-links { display: none; }`.
 Visitors who prefer reduced motion get no slide animation.
+
+### Stylesheets
+
+`stylesheet_delivery` decides where a published page gets the CSS every page
+shares: the platform's styles, the block styles and the Site's styles
+(see [Shared stylesheets](../../guides/customer-publishing/#shared-stylesheets)).
+It needs admin permission, like the other **Advanced** settings.
+
+| Value             | Behaviour                                                                                                                                                                                   |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `files` (default) | Each page links three stylesheet files. A visitor downloads them once and every later page loads only its HTML.                                                                             |
+| `inline`          | The same CSS is in a `<style>` in each page. A first visit needs no stylesheet request before the page is drawn; every page is larger, and the CSS is downloaded again with each page read. |
+
+Choose `inline` for a Site where most visitors read one page, such as a landing
+page; keep `files` where visitors read several. The pages look the same either
+way and previews do not change. The setting applies from the next publication,
+on every organization build engine, and to Sites on render version 37 or later:
+before that the CSS is in each page already. `null` or `files` restores the
+default. Portal: **Settings → Advanced → Stylesheets**.
 
 ### AI crawlers
 

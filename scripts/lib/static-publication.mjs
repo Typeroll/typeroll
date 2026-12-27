@@ -365,6 +365,8 @@ export function projectStaticPublication(input, { siteUrl, coreCommit, published
   settings.fonts = { ...projectStrings(input.settings?.fonts, ['heading', 'body', 'mono', 'display', 'accent']), ...projectNumbers(input.settings?.fonts, ['size_base']) };
   // A rendered setting left out of this projection is stored, previewed and never published.
   if (['auto', 'antialiased'].includes(input.settings?.fonts?.smoothing)) settings.fonts.smoothing = input.settings.fonts.smoothing;
+  // Only the value the build acts on; "files" is the default and travels as an absent value.
+  if (input.settings?.stylesheet_delivery === 'inline') settings.stylesheet_delivery = 'inline';
   if (input.settings?.fonts?.delivery === 'google') settings.fonts.delivery = 'google';
   if (['balance', 'wrap'].includes(input.settings?.fonts?.heading_wrap)) settings.fonts.heading_wrap = input.settings.fonts.heading_wrap;
   if (input.settings?.fonts?.load != null) settings.fonts.load = projectFontLoad(input.settings.fonts.load);

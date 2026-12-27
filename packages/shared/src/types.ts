@@ -699,6 +699,13 @@ export interface SiteSettings {
   ai_crawler_policy?: 'allow_all' | 'no_training' | 'block_all';
   /** Site header while scrolling: static (default), sticky, or hidden on scroll down and shown compact on scroll up. */
   header_behavior?: 'static' | 'sticky' | 'reveal_on_scroll_up';
+  /**
+   * Where a published page gets the CSS every page shares (render version 37,
+   * shared-stylesheets.ts): `files` (default, absent) links cached stylesheet
+   * files; `inline` keeps the CSS in each page, so a first visit needs no
+   * stylesheet request. The look is the same.
+   */
+  stylesheet_delivery?: 'files' | 'inline';
   /** How page and card dates read (render version 14): medium (default), long, numeric, iso or a YYYY/MMM/D pattern. */
   date_format?: string;
   /** IANA time zone for opening hours and other time-of-day content, e.g. Europe/Stockholm (the default). */
