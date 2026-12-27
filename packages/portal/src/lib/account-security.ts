@@ -53,7 +53,7 @@ export async function accountSecurity(cookies: AstroCookies, session: Session): 
   return {
     password: accounts.some(account => account.providerId === 'credential'),
     providers: [...new Set(accounts.map(account => account.providerId).filter(id => id !== 'credential'))],
-    sessions: rows.map(row => ({ id: row.id, client: describeClient(row.userAgent), signed_in_at: iso(row.createdAt), last_active_at: iso(row.updatedAt), current: row.id === current }))
+    sessions: rows.map(row => sessionView(row, current ?? null))
       .sort((a, b) => Number(b.current) - Number(a.current) || b.last_active_at.localeCompare(a.last_active_at)),
   };
 }
@@ -69,6 +69,23 @@ export async function endAccountSessions(cookies: AstroCookies, session: Session
   return ending.length;
 }
 
+const sessionView = (row: Row, current: string | null): AccountSessionView => ({ id: row.id, client: describeClient(row.userAgent), signed_in_at: iso(row.createdAt), last_active_at: iso(row.updatedAt), current: row.id === current });
+
+/** The person's browser sessions, for a caller that is none of them (a device of the Typeroll app). */
+export async function listBrowserSessions(userId: string): Promise<AccountSessionView[]> {
+  return (await liveSessions(userId)).map(row => sessionView(row, null)).sort((a, b) => b.last_active_at.localeCompare(a.last_active_at));
+}
+
+/** End one browser session of the person by its id. False when they have no such session. */
+export async function endBrowserSession(userId: string, sessionId: string): Promise<boolean> {
+  const auth = getPortalAuth();
+  if (!auth) return false;
+  const row = (await liveSessions(userId)).find(candidate => candidate.id === sessionId);
+  if (!row) return false;
+  await (await auth.$context).internalAdapter.deleteSession(row.token);
+  return true;
+}
+
 /** Whether the person's name is theirs to change here (a provider's is changed at the provider). */
 export const nameManagedHere = (): boolean => signInMode().kind === 'standard';
 
@@ -79,7 +96,7 @@ export function displayName(value: unknown): string | null {
 }
 
 /** Change the person's name, also where organizations and sites show it. */
-export async function changeDisplayName(session: Session, name: string): Promise<void> {
+export async function changeDisplayName(session: Pick<Session, 'userId'>, name: string): Promise<void> {
   const auth = getPortalAuth();
   if (!auth) return;
   await (await auth.$context).internalAdapter.updateUser(session.userId, { name });

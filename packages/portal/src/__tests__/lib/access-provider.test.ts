@@ -339,6 +339,7 @@ describe('Core\'s own people management with a provider', () => {
       '/api/orgs/create', '/api/orgs/invite', '/api/orgs/acme/members', '/api/orgs/acme/site-members/x',
       '/api/site-invites/accept', '/api/sites/main-site/members', '/api/sites/main-site/shares/1',
       '/api/v1/organization/invites', '/api/v1/organization/members/u1', '/api/v1/sites/main-site/shares',
+      '/api/v1/account/organizations', '/api/v1/account/organization-invitations', '/api/v1/account/site-invitations',
     ]) {
       const response = await membershipManagedResponse(new URL(`https://portal.example.test${path}`));
       expect(response?.status, path).toBe(409);
@@ -348,7 +349,7 @@ describe('Core\'s own people management with a provider', () => {
       });
     }
     for (const path of [
-      '/api/sites/main-site/pages', '/api/v1/sites', '/app/settings', '/app/sites/main-site',
+      '/api/sites/main-site/pages', '/api/v1/sites', '/api/v1/account', '/api/v1/account/devices', '/api/v1/account/sessions/x', '/app/settings', '/app/sites/main-site',
       '/onboarding', '/join/organization', '/join/site', '/app/settings/members', '/app/settings/people', '/app/sites/main-site/settings/people',
     ]) {
       expect(await membershipManagedResponse(new URL(`https://portal.example.test${path}`)), path).toBeNull();

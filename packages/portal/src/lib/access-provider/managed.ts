@@ -22,6 +22,8 @@ const MEMBERSHIP_API_PATHS: RegExp[] = [
   /^\/api\/sites\/[^/]+\/(?:members|shares)(?:\/.*)?$/,
   /^\/api\/v1\/organization\/(?:invites|members|site-members)(?:\/.*)?$/,
   /^\/api\/v1\/sites\/[^/]+\/(?:members|shares)(?:\/.*)?$/,
+  // The Typeroll app's own routes for the same (lib/mobile-account.ts).
+  /^\/api\/v1\/account\/(?:organizations|organization-invitations|site-invitations)\/?$/,
 ];
 
 export const ACCESS_MANAGED_MESSAGE = 'Members, invitations and roles are managed outside Typeroll on this deployment.';
