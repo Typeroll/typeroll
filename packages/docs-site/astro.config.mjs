@@ -200,6 +200,7 @@ export default defineConfig({
             { label: 'Overview', slug: 'technical/overview' },
             { label: 'REST API reference', slug: 'technical/rest-api-reference' },
             { label: 'Assistant conversations API', slug: 'technical/assistant-conversations' },
+            { label: 'Typeroll app sign-in', slug: 'technical/app-sign-in' },
             { label: 'SEO & indexing', slug: 'technical/seo-and-indexing' },
           ],
         },

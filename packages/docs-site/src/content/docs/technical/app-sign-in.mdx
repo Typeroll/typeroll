@@ -1,0 +1,217 @@
+---
+title: Typeroll app sign-in
+description: How the official Typeroll mobile app signs a person in, uses the REST API with their own access, and is signed out, on Typeroll Cloud and on a self-hosted installation.
+---
+
+The official Typeroll app for iPhone and Android signs a person in with OAuth
+2.1 in the system browser and then calls the [REST API](../rest-api-reference/)
+as that person. The flow is built into Typeroll Core, so the app works against
+a self-hosted installation exactly as against Typeroll Cloud.
+
+Available from Core 0.3.179. Only the official app can use this flow: its
+client and callback are built in and cannot be registered by another client.
+
+## What the app may do
+
+A device signed in with the app has the access the person has in the portal:
+the same Organizations, Sites, roles and limits, read again on every request.
+It stays signed in until the person signs out in the app, signs the device out
+in the portal (**Account → Devices**), changes or resets their password, or
+loses their account. There is no expiry date.
+
+A device is not an API token and cannot become one: it cannot create API keys,
+personal tokens or AI connections, and its tokens are refused by the MCP
+server. Personal tokens, API keys and AI connections work as before.
+
+## Discovery
+
+`GET /api/version` answers what the app needs, without authentication, as
+`mobile_app` beside the release's own fields:
+
+```json
+{
+  "mobile_app": {
+    "client_id": "typeroll-mobile",
+    "redirect_uri": "typerollmobile://oauth",
+    "scope": "mobile",
+    "resource": "https://<portal host>/api/v1",
+    "authorization_endpoint": "https://<portal host>/api/mcp/oauth/authorize",
+    "token_endpoint": "https://<portal host>/api/mcp/oauth/token",
+    "revocation_endpoint": "https://<portal host>/api/mcp/oauth/revoke",
+    "code_challenge_method": "S256",
+    "device_id_parameter": "device_id",
+    "device_name_parameter": "device_name",
+    "device_platform_parameter": "device_platform",
+    "device_platforms": ["ios", "android"],
+    "account_deletion_url": "https://<portal host>/account/delete"
+  }
+}
+```
+
+`mobile_app` is `null` on an installation without `MCP_OAUTH_SIGNING_KEY` or
+without working sign-in: the app cannot sign in there. `account_deletion_url`
+is the page where the person deletes their account; it is absent when the
+installation has none (see [Deleting the account](#deleting-the-account)).
+`/.well-known/oauth-authorization-server` lists the same endpoints, with
+`mobile` in `scopes_supported` and the `revocation_endpoint`.
+
+## Sign in
+
+Open the authorization endpoint in the system browser (an
+`ASWebAuthenticationSession` or a Custom Tab, never an embedded web view):
+
+| Parameter               | Value                                                                  |
+| ----------------------- | ---------------------------------------------------------------------- |
+| `response_type`         | `code`                                                                 |
+| `client_id`             | `typeroll-mobile`                                                      |
+| `redirect_uri`          | `typerollmobile://oauth`, exactly                                      |
+| `scope`                 | `mobile`                                                               |
+| `code_challenge`        | the S256 PKCE challenge (43 characters)                                |
+| `code_challenge_method` | `S256`                                                                 |
+| `state`                 | the app's own value, at most 2048 characters                           |
+| `device_id`             | 16 to 128 letters, digits, `-` or `_`, generated once per installation |
+| `device_name`           | the device's name, at most 64 characters of plain text                 |
+| `device_platform`       | optional: `ios` or `android`                                           |
+| `resource`              | optional: the `resource` from discovery                                |
+
+A request with anything else answers 400 and never redirects. The person signs
+in, or creates an account, on Typeroll's own sign-in page (on Typeroll Cloud,
+at the identity provider) and sees **Sign in to the Typeroll app?** with the
+device's name. **Allow** returns to
+`typerollmobile://oauth?code=…&state=…`; **Cancel** returns
+`error=access_denied`. A person whose sign-in is more than ten minutes old
+confirms their password first. A person without any Organization can sign in
+too.
+
+Exchange the code within ten minutes at the token endpoint
+(`application/x-www-form-urlencoded` or JSON):
+
+```http
+POST /api/mcp/oauth/token
+
+grant_type=authorization_code&code=…&code_verifier=…
+&redirect_uri=typerollmobile://oauth&client_id=typeroll-mobile
+```
+
+```json
+{
+  "token_type": "Bearer",
+  "access_token": "trm1_…",
+  "expires_in": 3600,
+  "refresh_token": "trm1_…",
+  "scope": "mobile",
+  "device": { "id": "…", "name": "Anna's iPhone" }
+}
+```
+
+A code works once, only with its verifier, callback and client. The device is
+signed in when the code is exchanged, not before. Signing in again with the
+same `device_id` replaces that device's earlier sign-in; the id is kept only as
+a hash bound to the person, so the same id under another account is another
+device. A person has at most 20 devices: one more signs out the device that
+was used longest ago.
+
+## Tokens
+
+- The **access token** lasts one hour. Send it as
+  `Authorization: Bearer trm1_…` to `/api/v1`, with the
+  `Typeroll-Organization` header where a route needs an Organization. It is
+  accepted wherever a personal token is, with the person's own access, and
+  checked against the device and the account on every request. Keep both
+  tokens in the Keychain or Keystore.
+- The **refresh token** does not expire. Each one works once:
+
+  ```http
+  POST /api/mcp/oauth/token
+
+  grant_type=refresh_token&refresh_token=…&client_id=typeroll-mobile
+  ```
+
+  The answer has a new access token and a new refresh token; store both before
+  using them. A client that lost the answer may send the refresh token it just
+  used again within 60 seconds and gets the same successor. Used again later,
+  it is treated as stolen: the device is signed out.
+
+- An event stream (`…/chat/conversations/{id}/events`) opened with an access
+  token is closed by the server when that token expires. Reconnect with a
+  fresh token; the conversation's snapshot has everything that was missed.
+
+Refusals follow OAuth: `400` with `{ "error", "error_description" }`.
+`invalid_grant` means the code or refresh token cannot be used (wrong
+verifier, used before, the device was signed out, the password changed, the
+account lost access): sign in again. `invalid_target` means `resource` names
+another server, `invalid_request` a missing field, `unsupported_grant_type`
+another grant, and `429` too many requests. On `/api/v1`, `401` with
+`Invalid or revoked token` means the same as `invalid_grant` once a refresh
+has failed.
+
+## Sign out
+
+```http
+POST /api/mcp/oauth/revoke
+
+token=<refresh or access token>&client_id=typeroll-mobile
+```
+
+The device is signed out: its access and refresh tokens stop at once. The
+answer is 200 also for a token that was already invalid
+([RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)); 400 only when `token` or
+`client_id` is missing. An AI client can revoke its own connection at the same
+address.
+
+A device is also signed out when the person selects **Sign out** beside it in
+the portal, changes or resets their password, has their account disabled or
+deleted, or, with an OpenID Connect provider that sends back-channel logout,
+signs out there ([self-hosting](../../guides/self-hosting/#openid-connect-sign-in-optional)).
+
+## The person's own account
+
+These routes accept only a device of the app. An API key, a personal token or
+an AI connection gets `403` `app_device_required`.
+
+| Action                            | Route                                                         |
+| --------------------------------- | ------------------------------------------------------------- |
+| Read the signed-in person         | `GET /api/v1/account`                                         |
+| Change their name                 | `PATCH /api/v1/account` `{ "name" }`                          |
+| List their devices                | `GET /api/v1/account/devices`                                 |
+| Sign out a device                 | `DELETE /api/v1/account/devices/{id}`                         |
+| List their browser sessions       | `GET /api/v1/account/sessions`                                |
+| End a browser session             | `DELETE /api/v1/account/sessions/{id}`                        |
+| Create an Organization            | `POST /api/v1/account/organizations` `{ "name" }`             |
+| Accept an Organization invitation | `POST /api/v1/account/organization-invitations` `{ "token" }` |
+| Accept a Site invitation          | `POST /api/v1/account/site-invitations` `{ "token" }`         |
+
+`GET /api/v1/account` answers
+`{ "account": { "id", "email", "name", "name_editable", "can_create_organization", "can_accept_invitations", "account_deletion_url"? }, "device_id" }`.
+A device is `{ id, name, platform, signed_in_at, last_used_at, current }`; a
+session is `{ id, client, signed_in_at, last_active_at }`. No route answers a
+token. `token` for an invitation is the token or the whole invitation link.
+`POST …/organizations` answers `201` with `{ "organization": { "id", "name" } }`
+and takes an `Idempotency-Key` header, so a retry creates no second
+Organization.
+
+The rules are the portal's. Where the name belongs to an identity provider,
+`PATCH` answers `409` `name_managed_externally`. On an installation by
+invitation, creating an Organization answers `403`
+`organization_creation_by_invitation`. Where an
+[external access provider](../../guides/self-hosting/#external-access-provider)
+decides who belongs to an Organization, as on Typeroll Cloud, the three last
+routes answer `409` `access_managed_externally` with a `manage_url` to open in
+the browser.
+
+## Deleting the account
+
+An account is never deleted through the API. The app opens
+`account_deletion_url` in the browser:
+
+- With Typeroll's own sign-in it is `/account/delete` in the portal. The
+  signed-in person types their email address, confirms their password when
+  their sign-in is more than ten minutes old, and the account is deleted: every
+  session, device, personal token and AI connection ends, their memberships
+  are removed, and the account with its logins is erased. What they made stays
+  with the Organization. The only owner of an Organization is refused until
+  another member is an owner.
+- With provider-only sign-in the account belongs to the identity provider.
+  Set `OIDC_SIGNIN_ACCOUNT_DELETION_URL` (HTTPS) to the provider's page; it is
+  answered as `account_deletion_url`, and the provider reports the deletion to
+  Typeroll ([self-hosting](../../guides/self-hosting/#when-a-person-deletes-their-account-at-the-provider)).

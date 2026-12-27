@@ -578,17 +578,18 @@ OpenID Connect provider, for example your organization's identity provider.
 **Continue with &lt;name&gt;** appears on the sign-in page when the issuer,
 client ID and client secret are all set:
 
-| Setting                     | Where            | Default                                        |
-| --------------------------- | ---------------- | ---------------------------------------------- |
-| `OIDC_SIGNIN_ISSUER`        | `vars`           | none; the provider's issuer URL (HTTPS)        |
-| `OIDC_SIGNIN_CLIENT_ID`     | `vars`           | none                                           |
-| `OIDC_SIGNIN_CLIENT_SECRET` | `.env.self-host` | none                                           |
-| `OIDC_SIGNIN_PROVIDER_ID`   | `vars`           | `oidc`; lower-case letters, digits and hyphens |
-| `OIDC_SIGNIN_NAME`          | `vars`           | `SSO`; the name on the button                  |
-| `OIDC_SIGNIN_DISCOVERY_URL` | `vars`           | `<issuer>/.well-known/openid-configuration`    |
-| `OIDC_SIGNIN_SCOPES`        | `vars`           | none; scopes besides `openid profile email`    |
-| `OIDC_SIGNIN_RESOURCE`      | `vars`           | none; a resource indicator (HTTPS)             |
-| `OIDC_SIGNIN_SIGNUP`        | `vars`           | `off`; `on` offers account creation there      |
+| Setting                            | Where            | Default                                                                                    |
+| ---------------------------------- | ---------------- | ------------------------------------------------------------------------------------------ |
+| `OIDC_SIGNIN_ISSUER`               | `vars`           | none; the provider's issuer URL (HTTPS)                                                    |
+| `OIDC_SIGNIN_CLIENT_ID`            | `vars`           | none                                                                                       |
+| `OIDC_SIGNIN_CLIENT_SECRET`        | `.env.self-host` | none                                                                                       |
+| `OIDC_SIGNIN_PROVIDER_ID`          | `vars`           | `oidc`; lower-case letters, digits and hyphens                                             |
+| `OIDC_SIGNIN_NAME`                 | `vars`           | `SSO`; the name on the button                                                              |
+| `OIDC_SIGNIN_DISCOVERY_URL`        | `vars`           | `<issuer>/.well-known/openid-configuration`                                                |
+| `OIDC_SIGNIN_SCOPES`               | `vars`           | none; scopes besides `openid profile email`                                                |
+| `OIDC_SIGNIN_RESOURCE`             | `vars`           | none; a resource indicator (HTTPS)                                                         |
+| `OIDC_SIGNIN_SIGNUP`               | `vars`           | `off`; `on` offers account creation there                                                  |
+| `OIDC_SIGNIN_ACCOUNT_DELETION_URL` | `vars`           | none; the provider's page for deleting an account (HTTPS), used with provider-only sign-in |
 
 1. Register Typeroll with the provider as a confidential web client that
    authenticates with `client_secret_basic` and uses the authorization code
@@ -727,11 +728,33 @@ With `sid`, Typeroll ends the sessions that began in that provider session
 token's `sid` at sign-in when the provider includes one, so
 `backchannel_logout_session_required` may be on. With `sub` alone, or with a
 `sid` no session recorded, it ends every Typeroll session of the person whose
-provider account is `sub`, password sessions included. It ends nothing else:
-personal API tokens, Organization and Site API keys and MCP/OAuth connections
-stay. The answer is 200, also when no session matched, or 400 with
+provider account is `sub`, password sessions included. From Core 0.3.179 the
+person's devices signed in with the
+[Typeroll app](../../technical/app-sign-in/) are signed out the same way: with
+`sid`, the devices that were signed in from a browser session of that provider
+session; with `sub` alone, all of them. It ends nothing else: personal API
+tokens, Organization and Site API keys and MCP/OAuth connections stay. The
+answer is 200, also when no session matched, or 400 with
 `{ "error": "invalid_request", "error_description": "…" }`; without OpenID
 Connect sign-in configured the address answers 404.
+
+### Devices and deleting an account
+
+From Core 0.3.179 a person's **Account** page lists the devices signed in with
+the [Typeroll app](../../technical/app-sign-in/), each with **Sign out**, and
+links to **Delete account** (`/account/delete`). There the person types their
+email address, and their password when their sign-in is more than ten minutes
+old. Deleting ends every session, device, personal API token and AI
+connection, removes the person from their Organizations and Sites and erases
+the account and its logins. Their content and the history of what they did
+stay with the Organization, and Organization and Site API keys they created
+keep working until someone revokes them. The only owner of an Organization is
+refused until another member is an owner. An account cannot be deleted through
+the REST API or MCP.
+
+With provider-only sign-in the page links to the provider instead
+(`OIDC_SIGNIN_ACCOUNT_DELETION_URL`), see
+[When a person deletes their account at the provider](#when-a-person-deletes-their-account-at-the-provider).
 
 ### Provider-only sign-in
 
@@ -1324,6 +1347,45 @@ not valid answers 400, and 503 means that Typeroll cannot say right now: do not
 delete then. Without a provider that implements `organizationFor` the route
 answers 404.
 
+### When a person deletes their account at the provider
+
+With provider-only sign-in the account belongs to the provider, and Typeroll
+has no page to delete it. From Core 0.3.179 the provider reports a deleted
+account, so that no copy stays here with sessions, devices of the
+[Typeroll app](../../technical/app-sign-in/), tokens and a name:
+
+```http
+POST /api/access-provider/account-events
+Content-Type: application/x-www-form-urlencoded
+
+request_token=<JWT>
+```
+
+The token is signed and checked like the one above (`typ`
+`provider-request+jwt`, `iss`, `aud`, `iat` at most five minutes old, `jti`),
+with the subject of the person's ID tokens in the event:
+
+```json
+{
+  "events": {
+    "urn:typeroll:event:account-deleted": { "sub": "user_123" }
+  }
+}
+```
+
+Typeroll ends the person's sessions, devices, personal tokens and AI
+connections, removes what it still stores about their memberships and deletes
+the account. It calls `forget` for the person first; answer it with success
+also for a person the provider has already deleted. The answer is 200
+`{ "deleted": true }`, or `{ "deleted": false }` when no account here has that
+subject. A token acts once. A token that is not valid answers 400; 503 means
+the account could not be removed right now: send the event again, with the same
+or a new token. Without provider-only sign-in the route answers 404.
+
+Set `OIDC_SIGNIN_ACCOUNT_DELETION_URL` to the provider's page where a person
+deletes their account: the Typeroll app and the portal page `/account/delete`
+link to it.
+
 ### When the provider cannot answer
 
 Typeroll fails closed: it never falls back to its own members and roles.
@@ -1431,6 +1493,10 @@ The portal serves the MCP Streamable HTTP transport at `/api/mcp`. Users add
 in and select **Allow access**. The connection follows the person's own access;
 no API key is copied. Issued tokens are signed with `MCP_OAUTH_SIGNING_KEY` and
 bound to `PORTAL_PUBLIC_URL`.
+
+The same signing key and address let the official
+[Typeroll app](../../technical/app-sign-in/) sign in (Core 0.3.179): nothing
+else is configured, and `GET /api/version` tells the app where.
 
 Agent clients that run local processes can use the stdio package instead
 (`npx -y @typeroll/mcp-server` with `TYPEROLL_API_URL` pointed at your portal
@@ -2004,14 +2070,14 @@ plain HTTP and redirects every request.
 
 Optional variables go in `vars` and reach both Workers:
 
-| Variable                                                                                                                                                                                      | Purpose                                                                                                                                   |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `FORMS_TURNSTILE_SITE_KEY`                                                                                                                                                                    | Site key of the installation's forms Turnstile widget; needs `FORMS_TURNSTILE_SECRET_KEY` ([Form spam protection](#form-spam-protection)) |
-| `TYPEROLL_SITE_DNS_RECORDS`                                                                                                                                                                   | `off` turns [customer DNS records](#customer-dns-records) off; on when unset                                                              |
-| `OIDC_SIGNIN_ISSUER`, `OIDC_SIGNIN_CLIENT_ID`, `OIDC_SIGNIN_PROVIDER_ID`, `OIDC_SIGNIN_NAME`, `OIDC_SIGNIN_DISCOVERY_URL`, `OIDC_SIGNIN_SCOPES`, `OIDC_SIGNIN_RESOURCE`, `OIDC_SIGNIN_SIGNUP` | [OpenID Connect sign-in](#openid-connect-sign-in-optional)                                                                                |
-| `ORGANIZATION_CREATION`                                                                                                                                                                       | `open` (default) or `invited` ([Who can create an Organization](#who-can-create-an-organization))                                         |
-| `TYPEROLL_PUBLISH_GITHUB_APP_ID`, `TYPEROLL_PUBLISH_GITHUB_APP_SLUG`, `TYPEROLL_PUBLISH_GITHUB_CLIENT_ID`                                                                                     | Your [publisher GitHub App](#create-the-publisher-github-app)                                                                             |
-| `AUTH_PASSWORD_SIGNUP`, `AUTH_PASSWORD_SIGNIN`                                                                                                                                                | `off` turns password sign-up, or all password sign-in, off ([Provider-only sign-in](#provider-only-sign-in))                              |
+| Variable                                                                                                                                                                                                                          | Purpose                                                                                                                                   |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `FORMS_TURNSTILE_SITE_KEY`                                                                                                                                                                                                        | Site key of the installation's forms Turnstile widget; needs `FORMS_TURNSTILE_SECRET_KEY` ([Form spam protection](#form-spam-protection)) |
+| `TYPEROLL_SITE_DNS_RECORDS`                                                                                                                                                                                                       | `off` turns [customer DNS records](#customer-dns-records) off; on when unset                                                              |
+| `OIDC_SIGNIN_ISSUER`, `OIDC_SIGNIN_CLIENT_ID`, `OIDC_SIGNIN_PROVIDER_ID`, `OIDC_SIGNIN_NAME`, `OIDC_SIGNIN_DISCOVERY_URL`, `OIDC_SIGNIN_SCOPES`, `OIDC_SIGNIN_RESOURCE`, `OIDC_SIGNIN_SIGNUP`, `OIDC_SIGNIN_ACCOUNT_DELETION_URL` | [OpenID Connect sign-in](#openid-connect-sign-in-optional)                                                                                |
+| `ORGANIZATION_CREATION`                                                                                                                                                                                                           | `open` (default) or `invited` ([Who can create an Organization](#who-can-create-an-organization))                                         |
+| `TYPEROLL_PUBLISH_GITHUB_APP_ID`, `TYPEROLL_PUBLISH_GITHUB_APP_SLUG`, `TYPEROLL_PUBLISH_GITHUB_CLIENT_ID`                                                                                                                         | Your [publisher GitHub App](#create-the-publisher-github-app)                                                                             |
+| `AUTH_PASSWORD_SIGNUP`, `AUTH_PASSWORD_SIGNIN`                                                                                                                                                                                    | `off` turns password sign-up, or all password sign-in, off ([Provider-only sign-in](#provider-only-sign-in))                              |
 
 ## Isolated preview domain
 
