@@ -86,10 +86,15 @@ describe('personal authorization', () => {
   it('requires explicit organization and refuses editor organization administration', async () => {
     expect((await requireApiKey(request('sites/same-id/pages'), 'same-id')).ok).toBe(false);
     expect((await requireAnyApiKey(request('sites'))).ok).toBe(true);
-    for (const route of ['sites', 'organization/api-keys', 'publishing/connections']) {
+    for (const route of ['organization/api-keys', 'publishing/connections']) {
       expect((await requireAnyApiKey(request(route, 'alpha', 'POST'))).ok).toBe(false);
       expect((await requireAnyApiKey(request(route, undefined, 'POST'))).ok).toBe(false);
     }
+    // Creating a Site is decided by the route with the portal's rule (api-v1-site-creation-permission.test.ts),
+    // so a member reaches it, as somebody who does not administer the Organization.
+    const creating = await requireAnyApiKey(request('sites', 'alpha', 'POST'));
+    expect(creating.ok && creating.value.organizationAdmin).toBe(false);
+    expect((await requireAnyApiKey(request('sites', undefined, 'POST'))).ok).toBe(false);
     expect((await requireAnyApiKey(request('sites', 'beta', 'POST'))).ok).toBe(true);
   });
 
