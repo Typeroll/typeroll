@@ -1200,6 +1200,12 @@ export interface Media {
    * srcset from render version 37. Absent for every other file.
    */
   logo_variants?: Array<MediaVariant & { sha256: string }>;
+  /**
+   * The prepared copy 768 px wide (WebP and AVIF) of an image at least
+   * 1024 px wide, which its srcset lists between 640w and 1024w. Set by the
+   * publication that prepared it; absent for every other file.
+   */
+  mid_variants?: Array<MediaVariant & { sha256: string }>;
 }
 
 export interface MediaVariant {

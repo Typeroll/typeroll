@@ -451,8 +451,8 @@ it('grants a media slice that spans retained and current manifests with each ent
   expect(vi.mocked(customerBuildMediaAccess).mock.calls[1][4]).toEqual([]);
 });
 
-const CURRENT_MEDIA_SCRIPT = 'export const PREPARED_ENTRY_KEY_FORMAT = 4;\nexport async function prepareMediaBatch(materialize = false) {}';
-async function sparseMediaFixture({ kind = 'publication', batched = true, advertise = true, completed = true, engineSource = CLOUDFLARE_ENGINE_SOURCE as string | null, keyFormat = 4 as number | null } = {}) {
+const CURRENT_MEDIA_SCRIPT = 'export const PREPARED_ENTRY_KEY_FORMAT = 5;\nexport async function prepareMediaBatch(materialize = false) {}';
+async function sparseMediaFixture({ kind = 'publication', batched = true, advertise = true, completed = true, engineSource = CLOUDFLARE_ENGINE_SOURCE as string | null, keyFormat = 5 as number | null } = {}) {
   const retained = { media_host: 'old.example.com', entries: Array.from({ length: 30 }, (_, id) => ({ id: `r${id}` })) };
   const current = { media_host: 'media.example.com', entries: Array.from({ length: 200 }, (_, id) => ({ id: `c${id}` })) };
   const publication = { publication_id: identity.publication_id, media_manifest: current, retained_media_manifests: [retained] };

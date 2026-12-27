@@ -55,7 +55,9 @@ release that has it, with recipe `v3`. The `v3` library has a site logo
 back from their receipt and published as well; the check fails when this source
 publishes no logo variants for it, and when it writes them again after a release
 that already wrote them. A release older than the logo recipe never wrote them,
-so this source writing them once is expected. Core 0.2.72 would have failed it: the sharp 0.35.5 update rejected every receipt
+so this source writing them once is expected. The same holds for the mid
+variant (mid recipe `m1`, Core 0.3.179): the wide image of the library must get
+its 768 pixel copies, no narrower image may, and they are written once. Core 0.2.72 would have failed it: the sharp 0.35.5 update rejected every receipt
 0.2.71 had written. Check a specific release with `--from core-v0.2.71`. The
 check needs the tags and network access to install an earlier release's runtime.
 

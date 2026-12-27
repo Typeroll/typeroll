@@ -91,6 +91,35 @@ it('grants the exact logo variants and receipt of the site logo, under its own k
   } finally { client.destroy(); }
 });
 
+it('grants the exact mid variants and receipt of a marked image, under its own key only, and nothing for unmarked images', async () => {
+  const client = new S3Client({ region: 'auto', endpoint: 'https://example.r2.cloudflarestorage.com', forcePathStyle: true, credentials: { accessKeyId: 'synthetic', secretAccessKey: 'synthetic' } });
+  let grant: any;
+  vi.spyOn(client, 'send').mockImplementation(async (command: any) => { grant = JSON.parse(command.input.Body.toString()); return {}; });
+  const entry = { source_key: 'private/media/site/originals/hero.jpg', public_key: 'media/site/hero.jpg', public_path: '/hero.jpg', cdn_url: 'https://media.example.com/hero.jpg',
+    sha256: 'a'.repeat(64), mime_type: 'image/jpeg', mid_source: true, aliases: [{ key: 'media/site/old/hero.jpg', url: 'https://media.shared.example/old/hero.jpg' }] };
+  const unmarked = { ...entry, source_key: 'private/media/site/originals/photo.jpg', public_key: 'media/site/photo.jpg', public_path: '/photo.jpg', cdn_url: 'https://media.example.com/photo.jpg',
+    sha256: 'c'.repeat(64), mid_source: undefined, aliases: [] };
+  const vector = { ...unmarked, source_key: 'private/media/site/originals/mark.svg', public_key: 'media/site/mark.svg', public_path: '/mark.svg', cdn_url: 'https://media.example.com/mark.svg',
+    sha256: 'd'.repeat(64), mime_type: 'image/svg+xml', mid_source: true };
+  const manifest = { delivery: 'r2', media_recipe: 'v3', media_host: 'media.example.com', website_host: 'www.example.com', account_id: 'a'.repeat(32), site_prefix: 'media/site', original_bucket: 'private', public_bucket: 'public', entries: [entry, unmarked, vector] };
+  const hash = 'a'.repeat(16);
+  const expected = [...['webp', 'avif'].map(format => `media/site/hero.jpg.mid-m1.w768.${hash}.${format}`), `media/site/hero.jpg.mid-m1.${hash}.receipt.json`];
+  try {
+    await createBuildMediaGrants(client, manifest, 'b'.repeat(64));
+    expect(Object.keys(grant.objects).filter(key => key.includes('.mid-')).sort()).toEqual(expected.sort());
+    expect(grant.objects[`media/site/hero.jpg.mid-m1.w768.${hash}.avif`].headers).toMatchObject({ 'content-type': 'image/avif', 'if-none-match': '*', 'cache-control': 'public, max-age=31536000, immutable' });
+    expect(grant.objects[`media/site/hero.jpg.mid-m1.${hash}.receipt.json`].headers).toMatchObject({ 'content-type': 'application/json' });
+    // The ordinary variants are granted exactly as before: ten with receipts for each raster image, and the alias copies of the first.
+    expect(Object.keys(grant.objects).filter(key => key.includes('.v3.'))).toHaveLength(50);
+    // Final materialization reads the receipt and copies; it writes nothing.
+    await createBuildMediaGrants(client, manifest, 'b'.repeat(64), 21600, true);
+    expect(Object.keys(grant.objects).filter(key => key.includes('.mid-')).sort()).toEqual(expected.sort());
+    expect(expected.every(key => Object.keys(grant.objects[key]).join() === 'get')).toBe(true);
+    await createBuildMediaGrants(client, { ...manifest, media_recipe: undefined }, 'b'.repeat(64));
+    expect(Object.keys(grant.objects).some(key => key.includes('.mid-'))).toBe(false);
+  } finally { client.destroy(); }
+});
+
 it('grants each entry with its own manifest and refuses manifests from another storage target', async () => {
   const client = new S3Client({ region: 'auto', endpoint: 'https://example.r2.cloudflarestorage.com', forcePathStyle: true, credentials: { accessKeyId: 'synthetic', secretAccessKey: 'synthetic' } });
   let grant: any;

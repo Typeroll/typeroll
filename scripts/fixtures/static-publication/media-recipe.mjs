@@ -231,3 +231,79 @@ export function validPreparedLogoVariants(manifest, entry, media) {
       /^[a-f0-9]{64}$/.test(value.sha256 ?? '') && Number.isSafeInteger(value.size_bytes) && value.size_bytes > 0;
   });
 }
+
+// Mid variants: one more copy, 768 px wide, of an image at least 1024 px wide,
+// so a slot that needs between 640 and 768 device pixels (a 400 px phone at a
+// density below 2, a 640 to 768 px wide slot) does not download the 1024 px
+// variant. They are a role of their own beside the ordinary variants, exactly
+// as the logo variants are: MEDIA_RECIPE_VERSION, MEDIA_VARIANT_WIDTHS, the v3
+// receipts and the v3 addresses are unchanged, so no existing variant is
+// encoded again and no published address changes. Keys derive from the source
+// bytes and this recipe only, so Typeroll grants the exact objects before the
+// build and an unchanged image gets its mid variant once. One receipt names
+// both formats of a source.
+//
+// The rule: an image gets the copy when its prepared width (after rotation)
+// is 1024 px or more and it is not animated. Its ordinary list then goes
+// 640w, 1024w (the w1024 variant, or the original at exactly 1024), and the
+// copy sits between the two. A narrower image already has its own width as
+// the next candidate after 640w, closer to 640 than 1024 is, so a 768 px copy
+// would be the same picture again (768 to 800 px) or save too little to be
+// worth a file.
+export const MID_RECIPE_VERSION = 'm1';
+export const MID_VARIANT_WIDTH = 768;
+export const MID_VARIANT_MIN_WIDTH = 1024;
+export const MID_VARIANT_QUALITY = { webp: 80, avif: 60 };
+export function midVariantSuffix(sourceHash, format) {
+  if (!/^[a-f0-9]{64}$/.test(sourceHash) || !['webp', 'avif'].includes(format)) throw new Error('Invalid mid variant');
+  return `.mid-${MID_RECIPE_VERSION}.w${MID_VARIANT_WIDTH}.${sourceHash.slice(0, 16)}.${format}`;
+}
+/** The mid widths a prepared image of this width gets: 768 from 1024 px, else none. */
+export function midVariantWidths(width) {
+  return Number.isSafeInteger(width) && width >= MID_VARIANT_MIN_WIDTH ? [MID_VARIANT_WIDTH] : [];
+}
+/**
+ * Every mid variant object an entry may have, and their receipt, or null.
+ * Only entries the portal marked (`mid_source`) with a raster type the v3
+ * recipe prepares have them; whether the image is wide enough is known only
+ * once the build has read it.
+ */
+export function midVariantTarget(manifest, entry) {
+  if (entry?.mid_source !== true || manifest?.media_recipe !== 'v3' || !CURRENT_RASTER_TYPES.includes(entry.mime_type) ||
+      !/^[a-f0-9]{64}$/.test(entry.sha256 ?? '') || typeof entry.public_key !== 'string' || typeof entry.cdn_url !== 'string') return null;
+  const receiptSuffix = `.mid-${MID_RECIPE_VERSION}.${entry.sha256.slice(0, 16)}.receipt.json`;
+  return { receipt_suffix: receiptSuffix, receipt_key: entry.public_key + receiptSuffix,
+    variants: ['webp', 'avif'].map(format => {
+      const suffix = midVariantSuffix(entry.sha256, format);
+      return { width: MID_VARIANT_WIDTH, format, suffix, key: entry.public_key + suffix, url: entry.cdn_url + suffix, mime_type: `image/${format}` };
+    }) };
+}
+/** The variants a prepared image of `width` gets, in receipt order (WebP, then AVIF). */
+export function expectedMidVariants(target, width) {
+  const widths = midVariantWidths(width);
+  return target ? target.variants.filter(variant => widths.includes(variant.width)) : [];
+}
+/** A complete, source-bound mid receipt for a prepared image of `width`. */
+export function validMidVariantReceipt(value, sourceHash, width) {
+  const expected = midVariantWidths(width).flatMap(candidate => ['webp', 'avif'].map(format => ({ width: candidate, format })));
+  return Boolean(value) && value.format === 1 && value.recipe === MID_RECIPE_VERSION && value.source_sha256 === sourceHash && value.width === width &&
+    expected.length > 0 && Array.isArray(value.variants) && value.variants.length === expected.length && expected.every((variant, index) => {
+      const actual = value.variants[index];
+      return actual && actual.width === variant.width && actual.format === variant.format && /^[a-f0-9]{64}$/.test(actual.sha256 ?? '') &&
+        Number.isSafeInteger(actual.size_bytes) && actual.size_bytes > 0 && actual.size_bytes <= 25 * 1024 * 1024;
+    });
+}
+/**
+ * Whether prepared metadata carries the exact mid variants this entry needs.
+ * An animated image, or one narrower than 1024 px, needs none.
+ */
+export function validPreparedMidVariants(manifest, entry, media) {
+  const expected = media?.animated === true ? [] : expectedMidVariants(midVariantTarget(manifest, entry), media?.width);
+  if (!expected.length) return media?.mid_variants === undefined;
+  const actual = media.mid_variants;
+  return Array.isArray(actual) && actual.length === expected.length && expected.every((variant, index) => {
+    const value = actual[index];
+    return value && value.width === variant.width && value.format === variant.format && value.cdn_url === variant.url &&
+      /^[a-f0-9]{64}$/.test(value.sha256 ?? '') && Number.isSafeInteger(value.size_bytes) && value.size_bytes > 0;
+  });
+}

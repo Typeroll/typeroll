@@ -15,7 +15,7 @@
 // variant again. The library is prepared once as a legacy (v2) publication
 // and once with the v3 recipe, where the release has it; the v3 library has a
 // site logo, so the logo variants (recipe l1) are prepared, verified and
-// published too.
+// published too, and its 2100 px image gets its mid variant (recipe m1).
 //
 //   node scripts/publication-upgrade-check.mjs [--from core-v0.2.71 ...] [--count 3]
 import fs from 'node:fs/promises';
@@ -50,7 +50,9 @@ export function upgradeProblems(previous, current) {
   if (previous.recipe_version === current.recipe_version) {
     // A release that did not know the logo recipe never wrote logo variants: this source writes them once.
     const firstLogo = key => Boolean(current.logo_recipe) && previous.logo_recipe !== current.logo_recipe && key.includes(`.logo-${current.logo_recipe}.`);
-    const rewritten = current.writes.filter(key => !/\.prepared-[^/]+\.json$/.test(key) && !firstLogo(key));
+    // Likewise the mid variants: written once by the first source that knows the mid recipe.
+    const firstMid = key => Boolean(current.mid_recipe) && previous.mid_recipe !== current.mid_recipe && key.includes(`.mid-${current.mid_recipe}.`);
+    const rewritten = current.writes.filter(key => !/\.prepared-[^/]+\.json$/.test(key) && !firstLogo(key) && !firstMid(key));
     if (rewritten.length) problems.push(`prepared media was written again under the same recipe version: ${rewritten.slice(0, 5).join(', ')}${rewritten.length > 5 ? ', …' : ''}`);
   }
   return problems;
@@ -61,6 +63,17 @@ export function logoProblems(result) {
   if (!result.logo_recipe) return [];
   const logos = Object.keys(result.files).filter(file => file.startsWith('/media/logo.png.logo-') && file.includes(`.logo-${result.logo_recipe}.`));
   return logos.length ? [] : [`the site logo got no logo variants (recipe ${result.logo_recipe}), so the logo path was not checked`];
+}
+
+/** Whether a publication of the v3 library published the wide image's mid variants and none for the narrow ones, so that path was checked. */
+export function midProblems(result) {
+  if (!result.mid_recipe) return [];
+  const mids = Object.keys(result.files).filter(file => file.includes(`.mid-${result.mid_recipe}.`));
+  const problems = [];
+  if (!mids.some(file => file.startsWith('/media/hero.jpg.mid-'))) problems.push(`the 2100 px image got no mid variants (recipe ${result.mid_recipe}), so the mid path was not checked`);
+  const narrow = mids.filter(file => !file.startsWith('/media/hero.jpg.mid-'));
+  if (narrow.length) problems.push(`an image narrower than 1024 px got a mid variant: ${narrow.join(', ')}`);
+  return problems;
 }
 
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -117,7 +130,7 @@ async function createStore(dir, recipe = 'v2') {
     await fs.writeFile(path.join(dir, 'objects', encodeURIComponent(source)), bytes);
     entries.push({ id: name, source_key: source, public_key: `${prefix}/${name}`, public_path: `/media/${name}`, mime_type: mime,
       cdn_url: `https://www.example.com/media/${name}`, sha256, size_bytes: bytes.length, aliases: [{ key: `${prefix}/shared/${name}`, url: `https://www.example.com/shared/${name}` }],
-      ...(recipe === 'v2' ? {} : { media_recipe: recipe, ...(name === 'logo.png' ? { logo_source: true } : {}) }) });
+      ...(recipe === 'v2' ? {} : { media_recipe: recipe, ...(name === 'logo.png' ? { logo_source: true } : {}), ...(mime.startsWith('image/') ? { mid_source: true } : {}) }) });
   }
   await fs.writeFile(path.join(dir, 'fixture.json'), JSON.stringify({ account, prefix, ...(recipe === 'v2' ? {} : { media_recipe: recipe }), entries }));
 }
@@ -157,7 +170,7 @@ export async function checkUpgrade(tag, { temp, cache }) {
     const variants = runRelease(root, store, path.join(temp, `${tag}-${recipe}-variants`));
     if (variants.error) { problems.push(at(`publishing from per-variant receipts failed:\n${variants.error}`)); continue; }
     problems.push(...[...upgradeProblems(previous, current), ...upgradeProblems(previous, variants),
-      ...(recipe === 'v3' ? [...logoProblems(current), ...logoProblems(variants)] : [])].map(at));
+      ...(recipe === 'v3' ? [...logoProblems(current), ...logoProblems(variants), ...midProblems(current), ...midProblems(variants)] : [])].map(at));
   }
   return { tag, versions, recipes: releaseRecipes(tag), problems };
 }

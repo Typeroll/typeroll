@@ -76,7 +76,7 @@ test('logo variants are a separate role: the media recipe and its widths are unc
   assert.deepEqual(MEDIA_VARIANT_WIDTHS, [320, 640, 1024, 1920]);
   assert.equal(LOGO_RECIPE_VERSION, 'l1');
   assert.deepEqual(LOGO_VARIANT_WIDTHS, [80, 160, 240]);
-  assert.equal(PREPARED_ENTRY_KEY_FORMAT, 4);
+  assert.equal(PREPARED_ENTRY_KEY_FORMAT, 5);
   const hash = 'ab'.repeat(32);
   assert.equal(logoVariantSuffix(80, hash, 'webp'), `.logo-l1.w80.${hash.slice(0, 16)}.webp`);
   assert.throws(() => logoVariantSuffix(320, hash, 'webp'), /Invalid logo variant/);

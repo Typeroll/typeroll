@@ -41,6 +41,8 @@ interface MediaLookupEntry {
   animated?: boolean;
   /** Prepared logo variants (80, 160 and 240 px) of the site logo; a site logo image lists them from render version 37. */
   logoVariants?: MediaVariant[];
+  /** The prepared mid variant (768 px) of an image at least 1024 px wide; its srcset lists it between 640w and 1024w. Absent without one, so the entry and its render dependency are unchanged. */
+  midVariants?: MediaVariant[];
   /** The picture's own focal point (media-focal.ts). Absent without one, so the entry and its render dependency are unchanged. */
   focal?: FocalPoint;
   /** The picture is always shown as its original file (Media.use_original): no variants anywhere. Absent otherwise. */
@@ -101,6 +103,7 @@ export function buildMediaLookup(media: Media[]): MediaLookup {
       animated: 'animated' in m && m.animated === true,
       // Only a site logo has them; every other entry, and its render dependency, is unchanged.
       ...(m.use_original !== true && Array.isArray(m.logo_variants) && m.logo_variants.length ? { logoVariants: m.logo_variants } : {}),
+      ...(m.use_original !== true && Array.isArray(m.mid_variants) && m.mid_variants.length ? { midVariants: m.mid_variants } : {}),
       ...(focalPointOf(m.focal_point) ? { focal: focalPointOf(m.focal_point)! } : {}),
       ...(m.use_original === true ? { originalOnly: true } : {}),
       ...(typeof m.logo_animation_svg === 'string' ? { animationSvg: m.logo_animation_svg } : {}),
@@ -214,13 +217,13 @@ function expandArtDirection(html: string, lookup: MediaLookup, opts: TransformOp
     const desktop = image.src ? lookup.byUrl.get(decodeEntities(image.src)) : undefined;
     const sources: string[] = [];
     for (const fmt of ['avif', 'webp'] as const) {
-      const srcset = mobile?.variants?.length ? buildVariantSrcset(mobile.variants, fmt) : null;
+      const srcset = mobile?.variants?.length ? buildVariantSrcset(withMidVariants(mobile), fmt) : null;
       if (srcset && rawMedia) sources.push(`<source media="${rawMedia}" type="image/${fmt}" srcset="${escapeAttr(srcset)}" sizes="auto, 100vw" />`);
     }
     sources.push(`<source${sourceRaw.replace(/\s*\/$/, '')} />`);
     const sizes = layoutSizes(image.sizes ?? opts.defaultSizes ?? DEFAULT_IMAGE_SIZES);
     for (const fmt of ['avif', 'webp'] as const) {
-      const srcset = desktop?.variants?.length ? buildVariantSrcset(desktop.variants, fmt) : null;
+      const srcset = desktop?.variants?.length ? buildVariantSrcset(withMidVariants(desktop), fmt) : null;
       if (srcset) sources.push(`<source type="image/${fmt}" srcset="${escapeAttr(srcset)}" sizes="${escapeAttr(sizes)}" />`);
     }
     return sources.length > 1 ? `<picture>${sources.join('')}${img}</picture>` : match;
@@ -447,10 +450,12 @@ function transformActiveBodyForSeo(html: string, lookup: MediaLookup, opts: Tran
         // instead of a 320 px or wider one. Only variants the publication's
         // media data proves were prepared are listed.
         const logoVariants = withLogoVariants ? verifiedLogoVariants(meta) : [];
+        // An image at least 1024 px wide also lists its 768 px copy, where the publication prepared one.
+        const variants = withMidVariants(meta);
         // <source> order matters: browsers pick the first they support.
         // AVIF first (smallest), then WebP, then fall through to <img>.
         for (const fmt of ['avif', 'webp'] as const) {
-          const srcset = buildVariantSrcset(logoVariants.length ? [...logoVariants, ...meta.variants] : meta.variants, fmt);
+          const srcset = buildVariantSrcset(logoVariants.length ? [...logoVariants, ...variants] : variants, fmt);
           if (srcset) {
             sources.push(`<source type="image/${fmt}" srcset="${escapeAttr(srcset)}" sizes="${escapeAttr(sizes)}" />`);
           }
@@ -653,6 +658,40 @@ function verifiedLogoVariants(meta: MediaLookupEntry): MediaVariant[] {
   if (!Array.isArray(meta.logoVariants) || meta.animated) return [];
   return meta.logoVariants.filter(variant => variant && ['avif', 'webp'].includes(variant.format) && [80, 160, 240].includes(variant.width) &&
     (!meta.width || variant.width < meta.width) && validVariantLocation(variant.cdn_url) && verifiedImageByteCost(variant) !== null);
+}
+
+/** `.mid-m1.w768.<first 16 hex of the source SHA-256>.<format>`, the address the build gives a mid variant (media-recipe.mjs). */
+const MID_VARIANT_ADDRESS = /\.mid-m1\.w768\.([a-f0-9]{16})\.(avif|webp)$/;
+
+/**
+ * An image's mid variants with a proven file: 768 px wide, of an image that is
+ * not animated and at least 1024 px wide with ordinary variants on both sides
+ * (one narrower, one of 1024 px or more) in the same format, at the address
+ * the recipe gives this image's bytes, with a SHA-256 and size. Anything else
+ * is left out, so a page never names a file that was not prepared.
+ */
+function verifiedMidVariants(meta: MediaLookupEntry): MediaVariant[] {
+  if (!Array.isArray(meta.midVariants) || meta.animated || meta.originalOnly || !Number.isSafeInteger(meta.width) || meta.width! < 1024 ||
+      !/^[a-f0-9]{64}$/.test(meta.sourceSha256 ?? '')) return [];
+  const beside = (format: string) => {
+    const widths = (meta.variants ?? []).filter(variant => variant?.format === format && validVariantLocation(variant.cdn_url)).map(variant => variant.width);
+    return widths.some(width => width < 768) && widths.some(width => width >= 1024) && !widths.includes(768);
+  };
+  const seen = new Set<string>();
+  return meta.midVariants.filter(variant => {
+    if (!variant || !['avif', 'webp'].includes(variant.format) || variant.width !== 768 || seen.has(variant.format) || !validVariantLocation(variant.cdn_url) ||
+        verifiedImageByteCost(variant) === null || !beside(variant.format)) return false;
+    const address = MID_VARIANT_ADDRESS.exec(variant.cdn_url);
+    if (address?.[1] !== meta.sourceSha256!.slice(0, 16) || address[2] !== variant.format) return false;
+    seen.add(variant.format);
+    return true;
+  });
+}
+
+/** The variants an image's srcset is built from: its ordinary ones and, where proven, its mid variant. */
+function withMidVariants(meta: MediaLookupEntry): MediaVariant[] {
+  const mid = verifiedMidVariants(meta);
+  return mid.length ? [...meta.variants ?? [], ...mid] : meta.variants ?? [];
 }
 
 function layoutSizes(fallback: string): string {
