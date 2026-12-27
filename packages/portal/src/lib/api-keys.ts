@@ -599,12 +599,13 @@ export async function activateMobileDevice(userId: string, prefix: string, limit
 
 /**
  * Sign the person's devices out: all of them, or with `oidcSid` those whose
- * sign-in was approved in that session of the identity provider. Returns how
- * many ended. Approvals not completed yet end too.
+ * sign-in was approved in that session of the identity provider (with
+ * `unrecorded`, also those that recorded none). Returns how many ended.
+ * Approvals not completed yet end too.
  */
-export async function revokeMobileDevices(userId: string, only?: { oidcSid: string }): Promise<number> {
+export async function revokeMobileDevices(userId: string, only?: { oidcSid: string; unrecorded?: boolean }): Promise<number> {
   const devices = (await listPersonalConnections(userId))
-    .filter(entry => entry.kind === 'mobile_app' && !entry.revoked_at && (!only || entry.oidc_sid === only.oidcSid));
+    .filter(entry => entry.kind === 'mobile_app' && !entry.revoked_at && (!only || entry.oidc_sid === only.oidcSid || (only.unrecorded === true && !entry.oidc_sid)));
   for (const device of devices) await revokePersonalConnection(userId, device.id);
   return devices.length;
 }

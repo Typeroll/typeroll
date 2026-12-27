@@ -12,8 +12,10 @@
 //   endpoint, sign-out stays local.
 // - Back-Channel Logout 1.0: the provider posts a signed `logout_token` to
 //   POST /api/auth/backchannel-logout when the person signs out elsewhere.
-//   Typeroll ends the matching sessions; API keys, personal tokens and
-//   MCP/OAuth connections stay.
+//   Typeroll ends the matching sessions, and signs out the person's devices
+//   of the Typeroll app whose sign-in was approved in such a session (all of
+//   them when the token names the person and no session); API keys, personal
+//   tokens and MCP/OAuth connections stay.
 //
 // Sessions that begin at the provider record it (`signInProvider`), the ID
 // token's `sid`, when it has one (`oidcSid`), so a logout token naming that
@@ -227,11 +229,19 @@ export async function verifyLogoutToken(
   return { sub, sid, jti };
 }
 
+/**
+ * Signs out a person's devices of the Typeroll app (lib/api-keys.ts revokeMobileDevices): all of them, or
+ * with `oidcSid` those approved in that provider session; `unrecorded` adds those that recorded none.
+ * Passed in by the route, since this module imports nothing that imports portal-auth.ts.
+ */
+export type RevokeProviderDevices = (userId: string, only?: { oidcSid: string; unrecorded?: boolean }) => Promise<unknown>;
+
 type BackchannelDeps = {
   auth: PortalAuth;
   oidc: OidcSignInConfig;
   store: () => ReadWriteStore;
   now?: () => number;
+  revokeDevices?: RevokeProviderDevices;
 };
 
 const answer = (status: 200 | 400, body?: { error: string; error_description: string }) =>
@@ -243,10 +253,10 @@ const invalid = (description: string) => answer(400, { error: 'invalid_request',
 
 /**
  * POST /api/auth/backchannel-logout (Back-Channel Logout 1.0): verify the provider's logout token, refuse a
- * token seen before (`jti`), and end the sessions it names. 200 when done (also when no session matched),
- * 400 otherwise; nothing but sessions ends.
+ * token seen before (`jti`), and end the sessions it names, with the devices of the Typeroll app signed in
+ * through them. 200 when done (also when nothing matched), 400 otherwise; nothing else ends.
  */
-export async function receiveBackchannelLogout(request: Request, { auth, oidc, store, now = Date.now }: BackchannelDeps): Promise<Response> {
+export async function receiveBackchannelLogout(request: Request, { auth, oidc, store, now = Date.now, revokeDevices }: BackchannelDeps): Promise<Response> {
   const token = await signedFormField(request, 'logout_token');
   if ('error' in token) return invalid(token.error);
   // Discovery runs when the instance starts (portal-auth.ts).
@@ -259,7 +269,7 @@ export async function receiveBackchannelLogout(request: Request, { auth, oidc, s
   if (seen === null) return invalid('The logout token cannot be recorded right now.');
   if (!seen) return invalid('The logout token was used before.');
   try {
-    await endProviderSessions(context, oidc.providerId, claims);
+    await endProviderSessions(context, oidc.providerId, claims, revokeDevices);
   } catch (error) {
     // Let the provider send it again.
     await store().deleteDoc(logoutTokenPath(oidc.issuer, claims.jti)).catch(ignoreError('oidc-logout/receiveBackchannelLogout/deleteDoc'));
@@ -288,12 +298,22 @@ type SessionRow = { token: string; userId: string; signInProvider?: string | nul
  * provider session, since any of them may have begun in it. A session that recorded another provider session
  * stays: signing out in one browser starts at Typeroll, which deletes that browser's session before the
  * provider's logout token names it, so the person's other devices are not signed out.
+ *
+ * Devices of the Typeroll app follow the same rule (`revokeDevices`): a device records the provider session
+ * its sign-in was approved in. With `sid`, the devices approved in that provider session are signed out
+ * (and, where sessions without a recorded provider session end, the devices without one too). With `sub`
+ * alone, signing out everywhere at the provider, every device of the person is signed out. Devices go
+ * first: a failure then leaves sessions the provider's retry still finds.
  */
-export async function endProviderSessions(context: AuthContext, providerId: string, { sub, sid }: Pick<LogoutClaims, 'sub' | 'sid'>): Promise<void> {
+export async function endProviderSessions(context: AuthContext, providerId: string, { sub, sid }: Pick<LogoutClaims, 'sub' | 'sid'>, revokeDevices?: RevokeProviderDevices): Promise<void> {
   const userId = sub ? (await context.internalAdapter.findAccountByKey({ providerId, accountId: sub }))?.userId ?? null : null;
   if (sid) {
-    const rows = await context.adapter.findMany<SessionRow>({ model: 'session', where: [{ field: 'oidcSid', value: sid }] });
-    const tokens = rows.filter(row => row.signInProvider === providerId && (!sub || row.userId === userId)).map(row => row.token);
+    const rows = (await context.adapter.findMany<SessionRow>({ model: 'session', where: [{ field: 'oidcSid', value: sid }] }))
+      .filter(row => row.signInProvider === providerId && (!sub || row.userId === userId));
+    const tokens = rows.map(row => row.token);
+    // The people this provider session belongs to: the one `sub` names, and whoever holds a session begun in it.
+    const people = new Set([...(userId ? [userId] : []), ...rows.map(row => row.userId)]);
+    if (revokeDevices) for (const person of people) await revokeDevices(person, { oidcSid: sid, unrecorded: !tokens.length });
     if (tokens.length) return context.internalAdapter.deleteSessions(tokens);
     if (!userId) return;
     const unrecorded = (await context.adapter.findMany<SessionRow>({ model: 'session', where: [{ field: 'userId', value: userId }] }))
@@ -301,5 +321,7 @@ export async function endProviderSessions(context: AuthContext, providerId: stri
     if (unrecorded.length) await context.internalAdapter.deleteSessions(unrecorded);
     return;
   }
-  if (userId) await context.internalAdapter.deleteUserSessions(userId);
+  if (!userId) return;
+  if (revokeDevices) await revokeDevices(userId);
+  await context.internalAdapter.deleteUserSessions(userId);
 }

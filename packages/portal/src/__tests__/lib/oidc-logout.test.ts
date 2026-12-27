@@ -11,6 +11,8 @@ import { createPortalAuth, getPortalAuth, _resetPortalAuthForTests, type PortalA
 import { _setAccountMailSenderForTests } from '../../lib/identity/account-mail';
 import { providerSignOutUrl, receiveBackchannelLogout, sealIdToken, LOGOUT_TOKEN_MAX_AGE_S, MAX_ID_TOKEN_HINT_LENGTH } from '../../lib/identity/oidc-logout';
 import { enforceCsrf } from '../../lib/csrf';
+import { activateMobileDevice, createMobileDevice, createPersonalConnection, revokeMobileDevices, verifyApiToken } from '../../lib/api-keys';
+import { deviceHash } from '../../lib/mobile-app';
 import * as logoutRoute from '../../pages/api/auth/logout';
 import { POST as backchannel } from '../../pages/api/auth/backchannel-logout';
 import { setAccessProviderRuntime } from '../../lib/access-provider';
@@ -78,8 +80,16 @@ function post(body: string, contentType = 'application/x-www-form-urlencoded') {
 const form = (token: string) => post(new URLSearchParams({ logout_token: token }).toString());
 
 async function receive(auth: PortalAuth, request: Request) {
-  return receiveBackchannelLogout(request, { auth, oidc: OIDC, store: () => store });
+  return receiveBackchannelLogout(request, { auth, oidc: OIDC, store: () => store, revokeDevices: revokeMobileDevices });
 }
+
+/** A device of the Typeroll app, signed in from a browser session of the provider session `sid` (none: no recorded one). */
+async function device(userId: string, name: string, sid?: string) {
+  const key = await createMobileDevice(userId, { hash: deviceHash(userId, `${name}-0123456789abcdef`), name, oidcSid: sid ?? null }, 600_000);
+  await activateMobileDevice(userId, key.prefix, 20);
+  return key.token;
+}
+const signedIn = async (key: string) => (await verifyApiToken(key)) !== null;
 
 const ADA = { sub: 'person-ada', email: 'ada@example.test', email_verified: true };
 const GRACE = { sub: 'person-grace', email: 'grace@example.test', email_verified: true };
@@ -236,6 +246,56 @@ describe('back-channel logout', () => {
     expect(await sessionUser(again)).toMatchObject({ email: ADA.email });
   });
 
+  it('signs out every device of the Typeroll app for a token that names the person alone, and nobody else\'s', async () => {
+    const auth = portalAuth();
+    const ada = (await sessionUser(await providerSignIn(auth, ADA, 'op-1')))!;
+    const grace = (await sessionUser(await providerSignIn(auth, GRACE, 'op-2')))!;
+    const phone = await device(ada.id, 'phone', 'op-1');
+    const tablet = await device(ada.id, 'tablet');
+    const theirs = await device(grace.id, 'phone', 'op-2');
+    const connection = await createPersonalConnection(ada.id, 'MCP: client');
+    expect((await receive(auth, form(provider.logoutToken({ sub: ADA.sub })))).status).toBe(200);
+    expect(await signedIn(phone)).toBe(false);
+    expect(await signedIn(tablet)).toBe(false);
+    expect(await signedIn(theirs)).toBe(true);
+    // An AI connection is not a sign-in at the provider: it stays, as before.
+    expect(await signedIn(connection.token)).toBe(true);
+  });
+
+  it('signs out the devices approved in the provider session a token names by sid, and keeps the others', async () => {
+    const auth = portalAuth();
+    const browser = await providerSignIn(auth, ADA, 'op-here');
+    const ada = (await sessionUser(browser))!;
+    await providerSignIn(auth, ADA, 'op-elsewhere');
+    const here = await device(ada.id, 'phone', 'op-here');
+    const elsewhere = await device(ada.id, 'tablet', 'op-elsewhere');
+    const unrecorded = await device(ada.id, 'old-phone');
+    // Another person's token with this sid ends nothing of Ada's.
+    expect((await receive(auth, form(provider.logoutToken({ sub: GRACE.sub, sid: 'op-here' })))).status).toBe(200);
+    expect(await signedIn(here)).toBe(true);
+    expect((await receive(auth, form(provider.logoutToken({ sid: 'op-here' })))).status).toBe(200);
+    expect(await sessionUser(browser)).toBeNull();
+    expect(await signedIn(here)).toBe(false);
+    expect(await signedIn(elsewhere)).toBe(true);
+    expect(await signedIn(unrecorded)).toBe(true);
+  });
+
+  it('signs out a device whose approving browser already signed out here, with the devices that recorded no provider session', async () => {
+    const auth = portalAuth();
+    const leaving = await providerSignIn(auth, ADA, 'op-leaving');
+    const ada = (await sessionUser(leaving))!;
+    await providerSignIn(auth, ADA, 'op-staying');
+    const left = await device(ada.id, 'phone', 'op-leaving');
+    const staying = await device(ada.id, 'tablet', 'op-staying');
+    const unrecorded = await device(ada.id, 'old-phone');
+    const ended = (await sessions()).find(session => session.oidcSid === 'op-leaving')!;
+    await store.deleteDoc(`auth_session/${ended.id}`);
+    expect((await receive(auth, form(provider.logoutToken({ sub: ADA.sub, sid: 'op-leaving' })))).status).toBe(200);
+    expect(await signedIn(left)).toBe(false);
+    expect(await signedIn(unrecorded)).toBe(false);
+    expect(await signedIn(staying)).toBe(true);
+  });
+
   it('ends sessions only: API keys and connections stay', async () => {
     const auth = portalAuth();
     const browser = await providerSignIn(auth, ADA);
@@ -262,8 +322,12 @@ describe('back-channel logout', () => {
     vi.stubEnv('OIDC_SIGNIN_CLIENT_SECRET', OIDC_CLIENT.clientSecret);
     vi.stubEnv('OIDC_SIGNIN_PROVIDER_ID', PROVIDER_ID);
     const browser = await providerSignIn(getPortalAuth()!, ADA);
+    const phone = await device((await sessionUser(browser))!.id, 'phone');
+    expect(await signedIn(phone)).toBe(true);
     expect((await backchannel({ request: form(provider.logoutToken({ sub: ADA.sub })) } as never) as Response).status).toBe(200);
     expect(await sessionUser(browser)).toBeNull();
+    // The route signs out the person's devices of the Typeroll app too.
+    expect(await signedIn(phone)).toBe(false);
   });
 });
 
