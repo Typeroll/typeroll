@@ -7,7 +7,7 @@ import { accessProviderDescription, externalAccessActive } from '../../../lib/ac
 import { accountSecurity, nameManagedHere } from '../../../lib/account-security';
 import { getSession } from '../../../lib/auth';
 import { listMobileDevices } from '../../../lib/api-keys';
-import { MOBILE_CLIENT_NAME } from '../../../lib/mobile-app';
+import { ACCOUNT_DELETION_PATH, MOBILE_CLIENT_NAME } from '../../../lib/mobile-app';
 import { oidcSignInConfig, passwordSignInConfig } from '../../../lib/identity/portal-auth';
 
 const session = await getSession(Astro.cookies);
@@ -56,5 +56,6 @@ const platformName = { ios: 'iOS', android: 'Android' } as const;
         </form>
       </div>)}
     </section>}
+    {!managed && session.authSource === 'account' && <p><a href={ACCOUNT_DELETION_PATH}>Delete account</a></p>}
   </div>
 </AppLayout>

@@ -282,6 +282,14 @@ export async function receiveBackchannelLogout(request: Request, { auth, oidc, s
 const logoutTokenPath = (issuer: string, jti: string) =>
   `${PORTAL_AUTH_PREFIX}_logout_token/${createHash('sha256').update(`${issuer}\u0000${jti}`).digest('hex')}`;
 
+/**
+ * A token of the provider that may act once (a logout token, an account event): true when its `jti` is new
+ * (and is now recorded until any token carrying it is too old), false for a replay.
+ */
+export const claimProviderToken = (store: () => ReadWriteStore, issuer: string, jti: string, now: number): Promise<boolean> => claimLogoutToken(store, issuer, jti, now);
+/** Forget a claimed `jti`, so the provider can send the token again after a failure. */
+export const releaseProviderToken = (store: () => ReadWriteStore, issuer: string, jti: string): Promise<unknown> => store().deleteDoc(logoutTokenPath(issuer, jti));
+
 /** True when this `jti` is new (and is now recorded until any token carrying it is too old), false for a replay. */
 async function claimLogoutToken(store: () => ReadWriteStore, issuer: string, jti: string, now: number): Promise<boolean> {
   const expires = now + (LOGOUT_TOKEN_MAX_AGE_S + 2 * CLOCK_TOLERANCE_S) * 1000;

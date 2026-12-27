@@ -48,6 +48,10 @@ const CSRF_EXEMPT_PATHS = new Set([
   // server to server; a token signed by the sign-in provider is the
   // authorization, no cookie is read, and nothing changes.
   '/api/access-provider/sites',
+  // The sign-in provider says that a person deleted their account there, server
+  // to server; a single-use token signed by the provider is the authorization,
+  // no cookie is read, and it only works with provider-only sign-in.
+  '/api/access-provider/account-events',
   // MCP Streamable HTTP transport — Bearer-authed, not browser-driven.
   '/api/mcp',
   // Build agent registration — a build_agent OAuth access token only, never cookies.
