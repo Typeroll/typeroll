@@ -31,16 +31,19 @@ export const siteTools: ToolDef[] = [
   },
   {
     name: 'list_sites', noSite: true,
-    description: 'List accessible Sites without changing them. Use the returned IDs for site_id or your workspace binding. Each entry has `kind`: "site" (an ordinary site) or "demo" (a demo site built to show a prospective customer, listed apart in the portal until promoted with promote_demo_site). Pass `kind` to list only one of them; without it every site is listed. Results are paginated locally.',
+    description: 'List accessible Sites without changing them. Use the returned IDs for site_id or your workspace binding. Each entry has `kind`: "site" (an ordinary site) or "demo" (a demo site built to show a prospective customer, listed apart in the portal until promoted with promote_demo_site). Pass `kind` to list only one of them; without it every site is listed. Each entry also has `can` { write, publish, media, assistant } (what you may do there now, answered by the checks the tools themselves make), `access_group` { id, name, default } with an external access provider, `content_types` for a person limited to some, and `pending_changes` { state: "never_published" | "unknown", count: null, last_publication }: the count is not known here, get_publication_impact answers it for one Site. `organizations` lists where you work with `can_create_sites` (what create_site would answer). Results are paginated locally.',
     inputSchema: {
       offset: z.number().int().min(0).default(0),
       limit: z.number().int().min(1).max(50).default(20),
       kind: z.enum(['site', 'demo']).optional().describe('Only ordinary sites ("site") or only demo sites ("demo"). Default: every site. REST: `GET /api/v1/sites?kind=`.'),
     },
     handler: withErrorBoundary(async (args, { client }) => {
-      const response = await client.rootGet<{ sites: unknown[] }>(args.kind ? `sites?kind=${encodeURIComponent(args.kind)}` : 'sites');
+      const response = await client.rootGet<{ sites: unknown[]; organizations?: unknown[] }>(args.kind ? `sites?kind=${encodeURIComponent(args.kind)}` : 'sites');
       const sites = response.sites ?? [];
-      return ok({ sites: sites.slice(args.offset, args.offset + args.limit), total: sites.length, next_offset: args.offset + args.limit < sites.length ? args.offset + args.limit : null });
+      return ok({
+        sites: sites.slice(args.offset, args.offset + args.limit), total: sites.length, next_offset: args.offset + args.limit < sites.length ? args.offset + args.limit : null,
+        ...(response.organizations ? { organizations: response.organizations } : {}),
+      });
     }),
   },
   {

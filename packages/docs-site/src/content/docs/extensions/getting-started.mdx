@@ -212,6 +212,21 @@ Notes:
   example from a browser automation tool. The provider sees the caller as
   `api-key:{prefix}`, and the page's `minimum_permission` applies. Approved
   native admin pages are called directly with `call_extension_admin` instead.
+- **App pages for people below administrator.** `list_extension_installations`
+  (`GET /api/v1/sites/{siteId}/extensions`) answers an administrator of the
+  Site every installation whole. Anyone else who can open the Site's apps
+  gets only what the portal's sidebar shows them: the enabled apps with at
+  least one admin page their permission opens, each as
+  `{ id, extension_id, name, developer: { name }, status, pages }`. `pages`
+  lists `{ id, label, icon?, minimum_permission, native }` for the pages the
+  caller may open, and is on an administrator's entries too. Configuration,
+  permissions, credentials and install details are never in the reduced
+  answer. `launch_extension_admin_page` opens exactly the listed pages: a
+  page that asks for `read` also for someone who only reads the Site (a
+  read-only token included), one that asks for `write` for an editor. A site
+  member reaches no apps (`403`), and an archived Site opens none (`409`).
+  Reading one installation and `call_extension_admin` stay with
+  administrators.
 - Installation credentials cannot use these routes.
 
 ## Add the component to a page

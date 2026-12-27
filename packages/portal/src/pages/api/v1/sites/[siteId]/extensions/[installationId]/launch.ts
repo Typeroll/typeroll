@@ -7,8 +7,11 @@
 // `launch_url` (for example from a browser automation tool) before
 // `expires_at`. The provider exchanges the code for a delegated token whose
 // subject is `api-key:{prefix}`. The page's `minimum_permission` applies as in
-// the portal. For approved native admin pages, prefer
-// POST .../admin-request, which calls the app's admin API directly.
+// the portal: a caller who only reads may open a page that asks for `read`,
+// an editor one that asks for `write`. A read-only token is such a reader. A
+// site member reaches no app pages (site-member-surface.ts). For
+// approved native admin pages, prefer POST .../admin-request, which calls
+// the app's admin API directly.
 
 import type { APIRoute } from 'astro';
 import { paths, type ExtensionInstallation } from '@typeroll/shared';
@@ -19,7 +22,7 @@ import { resolveExtensionVersion } from '../../../../../../../lib/extensions/res
 import { logError } from '../../../../../../../lib/runtime/error-log';
 
 export const POST: APIRoute = async ({ request, params }) => {
-  const guard = await requireApiKey(request, params.siteId);
+  const guard = await requireApiKey(request, params.siteId, { readerAllowed: true });
   if (!guard.ok) return guard.response;
   const ctx = guard.value;
   // Installation credentials cannot act as a user of their own admin pages.

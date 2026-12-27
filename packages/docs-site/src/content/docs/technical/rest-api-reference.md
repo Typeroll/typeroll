@@ -2053,7 +2053,7 @@ Call an enabled app’s approved admin API using the current site administrator 
 
 Permission: `admin`
 
-List the site's installed Extensions, including installation ids, manifests, config schemas, and masked current config. Each entry also has requested_permissions (every permission the current release asks for, with description, the app's reason, optional, sensitive and granted) and connection (connected, reconnect_needed, failed, not_connected, or manual for an app without auth.provisioning_url). Read this before updating installation config. Admin permission required.
+List the site's installed Extensions, including installation ids, manifests, config schemas, and masked current config. Each entry also has requested_permissions (every permission the current release asks for, with description, the app's reason, optional, sensitive and granted) and connection (connected, reconnect_needed, failed, not_connected, or manual for an app without auth.provisioning_url). Read this before updating installation config. That whole answer needs admin permission. Below admin the answer is reduced to what the portal's sidebar shows: the enabled apps with a page you may open, each as { id, extension_id, name, developer: { name }, status, pages }. `pages` [{ id, label, icon?, minimum_permission, native }] lists the admin pages you may open with launch_extension_admin_page, on both answers. A site member gets 403.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -2215,7 +2215,7 @@ List the variants of an installed app contract component (render_mode contract_c
 
 Permission: `write`
 
-Issue a single-use, short-lived launch grant for one of the Extension's admin pages (manifest admin.pages), as opening the page in the portal does. Returns { launch_url, method, form, expires_at }: a browser tool must POST the `form` fields to launch_url before expires_at. The provider sees the caller as api-key:{prefix}. Treat the code as a credential. For approved native pages prefer call_extension_admin. The page's minimum_permission applies.
+Issue a single-use, short-lived launch grant for one of the Extension's admin pages (manifest admin.pages), as opening the page in the portal does. Returns { launch_url, method, form, expires_at }: a browser tool must POST the `form` fields to launch_url before expires_at. The provider sees the caller as api-key:{prefix}. Treat the code as a credential. For approved native pages prefer call_extension_admin. The page's minimum_permission applies, as in the portal: a page that asks for read opens for someone who only reads the Site, one that asks for write for an editor. list_extension_installations names the pages you may open (`pages`).
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -5814,7 +5814,7 @@ Throw away a doc's unsaved draft — the saved doc is untouched. Use when the us
 
 Permission: `read`
 
-List accessible Sites without changing them. Use the returned IDs for site_id or your workspace binding. Each entry has `kind`: "site" (an ordinary site) or "demo" (a demo site built to show a prospective customer, listed apart in the portal until promoted with promote_demo_site). Pass `kind` to list only one of them; without it every site is listed. Results are paginated locally.
+List accessible Sites without changing them. Use the returned IDs for site_id or your workspace binding. Each entry has `kind`: "site" (an ordinary site) or "demo" (a demo site built to show a prospective customer, listed apart in the portal until promoted with promote_demo_site). Pass `kind` to list only one of them; without it every site is listed. Each entry also has `can` { write, publish, media, assistant } (what you may do there now, answered by the checks the tools themselves make), `access_group` { id, name, default } with an external access provider, `content_types` for a person limited to some, and `pending_changes` { state: "never_published" | "unknown", count: null, last_publication }: the count is not known here, get_publication_impact answers it for one Site. `organizations` lists where you work with `can_create_sites` (what create_site would answer). Results are paginated locally.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |

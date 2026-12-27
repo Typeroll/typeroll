@@ -16,6 +16,7 @@ import type { ResolvedSiteMembership } from '../lib/site-member-access';
 import { paths, MAIN_VERSION_ID, isDemoSite } from '@typeroll/shared';
 import type { ExtensionInstallation, ExtensionAdminPage, Site, SiteVersion } from '@typeroll/shared';
 import { resolveExtensionVersion } from '../lib/extensions/resolution';
+import { openableAdminPages } from '../lib/extensions/admin-pages';
 import OrganizationSwitcher from '../components/OrganizationSwitcher.tsx';
 import { listOrganizations } from '../lib/organization-session';
 import SiteSwitcher from '../components/SiteSwitcher.tsx';
@@ -148,15 +149,12 @@ if (siteId) {
   const appsDoc = activeOwnerOrgId ? await store.getDoc<import('@typeroll/shared').SiteApps>(paths.apps(activeOwnerOrgId, siteId)) : null;
   analyticsEnabled = Boolean(appsDoc?.apps?.analytics?.enabled);
   const installations = showApps && activeOwnerOrgId ? await store.listDocs<ExtensionInstallation>(paths.extensionInstallations(activeOwnerOrgId, siteId)) : [];
-  const rank: Record<SharePermission, number> = { read: 0, write: 1, admin: 2 };
   for (const installation of installations) {
     if (installation.status !== 'enabled') continue;
     const version = (await resolveExtensionVersion(installation)).version;
-    if (!version) continue;
-    for (const page of version.manifest.admin?.pages ?? []) {
-      if (rank[activePermission] >= rank[page.minimum_permission]) {
-        extensionNavItems.push({ installationId: installation.id, page });
-      }
+    // The same rule answers the API's list of app pages (lib/extensions/admin-pages.ts).
+    for (const page of openableAdminPages(installation, version?.manifest, activePermission)) {
+      extensionNavItems.push({ installationId: installation.id, page });
     }
   }
 }

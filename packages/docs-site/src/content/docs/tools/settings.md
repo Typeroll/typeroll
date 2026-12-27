@@ -640,6 +640,28 @@ listed, as before.
 
 The AI agent uses these to confirm which site it's working on before making changes.
 
+### What the list says about each Site
+
+Each entry of `GET /api/v1/sites` (`list_sites`) also carries:
+
+| Field             | Meaning                                                                                                                                                                                                                                                                                                                 |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `can`             | `{ write, publish, media, assistant }`, each `true` or `false`: what you may do on the Site now. `write` is changing content and settings, `publish` is `trigger_deploy`, `media` is uploading files, `assistant` is talking to the built-in assistant (a personal connection only).                                    |
+| `content_types`   | Only for a person limited to some content types: the types whose pages they change. `can.write` is then `false`, and `can.publish` is `true` when they were given `publish`: the deploy still refuses while a saved change is outside their types.                                                                      |
+| `access_group`    | With an external access provider: `{ id, name, default }`, the Site's [access group](../organization/#access-groups) (a workspace, where the provider calls it that). `name` is `null` for an API key, which carries no person to ask. `null` without a provider, and for a Site shared in from another Organization.   |
+| `pending_changes` | `{ state, count, last_publication }`. `state` is `never_published`, or `unknown` for a Site that has a publication. `count` is always `null` here: counting compares everything saved with the publication, which `get_publication_impact` does for one Site. `last_publication` is `{ id, content_cutoff }` or `null`. |
+
+`can` is answered by the same checks the routes make, so a `false` here is a
+`403` there. An archived Site, and one being transferred, answer `false`
+throughout; a read-only token answers `false` throughout.
+
+Beside `sites` the answer has `organizations`: the Organizations you work in
+(for an API key, its own), each as
+`{ id, name?, role?, can_create_sites, access_group_label? }`.
+`can_create_sites` is what `create_site` would answer there now.
+`access_group_label` is the provider's word for an access group. An
+Organization where you are only a site member is not listed.
+
 ### Is my site live?
 
 Read `urls.production` from `get_site`. Non-null means a custom domain is

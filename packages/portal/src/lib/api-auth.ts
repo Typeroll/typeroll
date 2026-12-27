@@ -102,6 +102,14 @@ export interface ApiContext {
    * Site creation routes admit such a caller (SITE_CREATION_ROUTES).
    */
   organizationAdmin?: boolean;
+  /** Root routes: a read-only personal token. Site routes fold it into `permission`. */
+  tokenReadOnly?: boolean;
+  /**
+   * Root routes, organization and site keys: the site capabilities recorded
+   * on the key at creation. Site routes carry them as `grantedCapabilities`;
+   * a root route has no site to apply them to and only reports them.
+   */
+  keyCapabilities?: SiteCapability[];
 }
 
 /**
@@ -524,6 +532,7 @@ async function resolveAnyApiKey(request: Request): Promise<GuardResult<ApiContex
       siteId: '', site: { id: '' } as Site & { id: string }, versionId: MAIN_VERSION_ID,
       keyPrefix: verified.prefix, permission: discovery || accessRead ? 'read' : organizationAdmin || leaving ? 'admin' : isWrite ? 'write' : 'read', request, path: pathname,
       ...(discovery ? {} : { organizationAdmin }),
+      ...(verified.readOnly ? { tokenReadOnly: true } : {}),
     } };
   }
   // Checked against the token's own organization here: with no site in the
@@ -578,6 +587,7 @@ async function resolveAnyApiKey(request: Request): Promise<GuardResult<ApiContex
       versionId: MAIN_VERSION_ID,
       keyPrefix: verified.prefix,
       permission: 'admin',
+      ...(verified.capabilities ? { keyCapabilities: verified.capabilities } : {}),
       request,
       path: new URL(request.url).pathname,
     },
@@ -612,6 +622,14 @@ export interface RequireApiKeyOptions {
    * must refuse anything but the caller's own record.
    */
   siteMemberSelfService?: boolean;
+  /**
+   * A POST a caller with read permission may make, because the route decides
+   * by what is opened: launching an app page, which asks for its own
+   * `minimum_permission` as opening it in the portal does. It stays a write
+   * for the archive and transfer freeze and for the rate limit. A read-only
+   * token calls it as a reader.
+   */
+  readerAllowed?: boolean;
 }
 
 /**
@@ -635,6 +653,52 @@ async function chatTurnKey(token: string, urlSiteId: string, declaredOrg: string
   if (!await accountAllowsDelegatedAccess(grant.userId, grant.issuedAt)) return null;
   identifyRequest({ key: 'chat', user_id: grant.userId });
   return { orgId: '', siteId: null, prefix: `chat-${grant.userId}`, personalUserId: grant.userId };
+}
+
+/** What apiAccessRefusal reads: the caller's access to one site and what the route asks for. */
+export interface ApiAccessQuestion {
+  /** A request that changes something (not GET, HEAD or a side-effect-free POST). */
+  isWrite: boolean;
+  /** The permission after a read-only token and a content limit were applied. */
+  permission: SharePermission;
+  /** A read-only personal token. */
+  readOnly: boolean;
+  /** Set for a site member: their grant. */
+  siteMember: SiteMemberGrant | null;
+  /** A person limited to these content types (lib/content-limit.ts). */
+  contentTypes?: readonly string[];
+  /** The site capabilities an external access provider granted the person. */
+  providerCapabilities?: readonly SiteCapability[];
+  /** RequireApiKeyOptions.capability and .siteMemberSelfService of the route. */
+  capability?: SiteCapability;
+  siteMemberSelfService?: boolean;
+}
+
+/**
+ * The 403 body when the caller's role does not allow the request, or null.
+ * The one decision of the site guard (resolveApiKey) about roles; the Site
+ * list (lib/site-actions.ts) asks it too, so `can` there cannot disagree with
+ * what the routes answer.
+ */
+export function apiAccessRefusal(q: ApiAccessQuestion): Record<string, unknown> | null {
+  const memberCapabilities = q.siteMember?.capabilities ?? [];
+  const limitedMayPublish = !!q.contentTypes && !q.readOnly && q.capability === 'publish'
+    && !!q.providerCapabilities?.includes('publish');
+  const siteMemberMayWrite = !!q.siteMember && !q.readOnly && (
+    !!q.siteMemberSelfService
+    || (q.capability !== undefined && memberCapabilities.includes(q.capability)));
+  // A site member without the capability the route names is told which one
+  // is missing, whatever their role, as the portal does.
+  if (q.siteMember && q.capability !== undefined && !q.readOnly && !memberCapabilities.includes(q.capability)) {
+    return capabilityRefusal(q.capability);
+  }
+  if (q.isWrite && q.permission === 'read' && q.contentTypes && !q.readOnly && !siteMemberMayWrite && !limitedMayPublish) {
+    return contentLimitRefusal(q.contentTypes);
+  }
+  if (q.isWrite && q.permission === 'read' && !siteMemberMayWrite && !limitedMayPublish) {
+    return { error: 'This token has read-only access to this site' };
+  }
+  return null;
 }
 
 async function resolveApiKey(
@@ -736,23 +800,13 @@ async function resolveApiKey(
     pathname: url.pathname, method: request.method, orgId: ownerOrgId, siteId: urlSiteId, versionId,
     limit: contentTypes, uploaders: [verified.personalUserId!, `api-key:${verified.prefix}`],
   })) permission = 'write';
-  const limitedMayPublish = !!contentTypes && !verified.readOnly && options.capability === 'publish'
-    && !!(resolved as { capabilities?: SiteCapability[] }).capabilities?.includes('publish');
-  const siteMemberMayWrite = personalGrant?.access === 'site_member' && !verified.readOnly && (
-    options.siteMemberSelfService
-    || (options.capability !== undefined && (personalGrant.siteMember?.capabilities ?? []).includes(options.capability)));
-  // A site member without the capability the route names is told which one
-  // is missing, whatever their role, as the portal does.
-  if (personalGrant?.access === 'site_member' && options.capability !== undefined && !verified.readOnly
-    && !(personalGrant.siteMember?.capabilities ?? []).includes(options.capability)) {
-    return { ok: false, response: json(capabilityRefusal(options.capability), 403) };
-  }
-  if (isWrite && permission === 'read' && contentTypes && !verified.readOnly && !siteMemberMayWrite && !limitedMayPublish) {
-    return { ok: false, response: json(contentLimitRefusal(contentTypes), 403) };
-  }
-  if (isWrite && permission === 'read' && !siteMemberMayWrite && !limitedMayPublish) {
-    return { ok: false, response: json({ error: 'This token has read-only access to this site' }, 403) };
-  }
+  const refusal = apiAccessRefusal({
+    isWrite: isWrite && !options.readerAllowed, permission, readOnly: !!verified.readOnly,
+    siteMember: personalGrant?.access === 'site_member' ? personalGrant.siteMember ?? { role: 'viewer', capabilities: [] } : null,
+    contentTypes, providerCapabilities: (resolved as { capabilities?: SiteCapability[] }).capabilities,
+    capability: options.capability, siteMemberSelfService: options.siteMemberSelfService,
+  });
+  if (refusal) return { ok: false, response: json(refusal, 403) };
   // Same rule as the session API: archived means frozen, not hidden. Without
   // this an API key or an MCP agent would keep writing to a site the portal
   // no longer shows anyone.

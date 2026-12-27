@@ -10,22 +10,54 @@ import { resolveExtensionVersion } from '../../../../../lib/extensions/resolutio
 import { readInstallationReview } from '../../../../../lib/extensions/installation-review';
 import { apiSiteAuthority, granterCapabilities } from '../../../../../lib/site-authority';
 import { logError } from '../../../../../lib/runtime/error-log';
+import { adminPageSummary, openableAdminPages } from '../../../../../lib/extensions/admin-pages';
+import { assertSiteAppAccess, OrganizationAccessError } from '../../../../../lib/organization-access';
 
 function canAdmin(permission: string): boolean {
   return permission === 'admin';
 }
 
+// GET /api/v1/sites/{siteId}/extensions
+//
+// A Site administrator reads every installation whole: manifest, masked
+// config, release resolution and review. Anyone else who reaches the Site's
+// apps reads only what the portal's sidebar shows them: the enabled apps with
+// at least one admin page their permission opens, each as { id, extension_id,
+// name, developer: { name }, status, pages }. `pages` lists the pages the
+// caller may open (lib/extensions/admin-pages.ts) on both shapes, so a client
+// reads one field whatever the role. Configuration, scopes, credentials and
+// install details never reach a caller below admin. Site members reach no
+// apps (the site guard refuses them) and an installation credential reads the
+// list only with admin authority, as before.
 export const GET: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
   if (!guard.ok) return guard.response;
-  if (!canAdmin(guard.value.permission)) return withApiIdentity(guard.value, json({ error: 'Admin permission required' }, 403));
+  const ctx = guard.value;
   const installations = await getStore().listDocs<ExtensionInstallation>(
-    paths.extensionInstallations(guard.value.orgId, guard.value.siteId),
+    paths.extensionInstallations(ctx.orgId, ctx.siteId),
   );
+  if (!canAdmin(ctx.permission)) {
+    if (ctx.extensionIdentity) return withApiIdentity(ctx, json({ error: 'Admin permission required' }, 403));
+    // Opening a page asks this too (issueExtensionLaunchGrant): without app access nothing can be opened.
+    const apps = await assertSiteAppAccess(ctx.orgId, ctx.siteId).then(() => true, error => {
+      if (error instanceof OrganizationAccessError) return false;
+      throw error;
+    });
+    const openable = apps ? await Promise.all(installations.map(async (installation) => {
+      const manifest = installation.status === 'enabled' ? (await resolveExtensionVersion(installation)).version?.manifest : undefined;
+      const pages = openableAdminPages(installation, manifest, ctx.permission);
+      return manifest && pages.length ? [{
+        id: installation.id, extension_id: installation.extension_id, name: manifest.name,
+        developer: { name: manifest.developer.name }, status: installation.status, pages: pages.map(adminPageSummary),
+      }] : [];
+    })) : [];
+    return withApiIdentity(ctx, json({ extensions: openable.flat() }));
+  }
   const safe = await Promise.all(installations.map(async (installation) => {
     const resolution = await resolveExtensionVersion(installation);
     const version = resolution.version;
-    installation = await versionedExtensionInstallation(installation, version?.manifest.config_schema, guard.value.versionId);
+    const pages = openableAdminPages(installation, version?.manifest, ctx.permission).map(adminPageSummary);
+    installation = await versionedExtensionInstallation(installation, version?.manifest.config_schema, ctx.versionId);
     return {
       ...installation,
       private_config: undefined,
@@ -39,10 +71,11 @@ export const GET: APIRoute = async ({ request, params }) => {
       config: maskExtensionConfig(version?.manifest.config_schema, installation),
       manifest: version?.manifest,
       version_status: version?.status ?? 'missing',
+      pages,
       ...await readInstallationReview(installation, version?.manifest),
     };
   }));
-  return withApiIdentity(guard.value, json({ extensions: safe }));
+  return withApiIdentity(ctx, json({ extensions: safe }));
 };
 
 export const POST: APIRoute = async ({ request, params }) => {

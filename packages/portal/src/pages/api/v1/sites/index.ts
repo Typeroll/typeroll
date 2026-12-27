@@ -8,7 +8,9 @@
 //
 // `?kind=site` lists only ordinary sites and `?kind=demo` only demo sites
 // (Site.kind); without it every site is listed, as before. Each entry
-// carries its `kind`.
+// carries its `kind`, what the caller may do there (`can`), its access group
+// and `pending_changes`; `organizations` beside the list says where the
+// caller may create a Site (lib/api-site-list.ts).
 
 import { ignoreError } from '../../../../lib/runtime/error-log';
 import type { APIRoute } from 'astro';
@@ -18,6 +20,7 @@ import { authorizeSiteCreation, chooseSiteCreationGroup } from '../../../../lib/
 import { parseSiteKind, siteKind, SITE_KINDS } from '@typeroll/shared';
 import { publicUrlsFor } from '../../../../lib/site-public-urls';
 import { personalSites } from '../../../../lib/personal-site-access';
+import { listedOrganizations, siteListDetails, type ListedSite } from '../../../../lib/api-site-list';
 import { createSite } from '../../../../lib/site-create';
 import { parseNewSiteKind, parseNewSiteOptions, SiteIdTakenError, unknownFieldsError } from '../../../../lib/site-create-input';
 import { loadNewSiteSource, parseNewSiteFrom, parseNewSiteImportOptions } from '../../../../lib/packages/new-site-source';
@@ -44,15 +47,18 @@ export const GET: APIRoute = async ({ request }) => {
   const reachable = ctx.personalUserId
     ? (await personalSites(ctx.personalUserId, ctx.personalAllowedOrgIds)).filter(entry => !ctx.personalAllowedOrgIds || ctx.personalAllowedOrgIds.includes(entry.ownerOrgId))
     : await listAllowedSites(ctx.tokenOrgId, ctx.tokenSiteId);
-  const allowed = kind ? reachable.filter(({ site }) => siteKind(site) === kind) : reachable;
+  const allowed: ListedSite[] = kind ? reachable.filter(({ site }) => siteKind(site) === kind) : reachable;
+  const [details, organizations] = await Promise.all([siteListDetails(ctx, allowed), listedOrganizations(ctx)]);
   return apiResponse(ctx, {
+    // Where the caller works, and whether they may create a Site there (lib/api-site-list.ts).
+    organizations,
     // A site id is unique within an organization and not across them, and
     // listAllowedSites already knows which organization owns each entry. The
     // single-site route reports it and this one dropped it, so the cheapest
     // call for a caller to learn where it is pointed was the one that could
     // not answer. It matters most for a shared-in site, whose owner is not
     // the token's organization.
-    sites: allowed.map((entry) => ({
+    sites: allowed.map((entry, index) => ({
       permission: entry.permission,
       id: entry.site.id,
       organization_id: entry.ownerOrgId,
@@ -60,10 +66,15 @@ export const GET: APIRoute = async ({ request }) => {
       // role and capabilities so an agent knows what it may do there.
       ...('access' in entry ? { access: entry.access } : {}),
       ...(siteMemberOf(entry) ? { site_role: siteMemberOf(entry)!.role, capabilities: siteMemberOf(entry)!.capabilities } : {}),
+      // A person limited to some content types changes only pages of these.
+      ...(entry.contentTypes ? { content_types: entry.contentTypes } : {}),
       name: entry.site.name,
       domain: (entry.site as { domain?: string }).domain,
       kind: siteKind(entry.site),
       urls: publicUrlsFor(entry.site),
+      // What the caller may do here, the Site's access group and whether
+      // anything waits for a publication (lib/api-site-list.ts).
+      ...details[index]!,
     })),
   });
 };

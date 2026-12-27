@@ -16,6 +16,7 @@ import {
 import { generateDocId, getStore } from '../datastore';
 import { recordExtensionAudit } from './registry';
 import { resolveExtensionVersion } from './resolution';
+import { reachesAdminPage } from './admin-pages';
 import { isLoopbackPortal, isLoopbackUrl } from '../local-e2e';
 
 const LAUNCH_TTL_SECONDS = 60;
@@ -476,8 +477,7 @@ export async function issueExtensionLaunchGrant(args: {
   now?: Date;
 }): Promise<{ code: string; expires_at: string }> {
   await assertAppAccess(args.ownerOrgId, args.siteId);
-  const ranks: Record<SharePermission, number> = { read: 0, write: 1, admin: 2 };
-  if (ranks[args.permission] < ranks[args.minimumPermission]) throw new ExtensionAuthError('Insufficient permission', 403);
+  if (!reachesAdminPage(args.permission, args.minimumPermission)) throw new ExtensionAuthError('Insufficient permission', 403);
   const store = getStore();
   const installation = await store.getDoc<ExtensionInstallation>(paths.extensionInstallation(args.ownerOrgId, args.siteId, args.installationId));
   if (!installation || installation.status !== 'enabled') throw new ExtensionAuthError('Extension installation is unavailable', 404);

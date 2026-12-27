@@ -45,6 +45,15 @@ describe('demo sites tools', () => {
     expect(tool('list_sites').description).toContain('kind');
   });
 
+  it('list_sites passes on where the caller may create a Site', async () => {
+    const sites = [{ id: 'a', kind: 'site', can: { write: true, publish: false, media: true, assistant: false } }];
+    const organizations = [{ id: 'org', can_create_sites: true }];
+    const { client, siteId } = setup({ sites, organizations });
+    const result = await tool('list_sites').handler({ offset: 0, limit: 20 } as never, { client, siteId });
+    expect(JSON.parse(result.content[0].text)).toEqual({ sites, total: 1, next_offset: null, organizations });
+    expect(tool('list_sites').description).toContain('can_create_sites');
+  });
+
   it('promote_demo_site posts to the promote route and needs admin, like archive_site', async () => {
     const { client, siteId, calls } = setup({ site: 'pitch', kind: 'site', promoted: true });
     const result = await tool('promote_demo_site').handler({} as never, { client, siteId });
