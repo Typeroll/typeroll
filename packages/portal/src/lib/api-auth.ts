@@ -630,6 +630,13 @@ export interface RequireApiKeyOptions {
    * token calls it as a reader.
    */
   readerAllowed?: boolean;
+  /**
+   * A POST that stores nothing: it needs write permission and respects the
+   * archive and transfer freeze like any write, but is counted in the read
+   * rate-limit bucket (minting a preview link signs a token and costs what
+   * one preview view costs).
+   */
+  readRateLimit?: boolean;
 }
 
 /**
@@ -819,8 +826,9 @@ async function resolveApiKey(
   }
   // Rate limit per key. Reads and writes share separate buckets so a
   // chatty read agent doesn't starve a deploy-trigger write.
-  const bucketKey = `${isWrite ? 'w' : 'r'}:${verified.prefix}`;
-  const limit = isWrite ? WRITE_LIMIT : READ_LIMIT;
+  const countedAsWrite = isWrite && !options.readRateLimit;
+  const bucketKey = `${countedAsWrite ? 'w' : 'r'}:${verified.prefix}`;
+  const limit = countedAsWrite ? WRITE_LIMIT : READ_LIMIT;
   const rl = await rateLimit(bucketKey, limit, WINDOW_MS);
   if (!rl.allowed) {
     const retryAfter = Math.ceil((rl.resetAt - Date.now()) / 1000);

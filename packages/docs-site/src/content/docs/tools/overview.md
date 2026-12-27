@@ -144,3 +144,9 @@ afternoon:
 ## Rate limits
 
 The portal API is rate-limited per API key. For large batch operations (importing many pages, bulk SEO updates), the AI agent uses `batch_update_pages` to stay within limits.
+
+A key gets 600 reads and 60 writes a minute, counted separately. A request that
+stores nothing counts as a read whatever its method: validating a block type,
+reading pages in a batch and minting a preview link (`get_preview_link`,
+`POST /preview-link`). Minting a link still needs write permission. An answer
+of 429 carries `Retry-After`.
